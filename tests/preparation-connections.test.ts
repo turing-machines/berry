@@ -178,7 +178,7 @@ test('published callable-library forms retain selected connections and discard o
 })
 
 test('the opt-in Recall Assistant builds its imported closure and prepares only explicitly granted concrete connections', async () => {
-  const bytes = await buildFile('bundles/recall-assistant/manifest.yaml', [])
+  const bytes = await buildFile('bundles/recall-assistant/package.yaml', [])
   let dispatches = 0
   const catalog = new ModelCatalog([new ControlledGeneration({connection: 'assistant-model', version: '1', provider: 'controlled', id: 'assistant', operation: 'generation',
     input_modalities: ['text'], output_modalities: ['text'], interaction: 'stream', tools: true, structured_output: true,

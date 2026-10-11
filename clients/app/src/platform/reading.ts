@@ -1,58 +1,52 @@
-import {useEffect, useRef, type RefObject} from 'react'
-
-export type ReadingList = RefObject<{getScrollableNode(): unknown} | null>
-export function readingEnd(list: ReadingList): number | undefined {
-  const node = list.current?.getScrollableNode()
-  if (!(node instanceof HTMLElement)) return undefined
-  node.scrollTop = node.scrollHeight - node.clientHeight
-  return node.scrollTop
-}
-function visibleRows(list: ReadingList) {
-  const node = list.current?.getScrollableNode()
-  if (!(node instanceof HTMLElement)) return undefined
-  const bounds = node.getBoundingClientRect()
-  return {node, top: bounds.top, bottom: bounds.bottom, rows: node.querySelectorAll<HTMLElement>('[data-message-id]')}
-}
+import {useLayoutEffect, useRef} from 'react'
 
 // Browser layout and RN cell measurements use different containing blocks.
 // Read actual viewport geometry on web, including padding and fractional pixels.
-export function readingAnchor(list: ReadingList) {
-  const view = visibleRows(list)
-  if (!view) return undefined
-  for (const row of view.rows) {
+export function readingAnchor(node: HTMLElement | null) {
+  if (!node) return undefined
+  const view = node.getBoundingClientRect()
+  for (const row of node.querySelectorAll<HTMLElement>('[data-message-id]')) {
+    if (getComputedStyle(row).visibility !== 'visible') continue
     const bounds = row.getBoundingClientRect()
     if (bounds.bottom > view.top + 1 && bounds.top < view.bottom) return {id: row.dataset.messageId!, position: Number(row.dataset.position), offset: view.top - bounds.top}
   }
   return undefined
 }
 
-export function readingLayout(list: ReadingList, id: string) {
-  const view = visibleRows(list), row = view && [...view.rows].find(row => row.dataset.messageId === id)
-  if (!view || !row) return undefined
-  const bounds = row.getBoundingClientRect()
-  return {y: bounds.top - view.top + view.node.scrollTop, height: bounds.height}
-}
-
 // Distinguish a reader's gesture from the scroll events produced by measured
-// restoration. Wheel input is not forwarded by React Native Web's View props.
-export function useReadingGesture(list: ReadingList, interrupt: () => void) {
+// restoration. Subscribe when the virtualizer supplies its actual scroll owner.
+export function useReadingGesture(node: HTMLElement | null, interrupt: (down?: boolean) => void) {
   const callback = useRef(interrupt); callback.current = interrupt
-  useEffect(() => {
-    const node = list.current?.getScrollableNode()
-    if (!(node instanceof HTMLElement)) return
-    const move = () => callback.current()
+  useLayoutEffect(() => {
+    if (!node) return
+    const move = (down?: boolean) => callback.current(down)
+    const touch = () => move()
+    // Passive wheel events may arrive after compositor scrolling has already
+    // reached zero. An upward gesture on an overflowing list is still reading
+    // intent; testing scrollTop > 0 here loses fast Page/Home-sized movements.
+    const canScroll = () => node.scrollHeight - node.clientHeight > 3
     const embedded = (event: Event) => {
-      move()
       const delta = event instanceof CustomEvent ? event.detail : undefined
+      move(typeof delta === 'number' && Number.isFinite(delta) ? delta > 0 : undefined)
       if (typeof delta === 'number' && Number.isFinite(delta)) node.scrollTop += delta
     }
-    const key = (event: KeyboardEvent) => {if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) move()}
-    node.addEventListener('wheel', move, {passive: true})
-    node.addEventListener('pointerdown', move, {passive: true})
+    const key = (event: KeyboardEvent) => {
+      if (event.target instanceof Element && event.target.closest('input, textarea, select, button, a, [contenteditable="true"]')) return
+      if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)
+        && canScroll())
+        move(['ArrowDown', 'PageDown', 'End'].includes(event.key) || event.key === ' ' && !event.shiftKey)
+    }
+    const wheel = (event: WheelEvent) => {if (event.deltaY && !event.ctrlKey && canScroll()) move(event.deltaY > 0)}
+    const pointer = (event: PointerEvent) => {
+      // The scrollbar is user input too. Clicking/copying a message is not a
+      // request to leave the bottom, and focus changes must never own scrolling.
+      if (event.clientX >= node.getBoundingClientRect().left + node.clientWidth) move()
+    }
+    node.addEventListener('wheel', wheel, {passive: true})
+    node.addEventListener('pointerdown', pointer, {passive: true})
+    node.addEventListener('touchmove', touch, {passive: true})
     node.addEventListener('keydown', key)
-    node.addEventListener('focusin', move)
     node.addEventListener('berry:reading', embedded)
-    return () => {node.removeEventListener('wheel', move); node.removeEventListener('pointerdown', move); node.removeEventListener('keydown', key); node.removeEventListener('focusin', move); node.removeEventListener('berry:reading', embedded)}
-  }, [list])
-  return {onScrollBeginDrag: interrupt}
+    return () => {node.removeEventListener('wheel', wheel); node.removeEventListener('pointerdown', pointer); node.removeEventListener('touchmove', touch); node.removeEventListener('keydown', key); node.removeEventListener('berry:reading', embedded)}
+  }, [node])
 }

@@ -8,7 +8,7 @@ import { buildAssembly, openAssembly, startAssembly } from '../../composition/as
 
 // Actual shipped assembly, tools, guest code and SDK; only inference is controlled.
 export async function agentBuilderFixture(path: string, bytes?: Uint8Array) {
-  bytes ??= await buildAssembly('assemblies/assistant.yaml')
+  bytes ??= await buildAssembly('assemblies/assistant/machine.yaml')
   const workspace = join(dirname(path), 'workspace')
   mkdirSync(workspace, { recursive: true })
   const host = await new HostComponents({ workspace, state: path, environment: { PATH: process.env.PATH ?? '/usr/bin:/bin' } }).open()
@@ -128,9 +128,8 @@ export default function(input) { return '${revision}: ' + input.toUpperCase() }`
         const project = join(workspace, revision)
         mkdirSync(project, {recursive: true})
         for (const source of sources) writeFileSync(join(project, source.path), source.content)
-        writeFileSync(join(project, 'manifest.yaml'), stringify({package: {name: 'test/notebook', version: revision},
-          agents: {notebook: {title: 'Notebook', description: `Notebook ${revision} revision.`, entry: 'notebook'}}}))
-        return call('build_agent', {manifest: revision + '/manifest.yaml'})
+        writeFileSync(join(project, 'package.yaml'), stringify({kind: 'agent', name: 'test/notebook', version: revision, title: 'Notebook', description: `Notebook ${revision} revision.`, entry: 'notebook'}))
+        return call('build_agent', {manifest: revision + '/package.yaml'})
       }
       if (previousTool === 'build_agent') return call('prepare_agent', { root: result.root })
       if (previousTool === 'prepare_agent') {

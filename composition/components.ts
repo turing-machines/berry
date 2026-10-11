@@ -10,7 +10,7 @@ import type {Machine} from '../machine/machine.ts'
 import {ComponentScope, type Component, type ComponentInstance} from '../machine/component.ts'
 import {ComponentManager, type ComponentPackage, type ComponentPlan, type ComponentObservation} from '../machine/components.ts'
 import {componentCapabilities} from '../machine/component-capabilities.ts'
-import {MachinePermissions, type PermissionSelection} from '../machine/permissions.ts'
+import {MachinePermissions} from '../machine/permissions.ts'
 import type {SandboxConfiguration} from '../components/sandbox/contract.ts'
 import {Workspace} from '../adapters/workspace/workspace.ts'
 import {Secrets, type SecretKeyProtection} from '../machine/secrets.ts'
@@ -38,7 +38,7 @@ import {SecretAdministration} from './secret-resource.ts'
 import {MachineConfiguration} from './configuration.ts'
 import {HarnessDiscovery} from './harnesses.ts'
 import {ComponentModule, type ComponentConstructor} from '../components/module.ts'
-import {PackageComponent} from '../components/package.ts'
+import {PackageComponent, readComponentPackage} from '../components/package.ts'
 import type {ComponentProfile} from '../components/profile.ts'
 import type {Services} from '../machine/services.ts'
 import type {ComponentHost, ComponentType} from '../components/host.ts'
@@ -51,7 +51,8 @@ import {isModelOperationResource, type ModelOperationResource, type ModelResourc
 import type {MachineComponents} from './component-bindings.ts'
 import type {BoundComponent, ComponentContribution} from '../components/contracts.ts'
 import {ComponentAccess} from './component-access.ts'
-import {distribution, defaultConfiguration, type HostConfiguration} from './distribution.ts'
+import {distribution, defaultConfiguration} from './distribution.ts'
+import type {HostConfiguration} from './machine-config.ts'
 import {readConnectionAccess, type ConnectionAccess} from './connection-access.ts'
 import type {HostChannel} from '../server/channel.ts'
 import {WordCount} from '../bundles/text/word-count.ts'
@@ -66,7 +67,7 @@ export type HostOptions = Readonly<{workspace: string; environment: Readonly<Rec
 export type ComponentRegistration = Readonly<{targets: readonly string[]; component: Component<ComponentContribution>;
   revision?: string; steps?: readonly string[]}>
 
-const uiNames = ['show_ui', 'unpublish_ui', 'update_ui', 'send_instance_input', 'ui_action', 'request_user_input', 'submit_user_input', 'request_user_interaction', 'submit_user_interaction', 'request_user_terminal']
+const uiNames = ['show_ui', 'inspect_ui', 'unpublish_ui', 'update_ui', 'send_instance_input', 'ui_action', 'request_user_input', 'submit_user_input', 'request_user_interaction', 'submit_user_interaction', 'request_user_terminal']
 const instanceNames = ['get_instance_context', 'get_instance_state', 'set_instance_state']
 const hostingNames = ['serve', 'start_service', 'replace_service', 'connect_service', 'write_service', 'inspect_services', 'stop_service', 'create_schedule', 'inspect_schedules', 'pause_schedule', 'authorize_schedule']
 const internalNames = [...uiNames, ...instanceNames, ...hostingNames, ...communicationNames, 'notify', 'get_state', 'set_state', 'get_context', 'get_machine', 'list_secrets', 'word-count', 'text-report']
@@ -119,7 +120,7 @@ type Attachment = {
   harnesses?: HarnessDiscovery
   audio?: AudioAttachments
   secrets: Secrets; manager: ComponentManager; channels: HostChannel[];
-  authority: MachinePermissions; permissions: PermissionSelection;
+  authority: MachinePermissions;
   providers: readonly ModelProvider[]; unavailable: string[];
   catalog?: ModelCatalog
   environment: ReadonlyMap<string, string>;
@@ -339,11 +340,16 @@ export class HostComponents implements MachineComponents {
     // Interrupted initialization is resumed from the manager's retained list.
     const previouslyConfigured = initialization.value !== false && (!!initialization.version || (await manager.list()).length > 0)
     const initial = previouslyConfigured ? [] : configuration.packages
+    for (const request of initial) if (request.component) {
+      const {descriptor} = readComponentPackage(await machine.export(request.component.$ref), this.#profiles)
+      if (request.package !== `${descriptor.id}@${descriptor.revision}`) throw new Error('Machine component selection differs from its captured package')
+      await manager.publish(descriptor, attachment.signal)
+    }
     await manager.initialize(initial.flatMap(request => {
       if (request.content) return []
       const at = request.package.lastIndexOf('@')
       const type = distribution.component(request.package)
-      const pkg = type?.package ?? this.#packages.find(pkg => pkg.id === request.package.slice(0, at) && pkg.revision === request.package.slice(at + 1))
+      const pkg = type?.package ?? manager.packages.find(pkg => pkg.id === request.package.slice(0, at) && pkg.revision === request.package.slice(at + 1))
       if (!pkg) {
         if (distribution.manifest(request.package) || /^[./]/.test(request.package)) return []
         throw new Error('Configured component package is unavailable: ' + request.package)
@@ -531,15 +537,13 @@ export class HostComponents implements MachineComponents {
         return [supplied?.value.resourceObservation, supplied?.attached?.value.resourceObservation]
           .filter((value): value is ResourceObservation => !!value)
       }
-      const held: Attachment = {secrets, manager, authority, permissions, scope, retainedBindings: new Map(),
+      const held: Attachment = {secrets, manager, authority, scope, retainedBindings: new Map(),
         channels: [new MachineConfiguration(machine, manager, this.#clock, configuration.limits)], views: [], providers: contributions.flatMap(({value}) => value.providers ?? []),
         unavailable: [], environment: new Map(contributions.flatMap(({value}) => Object.entries(value.environment ?? {}))),
         activate: async (ids, signal) => {
           signal.throwIfAborted()
           if (this.#closing || this.#attachments.get(machine) !== attachment || !machine.available) throw new Error('Machine components are closing')
           const current = await authority.read(), next = await manager.plan()
-          if (held.permissions.permissions.some(id => !current.permissions.includes(id)))
-            throw new Error('Host permissions changed; reopen before applying this selection')
           const needed = new Set<string>()
           const visit = (id: string) => {
             if (needed.has(id)) return
@@ -578,7 +582,6 @@ export class HostComponents implements MachineComponents {
             machine.supply(added.flatMap(item => [...item.value.bindings ?? [], ...item.attached?.value.bindings ?? [], ...item.scoped]))
             published = true
             held.channels.push(...channels)
-            held.permissions = current
             for (const id of fresh) {
               const observation = observations.find(item => item.id === id)!, supplied = added.find(item => item.registration.component.id === id)!
               observation.status = 'ready'
@@ -797,7 +800,7 @@ export class HostComponents implements MachineComponents {
   }
   unavailable(machine: Machine) {return this.#attached(machine).unavailable}
   environment(machine: Machine) {return this.#attached(machine).environment}
-  permissions(machine: Machine) {return this.#attached(machine).permissions.permissions}
+  async permissions(machine: Machine) {return (await this.#attached(machine).authority.read()).permissions}
   activate(machine: Machine, ids: readonly string[], signal: AbortSignal): Promise<void> {
     const held = this.#attachments.get(machine)
     if (!held || this.#closing) return Promise.reject(new Error('Machine components are unavailable'))
@@ -825,7 +828,7 @@ export class HostComponents implements MachineComponents {
       held.harnesses = discovery
       held.channels.push(discovery); this.#attachments.get(machine)!.own(discovery)
     }
-    held.administration ??= [new ComponentAdministration(held.manager, machine, this.#clock, this.#profiles, held.authority, () => held.permissions, async (signal, refresh) => {
+    held.administration ??= [new ComponentAdministration(held.manager, machine, this.#clock, this.#profiles, held.authority, async (signal, refresh) => {
       signal.throwIfAborted()
       if (refresh !== undefined) await held.refreshResources(refresh, signal)
       return {bindings: await held.observations(signal), views: held.views, services: held.services ? await held.services.list() : []}

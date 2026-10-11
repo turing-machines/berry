@@ -9,7 +9,7 @@ import type {Execution} from '../../clients/shared/api.ts'
 import {cases, routines, sources, type Verdict} from '../fixtures/arbiter-readings.ts'
 import {isObject} from '../../utils/object.ts'
 
-const model = 'openrouter-deepseek-v4.1-flash'
+const model = 'openrouter-grok-4.7'
 const root = resolve(import.meta.dirname, '../..')
 type Texts = Readonly<{task: string; report: string; requirement: string; check: string; evidence: string}>
 type Run = Readonly<{id: string; decisions: string; verdict: string}>
@@ -33,7 +33,7 @@ export default scenario({
     })
     const assembly = join(context.directory, 'arbiter-readings.yaml')
     await writeFile(assembly, stringify({models: {preference: [model]}, entry: null, permissions: [model],
-      limits: {calls: 8, steps: 16, concurrency: 3, timeout: 300000}, capabilities: [], packages: [{package: 'berry/openrouter@2'}]}))
+      limits: {calls: 8, steps: 16, concurrency: 3, timeout: 300000}, capabilities: [], packages: {"berry/openrouter": {version: "2"}}}))
     const driver = await MachineDriver.open(context, assembly)
     const bundle = buildComposition(sources(root), routines.decisions, [routines.arbiter])
     await context.evidence.save('subject.bundle', bundle, 'application/json')

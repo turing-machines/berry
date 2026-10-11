@@ -2,12 +2,13 @@ import { existsSync, readdirSync } from 'node:fs'
 import { dirname, relative, resolve } from 'node:path'
 import { API } from 'typescript/unstable/sync'
 import * as ts from 'typescript/unstable/ast'
+import {desktopSources} from '../clients/desktop/sources.ts'
 
 const root = process.cwd()
 const roots = ['machine', 'server', 'adapters', 'components', 'native', 'bundles', 'composition', 'utils', 'clients/cli', 'bench/terminal-bench/src']
 const graph = new Map<string, string[]>()
 const pureUtilities = new Set(['utils/object.ts', 'utils/string.ts', 'utils/template.ts', 'utils/media-type.ts',
-  'utils/base64.ts', 'utils/error.ts', 'utils/utf8.ts', 'utils/html.ts'])
+  'utils/base64.ts', 'utils/error.ts', 'utils/utf8.ts', 'utils/html.ts', 'utils/markdown.ts'])
 const nativeIntegrations = new Set(['composition/build.ts',
   'composition/native.ts', 'composition/development.ts', 'composition/package.ts'])
 const languageIndependent = ['composition/context.ts', 'composition/ui-host.ts', 'composition/ui-actions.ts',
@@ -21,12 +22,25 @@ function files(directory: string): string[] {
 }
 
 function allowed(from: string, to: string): boolean {
+  if (from.startsWith('clients/desktop/')) return to.startsWith('clients/desktop/') || to.startsWith('node:')
+    || ['electron', 'ws'].includes(to)
+    || from === 'clients/desktop/main.mjs' && Object.values(desktopSources).some(source => source === to)
+  if (from.startsWith('clients/ui-kit/')) return to.startsWith('clients/ui-kit/')
+    || ['react', 'react-dom/client', '@json-render/react', '@json-render/react/schema', '@json-render/core', '@json-render/shadcn', '@json-render/shadcn/catalog', 'zod', 'mermaid'].includes(to)
+    || from === 'clients/ui-kit/client.jsx' && ['clients/app/src/ui/reference-chip.tsx', 'clients/shared/conversation-access.ts'].includes(to)
+    || from === 'clients/ui-kit/build.mjs' && (to.startsWith('node:') || ['esbuild', 'scripts/build-cache.ts', 'scripts/workload.ts'].includes(to))
+  // Visual primitives compose values and callbacks; feature and machine owners
+  // cannot leak into this layer, including through type-only imports.
+  if (from.startsWith('clients/app/src/ui/')) return to.startsWith('clients/app/src/ui/')
+    || ['react', 'react-native', '@expo/vector-icons', 'clients/shared/storage.ts'].includes(to)
+    || from === 'clients/app/src/ui/theme.tsx' && /^clients\/app\/src\/platform\/theme-styles(?:\.native)?\.tsx$/.test(to)
+  if (from.startsWith('clients/app/src/platform/') && to.startsWith('clients/app/src/components/')) return false
   // The two concrete WebRTC owners share the same finite candidate snapshot rule.
   if (to === 'adapters/webrtc/gathering.ts') return ['components/webrtc/worker.ts', 'clients/shared/browser-audio.ts'].includes(from)
   if (['server/protocol.ts', 'server/presentation.ts', 'server/observations.ts', 'server/account.ts'].includes(from)) return to.startsWith('server/')
     || ['machine/memory/json.ts', 'machine/control/call.ts', 'machine/control/execution.ts', 'machine/control/limits.ts', 'machine/installations.ts', 'machine/package.ts',
       'machine/ports/port.ts', 'machine/updates.ts', 'machine/ui/components.ts', 'machine/ui/content.ts', 'machine/services.ts',
-      'machine/components.ts', 'machine/agents.ts', 'machine/secrets.ts', 'machine/ui/input.ts', 'machine/ui/interaction.ts', 'machine/retrieval.ts'].includes(to) || from === 'server/account.ts' && ['@berry/cloud-client/mailboxes', '@berry/cloud-client/machines'].includes(to)
+      'machine/components.ts', 'machine/agents.ts', 'machine/agent-welcome.ts', 'machine/secrets.ts', 'machine/ui/input.ts', 'machine/ui/interaction.ts', 'machine/retrieval.ts'].includes(to) || from === 'server/account.ts' && ['@berry/cloud-client/mailboxes', '@berry/cloud-client/machines'].includes(to)
   if (from.startsWith('clients/app/') && to === 'machine/secret-names.ts') return true
   if (from === 'clients/app/src/browser-account.ts' && to === '@berry/cloud-client/machines') return true
   if (['composition/cloud-account.ts', 'composition/hosted-assembly.ts', 'adapters/models/cloud.ts', 'adapters/models/cloud-classification.ts', 'adapters/models/cloud-operation.ts', 'components/mail/cloud.ts', 'components/mail/cloud-component.ts', 'components/gemini-live/cloud.ts'].includes(from) && to === '@berry/cloud-client/gateway') return true
@@ -65,6 +79,7 @@ function allowed(from: string, to: string): boolean {
     if (from === 'clients/app/src/platform/mcp-app.ts') return ['@modelcontextprotocol/ext-apps/app-bridge', '@modelcontextprotocol/client'].includes(to)
     if (from === 'clients/app/src/markdown.ts') return to === 'markdown-it' || to.startsWith('markdown-it/')
     if (from === 'clients/app/src/platform/prose.tsx' && to === 'highlight.js/lib/common') return true
+    if (from === 'clients/app/src/platform/conversation-list.tsx' && to === 'react-virtuoso') return true
     if (from.startsWith('clients/app/src/platform/') && (to.startsWith('expo/') || to.startsWith('expo-') || to === '@react-native-async-storage/async-storage' || to === 'react-native-webview')) return true
     return ['react', 'react-native', 'react-native-safe-area-context', '@expo/vector-icons'].includes(to) || from === 'clients/app/index.ts' && to === 'expo'
   }
@@ -136,14 +151,22 @@ function allowed(from: string, to: string): boolean {
 
 const api = new API({ cwd: root })
 try {
-  const snapshot = api.updateSnapshot({ openProjects: [resolve('tsconfig.json'), resolve('clients/app/tsconfig.json')] })
+  const snapshot = api.updateSnapshot({ openProjects: [resolve('tsconfig.json'), resolve('clients/app/tsconfig.json'), resolve('clients/tsconfig.architecture.json')] })
   const project = snapshot.getProject(resolve('tsconfig.json'))!
   const client = snapshot.getProject(resolve('clients/app/tsconfig.json'))!
-  for (const file of [...roots.flatMap(files), ...files('clients/shared'), 'clients/app/index.ts', 'clients/app/App.tsx', ...files('clients/app/src')]) {
+  const desktop = snapshot.getProject(resolve('clients/tsconfig.architecture.json'))!
+  const javascript = ['clients/desktop', 'clients/ui-kit'].flatMap(directory => readdirSync(directory)
+    .filter(name => /\.(?:[mc]?js|jsx|ts)$/.test(name)).map(name => `${directory}/${name}`))
+  for (const file of [...roots.flatMap(files), ...files('clients/shared'), 'clients/app/index.ts', 'clients/app/App.tsx', ...files('clients/app/src'), ...javascript]) {
     const dependencies: string[] = []
-    const source = (file.startsWith('clients/app/') ? client : project).program.getSourceFile(resolve(file))
+    const source = (file.startsWith('clients/app/') ? client : javascript.includes(file) ? desktop : project).program.getSourceFile(resolve(file))
     if (!source) throw new Error(`Source is outside the checked project: ${file}`)
     function visit(node: ts.Node): void {
+      if (file === 'clients/desktop/preload.cjs' && ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'require') {
+        if (node.arguments.length !== 1 || !ts.isStringLiteral(node.arguments[0]!) || node.arguments[0]!.text !== 'electron')
+          throw new Error(`${file}: preload may only require its Electron bridge`)
+        return
+      }
       // Metro requires literal asset references. This exception admits image
       // bytes under the client asset directory, never computed code loading.
       if (file.startsWith('clients/app/') && ts.isCallExpression(node) && ts.isIdentifier(node.expression)
@@ -160,12 +183,24 @@ try {
       if (specifier && ts.isStringLiteral(specifier)) {
         const text = specifier.text
         let target = text.startsWith('.') ? relative(root, resolve(dirname(file), text)) : text
-        if (text.startsWith('.') && !existsSync(target)) target = ['.ts', '.tsx'].map(extension => target + extension).find(candidate => existsSync(candidate)) ?? target
+        if (target.startsWith('clients/desktop/generated/')) {
+          const name = target.slice('clients/desktop/generated/'.length)
+          if (!Object.hasOwn(desktopSources, name)) throw new Error(`${file}: Unknown desktop generated source: ${target}`)
+          target = desktopSources[name as keyof typeof desktopSources]
+          if (!existsSync(target)) throw new Error(`${file}: Missing canonical desktop source: ${target}`)
+        }
+        if (text.startsWith('.') && !existsSync(target)) {
+          const extensions = /\.native\.tsx?$/.test(file) ? ['.native.ts', '.native.tsx', '.ts', '.tsx'] : ['.ts', '.tsx']
+          target = extensions.map(extension => target + extension).find(candidate => existsSync(candidate)) ?? target
+        }
+        if (/\.native\.tsx?$/.test(file) && target.startsWith('clients/app/src/platform/') && !/\.native\.tsx?$/.test(target)
+          && existsSync(target.replace(/(\.tsx?)$/, '.native$1')))
+          throw new Error(`${file}: native code must not import a web platform implementation: ${target}`)
         if (file.startsWith('clients/') && ['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/components.ts', 'machine/control/tool-definition.ts', 'machine/memory/value.ts'].includes(target)
           && !(ts.isImportDeclaration(node) && node.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword)) throw new Error(`${file}: machine implementation imports must be type-only`)
         if (!allowed(file, target)) throw new Error(`${file} imports outside its boundary: ${target}`)
         if (['server/protocol.ts', 'server/presentation.ts', 'server/observations.ts', 'server/account.ts'].includes(file)
-          && target.startsWith('machine/') && !['machine/memory/json.ts', 'machine/ui/content.ts', 'machine/ui/interaction.ts'].includes(target)
+          && target.startsWith('machine/') && !['machine/memory/json.ts', 'machine/ui/content.ts', 'machine/ui/interaction.ts', 'machine/agent-welcome.ts'].includes(target)
           && !(ts.isImportDeclaration(node) && node.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword))
           throw new Error(`${file}: public wire contracts cannot load machine owners`)
         if (text.startsWith('.')) dependencies.push(target)

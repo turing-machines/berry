@@ -42,11 +42,11 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
     await until(() => client.conversation!.snapshot().messages.filter(message => message.role === 'assistant' && message.content === expected).length > count)
   }
   await client.connect()
-  assert.deepEqual(client.snapshot().agents!.map(agent => agent.name).sort(), ['agent_builder', 'assistant'])
+  assert.deepEqual(client.snapshot().agents!.map(agent => agent.name).sort(), ['agent-builder', 'assistant'])
   const assistant = client.snapshot().agents!.find(agent => agent.name === 'assistant')!
   assert.ok(!fixture.assembly.entry!.permissions.includes('develop'), 'Assistant does not implicitly own the developer composition')
   await client.conversation!.edit({ text: 'Assistant draft', attachments: [] })
-  const developer = client.snapshot().agents!.find(agent => agent.name === 'agent_builder')!
+  const developer = client.snapshot().agents!.find(agent => agent.name === 'agent-builder')!
   await client.select(developer.id)
   assert.equal(fixture.requests.length, 0, 'Selecting a developer starts no inference')
   const developerExecution = client.snapshot().executionId!

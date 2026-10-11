@@ -1,8 +1,0 @@
-package:
-  name: eval/resident
-  version: "1"
-agents:
-  counter:
-    title: Counter
-    description: Retain an independent sum while awaiting port input.
-    entry: counter

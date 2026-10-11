@@ -1,7 +1,7 @@
 import {startupView} from '../../../tests/fixtures/client-navigation.ts'
 import {chromium,expect} from '@playwright/test'
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
+import {readFileSync,writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 
 const config=JSON.parse(readFileSync(process.argv[2],'utf8'))
@@ -45,4 +45,9 @@ try{
   await expect(page.locator('iframe')).toHaveCount(0)
   assert.deepEqual(errors,[])
   await page.screenshot({path:join(config.artifacts,'reopened.png')})
+}catch(error){
+  const page=browser.pages().at(-1)
+  await page?.screenshot({path:join(config.artifacts,'failure.png')}).catch(()=>{})
+  writeFileSync(join(config.artifacts,'failure.json'),JSON.stringify({error:String(error),errors,text:await page?.locator('body').innerText().catch(()=>null)}))
+  throw error
 }finally{await browser.close()}

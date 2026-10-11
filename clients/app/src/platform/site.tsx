@@ -1,14 +1,14 @@
 import {connectMcpApp} from './mcp-app.ts'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {Text, View} from 'react-native'
-import type { Json } from '../../../../machine/memory/value.ts'
+import type {SiteViewProps} from './contracts.ts'
 import {uiHeight,useUIAppearance} from '../ui-appearance.ts'
-import {Button} from '../components/button.tsx'
-import {useTheme} from '../theme.tsx'
+import {Button} from '../ui/button.tsx'
+import {useTheme} from '../ui/theme.tsx'
 import {formats} from './site-support.ts'
 import {formatUnavailable} from '../presentation.ts'
 
-export function SiteView({url, name, bridge, format, initial, onResize, inline=false}: {url: string; name: string; format?: string | undefined; inline?:boolean; initial?: Json | undefined; onResize?: ((height: number) => void) | undefined; bridge?: ((command: unknown) => Promise<Json>) | undefined}) {
+export function SiteView({url, name, bridge, format, initial, onResize, inline=false}: SiteViewProps) {
   const [error, setError] = useState('')
   const [loadError, setLoadError] = useState('')
   const [attempt, setAttempt] = useState(0)

@@ -128,7 +128,7 @@ test('the composition entrypoint serves a built bundle after source removal with
   const assembly = join(w.directory, 'assembly.yaml')
   const source = join(w.directory, 'report')
   mkdirSync(source)
-  writeFileSync(join(source, 'manifest.yaml'), 'package: {name: test/report, version: "1"}\nagents:\n  report:\n    title: Word Report\n    description: Count the words in supplied text.\n    entry: count_report\n')
+  writeFileSync(join(source, 'package.yaml'), "kind: agent\nname: test/report\nversion: \"1\"\ntitle: Word Report\ndescription: Count the words in supplied text.\nentry: count_report\n")
   writeFileSync(join(source, 'count_report.md'), `---
 name: count_report
 description: Call the word counter and format its result.
@@ -138,7 +138,7 @@ output: {type: string}
 tools: [word-count]
 ---
 export default async function(input, tools) { return 'Words: ' + await tools['word-count'](input) }`)
-  writeFileSync(assembly, 'capabilities: [word-count]\npackages: [{id: report, package: ./report/manifest.yaml}]\nentry: report\npermissions: [word-count]\nlimits:\n  calls: 4\n  steps: 8\n  concurrency: 2\n  timeout: 10000\n')
+  writeFileSync(assembly, 'capabilities: [word-count]\npackages: {test/report: {version: "1", source: ./report/package.yaml}}\nentry: test/report\npermissions: [word-count]\nlimits:\n  calls: 4\n  steps: 8\n  concurrency: 2\n  timeout: 10000\n')
   const bundle = join(w.directory, 'startup.bundle')
   writeFileSync(bundle, await buildAssembly(assembly))
   unlinkSync(assembly)
@@ -163,7 +163,7 @@ export default async function(input, tools) { return 'Words: ' + await tools['wo
 test('server startup refuses an explicit ceiling change incompatible with an active host Step before listening or advancing the journal', async t => {
   const w = workspace(t)
   const installed = await new HostComponents().open()
-  const {machine, assembly} = await openAssembly(w.state, await buildAssembly('assemblies/text.yaml'), installed, {}, fetch)
+  const {machine, assembly} = await openAssembly(w.state, await buildAssembly('examples/machines/text/machine.yaml'), installed, {}, fetch)
   await machine.start(assembly.entry!.target, 'pending', assembly.entry!.permissions,
     { calls: 8, steps: 16, concurrency: 2, deadline: Date.now() + 10000 })
   const authority = new MachinePermissions(machine.state!)
@@ -181,7 +181,7 @@ test('server startup refuses an explicit ceiling change incompatible with an act
 
 test('changed distribution defaults cannot revoke saved authority or prevent an admitted host Step from completing', async t => {
   const w = workspace(t), installed = await new HostComponents().open()
-  const {machine, assembly} = await openAssembly(w.state, await buildAssembly('assemblies/text.yaml'), installed, {}, fetch)
+  const {machine, assembly} = await openAssembly(w.state, await buildAssembly('examples/machines/text/machine.yaml'), installed, {}, fetch)
   const execution = await machine.start(assembly.entry!.target, 'one two', assembly.entry!.permissions,
     {calls: 8, steps: 16, concurrency: 2, deadline: Date.now() + 10000})
   await machine.close(); await installed.close()
@@ -203,14 +203,14 @@ test('the shipped assistant assembly boots and reopens its idle conversation wit
   const w = workspace(t)
   // Both starts use one immutable revision even while source authoring proceeds.
   const bundle = join(w.directory, 'assistant.bundle')
-  writeFileSync(bundle, await buildAssembly('assemblies/assistant.yaml'))
+  writeFileSync(bundle, await buildAssembly('assemblies/assistant/machine.yaml'))
   const args = ['composition/serve.ts', w.state, '--bundle', bundle]
   const environment = { BERRY_SERVER_TOKEN: token, BERRY_SERVER_PORT: '0', OPENROUTER_API_KEY: 'fixture-not-used' }
   const first = await launch(t, args, environment)
   assert.ok(first.executionId)
   const metadata = await first.request('/machine')
   assert.equal(metadata.executionId, first.executionId)
-  assert.deepEqual(metadata.agents.map((agent: {name: string}) => agent.name).sort(), ['agent_builder', 'assistant'])
+  assert.deepEqual(metadata.agents.map((agent: {name: string}) => agent.name).sort(), ['agent-builder', 'assistant'])
   assert.equal(metadata.agents.every((agent: {available: boolean}) => agent.available), true)
   let view = await first.request('/executions/' + encodeURIComponent(first.executionId))
   for (let attempt = 0; !view.waitingInput && attempt < 100; attempt++) {
@@ -291,7 +291,7 @@ test('the personal assistant continues after SIGKILL with retained context, medi
   })
   const endpoint = `http://127.0.0.1:${(model.address() as { port: number }).port}`
   const bundle = join(w.directory, 'assistant.bundle')
-  writeFileSync(bundle, await buildAssembly('assemblies/assistant.yaml'))
+  writeFileSync(bundle, await buildAssembly('assemblies/assistant/machine.yaml'))
   const args = ['tests/fixtures/assistant-process.ts', w.state, project, endpoint, bundle]
   const first = await launch(t, args), id = first.executionId!, encoded = encodeURIComponent(id)
   const observe = async (owner: typeof first, until: (page: any) => boolean, after = 0) => owner.observe(id, until, after).catch(async error => {

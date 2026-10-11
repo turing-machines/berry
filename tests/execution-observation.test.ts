@@ -10,6 +10,53 @@ import {SystemClock} from '../adapters/clock/system.ts'
 import type {Binding} from '../machine/control/step.ts'
 import type {Json} from '../machine/memory/value.ts'
 import {JavaScript} from '../adapters/code/javascript.ts'
+import {MemoryStore} from '../adapters/stores/memory.ts'
+import {Memory} from '../machine/memory/memory.ts'
+import {exportBundle} from '../machine/memory/bundle.ts'
+import {packageBundle} from '../machine/package.ts'
+import {hostAgentLoader} from './fixtures/host-agent.ts'
+
+test('observations distinguish a rejected proposal from the one admitted operation without parsing diagnostics',async t=>{
+  let dispatches=0
+  const work:Binding={id:'work',version:'1',tool:{definition:{name:'work',description:'One observable effect',
+    input:{type:'object',properties:{value:{type:'string'}},required:['value'],additionalProperties:false}},
+    execute:async()=>{dispatches++;return{isError:false,content:'done'}}}}
+  const owner:Binding={id:'owner',version:'1',definition:{name:'owner',description:'Correct a malformed proposal'},
+    step:({state,results})=>state===null?{state:true,consume:[],calls:[{target:'work',args:{value:'original',async:true},async:true}]}:
+      state===true?{state:false,consume:results.map(item=>item.id),calls:[{target:'work',args:{value:'original'},async:true}]}:
+        {state,consume:results.map(item=>item.id),calls:[],result:results[0]!.outcome}}
+  const machine=await compose(new MemoryStore(),[work,owner],1)
+  t.after(()=>machine.close())
+  const id=await machine.start('owner',undefined,['work'],{calls:4,steps:8,concurrency:1,deadline:Date.now()+30000})
+  assert.equal((await machine.run(id)).status,'completed')
+  const observation=await machine.queries.observe(id,{signal:new AbortController().signal,details:false})
+  assert.equal(dispatches,1)
+  assert.deepEqual(observation.calls.map(call=>({rejected:call.rejected===true,async:call.async,status:call.status})),[
+    {rejected:true,async:true,status:'failed'},{rejected:false,async:true,status:'completed'},
+  ])
+  assert.ok(observation.calls.every(call=>!('args'in call)&&!('outcome'in call)))
+})
+
+for (const broadFirst of [false, true]) test(`candidate inspection uses the admitted preparation instead of the ${broadFirst?'broader':'narrower'} first matching target`, async t => {
+  const worker: Binding = {id:'worker',version:'1',definition:{name:'worker',description:'Identical callable with different preparation grants'},
+    step:({input})=>({state:null,consume:[],calls:[],result:{status:'completed',content:input!}})}
+  const secret: Binding = {id:'secret',version:'1',tool:{definition:{name:'secret',description:'Additional private authority'},
+    execute:async()=>({isError:false,content:null})}}
+  const machine=await compose(new MemoryStore(),[worker,secret],1,{load:hostAgentLoader})
+  t.after(()=>machine.close())
+  const memory=new Memory(),bytes=packageBundle(exportBundle(memory,memory.put({name:'worker',target:'worker',permissions:[]})),
+    {name:'test/inspection-scope',version:'1'},{worker:{entry:'worker',title:'Worker',description:'Controlled candidate'}})
+  const first=await machine.prepare(bytes,broadFirst?['secret']:[]),second=await machine.prepare(bytes,broadFirst?[]:['secret'])
+  const budget={calls:8,steps:16,concurrency:1,timeout:30000}
+  const id=await machine.invoke(second,'worker','retained candidate evidence',{...budget,deadline:Date.now()+budget.timeout})
+  await machine.run(id)
+  const inspect=new Development(developmentAccess(machine),[],budget,new SystemClock()).bindings.find(item=>item.id==='inspect_agent')!
+  assert.ok('tool' in inspect)
+  const result=await inspect.tool.execute({target:id},{id:'inspection',signal:new AbortController().signal})
+  assert.equal(result.isError,!broadFirst,'A matching callable ID cannot substitute another preparation\'s authority')
+  if(broadFirst){assert.equal((result.content as any).root,second);assert.notEqual((result.content as any).root,first)}
+  else assert.doesNotMatch(JSON.stringify(result.content),/retained candidate evidence/)
+})
 
 test('an owner observes only its own child subtree, with paginated actual Tool evidence', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-execution-observation-'))

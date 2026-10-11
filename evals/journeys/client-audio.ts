@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import {setTimeout as delay} from 'node:timers/promises'
-import {cp, readFile, symlink, writeFile} from 'node:fs/promises'
+import {mkdir, readFile, symlink, writeFile} from 'node:fs/promises'
 import {createHash} from 'node:crypto'
-import {basename, dirname, join, resolve} from 'node:path'
+import {dirname, join, resolve} from 'node:path'
 import {fileURLToPath, pathToFileURL} from 'node:url'
 import {execFileSync, fork} from 'node:child_process'
 import type {DesktopSession} from '../windows/session.ts'
@@ -13,6 +13,7 @@ import {packageBundle} from '../../machine/package.ts'
 import {history} from '../../tests/fixtures/client-navigation.ts'
 import {iceEndpoint} from '../../components/webrtc/ice.ts'
 import type {SecretResolver} from '../../machine/secrets.ts'
+import {sourcePath, type Snapshot} from '../snapshot.ts'
 
 export default async function run(session: DesktopSession, input: {diagnose?: boolean; nativeNode?: string; quality?: boolean; stream?: boolean; burst?: boolean; finite?: boolean; externalRelay?: string; expectedRelayAddress?: string} = {}) {
   // Chromium's documented evaluation flags are confined to this isolated launch.
@@ -25,7 +26,19 @@ export default async function run(session: DesktopSession, input: {diagnose?: bo
   // captured subject beside the pinned Windows dependency tree, never Linux
   // optional packages or the user's installed machine.
   const subject = join(session.profile, 'audio-subject')
-  await cp(fileURLToPath(new URL('../../', import.meta.url)), subject, {recursive: true, filter: path => basename(path) !== 'node_modules'})
+  const source = fileURLToPath(new URL('../../', import.meta.url))
+  const captured: Snapshot = JSON.parse(await readFile(join(source, 'snapshot.json'), 'utf8'))
+  assert.equal(createHash('sha256').update(JSON.stringify(captured.files)).digest('hex'), captured.hash)
+  // Qualification adds build outputs, Git metadata and a Linux download-cache
+  // symlink beside the capture. Only original captured files are trial inputs.
+  for (const [name, digest] of Object.entries(captured.files)) {
+    sourcePath(source, name)
+    const bytes = await readFile(join(source, name))
+    assert.equal(createHash('sha256').update(bytes).digest('hex'), digest, 'Captured audio input changed: ' + name)
+    const destination = join(subject, name)
+    await mkdir(dirname(destination), {recursive: true})
+    await writeFile(destination, bytes, {flag: 'wx'})
+  }
   const packaged = resolve(dirname(process.execPath), '../host')
   await symlink(join(packaged, 'node_modules'), join(subject, 'node_modules'), 'junction')
   const production: Record<string, string> = {}
@@ -149,7 +162,8 @@ export default async function run(session: DesktopSession, input: {diagnose?: bo
       const root = await f.machine.prepare(packageBundle(buildComposition([audioSources()[1]!], 'session', [], f.grants),
         {name: 'test/standalone-audio', version: '1'}, {session: {title: 'Standalone audio', description: 'One explicitly connected media use', entry: 'session'}}), f.grants)
       await f.machine.selectInstallation('standalone-audio', 0, root)
-      const agent = (await f.api.info(session.signal)).agents.find(agent => agent.name === 'session')!
+      const agent = (await f.api.info(session.signal)).agents.find(agent => agent.selection?.preparation === root)
+      assert.ok(agent, 'The prepared standalone audio agent must be publicly available')
       assert.equal(agent.conversation, false)
       const instance = await f.api.startAgent(agent.id, 'standalone-audio', session.signal)
       await history(page)

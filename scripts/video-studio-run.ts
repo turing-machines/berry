@@ -5,6 +5,8 @@ import {createHash} from 'node:crypto'
 import {spawn} from 'node:child_process'
 import {stringify} from 'yaml'
 import {HostComponents} from '../composition/components.ts'
+import {distribution} from '../composition/distribution.ts'
+import {FFmpegComponent} from '../components/ffmpeg/component.ts'
 import {buildAssembly, openAssembly, assemblyConfiguration} from '../composition/assembly.ts'
 import {FileStore} from '../adapters/stores/file.ts'
 import {buildManifest, localBuildInput} from '../composition/build.ts'
@@ -31,15 +33,17 @@ const directory = await mkdtemp(join(base, 'video-studio-')), workspace = join(d
 await mkdir(workspace)
 const ffmpeg = process.env.VIDEO_FFMPEG
 const ffprobe = process.env.VIDEO_FFPROBE
+const ffmpegPackage = distribution.selector(FFmpegComponent.package.id, FFmpegComponent.package.revision)
+assert.ok(ffmpegPackage, 'The installed FFmpeg implementation must be published in the distribution')
 if (mode !== 'collect' && (!ffmpeg || !ffprobe)) throw new Error('Set VIDEO_FFMPEG and VIDEO_FFPROBE to explicit executable paths')
 const grants = mode === 'collect' ? ['gemini-media.collect'] : mode === 'render' ? ['ffmpeg.render'] : [
   'get_instance_state', 'set_instance_state', 'get_context', 'read_file', 'inspect_file', 'inspect_services', 'replace_service',
-  ...Object.values(videoStudioConnections), 'openrouter-jev', 'openrouter-gpt-6-luna', 'openrouter-gpt-6-luna-stream']
+  ...Object.values(videoStudioConnections), 'openrouter-jev', 'openrouter-grok-4.7', 'openrouter-grok-4.7-stream']
 await writeFile(join(directory, 'assembly.yaml'), stringify({entry: null,
   capabilities: ['get_instance_state', 'set_instance_state', 'get_context'], permissions: [],
-  packages: [{package: 'berry/vault@1'}, {package: 'berry/retained-files@2'},
-    ...(mode === 'collect' ? [] : [{package: 'berry/local-computer@2'}, {package: 'berry/ffmpeg@1', dependencies: {computer: 'computer'}, config: {ffmpeg, ffprobe}}]),
-    ...(live ? [{package: 'berry/openrouter@2'}] : [])], models: {preference: live ? ['openrouter-gpt-6-luna'] : []},
+  packages: {'berry/vault': {version: '1'}, 'berry/retained-files': {version: '2'},
+    ...(mode === 'collect' ? {} : {'berry/local-computer': {version: '2'}, [ffmpegPackage.slice(0, ffmpegPackage.lastIndexOf('@'))]: {version: ffmpegPackage.slice(ffmpegPackage.lastIndexOf('@') + 1), dependencies: {computer: 'computer'}, config: {ffmpeg, ffprobe}}}),
+    ...(live ? {'berry/openrouter': {version: '2'}} : {})}, models: {preference: live ? ['openrouter-grok-4.7'] : []},
   limits: {calls: 160, steps: 640, concurrency: 2, timeout: 3600000}}))
 const declaration = await buildAssembly(join(directory, 'assembly.yaml'))
 const open = async () => {
@@ -75,7 +79,7 @@ try {
   for (const grant of grants) assert.ok(owner.machine.targets.some(target => target.id === grant), 'Missing supplied target: ' + grant)
   const tools = await channel('components').read(signal())
   await writeFile(join(directory, 'components.json'), JSON.stringify(tools, null, 2))
-  const agent = await buildManifest(resolve('bundles/video-studio/manifest.yaml'), localBuildInput)
+  const agent = await buildManifest(resolve('bundles/video-studio/package.yaml'), localBuildInput)
   await writeFile(join(directory, 'agent.bundle'), agent)
   let prepared: string, entry: string, input: Json
   if (mode === 'collect') {

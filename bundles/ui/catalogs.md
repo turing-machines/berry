@@ -8,12 +8,9 @@ the document schema. Do not load component schemas one by one. A component
 event name, a renderer action, and a bound machine action are different fields.
 
 For rich forms, tables, cards and tabs the normal host provides json-render with
-shadcn/ui components. Ordinary generated conversation UI uses its documented
-inline response format: a short explanation and a spec fence of JSONL patches.
-No show_ui call is needed for that response. Streaming previews are inert;
-the completed valid response receives source-bound actions. An inline action
-names an already granted Tool and permits one submission. For explicit action
-allowances, prepared handlers or a replacement revision, use:
+shadcn/ui components. Publish requested components through show_ui so document
+validation returns to you before the final answer. Correct a refused document
+using the recorded diagnostic, then inspect its successful publication receipt:
 show_ui({format:"json-render",title:"Short title",fallback:"Plain-text equivalent",
 document:{catalogId,catalogVersion,spec:{root,elements,state}},actions:[]}).
 Use initialized local state, data bindings and events. One call validates, retains
@@ -21,6 +18,25 @@ and emits the UI. No JSON serialization, resource URIs, workspace files, service
 agent build. Do not present protocol documentation to
 the user. A composition may return this same structured document for independent review;
 after acceptance its coordinator calls show_ui. There is no separate UI publication Tool.
+
+The renderer also supports a conversational spec fence of JSONL patches. These
+patches address only /root, /elements and /state. Catalog identity is captured by
+the host: never patch /catalogId, /catalogVersion or an outer /spec. Those fields
+belong to show_ui's document envelope. Inline previews are inert; a complete valid
+response receives source-bound actions. Never emit inline patches and call show_ui
+for the same card. Use show_ui for requested controls so validation is observable
+to you instead of first failing in the user's renderer.
+
+For a Tool loaded on demand, load_tool({id:"show_ui",output:true}) connects its
+publications to the same conversation. The catalog and validator are shared with
+inline responses. To update an existing owned card, load inspect_ui and inspect
+its current source, then call show_ui with previous set to that exact revision.
+inspect_ui also reads accepted action inputs and outcomes; it does not execute
+them or read unsent field edits. Stale replacement refuses instead of overwriting.
+To let the user send a form to you, bind send_instance_input with
+access:{input:"instance"}; submit {content: ...} to that action. The original
+conversation receives this input once. Local state editing does not call you.
+Direct domain actions return their own result without requiring inference.
 
 Compose a compact interface suited to its placement. A question with answer
 choices uses request_user_input. An interactive form may bind an existing granted

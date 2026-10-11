@@ -19,6 +19,7 @@ import {hasKeys, isObject} from '../utils/object.ts'
 import {decodeUtf8} from '../utils/utf8.ts'
 import type {Target} from '../machine/control/call.ts'
 import { readDirectory, type Directory } from '../adapters/workspace/directory.ts'
+import {retainedExports} from '../machine/installations.ts'
 
 export const developmentNames = Object.freeze(['build_agent', 'import_package', 'prepare_agent', 'start_agent', 'inspect_agent', 'check_installation', 'install_agent'])
 
@@ -42,7 +43,7 @@ export type BuildFiles = BuildInput & Readonly<{
   read(path: string, signal: AbortSignal): Promise<Readonly<{content: Uint8Array; version: string}>>
 }>
 
-export type DevelopmentAccess = Readonly<Pick<Machine, 'installations' | 'selections' | 'selectInstallation' | 'checkInstallation' | 'admit' | 'prepare' | 'export' | 'invoke' | 'inspect'> & {
+export type DevelopmentAccess = Readonly<Pick<Machine, 'installations' | 'selections' | 'selectInstallation' | 'checkInstallation' | 'admit' | 'prepare' | 'export' | 'invoke' | 'inspect' | 'executionOrigin'> & {
   observe: Machine['queries']['observe']
   atCall: Machine['queries']['atCall']
 }>
@@ -123,7 +124,7 @@ export class Development {
     this.bindings = Object.freeze([
       binding('build_agent', 'Compile and retain a native bundle from its workspace manifest. The manifest owns public agent IDs, titles and descriptions, independently of technical routine names; it may supply agents and reusable exports together. Imports capture exact dependencies, resources capture files, and interfaces use the shared interface contract. External Tool names are resolved against the granted build catalog; requirements are derived. Returns a content root without preparation, installation or execution. Reuse unchanged successful artifacts.'
         + (files ? ` Each captured workspace file is limited to ${files.maxBytes} bytes.` : ' Workspace capture is unavailable on this host.'), {
-        manifest: {type: 'string', description: 'Workspace path to manifest.yaml. For an agent declare package: {name: vendor/bundle, version: "1"} and agents: {public_id: {title: "Agent title", description: "What it does", entry: routine_name}}. IDs stay stable when routines change. Libraries omit agents and use exports. Other fields: imports, resources, interfaces. No root entry, routines, requirements, models or permissions fields. The manifest directory owns source discovery; source/resource paths are relative to it.'},
+        manifest: {type: 'string', description: 'Workspace path to package.yaml. Declare kind: agent, name: vendor/helper, version: "1", title, description and entry directly. One package is one agent; entry names its callable routine. Libraries use kind: library with exports. Components use kind: component and their component declaration. Optional native fields: requires, imports, resources, interfaces, welcome. No agents map, package wrapper, machine permissions or limits. Source and resource paths resolve against the package directory.'},
         version: {type: 'string', description: 'Optional expected manifest file version. A mismatch refuses capture; source and resource files are captured as they are read.'},
       }, ['manifest'], async (args, call) => {
         if (!files) throw new Error('Workspace manifest capture is unavailable')
@@ -161,7 +162,7 @@ export class Development {
           exports: machine.installations.find(item => item.root === root)!.installation.exports,
           content: values, ...(source.definition.interfaces ? {interfaces: source.definition.interfaces} : {}) }
       }),
-      binding('install_agent', 'Select retained content, replace an explicitly identified installation, or remove it with root:null. A package declaring public agents requires the exact prepared root returned by prepare_agent. Its accepted capabilities stay pinned. The receipt returns the selected content root, optional preparation identity, and agents: the public agent IDs now listed for this selection. Libraries, data and removals return agents:[]. To deliver an agent, select its prepared root and check that agents includes the requested manifest ID. Package updates retain their distribution name. New installations use version:0. Selection never starts, stops or modifies existing work or data.', {
+      binding('install_agent', 'Select retained content, replace an explicitly identified installation, or remove it with root:null. A package declaring public agents requires the exact prepared root returned by prepare_agent. Its accepted capabilities stay pinned. The receipt returns the selected content root, optional preparation identity, and agents: the public agent IDs now listed for this selection. Libraries, data and removals return agents:[]. To deliver an agent, select its prepared root and check the returned public agent name, derived from the package name. Package updates retain their distribution name. New installations use version:0. Selection never starts, stops or modifies existing work or data.', {
         id: {type: 'string', description: 'Stable local selection ID. For a new selection, use a short stable name or its first installation root; updates retain the inspected ID.'},
         version: {type: 'integer', minimum: 0, description: 'Expected version returned by inspection or prior selection; 0 creates a selection.'},
         root: {description: 'Retained content/package root, exact accepted prepared root to also expose its capabilities, or null to remove the selection.'},
@@ -174,7 +175,7 @@ export class Development {
         const agents = Object.keys(machine.installations.find(item => item.root === selection.preparation)?.agents ?? {})
         return {...selection, agents}
       }),
-      binding('check_installation', 'Check the exact proposed install_agent selection without changing membership. Packages declaring agents require an accepted prepared root; updates keep the distribution name and the current selection version (0 for a new ID). Returns selection: the unchanged {id, version, root} arguments to install; recorded: its selected content root and optional preparation; and agents: the public manifest IDs it would list, or [] for library/data content. Use this receipt to verify that the intended agent will be installed. No work is started and no selection is changed.', {
+      binding('check_installation', 'Check the exact proposed install_agent selection without changing membership. Packages declaring agents require an accepted prepared root; updates keep the distribution name and the current selection version (0 for a new ID). Returns selection: the unchanged {id, version, root} arguments to install; recorded: its selected content root and optional preparation; and agents: the public agent names it would list, or [] for library/data content. Use this receipt to verify that the intended agent will be installed. No work is started and no selection is changed.', {
         id: {type: 'string', description: 'Stable local selection ID, as for install_agent.'},
         version: {type: 'integer', minimum: 0, description: 'Expected current version of that selection; 0 for a selection that does not exist yet.'},
         root: {type: 'string', description: 'Retained content/package root or exact accepted prepared root, copied unchanged from its receipt.'},
@@ -290,7 +291,6 @@ export class Development {
         // The exact prepared export and grants establish inspection scope. The
         // request's transport prefix is an opaque deduplication identity, not
         // authority: site, process and direct starts have the same evidence.
-        const installed = machine.installations.find(item => item.installation.exports.some(entry => entry.target === rootExecution.target.id))
         let caller: Awaited<ReturnType<DevelopmentAccess['atCall']>> | undefined
         try { caller = await machine.atCall(call.id) } catch { /* A direct host invocation may have no recorded caller. */ }
         if (caller?.calls.some(item => item.childId === execution.id)) {
@@ -302,11 +302,15 @@ export class Development {
             ...(args.after === undefined ? {} : {after: args.after as number})})
           return args.evidence !== false ? present(view) : view
         }
-        if (!installed) throw new Error('Execution is not an owned child or an invocation of a prepared export. Inspection did not start or change work. Use a prepared root or the exact executionId from an authorized start receipt. Your current execution, parent and sibling IDs in feedback are provenance, not inspection authority; use the supplied report and your recorded Tool results instead.')
-        authorized(installed.root)
+        const origin = machine.executionOrigin(rootExecution.id)
+        const original = retainedExports(machine.installations, {...rootExecution, ...(origin === undefined ? {} : {origin})})
+        if (!original.length) throw new Error('Execution is not an owned child or an invocation of a prepared export. Inspection did not start or change work. Use a prepared root or the exact executionId from an authorized start receipt. Your current execution, parent and sibling IDs in feedback are provenance, not inspection authority; use the supplied report and your recorded Tool results instead.')
+        const permitted = original.filter(({prepared}) => prepared.installation.permissions.every(id => grants.includes(id)))
+        if (!permitted.length) throw new Error('The execution\'s original preparation is outside the development grant. Use get_machine for current public activity; a matching callable in another preparation does not grant inspection.')
         const view = await machine.observe(execution.id, { signal: call.signal, wait: 30000, details: {exclude: ['generate', 'classify']},
           ...(args.after === undefined ? {} : { after: args.after as number }) })
-        return {root: installed.root, ...(args.evidence !== false ? present(view) : view)}
+        const roots = [...new Set(permitted.map(item => item.prepared.root))]
+        return {...(roots.length === 1 ? {root: roots[0]!} : {preparations: roots}), ...(args.evidence !== false ? present(view) : view)}
       }),
     ])
   }
@@ -368,5 +372,6 @@ export function developmentAccess(machine: Machine): DevelopmentAccess {
     admit: machine.admit.bind(machine), prepare: machine.prepare.bind(machine),
     export: machine.export.bind(machine), invoke: machine.invoke.bind(machine),
     inspect: machine.inspect.bind(machine), observe: machine.queries.observe, atCall: machine.queries.atCall,
+    executionOrigin: machine.executionOrigin.bind(machine),
   })
 }

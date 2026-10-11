@@ -37,7 +37,7 @@ reopen with the same state and compatible configuration to retain work.
 `assemblies/machine.yaml` starts without an agent or inference and provides code,
 word-count and State operations. For models or process/UI capabilities, select
 needed catalog connections and components in an assembly, with explicit grants.
-`assemblies/agent-builder.yaml` shows the available authoring composition and its
+`examples/machines/agent-builder/machine.yaml` shows the available authoring composition and its
 resources. Do not grant its whole list just because an example uses it. Selected
 provider connections need credentials in the host environment.
 
@@ -164,54 +164,40 @@ choices fail before inference. Configuration calls share the normal budget and
 recovery; accepted retries keep their decision. Without `configure`, execution
 uses the ordinary defaults with no configuration call.
 
-Write manifest.yaml beside its source tree. Its directory bounds source discovery;
+Write package.yaml beside its source tree. Its directory bounds source discovery;
 no main.md is required. External Tool requirements are derived against the build
 catalog. CLI build obtains that catalog from the connected machine or
 --catalog @targets.json offline. In-machine build_agent accepts
-{manifest: "app/manifest.yaml"} with an optional manifest file version. Both use
+{manifest: "app/package.yaml"} with an optional manifest file version. Both use
 the same compiler and exact closure.
 
 Example:
 
 ```yaml
-package:
-  name: example/notebook
-  version: "1"
-agents:
-  notebook:
-    title: Notebook
-    description: Organize notes and answer questions about them.
-    entry: main
+kind: agent
+name: example/notebook
+version: "1"
+title: Notebook
+description: Organize notes and answer questions about them.
+entry: main
 exports:
   - analyze
 ```
 
-The agents map owns stable public IDs, titles and descriptions. Each entry names
-a local callable routine by its technical frontmatter name. Several agents may
-share a routine; changing an implementation name does not change a public ID.
-Routine frontmatter describes the callable contract, not the agent's identity.
-Selecting a prepared package lists its declared agents. Their entries are public
-exports automatically. Additional exports, such as UI action handlers, stay
-callable without appearing as agents. Omitting agents builds a library or data
-bundle. A package can combine agents, library exports, skills and resources.
-There is no root entry field.
+The package declares one agent. Its name is the stable public identity; entry
+names a local callable routine. title and description describe the agent, while
+routine frontmatter describes the callable contract. Additional exports, helpers,
+instructions and resources remain content of this package. There is no agents
+map, nested package metadata or separate authored agent ID. A library declares
+kind: library, name, version and explicit exports, without an agent entry.
 `imports` selects another manifest, bundle file or retained root and optionally a public export. Exactly one of `manifest`, `bundle` or `root` is required alongside its local `name`. `resources` packages files
 with `uri`, `mimeType`, and `path`; `interfaces` declares optional packaged offers.
 No models, grants or execution budgets belong in this source manifest. Those are
 selected by the receiving machine/preparation. Model connection IDs need not be
 hardcoded into a portable composition.
 
-Agent declarations require package metadata. Libraries may also name a release:
-
-```yaml
-package:
-  name: example/food-diary
-  version: 1.0.0
-```
-
-Package name/version describe distribution; agent IDs identify public offerings;
-each agent's entry identifies its callable implementation. Selection IDs are
-local installation slots, and exact addresses identify retained bytes.
+Every package declares its distribution name and version. Exact addresses identify
+captured content; accepted execution/selection records retain their own identity.
 Imports may reference a packaged library. The built closure captures its exact
 content; preparation never resolves version labels or downloads dependencies.
 `pack <file-or-https-url> <bundle> --format skill --package <JSON>` captures a
@@ -233,7 +219,7 @@ All CLI responses are JSON; use `node clients/cli/main.ts` to omit npm's banner
 when a script parses stdout.
 
 ```sh
-npm run cli -- build examples/echo/manifest.yaml /tmp/echo-v1.bundle
+npm run cli -- build examples/echo/package.yaml /tmp/echo-v1.bundle
 npm run cli -- admit /tmp/echo-v1.bundle
 npm run cli -- prepare <content-root> --permissions '[]'
 npm run cli -- invoke <prepared-root> echo --request-id echo-v1-1 --input '{"name":"Ada"}'
@@ -298,10 +284,9 @@ Keep artifacts and reports in the chosen workspace. Stop only resources started
 for this task. Report what ran, which revision, observed outcome, and any remaining
 limits. A scripted/fake model test proves mechanics, not live model task quality.
 
-Host assemblies select components and bundles in one packages list, for example
-`packages: [{id: notes, package: ./notebook/manifest.yaml}]`. Assembly entry names
-an installation with one public agent, or `notes#notebook` to choose a specific
-agent. It may also name a configured host Step or be null; startup:true requests
+machine.yaml selects packages in a map keyed by package name, for example
+`packages: {example/notebook: {version: "1", source: ./notebook/package.yaml}}`.
+Optional entry names one package or a configured host Step; startup:true requests
 its launch. Machine defaults initialize once. Reopening never reinstalls a
-user-removed selection or replaces a user-selected revision. Content edits require
+user-removed selection or replaces a selected revision. Content edits require
 an explicit new build/preparation/selection. Installation grants no authority.

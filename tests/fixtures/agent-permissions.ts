@@ -20,20 +20,28 @@ export const permissionDocument = {catalogId: descriptor.id, catalogVersion: des
     reason: 'Use Higgsfield to make imagery for the NOCTURNE website.', suggestedTools: ['higgsfield.mcp'],
   }}}}}
 
+// Shape of the observed Builder failure: catalog envelope fields were patched
+// into an inline spec. Retain the invalid response; never silently repair it.
+export const malformedPermissionText = 'Higgsfield is connected; this conversation still needs permission.\n```spec\n'
+  + Object.entries({...permissionDocument.spec, catalogId: descriptor.id, catalogVersion: descriptor.version})
+    .map(([key, value]) => JSON.stringify({op: 'add', path: '/' + key, value})).join('\n')
+  + '\n```\nSign-in and conversation access are separate.'
+
 // Real preparation, native model, publication, Host and HTTP. Only provider
 // inference and the external Higgsfield effect are controlled.
 export async function agentPermissionsFixture(store = new MemoryStore(), timeout = 60000,
-  code: CodeRuntime & {close(): Promise<void>} = new JavaScript()) {
+  code: CodeRuntime & {close(): Promise<void>} = new JavaScript(), ceiling: readonly string[] | (() => readonly string[]) = permittedTools) {
   const clock = new SystemClock(), requests: any[] = [], effects: string[] = []
   let ui!: UIHost, hold: ReturnType<typeof Promise.withResolvers<void>> | undefined
-  let stage: 'remember' | 'publish' | 'load' | 'invoke' | 'answer' = 'remember'
+  let stage: 'remember' | 'malformed' | 'publish' | 'load' | 'invoke' | 'answer' = 'remember'
   const catalog = models([new OpenRouterComponent()], {openrouter: 'controlled'}, async (_url, init) => {
     const request = JSON.parse(String(init!.body)); requests.push(request)
     if (hold) await hold.promise
     let message: any = {role: 'assistant', content: 'Remembered the NOCTURNE website.'}
     const call = (name: string, args: unknown) => ({role: 'assistant', content: null,
       tool_calls: [{id: 'fixture-' + requests.length, type: 'function', function: {name, arguments: JSON.stringify(args)}}]})
-    if (stage === 'publish') {
+    if (stage === 'malformed') {stage = 'answer'; message = {role: 'assistant', content: malformedPermissionText}}
+    else if (stage === 'publish') {
       stage = 'answer'
       message = call('show_ui', {format: 'json-render', title: 'Website Tool access', fallback: 'Choose access for the website conversation.',
         document: JSON.stringify(permissionDocument), actions: []})
@@ -52,7 +60,7 @@ export async function agentPermissionsFixture(store = new MemoryStore(), timeout
       input: {type: 'object', properties: {}, additionalProperties: false}}, execute: async () => {
       effects.push('balance'); return {isError: false, content: {balance: 17}}
     }}}]
-  }, 2, {clock, load: compositionLoader(catalog, permittedTools, code)})
+  }, 2, {clock, load: compositionLoader(catalog, ceiling, code)})
   const bytes = packageBundle(buildComposition([{path: 'main.md', content: `---
 name: main
 description: Keep the website context and use explicitly granted Tools.

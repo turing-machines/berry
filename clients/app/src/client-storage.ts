@@ -1,9 +1,4 @@
-export interface Storage {
-  read(key: string): Promise<string | null>
-  write(key: string, value: string): Promise<void>
-  keys?(): Promise<readonly string[]>
-}
-
+import type {Storage} from '../../shared/storage.ts'
 /** Adopt an endpoint-scoped preference once. The machine identity owns new keys. */
 export async function readClientState(storage: Storage, key: string, origin: string): Promise<string | null> {
   const current = await storage.read(key)

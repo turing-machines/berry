@@ -1,8 +1,10 @@
+import type {Storage} from '../../shared/storage.ts'
+import {ObservableState} from '../../shared/state.ts'
 import type {Json} from '../../../machine/memory/value.ts'
 import {readAccount, type Account} from '../../../server/account.ts'
-import {record} from '../../../server/protocol.ts'
+import {immutable, record} from '../../../server/protocol.ts'
 import {readHostedConnection, readHostedMachine, readHosting, readMachine, readMachinePage} from '@berry/cloud-client/machines'
-import type {Storage} from './client-storage.ts'
+
 
 function origin(value: unknown): string {
   if (typeof value !== 'string' || value.length > 256) throw new Error('Enter a Cloud server origin')
@@ -19,41 +21,40 @@ class Failure extends Error {
 }
 export type BrowserAccountSnapshot = Readonly<{value: Account; connected: boolean; working: boolean; authenticated: boolean; signingOut: boolean; error: string}>
 
+function emptyAccount(current: string, initial: string, version: number, phase: string): Account {
+  return {contract: 'berry-cloud-account-v1', origin: current, phase, message: phase === 'signed-out' ? 'Sign in to Berry.' : 'Checking your account…', busy: false, access: null,
+    server: {version, origin: current, reopenRequired: false, choices: [{label: 'Berry Cloud', origin: initial}]}}
+}
+
 /** One browser's account observation and pending UI intents. Better Auth owns
  * the host-only HttpOnly cookie; no human credential enters client storage.
  * This projection grants no machine access and never creates a local machine. */
-export class BrowserAccount {
+export class BrowserAccount extends ObservableState<BrowserAccountSnapshot> {
   readonly #request: typeof fetch
   readonly #storage: Storage
   readonly #initial: string
   readonly #returnOrigin: string
   readonly #stop = new AbortController()
-  readonly #listeners = new Set<() => void>()
   #origin: string
   #session: {id: string; subject: string; until: number} | undefined
-  #value: BrowserAccountSnapshot
   #version = 0
   #initialized = false
   constructor(defaultOrigin: string, returnOrigin: string, storage: Storage, request: typeof fetch = fetch) {
-    this.#origin = this.#initial = origin(defaultOrigin); this.#returnOrigin = origin(returnOrigin)
+    const initial = origin(defaultOrigin)
+    super({value: emptyAccount(initial, initial, 0, 'saved'), connected: false, authenticated: false, working: false, signingOut: false, error: ''})
+    this.#origin = this.#initial = initial; this.#returnOrigin = origin(returnOrigin)
     this.#storage = storage; this.#request = request
-    this.#value = {value: this.#empty('saved'), connected: false, authenticated: false, working: false, signingOut: false, error: ''}
   }
-  canSelectServer = (): boolean => !this.#session && !this.#value.authenticated && !this.#value.signingOut
-  snapshot = (): BrowserAccountSnapshot => this.#value
-  subscribe = (listener: () => void): (() => void) => {this.#listeners.add(listener); return () => this.#listeners.delete(listener)}
-  close(): void {this.#stop.abort(); this.#listeners.clear(); this.#session = undefined}
-  #empty(phase: string): Account {
-    return {contract: 'berry-cloud-account-v1', origin: this.#origin, phase, message: phase === 'signed-out' ? 'Sign in to Berry.' : 'Checking your account…', busy: false, access: null,
-      server: {version: this.#version, origin: this.#origin, reopenRequired: false, choices: [{label: 'Berry Cloud', origin: this.#initial}]}}
-  }
+  canSelectServer = (): boolean => !this.#session && !this.state.authenticated && !this.state.signingOut
+  close(): void {this.#stop.abort(); this.clearSubscribers(); this.#session = undefined}
+  #empty(phase: string): Account {return emptyAccount(this.#origin, this.#initial, this.#version, phase)}
   #publish(update: Partial<BrowserAccountSnapshot>): void {
     this.#stop.signal.throwIfAborted()
-    this.#value = {...this.#value, ...update}
-    for (const listener of this.#listeners) listener()
+    this.publish(update)
   }
   async #http(path: string, method = 'GET', input?: Json, session: {id: string} | null | undefined = this.#session, target = this.#origin): Promise<unknown> {
     const signal = AbortSignal.any([this.#stop.signal, AbortSignal.timeout(15000)])
+    signal.throwIfAborted()
     const response = await this.#request(target + path, {method, credentials: 'include', cache: 'no-store', redirect: 'error', signal,
       headers: {...(session ? {'x-berry-session-id': session.id} : {}), ...(input === undefined ? {} : {'content-type': 'application/json'})},
       ...(input === undefined ? {} : {body: JSON.stringify(input)})})
@@ -81,7 +82,7 @@ export class BrowserAccount {
     return {id: session.id, subject: user.id, until, profile: {email: user.email, name: user.name}}
   }
   #logoutKey(): string {return `cloud-browser/${this.#origin}/signout`}
-  #key(kind: string, accountId = this.#value.value.accountId): string {
+  #key(kind: string, accountId = this.state.value.accountId): string {
     if (!uuid(accountId)) throw new Error('Refresh the original account first')
     return `cloud-browser/${this.#origin}/${accountId}/${kind}`
   }
@@ -89,6 +90,7 @@ export class BrowserAccount {
     const session = this.#readSession(await this.#http('/api/auth/get-session?disableRefresh=true&disableCookieCache=true', 'GET', undefined, undefined))
     if (!session) {this.#session = undefined; await this.#storage.write(this.#logoutKey(), 'null'); this.#publish({value: this.#empty('signed-out'), authenticated: false, connected: true, signingOut: false}); return}
     const signout = await this.#storage.read(this.#logoutKey())
+    this.#stop.signal.throwIfAborted()
     if (signout && signout !== 'null') {
       this.#session = signout === session.id ? session : undefined
       this.#publish({value: {...this.#empty(this.#session ? 'disconnecting' : 'expired'), message: 'The earlier sign-out was not confirmed. Finish it before continuing.'}, connected: true, authenticated: false, signingOut: !!this.#session})
@@ -106,7 +108,7 @@ export class BrowserAccount {
     const pending = JSON.parse(await this.#storage.read(this.#key('purchase', account.id)) ?? 'null') as unknown
     const pendingSubscription = JSON.parse(await this.#storage.read(this.#key('subscription', account.id)) ?? 'null') as unknown
     const hosting = JSON.parse(await this.#storage.read(this.#key('hosting', account.id)) ?? 'null') as unknown
-    const previous = this.#value.value
+    const previous = this.state.value
     const observedMachines = previous.origin === this.#origin && previous.accountId === account.id ? previous.hosting?.data ?? null : null
     const value = readAccount({...this.#empty('connected'), message: 'Your account is connected.', accountId: account.id, email: current.profile.email,
       profile: current.profile, verifiedAt: new Date().toISOString(), quotas: data.quotas, periods: data.periods, catalog, billing,
@@ -114,13 +116,13 @@ export class BrowserAccount {
     this.#publish({value, connected: true, authenticated: true, signingOut: false})
   }
   async #machines(input: Record<string, Json>): Promise<void> {
-    const accountId = this.#value.value.accountId
+    const accountId = this.state.value.accountId
     if (!uuid(accountId) || input.after !== undefined && !uuid(input.after) || input.id !== undefined && !uuid(input.id)) throw new Error('Select an owned machine')
     const after = typeof input.after === 'string' ? input.after : null
     const profile = readHosting(await this.#http('/api/hosting'))
     const machines = readMachinePage(await this.#http('/api/machines' + (after ? '?after=' + after : '')), accountId, after)
     const selected = typeof input.id === 'string' ? readHostedMachine(await this.#http('/api/hosted-machines/' + input.id), accountId, input.id) : null
-    this.#publish({value: readAccount({...this.#value.value, hosting: {...this.#value.value.hosting, data: {profile, machines, next: machines.length === 50 ? machines.at(-1)!.id : null, selected}, fresh: true, message: ''}})})
+    this.#publish({value: readAccount({...this.state.value, hosting: {...this.state.value.hosting, data: {profile, machines, next: machines.length === 50 ? machines.at(-1)!.id : null, selected}, fresh: true, message: ''}})})
   }
   async #action(input: Record<string, Json>): Promise<unknown> {
     const action = input.action
@@ -157,7 +159,7 @@ export class BrowserAccount {
       // of a developer's saved alternate server. Never forward reset authority.
       await this.#http('/api/auth/reset-password', 'POST', {token: input.token, newPassword: input.password}, null, this.#initial)
       if (this.#origin === this.#initial) {this.#session = undefined; this.#publish({authenticated: false, signingOut: false, connected: true, value: this.#empty('signed-out')})}
-      this.#publish({value: {...this.#value.value, feedback: 'success', message: 'Your password was changed. Sign in with your new password.'}})
+      this.#publish({value: {...this.state.value, feedback: 'success', message: 'Your password was changed. Sign in with your new password.'}})
       return
     }
     if (!this.#session || this.#session.until <= Date.now()) throw new Failure(401)
@@ -168,7 +170,7 @@ export class BrowserAccount {
       this.#session = undefined
       await this.#refresh(); return
     }
-    if (!this.#value.value.accountId) throw new Failure(401)
+    if (!this.state.value.accountId) throw new Failure(401)
     if (action === 'account-export') {
       if (typeof input.section !== 'string' || typeof input.after !== 'string') throw new Error('Select an account export page')
       return this.#http('/api/account/export?section=' + encodeURIComponent(input.section) + '&after=' + encodeURIComponent(input.after))
@@ -188,7 +190,7 @@ export class BrowserAccount {
     if (action === 'catalog') {
       if (typeof input.after !== 'string' || !input.after || input.after.length > 256) throw new Error('Select the current catalog page')
       const catalog = await this.#http('/api/catalog?after=' + encodeURIComponent(input.after))
-      this.#publish({value: readAccount({...this.#value.value, catalog})}); return
+      this.#publish({value: readAccount({...this.state.value, catalog})}); return
     }
     if (action === 'billing-refresh') {
       await this.#http('/api/billing/refresh', 'POST', {}); await this.#refresh(); return
@@ -206,12 +208,12 @@ export class BrowserAccount {
         ...(input.priceId ? {priceId: input.priceId} : {})}, key = this.#key('subscription'), saved = await this.#storage.read(key)
       if (saved && saved !== 'null' && saved !== JSON.stringify(proposal)) throw new Error('Resume the original saved subscription request first')
       if (!saved || saved === 'null') await this.#storage.write(key, JSON.stringify(proposal))
-      this.#publish({value: readAccount({...this.#value.value, pendingSubscription: proposal})})
+      this.#publish({value: readAccount({...this.state.value, pendingSubscription: proposal})})
       const {change, ...terms} = proposal
       try {await this.#http('/api/billing/changes', 'POST', {...terms, action: change!})}
       catch (error) {
         if (error instanceof Failure && error.status === 409) {
-          await this.#storage.write(key, 'null'); this.#publish({value: {...this.#value.value, pendingSubscription: null}})
+          await this.#storage.write(key, 'null'); this.#publish({value: {...this.state.value, pendingSubscription: null}})
         }
         throw error
       }
@@ -222,7 +224,7 @@ export class BrowserAccount {
       const proposal = {id: input.id, priceId: input.priceId}, key = this.#key('purchase'), saved = await this.#storage.read(key)
       if (saved && saved !== 'null' && saved !== JSON.stringify(proposal)) throw new Error('Resume the original saved purchase first')
       if (!saved || saved === 'null') await this.#storage.write(key, JSON.stringify(proposal))
-      this.#publish({value: {...this.#value.value, pendingPurchase: proposal}})
+      this.#publish({value: {...this.state.value, pendingPurchase: proposal}})
       await this.#http('/api/billing/checkouts', 'POST', {...proposal, presentation: 'embedded_page'})
       await this.#storage.write(key, 'null'); await this.#refresh(); return
     }
@@ -238,12 +240,12 @@ export class BrowserAccount {
     if (action === 'machines-refresh') {await this.#machines(input); return}
     if (action === 'application-select') {
       if (!uuid(input.id)) throw new Error('Select an owned hosted machine')
-      const selected = readMachine(await this.#http('/api/application', 'POST', {machineId: input.id}), this.#value.value.accountId)
+      const selected = readMachine(await this.#http('/api/application', 'POST', {machineId: input.id}), this.state.value.accountId)
       if (selected.id !== input.id) throw new Error('Application destination changed')
       return selected
     }
     if (action === 'open' || action === 'open-status') {
-      const accountId = this.#value.value.accountId
+      const accountId = this.state.value.accountId
       if (!uuid(accountId)) throw new Error('Refresh the original account first')
       const id = action === 'open'
         ? readMachine(await this.#http('/api/application', 'POST', {}), accountId).id : input.id
@@ -257,7 +259,7 @@ export class BrowserAccount {
     if (action === 'machine-access') {
       if (!uuid(input.id)) throw new Error('Select an owned hosted machine')
       return readHostedConnection(await this.#http(`/api/hosted-machines/${input.id}/access`, 'POST', {}),
-        {origin: this.#origin, accountId: this.#value.value.accountId, machineId: input.id})
+        {origin: this.#origin, accountId: this.state.value.accountId, machineId: input.id})
     }
     if (['machines-create', 'machines-desire', 'machines-resume', 'machines-dismiss'].includes(String(action))) {
       const key = this.#key('hosting'), raw = await this.#storage.read(key)
@@ -268,39 +270,41 @@ export class BrowserAccount {
       }
       if (action !== 'machines-resume') {
         if (saved) throw new Error('Resume or inspect the original request first')
-        saved = {accountId: this.#value.value.accountId, requestId: crypto.randomUUID(), input}
+        saved = {accountId: this.state.value.accountId, requestId: crypto.randomUUID(), input}
         await this.#storage.write(key, JSON.stringify(saved))
       }
-      if (!saved || saved.accountId !== this.#value.value.accountId) throw new Error('No request for this account')
+      if (!saved || saved.accountId !== this.state.value.accountId) throw new Error('No request for this account')
       const request = record(saved.input, 'hosting request'), create = request.action === 'machines-create'
       if (!uuid(request.id) || (create ? typeof request.profileRevision !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(request.profileRevision)
         : request.action !== 'machines-desire' || !['running', 'stopped'].includes(String(request.desired)) || typeof request.expectedRevision !== 'string' || !/^[1-9][0-9]{0,18}$/.test(request.expectedRevision))) throw new Error('Invalid saved machine request')
-      this.#publish({value: readAccount({...this.#value.value, hosting: {...this.#value.value.hosting, pending: saved, fresh: false}})})
+      this.#publish({value: readAccount({...this.state.value, hosting: {...this.state.value.hosting, pending: saved, fresh: false}})})
       const result = readMachine(await this.#http(create ? '/api/hosted-machines' : `/api/hosted-machines/${request.id}/desired`, create ? 'POST' : 'PUT',
-        create ? {id: request.id, profileRevision: String(request.profileRevision)} : {expectedRevision: String(request.expectedRevision), desired: String(request.desired)}), this.#value.value.accountId!, request.id)
+        create ? {id: request.id, profileRevision: String(request.profileRevision)} : {expectedRevision: String(request.expectedRevision), desired: String(request.desired)}), this.state.value.accountId!, request.id)
       if (result.kind !== 'hosted' || !create && (result.desired !== request.desired || BigInt(result.revision) !== BigInt(String(request.expectedRevision)) + 1n)) throw new Error('Machine acknowledgement did not match the retained request')
       await this.#storage.write(key, 'null'); await this.#refresh(); await this.#machines({id: request.id}); return
     }
     throw new Error('This action requires a connected machine')
   }
   act = async (input: Json): Promise<Json | undefined> => {
-    if (this.#value.working || this.#stop.signal.aborted) return
-    this.#publish({working: true, error: ''})
+    if (this.state.working || this.#stop.signal.aborted) return
     try {
+      input = immutable(input)
+      this.#publish({working: true, error: ''})
       if (!this.#initialized) {
         const selected = await this.#storage.read('cloud-browser/server')
+        this.#stop.signal.throwIfAborted()
         if (selected !== null) this.#origin = origin(selected)
         this.#initialized = true
       }
       const result = await this.#action(record(input, 'account action') as Record<string, Json>)
-      return (result ?? this.#value.value) as Json
+      return (result ?? this.state.value) as Json
     } catch (error) {
       if (this.#stop.signal.aborted) return
       const refused = error instanceof Failure && [401, 403].includes(error.status)
       const refreshing = !!input && typeof input === 'object' && !Array.isArray(input) && 'action' in input && ['refresh', 'session', 'resume'].includes(String(input.action))
       if (refused) this.#session = undefined
       this.#publish({connected: true, error: error instanceof Failure ? error.message : 'The action was not confirmed. Refresh before resuming a saved request.',
-        ...(refused ? {authenticated: false, signingOut: false, value: this.#empty('expired')} : !this.#value.authenticated || refreshing ? {authenticated: false, value: {...this.#empty(this.#value.signingOut ? 'disconnecting' : 'unavailable'), message: 'Cloud could not be reached. Check your connection and retry.'}} : {})})
+        ...(refused ? {authenticated: false, signingOut: false, value: this.#empty('expired')} : !this.state.authenticated || refreshing ? {authenticated: false, value: {...this.#empty(this.state.signingOut ? 'disconnecting' : 'unavailable'), message: 'Cloud could not be reached. Check your connection and retry.'}} : {})})
       return undefined
     } finally {if (!this.#stop.signal.aborted) this.#publish({working: false})}
   }

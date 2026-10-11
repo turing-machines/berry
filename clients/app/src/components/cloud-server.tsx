@@ -1,8 +1,10 @@
+import {Notice} from '../ui/notice.tsx'
 import {useEffect, useState, type ReactNode} from 'react'
-import {Text, TextInput, View} from 'react-native'
+import {Text, View} from 'react-native'
+import {TextField} from '../ui/text-field.tsx'
 import type {Account, AccountController} from '../account.ts'
-import {useTheme} from '../theme.tsx'
-import {Button} from './button.tsx'
+import {useTheme} from '../ui/theme.tsx'
+import {Button} from '../ui/button.tsx'
 import {Dialog} from '../platform/dialog'
 
 /** The same secondary settings surface on web, desktop and native clients. */
@@ -54,13 +56,12 @@ export function CloudServer({account, apply}: {account: AccountController; apply
       {!signedOut && <Text style={{color: color.secondary, lineHeight: 21}}>Sign out before changing servers.</Text>}
       {server.choices.map(choice => <Button key={choice.origin} label={choice.label} disabled={disabled || !signedOut}
         primary={origin === choice.origin} onPress={() => setOrigin(choice.origin)} />)}
-      <TextInput accessibilityLabel="Cloud server address" value={origin} onChangeText={setOrigin} editable={!disabled && signedOut}
+      <TextField accessibilityLabel="Cloud server address" value={origin} onChangeText={setOrigin} editable={!disabled && signedOut}
         autoCapitalize="none" autoCorrect={false} keyboardType="url" maxLength={256}
-        style={{padding: 12, borderWidth: 1, borderColor: color.border, borderRadius: 10, color: color.ink, backgroundColor: color.surface}} />
-      <Text style={{color: color.secondary, fontSize: 12, lineHeight: 18}}>{account.scope === 'browser' ? 'Use an HTTPS address. The server must allow this web application. Loopback development addresses refer to this device.' : "Use an HTTPS address. Dev Cloud at 127.0.0.1 runs on the machine's host."}</Text>
+        description={account.scope === 'browser' ? 'Use an HTTPS address. The server must allow this web application. Loopback development addresses refer to this device.' : "Use an HTTPS address. Dev Cloud at 127.0.0.1 runs on the machine's host."} />
       <Button label={apply ? 'Save and reconnect' : 'Save server'} primary disabled={disabled || !signedOut || !origin.trim() || origin.trim() === server.origin}
         onPress={() => {void select()}} />
     </>}
-    {!!error && <Text accessibilityRole="alert" style={{color: color.danger}}>{error}</Text>}
+    {!!error && <Notice>{error}</Notice>}
   </View>
 }

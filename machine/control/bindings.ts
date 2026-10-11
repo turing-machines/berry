@@ -53,6 +53,7 @@ export class Bindings {
           ...(binding.tool.observe ? {observe: binding.tool.observe.bind(binding.tool)} : {}),
           ...(binding.tool.recover ? {recover: binding.tool.recover.bind(binding.tool)} : {}) }) })
         : Object.freeze({ ...common, definition: target.definition, step: binding.step.bind(binding),
+          ...(binding.interrupt ? {interrupt: binding.interrupt.bind(binding)} : {}),
           ...(binding.describeState ? { describeState: binding.describeState.bind(binding) } : {}),
           ...(binding.resume ? { resume: binding.resume.bind(binding), ...(binding.sourceUpdates ? {sourceUpdates: true as const} : {}) } : {}) })
       added.set(key, previous ?? added.get(key) ?? Object.freeze({ target, implementation }))

@@ -46,7 +46,7 @@ export default scenario({id: 'workflow-reconciliation', version: '1', boundary: 
   async run(context) {
     const seed = Number(context.input.seed ?? 1)
     assert.ok(Number.isSafeInteger(seed) && seed >= 1 && seed <= 1000000)
-    const driver = await MachineDriver.open(context, 'assemblies/agent-builder.yaml')
+    const driver = await MachineDriver.open(context, 'examples/machines/agent-builder/machine.yaml')
     const conversation = await openBuilder(context, driver)
     const first = await deliver(context, driver, conversation, 'create', goal, 'accounts_reconciler')
     const checks: string[] = []

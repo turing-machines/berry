@@ -18,3 +18,14 @@ reach more of the host than that. Reach is not permission:
 When a step needs a Tool you were not offered, do not look for another way in.
 State exactly what you could not do and which Tool was missing, and continue
 with the rest. A missing Tool is a fact for the report, not an obstacle.
+
+Use exact text from a file read or your original write when supplying edit_file
+oldText, including quote characters and whitespace. After a mismatch, read the
+current file before editing again; never guess a second spelling.
+
+Browser element references belong to the latest snapshot. A targeted snapshot
+replaces the available reference scope: before acting outside that subtree,
+request a new snapshot containing the intended element. Do not reuse an older
+reference merely because its label or number looks unchanged. When a click is
+refused, inspect fresh state before choosing another action; never count the
+refused click as a successful check.

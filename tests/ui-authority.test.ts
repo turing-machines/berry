@@ -5,8 +5,28 @@ import {buildComposition} from '../native/build.ts'
 import {address} from '../machine/memory/value.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {instanceTools} from '../composition/instance.ts'
+import {UIActions} from '../composition/ui-actions.ts'
+import {Machine} from '../machine/machine.ts'
+import {Memory} from '../machine/memory/memory.ts'
+import {targetOf} from '../machine/control/step.ts'
+import {setup,tool} from './helpers.ts'
 
 const limits = {calls:16, steps:48, concurrency:1, timeout:30000}
+
+test('recorded UI actions retain their captured implementation when another same-name Tool is current',async t=>{
+  const original=tool(async()=>({isError:false,content:'original'}),'action')
+  const current={...original,version:'changed'}
+  const f=await setup([current]);t.after(()=>f.control.close())
+  f.bindings.prepare([original],true)()
+  const machine=new Machine(f.control), actions=new UIActions(machine), memory=new Memory()
+  machine.supply([actions.binding])
+  const declaration={name:'submit',tool:'action',uses:1,limits}
+  const captured=actions.bind(declaration,['action'],memory,[targetOf(original)])
+  assert.deepEqual(memory.get(captured.root.$ref),targetOf(original))
+  assert.deepEqual(machine.targets.find(item=>item.id==='action'),targetOf(current))
+  assert.throws(()=>actions.bind(declaration,[],memory,[targetOf(original)]),/already granted/)
+  assert.throws(()=>actions.bind(declaration,['action'],memory,[{...targetOf(original),version:'missing'}]),/unavailable or changed/)
+})
 const handler = (name: string, tool: string) => ({path:`${name}.md`, content:`---
 name: ${name}
 description: Invoke the granted operation.

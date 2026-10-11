@@ -43,7 +43,7 @@ test('an acquired package uses retained programs, namespaced instances and the e
   const bytes = packageBundle(exportBundle(memory, release), {name: '@fixture/device', version: '1'})
   const source = join(directory, 'device.bundle'), declaration = join(directory, 'assembly.yaml')
   await writeFile(source, bytes)
-  await writeFile(declaration, stringify({capabilities: ['word-count', 'start_service'], packages: [{package: 'berry/local-computer@2'}], entry: null, permissions: ['word-count'],
+  await writeFile(declaration, stringify({capabilities: ['word-count', 'start_service'], packages: {"berry/local-computer": {version: "2"}}, entry: null, permissions: ['word-count'],
     limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
   class ValueProfile implements ComponentProfile {
     readonly id = 'fixture.value'
@@ -88,12 +88,13 @@ test('an acquired package uses retained programs, namespaced instances and the e
   const desired = [...before.permissions.selected.permissions, 'first.read']
   await permissions.send({action: 'permissions', version: before.permissions.selected.version, permissions: desired}, signal())
   await assert.rejects(permissions.send({action: 'permissions', version: before.permissions.selected.version, permissions: []}, signal()), /version conflict/)
-  await assert.rejects(owner.machine.prepare(bundles[0]!, ['first.read']), /exceeds the machine grant/)
+  const livePreparation = await owner.machine.prepare(bundles[0]!, ['first.read'])
   const authorized = await Array.fromAsync(store.read())
   await owner.host.close(); await owner.machine.close()
   store = new MemoryStore(authorized)
   owner = await open()
-  assert.ok(owner.host.permissions(owner.machine).includes('first.read'))
+  assert.ok((await owner.host.permissions(owner.machine)).includes('first.read'))
+  assert.equal(await owner.machine.prepare(bundles[0]!, ['first.read']), livePreparation, 'Reopening preserves the preparation already admitted under the live grant')
   const roots: string[] = []
   for (const [index, name] of ['reader', 'auditor'].entries()) {
     const root = await owner.machine.prepare(bundles[index]!, ['first.read'])
@@ -144,7 +145,7 @@ test('removed preinstalled components never activate on reopening and independen
   t.after(() => rm(directory, {recursive: true, force: true}))
   const declaration = join(directory, 'assembly.yaml')
   await writeFile(declaration, stringify({capabilities: ['word-count', 'text-report', 'exec', 'write_stdin', 'start_service', 'use_device'],
-    packages: [{package: 'berry/local-computer@2'}, {package: 'berry/openrouter@2'}, {package: 'device@1'}],
+    packages: {"berry/local-computer": {version: "2"}, "berry/openrouter": {version: "2"}, "device": {version: "1"}},
     entry: 'text-report', permissions: ['word-count', 'exec', 'write_stdin', 'start_service', 'use_device'],
     limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
   const bytes = await buildAssembly(declaration)

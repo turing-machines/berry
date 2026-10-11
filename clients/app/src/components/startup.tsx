@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ActivityIndicator, Image, Text, View } from 'react-native'
-import { useTheme } from '../theme.tsx'
-import { Button } from './button.tsx'
+import { useTheme } from '../ui/theme.tsx'
+import { Button } from '../ui/button.tsx'
 import icon from '../../assets/icon.png'
 
 export function Loading() {

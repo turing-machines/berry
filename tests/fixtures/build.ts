@@ -32,11 +32,10 @@ export function buildFixture() {
       entries.set(`${base}/${path}`, item.text === undefined ? Buffer.from(item.blob!, 'base64') : Buffer.from(item.text))
       return {uri: item.uri, mimeType: item.mimeType, path}
     })
-    entries.set(`${base}/manifest.yaml`, Buffer.from(stringify({...manifest,
-      ...(typeof entry === 'string' ? {package: {name: 'test/' + entry.replaceAll('_', '-').toLowerCase(), version: '1'},
-        agents: {[entry]: {title: entry, description: 'Controlled application fixture', entry}}} : {}),
+    entries.set(`${base}/package.yaml`, Buffer.from(stringify({kind: 'library', name: 'test/library', version: '1',
+      ...(typeof entry === 'string' ? {kind: 'agent', name: 'test/' + entry.replaceAll('_', '-').toLowerCase(), version: '1', title: entry, description: 'Controlled application fixture', entry} : {}), ...manifest,
       ...(retained.length ? {resources: retained} : {})})))
-    return {manifest: `${base}/manifest.yaml`}
+    return {manifest: `${base}/package.yaml`}
   }
   return {files, capture, entries}
 }

@@ -102,3 +102,46 @@ test('live discovery migrates closed preferences and retains opened views after 
   assert.deepEqual(reopened.snapshot().opened, ['earlier-result'])
   assert.equal(writes, 3)
 })
+
+test('view observations are immutable and stable until an acknowledged change', async () => {
+  const views = new Views({read: async () => null, write: async () => {}}, 'views')
+  await views.load()
+  const initial = views.snapshot()
+  assert.equal(views.snapshot(), initial)
+  assert.throws(() => (initial.opened as string[]).push('unrequested'), TypeError)
+  let notifications = 0
+  const unsubscribe = views.subscribe(() => {notifications++})
+  await views.open('requested')
+  assert.deepEqual(initial.opened, [])
+  assert.deepEqual(views.snapshot().opened, ['requested'])
+  assert.equal(notifications, 1)
+  unsubscribe()
+  await views.close('requested')
+  assert.equal(notifications, 1)
+})
+
+test('queued interface selection captures the original nested reference before persistence', async () => {
+  let saved = ''
+  const views = new Views({read: async () => null, write: async (_key: string, value: string) => {saved = value}}, 'views')
+  await views.load()
+  const reference = {root: 'original', name: 'original-name', format: 'html'}
+  const pending = views.interface('instance', {open: true, choice: {kind: 'offer', reference}})
+  reference.root = 'replacement'
+  await pending
+  const held = views.snapshot().interfaces!.instance!.choice!
+  assert.equal(held.kind, 'offer')
+  if (held.kind !== 'offer') throw new Error('Expected retained offer')
+  assert.equal(held.reference.root, 'original')
+  assert.equal(JSON.parse(saved).interfaces.instance.choice.reference.root, 'original')
+  assert.throws(() => {(held.reference as {root: string}).root = 'mutated-observation'}, TypeError)
+})
+
+test('queued view discovery captures the requested instance IDs', async () => {
+  const views = new Views({read: async () => null, write: async () => {}}, 'views')
+  await views.load()
+  const ids = ['original']
+  const pending = views.observe(ids)
+  ids.push('unrequested')
+  await pending
+  assert.deepEqual(views.snapshot().opened, ['original'])
+})

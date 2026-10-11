@@ -17,7 +17,7 @@ between Docker image stores.
 
 The process is the ordinary `node composition/serve.ts`; there is no hosted
 machine implementation or second execution lifecycle. The default declaration
-is `assemblies/hosted.yaml`: an empty Home with the ordinary Vault installation
+is `assemblies/hosted/machine.yaml`: an empty Home with the ordinary Vault installation
 for account custody. No agent starts and no model request is admitted by this
 declaration. Model selection, installed behavior and permissions retain their
 existing explicit machine owners. The model-free `assemblies/machine.yaml`

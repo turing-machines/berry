@@ -1,0 +1,5 @@
+kind: component
+name: berry/docker-sandbox
+version: "1"
+component:
+  module: ./component.ts#DockerSandboxComponent

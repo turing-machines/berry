@@ -1,5 +1,5 @@
 {
-  "revision": 10,
+  "revision": 11,
   "cpu": {
     "initial": 2,
     "maximum": 8,
@@ -16,7 +16,6 @@
     "minimumC": 10,
     "maximumC": 125,
     "freshSeconds": 6,
-    "gpuStopC": 78,
     "backoffAboveC": 105,
     "recoverySeconds": 30
   },

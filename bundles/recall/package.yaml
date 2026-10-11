@@ -1,0 +1,8 @@
+kind: library
+name: berry/recall
+version: "2"
+exports:
+  - recall
+requires:
+  - index.inspect
+  - index.search

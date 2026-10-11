@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { MediaType } from '../../../../utils/media-type.ts'
 import type {MediaSource} from './contracts.ts'
-import { useTheme } from '../theme.tsx'
+import { useTheme } from '../ui/theme.tsx'
 
 export function Media({ part, thumbnail = false }: { part: MediaSource['part']; thumbnail?: boolean }) {
   const { color } = useTheme()

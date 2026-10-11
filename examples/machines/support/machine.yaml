@@ -1,0 +1,22 @@
+models:
+  preference:
+    - openrouter-grok-4.7
+    - openrouter-jev
+entry: berry/support
+permissions:
+  - openrouter-grok-4.7
+  - openrouter-jev
+limits:
+  calls: 16
+  steps: 48
+  concurrency: 4
+  timeout: 60000
+capabilities: []
+packages:
+  berry/vault:
+    version: "1"
+  berry/openrouter:
+    version: "2"
+  berry/support:
+    version: "1"
+    source: ../../../bundles/support/package.yaml

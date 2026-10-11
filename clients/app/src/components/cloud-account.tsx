@@ -1,11 +1,14 @@
+import {Notice} from '../ui/notice.tsx'
+import type {PaymentDetails} from '../platform/contracts.ts'
 import {useEffect, useRef, useState} from 'react'
-import {ScrollView, Text, TextInput, View} from 'react-native'
+import {ScrollView, Text, View} from 'react-native'
+import {TextField} from '../ui/text-field.tsx'
 import type {Environment} from '../platform/contracts.ts'
 import type {AccountController, Offer} from '../account.ts'
-import {useTheme} from '../theme.tsx'
-import {Payment, supportsPayment, type PaymentDetails} from '../platform/payment'
-import {Button} from './button.tsx'
-import {Details} from './collection.tsx'
+import {useTheme} from '../ui/theme.tsx'
+import {Payment, supportsPayment} from '../platform/payment'
+import {Button} from '../ui/button.tsx'
+import {Details} from '../ui/collection.tsx'
 import {AccountMail} from './account-mail.tsx'
 import {AccountSettings} from './cloud-server.tsx'
 import {AccountMachines} from './account-machines.tsx'
@@ -40,12 +43,6 @@ export function CloudAccount({account, environment, apply, openHosted, connect}:
   useEffect(() => {if (value?.profile) setName(value.profile.name)}, [value?.profile?.name])
   useEffect(() => {if (!connected || !account.connected) {setPayment(undefined); setConfirmation(undefined); setPortal(undefined)}}, [connected, account.connected])
   useEffect(() => {setPayment(undefined); setConfirmation(undefined); setPortal(undefined)}, [value?.origin, value?.accountId])
-  const field = (label: string, current: string, change: (value: string) => void, secret = false) => <View style={{gap: 6}}>
-    <Text style={{color: color.secondary}}>{label}</Text>
-    <TextInput accessibilityLabel={label} value={current} onChangeText={change} secureTextEntry={secret} autoCapitalize="none" autoCorrect={false}
-      autoComplete="name" editable={!disabled} maxLength={128}
-      style={{padding: 12, borderWidth: 1, borderColor: color.border, borderRadius: 10, color: color.ink, backgroundColor: color.surface}} />
-  </View>
   return <AccountSettings account={account} apply={apply} connect={connect}
     advanced={connected ? <AccountMachines account={account} identity={environment.identity} {...(openHosted ? {openHosted} : {})} /> : undefined}><ScrollView style={{flex: 1}} keyboardShouldPersistTaps="handled" contentContainerStyle={{padding: 24, paddingTop: 56, alignItems: 'center'}}>
     <View style={{gap: 20, maxWidth: 680, width: '100%'}}>
@@ -58,10 +55,11 @@ export function CloudAccount({account, environment, apply, openHosted, connect}:
           primary disabled={disabled} onPress={() => {void act({action: 'resume'})}} />}
         {value.phase === 'unavailable' && <Button label="Retry connection" disabled={disabled} onPress={() => {void act({action: 'session'})}} />}
       </View>}
-      {!account.connected && <Text accessibilityRole="alert" style={{color: color.danger}}>Connection lost. These are the last received account details.</Text>}
+      {!account.connected && <Notice>Connection lost. These are the last received account details.</Notice>}
       {connected && <>
         <Text selectable style={{color: color.secondary}}>{value.profile?.email ?? value.email}</Text>
-        {field('Profile name', name, setName)}
+        <TextField label="Profile name" accessibilityLabel="Profile name" value={name} onChangeText={setName}
+          autoCapitalize="none" autoCorrect={false} autoComplete="name" editable={!disabled} maxLength={128} />
         <Button label="Save profile" disabled={disabled || name === value.profile?.name} onPress={() => {void act({action: 'profile', name})}} />
         {account.scope === 'machine' && <AccountMail account={account} identity={environment.identity} />}
         <Text accessibilityRole="header" style={{color: color.ink, fontSize: 20, fontWeight: '600'}}>Usage</Text>
@@ -146,7 +144,7 @@ export function CloudAccount({account, environment, apply, openHosted, connect}:
       </>}
       {value.phase !== 'signed-out' && <Button label="Sign out" disabled={disabled} onPress={() => {setPayment(undefined); void act({action: 'disconnect'})}} />}
     </>}
-    {!!(error || account.error) && <Text accessibilityRole="alert" style={{color: color.danger}}>{error || account.error}</Text>}
+    {!!(error || account.error) && <Notice>{error || account.error}</Notice>}
     </View>
   </ScrollView></AccountSettings>
 }

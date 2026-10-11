@@ -2,12 +2,11 @@ models:
   preference:
     - openrouter-gpt-6-sol-stream
     - openrouter-gpt-6-sol
-    - openrouter-deepseek-v4.1-flash-stream
-    - openrouter-deepseek-v4.1-flash
-entry: null
+    - openrouter-grok-4.7-stream
+    - openrouter-grok-4.7
 permissions:
-  - openrouter-deepseek-v4.1-flash
-  - openrouter-deepseek-v4.1-flash-stream
+  - openrouter-grok-4.7
+  - openrouter-grok-4.7-stream
   - openrouter-gpt-6-sol
   - openrouter-gpt-6-sol-stream
 limits:
@@ -17,4 +16,5 @@ limits:
   timeout: 240000
 capabilities: []
 packages:
-  - package: berry/openrouter@2
+  berry/openrouter:
+    version: "2"

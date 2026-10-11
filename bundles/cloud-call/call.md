@@ -3,7 +3,7 @@ name: call
 description: Start one voice conversation. A message starts a call with a 30-minute allowance; code callers may pass {milliseconds} from 10 to 1800000 in 10 ms increments. Connect audio explicitly before the model listens. Send close through the call Port to end early.
 language: javascript
 tools:
-  - rtc.open_audio: {async: true}
+  - webrtc-audio.open_audio: {async: true}
   - conversation: {async: true, output: true}
   - read_call
   - send_call
@@ -16,7 +16,7 @@ export default async function(input, tools, context) {
   const milliseconds = input && typeof input === 'object' && 'milliseconds' in input ? input.milliseconds : 1800000;
   if (!Number.isSafeInteger(milliseconds) || milliseconds < 10 || milliseconds > 1800000 || milliseconds % 10)
     throw new Error('Choose a duration from 10 to 1800000 milliseconds in 10 ms increments. No audio was opened.');
-  const opened = tools['rtc.open_audio']({seconds: Math.ceil(milliseconds / 1000) + 60});
+  const opened = tools['webrtc-audio.open_audio']({seconds: Math.ceil(milliseconds / 1000) + 60});
   void opened.catch(() => {});
   const audio = await context.receipt(opened);
   let failed = false;

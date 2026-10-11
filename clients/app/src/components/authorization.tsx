@@ -1,12 +1,14 @@
+import {Notice} from '../ui/notice.tsx'
 import {useState} from 'react'
-import {ScrollView, Text, TextInput, View} from 'react-native'
+import {ScrollView, Text, View} from 'react-native'
+import {TextField} from '../ui/text-field.tsx'
 import type {Api} from '../../../shared/api.ts'
 import type {InstalledComponentView} from '../../../../machine/ui/components.ts'
 import {readSecrets} from '../../../../server/observations.ts'
 import {useResource} from '../resource.ts'
-import {useTheme} from '../theme.tsx'
+import {useTheme} from '../ui/theme.tsx'
 import {openExternalLink} from '../platform/external-link'
-import {Button} from './button.tsx'
+import {Button} from '../ui/button.tsx'
 
 type Connections = {contract: 'oauth-connections-v1'; connections: {id: string; status: 'disconnected' | 'pending' | 'ready' | 'reconnect';
   issuer?: string; resource?: string; scopes?: string[]; message?: string;
@@ -72,10 +74,9 @@ export function AuthorizationPane({api, view, close}: {api: Api; view: Installed
       {connection.message && <Text style={{color: color.secondary}}>{connection.message}</Text>}
       {connection.import && <View style={{gap: 8}}>
         <Text style={{color: color.secondary}}>{connection.import.description}</Text>
-        <TextInput accessibilityLabel={connection.import.label} placeholder="Paste credential JSON" placeholderTextColor={color.muted}
+        <TextField accessibilityLabel={connection.import.label} placeholder="Paste credential JSON"
           secureTextEntry autoComplete="off" autoCapitalize="none" autoCorrect={false} maxLength={16384} value={credentials[connection.id] ?? ''}
-          onChangeText={value => setCredentials(values => ({...values, [connection.id]: value}))} editable={!busy && observation.connected}
-          style={{color: color.ink, backgroundColor: color.panel, borderColor: color.border, borderWidth: 1, borderRadius: 10, padding: 12}} />
+          onChangeText={value => setCredentials(values => ({...values, [connection.id]: value}))} editable={!busy && observation.connected} />
         <Button label={connection.import.label} disabled={busy || !observation.connected || !credentials[connection.id]}
           onPress={() => {void importCredential(connection)}} />
       </View>}
@@ -87,7 +88,7 @@ export function AuthorizationPane({api, view, close}: {api: Api; view: Installed
         {connection.status !== 'disconnected' && <Button label="Disconnect" disabled={busy || !observation.connected} onPress={() => {void act(connection.id, 'disconnect')}} />}
       </View>
     </View>)}
-    {!!(error || observation.error) && <Text accessibilityRole="alert" style={{color: color.danger}}>{error || observation.error}</Text>}
+    {!!(error || observation.error) && <Notice>{error || observation.error}</Notice>}
     <Button label="Close resource connections" onPress={close} />
   </ScrollView>
 }

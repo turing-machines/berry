@@ -56,7 +56,7 @@ globalThis.fetch = async (input, init) => {
 }
 const workspace = join(directory, 'profile/workspace'), storage = join(directory, 'profile/machine.sqlite')
 await mkdir(workspace)
-const bytes = await buildAssembly(resolve('assemblies/assistant.yaml')), token = randomBytes(32).toString('hex')
+const bytes = await buildAssembly(resolve('assemblies/assistant/machine.yaml')), token = randomBytes(32).toString('hex')
 let components: HostComponents | undefined, opened: Awaited<ReturnType<typeof openAssembly>> | undefined, host: Host | undefined
 let browser: Browser | undefined, page: Page | undefined, connection: Connection
 const signal = () => AbortSignal.timeout(20000)

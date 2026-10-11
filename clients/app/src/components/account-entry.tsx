@@ -2,8 +2,9 @@ import {useEffect, useRef, useState} from 'react'
 import {ActivityIndicator, Image, Pressable, Text, TextInput, View, useWindowDimensions} from 'react-native'
 import {Ionicons} from '@expo/vector-icons'
 import type {Account, AccountController} from '../account.ts'
-import {useTheme} from '../theme.tsx'
-import {Button} from './button.tsx'
+import {useTheme} from '../ui/theme.tsx'
+import {Button} from '../ui/button.tsx'
+import {TextField} from '../ui/text-field.tsx'
 
 type Mode = 'choose' | 'signin' | 'signup' | 'reset' | 'verify' | 'reset-sent' | 'new-password'
 const berries = [
@@ -19,18 +20,18 @@ export function AccountEntry({account, recovery}: {account: AccountController; r
   const {color} = useTheme(), {width, height} = useWindowDimensions(), compact = width < 600
   const [mode, setMode] = useState<Mode>(recovery ? recovery.token ? 'new-password' : 'reset' : account.value?.phase === 'expired' ? 'signin' : 'choose')
   const [email, setEmail] = useState(account.value?.email ?? ''), [password, setPassword] = useState(''), [name, setName] = useState('')
-  const [visible, setVisible] = useState(false), [error, setError] = useState('')
+  const [visible, setVisible] = useState(false), [error, setError] = useState<{field: 'Name' | 'Email' | 'Password'; message: string}>()
   const emailField = useRef<TextInput>(null), passwordField = useRef<TextInput>(null), nameField = useRef<TextInput>(null)
   const alive = useRef(true)
   useEffect(() => {alive.current = true; return () => {alive.current = false}}, [])
-  const change = (next: Mode) => {setPassword(''); setVisible(false); setError(''); setMode(next)}
+  const change = (next: Mode) => {setPassword(''); setVisible(false); setError(undefined); setMode(next)}
   const submit = async (action: 'signin' | 'signup' | 'verify' | 'reset' | 'new-password') => {
     if (account.disabled) return
-    setError('')
-    if (action !== 'new-password' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {setError('Enter a valid email address.'); emailField.current?.focus(); return}
-    if (action === 'signup' && !name.trim()) {setError('Enter your name.'); nameField.current?.focus(); return}
+    setError(undefined)
+    if (action !== 'new-password' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {setError({field: 'Email', message: 'Enter a valid email address.'}); emailField.current?.focus(); return}
+    if (action === 'signup' && !name.trim()) {setError({field: 'Name', message: 'Enter your name.'}); nameField.current?.focus(); return}
     if (['signin', 'signup', 'new-password'].includes(action) && (password.length < 12 || password.length > 128)) {
-      setError('Use a password with 12–128 characters.'); passwordField.current?.focus(); return
+      setError({field: 'Password', message: 'Use a password with 12–128 characters.'}); passwordField.current?.focus(); return
     }
     const input = {action: action === 'new-password' ? 'reset-password' : action, ...(action === 'new-password' ? {token: recovery?.token ?? null} : {}), email: email.trim(), ...(['signin', 'signup', 'new-password'].includes(action) ? {password} : {}), ...(action === 'signup' ? {name: name.trim()} : {})}
     setPassword(''); setVisible(false)
@@ -42,24 +43,20 @@ export function AccountEntry({account, recovery}: {account: AccountController; r
   }
   const expanded = mode !== 'choose', form = mode === 'signin' || mode === 'signup' || mode === 'reset' || mode === 'new-password'
   const title = {choose: '', signin: 'Welcome back', signup: 'Create your account', reset: 'Reset your password', verify: 'Check your email', 'reset-sent': 'Check your email', 'new-password': 'Choose a new password'}[mode]
-  const message = error || account.error || (account.value?.feedback === 'error' ? account.value.message : '')
+  const message = account.error || (account.value?.feedback === 'error' ? account.value.message : '')
   const field = (label: 'Name' | 'Email' | 'Password') => {
     const secret = label === 'Password', current = secret ? password : label === 'Email' ? email : name
-    return <View style={{gap: 6}}>
-      <Text style={{fontSize: 13, fontWeight: '500', color: color.secondary}}>{label}</Text>
-      <View style={{flexDirection: 'row', alignItems: 'center', backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 12}}>
-        <TextInput ref={secret ? passwordField : label === 'Email' ? emailField : nameField} accessibilityLabel={label} value={current}
-          onChangeText={secret ? setPassword : label === 'Email' ? setEmail : setName} editable={!account.disabled}
+    return <TextField label={label} ref={secret ? passwordField : label === 'Email' ? emailField : nameField} accessibilityLabel={label} value={current}
+          onChangeText={value => {(secret ? setPassword : label === 'Email' ? setEmail : setName)(value); if (error?.field === label) setError(undefined)}}
+          error={error?.field === label ? error.message : undefined} editable={!account.disabled}
           secureTextEntry={secret && !visible} autoCapitalize={label === 'Name' ? 'words' : 'none'} autoCorrect={false}
           keyboardType={label === 'Email' ? 'email-address' : 'default'} maxLength={label === 'Email' ? 254 : 128}
           autoComplete={secret ? ['signup', 'new-password'].includes(mode) ? 'new-password' : 'current-password' : label === 'Email' ? 'email' : 'name'}
           returnKeyType={label === 'Name' || label === 'Email' && mode !== 'reset' ? 'next' : 'go'}
           onSubmitEditing={() => {if (label === 'Name') emailField.current?.focus(); else if (label === 'Email' && mode !== 'reset') passwordField.current?.focus(); else if (form) void submit(mode)}}
-          style={{flex: 1, minWidth: 0, minHeight: 48, padding: 12, fontSize: 16, color: color.ink}} />
-        {secret && <Button label={visible ? 'Hide password' : 'Show password'} icon={visible ? 'eye-off-outline' : 'eye-outline'} compact
-          disabled={account.disabled} onPress={() => setVisible(!visible)} />}
-      </View>
-    </View>
+          style={{fontSize: 16}}
+          trailing={secret && <Button label={visible ? 'Hide password' : 'Show password'} icon={visible ? 'eye-off-outline' : 'eye-outline'} compact
+            disabled={account.disabled} onPress={() => setVisible(!visible)} />} />
   }
   return <View testID="account-entry" style={{width: '100%', maxWidth: 880, alignSelf: 'center', paddingHorizontal: compact ? 16 : 24, paddingBottom: 24}}>
     <View pointerEvents="none" aria-hidden importantForAccessibility="no-hide-descendants" style={{position: 'absolute', top: 0, left: 0, right: 0, height: expanded ? 200 : Math.min(height * .7, 520)}}>

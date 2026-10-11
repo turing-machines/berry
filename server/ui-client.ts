@@ -47,6 +47,7 @@ export const uiClient = uiContext + `;(() => {
     parent.postMessage({protocol: 'berry.ui/1', command}, '*', [channel.port2]);
   });
   window.berryUI = Object.freeze({
+    events: (options = {}) => send({...options, operation: 'ag_ui'}),
     openReference: reference => send({operation: 'open_reference', reference}),
     conversationSettings: () => send({operation: 'conversation_settings'}),
     configureConversation: (version, permissions) => send({operation: 'configure_conversation', version, permissions}),

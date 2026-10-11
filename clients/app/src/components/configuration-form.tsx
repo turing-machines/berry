@@ -1,10 +1,11 @@
 import {useState, type ReactNode} from 'react'
-import {Text, TextInput, View} from 'react-native'
+import {Text, View} from 'react-native'
+import {TextField} from '../ui/text-field.tsx'
 import type {Schema} from '../../../../machine/control/tool-definition.ts'
 import type {Json} from '../../../../machine/memory/value.ts'
-import {useTheme} from '../theme.tsx'
+import {useTheme} from '../ui/theme.tsx'
 import {mergeConfiguration} from '../../../../utils/object.ts'
-import {Button} from './button.tsx'
+import {Button} from '../ui/button.tsx'
 
 // Draft construction is a UI affordance. The package schema at admission is
 // authoritative; required empty strings and incomplete alternatives stay visible.
@@ -38,7 +39,6 @@ type Props = {defaults?: Json | undefined; path?: readonly string[]; credential?
 
 export function ConfigurationForm({schema, value, onChange, label, disabled = false, depth = 0, defaults, path = [], credential}: Props) {
   const {color} = useTheme(), [alternative, setAlternative] = useState<number>(), [property, setProperty] = useState('')
-  const style = {color: color.ink, backgroundColor: color.panel, borderColor: color.border, borderWidth: 1, borderRadius: 10, padding: 12, fontSize: 14}
   const effective = mergeConfiguration(defaults, value)
   const credentialField = credential?.(path, effective, onChange)
   if (credentialField) return credentialField
@@ -90,7 +90,7 @@ export function ConfigurationForm({schema, value, onChange, label, disabled = fa
         </View>
       })}
       {schema.additionalProperties !== false && <View style={{gap: 6}}>
-        <TextInput accessibilityLabel={`${label} new field name`} placeholder="Field name" value={property} onChangeText={setProperty} editable={!disabled} style={style} />
+        <TextField accessibilityLabel={`${label} new field name`} placeholder="Field name" value={property} onChangeText={setProperty} editable={!disabled} />
         <Button label={`Add field to ${label}`} disabled={disabled || !property || Object.hasOwn(object, property)} onPress={() => {
           onChange({...object, [property]: null}); setProperty('')
         }} />
@@ -115,20 +115,19 @@ export function ConfigurationForm({schema, value, onChange, label, disabled = fa
         onPress={() => onChange([...array, initialConfiguration(schema.items!)])} />
     </View>
   }
-  return <View style={{gap: 4}}>{!!schema.description && <Text style={{color: color.secondary}}>{schema.description}</Text>}
+  return <View style={{gap: 4}}>{!!schema.description && ['boolean', 'null'].includes(schema.type) && <Text style={{color: color.secondary}}>{schema.description}</Text>}
     {schema.type === 'boolean' ? <View style={{alignItems: 'flex-start'}}><Button label={effective === true ? 'On' : 'Off'} accessibilityLabel={`${label}: ${effective === true ? 'On' : 'Off'}`} selected={effective === true} disabled={disabled} onPress={() => onChange(effective !== true)} /></View>
       : schema.type === 'null' ? <Text style={{color: color.muted}}>No value</Text>
-        : schema.type === 'string' ? <TextInput accessibilityLabel={label} value={typeof effective === 'string' ? effective : ''} onChangeText={onChange} editable={!disabled} style={style} />
-          : <NumberField label={label} value={effective} onChange={onChange} disabled={disabled} />}
+        : schema.type === 'string' ? <TextField accessibilityLabel={label} description={schema.description} value={typeof effective === 'string' ? effective : ''} onChangeText={onChange} editable={!disabled} />
+          : <NumberField label={label} description={schema.description} value={effective} onChange={onChange} disabled={disabled} />}
   </View>
 }
 
-function NumberField({label, value, onChange, disabled}: Omit<Props, 'schema'>) {
-  const {color} = useTheme(), [draft, setDraft] = useState<{source: Json; text: string}>()
+function NumberField({label, description, value, onChange, disabled}: Omit<Props, 'schema'> & {description?: string | undefined}) {
+  const [draft, setDraft] = useState<{source: Json; text: string}>()
   const text = draft?.source === value ? draft?.text ?? '' : String(value ?? '')
   const valid = text.trim() !== '' && Number.isFinite(Number(text))
-  return <View style={{gap: 4}}><TextInput accessibilityLabel={label} value={text} editable={!disabled} keyboardType="numeric"
+  return <TextField accessibilityLabel={label} description={description} value={text} editable={!disabled} keyboardType="numeric"
     onChangeText={text => {const source = text.trim() && Number.isFinite(Number(text)) ? Number(text) : text; setDraft({source, text}); onChange(source)}}
-    style={{color: color.ink, backgroundColor: color.panel, borderColor: valid ? color.border : color.danger, borderWidth: 1, borderRadius: 10, padding: 12, fontSize: 14}} />
-    {!valid && <Text style={{color: color.danger}}>Enter a finite number. An incomplete value cannot be saved.</Text>}</View>
+    error={valid ? undefined : 'Enter a finite number. An incomplete value cannot be saved.'} />
 }

@@ -1,5 +1,5 @@
 import {useMemo} from 'react'
-import {useTheme} from './theme.tsx'
+import {useTheme} from './ui/theme.tsx'
 
 // Client presentation context only. It carries neither grants nor authored state.
 export function useUIAppearance(inline=false) {

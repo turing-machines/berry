@@ -65,7 +65,7 @@ npm run eval -- run evals/scenarios/workflows/contact-cleaning.ts --resource eva
 npm run eval -- run evals/scenarios/workflows/feed-digest.ts --resource eval-laptop
 ```
 
-They use the API boundary and `assemblies/agent-builder.yaml` with live DeepSeek
+They use the API boundary and `examples/machines/agent-builder/machine.yaml` with live DeepSeek
 V4.1 Flash generation and Jev classification. `../agent-builder-workflow.ts` is
 the short smoke of the same shape: a three-route classifier workflow.
 

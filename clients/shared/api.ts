@@ -375,6 +375,9 @@ export class Api {
   async cancel(id: string, signal: AbortSignal): Promise<Execution> {
     return await this.#json(`/executions/${encodeURIComponent(id)}/cancel`, signal, {}) as Execution
   }
+  async interrupt(id: string, signal: AbortSignal): Promise<Execution> {
+    return await this.#json(`/executions/${encodeURIComponent(id)}/interrupt`, signal, {}) as Execution
+  }
   async send(id: string, message: { id: string; content: Json }, signal: AbortSignal): Promise<void> {
     const value = await this.#json(`/ports/${encodeURIComponent(id)}/messages`, signal, { messages: [message] }) as { sequences?: unknown }
     if (!Array.isArray(value.sequences) || value.sequences.length !== 1 || !Number.isSafeInteger(value.sequences[0])) throw new Error('Invalid message receipt')

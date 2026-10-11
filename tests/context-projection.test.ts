@@ -53,7 +53,7 @@ test('conversation projection preserves current-input provenance outside recent 
 test('the current context reader reopens exact selected preparations without an alternate implementation', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-context-upgrade-')), runtime = new JavaScript()
   t.after(async () => {await runtime.close(); await rm(directory, {recursive: true, force: true})})
-  await writeFile(join(directory, 'assembly.yaml'), 'capabilities: [get_context]\npackages: []\npermissions: [get_context]\nentry: null\nlimits: {calls: 16, steps: 64, concurrency: 1, timeout: 30000}\n')
+  await writeFile(join(directory, 'assembly.yaml'), "capabilities:\n  - get_context\npackages: {}\npermissions:\n  - get_context\nentry: null\nlimits:\n  calls: 16\n  steps: 64\n  concurrency: 1\n  timeout: 30000\n")
   const bytes = await buildAssembly(join(directory, 'assembly.yaml'))
   const noNetwork: typeof fetch = async () => {throw new Error('No inference in this witness')}
   const program = buildComposition([{path: 'read.md', content: '---\nname: read\ndescription: Read accepted input\nlanguage: javascript\ntools: [get_context]\n---\nexport default (_, tools) => tools.get_context({select:["$.input"]})'}], 'read', [], ['get_context'])

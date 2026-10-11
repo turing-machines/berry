@@ -402,7 +402,7 @@ export async function runAudioAttachment(context: TrialContext, credential?: str
     const prepared = model.prepare({instructions: 'Respond briefly to the input sound.', tools: []}, descriptor.defaults)
     const memory = new Memory(), request = retainRequest(prepared, {get: async ref => memory.get(ref), put: value => reference(memory.put(value))})
     await machine.admit(exportBundle(memory, memory.put(request)))
-    const bundle = conversation ? await buildFile(fileURLToPath(new URL(funded ? '../../bundles/cloud-call/manifest.yaml' : '../../bundles/gemini-call/manifest.yaml', import.meta.url)), grants) : live ? buildComposition([
+    const bundle = conversation ? await buildFile(fileURLToPath(new URL(funded ? '../../bundles/cloud-call/package.yaml' : '../../bundles/gemini-call/package.yaml', import.meta.url)), grants) : live ? buildComposition([
       {path: 'voice.md', content: await readFile(new URL('../../bundles/audio-session/voice.md', import.meta.url), 'utf8')},
       {path: 'call.md', content: await readFile(new URL('../../bundles/audio-session/call.md', import.meta.url), 'utf8')},
       {path: 'dictation.md', content: await readFile(new URL('../../bundles/audio-session/dictation.md', import.meta.url), 'utf8')},

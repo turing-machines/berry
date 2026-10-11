@@ -17,7 +17,7 @@
     "cli": "node --env-file-if-exists=.env clients/cli/main.ts",
     "client": "npm --prefix clients/app run web",
     "ui:build": "npm --prefix clients/ui-kit run build",
-    "client:build": "npm run ui:build && npm --prefix clients/app run export:web",
+    "client:build": "node scripts/client-build.ts",
     "test:client": "node scripts/client-ui.ts",
     "test:agents:ui": "node scripts/agents-ui.ts",
     "test:windows:ui": "node scripts/windows-ui.ts",
@@ -75,7 +75,8 @@
     "eval:semantic-routing": "node --env-file-if-exists=.env scripts/semantic-routing-live.ts",
     "test:eval:windows": "node scripts/evaluation-windows.ts",
     "workload": "node scripts/workload.ts",
-    "workload:status": "node scripts/workload.ts --status"
+    "workload:status": "node scripts/workload.ts --status",
+    "workload:cleanup": "python3 evals/host/storage.py"
   },
   "devDependencies": {
     "@ag-ui/client": "1.0.1",

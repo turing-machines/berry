@@ -1,11 +1,13 @@
 import type {Page, expect as Expect} from '../../clients/app/node_modules/@playwright/test/index.js'
-import {switchTo, startupView} from './client-navigation.ts'
+import {options, switchTo, startupView} from './client-navigation.ts'
 
 // One behavioral journey for Chromium and the packaged Windows renderer.
 export async function agentWorkspaceUI(page: Page, expect: typeof Expect, finishWork: () => Promise<void>, screenshot: (name: string) => Promise<unknown>) {
-  const main = page.locator('#workspace-main').first(), dock = page.locator('#workspace-dock').first()
+  const main = page.locator('#workspace-main:visible').first(), dock = page.locator('#workspace-dock:visible').first()
   const composer = main.getByRole('textbox', {name: 'Message', exact: true})
-  await composer.fill('Delegate website'); await composer.press('Enter')
+  await composer.fill('Delegate website')
+  const primaryTitle = await page.getByTestId('window-title').innerText()
+  await composer.press('Enter')
   const feed = main.getByTestId('conversation-history')
   const chip = feed.frameLocator('iframe[title="Site workshop"]').getByTestId('catalog-reference')
   await expect(chip).toContainText('Site workshop')
@@ -26,10 +28,29 @@ export async function agentWorkspaceUI(page: Page, expect: typeof Expect, finish
   await chip.click()
   const peerComposer = dock.getByRole('textbox', {name: 'Message', exact: true})
   await expect(dock.getByText('Building section 12.', {exact: true})).toBeVisible()
-  await expect(dock.locator('#workspace-header').getByText('Running', {exact: true})).toBeVisible()
+  await peerComposer.focus()
+  await expect(page.getByTestId('window-title')).toHaveText('Site workshop')
+  await expect(page.locator('#window-bar').getByText('Running', {exact: true})).toBeVisible()
+  await expect(dock.locator('#workspace-header')).toHaveCount(0)
   await composer.fill('Main draft remains here')
+  await expect(page.getByTestId('window-title')).not.toHaveText('Site workshop')
   await peerComposer.fill('Dock draft remains here')
+  await chip.focus()
+  await expect(page.getByTestId('window-title')).toHaveText(primaryTitle)
+  await peerComposer.focus()
+  await expect(page.getByTestId('window-title')).toHaveText('Site workshop')
   await screenshot('working.png')
+  const dockWidth = (await dock.boundingBox())!.width
+  await page.evaluate(() => {
+    const widths: number[] = [], watch = {widths, frame: 0}
+    const sample = () => {
+      for (const node of document.querySelectorAll('#workspace-dock')) {
+        if (node.getClientRects().length) widths.push(node.getBoundingClientRect().width)
+      }
+      watch.frame = requestAnimationFrame(sample)
+    }
+    Object.assign(window, {workspaceFrames: watch}); sample()
+  })
   await switchTo(page, 'Site workshop')
   await expect(main.getByText('Building section 12.', {exact: true})).toBeVisible()
   await expect(composer).toHaveValue('')
@@ -37,12 +58,22 @@ export async function agentWorkspaceUI(page: Page, expect: typeof Expect, finish
   await startupView(page)
   await expect(composer).toHaveValue('Main draft remains here')
   await expect(peerComposer).toHaveValue('Dock draft remains here')
+  const widths = await page.evaluate(async () => {
+    await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+    const watch = (window as unknown as {workspaceFrames: {widths: number[]; frame: number}}).workspaceFrames
+    cancelAnimationFrame(watch.frame); return watch.widths
+  })
+  expect(widths.length).toBeGreaterThan(0)
+  expect([...new Set(widths.filter(width => Math.abs(width - dockWidth) > 1))],
+    `Every visible dock frame retains its split width (${dockWidth})`).toEqual([])
   await page.reload()
   await expect(composer).toHaveValue('Main draft remains here')
   await expect(peerComposer).toHaveValue('Dock draft remains here')
   await page.setViewportSize({width: 640, height: 900})
   await expect(peerComposer).toBeVisible()
-  await dock.getByRole('button', {name: 'Close view', exact: true}).click()
+  await peerComposer.focus()
+  await options(page)
+  await page.getByRole('menuitem', {name: 'Close agent', exact: true}).click()
   await expect(dock).toHaveCount(0)
   await expect(composer).toHaveValue('Main draft remains here')
   await page.setViewportSize({width: 1180, height: 900})
@@ -67,9 +98,12 @@ export async function agentWorkspaceUI(page: Page, expect: typeof Expect, finish
   await finishWork()
   await expect(dock.getByText('Website ready and checked.', {exact: true})).toBeVisible()
   await expect(main.getByText('The delegated work has answered.', {exact: true})).toBeVisible()
-  await expect(dock.locator('#workspace-header').getByText('Running', {exact: true})).toHaveCount(0)
+  await peerComposer.focus()
+  await expect(page.locator('#window-bar').getByText('Running', {exact: true})).toHaveCount(0)
   await screenshot('finished.png')
-  await dock.getByRole('button', {name: 'Close view', exact: true}).click()
+  await peerComposer.focus()
+  await options(page)
+  await page.getByRole('menuitem', {name: 'Close agent', exact: true}).click()
   await page.reload()
   await expect(dock).toHaveCount(0)
   await expect(chip).toBeVisible()

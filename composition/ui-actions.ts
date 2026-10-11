@@ -32,14 +32,15 @@ export class UIActions {
       }}
   }
 
-  bind(action: ToolAction, grants: readonly string[], memory: Memory): UIAction {
+  bind(action: ToolAction, grants: readonly string[], memory: Memory, captured = this.#machine.targets): UIAction {
     if (action.limits.calls < 1 || action.limits.steps < 2) throw new UIRefusal('A UI Tool action needs at least one call and two steps (dispatch and completion)')
     const runner=this.#machine.targets.find(target=>target.id===this.binding.id)
     if (!runner || address(runner)!==address(targetOf(this.binding))) throw new UIRefusal('UI Tool action execution is not configured')
-    const targets=this.#machine.targets.filter(target=>target.kind==='tool' && grants.includes(target.id)
+    const targets=captured.filter(target=>target.kind==='tool' && grants.includes(target.id)
       && (target.id===action.tool || target.definition.name===action.tool))
     if (targets.length!==1) throw new UIRefusal('UI action must name one already granted Tool: '+action.tool)
     const target=targets[0]!
+    if (!this.#machine.hasTarget(target)) throw new UIRefusal('UI action capability is unavailable or changed: '+action.tool)
     return {name:action.name,root:reference(memory.put(target as Json)),target:this.binding.id,
       permissions:[target.id],definition:target.definition,uses:action.uses,limits:action.limits,
       ...(action.access ? {access:action.access} : {})}

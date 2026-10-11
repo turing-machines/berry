@@ -1,0 +1,5 @@
+kind: library
+name: berry/mail
+version: "1"
+exports:
+  - mail.receive

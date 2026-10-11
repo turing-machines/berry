@@ -15,7 +15,7 @@ export type PresentationReport = {
 }
 
 // The machine starts with these two launcher entries; the goal asks for one more.
-const preinstalled = ['assistant', 'agent_builder']
+const preinstalled = ['assistant', 'agent-builder']
 export const manualPresentationNotes = 'Manual speaker note: keep this wording when only the title changes.'
 
 export const presentationDevelopmentGrader: Grader = {

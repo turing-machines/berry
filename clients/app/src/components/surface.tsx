@@ -1,10 +1,11 @@
+import {Notice} from '../ui/notice.tsx'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Text, View } from 'react-native'
 import type { SurfaceReference } from '../../../../machine/ui/content.ts'
 import type { Api } from '../../../shared/api.ts'
 import { SiteView } from '../platform/site'
-import { useTheme } from '../theme.tsx'
-import { Button } from './button.tsx'
+import { useTheme } from '../ui/theme.tsx'
+import { Button } from '../ui/button.tsx'
 import { UIOutbox, type UIRequest } from '../ui-outbox.ts'
 import { uiStorage } from '../platform/ui-storage'
 import {InputRequestView} from './input-request.tsx'
@@ -12,9 +13,8 @@ import {InteractionView} from './interaction.tsx'
 import {readResolvedSurface, type ResolvedSurface} from '../../../../server/observations.ts'
 import {publicationUnavailable, siteUnavailable} from '../presentation.ts'
 import {formats} from '../platform/site-support'
-import {readUIReference} from '../ui-reference.ts'
 import type {RetainedPart} from '../../../../machine/ports/content.ts'
-import {hasKeys, isObject} from '../../../../utils/object.ts'
+import {catalogAction} from '../ui-catalog-actions.ts'
 export type {SurfaceView} from '../../../../server/observations.ts'
 export type {InterfaceOffer} from '../../../../server/presentation.ts'
 
@@ -54,43 +54,8 @@ export function Surface({api, source, identity, onInstance, onFile, autoOpen, co
     catch (error) { if (current.current === box) setError(error instanceof Error ? error.message : 'UI storage unavailable') }
   }, [])
   const bridge = useCallback(async (command: unknown) => {
-    if (isObject(command) && (command.operation === 'conversation_settings' || command.operation === 'configure_conversation')) {
-      const write = command.operation === 'configure_conversation'
-      if (!hasKeys(command, write ? ['operation', 'version', 'permissions'] : ['operation'])
-        || !opened || value?.format !== 'json-render' || !value.current || !machine.current)
-        throw new Error('Conversation settings require an opened current catalog interface')
-      if (write && (!Number.isSafeInteger(command.version) || Number(command.version) < 0 || !Array.isArray(command.permissions)
-        || command.permissions.length > 512 || command.permissions.some(id => typeof id !== 'string' || !id || id.length > 1024)))
-        throw new Error('Invalid conversation permission selection')
-      const expected = machine.current, signal = AbortSignal.timeout(30000)
-      const observed = await api.info(signal)
-      const resolved = readResolvedSurface(await api.resource('ui', signal, {operation: 'resolve', source}), source)
-      if (machine.current !== expected || observed.machineId !== expected.machineId || observed.generation !== expected.generation
-        || !resolved.current || resolved.format !== 'json-render' || !resolved.instanceId || resolved.instanceId !== value.instanceId)
-        throw new Error('This settings card no longer belongs to the current conversation')
-      return write ? api.configureConversation(resolved.instanceId, Number(command.version), command.permissions as string[], signal, expected)
-        : api.conversationSettings(resolved.instanceId, signal)
-    }
-    if (isObject(command) && command.operation === 'open_reference') {
-      if (!hasKeys(command, ['operation', 'reference']) || !opened || value?.format !== 'json-render' || !machine.current)
-        throw new Error('Reference navigation requires an opened catalog interface')
-      const reference = readUIReference(command.reference), expected = machine.current
-      const signal = AbortSignal.timeout(15000)
-      const instance = reference.kind === 'instance' ? (await api.instances(signal)).find(item => item.id === reference.id)
-        : reference.kind==='execution' ? await api.workspace(reference.id,signal) : undefined
-      const observed = await api.info(signal)
-      if (machine.current !== expected || observed.machineId !== expected.machineId || observed.generation !== expected.generation)
-        throw new Error('This reference belongs to a different machine generation')
-      if (reference.kind !== 'file') {
-        if (!onInstance) throw new Error('Agent workspaces are unavailable in this view')
-        if (!instance) throw new Error('The referenced agent instance is unavailable')
-        onInstance(reference.id,reference.kind)
-      } else {
-        if (!onFile) throw new Error('File previews are unavailable in this view')
-        onFile(reference.part)
-      }
-      return {opened: true}
-    }
+    const catalog = catalogAction(command, {api, source, opened, value, machine: machine.current, current: () => machine.current, onInstance, onFile})
+    if (catalog) return catalog
     if (!outbox) throw new Error('UI action storage is unavailable; nothing was sent')
     try { return await outbox.handle(command) }
     finally { await refresh(outbox) }
@@ -202,7 +167,7 @@ export function Surface({api, source, identity, onInstance, onFile, autoOpen, co
     {inputResponse && <Text style={{color:color.secondary}}>{!inputResponse.outcome ? 'Delivering answer…'
       : inputResponse.outcome.status==='completed' ? 'Answer delivered'
       : inputResponse.outcome.status==='unknown' ? 'Answer delivery is unconfirmed. See Activity.' : 'Answer delivery failed. See Activity.'}</Text>}
-    {!!error && <><Text accessibilityRole="alert" style={{color: color.danger}}>{error}</Text><Button label="Retry interface" onPress={() => setAttempt(value => value + 1)} /></>}
+    {!!error && <><Notice>{error}</Notice><Button label="Retry interface" onPress={() => setAttempt(value => value + 1)} /></>}
     {!!unavailable && <Text accessibilityRole="alert" style={{color: color.secondary}}>{unavailable}</Text>}
     {value && !value.current && <Text style={{color: color.muted}}>{input ? 'This question is closed.' : 'This is a saved version. Open the current view in Tools from Home.'}</Text>}
     {pending.map(item => <View key={item.requestId} style={{gap: 4}}>

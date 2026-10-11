@@ -13,7 +13,7 @@ import {buildComposition} from '../native/build.ts'
 test('an existing machine can authorize the newly supplied reader without granting it implicitly', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-reader-permission-')), runtime = new JavaScript()
   t.after(async () => {await runtime.close(); await rm(directory, {recursive: true, force: true})})
-  await writeFile(join(directory, 'assembly.yaml'), 'capabilities: []\npackages: []\npermissions: []\nentry: null\nlimits: {calls: 16, steps: 64, concurrency: 1, timeout: 30000}\n')
+  await writeFile(join(directory, 'assembly.yaml'), "capabilities: []\npackages: {}\npermissions: []\nentry: null\nlimits:\n  calls: 16\n  steps: 64\n  concurrency: 1\n  timeout: 30000\n")
   const bytes = await buildAssembly(join(directory, 'assembly.yaml'))
   const noNetwork: typeof fetch = async () => {throw new Error('No external work in this witness')}
   const program = buildComposition([{path: 'read.md', content: '---\nname: read\ndescription: Read public machine metadata\nlanguage: javascript\ntools: [get_machine]\n---\nexport default (_, tools) => tools.get_machine({})'}], 'read', [], ['get_machine'])
@@ -22,12 +22,13 @@ test('an existing machine can authorize the newly supplied reader without granti
   let journal: string[]
   try {
     assert.ok(original.machine.targets.some(target => target.id === 'get_machine'), 'Availability must permit ordinary permission review')
-    assert.ok(!host.permissions(original.machine).includes('get_machine'), 'Discovery does not grant use')
+    assert.ok(!(await host.permissions(original.machine)).includes('get_machine'), 'Discovery does not grant use')
     await assert.rejects(original.machine.prepare(program, ['get_machine']), /exceeds the machine grant/)
     const administration = host.channels(original.machine).find(channel => channel.name === 'components')!
     const before = await administration.read(AbortSignal.timeout(10000)) as any
     await administration.send({action: 'permissions', version: before.permissions.selected.version, permissions: ['get_machine']}, AbortSignal.timeout(10000))
-    await assert.rejects(original.machine.prepare(program, ['get_machine']), /exceeds the machine grant/, 'Selection applies only at host opening')
+    const liveRoot = await original.machine.prepare(program, ['get_machine'])
+    assert.ok(original.machine.installations.some(item => item.root === liveRoot), 'Explicit authorization applies without reopening')
     journal = await Array.fromAsync(store.read())
   } finally {await host.close(); await original.machine.close()}
   const reopenedHost = await new HostComponents(undefined, undefined, assemblyConfiguration(bytes)).open()
@@ -47,7 +48,7 @@ for (const revision of [2, 3] as const) test(`removed reader v${revision} is not
   const expected = JSON.parse(await readFile(new URL(`./fixtures/machine-reader-v${revision}.json`, import.meta.url), 'utf8'))
   const limits = {calls: 4, steps: 12, concurrency: 1, deadline: Date.now() + 30000}
   const noNetwork: typeof fetch = async () => {throw new Error('No external work in this witness')}
-  await writeFile(join(directory, 'assembly.yaml'), 'capabilities: [get_machine]\npackages: []\npermissions: [get_machine]\nentry: null\nlimits: {calls: 16, steps: 64, concurrency: 1, timeout: 30000}\n')
+  await writeFile(join(directory, 'assembly.yaml'), "capabilities:\n  - get_machine\npackages: {}\npermissions:\n  - get_machine\nentry: null\nlimits:\n  calls: 16\n  steps: 64\n  concurrency: 1\n  timeout: 30000\n")
   const bytes = await buildAssembly(join(directory, 'assembly.yaml'))
   const program = buildComposition([{path: 'read.md', content: '---\nname: read\ndescription: Read the selected contract\nlanguage: javascript\ninput: {type: object}\ntools: [get_machine]\n---\nexport default (input, tools) => tools.get_machine(input)'}], 'read', [], ['get_machine'])
   let store = new MemoryStore()

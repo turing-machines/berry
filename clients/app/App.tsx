@@ -1,14 +1,17 @@
+import {Notice} from './src/ui/notice.tsx'
 import { useEffect, useRef, useState } from 'react'
-import { Switch, Text, TextInput, View } from 'react-native'
+import { Switch, Text, View } from 'react-native'
+import {TextField} from './src/ui/text-field.tsx'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 import { Api, type Connection } from '../shared/api.ts'
 import {hostedConnection} from '../shared/connection.ts'
 import { Client } from './src/client.ts'
 import { environment } from './src/platform/environment'
 import type {Startup as StartupState} from './src/platform/contracts.ts'
-import { ThemeProvider, useTheme } from './src/theme.tsx'
+import { ThemeProvider, useTheme } from './src/ui/theme.tsx'
+import {WindowFrame} from './src/components/window-frame.tsx'
 import { Workspace } from './src/components/workspace.tsx'
-import { Button } from './src/components/button.tsx'
+import { Button } from './src/ui/button.tsx'
 import { Startup } from './src/components/startup.tsx'
 import {AccountGate} from './src/components/account-gate.tsx'
 import {BrowserAccountView} from './src/components/browser-account.tsx'
@@ -173,7 +176,7 @@ function ClientView() {
     } catch (error) { setLocalFailure(true); setError(error instanceof Error ? error.message : 'Local machine could not start') }
     finally { setStarting(false) }
   }
-  return <SafeAreaView style={{ flex: 1, backgroundColor: color.ground }}>
+  return <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: color.ground }}>
     {!ready || starting || localFailure && !remote ? <Startup error={localFailure ? error : undefined}
       retry={() => { void startLocal() }} remote={() => { setRemote(true); setLocalFailure(false); setError('') }} />
       : environment.browserAccount && (!endpoint || endpoint.settings.hosted) && !manual && !environment.presentation.error
@@ -183,17 +186,17 @@ function ClientView() {
       ? <AccountClient key={endpoint.id} api={endpoint.api} settings={endpoint.settings} opening={endpoint.destination} disconnect={disconnect} reconnect={connect} />
       : <View style={{ width: '100%', maxWidth: 420, alignSelf: 'center', padding: 28, gap: 18, marginVertical: 'auto' }}>
         <Text style={{ fontSize: 32, fontWeight: '600', color: color.ink }}>Berry</Text><Text style={{ color: color.secondary, fontSize: 15 }}>{remote ? 'Connect to your language machine.' : 'Start your language machine on this computer.'}</Text>
-        {remote ? <><Text style={{ color: color.muted, fontSize: 12 }}>Machine address</Text><TextInput accessibilityLabel="Machine address" autoCapitalize="none" autoCorrect={false} value={connection.url}
-          onChangeText={url => setConnection({ ...connection, url, sameHost: false })} style={{ borderWidth: 1, borderColor: color.border, borderRadius: 10, padding: 13, backgroundColor: color.surface, fontSize: 15, color: color.ink }} />
-        <Text style={{ color: color.muted, fontSize: 12 }}>Access token</Text><TextInput accessibilityLabel="Access token" secureTextEntry autoCapitalize="none" autoCorrect={false} value={connection.token}
-          onChangeText={token => setConnection({ ...connection, token, sameHost: false })} style={{ borderWidth: 1, borderColor: color.border, borderRadius: 10, padding: 13, backgroundColor: color.surface, fontSize: 15, color: color.ink }} />
+        {remote ? <><TextField label="Machine address" accessibilityLabel="Machine address" autoCapitalize="none" autoCorrect={false} value={connection.url}
+          onChangeText={url => setConnection({ ...connection, url, sameHost: false })} />
+        <TextField label="Access token" accessibilityLabel="Access token" secureTextEntry autoCapitalize="none" autoCorrect={false} value={connection.token}
+          onChangeText={token => setConnection({ ...connection, token, sameHost: false })} />
         <View style={{flexDirection: 'row', alignItems: 'center', gap: 12}}>
           <Switch accessibilityLabel="Machine runs on this device" value={connection.sameHost === true} onValueChange={sameHost => setConnection({...connection, sameHost})} />
           <Text style={{color: color.ink, flex: 1}}>Machine runs on this device</Text>
         </View><Text style={{color: color.secondary, fontSize: 12}}>Enable only for a machine on this device. A tunnel to another device does not make its local interfaces available here.</Text></>
           : <Text style={{color: color.secondary}}>Start the machine, then configure model providers and other components in Settings.</Text>}
 
-        {!!error && <Text accessibilityRole="alert" style={{ color: color.danger }}>{error}</Text>}
+        {!!error && <Notice>{error}</Notice>}
         {remote ? <Button label="Connect" primary onPress={() => { void connect(connection) }} /> : <Button label={starting ? 'Starting…' : 'Start machine'} primary disabled={starting} onPress={() => { void startLocal() }} />}
         {!!environment.local && <Button label={remote ? 'Use local machine' : 'Connect to a remote machine'} onPress={() => setRemote(!remote)} />}
         {!!environment.browserAccount && !target && <Button label="Back to Berry Account" onPress={() => setManual(false)} />}
@@ -201,5 +204,5 @@ function ClientView() {
   </SafeAreaView>
 }
 export default function App() {
-  return <SafeAreaProvider><ThemeProvider storage={environment.storage}><ClientView /></ThemeProvider></SafeAreaProvider>
+  return <SafeAreaProvider><ThemeProvider storage={environment.storage}><WindowFrame title={environment.presentation.title}><ClientView /></WindowFrame></ThemeProvider></SafeAreaProvider>
 }

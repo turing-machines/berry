@@ -12,7 +12,7 @@ import {AccountSettings} from './cloud-server.tsx'
 import {CloudAccount} from './cloud-account.tsx'
 import {AccountMachines} from './account-machines.tsx'
 import {Startup} from './startup.tsx'
-import {Button} from './button.tsx'
+import {Button} from '../ui/button.tsx'
 import {View} from 'react-native'
 
 /** The client's human session outlives connection selection. Hosted machines

@@ -19,7 +19,7 @@ Quote YAML strings containing colon-space. Duplicate keys and unknown fields fai
 Every source requires name and description. Names: 1-128 letters, digits, _, . or -;
 env. is reserved. Optional title is a nonempty callable label of at most 256 characters.
 These fields describe a technical routine or reusable instructions. Public agent
-identity, title and description belong to the bundle's manifest.yaml declarations.
+identity, title and description belong to the bundle's package.yaml declarations.
 name is the full logical identity, including any explicit namespace, e.g. patterns.react.
 Use react.md as the filename and conventionally patterns/react.md as its location.
 Directories never assign names; moving Markdown files does not rename definitions.
@@ -195,16 +195,17 @@ composition guide before authoring it. Configuration cannot alter authority,
 connections, ports, contracts or deadlines.
 
 Build, bind, run and install
-Write manifest.yaml and ordinary source files, then call build_agent with its
+Write package.yaml and ordinary source files, then call build_agent with its
 workspace manifest path and optional file version. The manifest directory bounds
-source discovery. There is no inline sources API or root-level entry field.
-The manifest accepts package, agents, exports, imports, resources and interfaces.
-package supplies name and version. agents is a map keyed by stable public IDs;
-each value supplies title, description and entry (a local callable routine name).
-Public agents require package metadata. Several agents may share one routine.
-Agent entries are exported automatically. Libraries omit agents and declare exports;
-exports alone never publish agents. Routine names and descriptions describe their
-technical call contracts, independently of public agent presentation.
+source discovery. Declare kind: agent, name, version, title, description and entry
+at the root. One package describes one agent; entry names its local callable
+routine and is exported automatically. There is no agents map, metadata wrapper
+or separate authored agent ID. Libraries declare kind: library, name, version and
+exports. Helpers, reusable instructions, interfaces and resources belong to their
+package. Optional native fields include requires, exports, imports, resources,
+interfaces and agent welcome. Routine frontmatter describes the technical call
+contract; the package describes the public product. Machine settings belong in
+machine.yaml, not package.yaml.
 Markdown and captured JS modules are sources; HTML/CSS/server code/media are
 resources. Resource URI and source path are different identities. Capture every
 authored runtime file. Requirements are derived from source, never a second list.
@@ -212,12 +213,14 @@ Imports select an exact source manifest, bundle or retained root, with an option
 public export. Loading never downloads or executes dependencies.
 
 On-demand Tool schemas in a request/stream model routine: declare load_tool in
-tools. This native reader accepts {id: exact_tool_id, async?: boolean}, using only
+tools. This native reader accepts {id: exact_tool_id, async?: boolean, output?: boolean}, using only
 the external Tools already included in this preparation's explicit permission
 ceiling. It returns immutable content whose callable interface is offered on the
 next model decision. Use get_machine for current discovery; discovery grants no
 access, and loading never invokes the Tool. async:true uses ordinary Control
-receipts and completion notifications. The complete captured Targets survive
+receipts and completion notifications. output:true explicitly connects a publishing
+Tool's output to the caller, including show_ui; it grants no input channel.
+The complete captured Targets survive
 restart; later host permissions cannot widen an accepted preparation. A changed
 resource implementation requires ordinary preparation review. A newly prepared
 JavaScript routine declaring the native load_tool can call tools[result.value.name]

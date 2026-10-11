@@ -14,7 +14,7 @@ import type {Json} from '../machine/memory/value.ts'
 
 test('capture composition retains original outcomes, reuses the finite library and never transcribes rejected coverage', async t => {
   const permissions = ['microphone.capture', 'audio.transcribe']
-  const bundle = await buildFile(fileURLToPath(new URL('../bundles/audio-capture/manifest.yaml', import.meta.url)), permissions)
+  const bundle = await buildFile(fileURLToPath(new URL('../bundles/audio-capture/package.yaml', import.meta.url)), permissions)
   for (const mode of ['complete', 'partial', 'lost', 'gap', 'asr-failed']) await t.test(mode, async t => {
     const helper = fileURLToPath(new URL('./fixtures/audio-helper.mjs', import.meta.url))
     const supplier = new NativeAudioComponent('microphone', {endpoints: [], maxSamples: 240000},

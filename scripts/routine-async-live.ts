@@ -20,10 +20,10 @@ import {Bindings} from '../machine/control/bindings.ts'
 if(!process.env.OPENROUTER_API_KEY) throw new Error('OPENROUTER_API_KEY is required')
 const directory=mkdtempSync(join(tmpdir(),'berry-async-live-'))
 console.log(directory)
-const selection=['openrouter-deepseek-v4.1-flash']
+const selection=['openrouter-grok-4.7']
 let requests=0
 const catalog=models([new OpenRouterComponent(), new AnthropicComponent()],{openrouter:process.env.OPENROUTER_API_KEY},(url,init)=>{
-  assert.equal(JSON.parse(String(init?.body)).model,'deepseek/deepseek-v4.1-flash')
+  assert.equal(JSON.parse(String(init?.body)).model,'x-ai/grok-4.7')
   assert.ok(++requests<=8,'Unexpected repeated model decisions')
   return fetch(url,init)
 },selection)
@@ -35,7 +35,7 @@ const {routines}=composeRoutines([
 name: main
 description: Responsive conversation
 conversation: true
-model: {provider: openrouter, id: deepseek/deepseek-v4.1-flash, max_output_tokens: 4096}
+model: {provider: openrouter, id: x-ai/grok-4.7, max_output_tokens: 4096}
 tools: [worker: async]
 ${port}
 ---
@@ -86,7 +86,7 @@ try {
   const final=await control.value(control.view(id).state!) as any
   assert.equal(final.context.turns.at(-1).response.text.trim(),'READY')
   assert.equal(final.context.turns.flatMap((t:any)=>t.notifications??[]).length,1)
-  const report={status:'passed',model:'deepseek/deepseek-v4.1-flash',requests,executions:3,pongBeforeCompletion:true,completion:'READY',directory}
+  const report={status:'passed',model:'x-ai/grok-4.7',requests,executions:3,pongBeforeCompletion:true,completion:'READY',directory}
   writeFileSync(join(directory,'report.json'),JSON.stringify(report,null,2))
   console.log(JSON.stringify(report))
 }finally{await control.close();await code.close()}

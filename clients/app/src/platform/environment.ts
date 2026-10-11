@@ -6,6 +6,7 @@ import {attachmentLimit, attachmentLimitMessage} from '../attachment.ts'
 
 declare global {
   interface Window { berry?: { connection(): Promise<Connection | null>; reopen(machineId: string): Promise<Connection>
+    chrome: {platform: string; colors(value: {background: string; foreground: string}): Promise<void>}
     view: {id: string; dedicated: boolean; destination?: Destination}
     savedConnection(): Promise<Connection | null>
     saveConnection(connection: Connection | null, identity?: {machineId: string; generation: number}): Promise<void>

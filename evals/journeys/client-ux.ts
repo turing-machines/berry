@@ -10,6 +10,7 @@ import {clientUXFixture, installableBundle, diagramSource} from '../../tests/fix
 import {allAgents, history} from '../../tests/fixtures/client-navigation.ts'
 import {inlineUIFixture} from '../../tests/fixtures/inline-ui.ts'
 import {Host} from '../../composition/host.ts'
+import {workspaceChromeUI} from '../../tests/fixtures/workspace-chrome-ui.ts'
 
 export default async function run(session: DesktopSession) {
   const {page, expect} = session
@@ -27,6 +28,14 @@ export default async function run(session: DesktopSession) {
     await page.setViewportSize({width: 1180, height: 900})
     const composer = page.getByRole('textbox', {name: 'Message', exact: true})
     await expect(composer).toBeEditable()
+    await workspaceChromeUI(page, expect)
+    const chrome = await page.locator('#window-bar').evaluate(node => ({drag: getComputedStyle(node).getPropertyValue('-webkit-app-region'),
+      title: document.title, safeWidth: node.firstElementChild!.getBoundingClientRect().width, width: node.getBoundingClientRect().width}))
+    assert.equal(chrome.drag, 'drag')
+    assert.ok(chrome.safeWidth < chrome.width - 80, 'Native caption controls have their own reserved area')
+    assert.equal(await session.app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows().find((window: {getTitle(): string}) => window.getTitle() === 'chat · Berry')?.getTitle()), 'chat · Berry')
+    await session.evidence.json('window-chrome', chrome)
+    await session.evidence.save('welcome.png', await page.screenshot(), 'image/png')
     await page.getByRole('button', {name: 'What can you help me with?', exact: true}).click()
     await expect(composer).toHaveValue('What can you help me with?')
     assert.equal(f.machine.status(f.home).portCursor, 0, 'Suggestions only fill a draft')
@@ -65,6 +74,8 @@ export default async function run(session: DesktopSession) {
     await page.getByRole('button', {name: 'Open Personal notes', exact: true}).click()
     await expect(composer).toBeEditable()
     assert.equal(f.machine.executions.length, before + 1, 'Explicit Open starts exactly one installed agent instance')
+    await expect(page.locator('[data-testid="conversation-welcome"]:visible')).toHaveCount(0)
+    await expect(page.getByRole('button', {name: 'What can you help me with?', exact: true})).toHaveCount(0)
     await allAgents(page)
     await choose(installableBundle(false, true))
     await expect(page.getByText(/This is a reusable library/)).toBeVisible()
@@ -108,17 +119,17 @@ export default async function run(session: DesktopSession) {
     await page.getByTestId('instance-' + f.long).getByRole('button', {name: /^Open instance of /}).click()
     await expect(page.getByText('Saved answer 899', {exact: false})).toBeVisible({timeout: 15000})
     const historyOpenMs = performance.now() - openingStarted
-    const list = page.getByTestId('conversation-history')
-    const rows = await page.getByTestId('conversation-message').count()
+    const list = page.locator('[data-testid="conversation-history"]:visible')
+    const rows = await page.locator('[data-testid="conversation-message"]:visible').count()
     assert.ok(rows < 150, `Expected virtualization, rendered ${rows} rows`)
     await list.hover(); await page.mouse.wheel(0, -100000)
     await page.getByRole('button', {name: 'Earlier messages', exact: true}).click()
-    await expect.poll(async () => (await page.getByTestId('conversation-message').first().innerText())).not.toContain('Saved answer 388')
+    await expect.poll(async () => (await page.locator('[data-testid="conversation-message"]:visible').first().innerText())).not.toContain('Saved answer 388')
     await list.hover(); await page.mouse.wheel(0, -100000)
     await page.mouse.wheel(0, 900)
     let lastScroll = -1, stableScroll = 0
     await expect.poll(async () => {const y = await list.evaluate(node => node.scrollTop); stableScroll = y === lastScroll ? stableScroll + 1 : 0; lastScroll = y; return stableScroll >= 3}).toBe(true)
-    const anchor = await page.getByTestId('conversation-message').evaluateAll(nodes => {
+    const anchor = await page.locator('[data-testid="conversation-message"]:visible').evaluateAll(nodes => {
       const list = document.querySelector('[data-testid="conversation-history"]')!, top = list.getBoundingClientRect().top
       const node = nodes.find(node => node.getBoundingClientRect().bottom > top + 2)!
       return {text: node.textContent!.match(/Saved answer \d+/)![0], offset: top - node.getBoundingClientRect().top}
@@ -133,7 +144,7 @@ export default async function run(session: DesktopSession) {
     let anchorRestored = true
     try {
       await expect(page.getByText(anchor.text, {exact: false})).toBeVisible()
-      await expect.poll(async () => page.getByTestId('conversation-message').evaluateAll((nodes, text) => {
+      await expect.poll(async () => page.locator('[data-testid="conversation-message"]:visible').evaluateAll((nodes, text) => {
         const list = document.querySelector('[data-testid="conversation-history"]')!, node = nodes.find(node => node.textContent!.includes(text))!
         return list.getBoundingClientRect().top - node.getBoundingClientRect().top
       }, anchor.text)).toBeCloseTo(anchor.offset, -1)
@@ -240,16 +251,30 @@ export default async function run(session: DesktopSession) {
     await enlarged.locator('body').evaluate(node=>{node.dataset.presentationWitness='retained-document'})
     await session.evidence.save('diagram.png', await page.screenshot(), 'image/png')
     await page.emulateMedia({colorScheme: 'dark'})
-    await expect.poll(() => enlarged.locator('body').evaluate(node => getComputedStyle(node).backgroundColor)).toBe('rgb(41, 36, 40)')
+    await expect(enlarged.locator('body')).toHaveCSS('background-color', 'rgb(41, 36, 40)')
     await expect(enlarged.locator('svg')).toBeVisible()
     await expect(enlarged.locator('body')).toHaveAttribute('data-presentation-witness','retained-document')
     await session.evidence.save('diagram-dark.png', await page.screenshot(), 'image/png')
     await page.emulateMedia({colorScheme: 'light'})
-    await expect.poll(() => enlarged.locator('body').evaluate(node => getComputedStyle(node).backgroundColor)).toBe('rgb(255, 255, 255)')
+    await session.evidence.json('diagram-light-transition', {dialog: await dialog.count(), top: await list.evaluate(node => node.scrollTop)})
+    await expect(enlarged.locator('body')).toHaveCSS('background-color', 'rgb(255, 255, 255)')
     await expect(enlarged.locator('body')).toHaveAttribute('data-presentation-witness','retained-document')
     await enlarged.getByRole('button', {name: 'Fit', exact: true}).focus()
-    await page.keyboard.press('Escape')
+    await expect(enlarged.getByRole('button', {name: 'Fit', exact: true})).toBeFocused()
+    // Escape removes the focused cross-process frame. Chromium can close the
+    // dialog without acknowledging Playwright's unbounded keydown request.
+    // Deliver the real key pair through the packaged window's native input.
+    const nativeWindow = await session.app.browserWindow(page)
+    try {
+      await nativeWindow.evaluate(window => {
+        window.focus()
+        window.webContents.sendInputEvent({type: 'keyDown', keyCode: 'Escape'})
+        window.webContents.sendInputEvent({type: 'keyUp', keyCode: 'Escape'})
+      })
+    } finally {await nativeWindow.dispose()}
     await expect(dialog).toHaveCount(0)
+    await expect(first.getByRole('button', {name: 'Expand diagram', exact: true})).toBeFocused()
+    await session.evidence.json('diagram-escape', {nativeInput: true, closed: true, focusRestored: true})
     await page.setViewportSize({width: 390, height: 844})
     await first.scrollIntoViewIfNeeded()
     await expect.poll(() => first.evaluate(node => node.getBoundingClientRect().width)).toBeLessThan(390)
@@ -314,13 +339,13 @@ export default async function run(session: DesktopSession) {
       await session.evidence.save('inline-final-history.bundle', await inline.machine.export(), 'application/json')
       await inlineHost.close(); await inline.close()
     }
-    await session.evidence.json('result', {welcome: true, prose: true, safeHtml: true, codeCopied: true, anchorRestored,
+    await session.evidence.json('result', {windowChrome: true, optionalWelcome: true, welcome: true, prose: true, safeHtml: true, codeCopied: true, anchorRestored,
       earlier: true, latest: true, install: true, library: true, pendingSetup: true, noAutoStart, inlineUI: true,
       sendScroll: true, latestScroll: true, retainedReading: true, diagrams: true, attachments: true,
       rows, retained, historyOpenMs, bookmarkReopenMs})
   } catch (error) {
     await session.evidence.save('journey-failure.png', await page.screenshot(), 'image/png')
-    await session.evidence.json('journey-scroll', await page.getByTestId('conversation-history').evaluateAll(nodes => nodes.map(node => ({top: node.scrollTop, height: node.scrollHeight, viewport: node.clientHeight,
+    await session.evidence.json('journey-scroll', await page.locator('[data-testid="conversation-history"]:visible').evaluateAll(nodes => nodes.map(node => ({top: node.scrollTop, height: node.scrollHeight, viewport: node.clientHeight,
       text: node.textContent?.slice(-6000)}))))
     await session.evidence.json('journey-bookmarks', await page.evaluate(id => Object.entries(localStorage).filter(([key]) => key.includes(id)), f.machine.id))
     await session.evidence.json('journey-error', {error: String(error), stack: error instanceof Error ? error.stack : undefined})

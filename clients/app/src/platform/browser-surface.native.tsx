@@ -1,6 +1,6 @@
 import { useRef } from 'react'
 import { Image, Pressable, TextInput, View } from 'react-native'
-import type { BrowserSurfaceProps } from './browser-surface.tsx'
+import type { BrowserSurfaceProps } from './contracts.ts'
 
 export const embeddedBrowserSupported = false
 

@@ -9,7 +9,7 @@ export default scenario({
   timeoutMs: 1200000, evidenceBytes: 536870912,
   description: 'Build, independently verify, install and revise an agent through the shipped Agent Builder conversation; old work must retain its original behavior.',
   async run(context) {
-    const driver = await MachineDriver.open(context, 'assemblies/agent-builder.yaml')
+    const driver = await MachineDriver.open(context, 'examples/machines/agent-builder/machine.yaml')
     const conversation = await openBuilder(context, driver)
     const check = async (delivery: Delivery, request: string, expected: string) => {
       const execution = await driver.invoke(delivery.root, delivery.entry, '  Berry works  ', request)

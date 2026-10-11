@@ -1,8 +1,0 @@
-package:
-  name: development/cloud-probe
-  version: "1"
-agents:
-  probe:
-    title: Cloud probe
-    description: Exercise the local Cloud account, model gateway and token ledger with a controlled supplier.
-    entry: probe

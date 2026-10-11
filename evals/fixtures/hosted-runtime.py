@@ -123,8 +123,8 @@ for (;;) {
             os.chown(path, 1000, 1000)
         probe = workspace / "probe"
         (probe / "report").mkdir(parents=True)
-        (probe / "assembly.yaml").write_text("capabilities: [word-count]\npackages: [{id: report, package: ./report/manifest.yaml}]\nentry: report\npermissions: [word-count]\nlimits: {calls: 4, steps: 8, concurrency: 2, timeout: 10000}\n")
-        (probe / "report/manifest.yaml").write_text('package: {name: test/hosted-report, version: "1"}\nagents:\n  report:\n    title: Hosted Report\n    description: Count the supplied words.\n    entry: count_report\n')
+        (probe / "assembly.yaml").write_text("capabilities: [word-count]\npackages: {test/hosted-report: {version: \"1\", source: ./report/package.yaml}}\nentry: test/hosted-report\npermissions: [word-count]\nlimits: {calls: 4, steps: 8, concurrency: 2, timeout: 10000}\n")
+        (probe / "report/package.yaml").write_text('kind: agent\nname: test/hosted-report\nversion: "1"\ntitle: Hosted Report\ndescription: Count the supplied words.\nentry: count_report\n')
         (probe / "report/count_report.md").write_text("---\nname: count_report\ndescription: Count the supplied words through the ordinary granted Tool.\nlanguage: javascript\ninput: {type: string}\noutput: {type: string}\ntools: [word-count]\n---\nexport default async function(input, tools) { return 'Words: ' + await tools['word-count'](input) }\n")
         first = start(1, str(workspace))
         report["execution"] = json.loads(node(first, """

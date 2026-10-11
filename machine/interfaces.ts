@@ -4,7 +4,7 @@ import { validateLimits } from './control/limits.ts'
 import { actionUsesSchema, type UIAction } from './ui/surfaces.ts'
 
 export type InterfaceAction = Readonly<{name: string; entry: string; uses: number; limits: UIAction['limits']; access?: NonNullable<UIAction['access']>}>
-export type InterfaceOffer = Readonly<{name: string; title: string; fallback: string; format: string; index: string; entry?: string; scope?: 'instance'; actions: readonly InterfaceAction[]}>
+export type InterfaceOffer = Readonly<{name: string; title: string; fallback: string; format: string; index: string; entry?: string; scope?: 'instance'; events?: 'ag-ui'; actions: readonly InterfaceAction[]}>
 export const actionSchema: Schema = {type: 'object', properties: {
   access: {type: 'object', properties: {state: {type: 'string', enum: ['instance']}, input: {type: 'string', enum: ['instance']}, publication: {type: 'string', enum: ['document']}}, additionalProperties: false},
   name: {type: 'string'}, entry: {type: 'string'}, uses: actionUsesSchema,
@@ -18,6 +18,7 @@ const interfaceActionSchema: Schema = {...actionSchema, properties: {...actionSc
 export const interfacesSchema: Schema = {type: 'array', items: {type: 'object', properties: {
   name: {type: 'string'}, title: {type: 'string'}, fallback: {type: 'string'}, format: {type: 'string'}, index: {type: 'string'}, entry: {type: 'string'},
   scope: {type: 'string', enum: ['instance']},
+  events: {type: 'string', enum: ['ag-ui']},
   actions: {type: 'array', items: interfaceActionSchema}}, required: ['name', 'title', 'fallback', 'format', 'index', 'actions'], additionalProperties: false}}
 
 export function readInterfaces(value: unknown): readonly InterfaceOffer[] {
@@ -28,6 +29,7 @@ export function readInterfaces(value: unknown): readonly InterfaceOffer[] {
     if (!/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(item.name) || !item.title.trim() || item.title.length > 200 || item.fallback.length > 4000
       || !/^[a-z][a-z0-9.-]{0,63}$/.test(item.format) || !item.index || item.entry !== undefined && !item.entry || item.actions.length > 16
       || item.scope === 'instance' && !item.entry
+      || item.events !== undefined && item.scope !== 'instance'
       || new Set(item.actions.map(action => action.name)).size !== item.actions.length) throw new Error('Invalid interface declaration')
     for (const action of item.actions) {
       if (!/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(action.name) || !action.entry

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {execFileSync, spawn} from 'node:child_process'
 import {mkdtemp, mkdir, readFile, writeFile, rm, symlink} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
-import {join} from 'node:path'
+import {join, resolve} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import {parse} from 'yaml'
 import {snapshot, type Snapshot} from '../evals/snapshot.ts'
@@ -58,15 +58,18 @@ test('capturing a prepared source excludes its predecessor receipt and verifies 
 
 test('evaluation selection pins generation and classification before compilation without changing shipped defaults', async () => {
   const directory = join(root, 'profile'); await mkdir(directory)
-  const original = await readFile('assemblies/assistant.yaml', 'utf8')
-  const output = await profileAssembly('assemblies/assistant.yaml', directory, {models: 'deepseek-flash', budgetUSD: '300'})
+  const original = await readFile('assemblies/assistant/machine.yaml', 'utf8')
+  const output = await profileAssembly('assemblies/assistant/machine.yaml', directory, {models: 'grok-4.7', budgetUSD: '300'})
   const selected = parse(await readFile(output, 'utf8'))
   assert.deepEqual(selected.models.preference, [...nightlyConnections])
   assert.ok(!selected.permissions.some((name: string) => name.includes('gpt-') || name.includes('claude')))
   assert.deepEqual(selected.limits, parse(original).limits)
-  assert.equal(await readFile('assemblies/assistant.yaml', 'utf8'), original)
-  assert.equal(await profileAssembly('assemblies/assistant.yaml', directory, {budgetUSD: '5'}), 'assemblies/assistant.yaml',
+  assert.equal(await readFile('assemblies/assistant/machine.yaml', 'utf8'), original)
+  assert.equal(await profileAssembly('assemblies/assistant/machine.yaml', directory, {budgetUSD: '5'}), 'assemblies/assistant/machine.yaml',
     'A spending limit alone must preserve the shipped models and assembly')
+  const builder = await profileAssembly('examples/machines/agent-builder/machine.yaml', directory, {models: 'grok-4.7', budgetUSD: '5'})
+  assert.equal(parse(await readFile(builder, 'utf8')).packages['berry/agent-builder'].source,
+    resolve('bundles/agent-builder/package.yaml'), 'Moving the evaluation configuration preserves the original explicit source')
 })
 
 test('a captured Cloud client resolves its own immutable bytes instead of the live workspace package link', async () => {
@@ -167,7 +170,7 @@ test('the actual worker keeps budget-only grading independent of an explicitly s
     for (const name of ['requests/audit', 'responses/audit', 'requests/correction', 'responses/correction']) await evidence.json(name, [])
     await evidence.seal()
   } finally {await fixture.control.close()}
-  for (const models of [undefined, 'deepseek-flash'] as const) {
+  for (const models of [undefined, 'grok-4.7'] as const) {
     const report = await runTrial(source, join(root, 'worker-profile-' + (models ?? 'budget-only')),
       {scenario: 'evals/scenarios/assistant-work.ts', executionProfile: {budgetUSD: '1', ...(models ? {models} : {})}}, original)
     assert.deepEqual(report.errors, [])

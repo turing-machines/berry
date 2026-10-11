@@ -1,0 +1,5 @@
+kind: component
+name: berry/web
+version: "4"
+component:
+  module: ./component.ts#WebComponent

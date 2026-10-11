@@ -21,7 +21,7 @@ async function setup(t: TestContext, send: typeof fetch) {
   const directory = await mkdtemp(join(tmpdir(), 'berry-openrouter-media-')), workspace = join(directory, 'workspace'), state = join(directory, 'machine.sqlite')
   await mkdir(workspace)
   const path = join(directory, 'assembly.yaml')
-  await writeFile(path, stringify({entry: null, packages: [{package: 'berry/openrouter@2'}],
+  await writeFile(path, stringify({entry: null, packages: {"berry/openrouter": {version: "2"}},
     capabilities: [], permissions: [imageName, videoName], limits: {calls: 32, steps: 64, concurrency: 2, timeout: 30000}}))
   const content = await buildAssembly(path)
   const open = async () => {

@@ -1,4 +1,4 @@
-export type ThemeStylesProps = { dark: boolean; thumb: string; hover: string; track: string; focus: string }
+import type {ThemeStylesProps} from '../ui/contracts.ts'
 
 export function ThemeStyles({ dark, thumb, hover, track, focus }: ThemeStylesProps) {
   return <style>{`

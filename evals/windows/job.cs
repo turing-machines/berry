@@ -60,7 +60,7 @@ public static class EvaluationJob {
   }
   static string Temperature(string path, string session, CpuTemperature thermal, SensorAvailability sensor, double now) {
     var policy=HostPolicy.Current;
-    double stamp=Double.NaN, cpu=Double.NaN, gpu=Double.NaN, age=Double.NaN;
+    double stamp=Double.NaN, cpu=Double.NaN, age=Double.NaN;
     bool valid=false;
     try {
       string text;
@@ -69,17 +69,15 @@ public static class EvaluationJob {
       string[] fields=text.Trim().Split(' ');
       if(fields.Length==4 && fields[3]==session &&
          Double.TryParse(fields[0],NumberStyles.Float,CultureInfo.InvariantCulture,out stamp) &&
-         Double.TryParse(fields[1],NumberStyles.Float,CultureInfo.InvariantCulture,out cpu) &&
-         Double.TryParse(fields[2],NumberStyles.Float,CultureInfo.InvariantCulture,out gpu)) {
+         Double.TryParse(fields[1],NumberStyles.Float,CultureInfo.InvariantCulture,out cpu)) {
         age=(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()-stamp)/1000;
         bool fresh=age>=0 && age<=policy.N("temperature.freshSeconds");
-        if(fresh && gpu>=policy.N("temperature.gpuStopC"))throw new InvalidOperationException("gpu-temperature-stop; no automatic retry");
-        valid=fresh && cpu>=policy.N("temperature.minimumC") && cpu<=policy.N("temperature.maximumC") && gpu>=0 && !Double.IsInfinity(gpu);
+        valid=fresh && cpu>=policy.N("temperature.minimumC") && cpu<=policy.N("temperature.maximumC");
       }
     } catch(IOException) {} catch(UnauthorizedAccessException) {}
     string reason=sensor.Observe(now,stamp/1000,age,valid);
     if(reason=="temperature-unavailable")
-      throw new InvalidOperationException("temperature-unavailable: no fresh measurement within the recovery deadline; CPU="+cpu+", GPU="+gpu+", ageSeconds="+age+"; no automatic retry");
+      throw new InvalidOperationException("temperature-unavailable: no fresh measurement within the recovery deadline; CPU="+cpu+", ageSeconds="+age+"; no automatic retry");
     return reason ?? thermal.Observe(stamp/1000,cpu);
   }
   static void ThermalRate(IntPtr job, string reason) {

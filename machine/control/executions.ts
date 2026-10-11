@@ -302,6 +302,8 @@ export class Executions {
         return ({
         executionId, parentCallId: this.view(executionId).parentCallId, id: call.id, name: call.target?.definition.name ?? null,
         kind: call.target?.kind ?? null, childId: call.childId,
+        ...(call.rejected ? {rejected: true as const} : {}),
+        ...(call.async ? {async: true as const} : {}),
         ...(call.recoveries ? {recoveries: call.recoveries} : {}),
         ...(call.attempts ? {attempts: call.attempts} : {}),
         ...(!call.outcome && call.retry ? {retry: call.retry} : {}),

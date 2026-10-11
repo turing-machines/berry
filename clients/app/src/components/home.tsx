@@ -1,9 +1,9 @@
 import {ActivityIndicator, Text, View} from 'react-native'
 import type {Snapshot} from '../client.ts'
 import type {PendingAgent} from '../../../shared/api.ts'
-import {useTheme} from '../theme.tsx'
-import {Button} from './button.tsx'
-import {CollectionEmpty, CollectionPage, Details} from './collection.tsx'
+import {useTheme} from '../ui/theme.tsx'
+import {Button} from '../ui/button.tsx'
+import {CollectionEmpty, CollectionPage, Details} from '../ui/collection.tsx'
 
 // The ordinary Home content is AgentWorkspace. This is only its connection/setup
 // state. Only the explicit first opening starts work; a retained Home is reused.

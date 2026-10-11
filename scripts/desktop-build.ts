@@ -2,7 +2,9 @@ import {guardWorkload} from './workload.ts'
 import { spawnSync } from 'node:child_process'
 import { writeDesktopManifest } from './desktop-deploy.ts'
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs'
+import {cachedBuild, fingerprint, sourceOnly, buildEnvironment} from './build-cache.ts'
 import {createRequire, stripTypeScriptTypes} from 'node:module'
+import {desktopSources} from '../clients/desktop/sources.ts'
 
 await guardWorkload()
 
@@ -18,15 +20,22 @@ function run(args: string[]) {
 }
 run([npm, 'run', 'client:build'])
 run([npm, 'run', 'desktop:runtime', '--', platform, arch])
-mkdirSync('clients/desktop/generated', {recursive: true})
-writeFileSync('clients/desktop/generated/credentials.mjs', stripTypeScriptTypes(readFileSync('composition/credential-environment.ts', 'utf8')))
-writeFileSync('clients/desktop/generated/deployment.mjs', stripTypeScriptTypes(readFileSync('clients/desktop/deployment.ts', 'utf8')))
-for (const name of ['destination', 'connection']) writeFileSync(`clients/desktop/generated/${name}.mjs`,
-  stripTypeScriptTypes(readFileSync(`clients/shared/${name}.ts`, 'utf8')).replaceAll("'@berry/cloud-client/machines'", "'./cloud-machines.mjs'"))
-writeFileSync('clients/desktop/generated/cloud-machines.mjs', readFileSync(createRequire(import.meta.url).resolve('@berry/cloud-client/machines'), 'utf8'))
-run(['clients/desktop/node_modules/electron-builder/cli.js', '--projectDir', 'clients/desktop', `--${target}`, `--${arch}`, '--dir'])
-if (platform === 'win32') {
-  const directory = `clients/desktop/release/win${arch === 'x64' ? '' : '-' + arch}-unpacked`
-  writeFileSync(`${directory}/.berry-desktop-capabilities.json`, JSON.stringify({isolatedProfiles: true}))
-  writeDesktopManifest(directory)
-}
+await cachedBuild({name: `package-${platform}-${arch}`,
+  inputs: () => fingerprint(process.cwd(), ['clients/desktop', 'clients/shared', 'scripts/desktop-build.ts', 'scripts/desktop-deploy.ts'], sourceOnly)
+    + fingerprint(process.cwd(), [...Object.values(desktopSources), createRequire(import.meta.url).resolve('@berry/cloud-client/machines')])
+    + fingerprint(process.cwd(), ['clients/desktop/runtime', 'clients/app/dist', 'clients/app/assets/icon.png',
+      'clients/desktop/node_modules/.package-lock.json']) + buildEnvironment(),
+  outputs: () => [platform === 'win32' ? `clients/desktop/release/win${arch === 'x64' ? '' : '-' + arch}-unpacked` : 'clients/desktop/release'],
+  build() {
+    mkdirSync('clients/desktop/generated', {recursive: true})
+    for (const [name, source] of Object.entries(desktopSources)) writeFileSync(`clients/desktop/generated/${name}`,
+      stripTypeScriptTypes(readFileSync(source, 'utf8')).replaceAll("'@berry/cloud-client/machines'", "'./cloud-machines.mjs'"))
+    writeFileSync('clients/desktop/generated/cloud-machines.mjs', readFileSync(createRequire(import.meta.url).resolve('@berry/cloud-client/machines'), 'utf8'))
+    run(['clients/desktop/node_modules/electron-builder/cli.js', '--projectDir', 'clients/desktop', `--${target}`, `--${arch}`, '--dir'])
+    if (platform === 'win32') {
+      const directory = `clients/desktop/release/win${arch === 'x64' ? '' : '-' + arch}-unpacked`
+      writeFileSync(`${directory}/.berry-desktop-capabilities.json`, JSON.stringify({isolatedProfiles: true}))
+      writeDesktopManifest(directory)
+    }
+
+  }})

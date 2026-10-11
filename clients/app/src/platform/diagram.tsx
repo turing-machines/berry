@@ -1,6 +1,6 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
 import {diagramDocument} from '../diagram.ts'
-import {useTheme} from '../theme.tsx'
+import {useTheme} from '../ui/theme.tsx'
 import {setStringAsync} from './clipboard.ts'
 import {Dialog} from './dialog'
 import {diagramScript} from '../generated/diagram-assets.ts'
@@ -54,6 +54,7 @@ function Preview({source, expanded = false, dismiss}: {source: string; expanded?
     // Before the document installs its gesture handler, let the feed receive
     // input directly; native iframe chaining cannot report reading intent.
     style={{display: 'block', border: 0, width: '100%', height: expanded ? 'min(65dvh, 720px)' : height,
+      background: color.fill, colorScheme: scheme, visibility: documentReady ? 'visible' : 'hidden',
       pointerEvents: documentReady ? 'auto' : 'none'}} /> : <p role="status" style={{padding: 16}}>Drawing diagram…</p>}</div>
 }
 

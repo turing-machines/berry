@@ -4,8 +4,8 @@ import type {Reader} from '../../../server/protocol.ts'
 
 // Resource reconnection only observes; it never repeats a mutation.
 export function useResource<T>(api: Api, name: string, enabled: boolean, read: Reader<T>) {
-  const [observation, setObservation] = useState<{api: Api; name: string; value: T; connected: boolean}>()
-  const [failure, setFailure] = useState<{api: Api; name: string; message: string}>()
+  const [observation, setObservation] = useState<{api: Api; name: string; read: Reader<T>; value: T; connected: boolean}>()
+  const [failure, setFailure] = useState<{api: Api; name: string; read: Reader<T>; message: string}>()
   useEffect(() => {
     if (!enabled) { setObservation(undefined); return }
     const controller = new AbortController()
@@ -18,22 +18,22 @@ export function useResource<T>(api: Api, name: string, enabled: boolean, read: R
           try {value = read(item)}
           catch (error) {
             setObservation(undefined)
-            setFailure({api, name, message: error instanceof Error ? error.message : 'Unsupported observation'})
+            setFailure({api, name, read, message: error instanceof Error ? error.message : 'Unsupported observation'})
             throw error
           }
           setFailure(undefined)
-          setObservation({api, name, value, connected: true})
+          setObservation({api, name, read, value, connected: true})
         }
       } catch { /* Keep the last view during transient transport failure. */ }
       if (!controller.signal.aborted) {
-        setObservation(previous => previous?.api === api && previous.name === name ? {...previous, connected: false} : previous)
+        setObservation(previous => previous?.api === api && previous.name === name && previous.read === read ? {...previous, connected: false} : previous)
         timer = setTimeout(() => { void observe() }, 1000)
       }
     }
     void observe()
     return () => { controller.abort(); clearTimeout(timer) }
   }, [api, name, enabled, read])
-  const current = enabled && observation?.api === api && observation.name === name ? observation : undefined
+  const current = enabled && observation?.api === api && observation.name === name && observation.read === read ? observation : undefined
   return {value: current?.value, connected: current?.connected ?? false,
-    error: enabled && failure?.api === api && failure.name === name ? failure.message : ''}
+    error: enabled && failure?.api === api && failure.name === name && failure.read === read ? failure.message : ''}
 }

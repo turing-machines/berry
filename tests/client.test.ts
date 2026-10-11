@@ -1,10 +1,11 @@
+import type {Storage} from '../clients/shared/storage.ts'
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Api, ApiError, TransportError } from '../clients/shared/api.ts'
 import { Client } from '../clients/app/src/client.ts'
-import {conversationWorking} from '../clients/app/src/conversation.ts'
-import type {Storage} from '../clients/app/src/client-storage.ts'
+import {Conversation, conversationWorking} from '../clients/app/src/conversation.ts'
+
 import { Host } from '../composition/host.ts'
 import {Agents} from '../machine/agents.ts'
 import { History } from '../machine/history/history.ts'
@@ -138,6 +139,25 @@ async function fixture(t: TestContext, request: typeof fetch = fetch, program: B
   return { machine, id, values, create, url }
 }
 
+test('conversation captures its destination before waiting for storage', async t => {
+  const f = await fixture(t), api = new Api({url: f.url, token}, fetch)
+  const info = await api.info(AbortSignal.timeout(5000))
+  const agent = {...info.agents[0]!}
+  const context = {machineId: info.machineId, generation: info.generation, agent, opened: false, startup: false}
+  const values = new Map<string, string>()
+  const storage: Storage = {read: async key => values.get(key) ?? null, write: async (key, value) => {values.set(key, value)}}
+  const conversation = new Conversation(api, storage, () => 'captured-message', 'main', async () => undefined)
+  t.after(() => conversation.close())
+  const connecting = conversation.connect(context)
+  context.machineId = 'different-machine'; agent.id = 'different-agent'
+  await connecting
+  await conversation.edit({text: 'Keep the original destination', attachments: []})
+  assert.equal(conversation.snapshot().machineId, info.machineId)
+  assert.equal(conversation.snapshot().agentId, info.agents[0]!.id)
+  assert.equal(JSON.parse(values.get(`${info.machineId}/agents/${info.agents[0]!.id}`)!).draft.text, 'Keep the original destination')
+  assert.ok([...values.keys()].every(key => !key.includes('different-')))
+})
+
 test('client captures draft values before asynchronous storage and exposes immutable observations', async t => {
   const f = await fixture(t), client = f.create()
   await client.connect()
@@ -179,7 +199,7 @@ test('client replays media and complete answers after reconnect without duplicat
   assert.deepEqual(reopened.conversation!.snapshot().messages, messages)
   assert.equal(reopened.conversation!.snapshot().draft.text, 'Keep this draft')
   assert.equal(f.machine.executions.length, 1)
-  await reopened.conversation!.cancel()
+  await f.machine.cancel(reopened.snapshot().executionId!)
   await until(() => reopened.snapshot().execution?.outcome?.status === 'cancelled')
   await reopened.conversation!.send()
   assert.notEqual(reopened.snapshot().executionId, f.id)
@@ -205,7 +225,7 @@ test('stopping a stream retains its visible text through continuation and replay
   await client.connect()
   await client.conversation!.edit({text:'Start', attachments:[]}); await client.conversation!.send()
   await until(() => client.conversation!.snapshot().preview === 'Already visible text.')
-  await client.conversation!.cancel()
+  await client.conversation!.interrupt()
   await until(() => client.conversation!.snapshot().messages.some(message => message.content === 'Already visible text.'))
   assert.equal(client.conversation!.snapshot().preview, '')
   await client.conversation!.edit({text:'Continue', attachments:[]}); await client.conversation!.send()
@@ -215,6 +235,49 @@ test('stopping a stream retains its visible text through continuation and replay
   client.close()
   const restored = f.create(); await restored.connect()
   assert.deepEqual(restored.conversation!.snapshot().messages, messages)
+})
+
+test('Stop response preserves background work, partial text and the draft through the public client API and reopening', async t => {
+  const foreground=Promise.withResolvers<void>(), background=Promise.withResolvers<void>()
+  const signals=new Map<string,AbortSignal>()
+  const connected:Binding[]=([['foreground',foreground],['background',background]] as const).map(([name,gate])=>({id:name,version:'1',
+    tool:{definition:{name,description:'Controlled response lifetime'},execute:async(_args,call)=>{
+      signals.set(name,call.signal);await gate.promise;return {isError:false,content:name+' finished'}
+    }}}))
+  t.after(()=>{foreground.resolve();background.resolve()})
+  const program:Binding={...chat,
+    interrupt:()=>({state:'interrupted',updates:[{kind:'message',content:{type:'response.interrupted'}}]}),
+    step:({state,messages,results})=>({state:messages.length?'started':state,consume:results.map(result=>result.id),
+      consumeMessages:messages.map(message=>message.id),calls:messages.length&&state===null
+        ?[{target:'background',async:true},{target:'foreground'}]:[],wait:!messages.length||state!==null,
+      updates:messages.length?[{kind:'message',content:state===null?'Already visible skyline.':
+        {type:'response.completed',response:{id:'revised',content:'Continuing the original work.'}}}]
+        :results.length?[{kind:'message',content:{type:'response.completed',response:{id:'finished',content:'Original background finished.'}}}]:[]})}
+  const f=await fixture(t,fetch,program,connected),client=f.create()
+  await client.connect()
+  await client.conversation!.edit({text:'Create the site',attachments:[]});await client.conversation!.send()
+  await until(()=>signals.size===2&&client.conversation!.snapshot().preview==='Already visible skyline.')
+  const original=f.machine.inspect(f.id).calls.find(call=>call.async)!
+  await client.conversation!.edit({text:'Use a blue skyline',attachments:[]})
+  await client.conversation!.interrupt()
+  await until(()=>client.conversation!.snapshot().messages.some(message=>message.content==='Already visible skyline.'))
+  assert.equal(client.conversation!.snapshot().preview,'')
+  assert.equal(client.conversation!.snapshot().draft.text,'Use a blue skyline')
+  assert.equal(signals.get('foreground')!.aborted,true)
+  assert.equal(signals.get('background')!.aborted,false)
+  assert.equal(f.machine.inspect(f.id).calls.find(call=>call.id===original.id)!.outcome,null)
+  assert.equal(conversationWorking(client.conversation!.snapshot()),false)
+  foreground.resolve()
+  client.close()
+  const reopened=f.create();await reopened.connect()
+  assert.equal(reopened.conversation!.snapshot().messages.filter(message=>message.content==='Already visible skyline.').length,1)
+  await reopened.conversation!.send()
+  await until(()=>reopened.conversation!.snapshot().messages.some(message=>message.content==='Continuing the original work.'))
+  assert.equal(reopened.snapshot().executionId,f.id)
+  assert.equal(f.machine.executions.length,1)
+  background.resolve()
+  await until(()=>reopened.conversation!.snapshot().messages.some(message=>message.content==='Original background finished.'))
+  assert.equal(f.machine.inspect(f.id).calls.filter(call=>call.async).length,1)
 })
 
 test('lost input acknowledgement keeps one identity across retry and authoritative replay clears pending delivery', async t => {
@@ -320,7 +383,7 @@ test('session choices share the ordinary durable outbox without sending or repla
   assert.equal(restored.conversation!.snapshot().draft.attachments.length, 1)
   assert.equal(restored.conversation!.snapshot().pending, undefined)
   assert.equal((await f.machine.read(f.id)).records.filter(record => record.direction === 'input').length, 1)
-  await restored.conversation!.cancel()
+  await f.machine.cancel(restored.snapshot().executionId!)
 })
 
 test('recorded recovery prevents sending into an interrupted session and retains the draft across reopening', async t => {
@@ -590,7 +653,7 @@ test('only newly observed presentations can open once; history, reconnect and vi
   const reopened=f.create();await reopened.connect()
   assert.equal(reopened.conversation!.claimPresentation(id,0),false)
   assert.deepEqual(reopened.conversation!.snapshot().messages.find(m=>m.id===id)?.content,{presentation:[source]})
-  await reopened.conversation!.cancel()
+  await f.machine.cancel(reopened.snapshot().executionId!)
 })
 
 test('a completed structured response consolidates its streamed fragments into one presentation', async t => {
@@ -606,7 +669,7 @@ test('a completed structured response consolidates its streamed fragments into o
   await until(()=>client.conversation!.snapshot().messages.length===2)
   assert.equal(client.conversation!.snapshot().preview,'')
   assert.deepEqual(client.conversation!.snapshot().messages[1]!.content,content)
-  await client.conversation!.cancel()
+  await f.machine.cancel(client.snapshot().executionId!)
 })
 
 // The builder's lines reach the user through the conversation's port as the
@@ -643,7 +706,7 @@ test('lines of connected work group into one progress message beside the assista
   await again.connect()
   await until(() => again.conversation!.snapshot().messages.length === 3)
   assert.deepEqual(again.conversation!.snapshot().messages.map(message => message.role), ['user', 'progress', 'assistant'])
-  await client.conversation!.cancel()
+  await f.machine.cancel(client.snapshot().executionId!)
 })
 
 test('observation notifications remain in History without appearing as user chat, including after reconnect', async t => {
@@ -692,7 +755,7 @@ test('advisory activity snapshots replace only their own source and replay witho
   await until(() => restored.conversation!.snapshot().messages.length === 3)
   assert.deepEqual(restored.conversation!.snapshot().messages, before)
   assert.equal(f.machine.inspect(f.id).calls.length, 0)
-  await restored.conversation!.cancel()
+  await f.machine.cancel(restored.snapshot().executionId!)
 })
 
 test('two connected sources cannot overwrite each other\'s reports or the conversation\'s commands', async t => {
@@ -721,7 +784,7 @@ test('two connected sources cannot overwrite each other\'s reports or the conver
   assert.ok(reports.every(message => message.content.status === 'completed'))
   assert.deepEqual(client.conversation!.snapshot().commands, commands)
   assert.equal(client.conversation!.snapshot().settings, undefined, 'A connected child cannot offer root conversation controls')
-  await client.conversation!.cancel()
+  await f.machine.cancel(client.snapshot().executionId!)
 })
 
 test('a continuation started by another client follows the selected instance without sending its draft', async t => {

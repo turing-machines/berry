@@ -1,9 +1,11 @@
+import {Notice} from '../ui/notice.tsx'
+import {type ThemeMode} from '../ui/tokens.ts'
 import type {ReactNode} from 'react'
 import {Text, View} from 'react-native'
 import type {AccountController} from '../account.ts'
-import {useTheme, type ThemeMode} from '../theme.tsx'
+import {useTheme} from '../ui/theme.tsx'
 import {AccountMenu} from './account-menu.tsx'
-import {Button} from './button.tsx'
+import {Button} from '../ui/button.tsx'
 import {Navigation, type OpenView, type TaskbarPosition, type useTaskbarPosition} from './navigation.tsx'
 
 /** Shared application chrome. Machine-backed views and account settings occupy
@@ -40,7 +42,7 @@ export function AppearanceSettings({taskbar}: {taskbar: ReturnType<typeof useTas
       <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>{(['left', 'bottom', 'top', 'right'] as TaskbarPosition[]).map(position =>
         <Button key={position} label={position[0]!.toUpperCase() + position.slice(1)} accessibilityLabel={`Taskbar on the ${position}`}
           selected={taskbar.position === position} disabled={!taskbar.ready} onPress={() => taskbar.setPosition(position)} />)}</View>
-      {!!taskbar.error && <Text accessibilityRole="alert" style={{color: color.danger}}>{taskbar.error}</Text>}
+      {!!taskbar.error && <Notice>{taskbar.error}</Notice>}
     </View>
   </View>
 }

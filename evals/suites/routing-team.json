@@ -1,0 +1,4 @@
+{
+  "description": "Controlled readiness of the ten-agent routing evaluation fixture: actual public declarations, ten overlapping work calls, scoped cancellation and no paid inference. Live classifier quality is a separate opt-in run.",
+  "cases": [{"scenario": "evals/scenarios/routing-team-preflight.ts"}]
+}

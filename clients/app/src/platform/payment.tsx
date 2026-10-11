@@ -1,5 +1,5 @@
+import type {PaymentDetails} from './contracts.ts'
 import {useEffect, useRef, useState} from 'react'
-export type PaymentDetails = Readonly<{origin: string; publishableKey: string; clientSecret: string}>
 export const supportsPayment = true
 
 export function Payment({details, complete}: {details: PaymentDetails; complete(): void}) {

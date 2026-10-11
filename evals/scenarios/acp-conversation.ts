@@ -33,8 +33,7 @@ export default scenario({id: 'acp-conversation', version: '13', boundary: 'deskt
     const runtime = await inspectRuntime(discovered.candidates[0]!, scope, profiles, context.signal)
     const permissions = ['acp.delegate', 'read_text_file', 'read_call', 'send_call', 'cancel_call', 'request_user_input', 'request_user_interaction', 'request_user_terminal', 'unpublish_ui', 'show_ui', 'send_instance_input', 'get_instance_context', 'get_instance_state', 'set_instance_state']
     const declaration = join(context.workspace, 'assembly.yaml')
-    await writeFile(declaration, stringify({packages: [{package: 'berry/vault@1'}, {package: 'berry/local-computer@2'},
-      {package: 'berry/acp@1', dependencies: {computer: 'computer'}, config: {runtime, cwd: context.workspace, home, timeouts: {setup: 60, work: 60, human: 60}}}], entry: null, permissions,
+    await writeFile(declaration, stringify({packages: {"berry/vault": {version: "1"}, "berry/local-computer": {version: "2"}, "berry/acp": {version: "1", dependencies: {computer: 'computer'}, config: {runtime, cwd: context.workspace, home, timeouts: {setup: 60, work: 60, human: 60}}}}, entry: null, permissions,
       capabilities: [...permissions, 'ui_action', 'submit_user_input', 'submit_user_interaction'],
       limits: {calls: 256, steps: 2048, concurrency: 4, timeout: 180000}}))
     const bytes = await buildAssembly(declaration), peer = await accountService(), password = 'controlled-acp-password'

@@ -18,7 +18,7 @@ test('independent media components reuse machine connections, Content, Services 
   const directory = await mkdtemp(join(tmpdir(), 'berry-media-components-')), workspace = join(directory, 'workspace'), state = join(directory, 'machine.sqlite')
   await mkdir(workspace)
   const declaration = join(directory, 'assembly.yaml')
-  await writeFile(declaration, stringify({entry: null, packages: [], capabilities: ['get_instance_state', 'set_instance_state', 'inspect_services', 'replace_service'],
+  await writeFile(declaration, stringify({entry: null, packages: {}, capabilities: ['get_instance_state', 'set_instance_state', 'inspect_services', 'replace_service'],
     permissions: [], limits: {calls: 64, steps: 128, concurrency: 4, timeout: 30000}}))
   const assembly = await buildAssembly(declaration)
   const originalFetch = globalThis.fetch

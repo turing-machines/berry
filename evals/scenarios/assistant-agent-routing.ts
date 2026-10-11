@@ -9,7 +9,7 @@ export default scenario({id: 'assistant-agent-routing', version: '1', boundary: 
   timeoutMs: 600000, evidenceBytes: 134217728,
   description: 'The complete shipped Assistant routes an original planning request to the real selected Agent Builder and continues that same work after reopening.',
   async run(context) {
-    const driver = await MachineDriver.open(context, 'assemblies/assistant.yaml')
+    const driver = await MachineDriver.open(context, 'assemblies/assistant/machine.yaml')
     const info = await driver.api.info(context.signal)
     await context.evidence.json('declarations', info.agents)
     const reader = buildComposition([{path: 'observe.md', content: '---\nname: observe\ndescription: Read supplied machine declarations and resources.\nlanguage: javascript\ntools: [get_machine]\n---\nexport default async function (_, tools) { return tools.get_machine({select:["$.machine.summary","$.machine.agents","$.machine.resources.models","$.machine.software.harnesses"]}) }'}], 'observe', [], ['get_machine'])

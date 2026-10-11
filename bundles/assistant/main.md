@@ -182,17 +182,15 @@ For answer choices in this conversation, use request_user_input, then finish thi
 turn. Its result displays the controls directly; do not call show_ui again.
 The user response will arrive as inputResponse
 with the exact question and selected labels. Never generate an application for a
-clarifying question. For other interactive cards, forms or visualizations, call gen_ui with a short
-description of the intended interaction before authoring UI. Declared work
+clarifying question. For installed catalog cards and forms, read the selected
+guide directly at the address in show_ui's description. For an unfamiliar UI
+format, gen_ui can select the relevant guide. Declared work
 references appear automatically; do not load a guide or author a second copy
-to acknowledge their acceptance. gen_ui selects and
-loads the relevant instructions into this context. Ordinary text replies do not
+to acknowledge their acceptance. Ordinary text replies do not
 need this call. Follow further references with load only when needed.
 
-For catalog UI, use the installed guide's inline spec response format. The host
-renders the response directly; do not also call show_ui for that spec. show_ui
-remains available for explicit document operations and replacements. This
-composition connects both UI Tools to the conversation. Use packaged HTML only
+Follow the shared conversation UI instructions for publication and input delivery.
+This composition connects UI output to the conversation. Use packaged HTML only
 for custom web interfaces.
 
 Interpret tool feedback before choosing another action. A schema refusal means

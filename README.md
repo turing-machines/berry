@@ -86,13 +86,13 @@ npm run browser:install
 npm start -- /tmp/berry-assistant.sqlite
 ```
 
-The default [assistant assembly](assemblies/assistant.yaml) boots a personal
+The default [assistant assembly](assemblies/assistant/machine.yaml) boots a personal
 assistant with file and command Tools, streaming responses and continuing
 conversation. It waits for input without inference. The workspace defaults to
 the current directory; supply another directory explicitly with:
 
 ```sh
-npm start -- /tmp/berry-assistant.sqlite assemblies/assistant.yaml /path/to/workspace
+npm start -- /tmp/berry-assistant.sqlite assemblies/assistant/machine.yaml /path/to/workspace
 ```
 
 The server prints its URL, machine ID and startup execution ID; `GET /machine`
@@ -162,6 +162,11 @@ npm run client
 For web development, start the machine with `BERRY_CLIENT_ORIGIN` set to the exact
 origin printed by Expo. Connect using the host's access token.
 
+Use root `npm run ui:build`, `npm run client:build` and `npm run desktop:build`
+for generated UI, web export and desktop packaging. They own the workload guard,
+content cache and prerequisites. The former package-local direct packaging and
+web-export npm scripts have been removed.
+
 `npm run desktop:build -- win32 x64` builds the shared UI and packages the native
 backend with Node. Targets also include `darwin arm64` and `linux x64` on their
 build hosts. `npm run desktop` builds and deploys Windows to `C:\Berry` from
@@ -220,7 +225,7 @@ prints a readiness JSON containing its URL. In another terminal:
 export BERRY_MACHINE_URL=http://127.0.0.1:8080
 npm run cli -- info
 npm run cli -- targets
-npm run cli -- build examples/echo/manifest.yaml /tmp/echo-v1.bundle
+npm run cli -- build examples/echo/package.yaml /tmp/echo-v1.bundle
 npm run cli -- admit /tmp/echo-v1.bundle
 npm run cli -- prepare <content-root> --permissions '[]'
 npm run cli -- invoke <prepared-root> echo --request-id echo-v1-1 --input '{"name":"Ada"}'
@@ -238,50 +243,51 @@ The same machine operations serve external clients and its own development
 composition. CLI execution and observation never reopen the server's database.
 The graph, grants, journal and scheduler retain one owner.
 
-Native authoring starts with `manifest.yaml` beside the source files:
+Native authoring starts with `package.yaml` beside the source files:
 
 ```yaml
-package:
-  name: example/notebook
-  version: "1"
-agents:
-  notebook:
-    title: Notebook
-    description: Organize notes and answer questions about them.
-    entry: converse
-exports: [summarize]
+kind: agent
+name: example/notebook
+version: "1"
+title: Notebook
+description: Organize notes and answer questions about them.
+entry: converse
+exports:
+  - summarize
 ```
 
-The package owns public agent IDs, titles and descriptions. Each agent's `entry`
-names a local callable routine by its technical frontmatter name; the file may
-have any name. Public IDs stay stable when implementations change, and multiple
-agents may share a routine. `exports` exposes additional reusable definitions
-without listing them as agents. A package can contain agents, library exports,
-skills and resources together; omit `agents` for a library or data bundle.
+The package describes one agent directly. Its name is the public identity;
+entry names a local callable routine by its technical frontmatter name. Helpers,
+additional exports, instructions and resources belong to this same package.
+Use kind: library with name, version and exports for a reusable library.
+There is no agents map, metadata wrapper or extra authored ID.
 Source discovery stays inside the manifest directory. Tool requirements are
 derived against the connected machine's catalog (or `build --catalog
 @targets.json` offline). No `main.md` convention is required.
 
-Host assemblies select components and preinstalled applications in one package list:
+`machine.yaml` selects components and agents in one package map:
 
 ```yaml
 packages:
-  - package: berry/openrouter@2
-  - package: berry/playwright-browser@1
+  berry/openrouter:
+    version: "2"
+  berry/playwright-browser:
+    version: "1"
     config:
       headless: false
-  - package: berry/assistant@1
-  - package: berry/agent-builder@1
-entry: assistant
+  berry/assistant:
+    version: "1"
+  berry/agent-builder:
+    version: "1"
+entry: berry/assistant
 startup: true
 ```
 
 This excerpt omits the remaining packages, callable declarations, models,
-permissions and limits; the complete default is `assemblies/assistant.yaml`.
-Package defaults apply unless `config` overrides them. `assemblies/packages.yaml`
+permissions and limits; the complete default is `assemblies/assistant/machine.yaml`.
+Package defaults apply unless `config` overrides them. `distribution.yaml`
 advertises available releases; only selected packages activate. Both applications
-are installed on a fresh machine; only its declared startup is opened. An assembly
-selects one of several agents with `entry: installation_id#agent_id`. Existing
+are installed on a fresh machine; only its declared startup is opened. Optional entry names one selected package. Existing
 machines retain their saved package set, including removal tombstones, across
 distribution changes. Replacing source files does not update an accepted
 installation: build, prepare and explicitly select the new revision. The
@@ -336,7 +342,7 @@ Selecting null removes membership without erasing history or stopping work.
 configuration, including its selected catalog and optional initial agent:
 
 ```sh
-npm run cli -- build-assembly assemblies/text.yaml /tmp/text.bundle
+npm run cli -- build-assembly examples/machines/text/machine.yaml /tmp/text.bundle
 npm start -- /tmp/bundled-machine.sqlite --bundle /tmp/text.bundle
 ```
 
@@ -402,12 +408,12 @@ The external CLI adds no alternate execution semantics.
 
 ## Run model compositions
 
-Select an assembly such as [report](assemblies/report.yaml),
-[classify](assemblies/classify.yaml), [support](assemblies/support.yaml), or
-[stream](assemblies/stream.yaml), then invoke its configured entry:
+Select an assembly such as [report](examples/machines/report/machine.yaml),
+[classify](examples/machines/classify/machine.yaml), [support](examples/machines/support/machine.yaml), or
+[stream](examples/machines/stream/machine.yaml), then invoke its configured entry:
 
 ```sh
-npm start -- /tmp/berry-support.sqlite assemblies/support.yaml /tmp/berry-workspace
+npm start -- /tmp/berry-support.sqlite examples/machines/support/machine.yaml /tmp/berry-workspace
 # In the client shell, connected to that host:
 npm run cli -- start --request-id support-1 --input '"My payment failed today"'
 npm run cli -- wait <execution-id>
@@ -667,7 +673,7 @@ Set `BERRY_SERVER_TOKEN` to a random 32–256 character visible-ASCII token in t
 host environment or untracked `.env`, then run:
 
 ```sh
-npm start -- /tmp/berry-server.sqlite assemblies/text.yaml
+npm start -- /tmp/berry-server.sqlite examples/machines/text/machine.yaml
 ```
 
 The listener binds to `127.0.0.1:8080`; `BERRY_SERVER_PORT` selects another port
@@ -701,7 +707,7 @@ it retains reports in a fresh temporary directory and does not retry failed task
 Supply an existing directory separately from the machine state:
 
 ```sh
-npm start -- /tmp/berry-project.sqlite assemblies/workspace.yaml /path/to/project
+npm start -- /tmp/berry-project.sqlite examples/machines/workspace/machine.yaml /path/to/project
 # In the client shell connected to this machine:
 npm run cli -- start --request-id project-1 --input '"Inspect the project, fix the failing test and verify it"'
 npm run cli -- wait <execution-id> --timeout 180000
@@ -817,7 +823,7 @@ Portable JavaScript routines run in a bounded QuickJS worker and can import
 installed library exports through the [same bundle path](docs/DEVELOPMENT.md).
 The [revision example](bundles/revision/main.md) composes generation,
 classification, structured JavaScript transformation, and generation again;
-[its assembly](assemblies/revision.yaml) runs through the ordinary CLI.
+[its assembly](examples/machines/revision/machine.yaml) runs through the ordinary CLI.
 Host adapters and explicitly configured host bindings remain trusted code; the
 machine cannot preempt arbitrary synchronous host code or prove that a remote
 action stopped. Unresolved attempts after a process crash retain capacity until

@@ -1,9 +1,9 @@
 import {readFile, writeFile} from 'node:fs/promises'
-import {dirname, isAbsolute, join, resolve} from 'node:path'
+import {dirname, join, resolve} from 'node:path'
 import {parse, stringify} from 'yaml'
 
-export type EvaluationProfile = Readonly<{models?: 'deepseek-flash'; budgetUSD: string}>
-export const nightlyConnections = ['openrouter-deepseek-v4.1-flash', 'openrouter-deepseek-v4.1-flash-stream', 'openrouter-jev'] as const
+export type EvaluationProfile = Readonly<{models?: 'grok-4.7'; budgetUSD: string}>
+export const nightlyConnections = ['openrouter-grok-4.7', 'openrouter-grok-4.7-stream', 'openrouter-jev'] as const
 
 // Select models before compilation and preparation. Never redirect an accepted
 // binding. The generated assembly is retained with the independent trial.
@@ -17,8 +17,8 @@ export async function profileAssembly(path: string, directory: string, profile?:
     data.models = {preference: connections}
     data.permissions = [...data.permissions.filter((name: string) => !old.includes(name)), ...connections]
   }
-  for (const item of data.packages ?? []) {
-    if (item.package.startsWith('.') || isAbsolute(item.package)) item.package = resolve(dirname(original), item.package)
+  for (const item of Object.values(data.packages ?? {}) as {source?: string}[]) {
+    if (item.source !== undefined) item.source = resolve(dirname(original), item.source)
   }
   const destination = join(directory, 'evaluation-assembly.yaml')
   await writeFile(destination, stringify(data), {mode: 0o600})

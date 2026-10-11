@@ -50,7 +50,7 @@ for (const installed of [false, true]) test(`ordinary native router preserves re
     installed ? undefined : {version: 'test', entries: () => [
       {name: 'project_designer', target: peerId, permissions: []}, {name: 'translator', target: translatorId, permissions: []},
     ]})
-  const received: {id: string; value: Json}[] = [], decisions: string[] = [], evidencePages: {request: Json; original: Json; incomplete: boolean; candidates: unknown[]}[] = []
+  const received: {id: string; value: Json}[] = [], decisions: string[] = [], evidencePages: {request: Json; original: Json; kind: string; options: any[]}[] = []
   let explicitRecipient = '', retryRefusal = false
   const generator: Generation = {definition: {name: 'generate', description: 'Controlled conversation'}, prepare: input => input,
     async execute(args) {
@@ -84,29 +84,28 @@ for (const installed of [false, true]) test(`ordinary native router preserves re
   const choose: Classification = {definition: {name: 'classify', description: 'Controlled referent selection'}, prepare: input => input,
     async execute(args) {
       const input = args as ClassificationInput
-      const evidence = (input.state as {input: {request: Json; original: Json; incomplete: boolean;
-        agents: {description: string}[]; candidates: {request?: {preview: string}; recent: {preview: string}[]}[]}}).input
+      const evidence = (input.state as {input: {request: Json; original: Json; kind: string; options: any[]}}).input
       evidencePages.push(evidence)
-      if (evidence.request === 'Exercise original routing failure') {
+      const failurePages = evidencePages.filter(page => page.request === 'Exercise original routing failure').length
+      if (evidence.request === 'Exercise original routing failure' && failurePages === 2) {
         decisions.push('failed')
         throw new Error('Controlled classifier failure after valid routing admission')
       }
-      const index = evidence.candidates.findIndex(item => item.request?.preview.includes('diary'))
-      const creator = evidence.agents.findIndex(agent => /Design/.test(agent.description))
-      const translator = evidence.agents.findIndex(agent => /Translate/.test(agent.description))
-      const revised = evidence.candidates.findIndex(item => item.recent.some(message => message.preview.includes('public translation')))
       const request = typeof evidence.request === 'string' ? evidence.request : (evidence.request as {parts: {text: string}[]}).parts[0]!.text
-      const choice = typeof evidence.original === 'string' && evidence.original.startsWith('Send exactly') ? 'candidate_1'
-        : request.startsWith('Create') ? `agent_${creator + 1}`
-        : request.startsWith('Translate') ? `agent_${translator + 1}`
-        : request.startsWith('Improve') ? `candidate_${revised + 1}`
-        : request.startsWith('In the diary') ? `candidate_${index + 1}`
-        : request.startsWith('In the Blade Runner') ? `candidate_${evidence.candidates.findIndex(item => item.request?.preview.includes('Blade Runner')) + 1}` : 'clarify'
+      let index = -1
+      if (evidence.kind === 'work') {
+        if (request.startsWith('Improve')) index = evidence.options.findIndex(item => item.recent.some((message: any) => message.preview.includes('public translation')))
+        if (request.startsWith('In the diary')) index = evidence.options.findIndex(item => item.request?.preview.includes('diary'))
+        if (request.startsWith('In the Blade Runner')) index = evidence.options.findIndex(item => item.request?.preview.includes('Blade Runner'))
+        if (request === 'Continue an older project outside the page') index = evidence.options.findIndex(item => item.request?.preview.includes('meeting organizer'))
+      } else if (request.startsWith('Create')) index = evidence.options.findIndex(item => /Design/.test(item.description))
+      else if (request.startsWith('Translate')) index = evidence.options.findIndex(item => /Translate/.test(item.description))
+      const choice = request === 'Exercise original routing failure' ? 'option_1'
+        : request === 'Change the color there' && evidence.kind === 'work' ? 'ambiguous' : index < 0 ? 'none' : 'option_' + (index + 1)
       decisions.push(choice)
       return {isError: false, content: {answers: Object.fromEntries(Object.entries(input.questions).map(([name, question]) => {
         assert.equal(question.type, 'choice')
-        const selection = name === 'operation' ? (choice.startsWith('agent_') ? 'start' : choice.startsWith('candidate_') ? 'continue' : choice)
-          : name === 'agent' ? (choice.startsWith('agent_') ? choice : 'none') : (choice.startsWith('candidate_') ? choice : 'none')
+        const selection = choice
         return [name, {type: 'choice', choice: selection, confidence: 1, probabilities: Object.fromEntries(Object.keys(question.criteria!).map(label => [label, label === selection ? 1 : 0]))}]
       })), usage: null, metadata: null}}
     }}
@@ -146,7 +145,7 @@ port:
     pending: 16
 ---
 Route user requests through the supplied composition.`
-  const bytes = buildComposition([{path: 'main.md', content: main}, ...['route', 'choice'].map(name => ({path: `${name}.md`, content: readFileSync(`bundles/assistant/${name}.md`, 'utf8')}))], 'main', [], [...communicationNames, 'get_context', 'get_machine', 'show_ui'])
+  const bytes = buildComposition([{path: 'main.md', content: main}, ...['route', 'routing/choice'].map(name => ({path: `${name}.md`, content: readFileSync(`bundles/assistant/${name}.md`, 'utf8')}))], 'main', [], [...communicationNames, 'get_context', 'get_machine', 'show_ui'])
   const root = await machine.admit(bytes)
   const {importBundle} = await import('../machine/memory/bundle.ts')
   const graph = importBundle(bytes)
@@ -160,14 +159,17 @@ Route user requests through the supplied composition.`
     ]}))
     const memory = new Memory(), content = exportBundle(memory, memory.put({worker: true}))
     const prepared = await machine.prepare(packageBundle(content, {name: 'test/builder', version: '1'}, {
+      ...Object.fromEntries(Array.from({length: 40}, (_, index) => ['observer_' + index,
+        {entry: peerName, title: 'Topic Observer ' + index, description: 'Observe unrelated topic ' + index}])),
       project_designer: {entry: peerName, title: 'Project Designer', description: 'Design and revise projects'},
       translator: {entry: 'translator', title: 'Translator', description: 'Translate text into other languages'},
     }), [])
     await machine.selectInstallation('builder', 0, prepared)
   }
-  const limits = {calls: 400, steps: 1000, concurrency: 1, deadline: 100000}
+  const limits = {calls: 2048, steps: 8192, concurrency: 1, deadline: 100000}
   const id = await machine.start('main', undefined, native.exports[0]!.permissions, limits)
   const send = async (request: Json, expected: number, alongsideNotice = false) => {
+    const before = machine.inspect(id).calls.length
     await machine.sendBatch(id, [
       {id: String(expected), content: request},
       ...(alongsideNotice ? [{id: `notice-${expected}`, content: {type: 'execution.output', execution: 'peer'},
@@ -177,7 +179,7 @@ Route user requests through the supplied composition.`
       await control.pump(); await delay(2)
       const view = machine.inspect(id)
       assert.equal(view.outcome, null, JSON.stringify(view.outcome))
-      if (view.status === 'idle' && decisions.length === expected) break
+      if (view.status === 'idle' && view.calls.length > before) break
       if (i === 299) assert.fail(JSON.stringify(view.calls.map(call => ({name: call.target?.id, outcome: call.outcome}))))
     }
     const failures = machine.executions.flatMap(view => view.calls).filter(call => call.outcome && call.outcome.status !== 'completed')
@@ -190,6 +192,11 @@ Route user requests through the supplied composition.`
   try {
     await communication.observations.open()
     await send('Create a food diary', 1)
+    if (installed) {
+      const reads = machine.executions.flatMap(view => view.calls).filter(call => call.target?.definition.name === 'get_machine')
+      const inputs = await Promise.all(reads.map(call => machine.value(call.args!)))
+      assert.ok(inputs.some(input => (input as any).query?.cursor), 'The chosen agent is beyond the first actual catalog page')
+    }
     await send('Create a meeting organizer', 2)
     await send('In the diary, add breakfast reminders', 3)
     await send('Change the color there', 4)
@@ -199,12 +206,15 @@ Route user requests through the supplied composition.`
     assert.equal(received.length, 8)
     assert.deepEqual(received.find(item => JSON.stringify(item.value).includes('diary'))!.value, ['Create a food diary', 'In the diary, add breakfast reminders', 'In the diary, add a chart'])
     assert.deepEqual(received.find(item => JSON.stringify(item.value).includes('meeting'))!.value, ['Create a meeting organizer'])
-    assert.equal(decisions[3], 'clarify')
+    assert.ok(decisions.includes('ambiguous'))
     assert.equal((await communication.observations.list()).length, 8, 'Follow-up reuses the existing observer instead of duplicating notifications')
     await send('Create a ninth project', 12)
+    const older = evidencePages.length
     await send('Continue an older project outside the page', 13)
-    assert.equal(evidencePages.at(-1)!.candidates.length, 8)
-    assert.equal(evidencePages.at(-1)!.incomplete, true, 'Trimming candidates must disclose an incomplete search')
+    assert.ok(evidencePages.slice(older).filter(page => page.kind === 'work').length > 1)
+    assert.ok(evidencePages.slice(older).every(page => page.options.length <= 8), 'Comparison width does not truncate discovery')
+    assert.deepEqual(await machine.value(machine.inspect(received.find(item => JSON.stringify(item.value).includes('meeting'))!.id).state!),
+      ['Create a meeting organizer', 'Continue an older project outside the page'])
     await send('Translate this sentence', 14)
     await send('Improve the public translation', 15)
     const translated = machine.queries.list({target: translatorId}).items
@@ -232,7 +242,7 @@ Route user requests through the supplied composition.`
     assert.deepEqual((await machine.value(machine.inspect(explicitRecipient).state!) as Json[]).at(-1), deliveredFollowup)
     assert.deepEqual((await machine.read(explicitRecipient)).records.findLast(record => record.direction === 'input')!.content, deliveredFollowup)
     await send('A website in the style of Blade Runner 2049; choose the details', 19)
-    assert.equal(decisions.at(-1), 'clarify')
+    assert.equal(decisions.at(-1), 'none')
     await send('You decide', 20)
     const website = machine.queries.list({target: peerId}).items.find(view => view.input === address('Create a website in the style of Blade Runner 2049. Choose the details; the user delegated those decisions.'))!
     assert.ok(website, 'A new recipient receives the complete authored task instead of the last confirmation')
@@ -242,11 +252,27 @@ Route user requests through the supplied composition.`
       'Create a website in the style of Blade Runner 2049. Choose the details; the user delegated those decisions.',
       'In the Blade Runner 2049 website, change the accent color to orange. Keep its original cinematic style.',
     ], 'Follow-up uses the same semantic message contract and original work')
+    // Exercise the actual SSOT cursor, not only multiple classifier batches.
+    // These are unrelated public instances of the same admitted recipient.
+    for (let index = 0; index < 40; index++) {
+      clock.time++
+      await machine.start(peerId, 'Unrelated project ' + index, [], limits,
+        'paging-project-' + index, machine.inspect(website.id).origin)
+    }
+    const beforePaging = new Set(machine.executions.flatMap(view => view.calls.map(call => call.id)))
+    await send('Continue an older project outside the page', 22)
+    const pageReads = machine.executions.flatMap(view => view.calls)
+      .filter(call => !beforePaging.has(call.id) && call.target?.definition.name === 'list_executions')
+    const pageInputs = await Promise.all(pageReads.map(call => machine.value(call.args!)))
+    assert.ok(pageInputs.some(input => Object.hasOwn(input as object, 'after')), 'Discovery follows the real retained-work cursor')
+    const meeting = received.find(item => JSON.stringify(item.value).includes('meeting'))!
+    assert.deepEqual(await machine.value(machine.inspect(meeting.id).state!),
+      ['Create a meeting organizer', 'Continue an older project outside the page', 'Continue an older project outside the page'])
     const previousCalls = machine.inspect(id).calls.length, previousPeers = machine.queries.list({target: peerId}).items.length
     await machine.send(id, {id: 'valid-refusal', content: 'Exercise original routing failure'})
     for (let i = 0; i < 300; i++) {
       await control.pump(); await delay(2)
-      if (machine.inspect(id).status === 'idle' && decisions.length === 22) break
+      if (machine.inspect(id).status === 'idle' && decisions.includes('failed')) break
       if (i === 299) assert.fail('The retained original routing failure did not finish')
     }
     const refusals = machine.inspect(id).calls.slice(previousCalls).filter(call => call.target?.definition.name === 'route_request')
@@ -255,6 +281,8 @@ Route user requests through the supplied composition.`
     assert.deepEqual(refusals[1]!.outcome, {status: 'completed', content: {decision: 'failed', callId: refusals[0]!.id,
       reason: 'Use the original routing result; this request was not dispatched again.'}})
     assert.equal(decisions.filter(item => item === 'failed').length, 1, 'Valid failed admission is never reclassified')
+    assert.equal(evidencePages.filter(page => page.request === 'Exercise original routing failure').length, 2,
+      'Failure in a later comparison must not deliver to the earlier provisional winner')
     assert.equal(machine.queries.list({target: peerId}).items.length, previousPeers, 'No second delivery follows the failure')
   } finally { await ui.close(); await communication.observations.close(); await machine.close(); await script.close() }
 })

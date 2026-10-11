@@ -1,6 +1,5 @@
 import {useEffect,useRef,useState} from 'react'
-import type {Json} from '../../../../machine/memory/value.ts'
-import type {Api} from '../../../shared/api.ts'
+import type {PreviewProps} from './contracts.ts'
 import {uiHeight,useUIAppearance} from '../ui-appearance.ts'
 import {publicationUnavailable,siteUnavailable} from '../presentation.ts'
 import {formats} from './site-support.ts'
@@ -8,7 +7,7 @@ import {record} from '../../../../server/protocol.ts'
 
 // Opaque origin, no action bridge. A preview cannot read storage or execute an
 // action, even if a patch already contains a valid-looking submit binding.
-export function Preview({api,spec,renderer}:{api:Api;spec:Json;renderer?:string}){
+export function Preview({api,spec,renderer}:PreviewProps){
   const frame=useRef<HTMLIFrameElement>(null),latest=useRef(spec)
   latest.current=spec
   const appearance=useUIAppearance(true)

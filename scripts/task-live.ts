@@ -34,7 +34,7 @@ console.log('Reconciliation assertions passed')
 writeFileSync(join(workspace, 'validate-orders.mjs'), validationSource)
 const host = await new HostComponents({workspace, state, environment: {PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8'}}).open()
 let requests = 0
-const opened = await openAssembly(state, await buildAssembly('assemblies/assistant.yaml'), host,
+const opened = await openAssembly(state, await buildAssembly('assemblies/assistant/machine.yaml'), host,
   {openrouter: process.env.OPENROUTER_API_KEY}, async (url, init) => {
     assert.ok(++requests <= 35, 'Task witness exceeded its provider request allowance')
     return fetch(url, init)

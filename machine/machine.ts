@@ -10,6 +10,7 @@ import { executionStatus, type ExecutionView } from './control/execution.ts'
 import type { State, StateCondition, StateWrite } from './history/state.ts'
 import { tokenUsage } from './models/usage.ts'
 import { isObject } from '../utils/object.ts'
+import {ConversationPermissions} from './conversation-permissions.ts'
 
 const noInstallations = Object.freeze([])
 
@@ -17,7 +18,12 @@ export class Machine {
   readonly #control: Control
   readonly #installations: Installations | undefined
   readonly state: State | undefined
-  constructor(control: Control, installations?: Installations, state?: State) { this.#control = control; this.#installations = installations; this.state = state }
+  readonly conversationPermissions: ConversationPermissions
+  constructor(control: Control, installations?: Installations, state?: State) {
+    this.#control = control; this.#installations = installations; this.state = state
+    this.conversationPermissions = new ConversationPermissions({state, installations: () => this.installations,
+      latest: id => this.inspect(this.queries.latest(id)), origin: id => this.executionOrigin(id)})
+  }
   get id(): string { return this.#control.machineId }
   get available(): boolean { return this.#control.available }
   get revision(): number { return this.#control.revision }
@@ -46,6 +52,7 @@ export class Machine {
   }
   run(id: string, signal?: AbortSignal) { return this.#control.run(id, signal) }
   cancel(id: string): Promise<void> { return this.#control.cancel(id) }
+  interrupt(id: string): Promise<void> { return this.#control.interrupt(id) }
   cancelCall(id: string): Promise<void> { return this.#control.cancelCall(id) }
   canResume(id: string): boolean { return this.#control.canResume(id) }
   reconcile(callId: string, reason: string): Promise<void> { return this.#control.reconcile(callId, reason) }
@@ -66,12 +73,18 @@ export class Machine {
   sendInstance(id: string, message: Message, limits: Limits, signal?: AbortSignal,
     admission?: Readonly<{permissions: readonly string[]; conditions: readonly StateCondition[]; refusal?: string}>) {
     const held = admission && immutable(admission)
-    return this.#control.sendInstance(id, message, limits, signal, held && {permissions: held.permissions,
-      check: transaction => {
-        if (held.refusal) throw new Error(held.refusal)
-        if (!held.conditions.length) return
+    const intent = immutable({message, limits})
+    return this.#control.sendInstance(id, intent.message, intent.limits, signal, {...(held ? {permissions: held.permissions} : {}),
+      check: async transaction => {
+        // Control recovers an original receipt first. Only genuinely new input
+        // reads current permission intent, under the same admission transaction.
+        const configured = await this.conversationPermissions.admission(id)
+        const refusal = held?.refusal ?? configured.refusal
+        if (refusal) throw new Error(refusal)
+        const conditions = [...held?.conditions ?? [], ...configured.conditions]
+        if (!conditions.length) return
         if (!this.state) throw new Error('Conversation settings require persistent State')
-        this.state.assertConditions(transaction, held.conditions)
+        this.state.assertConditions(transaction, conditions)
       }})
   }
   sendBatch(id: string, messages: readonly Message[]): Promise<readonly number[]> { return this.#control.sendBatch(id, messages) }

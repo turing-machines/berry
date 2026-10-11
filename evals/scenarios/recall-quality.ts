@@ -41,12 +41,11 @@ export default scenario({id: 'recall-quality', version: '2', boundary: 'contract
     await context.evidence.json('queries', recallQualityQueries)
     await context.evidence.json('criteria', recallQualityCriteria)
     const symbolic = ['index.inspect', 'index.page', 'index.update', 'index.search', 'vectors-embedding']
-    const destination = (name: string) => name.replace(/^index\./, 'research.').replace(/^vectors-embedding$/, 'qwen-embedding')
+    const destination = (name: string) => name.replace(/^index\./, 'retained-index.').replace(/^vectors-embedding$/, 'tei-embedding')
     const permissions = symbolic.map(destination)
     const connections = (names: string[]) => Object.fromEntries(names.map(name => [name, destination(name)]))
     const declaration = join(context.workspace, 'assembly.yaml')
-    await writeFile(declaration, stringify({packages: [{package: 'berry/retained-index@2', id: 'research'},
-      {package: 'berry/tei@1', id: 'qwen', config: configuration}], entry: null, permissions,
+    await writeFile(declaration, stringify({packages: {"berry/retained-index": {version: "2"}, "berry/tei": {version: "1", config: configuration}}, entry: null, permissions,
       limits: {calls: 96, steps: 320, concurrency: 2, timeout: 600000}}))
     const bytes = await buildAssembly(declaration), requests: Json[] = [], observations: Observations = {queries: []}
     let storage = new MemoryStore()
@@ -78,15 +77,15 @@ export default scenario({id: 'recall-quality', version: '2', boundary: 'contract
     observations.initial = await run(edit, 'edit', {version: 0, upsert: recallQualityCorpus.map(passage => ({passage}))})
     assert.equal(observations.initial.outcome.status, 'completed', JSON.stringify(observations.initial))
     const prepare = async (path: string, grants: string[]) => owner.machine.prepare(await buildFile(fileURLToPath(new URL(path, import.meta.url)), symbolic), grants.map(destination), connections(grants))
-    const lexical = await prepare('../../bundles/recall/manifest.yaml', ['index.inspect', 'index.search'])
-    const semantic = await prepare('../../bundles/recall/semantic/manifest.yaml', ['index.inspect', 'index.search', 'vectors-embedding'])
-    const indexing = await prepare('../../bundles/recall/indexing/manifest.yaml', ['index.inspect', 'index.page', 'index.update', 'vectors-embedding'])
-    const descriptor = owner.assembly.catalog.resolve({provider: 'qwen', id: configuration.model.id}, {operation: 'embedding'}).resource.descriptor
+    const lexical = await prepare('../../bundles/recall/package.yaml', ['index.inspect', 'index.search'])
+    const semantic = await prepare('../../bundles/recall/semantic/package.yaml', ['index.inspect', 'index.search', 'vectors-embedding'])
+    const indexing = await prepare('../../bundles/recall/indexing/package.yaml', ['index.inspect', 'index.page', 'index.update', 'vectors-embedding'])
+    const descriptor = owner.assembly.catalog.resolve({provider: 'tei', id: configuration.model.id}, {operation: 'embedding'}).resource.descriptor
     await context.evidence.json('descriptor', descriptor)
     const space = descriptor.embedding
     observations.indexed = await run(indexing, 'index_semantic', {space: space.space, dimensions: space.dimensions, normalization: space.normalization})
     assert.equal(observations.indexed.outcome.status, 'completed', JSON.stringify(observations.indexed))
-    const publications = calls(observations.indexed.id).filter(call => call.target?.id === 'research.update')
+    const publications = calls(observations.indexed.id).filter(call => call.target?.id === 'retained-index.update')
     observations.originalUpdates = (await Promise.all(publications.map(async call => await owner.machine.value(call.args!) as CorpusUpdate))).flatMap(update => update.upsert ?? [])
     assert.equal(observations.originalUpdates.length, recallQualityCorpus.length)
     observations.unchanged = await run(indexing, 'index_semantic', {space: space.space, dimensions: space.dimensions, normalization: space.normalization})
@@ -96,7 +95,7 @@ export default scenario({id: 'recall-quality', version: '2', boundary: 'contract
       context.signal.throwIfAborted()
       const answer = await run(semantic, 'recall_semantic', {query: item.query, limit: recallQualityCriteria.topK})
       assert.equal(answer.outcome.status, 'completed', JSON.stringify(answer))
-      const searched = calls(answer.id).find(call => call.target?.id === 'research.search')!
+      const searched = calls(answer.id).find(call => call.target?.id === 'retained-index.search')!
       const query = await owner.machine.value(searched.args!) as RetrievalQuery
       const words = await run(lexical, 'recall', {query: item.query, limit: recallQualityCriteria.topK})
       observations.queries.push({id: item.id, semantic: answer, lexical: words, query})

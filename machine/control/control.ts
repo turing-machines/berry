@@ -166,8 +166,8 @@ export class Control {
   // Search retained port receipts before selecting/resuming work: a lost reply
   // must never turn one input into another message on a later continuation.
   async sendInstance(instanceId: string, message: Message, limits: Limits, signal?: AbortSignal,
-    admission?: Readonly<{permissions: readonly string[]; check(transaction: Transaction): void}>): Promise<Readonly<{executionId: string; sequence: number}>> {
-    const held = immutable(message), allowance = immutable(limits), ceiling = admission && immutable(admission.permissions), check = admission?.check.bind(admission)
+    admission?: Readonly<{permissions?: readonly string[]; check(transaction: Transaction): void | Promise<void>}>): Promise<Readonly<{executionId: string; sequence: number}>> {
+    const held = immutable(message), allowance = immutable(limits), ceiling = admission?.permissions && immutable(admission.permissions), check = admission?.check.bind(admission)
     validateMessage(held, false)
     return this.#history.transaction(async transaction => {
       this.#available()
@@ -185,7 +185,7 @@ export class Control {
         if (!next) break
         id = next
       }
-      check?.(transaction)
+      await check?.(transaction)
       const latest = this.view(id)
       // Retained observers and actions keep their original ceiling. A trusted
       // owner may explicitly admit input under the current conversation grant;
@@ -445,6 +445,78 @@ export class Control {
     })
   }
 
+  // A response and its background work have different lifetimes. The binding
+  // owns its continuation state; Control alone settles calls and admits the
+  // transition. No call is aborted until that entire transition is durable.
+  interrupt(id: string): Promise<void> {
+    return this.#history.transaction(async transaction => {
+      this.#available()
+      const execution = this.view(id)
+      if (execution.outcome) return
+      if (!execution.target.port?.input) throw new Error('Response interruption requires an input port')
+      const pending = execution.ports[id]!.pending
+      const foreground = execution.calls.filter(call => !call.async && !call.outcome)
+      const outcome: Outcome = {status: 'cancelled', content: 'Response interrupted; background work remains active and external effects may remain unresolved'}
+      const target = execution.position?.target ?? execution.target
+      const configured = this.#bindings.get(target)
+      if (!configured || address(configured.target) !== address(target) || 'tool' in configured.implementation)
+        throw new Error('Recorded response binding is unavailable or changed')
+      const binding = configured.implementation
+      if (!binding.interrupt) {
+        if (execution.calls.some(call => call.async && !call.outcome)) throw new Error('This program cannot interrupt a response while retaining background work')
+        await this.#finishTree(transaction, id, {status: 'cancelled', content: 'Response interrupted; external effects may remain unresolved'})
+        return
+      }
+      if (execution.waitingInput && !execution.again && !pending.length && !execution.inbox.length && !foreground.length) return
+      const at = this.#clock.now(), events: Event[] = []
+      for (const call of foreground) {
+        if (call.childId) await this.#terminationEvents(this.view(call.childId), outcome, events, at)
+        else events.push({type: 'call.completed', executionId: id, callId: call.id, outcome, at, observed: false})
+      }
+      const calls = execution.calls.map(call => foreground.includes(call) ? {...call, outcome} : call)
+      const consumed = [...execution.inbox, ...foreground.map(call => call.id)]
+      const offset = execution.position?.offset ?? 0
+      const inputRef = execution.position ? execution.position.input : execution.input
+      const retained = this.#retained([execution.state, inputRef].filter(ref => ref !== null))
+      const messages = await Promise.all(pending.map(async messageId => {
+        const record = execution.ports[id]!.records.find(record => record.id === messageId)!
+        return {id: messageId, content: await this.value(record.content), ...messageProvenance(record)}
+      }))
+      const usage = this.#usage.get(execution.allowance)!
+      const proposed = immutable(await binding.interrupt({
+        state: execution.state === null ? null : await retained.memory.get(execution.state),
+        input: inputRef === null ? undefined : await retained.memory.get(inputRef), memory: retained.memory, outcome,
+        calls: calls.slice(offset), background: calls.slice(0, offset), messages,
+        results: calls.slice(offset).filter(call => consumed.includes(call.id)).map(call => ({id: call.id, outcome: call.outcome!})),
+        notifications: calls.slice(0, offset).filter(call => consumed.includes(call.id)).map(call => ({id: call.id, outcome: call.outcome!})),
+        budget: {calls: Math.max(0, execution.limits.calls - usage.calls), steps: Math.max(0, execution.limits.steps - usage.steps),
+          time_ms: Math.max(0, execution.limits.deadline - at)},
+      }))
+      if (Object.keys(proposed).some(key => key !== 'state' && key !== 'updates')) throw new Error('Invalid response interruption')
+      const updates = this.#updates(execution, proposed.updates, this.revision)
+      events.push({type: 'execution.stepped', executionId: id, at, state: address(proposed.state), consume: consumed,
+        consumeMessages: pending, calls: [], wait: true, again: false})
+      events.push(...updates.map(message => ({type: 'port.message' as const, executionId: id, at, portId: id, message})))
+      await this.#commit(transaction, events, [...retained.values, proposed.state, ...proposed.updates?.map(update => update.content) ?? []])
+      this.#computing.delete(id)
+      for (const event of events) if (event.type === 'call.completed') this.#inFlight.get(event.callId)?.abort()
+    })
+  }
+
+  #updates(execution: ExecutionView, updates: readonly Update[] | undefined, revision: number): PortRecord[] {
+    if (updates === undefined) return []
+    let port = execution.ports[execution.id]
+    if (!Array.isArray(updates) || !port || !execution.target.port?.output) throw new Error('Execution has no output port')
+    return updates.map((update, slot) => {
+      if (!update || !hasKeys(update, ['content', 'kind'])) throw new Error('Invalid output update')
+      const message = {id: `${execution.id}/message/${revision}/${slot}`, ...update}
+      validateMessage(message, true)
+      const record: PortRecord = {sequence: port!.records.length + 1, id: message.id, direction: 'output', kind: update.kind, content: address(update.content)}
+      port = appendMessage(port!, execution.target.port!, record, update.content)
+      return record
+    })
+  }
+
   cancelCall(id: string): Promise<void> {
     return this.#history.transaction(async transaction => {
       this.#available()
@@ -577,17 +649,7 @@ export class Control {
       if (step.wait && (execution.ports[execution.id]?.pending.length ?? 0) > 0 && !step.consumeMessages?.length) {
         throw new Error('Input wait must consume available input')
       }
-      if (step.updates !== undefined) {
-        if (!Array.isArray(step.updates) || !port || !execution.target.port?.output) throw new Error('Execution has no output port')
-        for (const [slot, update] of step.updates.entries()) {
-          if (!update || !hasKeys(update, ['content', 'kind'])) throw new Error('Invalid output update')
-          const message = { id: `${execution.id}/message/${expected}/${slot}`, ...update }
-          validateMessage(message, true)
-          const record: PortRecord = { sequence: port.records.length + 1, id: message.id, direction: 'output', kind: update.kind, content: address(update.content) }
-          port = appendMessage(port, execution.target.port, record, update.content)
-          updates.push(record)
-        }
-      }
+      updates.push(...this.#updates(execution, step.updates, expected))
       for (const request of step.calls) {
         if (!request || !(typeof request.target === 'string' || isObject(request.target))
           || Object.keys(request).some(key => !['target', 'args', 'permissions', 'output', 'async', 'limits'].includes(key))

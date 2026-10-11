@@ -1,0 +1,5 @@
+kind: component
+name: berry/retained-files
+version: "2"
+component:
+  module: ./component.ts#FileContentComponent

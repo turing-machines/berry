@@ -1,9 +1,0 @@
-package:
-  name: berry/audio-capture
-  version: "1"
-imports:
-  - name: transcribe_segments
-    manifest: ../audio/manifest.yaml
-    export: transcribe_segments
-exports:
-  - capture_transcribe

@@ -6,7 +6,7 @@ export default scenario({
   id: 'agent-conversation', version: '1', description: 'A real agent receives a user request through the ordinary conversation port.',
   boundary: 'api', modelMode: 'live', timeoutMs: 600000, evidenceBytes: 134_217_728,
   async run(context) {
-    const {agent = 'assistant', prompt, expected, assembly = 'assemblies/assistant.yaml'} = context.input
+    const {agent = 'assistant', prompt, expected, assembly = 'assemblies/assistant/machine.yaml'} = context.input
     if (typeof assembly !== 'string' || typeof agent !== 'string' || typeof prompt !== 'string' || !prompt || typeof expected !== 'string' || !expected) throw new Error('Conversation scenario requires assembly, agent, prompt and nonempty expected text')
     const driver = await MachineDriver.open(context, assembly)
     const target = (await driver.api.info(context.signal)).agents.find(item => item.name === agent)

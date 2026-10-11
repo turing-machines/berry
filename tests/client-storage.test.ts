@@ -1,7 +1,8 @@
+import type {Storage} from '../clients/shared/storage.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readClientState} from '../clients/app/src/client-storage.ts'
-import type {Storage} from '../clients/app/src/client-storage.ts'
+
 
 test('client state survives address changes and adopts earlier endpoint keys without erasing originals', async () => {
   const key = 'machine-id/instances/instance-id', old = 'http://127.0.0.1:40101/' + key

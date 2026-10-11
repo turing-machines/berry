@@ -13,8 +13,9 @@ export async function agentEntry(driver: Pick<MachineDriver, 'api'>, root: strin
   return entry
 }
 
-export type Work = {id?: string; name?: string | null; target?: {definition: {name: string}} | null; outcome?: {status: string; content?: unknown} | null}
-export const continuation = (call: Work) => ['develop', 'resume'].includes(call.name ?? call.target?.definition.name ?? '')
+export type Work = {id?: string; name?: string | null; rejected?: boolean; target?: {definition: {name: string}} | null; outcome?: {status: string; content?: unknown} | null}
+// A schema-rejected proposal is evidence, but never a second admitted worker.
+export const continuation = (call: Work) => !call.rejected && ['develop', 'resume'].includes(call.name ?? call.target?.definition.name ?? '')
 // A develop call ends at a checkpoint as a failed or deadline outcome naming its
 // position; a resume call reports the next checkpoint as a completed value.
 export const checkpoint = (call: Work) => {
@@ -70,7 +71,7 @@ export async function deliver(context: TrialContext, driver: MachineDriver, conv
 }
 
 export async function openBuilder(context: TrialContext, driver: MachineDriver): Promise<string> {
-  const agent = (await driver.api.info(context.signal)).agents.find(item => item.name === 'agent_builder')
+  const agent = (await driver.api.info(context.signal)).agents.find(item => item.name === 'agent-builder')
   assert.ok(agent)
   const conversation = await driver.api.openAgent(agent.id, context.signal)
   driver.track(conversation)

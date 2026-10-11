@@ -1,0 +1,9 @@
+kind: agent
+name: berry/gemini-call
+version: "1"
+title: Voice Call
+description: Start an explicit voice conversation with Gemini, for up to 30
+  minutes. Connect audio to grant microphone access; end the call at any time.
+entry: call
+exports:
+  - conversation

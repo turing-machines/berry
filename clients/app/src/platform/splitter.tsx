@@ -1,7 +1,7 @@
+import type {SplitterProps} from '../ui/contracts.ts'
 import { useEffect, useRef, useState } from 'react'
-import { useTheme } from '../theme.tsx'
+import { useTheme } from '../ui/theme.tsx'
 
-export type SplitterProps = { value: number; min: number; max: number; onChange(value: number): void; onDrag(active: boolean): void }
 
 export function Splitter({ value, min, max, onChange, onDrag }: SplitterProps) {
   const { color } = useTheme()

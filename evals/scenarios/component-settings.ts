@@ -45,7 +45,7 @@ export default scenario({id: 'component-settings', version: '1', boundary: 'cont
       await context.evidence.save('settings.png', await page.screenshot({fullPage: true}), 'image/png')
     })
     const declaration = join(context.directory, 'assembly.yaml')
-    await writeFile(declaration, 'packages: [{package: berry/vault@1}, {package: berry/openrouter@2}]\ncapabilities: [word-count]\nentry: null\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}\n')
+    await writeFile(declaration, "packages:\n  berry/vault:\n    version: \"1\"\n  berry/openrouter:\n    version: \"2\"\ncapabilities:\n  - word-count\nentry: null\npermissions: []\nlimits:\n  calls: 4\n  steps: 8\n  concurrency: 1\n  timeout: 10000\n")
     const assemblyBytes = await buildAssembly(declaration)
     let owner: HostComponents | undefined, host: Host | undefined, api: Api | undefined
     let connection: {url: string; token: string} | undefined

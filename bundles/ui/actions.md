@@ -44,17 +44,23 @@ recipient and no ambient selected chat are used.
 
 To replace the document from an action, declare
 `access:{publication:"document"}` and grant `update_ui`. Call it with
-`{resources,index,title,fallback}` (or a prepared root instead of resources);
+`{format,document,title,fallback}` using the installed renderer's document schema;
 its source is selected from the admitted action.
 An optional `source` must match that exact revision, including on retries.
-Optional `format` selects a host-installed renderer; default is HTML. The
-replacement may supply resources directly or reuse a prepared resource root.
+`format` is required and selects a host-installed renderer.
 Stale source revisions fail.
 Recipients, permissions, attachment and already-spent action uses survive the
 replacement; this is not publication ownership or permission to renew authority.
 Combine these access fields only when the handler actually needs each capability.
 The owner resource has explicit `renew_actions` for a new finite allowance;
 the HTML bridge cannot call it. Closing UI does not cancel work.
+
+The agent can load inspect_ui to discover publications attached to its original
+instance and read their retained documents, accepted actions and actual outcomes.
+It is a read operation, not an action retry or a rendering acknowledgement.
+The agent replaces its own publication using show_ui({previous:source,...});
+an attached handler uses update_ui under the access described above. These are
+different scopes over the same Surfaces owner, with the same revision checks.
 
 The SDK also provides `readDraft(name)` and `writeDraft(name,version,value)` for
 small durable form drafts of this exact surface revision (32 keys, 64 KiB each).

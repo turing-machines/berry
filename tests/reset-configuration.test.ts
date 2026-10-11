@@ -24,7 +24,7 @@ const signal = () => AbortSignal.timeout(10000)
 
 test('reset preserves every Tool captured by the actual Assistant and its dynamic reader', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-reset-assistant-')), file = join(directory, 'machine.sqlite')
-  const bytes = await buildAssembly('assemblies/assistant.yaml')
+  const bytes = await buildAssembly('assemblies/assistant/machine.yaml')
   let host: HostComponents | undefined, opened: Awaited<ReturnType<typeof openAssembly>> | undefined
   const close = async (finalize?: () => Promise<void>) => {await host?.close(); await opened?.machine.close(finalize); host = undefined; opened = undefined}
   t.after(async () => {await close(); await rm(directory, {recursive: true, force: true})})

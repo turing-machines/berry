@@ -5,23 +5,29 @@ import {exportBundle, importBundle} from './memory/bundle.ts'
 import {validateDefinition, validateValue} from './control/tool-definition.ts'
 
 export type PackageMetadata = Readonly<{name: string; version: string; description?: string}>
-export type AgentDeclaration = Readonly<{title: string; description: string; entry: string}>
+import {isAgentWelcome, type AgentWelcome} from './agent-welcome.ts'
+export type {AgentWelcome} from './agent-welcome.ts'
+export type AgentDeclaration = Readonly<{title: string; description: string; entry: string; welcome?: AgentWelcome}>
 export type AgentDeclarations = Readonly<Record<string, AgentDeclaration>>
 export type PackageDefinition = PackageMetadata & Readonly<{implementation: 'package-v1'; content: Reference; agents?: AgentDeclarations}>
 
+
+export function readAgent(value: unknown, name = 'agent'): AgentDeclaration {
+  if (!isObject(value) || !hasKeys(value, ['title', 'description', 'entry'], ['welcome'])
+    || typeof value.title !== 'string' || typeof value.description !== 'string'
+    || typeof value.entry !== 'string' || !value.entry || value.entry.length > 128)
+    throw new Error('An agent requires a title, a description and a callable export entry')
+  if (value.welcome !== undefined && !isAgentWelcome(value.welcome)) throw new Error(`Invalid welcome for agent ${JSON.stringify(name)}`)
+  try {validateDefinition({name, title: value.title, description: value.description})}
+  catch (error) {throw new Error(`Invalid agent ${JSON.stringify(name)}: ${error instanceof Error ? error.message : String(error)}`)}
+  return immutable(value) as AgentDeclaration
+}
+
+// Accepted package roots retain their original declarations and opening provenance.
+// Current source authoring declares exactly one agent directly in package.yaml.
 export function readAgents(value: unknown): AgentDeclarations {
   if (!isObject(value) || !Object.keys(value).length || Object.keys(value).length > 64) throw new Error('Agents must be a nonempty map of at most 64 public agent declarations')
-  for (const [id, item] of Object.entries(value)) {
-    if (!isObject(item) || !hasKeys(item, ['title', 'description', 'entry'])
-      || typeof item.title !== 'string' || typeof item.description !== 'string'
-      || typeof item.entry !== 'string' || !item.entry || item.entry.length > 128) {
-      throw new Error('Each agent requires a stable ID, a title, a description and a callable export entry')
-    }
-    // Public names and labels follow the same published metadata law as other
-    // machine definitions. Historical accepted descriptions remain complete.
-    try { validateDefinition({name: id, title: item.title, description: item.description}) }
-    catch (error) { throw new Error(`Invalid agent ${JSON.stringify(id)}: ${error instanceof Error ? error.message : String(error)}`) }
-  }
+  for (const [id, item] of Object.entries(value)) readAgent(item, id)
   return immutable(value) as AgentDeclarations
 }
 

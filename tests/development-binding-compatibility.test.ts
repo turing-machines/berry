@@ -70,7 +70,7 @@ for (const captured of [false, true]) test(captured
   await machine.close()
 
   const file = join(directory, 'assembly.yaml')
-  await writeFile(file, stringify({packages: [], capabilities: developmentNames, entry: null, permissions: ceiling, limits: allowance}))
+  await writeFile(file, stringify({packages: {}, capabilities: developmentNames, entry: null, permissions: ceiling, limits: allowance}))
   const bytes = await buildAssembly(file)
   let ready = false
   const host: MachineComponents = {

@@ -18,8 +18,8 @@ import {SecretVault} from './fixtures/secrets.ts'
 
 test('configured TEI supplies two native consumers; update and removal retain original History without owning the server', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-tei-installation-')), declaration = join(directory, 'assembly.yaml')
-  await writeFile(declaration, stringify({packages: [{package: 'berry/tei@1', id: 'vectors', config: teiConfiguration}], entry: null,
-    permissions: ['vectors-embedding'], limits: {calls: 6, steps: 12, concurrency: 2, timeout: 10000}}))
+  await writeFile(declaration, stringify({packages: {"berry/tei": {version: "1", config: teiConfiguration}}, entry: null,
+    permissions: ['tei-embedding'], limits: {calls: 6, steps: 12, concurrency: 2, timeout: 10000}}))
   const bytes = await buildAssembly(declaration)
   let storage = new MemoryStore(), posts = 0
   const send: typeof fetch = async (url, options) => {
@@ -38,12 +38,12 @@ test('configured TEI supplies two native consumers; update and removal retain or
     storage = new MemoryStore(records); owner = await open()
   }
   const admin = () => owner.host.channels(owner.machine).find(channel => channel.name === 'components')!
-  const resource = owner.assembly.catalog.resolve({provider: 'vectors', id: teiConfiguration.model.id}, {operation: 'embedding'}).resource
+  const resource = owner.assembly.catalog.resolve({provider: 'tei', id: teiConfiguration.model.id}, {operation: 'embedding'}).resource
   const original = modelBindingVersion(resource), space = resource.descriptor.embedding.space, executions: string[] = [], roots: string[] = []
   assert.deepEqual(owner.machine.state!.keys('machine.services'), [])
   assert.equal(owner.machine.targets.filter(target => target.id === resource.id).length, 1)
   for (const purpose of ['document', 'query']) {
-    const source = `---\nname: ${purpose}\ndescription: Controlled ${purpose} consumer\nlanguage: javascript\ntools: [vectors-embedding]\n---\nexport default (input, tools) => tools["vectors-embedding"]({...input, purpose: "${purpose}"})`
+    const source = `---\nname: ${purpose}\ndescription: Controlled ${purpose} consumer\nlanguage: javascript\ntools: [tei-embedding]\n---\nexport default (input, tools) => tools["tei-embedding"]({...input, purpose: "${purpose}"})`
     const bundle = buildComposition([{path: purpose + '.md', content: source}], purpose, [], [resource.id])
     const root = await owner.machine.prepare(bundle, [resource.id])
     const execution = await owner.machine.invoke(root, purpose, {space, texts: ['first', 'second']}, {calls: 6, steps: 12, concurrency: 2, deadline: Date.now() + 10000})
@@ -54,7 +54,7 @@ test('configured TEI supplies two native consumers; update and removal retain or
   assert.equal(posts, 2)
   assert.equal((await owner.assembly.usage.read() as {completed: number; unpriced: number}).completed, 2)
   const outcomes = executions.map(id => owner.machine.inspect(id).outcome)
-  let record = (await admin().read(AbortSignal.timeout(10000)) as ComponentSnapshot).selections.find(record => record.id === 'vectors')!
+  let record = (await admin().read(AbortSignal.timeout(10000)) as ComponentSnapshot).selections.find(record => record.id === 'tei')!
   const selected = record.selection!
   await admin().send({id: record.id, version: record.version, selection: {package: selected.package.id, revision: selected.package.revision,
     enabled: true, configuration: {...teiConfiguration, model: {...teiConfiguration.model, query_prefix: 'new query: '}}}}, AbortSignal.timeout(10000))
@@ -65,7 +65,7 @@ test('configured TEI supplies two native consumers; update and removal retain or
   const bound = owner.assembly.catalog.bindings.find(binding => binding.id === resource.id)!; assert.ok('tool' in bound)
   assert.equal((await bound.tool.execute({space, purpose: 'query', texts: ['first', 'second']}, {id: 'old-index', signal: AbortSignal.timeout(10000)})).isError, true)
   assert.equal(posts, 2)
-  record = (await admin().read(AbortSignal.timeout(10000)) as ComponentSnapshot).selections.find(record => record.id === 'vectors')!
+  record = (await admin().read(AbortSignal.timeout(10000)) as ComponentSnapshot).selections.find(record => record.id === 'tei')!
   await admin().send({id: record.id, version: record.version, selection: null}, AbortSignal.timeout(10000)); await reopen()
   assert.equal(owner.assembly.catalog.resources().length, 0)
   assert.deepEqual(executions.map(id => owner.machine.inspect(id).outcome), outcomes)

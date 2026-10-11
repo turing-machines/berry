@@ -33,7 +33,7 @@ export default scenario({id:'harness-ui',version:'7',boundary:'api',modelMode:'l
     const clock=new SystemClock(),declaration=join(context.workspace,'assembly.yaml')
     const capabilities=['read_call','send_call','cancel_call','request_user_input','request_user_interaction','request_user_terminal',
       'submit_user_input','submit_user_interaction','unpublish_ui','show_ui','send_instance_input','get_instance_context','get_instance_state','set_instance_state','ui_action']
-    await writeFile(declaration,'packages: [{package: berry/local-computer@2}]\ncapabilities: '+JSON.stringify(capabilities)
+    await writeFile(declaration,'packages: {berry/local-computer: {version: "2"}}\ncapabilities: '+JSON.stringify(capabilities)
       +'\nentry: null\npermissions: []\nlimits: {calls: 512, steps: 4096, concurrency: 4, timeout: 360000}\n')
     const bytes=await buildAssembly(declaration),configuration=assemblyConfiguration(bytes)
     const path=dirname(executable)+(process.platform==='win32' ? ';' : ':')+(process.env.PATH ?? '')

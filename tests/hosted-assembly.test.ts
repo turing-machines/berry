@@ -15,7 +15,7 @@ test('the hosted base supplies ordinary persistent custody without starting work
   const state = join(directory, 'machine.sqlite'), workspace = join(directory, 'workspace')
   await mkdir(workspace)
   const hostedAccount = {contract: 'berry-hosted-account-v1' as const, origin: 'https://hosted.example.test', accountId: randomUUID(), machineId: randomUUID()}
-  const bytes = await buildAssembly('assemblies/hosted.yaml'), signal = new AbortController().signal
+  const bytes = await buildAssembly('assemblies/hosted/machine.yaml'), signal = new AbortController().signal
   const open = async () => {
     const host = await new HostComponents({workspace, state, hostedAccount, environment: {PATH: process.env.PATH ?? '/usr/bin:/bin'}},
       undefined, assemblyConfiguration(bytes)).open()

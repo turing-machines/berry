@@ -7,7 +7,7 @@ import type {Json} from '../../machine/memory/value.ts'
 import {parseSource} from '../../native/parse.ts'
 import {isRoutine} from '../../native/definition.ts'
 
-export const taskSources = () => ['main', 'round', 'check', 'finish'].map(name => ({
+export const taskSources = () => ['main', 'round', 'review/check', 'finish'].map(name => ({
   path: `task/${name}.md`, content: readFileSync(`bundles/task/${name}.md`, 'utf8'),
 }))
 export const taskDefinitions = () => taskSources().map(item => {

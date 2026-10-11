@@ -33,7 +33,8 @@ export default async function run(session: DesktopSession) {
     const errors: string[] = []
     session.page.on('pageerror', error => errors.push(error.message))
     await agentPermissionsUI(session.page, session.expect, async operation => {
-      if (operation === 'load') f.stage('load')
+      if (operation === 'publish') assert.equal(f.requests.length, 1, 'UI retry and reload must not start inference')
+      if (operation === 'load' || operation === 'malformed' || operation === 'publish') f.stage(operation)
       else if (operation === 'hold') f.hold()
       else f.release()
     }, async name => {await session.evidence.save(name, await session.page.screenshot({fullPage: true}), 'image/png')})

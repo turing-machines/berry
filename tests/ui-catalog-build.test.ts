@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {mkdtemp, mkdir, copyFile, writeFile, readFile, symlink, realpath, rm} from 'node:fs/promises'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
-import {join, resolve} from 'node:path'
+import {dirname, join, resolve} from 'node:path'
 import {tmpdir} from 'node:os'
 
 test('UI catalog bytes depend on declared renderer sources rather than unrelated files in the build directory', async t => {
@@ -16,8 +16,11 @@ test('UI catalog bytes depend on declared renderer sources rather than unrelated
     for (const name of ['build.mjs', 'catalog.mjs', 'client.jsx', 'stream.mjs', 'style.css', 'diagram.mjs'])
       await copyFile(resolve('clients/ui-kit', name), join(kit, name))
     await symlink(await realpath('clients/ui-kit/node_modules'), join(kit, 'node_modules'), 'junction')
-    await mkdir(join(root, 'clients/app/src/components'), {recursive: true})
-    await copyFile(resolve('clients/app/src/components/reference-chip.tsx'), join(root, 'clients/app/src/components/reference-chip.tsx'))
+    for (const source of ['clients/app/src/ui/reference-chip.tsx', 'clients/shared/conversation-access.ts',
+      'clients/shared/state.ts', 'server/protocol.ts', 'machine/memory/json.ts', 'machine/agent-welcome.ts', 'utils/object.ts']) {
+      await mkdir(dirname(join(root, source)), {recursive: true})
+      await copyFile(resolve(source), join(root, source))
+    }
     await symlink(await realpath('clients/app/node_modules'), join(root, 'clients/app/node_modules'), 'junction')
     if (variant === 'unrelated-source') await writeFile(join(kit, 'unrelated.jsx'),
       'export const unrelated = <div className="w-[137px] text-fuchsia-950 rotate-[17deg]" />\n')

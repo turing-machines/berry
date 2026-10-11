@@ -12,7 +12,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[4]
 NODE_VERSION = "24.20.0"
 DATASET_COMMIT = "7131e4375048a0e408a8fb404b5f499d726b695b"
-SOURCE_DIRS = ("machine", "server", "adapters", "native", "utils", "composition", "components", "assemblies", "bundles")
+SOURCE_DIRS = ("machine", "server", "adapters", "native", "utils", "composition", "components", "assemblies", "examples/machines", "bundles")
 # `npm run ui:build` writes these into an ignored directory and the renderer
 # adapter reads them at import. They are the working tree's built bytes, not the
 # selected commit's: the manifest records their hashes, and the adapter refuses a
@@ -25,7 +25,7 @@ def sha256(data: bytes) -> str:
 
 
 def source_files(root: Path, commit: str = "HEAD") -> dict[str, bytes]:
-    required = {"package.json", "package-lock.json", "bench/terminal-bench/pyproject.toml", "bench/terminal-bench/uv.lock"}
+    required = {"package.json", "package-lock.json", "distribution.yaml", "bench/terminal-bench/pyproject.toml", "bench/terminal-bench/uv.lock"}
     data = subprocess.check_output(["git", "archive", "--format=tar", commit, "--", *sorted(required),
                                     *SOURCE_DIRS, "bench/terminal-bench/src"], cwd=root, timeout=30)
     result = {}

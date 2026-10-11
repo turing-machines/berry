@@ -28,7 +28,7 @@ try {
   if (accountBytes && accountBytes.length > 4096) throw new Error('Hosted account projection exceeds 4096 bytes')
   const account = accountBytes ? readHostedAccount(JSON.parse(accountBytes.toString('utf8'))) : undefined
   const bytes = bundlePath ? readFileSync(bundlePath)
-    : await buildAssembly(declaration ?? fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)))
+    : await buildAssembly(declaration ?? fileURLToPath(new URL('../assemblies/assistant/machine.yaml', import.meta.url)))
   let stopping = false
   const stop = () => {stopping = true; void host?.close()}
   process.once('SIGINT', stop); process.once('SIGTERM', stop)

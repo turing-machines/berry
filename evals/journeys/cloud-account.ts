@@ -12,6 +12,22 @@ export default async function run(session: DesktopSession) {
   await session.connectLocal(false)
   const components = await session.api.resource('components', session.signal) as ComponentSnapshot
   assert.ok(!components.packages.some(item => item.id === 'berry-cloud'), 'Account is built in')
+  // Preparing the shipped Home needs a configured model even though this
+  // account-only journey never sends a message. Use ordinary isolated custody,
+  // with an unusable fixture value and no borrowed provider credentials.
+  const custody = await session.api.resource('secrets', session.signal) as SecretsSnapshot
+  const vault = custody.stores.find(item => item.id === 'vault')!
+  const router = components.selections.find(item => item.id === 'openrouter')!
+  await session.api.resource('secrets', session.signal, {action: 'create', store: vault.id, identity: vault.identity, revision: vault.revision,
+    name: 'account-evaluation', value: 'unused-controlled-account-key', uses: ['model:openrouter'], hint: 'Unused isolated account witness'})
+  await session.api.resource('components', session.signal, {id: router.id, version: router.version,
+    selection: {package: router.selection!.package.id, revision: router.selection!.package.revision, enabled: true, configuration: {secret: 'account-evaluation'}}})
+  await session.close(); await session.launch(undefined, {credentials: false}); await session.attachLocal(false)
+  const noInference = async (phase: string) => {
+    const usage = await session.api.resource('usage', session.signal) as {completed: number; outstanding: number; unknown: number; pending: number}
+    assert.deepEqual([usage.completed, usage.outstanding, usage.unknown, usage.pending], [0, 0, 0, 0], 'Account acceptance never performs model work')
+    await session.evidence.json('inference/' + phase, usage)
+  }
   const read = () => session.api.resource('account', session.signal) as Promise<Observation>
   const waitForServer = async (origin: string) => {
     await expect.poll(async () => {
@@ -142,17 +158,18 @@ export default async function run(session: DesktopSession) {
   } finally {await page.context().setOffline(false)}
   await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained account gate draft')
   await resize({width: 1280, height: 900})
-  const header = await page.locator('#workspace-header').boundingBox()
-  assert.ok(header && header.height <= 56, 'The agent header stays compact without shrinking touch targets')
-  const more = page.getByRole('button', {name: 'More options', exact: true})
+  const header = await page.locator('#window-bar').boundingBox()
+  assert.ok(header && header.height <= 56, 'The window bar stays compact without shrinking touch targets')
+  const more = page.getByRole('button', {name: 'Agent menu', exact: true})
   await more.focus(); await page.keyboard.press('ArrowDown')
   const menu = page.getByRole('menu', {name: 'Agent options', exact: true})
-  await expect(menu.getByRole('menuitem').first()).toBeFocused()
+  await expect(menu.getByRole('menuitemcheckbox', {name: 'Activity', exact: true})).toBeFocused()
+  await expect(menu.getByRole('menuitemcheckbox', {name: 'Activity', exact: true})).not.toBeChecked()
   const anchor = await more.boundingBox(), bounds = await menu.boundingBox()
-  assert.ok(anchor && bounds && bounds.y >= anchor.y + anchor.height && Math.abs(bounds.x + bounds.width - anchor.x - anchor.width) < 2)
+  assert.ok(anchor && bounds && bounds.y >= anchor.y + anchor.height && Math.abs(bounds.x - Math.max(8, anchor.x)) <= 2)
   await expect(menu.getByRole('menuitem', {name: 'New conversation', exact: true})).toHaveCount(0)
   await page.keyboard.press('End'); await expect(menu.getByRole('menuitem').last()).toBeFocused()
-  await page.keyboard.press('Home'); await expect(menu.getByRole('menuitem').first()).toBeFocused()
+  await page.keyboard.press('Home'); await expect(menu.getByRole('menuitemcheckbox', {name: 'Activity', exact: true})).toBeFocused()
   await page.keyboard.press('s'); await expect(menu.getByRole('menuitem', {name: 'Share agent link', exact: true})).toBeFocused()
   await session.evidence.save('agent-menu.png', await page.screenshot(), 'image/png')
   await page.keyboard.press('Escape'); await expect(more).toBeFocused()
@@ -261,6 +278,7 @@ export default async function run(session: DesktopSession) {
   const beforeReset = await session.api.info(session.signal), accountBeforeReset = await read()
   const setupBeforeReset = await session.api.resource('components', session.signal) as ComponentSnapshot
   const secretsBeforeReset = await session.api.resource('secrets', session.signal) as SecretsSnapshot
+  await noInference('before-reset')
   await session.evidence.save('before-reset-history.bundle', Buffer.concat(await Array.fromAsync(session.api.export(undefined, session.signal))), 'application/octet-stream')
   const otherMachine = randomUUID()
   assert.equal((await fetch(service.origin + '/api/local-machines', {method: 'POST', headers: {
@@ -309,6 +327,7 @@ export default async function run(session: DesktopSession) {
   assert.equal((await session.api.info(session.signal)).machineId, beforeReset.machineId)
   assert.notEqual((await session.api.info(session.signal)).home?.instanceId, beforeReset.home?.instanceId)
   await session.evidence.save('after-machine-reset.png', await page.screenshot(), 'image/png')
+  await noInference('after-reset')
   await session.evidence.json('reopened', {phase: reopened.phase, machineId: reopened.machineId,
     enrollmentId: reopened.enrollmentId, accountId: reopened.accountId, busy: reopened.busy})
   await session.evidence.json('result', {builtIn: true, nativeForms: true, avatar: true, keyboard: true, signup: true,
@@ -318,5 +337,5 @@ export default async function run(session: DesktopSession) {
     serverSelection: true, devCloudPreset: true, originIsolation: true, returnToServer: true, developerSettings: true, machineRefusalKeepsSignIn: true,
     machineResetKeepsAccount: true, machineResetKeepsSession: true, machineResetKeepsEnrollment: true,
     machineResetKeepsConnections: true, homeReadyWithoutEnvironment: true, temporaryCloudLoss: true, automaticSessionRecovery: true,
-    compactHeader: true, contextualMenu: true, menuKeyboard: true, narrowMenu: true, clientTransportLoss: true, service: 'controlled-http-fixture'})
+    compactHeader: true, contextualMenu: true, menuKeyboard: true, narrowMenu: true, clientTransportLoss: true, noModelInference: true, service: 'controlled-http-fixture'})
 }

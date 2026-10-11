@@ -6,7 +6,7 @@ import {type Json} from '../machine/memory/value.ts'
 import {reviewUpdate, requireUpdateReview} from '../machine/updates.ts'
 import type {HostChannel} from '../server/channel.ts'
 import type {ComponentProfile} from '../components/profile.ts'
-import type {MachinePermissions, PermissionSelection} from '../machine/permissions.ts'
+import type {MachinePermissions} from '../machine/permissions.ts'
 import {acquireComponent} from '../components/package.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
 
@@ -20,19 +20,18 @@ export class ComponentAdministration implements HostChannel {
   readonly #profiles: readonly ComponentProfile[]
   readonly #observe: (signal: AbortSignal, refresh?: string) => Promise<ComponentActivation>
   readonly #authority: MachinePermissions
-  readonly #permissions: () => PermissionSelection
-  get #applied(): PermissionSelection {return this.#permissions()}
   constructor(manager: ComponentManager, machine: Machine, clock: Clock, profiles: readonly ComponentProfile[],
-    authority: MachinePermissions, applied: PermissionSelection | (() => PermissionSelection),
+    authority: MachinePermissions,
     observe: (signal: AbortSignal, refresh?: string) => Promise<ComponentActivation>) {
     this.#manager = manager; this.#machine = machine; this.#clock = clock
     this.#profiles = profiles; this.#observe = observe
-    this.#authority = authority; this.#permissions = typeof applied === 'function' ? applied : () => applied
+    this.#authority = authority
   }
   async read(signal: AbortSignal): Promise<ComponentSnapshot> {
     signal.throwIfAborted()
+    const permissions = await this.#authority.read()
     return {contract: 'components-v1', packages: this.#manager.packages, selections: await this.#manager.list(),
-      permissions: {selected: await this.#authority.read(), applied: this.#applied},
+      permissions: {selected: permissions, applied: permissions},
       activation: await this.#observe(signal), application: 'next-host-open'}
   }
   async send(input: Json, signal: AbortSignal): Promise<Json> {
@@ -43,13 +42,16 @@ export class ComponentAdministration implements HostChannel {
     }
     if (isObject(input) && input.action === 'permissions') {
       if (!hasKeys(input, ['action', 'version', 'permissions']) || !Number.isSafeInteger(input.version) || Number(input.version) < 0 || !Array.isArray(input.permissions))
-        throw new Error('Select {action: "permissions", version, permissions}; read the current version first. Explicit authorization applies on the next host opening and does not change accepted call grants.')
-      const selections = await this.#manager.list()
-      const available = new Set([...this.#applied.permissions, ...this.#machine.targets.filter(target => target.kind === 'tool').map(target => target.id),
+        throw new Error('Select {action: "permissions", version, permissions}; read the current version first. Explicit authorization applies to new preparations immediately and does not change accepted call grants.')
+      const selections = await this.#manager.list(), current = await this.#authority.read()
+      const available = new Set([...current.permissions, ...this.#machine.targets.filter(target => target.kind === 'tool').map(target => target.id),
         ...selections.flatMap(record => record.selection ? componentCapabilities(record.selection.package, record.id) : [])])
       if (input.permissions.some(id => typeof id !== 'string' || !available.has(id))) throw new Error('Permission names an unknown capability; install its component before authorization')
       const selected = await this.#authority.select(Number(input.version), input.permissions as string[], signal)
-      return {selected, applied: this.#applied, application: 'next-host-open'}
+      // Only previously selected content/permissions are reconsidered. This
+      // admits no new grant and starts no program when its ceiling becomes ready.
+      await this.#machine.prepareRequestedInstallations()
+      return {selected, applied: selected, application: 'new-preparations'}
     }
     if (isObject(input) && input.action === 'acquire') {
       if (!hasKeys(input, ['action', 'source', 'integrity']) || typeof input.source !== 'string' || typeof input.integrity !== 'string')

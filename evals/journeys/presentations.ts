@@ -23,7 +23,7 @@ export default async function run(session: DesktopSession, input: {goal: string}
     const composer = session.page.getByRole('textbox', {name: 'Message', exact: true})
     await composer.fill(input.goal)
     await composer.press('Enter')
-    const developer = (await session.api.instances(signal)).find(instance => instance.name === 'agent_builder')
+    const developer = (await session.api.instances(signal)).find(instance => instance.name === 'agent-builder')
     assert.ok(developer, 'Developer instance is missing')
     let work: {outcome?: {status: string; content?: unknown} | null} | undefined
     for (;;) {

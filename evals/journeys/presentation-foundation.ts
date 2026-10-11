@@ -117,7 +117,8 @@ export default (input, tools, context) => {context.emit('Finite output.'); conte
     await expect(independent.locator('iframe[title="Instance notes"]')).toBeVisible()
     assert.deepEqual(f.machine.executions.map(item => item.id), executions, 'An independent observer retains the same work')
     await session.evidence.save('independent.png', await independent.screenshot(), 'image/png')
-    await independent.getByRole('button', {name: 'Close view', exact: true}).click()
+    await independent.getByRole('button', {name: 'Agent menu', exact: true}).click()
+    await independent.getByRole('menuitem', {name: 'Close agent', exact: true}).click()
     assert.equal(f.machine.inspect(home).outcome, null, 'Closing an observer cannot cancel the conversation')
     const installed = (await api.info(session.signal)).agents
     const openFinite = async (name: string, request: string) => {
@@ -154,6 +155,11 @@ export default (input, tools, context) => {context.emit('Finite output.'); conte
     await page.setViewportSize({width:1280,height:900})
     await session.connectRemote({url:api.url,token,sameHost:false})
     await expect(composer).toHaveValue('Main window draft')
+    // The earlier narrow-view toggle may have closed this view. Exercise the
+    // selected interface before asserting its route refusal; a hidden panel
+    // does not promise to display a warning elsewhere in the conversation.
+    const interfaceButton=page.getByRole('button',{name:'Interface',exact:true})
+    if(await interfaceButton.getAttribute('aria-selected')!=='true')await interfaceButton.click()
     await expect(page.getByText('This interface is hosted on the machine device. Open Berry on that device to use it.',{exact:true})).toBeVisible()
     await expect(page.locator('iframe[title="Instance notes"]')).toHaveCount(0)
     assert.deepEqual(f.machine.executions.map(item=>item.id),beforeRemote)

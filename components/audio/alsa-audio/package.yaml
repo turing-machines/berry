@@ -1,0 +1,5 @@
+kind: component
+name: berry/alsa-audio
+version: "2"
+component:
+  module: ../alsa-component.ts#AlsaAudioComponent

@@ -93,8 +93,8 @@ test('two agents reuse finite audio composition with bounded overlap, ordered pa
   let supplied: TranscriptionResource = new ModelServerTranscription('audio', 'transcribe', new ModelServerClient({url, secret: 'MODEL'},
     {version: 'controlled-custody', async use() {return {value: 'controlled-audio-key', version: 'one'}}}, 'one'), 'local-speech', 'one')
   const declaration = join(directory, 'assembly.yaml'), limits = {calls: 12, steps: 32, concurrency: 2, timeout: 10000}
-  await writeFile(declaration, stringify({packages: [{package: 'audio@1'}], entry: null, permissions: ['audio.transcribe'], limits}))
-  const bytes = await buildAssembly(declaration), library = await buildFile(fileURLToPath(new URL('../bundles/audio/manifest.yaml', import.meta.url)), ['audio.transcribe'])
+  await writeFile(declaration, stringify({packages: {"audio": {version: "1"}}, entry: null, permissions: ['audio.transcribe'], limits}))
+  const bytes = await buildAssembly(declaration), library = await buildFile(fileURLToPath(new URL('../bundles/audio/package.yaml', import.meta.url)), ['audio.transcribe'])
   let storage = new MemoryStore()
   const open = async () => {
     const resource = supplied

@@ -106,6 +106,11 @@ export class UIOutbox {
   // The HTML bridge has only these operations over its host-selected source.
   async handle(value: unknown): Promise<Json> {
     if (!isObject(value)) throw new Error('Invalid UI bridge request')
+    if (value.operation === 'ag_ui' && hasKeys(value, ['operation'], ['executionId', 'after'])
+      && (value.executionId === undefined || typeof value.executionId === 'string')
+      && (value.after === undefined || Number.isSafeInteger(value.after) && Number(value.after) >= 0)) {
+      return input(await this.#send({...input(value) as Record<string, Json>, ...this.#scope}))
+    }
     if (value.operation === 'read_draft' && hasKeys(value, ['operation', 'name']) && typeof value.name === 'string'
       || value.operation === 'write_draft' && hasKeys(value, ['operation', 'name', 'version', 'value']) && typeof value.name === 'string' && Number.isSafeInteger(value.version)
       || value.operation === 'interactions' && hasKeys(value, ['operation', 'after']) && typeof value.after === 'string'

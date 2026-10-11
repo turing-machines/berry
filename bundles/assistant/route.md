@@ -95,45 +95,82 @@ export default async function (input, tools) {
       return result.values[path + '.output']
     }
   }
-  const [page,children,snapshot] = await Promise.all([tools.list_executions({limit: 32}),tools.list_executions({limit:32,roots:false}),
-    tools.get_machine({select: ['$.machine.agents']})])
-  const declared = snapshot.values['$.machine.agents']
-  const startable = page.targets.filter(target => target.startable && target.target !== page.caller.target)
-  const available = declared.items.flatMap(agent => {
-    const destination = startable.find(target => target.target === agent.target && target.agents.includes(agent.id))
-    return agent.status === 'available' && destination ? [{...agent, destination: destination.id}] : []
-  })
-  // Explicit assembly exports predate public package declarations. Their own
-  // discovered descriptions are the evidence; no reserved agent name is used.
-  const configured = startable.filter(target => target.configured && !target.agents.length)
-    .map(target => ({id: target.id, target: target.target, destination: target.id, name: target.name,
-      description: target.description, conversation: target.conversation}))
-  const agents = [...available, ...configured].slice(0, 8)
-  const own = items => items.filter(item => item.instance===page.caller.instance && item.parentExecutionId === item.rootExecutionId
-    && item.parentCallId !== null && item.target !== current.target.id)
-  const childWork=own(children.items)
-  let childPage=children
-  for(let pages=1;childPage.more && childWork.length<8 && pages<8;pages++){
-    childPage=await tools.list_executions({limit:32,roots:false,after:childPage.cursor})
-    childWork.push(...own(childPage.items))
-  }
-  const eligible = [...page.items.filter(item=>item.parentCallId===null && item.instance!==page.caller.instance && item.acceptsInput),...childWork]
-    .filter(item=>item.latest===item.executionId && ['running','idle','completed'].includes(item.status))
-    .sort((a, b) => b.updatedAt - a.updatedAt)
-  const candidates = explicit ? [await tools.inspect_execution({execution: explicit.execution, instance: true})] : eligible.slice(0, 8)
   const recent = context.turns.slice(-3).map(turn => ({messages: turn.messages ?? [], response: turn.response.text ?? ''}))
-  // Classification needs semantic evidence, not transport IDs or Content
-  // pointers. Slot resolution below still uses the original owner observations.
-  const choice = await tools.route_choice({request: input.message, original: requestEvidence, recent,
-    candidates: candidates.map(item => ({description: item.description, status: item.status,
-      agent: item.agent ? {name: item.agent.name, title: item.agent.title} : null,
-      request: item.request ? {preview: item.request.preview, truncated: item.request.truncated} : null,
-      recent: item.recent.map(message => ({direction: message.direction, preview: message.preview, truncated: message.truncated}))})),
-    agents: agents.map(agent => ({name: agent.name, title: agent.title ?? agent.name, description: agent.description})),
-    incomplete: page.more || childPage.more || eligible.length > candidates.length || !declared.complete || available.length + configured.length > agents.length})
-  if (choice.operation === 'clarify') return {decision: 'clarify', candidates}
-  if (choice.operation === 'start' && choice.agent === 'none' || choice.operation === 'continue' && choice.work === 'none')
-    return {decision: 'clarify', candidates, reason: 'The classifier found no unique available recipient for the requested operation.'}
+  const workEvidence = item => ({description: item.description, status: item.status,
+    agent: item.agent ? {name: item.agent.name, title: item.agent.title} : null,
+    request: item.request ? {preview: item.request.preview, truncated: item.request.truncated} : null,
+    recent: item.recent.map(message => ({direction: message.direction, preview: message.preview, truncated: message.truncated}))})
+  // Eight is the comparison width, never the discovery limit. The previous
+  // winner competes with each following batch. No partial result admits work.
+  const choose = async (kind, items, describe) => {
+    let selected = null
+    for (let offset = 0; offset < items.length;) {
+      const batch = selected === null ? [] : [selected]
+      while (batch.length < 8 && offset < items.length) batch.push(items[offset++])
+      const choice = await tools.route_choice({kind, request: input.message, original: requestEvidence, recent,
+        options: batch.map(describe)})
+      if (choice === 'ambiguous') return {ambiguous: true}
+      if (choice === 'none') {selected = null; continue}
+      const index = Number(choice.slice('option_'.length)) - 1
+      if (!/^option_[1-8]$/.test(choice) || !batch[index]) throw new Error('The classifier selected an unavailable option; no message was sent.')
+      selected = batch[index]
+    }
+    return {selected}
+  }
+  let selected, destination
+  if (explicit) {
+    // The user already chose an exact instance and literal message. The same
+    // permission-checked route delivers it without a second semantic decision.
+    selected = await tools.inspect_execution({execution: explicit.execution, instance: true})
+    if (!selected.acceptsInput) throw new Error('The explicitly requested execution cannot accept input; no message was sent.')
+  } else {
+    const readWork = async roots => {
+      const items = []
+      let page = await tools.list_executions({limit: 32, roots})
+      const first = page
+      for (;;) {
+        items.push(...page.items)
+        if (!page.more) return {...first, items}
+        const next = await tools.list_executions({limit: 32, roots, after: page.cursor})
+        if (next.cursor === page.cursor) throw new Error('Work discovery did not advance; no message was sent.')
+        page = next
+      }
+    }
+    // Ordinary caller limits bound this traversal; exhaustion stops before any
+    // delivery. An incomplete page is never treated as absence of older work.
+    const [roots, children] = await Promise.all([readWork(true), readWork(false)])
+    const candidates = [...roots.items.filter(item => item.instance !== roots.caller.instance && item.acceptsInput),
+      ...children.items.filter(item => item.instance === roots.caller.instance && item.parentExecutionId === item.rootExecutionId
+        && item.parentCallId !== null && item.target !== current.target.id)]
+      .filter(item => item.latest === item.executionId && ['running', 'idle', 'completed'].includes(item.status))
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+    const work = await choose('work', candidates, workEvidence)
+    if (work.ambiguous) return {decision: 'clarify', reason: 'Several existing tasks match this request; identify the intended project.'}
+    selected = work.selected
+    if (!selected) {
+      const startable = roots.targets.filter(target => target.startable && target.target !== roots.caller.target)
+      const agents = []
+      let cursor
+      for (;;) {
+        const snapshot = await tools.get_machine({query: {path: '$.machine.agents', limit: 32, ...(cursor ? {cursor} : {})}})
+        const page = snapshot.values['$.machine.agents']
+        for (const agent of page.items) {
+          const target = startable.find(target => target.target === agent.target && target.agents.includes(agent.id))
+          if (agent.status === 'available' && target) agents.push({...agent, destination: target.id})
+        }
+        if (!page.next) break
+        if (page.next === cursor) throw new Error('Agent discovery did not advance; no message was sent.')
+        cursor = page.next
+      }
+      // Configured exports retain their own declared purposes; no reserved name.
+      agents.push(...startable.filter(target => target.configured && !target.agents.length)
+        .map(target => ({id: target.id, destination: target.id, name: target.name,
+          description: target.description, conversation: target.conversation})))
+      const agent = await choose('agent', agents, item => ({name: item.name, title: item.title ?? item.name, description: item.description}))
+      if (agent.ambiguous || !agent.selected) return {decision: 'clarify', reason: 'No uniquely requested available recipient was found.'}
+      destination = agent.selected
+    }
+  }
   // The model authors the handoff, never binary data. Reuse original Content
   // parts so files retain their exact identity and ordinary recipient scope.
   const originals = Array.isArray(request) ? request : [request]
@@ -141,17 +178,13 @@ export default async function (input, tools) {
   const content = parts.some(part => !Object.hasOwn(part, 'text'))
     ? {parts: [{text: input.message}, ...parts]} : input.message
   const filter = {type: 'object', properties: {type: {const: 'response.completed'}}, required: ['type']}
-  if (choice.operation === 'start') {
-    if (explicit) throw new Error('An explicit delivery cannot start a different agent. No message was sent.')
-    const selected = agents[Number(choice.agent.slice('agent_'.length)) - 1]
-    if (!selected) throw new Error('Routing selected an unavailable agent; no work was started.')
-    const receipt = await tools.start_execution({target: selected.destination, input: content})
+  if (destination) {
+    const receipt = await tools.start_execution({target: destination.destination, input: content})
     const observation = await tools.subscribe_execution({execution: receipt.executionId, output: true, settled: true,
-      ...(selected.conversation ? {filter} : {}), messages: 16})
-    return {decision: 'start', agent: selected.id, reference: {kind: 'instance', id: receipt.executionId}, ...receipt, ...observation}
+      ...(destination.conversation ? {filter} : {}), messages: 16})
+    return {decision: 'start', agent: destination.id, reference: {kind: 'instance', id: receipt.executionId}, ...receipt, ...observation}
   }
-  const selected = candidates[Number(choice.work.slice('candidate_'.length)) - 1]
-  if (!selected) throw new Error(`Routing selected an unavailable candidate: ${choice.work}; supplied candidate count=${candidates.length}; listing incomplete=${page.more || eligible.length > candidates.length}. No message was sent by this branch. Resolve the intended work from the available identities or request clarification; do not invent a destination.`)
+  if (!selected) throw new Error('No retained destination was selected; no message was sent.')
   if(selected.parentCallId!==null && !selected.acceptsInput)return {decision:'self',work:selected,
     reason:'The classifier selected this existing child work. It has no input port; its coordinator must use the retained outcome for a continuation, or wait while the original work is pending. No duplicate work was started.'}
   const recipient=selected.parentCallId===null?selected.instance:selected.executionId

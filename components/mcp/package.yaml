@@ -1,0 +1,7 @@
+kind: component
+name: berry/mcp
+version: "4"
+component:
+  module: ./component.ts#MCPComponent
+  profiles:
+    - ./profile.ts#MCPProfile

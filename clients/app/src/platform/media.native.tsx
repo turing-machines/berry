@@ -3,7 +3,7 @@ import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio'
 import { useVideoPlayer, VideoView } from 'expo-video'
 import { MediaType } from '../../../../utils/media-type.ts'
 import type {MediaSource} from './contracts.ts'
-import { useTheme } from '../theme.tsx'
+import { useTheme } from '../ui/theme.tsx'
 
 function Video({ uri, thumbnail }: { uri: string; thumbnail: boolean }) {
   const player = useVideoPlayer(uri, player => { player.muted = thumbnail })

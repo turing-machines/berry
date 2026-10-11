@@ -1,9 +1,9 @@
-import {useEffect, useRef, type ReactNode} from 'react'
+import type {DialogProps} from '../ui/contracts.ts'
+import {useEffect, useRef} from 'react'
 import {ScrollView, Text, View} from 'react-native'
-import {useTheme} from '../theme.tsx'
-import {Button} from '../components/button.tsx'
+import {useTheme} from '../ui/theme.tsx'
+import {Button} from '../ui/button.tsx'
 
-export type DialogProps = {title: string; close(): void; children: ReactNode; wide?: boolean; edge?: 'left' | 'right' | 'top' | 'bottom'}
 
 // The browser owns modal focus containment, inert background and Escape. Keep
 // this in the top layer so it also sits above embedded application documents.
@@ -16,12 +16,13 @@ export function Dialog({title, close, children, edge, wide}: DialogProps) {
     return () => {
       dialog.close()
       window.dispatchEvent(new Event('berry:dialog'))
-      if (previous instanceof HTMLElement && previous.isConnected) previous.focus()
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({preventScroll: true})
     }
   }, [])
   return <dialog ref={ref} aria-label={title} onCancel={event => {event.preventDefault(); close()}}
     style={{padding: 0, border: `1px solid ${color.border}`, borderRadius: 20, width: edge ? 'min(320px, calc(100vw - 104px))' : `min(${wide ? 1100 : 520}px, calc(100vw - 32px))`,
-      maxHeight: edge ? 'min(720px, calc(100dvh - 104px))' : 'min(720px, calc(100dvh - 48px))', color: color.ink, background: color.surface,
+      maxHeight: edge ? 'min(720px, calc(100dvh - 104px))' : window.berry?.chrome ? 'min(720px, calc(100dvh - 80px))' : 'min(720px, calc(100dvh - 48px))', color: color.ink, background: color.surface,
+      ...(!edge && window.berry?.chrome ? {top: 48, bottom: 0} : {}),
       ...(edge ? {position: 'fixed', margin: 0, left: edge === 'left' ? 84 : 'auto', right: edge === 'left' ? 'auto' : edge === 'right' ? 84 : 12,
         top: edge === 'top' ? 84 : 'auto', bottom: edge === 'top' ? 'auto' : edge === 'bottom' ? 84 : 12} : {})}}
     onClick={event => {if (event.target === event.currentTarget) {

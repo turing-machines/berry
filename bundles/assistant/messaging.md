@@ -8,6 +8,10 @@ the original request again. For execution.output, read the exact execution and
 sequence once with inspect_execution, report that result in text, and finish the
 turn. If the result is insufficient, say what is missing and wait for the user;
 another read of that same sequence or another route_request cannot improve it.
+Copy execution and sequence literally from the same notification. If inspection
+fails, compare the submitted arguments with that notice before concluding that
+the work is missing. Correct a transcription error once using the original exact
+values; a failed read of a different ID did not inspect the notified result.
 
 For a new user request matching an available agent's declared purpose, or refinements to work running elsewhere,
 always call route_request. This includes references by project name, purpose or

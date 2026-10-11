@@ -37,12 +37,12 @@ const resources = [new CloudGeneration(requestDescriptor, requestProfile, client
   new CloudClassification(decisionDescriptor, decisions, client, new SystemClock(), {identity: live?.enrollmentId ?? 'controlled-cloud-account'}, true)]
 const inventory = readModelInventory({models: resources.map(resource => resource.descriptor), preference: resources.map(resource => resource.descriptor.connection)}, 'cloud')
 const provider: ModelProvider = {id: 'cloud', describe: () => inventory, connect: described => resources.find(resource => resource.descriptor.connection === described.connection)}
-const declaration = parse(await readFile(new URL('../../assemblies/assistant.yaml', import.meta.url), 'utf8'))
+const declaration = parse(await readFile(new URL('../../assemblies/assistant/machine.yaml', import.meta.url), 'utf8'))
 declaration.models = {preference: inventory.preference}
 declaration.permissions = [...declaration.permissions.filter((id: string) => !/^(openrouter-|anthropic-|windows-audio\.|alsa-audio\.)/.test(id)), ...inventory.preference]
-declaration.packages = declaration.packages.filter((item: {package: string}) => !/^berry\/(openrouter|anthropic|windows-audio|alsa-audio|agent-builder)@/.test(item.package))
+declaration.packages = Object.fromEntries(Object.entries(declaration.packages).filter(([name]) => !/^berry\/(openrouter|anthropic|windows-audio|alsa-audio|agent-builder)$/.test(name)))
 declaration.limits = {calls: 32, steps: 96, concurrency: 2, timeout: live ? 180000 : 90000}
-const assemblyFile = join(workspace!, 'assistant.yaml')
+const assemblyFile = join(workspace!, 'machine.yaml')
 await writeFile(assemblyFile, stringify(declaration))
 const bytes = await buildAssembly(assemblyFile), installed = await new HostComponents({workspace: workspace!, state: path!, environment: {PATH: process.env.PATH ?? '/usr/bin:/bin'}},
   undefined, assemblyConfiguration(bytes)).open()

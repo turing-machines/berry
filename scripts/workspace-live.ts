@@ -22,7 +22,7 @@ writeFileSync(join(workspace, 'sum.mjs'), 'export function sum(a, b) { return a 
 writeFileSync(join(workspace, 'sum.test.mjs'), originalTest)
 console.log(`Workspace acceptance artifacts: ${directory}`)
 const token = randomBytes(32).toString('hex'), signal = AbortSignal.timeout(210000)
-const child = spawn(process.execPath, ['composition/serve.ts', state, 'assemblies/workspace.yaml', workspace], {
+const child = spawn(process.execPath, ['composition/serve.ts', state, 'examples/machines/workspace/machine.yaml', workspace], {
   env: {...process.env, BERRY_SERVER_TOKEN: token, BERRY_SERVER_PORT: '0'}, stdio: ['ignore', 'pipe', 'pipe'],
 })
 let errors = '', output = '', report: Record<string, unknown>

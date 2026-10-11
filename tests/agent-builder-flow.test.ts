@@ -16,11 +16,11 @@ test('an accepted decision installs the exact proposed selection and the convers
   const outcome = await run.ask(goal)
   assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
   const receipt = outcome.content as {id: string; agents: string[]; preparation: string; version: number}
-  assert.deepEqual({id: receipt.id, agents: receipt.agents, preparation: receipt.preparation}, {id: 'sample', agents: ['delivered_sample'], preparation: root})
+  assert.deepEqual({id: receipt.id, agents: receipt.agents, preparation: receipt.preparation}, {id: 'sample', agents: ['delivered-sample'], preparation: root})
   const installs = run.installs()
   assert.equal(installs.length, 1)
   assert.deepEqual(await run.machine.value(installs[0]!.args!), {id: 'sample', version: 0, root}, 'The machine passes the proposed selection unchanged')
-  assert.deepEqual(run.machine.selections.map(item => item.id), ['agent_builder', 'sample'])
+  assert.deepEqual(run.machine.selections.map(item => item.id), [run.builder.id, 'sample'])
   assert.deepEqual(run.seen.map(item => item.role).filter(role => role !== 'agent_builder'), ['develop', 'verify', 'evaluate'])
   const decision = run.seen.find(item => item.role === 'evaluate')!.text
   assert.ok(decision.includes('Preserve this exact request.') && decision.includes('EVIDENCE-1') && decision.includes(root),
@@ -43,7 +43,7 @@ test('a revise decision returns the candidate and its observation to the builder
   root = await run.sample()
   const outcome = await run.ask(goal)
   assert.equal(outcome.status, 'completed')
-  assert.deepEqual((outcome.content as {agents: string[]}).agents, ['delivered_sample'])
+  assert.deepEqual((outcome.content as {agents: string[]}).agents, ['delivered-sample'])
   assert.deepEqual(run.seen.map(item => item.role).filter(role => role !== 'agent_builder'),
     ['develop', 'verify', 'evaluate', 'develop', 'verify', 'evaluate'])
   assert.equal(run.installs().length, 1)
@@ -61,7 +61,7 @@ test('an observe decision returns the same candidate to the observer with its ea
   })
   root = await run.sample()
   const outcome = await run.ask(goal)
-  assert.deepEqual((outcome.content as {agents: string[]}).agents, ['delivered_sample'])
+  assert.deepEqual((outcome.content as {agents: string[]}).agents, ['delivered-sample'])
   assert.deepEqual(run.seen.map(item => item.role).filter(role => role !== 'agent_builder'), ['develop', 'verify', 'evaluate', 'verify', 'evaluate'])
 })
 
@@ -82,7 +82,7 @@ test('blocked and complete decisions end with a report and install nothing', asy
     const outcome = await run.ask(goal)
     assert.deepEqual(outcome, {status: 'completed', content: report})
     assert.equal(run.installs().length, 0)
-    assert.deepEqual(run.machine.selections.map(item => item.id), ['agent_builder'])
+    assert.deepEqual(run.machine.selections.map(item => item.id), [run.builder.id])
     assert.deepEqual(run.seen.map(item => item.role).filter(role => role !== 'agent_builder'), ['develop', 'verify', 'evaluate', 'conclude'])
   })
 })
@@ -130,7 +130,7 @@ test('a spent allowance ends at a checkpoint and the conversation continues at t
   root = await run.sample()
   const outcome = await run.ask(goal)
   assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
-  assert.deepEqual((outcome.content as {agents: string[]}).agents, ['delivered_sample'])
+  assert.deepEqual((outcome.content as {agents: string[]}).agents, ['delivered-sample'])
   const conversation = run.machine.inspect(run.conversation)
   const develops = conversation.calls.filter(call => call.target?.definition.name === 'develop')
   const resumes = conversation.calls.filter(call => call.target?.definition.name === 'resume')
@@ -192,14 +192,14 @@ test('handoff records the exact checkpoint and schedules continue_development, w
   assert.equal(schedule.status, 'active')
   await run.schedules.send({id: schedule.id}, signal)
   // One occurrence, as the schedule would run it: it continues at verify, delivers, and records the result.
-  const preparation = run.machine.selections.find(item => item.id === 'agent_builder')!.preparation!
+  const preparation = run.builder.preparation!
   const occurrence = await run.machine.invoke(preparation, 'continue_development', {key: handed.key}, {calls: 64, steps: 192, concurrency: 2, deadline: Date.now() + 120000})
   const outcome = await run.machine.run(occurrence)
   assert.deepEqual(outcome, {status: 'completed', content: {status: 'delivered', detail: 'The chain completed; the result is in the work record.'}})
   const delivered = await run.machine.state!.get('user', handed.key)
   const value = delivered.value as {status: string; result: {agents: string[]}; history: unknown[]}
   assert.equal(value.status, 'delivered')
-  assert.deepEqual(value.result.agents, ['delivered_sample'])
+  assert.deepEqual(value.result.agents, ['delivered-sample'])
   assert.deepEqual(value.history.at(-1), {event: 'completed', position: 'verify'})
   assert.equal(run.installs().length, 1, 'The scheduled occurrence delivered the retained candidate')
   const continued = run.machine.inspect(occurrence).calls.filter(item => item.target?.definition.name === 'verify')

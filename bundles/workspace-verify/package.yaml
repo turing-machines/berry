@@ -1,0 +1,19 @@
+kind: agent
+name: berry/workspace-verify
+version: "1"
+title: Workspace Verify
+description: Complete a workspace task, observe the result independently and
+  repair it once when the observation shows a defect.
+entry: workspace-verify
+imports:
+  - name: workspace_task
+    manifest: ../workspace/package.yaml
+    export: workspace-task
+  - name: compaction
+    manifest: ../compaction/package.yaml
+    export: compaction
+exports:
+  - workspace-verify
+  - workspace-verify-jev
+  - workspace-checklist
+  - workspace-routed

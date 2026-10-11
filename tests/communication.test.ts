@@ -120,7 +120,7 @@ test('separate consumers discover, send media, retain provenance and correlate e
   } finally { await communication.observations.close(); await machine.close() }
 })
 
-test('a less privileged preparation sharing a target cannot expose another preparation\'s execution', async t => {
+test('public work metadata is observable while its private context and commands require the original preparation grants', async t => {
   const clock = new TestClock(), granted = [...communicationNames]
   const secret: Binding = {id: 'secret', version: '1', tool: {definition: {name: 'secret', description: 'Private capability'},
     execute: async () => ({isError: false, content: 'private'})}}
@@ -150,8 +150,19 @@ test('a less privileged preparation sharing a target cannot expose another prepa
   assert.equal(listed.status, 'completed')
   assert.doesNotMatch(JSON.stringify(listed.content), /private task/)
   assert.match(JSON.stringify(listed.content), /public task/)
+  const metadata = (listed.content as {items: {executionId: string; access: string; acceptsInput: boolean; recent: Json[]; request?: Json}[]})
+    .items.find(item => item.executionId === hidden)
+  assert.ok(metadata, 'Granting another agent a tool must not make its public activity disappear')
+  assert.equal(metadata.access, 'metadata')
+  assert.equal(metadata.acceptsInput, false)
+  assert.deepEqual(metadata.recent, [])
+  assert.equal(metadata.request, undefined)
+  const inspection = await invoke('inspect_execution', {execution: hidden})
+  assert.equal(inspection.status, 'completed')
+  assert.equal((inspection.content as any).access, 'metadata')
+  assert.doesNotMatch(JSON.stringify(inspection.content), /private task/)
   for (const [tool, args] of [
-    ['inspect_execution', {execution: hidden}],
+    ['inspect_execution', {execution: hidden, sequence: 1}],
     ['send_message', {execution: hidden, content: 'injected'}],
     ['subscribe_execution', {execution: hidden}],
   ] as const) {
@@ -163,7 +174,9 @@ test('a less privileged preparation sharing a target cannot expose another prepa
   await machine.run(hidden)
   const continued = await machine.sendInstance(hidden, {id: 'owner-continue', content: 'continue'}, limits)
   assert.notEqual(continued.executionId, hidden)
-  assert.equal((await invoke('inspect_execution', {execution: continued.executionId})).status, 'failed', 'Continuation inherits the original preparation boundary')
+  const continuedInspection = await invoke('inspect_execution', {execution: continued.executionId})
+  assert.equal((continuedInspection.content as any).access, 'metadata', 'Continuation inherits the original preparation boundary')
+  assert.doesNotMatch(JSON.stringify(continuedInspection.content), /private task/)
   assert.equal((await invoke('send_message', {execution: hidden, instance: true, content: 'injected'})).status, 'failed')
 })
 

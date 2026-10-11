@@ -59,7 +59,7 @@ export default scenario({
   timeoutMs: 2400000, evidenceBytes: 536870912,
   description: 'The builder delivers a data cleaning workflow; eighty unseen rows are classified by country, normalized by exact rules and split into accepted and rejected files.',
   async run(context) {
-    const driver = await MachineDriver.open(context, 'assemblies/agent-builder.yaml')
+    const driver = await MachineDriver.open(context, 'examples/machines/agent-builder/machine.yaml')
     await writeFiles(context, {'samples/contacts.csv': csv(sample)})
     const delivered = await deliver(context, driver, await openBuilder(context, driver), 'create', goal, 'clean_contacts')
     await writeFiles(context, {'crm/contacts.csv': csv(contacts)})

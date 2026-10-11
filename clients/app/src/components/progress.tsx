@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
-import { useTheme } from '../theme.tsx'
+import { useTheme } from '../ui/theme.tsx'
 
 // Lines that connected work reported through the conversation's port, grouped
 // as one running account instead of a bubble per line. The latest lines are

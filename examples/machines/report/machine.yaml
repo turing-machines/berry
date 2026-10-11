@@ -1,0 +1,22 @@
+models:
+  preference:
+    - openrouter-grok-4.7
+entry: berry/text
+permissions:
+  - word-count
+  - openrouter-grok-4.7
+limits:
+  calls: 8
+  steps: 16
+  concurrency: 4
+  timeout: 60000
+capabilities:
+  - word-count
+packages:
+  berry/vault:
+    version: "1"
+  berry/openrouter:
+    version: "2"
+  berry/text:
+    version: "1"
+    source: ../../../bundles/text/package.yaml

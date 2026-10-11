@@ -1,14 +1,49 @@
 import type {Page, expect as Expect} from '../../clients/app/node_modules/@playwright/test/index.js'
 
 export async function agentPermissionsUI(page: Page, expect: typeof Expect,
-  control: (operation: 'load' | 'hold' | 'release') => Promise<void>, screenshot: (name: string) => Promise<unknown>) {
+  control: (operation: 'malformed' | 'publish' | 'load' | 'hold' | 'release') => Promise<void>, screenshot: (name: string) => Promise<unknown>) {
   const main = page.locator('#workspace-main').first(), composer = main.getByRole('textbox', {name: 'Message', exact: true})
+  const openAccess = async () => {
+    await page.getByRole('button', {name: 'Agent menu', exact: true}).click()
+    await page.getByRole('menuitem', {name: 'Conversation Tool access', exact: true}).click()
+    return page.getByRole('dialog', {name: 'Conversation Tool access', exact: true})
+  }
+  const staticAccess = await openAccess()
+  const staticChoice = staticAccess.getByRole('checkbox', {name: 'Higgsfield', exact: true})
+  await expect(staticChoice).not.toBeChecked()
+  await staticChoice.check()
+  await expect(staticAccess.getByText('Current access is applied.', {exact: true})).toBeVisible()
+  await staticChoice.uncheck()
+  await expect(staticAccess.getByText('Current access is applied.', {exact: true})).toBeVisible()
+  await expect(main.locator('iframe')).toHaveCount(0)
+  await staticAccess.getByRole('button', {name: 'Close conversation tool access', exact: true}).click()
+  await control('malformed')
   await composer.fill('Keep my NOCTURNE website and show Higgsfield access'); await composer.press('Enter')
+  const refused = main.getByText('The interface could not be displayed. Retry loading it or ask the agent to show it again.', {exact: true})
+  await expect(refused).toBeVisible()
+  await expect(main.getByText('Higgsfield is connected; this conversation still needs permission.', {exact: true})).toBeVisible()
+  await expect(main.getByText('Sign-in and conversation access are separate.', {exact: true})).toBeVisible()
+  await expect(main.getByRole('button', {name: 'Copy code', exact: true})).toHaveCount(0)
+  await expect(main.locator('iframe')).toHaveCount(0)
+  await main.getByRole('button', {name: 'Retry interface', exact: true}).click()
+  await expect(refused).toBeVisible()
+  await page.reload()
+  await expect(refused).toBeVisible()
+  await expect(main.getByRole('button', {name: 'Copy code', exact: true})).toHaveCount(0)
+  await screenshot('invalid-interface.png')
+  await control('publish')
+  await composer.fill('Show the access card again for this same website'); await composer.press('Enter')
   const feed = main.getByTestId('conversation-history'), card = feed.frameLocator('iframe[title="Website Tool access"]')
   const higgsfield = card.getByRole('checkbox', {name: 'Higgsfield', exact: true})
   await expect(higgsfield).toBeVisible(); await expect(higgsfield).not.toBeChecked()
   await expect(card.getByText('Tool access · Website builder', {exact: true})).toBeVisible()
   await expect(card.getByText('Suggested for this task', {exact: false})).toBeVisible()
+  await openAccess()
+  await staticChoice.check()
+  await expect(higgsfield).toBeChecked()
+  await staticChoice.uncheck()
+  await expect(higgsfield).not.toBeChecked()
+  await staticAccess.getByRole('button', {name: 'Close conversation tool access', exact: true}).click()
   const redirected = await higgsfield.evaluate(() => new Promise<string>(resolve => {
     const channel = new MessageChannel()
     channel.port1.onmessage = event => {channel.port1.close(); resolve(event.data.error ?? 'unexpected acceptance')}

@@ -28,7 +28,7 @@ writeFileSync(join(directory, 'goal.txt'), goal)
 const installed = await new HostComponents({workspace, state, environment: {PATH: process.env.PATH ?? '', LANG: 'C.UTF-8'}}).open()
 const requests: {model: string; maxOutputTokens: number; status: number}[] = []
 let budgetError = ''
-const opened = await openAssembly(state, await buildAssembly('assemblies/assistant.yaml'), installed,
+const opened = await openAssembly(state, await buildAssembly('assemblies/assistant/machine.yaml'), installed,
   {openrouter: process.env.OPENROUTER_API_KEY}, async (url, init) => {
     if (requests.length >= 64) {
       budgetError = 'Evaluation provider request budget exhausted (64); this is not a provider HTTP error'

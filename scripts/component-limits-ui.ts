@@ -52,7 +52,7 @@ const initialLimits = {calls: 1024, steps: 3072, concurrency: 2, timeout: 360000
 const reviewedLimits = {calls: 8192, steps: 24576, concurrency: 6, timeout: 3600000}
 const workspace = join(directory, 'profile/workspace'), storage = join(directory, 'profile/machine.sqlite'), declaration = join(directory, 'machine.yaml')
 await mkdir(workspace)
-await writeFile(declaration, stringify({packages: [{package: 'berry/vault@1'}, {package: 'ui-witness@1'}, {package: 'retry-connection@1'}],
+await writeFile(declaration, stringify({packages: {"berry/vault": {version: "1"}, "ui-witness": {version: "1"}, "retry-connection": {version: "1"}},
   capabilities: ['run-once', 'once', 'retry-read'], entry: null, permissions: ['once'], limits: initialLimits}))
 const bytes = await buildAssembly(declaration), token = randomBytes(32).toString('hex'), clock = new SystemClock()
 let components: HostComponents | undefined, opened: Awaited<ReturnType<typeof openAssembly>> | undefined, host: Host | undefined

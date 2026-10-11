@@ -6,7 +6,7 @@ import {pathToFileURL} from 'node:url'
 import {scenario as readScenario} from './scenario.ts'
 import {dirname, join, resolve, win32} from 'node:path'
 import {digest, exposedEvidence, Redactor, writeJson} from './evidence.ts'
-import {snapshot, sourcePath, type Snapshot} from './snapshot.ts'
+import {snapshot, sourcePath, verifySource, type Snapshot} from './snapshot.ts'
 import {createRequire} from 'node:module'
 import {summary, type Assessment} from './report.ts'
 import {lease} from './lease.ts'
@@ -15,6 +15,7 @@ import {prepareDesktop, hostPath, windowsPath, type DesktopRuntime} from './wind
 import {immutable} from '../machine/memory/value.ts'
 import {isObject} from '../utils/object.ts'
 import type {EvaluationProfile} from './profile.ts'
+import {identity} from './nightly/process.ts'
 
 export type TrialReport = Readonly<{
   id: string
@@ -51,6 +52,15 @@ export type RunOptions = Readonly<{
   nativeHarness?: Readonly<{read: readonly string[]; write: readonly string[];
     runtimes: readonly Readonly<{profile: string; executable: string; device: number; inode: number}>[];
     modelProviders: readonly string[]}>
+}>
+
+export type EvaluationCase = Readonly<{scenario: string; input?: Readonly<Record<string, unknown>>}>
+export type ExperimentOptions = RunOptions & Readonly<{
+  cases?: readonly EvaluationCase[]
+  source?: Snapshot
+  directory?: string
+  stopOnFailure?: boolean
+  controlledOnly?: boolean
 }>
 
 // Native sign-in belongs to the selected harness. This explicit live resource
@@ -280,23 +290,39 @@ export async function runTrial(source: Snapshot, directory: string, options: Omi
   return report
 }
 
-export async function runExperiment(options: RunOptions) {
+export async function runExperiment(options: ExperimentOptions) {
   const count = options.repetitions ?? 1
-  if (!Number.isSafeInteger(count) || count < 1 || count > 100) throw new Error('Repetitions must be between 1 and 100')
-  const directory = await mkdtemp(join(tmpdir(), 'berry-eval-'))
+  const cases = options.cases ?? [{scenario: options.scenario, ...(options.input ? {input: options.input} : {})}]
+  if (!cases.length || !Number.isSafeInteger(count) || count < 1 || count * cases.length > 100) throw new Error('An experiment requires between 1 and 100 trials')
+  const requested = count * cases.length, started = Date.now()
+  const directory = options.directory ? resolve(options.directory) : await mkdtemp(join(tmpdir(), 'berry-eval-'))
+  if (options.directory) await mkdir(directory)
   options.onStart?.(directory)
   const releases: (() => Promise<void>)[] = []
+  const owner = process.platform === 'linux' ? await identity() : undefined
   try {
-    const source = await snapshot(resolve(options.root), join(directory, 'source'))
-    const definition = readScenario((await import(pathToFileURL(join(source.directory, sourcePath(source.directory, options.scenario))).href)).default)
-    if (definition.resources?.includes('docker')) options = {...options, docker: options.docker ?? await prepareDocker()}
-    if (definition.resources?.includes('ssh')) options = {...options, ssh: options.ssh ?? await prepareSSH(options.input ?? {})}
-    if (definition.resources?.includes('native-harness')) options = {...options, nativeHarness: await prepareNativeHarness(options.input ?? {})}
+    await writeJson(join(directory, 'experiment.json'), {status: 'preparing', started: new Date(started).toISOString(), requested, owner})
+    const source = options.source ?? await snapshot(resolve(options.root), join(directory, 'source'))
+    if (options.source) await verifySource(source)
+    // Validate the entire selection before the first subject starts. One source
+    // and one desktop cache preparation serve all independent trial profiles.
+    const selected = []
+    for (const item of cases) {
+      const module = sourcePath(source.directory, item.scenario)
+      if (!source.files[module]) throw new Error('Scenario is absent from the source snapshot: ' + module)
+      const definition = readScenario((await import(pathToFileURL(join(source.directory, module)).href)).default)
+      if (options.controlledOnly && definition.modelMode === 'live') throw new Error('Live evaluation requires an explicitly budgeted live run: ' + module)
+      if (definition.boundary === 'desktop' && !options.desktop && !options.runtime) throw new Error('Desktop scenario requires a completed distribution: ' + module)
+      const input = immutable(item.input ?? {})
+      if (!isObject(input)) throw new Error('Scenario input must be a JSON object')
+      selected.push({scenario: module, input, definition})
+    }
+    if (options.controlledOnly) options = {...options, environment: {}}
     const waitMs = options.waitResourceMs ?? 14400000
     if (!Number.isSafeInteger(waitMs) || waitMs < 0 || waitMs > 86400000) throw new Error('Invalid resource waiting allowance')
     const wait = waitMs ? AbortSignal.any([AbortSignal.timeout(waitMs), ...(options.signal ? [options.signal] : [])]) : undefined
     const common = resolve(options.root, execFileSync('git', ['rev-parse', '--git-common-dir'], {cwd: options.root, encoding: 'utf8'}).trim(), 'berry-eval-leases')
-    await writeJson(join(directory, 'experiment.json'), {status: 'preparing', requested: count, source: source.hash})
+    await writeJson(join(directory, 'experiment.json'), {status: 'waiting-for-resource', requested, source: source.hash, resource: options.resource ?? null, owner})
     if (options.resource) releases.push(await lease(options.resource, directory, common, wait))
     if (options.desktop) {
       const desktop = await prepareDesktop(source.directory, options.desktop.directory, options.desktop.node, join(options.root, 'clients/app/node_modules'))
@@ -308,20 +334,38 @@ export async function runExperiment(options: RunOptions) {
       const dependencyAnchor=await realpath(createRequire(join(resolve(options.root),'package.json')).resolve('eventsource-parser'))
       options = {...options, runtime: {...desktop, dependencies: windowsPath(dependencyAnchor)}}
       // WSL and native Windows resolve the same physical lease directory.
-      await writeJson(join(directory, 'experiment.json'), {status: 'waiting-for-resource', resource: 'windows-desktop', requested: count, source: source.hash})
+      await writeJson(join(directory, 'experiment.json'), {status: 'waiting-for-resource', resource: 'windows-desktop', requested, source: source.hash, owner})
       releases.push(await lease('windows-desktop', directory, hostPath(desktop.root), wait))
     }
-    const trials: (TrialReport & {directory: string})[] = []
-    const configuration = {requested: count, scenario: options.scenario, source: source.hash, resource: options.resource ?? null, desktop: options.runtime ?? null}
-    await writeJson(join(directory, 'experiment.json'), {...configuration, trials})
-    for (let index = 0; index < count; index++) {
-      if (options.signal?.aborted) break
-      const path = join(directory, 'trials', String(index + 1).padStart(3, '0'))
-      const result = await runTrial(source, path, options)
-      trials.push({...result, directory: path})
-      await writeJson(join(directory, 'experiment.json'), {...configuration, ...summary(trials), trials})
+    const trials: (TrialReport & {directory: string; scenario: string})[] = []
+    const configuration = {requested, scenario: options.scenario, source: source.hash, resource: options.resource ?? null, desktop: options.runtime ?? null,
+      started: new Date(started).toISOString(), preparationMs: Date.now() - started, owner,
+      cases: selected.map(({scenario, definition}) => ({scenario, boundary: definition.boundary, modelMode: definition.modelMode, timeoutMs: definition.timeoutMs}))}
+    const save = (status: string, active?: string) => writeJson(join(directory, 'experiment.json'), {...configuration, status,
+      elapsedMs: Date.now() - started, ...(active ? {active} : {}), ...summary(trials), trials})
+    await save('running')
+    trialsLoop: for (let index = 0; index < count; index++) for (const item of selected) {
+      if (options.signal?.aborted) break trialsLoop
+      const path = join(directory, 'trials', String(trials.length + 1).padStart(3, '0'))
+      let trialOptions: RunOptions = {...options, scenario: item.scenario, input: item.input}
+      if (item.definition.boundary !== 'desktop') {
+        const {runtime: _runtime, desktop: _desktop, ...apiOptions} = trialOptions
+        trialOptions = apiOptions
+      }
+      if (item.definition.resources?.includes('docker')) trialOptions = {...trialOptions, docker: options.docker ?? await prepareDocker()}
+      if (item.definition.resources?.includes('ssh')) trialOptions = {...trialOptions, ssh: options.ssh ?? await prepareSSH(item.input)}
+      if (item.definition.resources?.includes('native-harness')) trialOptions = {...trialOptions, nativeHarness: await prepareNativeHarness(item.input)}
+      await save('running', path)
+      const result = await runTrial(source, path, trialOptions)
+      trials.push({...result, directory: path, scenario: item.scenario})
+      await save('running')
+      // An invalid environment or broken evaluator cannot produce independent
+      // quality observations by repeating the same failed setup.
+      if (result.status === 'error' || result.status === 'interrupted' || options.stopOnFailure && result.status !== 'pass') break trialsLoop
     }
-    return {directory, source, requested: count, ...summary(trials), trials}
+    const status = options.signal?.aborted ? 'interrupted' : trials.length === requested && trials.every(trial => trial.status === 'pass') ? 'pass' : 'fail'
+    await save(status)
+    return {directory, source, requested, status, ...summary(trials), trials}
   } catch (error) {
     const previous = await readFile(join(directory, 'experiment.json'), 'utf8').then(JSON.parse).catch(() => ({}))
     await writeJson(join(directory, 'experiment.json'), {...previous, status: options.signal?.aborted ? 'interrupted' : 'error',

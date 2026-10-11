@@ -17,7 +17,7 @@ import {captureFormat} from '../machine/audio.ts'
 
 const permissions = ['microphone.record', 'audio.transcribe', 'read_call', 'send_call']
 const device = {component: 'microphone', id: 'source', identity: 'scope', instance: 'test-input'}
-const manifest = fileURLToPath(new URL('../bundles/audio-recording/manifest.yaml', import.meta.url))
+const manifest = fileURLToPath(new URL('../bundles/audio-recording/package.yaml', import.meta.url))
 const bundle = () => buildFile(manifest, permissions)
 
 test('recording composition overlaps capture/ASR, preserves source order and reopens without replay', async t => {

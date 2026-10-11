@@ -16,8 +16,8 @@ only their recorded source/artifact, not the current working tree.
 | --- | --- |
 | `machine/component.ts` | Abstract Component and dependency-scoped activation/cleanup. |
 | `machine/components.ts` | Package descriptors, installed selections, schema validation, CAS, dependencies and removal tombstones. |
-| `assemblies/packages.yaml`, `composition/distribution.ts` | Trusted distribution index and loading of advertised package classes/manifests. |
-| `assemblies/assistant.yaml` | Default new-machine configuration: one flat packages list, including bundled applications. |
+| `distribution.yaml`, `composition/distribution.ts` | Trusted distribution index and loading of advertised package classes/manifests. |
+| `assemblies/assistant/machine.yaml` | Default new-machine configuration: one flat packages list, including bundled applications. |
 | `composition/components.ts` | Construction from saved package selections and admission of contributions. |
 | `composition/configuration.ts` | One current configuration projection over component and behavioral selection owners; no duplicate store. |
 | `components/package.ts`, `profile.ts`, `module.ts`, `sdk.ts` | Exact acquired releases, capability/service profiles and the trusted host-module SDK. |
@@ -221,7 +221,7 @@ Package defaults merge with explicit `config` overrides using the shared recursi
 object merge; arrays, scalars and null replace. State retains only the overrides.
 Resetting a form removes them. New machines initialize their declared packages
 once; saved selections and removals remain authoritative when distribution
-defaults change. `assemblies/packages.yaml` advertises implementations and source
+defaults change. `distribution.yaml` advertises implementations and source
 manifests; it does not activate them. Common host code has no concrete vendor list.
 
 The Components tab opens a searchable installed-component overview with implementation

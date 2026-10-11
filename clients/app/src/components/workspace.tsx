@@ -1,9 +1,10 @@
+import {Notice} from '../ui/notice.tsx'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { BackHandler, ScrollView, Text, View } from 'react-native'
-import { useTheme } from '../theme.tsx'
-import { selectedAgent, type Client } from '../client.ts'
+import { useTheme } from '../ui/theme.tsx'
+import { type Client } from '../client.ts'
 import type { Environment } from '../platform/contracts.ts'
-import { Button } from './button.tsx'
+import { Button } from '../ui/button.tsx'
 import {Loading} from './startup.tsx'
 import type { Api, PendingAgent } from '../../../shared/api.ts'
 import { useResource } from '../resource.ts'
@@ -13,6 +14,8 @@ import { ServicePane } from './service.tsx'
 import { Views, serviceHasView } from '../views.ts'
 import { Surface, type InterfaceOffer } from './surface.tsx'
 import {AgentWorkspace, OfferView} from './instance-view.tsx'
+import {RetainedWork} from './retained-work.tsx'
+import {useWindowTitle} from './window-frame.tsx'
 import {WorkArea} from './work-area.tsx'
 import {Notifications, useNotifications} from './notifications.tsx'
 import type { SurfaceReference } from '../../../../machine/ui/content.ts'
@@ -25,7 +28,7 @@ import {Agents} from './agents.tsx'
 import {Resources} from './resources.tsx'
 import {useTaskbarPosition, type OpenView} from './navigation.tsx'
 import {Home} from './home.tsx'
-import {Details, displayName} from './collection.tsx'
+import {Details, displayName} from '../ui/collection.tsx'
 import {instanceStatus, componentViewReference, offerReference, offerUnavailable, resolveComponentView, resolveOffer, type ComponentViewReference, type OfferReference} from '../presentation.ts'
 import {formats} from '../platform/site-support'
 import {componentCapabilities} from '../../../../machine/component-capabilities.ts'
@@ -111,11 +114,10 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
     if (state.instanceId && !isHome) void views.open(state.instanceId)
     setPlace(!dedicated && isHome ? 'home' : 'instance')
   }, [presented])
-  const agent = selectedAgent(state)
   const installedAgent = state.agents?.find(item => item.id === state.agentId)
   const newConversation = !dedicated && !isHome && installedAgent?.available && installedAgent.conversation
     ? () => {void showInstance(client.launch(installedAgent.id))} : undefined
-  useEffect(() => {environment.presentation.title?.(place === 'instance' ? agent?.title ?? agent?.name ?? '' : place === 'home' ? '' : place === 'resources' ? {recent: 'History', tools: 'Tools', scheduled: 'Scheduled'}[resourceTab] : displayName({name: place}))}, [environment, agent?.title, agent?.name, place, resourceTab])
+  useWindowTitle({title: place === 'resources' ? {recent: 'History', tools: 'Tools', scheduled: 'Scheduled'}[resourceTab] : displayName({name: place})}, place !== 'instance' && place !== 'home')
   const attachedInstance = state.instances?.find(item => item.id === surfaces.value?.items.find(item => item.surface === surface?.surface)?.instanceId)
   const closeInstance = (id: string) => {if (id === homeId) return; void views.close(id); if (place === 'instance' && state.instanceId === id) showHome()}
   const closeService = (id: string) => {void views.close(id); if (place === 'service' && serviceId === id) showHome()}
@@ -151,6 +153,28 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
       open: () => setPlace('surface')})
   }
   if (state.resetting) return <Loading />
+  const feed = client.conversation
+  const showWork = place === 'instance' || place === 'home' && isHome
+  const selectedWork = showWork ? {id: state.instanceId ?? state.agentId ?? 'empty', render: (active: boolean) =>
+    <AgentWorkspace api={api} state={state} feed={feed} active={active} environment={environment} services={services.value?.items ?? []}
+      views={views} componentViews={components.value?.activation.views ?? []} newConversation={newConversation}
+      manage={!dedicated && installedAgent ? () => showAgents(installedAgent.id) : undefined}
+      manageAgent={!dedicated ? showAgents : undefined}
+      {...(dedicated ? environment.presentation.close ? {close:()=>{void environment.presentation.close!()}} : {}
+        : state.instanceId && !isHome ? {close:()=>closeInstance(state.instanceId!)} : {})} />}
+    : place === 'service' && serviceId ? {id: serviceId, render: () => <ServicePane service={services.value?.items.find(item => item.id === serviceId)} api={api} connected={services.connected}
+      close={() => closeService(serviceId)} />}
+    : place === 'component' && selectedComponent ? {id: `component:${selectedComponent.owner}/${selectedComponent.id}`, render: () => componentView
+      ? <ComponentViewPane key={JSON.stringify(selectedComponent)} api={api} view={componentView} environment={environment} close={() => {setSelectedComponent(undefined); showResources('tools')}} />
+      : <WorkArea title="Component interface" close={() => {setSelectedComponent(undefined); showResources('tools')}}><Text accessibilityRole="alert" style={{padding:20,color:color.secondary}}>The selected component interface is no longer available.</Text></WorkArea>}
+    : place === 'surface' && (surface || selectedOffer) ? {id: 'surface:' + (surface?.surface ?? JSON.stringify(selectedOffer)), render: () => <WorkArea title={offer?.title ?? surfaces.value?.items.find(item=>item.surface===surface?.surface)?.title ?? 'Interface'}
+      close={()=>{setSurface(undefined); setSelectedOffer(undefined); showResources('tools')}}>
+      {selectedOffer ? surfaces.connected ? <OfferView api={api} offer={offer} identity={environment.identity} />
+        : <Text accessibilityRole="alert" style={{padding:20,color:color.secondary}}>{surfaces.error || 'Reconnecting to the interface owner…'}</Text> : surface && <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 24, gap: 12}}>
+        <Surface key={`${surface.surface}/${surface.revision}`} api={api} source={surface} identity={environment.identity}
+          {...(attachedInstance ? {onInstance: () => {void showInstance(client.selectInstance(attachedInstance.id))}} : {})} />
+      </ScrollView>}
+    </WorkArea>} : undefined
   return <View style={{ flex: 1, minHeight: 0, backgroundColor: color.ground }}>
     {!!viewState.error && <View accessibilityRole="alert" style={{padding: 12, gap: 4, backgroundColor: color.notice}}>
       <Text style={{color: color.noticeInk}}>Your view preferences could not be saved or restored.</Text>
@@ -165,8 +189,6 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
       secrets={() => {setSettingsTab('secrets'); setPlace('settings')}} {...(reopen ? {apply: reopen} : {})} />
       : place === 'home' && !isHome ? <Home state={state} pendingAgents={pendingAgents} agents={showAgents}
       configure={configure} retry={() => {void client.connect()}} open={() => {void showInstance(client.openHome())}} />
-      : place === 'component' && selectedComponent ? componentView ? <ComponentViewPane key={JSON.stringify(selectedComponent)} api={api} view={componentView} environment={environment} close={() => {setSelectedComponent(undefined); showResources('tools')}} />
-        : <WorkArea title="Component interface" close={() => {setSelectedComponent(undefined); showResources('tools')}}><Text accessibilityRole="alert" style={{padding:20,color:color.secondary}}>The selected component interface is no longer available.</Text></WorkArea>
       : place === 'resources' ? <Resources state={state} environment={environment} tab={resourceTab} navigate={showResources}
         componentViews={components.value?.activation.views ?? []} surfaces={surfaces.value?.items ?? []} pending={surfaces.value?.pending ?? []}
         services={services.value?.items ?? []} schedules={schedules.value?.items ?? []} schedulesConnected={schedules.connected}
@@ -182,15 +204,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
           if (!state.machineId || state.generation === undefined) throw new Error('Machine identity is unavailable')
           await reopen(id === undefined ? undefined : {kind: 'agent', id, machineId: state.machineId, generation: state.generation})
         }} : {})}
-        configure={configure} /> : place === 'surface' && (surface || selectedOffer) ? <WorkArea title={offer?.title ?? surfaces.value?.items.find(item=>item.surface===surface?.surface)?.title ?? 'Interface'}
-      close={()=>{setSurface(undefined); setSelectedOffer(undefined); showResources('tools')}}>
-      {selectedOffer ? surfaces.connected ? <OfferView api={api} offer={offer} identity={environment.identity} />
-        : <Text accessibilityRole="alert" style={{padding:20,color:color.secondary}}>{surfaces.error || 'Reconnecting to the interface owner…'}</Text> : surface && <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 24, gap: 12}}>
-        <Surface key={`${surface.surface}/${surface.revision}`} api={api} source={surface} identity={environment.identity}
-          {...(attachedInstance ? {onInstance: () => {void showInstance(client.selectInstance(attachedInstance.id))}} : {})} />
-      </ScrollView>}
-    </WorkArea> : place === 'service' ? <ServicePane key={serviceId} service={services.value?.items.find(item => item.id === serviceId)} api={api} connected={services.connected}
-      close={() => { if (serviceId) closeService(serviceId) }} /> : place === 'settings' ? <ScrollView ref={settingsScroll} style={{ flex: 1 }} contentContainerStyle={{ padding: 24, gap: 24, width: '100%', maxWidth: 880, alignSelf: 'center' }}>
+        configure={configure} /> : place === 'settings' ? <ScrollView ref={settingsScroll} style={{ flex: 1 }} contentContainerStyle={{ padding: 24, gap: 24, width: '100%', maxWidth: 880, alignSelf: 'center' }}>
       <Text style={{ color: color.ink, fontSize: 24, fontWeight: '600' }}>Settings</Text>
       <View testID="settings-tabs" style={{flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingBottom: 14, borderBottomColor: color.border, borderBottomWidth: 1}}>
         <Button label="General" icon="options-outline" selected={settingsTab === 'general'} onPress={() => {setSettingsTab('general'); settingsScroll.current?.scrollTo({y: 0, animated: false})}} />
@@ -221,16 +235,12 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
             <Button label="Cancel reset" disabled={!!state.resetting} onPress={() => setConfirmReset(false)} />
           </> : <Button label="Reset machine" icon="trash-outline" disabled={state.status !== 'connected'} onPress={() => setConfirmReset(true)} />}
         </View>
-        {!!state.error && <Text accessibilityRole="alert" style={{ color: color.danger }}>{state.error}</Text>}
+        {!!state.error && <Notice>{state.error}</Notice>}
       </View>}
       </Details>
       </>}
-    </ScrollView> : <AgentWorkspace key={`${state.machineId}/${state.generation}/${state.instanceId??state.agentId??''}`} api={api} client={client} environment={environment} services={services.value?.items ?? []}
-      views={views} componentViews={components.value?.activation.views ?? []}
-      newConversation={newConversation}
-      manage={!dedicated && installedAgent ? () => showAgents(installedAgent.id) : undefined}
-      {...(dedicated ? environment.presentation.close ? {close:()=>{void environment.presentation.close!()}} : {}
-        : state.instanceId && !isHome ? {close:()=>closeInstance(state.instanceId!)} : {})} />}
+    </ScrollView> : null}
+    <RetainedWork key={`${state.machineId}/${state.generation}`} selected={selectedWork} opened={[...opened.map(item => item.id), ...(homeId ? [homeId] : [])]} />
     </ApplicationShell>
   </View>
 }

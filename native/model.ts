@@ -22,7 +22,7 @@ import type { InstructionTemplate } from './template.ts'
 import type { TemplatePart } from '../utils/template.ts'
 import {readDocument, retainDocument} from '../machine/memory/document.ts'
 import type {ContentReader, ContentWriter} from '../machine/memory/retained.ts'
-import type {Reference} from '../machine/memory/memory.ts'
+import {reference, type Reference} from '../machine/memory/memory.ts'
 import {readTrajectory, retainTrajectory, type TrajectoryView} from '../machine/context/trajectory.ts'
 import {retainRequest} from '../machine/models/request.ts'
 
@@ -107,6 +107,13 @@ export class ModelRoutine {
         const memory = this.#memory(input)
         const saved = await this.#read(input.state, memory, true)
         return this.#write(this.#resume({...input, state: saved.state}), saved.trajectory, memory)
+      }, interrupt: async (input: StepInput & {outcome: Outcome}) => {
+        const memory = this.#memory(input)
+        const saved = await this.#read(input.state, memory, true)
+        const state = this.#resume({...input, state: saved.state}, true)
+        return {state: this.#write({...state, outstanding: [...input.calls, ...input.background ?? []]
+          .filter(call => call.async && !call.outcome).map(call => call.id)}, saved.trajectory, memory),
+          updates: [{kind: 'message' as const, content: {type: 'response.interrupted'}}]}
       } } : {}),
       definition: this.#source.definition, step: (input: StepInput) => {
         const memory = this.#memory(input)
@@ -155,10 +162,18 @@ export class ModelRoutine {
   #describeState(state: Json): ModelState {
     const saved = state as State | null
     if (!saved || address(saved.composition) !== address(this.#composition)) throw new Error('State does not belong to this model routine')
-    if (saved.phase === 'generation' && 'generation' in this.#model) return {generation: {
-      connection: saved.observation?.model.connection ?? this.#model.descriptor.connection,
-      tools: (this.#composition as {tools: Target[]}).tools,
-    }}
+    if (saved.phase === 'generation' && 'generation' in this.#model) {
+      const tools = new Map((this.#composition as {tools: Target[]}).tools.map(target => [address(target), target]))
+      // Captured authority is independent of lazy schema advertisement. Both
+      // declared and loadable interfaces belong to the accepted preparation;
+      // loading a schema neither grants nor removes a UI action capability.
+      for (const {target} of this.#content ? contentTools([...this.#content.interfaces.keys()].map(reference), this.#content, this.permissions) : [])
+        tools.set(address(target), target)
+      return {generation: {
+        connection: saved.observation?.model.connection ?? this.#model.descriptor.connection,
+        tools: [...tools.values()],
+      }}
+    }
     if (saved.phase !== 'configuration' && (saved.phase !== 'tools' || !saved.pending)) return {}
     const context = new Context(saved.context)
     const visible = (turn: Omit<ContextTurn, 'results'>) => ({id: turn.id,
@@ -169,7 +184,7 @@ export class ModelRoutine {
       ...(saved.phase === 'configuration' ? {messages: saved.messages} : {pending: visible(saved.pending!)})}}
   }
 
-  #resume({ state, input, calls, messages, outcome, background = [] }: StepInput & { outcome: Outcome }): State {
+  #resume({ state, input, calls, messages, outcome, background = [] }: StepInput & { outcome: Outcome }, interruptedResponse = false): State {
     const saved = state as State | null
     const changed = saved && address(saved.composition) !== address(this.#composition)
     if (changed) {
@@ -193,7 +208,9 @@ export class ModelRoutine {
       // Retain the interruption as input evidence, never as a fabricated model
       // answer or provider continuation. Only the next user message starts work.
       interrupted.push({ id: `interruption:${context.turns.length}:${interrupted.length}`, content: {
-        outcome, notice: 'Previous work stopped. External effects may remain unresolved. The attached outcome belongs to the earlier execution; it is not a new user request or evidence that every prior action failed. Match pending work to retained call receipts and inspect its actual state before acting. Continue only the still-requested work, preserving completed effects; do not automatically repeat the interrupted request.',
+        outcome, notice: interruptedResponse
+          ? 'The current response was interrupted. Background work retains its original call identities and remains active. External effects of interrupted foreground calls may remain unresolved. This is not a new user request. Preserve completed effects and inspect retained call receipts before acting; do not restart background work or automatically repeat the interrupted request.'
+          : 'Previous work stopped. External effects may remain unresolved. The attached outcome belongs to the earlier execution; it is not a new user request or evidence that every prior action failed. Match pending work to retained call receipts and inspect its actual state before acting. Continue only the still-requested work, preserving completed effects; do not automatically repeat the interrupted request.',
       } })
     }
     if (changed && 'generation' in this.#model) {

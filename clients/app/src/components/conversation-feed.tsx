@@ -1,39 +1,25 @@
-import {createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react'
-import {ActivityIndicator, FlatList, KeyboardAvoidingView, Platform, Text, View, type LayoutChangeEvent, type StyleProp, type ViewStyle} from 'react-native'
-import {conversationWorking, type Conversation, type MessageView, type ReadingAnchor} from '../conversation.ts'
+import {metrics} from '../ui/tokens.ts'
+import {useRef, useState, useSyncExternalStore} from 'react'
+import {ActivityIndicator, KeyboardAvoidingView, Platform, Text, View} from 'react-native'
+import {conversationWorking, type Conversation, type MessageView} from '../conversation.ts'
 import {readConversationConfigure, readConversationRestart} from '../../../../machine/ports/settings.ts'
 import type {Environment} from '../platform/contracts.ts'
 import type {Api} from '../../../shared/api.ts'
-import {metrics, useTheme} from '../theme.tsx'
+import {useTheme} from '../ui/theme.tsx'
 import {setStringAsync} from '../platform/clipboard.ts'
-import {readingAnchor, readingLayout, readingEnd, useReadingGesture} from '../platform/reading'
+import {ConversationList} from '../platform/conversation-list'
+import type {ConversationListHandle} from '../platform/conversation-list.types.ts'
 import {messageContent} from '../message-content.ts'
 import {Composer} from './composer.tsx'
 import {Message} from './message.tsx'
 import {Progress} from './progress.tsx'
 import {ActivityReport} from './activity-report.tsx'
 import {Surface} from './surface.tsx'
-import {Button} from './button.tsx'
+import {Button} from '../ui/button.tsx'
 import {ConversationWelcome} from './conversation-welcome.tsx'
 import type {MediaPart} from './attachments.tsx'
 import {audioInvitation} from '../../../shared/audio.ts'
 import {AudioPanel, AudioInvitation, useAudioConnection} from './audio-panel.tsx'
-
-type RowLayout = {y: number; height: number}
-const Layouts = createContext<(id: string, layout: RowLayout | null) => void>(() => {})
-// Measure the list's cells, not a message's nested content: their offsets share
-// the scroll view's coordinate system even when earlier rows are virtualized.
-function Cell({children, item, style, onLayout, onFocusCapture}: {
-  children: ReactNode; item: MessageView; style: StyleProp<ViewStyle>
-  onLayout?: ((event: LayoutChangeEvent) => void) | undefined
-  onFocusCapture?: ((event: FocusEvent) => void) | undefined
-}) {
-  const report = useContext(Layouts)
-  useEffect(() => () => report(item.id, null), [report, item.id])
-  return <View style={style} {...{onFocusCapture}} onLayout={event => {
-    onLayout?.(event); report(item.id, event.nativeEvent.layout)
-  }}>{children}</View>
-}
 
 const day = (at: number) => new Date(at).toLocaleDateString(undefined, {year: 'numeric', month: 'short', day: 'numeric'})
 
@@ -64,113 +50,19 @@ export function ConversationFeed({conversation, api, environment, onOpen, onInst
   const {color} = useTheme(), agent = state.agent
   const audio = useAudioConnection(api, state.instanceId), audioState = audio.state
   const [audioHeight, setAudioHeight] = useState(0)
-  const list = useRef<FlatList<MessageView>>(null), rows = useRef(new Map<string, RowLayout>())
-  const windowStart = useRef(state.history?.start)
-  if (windowStart.current !== state.history?.start) {rows.current.clear(); windowStart.current = state.history?.start}
-  const current = useRef(state); current.current = state
-  const followRequest = useRef(state.followRequest)
-  const following = useRef(!state.anchor && !conversation.hasNewer), restoring = useRef<ReadingAnchor | null>(state.anchor ?? null)
-  const gesture = useReadingGesture(list, () => {restoring.current = null; following.current = false})
-  const position = useRef(0), size = useRef({height: 0, viewport: 0}), frame = useRef<number | undefined>(undefined)
-  const [atBottom, setAtBottom] = useState(following.current), [composerHeight, setComposerHeight] = useState(85)
+  const list = useRef<ConversationListHandle>(null)
+  const [atBottom, setAtBottom] = useState(!state.anchor && !conversation.hasNewer)
+  const [composerHeight, setComposerHeight] = useState(85)
   const working = conversationWorking(state) && !conversation.hasNewer
-  const remember = () => {
-    if (restoring.current || current.current.loadingHistory) return
-    const measured = readingAnchor(list)
-    if (measured) {conversation.remember(measured); return}
-    const visible = current.current.messages.find(message => {
-      const row = rows.current.get(message.id)
-      return row && row.y <= position.current + 1 && row.y + row.height > position.current + 1
-    })
-    if (visible) conversation.remember({id: visible.id, position: visible.position,
-      offset: Math.max(0, position.current - rows.current.get(visible.id)!.y)})
-  }
-  const settle = () => {
-    if (frame.current !== undefined) return
-    frame.current = requestAnimationFrame(() => {
-      frame.current = undefined
-      const anchor = restoring.current
-      if (anchor) {
-        const row = readingLayout(list, anchor.id) ?? rows.current.get(anchor.id)
-        if (row) {
-          position.current = Math.max(0, row.y + Math.min(anchor.offset, Math.max(0, row.height - 1)))
-          list.current?.scrollToOffset({offset: position.current, animated: false})
-        } else {
-          const index = current.current.messages.findIndex(message => message.id === anchor.id)
-          if (index >= 0 && rows.current.size) list.current?.scrollToIndex({index, viewOffset: -anchor.offset, animated: false})
-        }
-      } else if (following.current) {
-        const end = readingEnd(list)
-        position.current = end ?? Math.max(0, size.current.height - size.current.viewport)
-        if (end === undefined) list.current?.scrollToEnd({animated: false})
-      }
-    })
-  }
-  const report = useRef<(id: string, layout: RowLayout | null) => void>(() => {})
-  // The callback remains stable for FlatList; all changing state is held in refs.
-  report.current = (id, layout) => {
-    if (layout) {rows.current.set(id, layout); settle(); if (!following.current) remember()}
-    else rows.current.delete(id)
-  }
-  const reportLayout = useRef((id: string, layout: RowLayout | null) => report.current(id, layout)).current
-  useLayoutEffect(() => {
-    if (state.loadingHistory) return
-    const ids = new Set(state.messages.map(message => message.id))
-    for (const id of rows.current.keys()) if (!ids.has(id)) rows.current.delete(id)
-    const submitted = followRequest.current !== state.followRequest
-    followRequest.current = state.followRequest
-    // A layout callback may have recorded a bookmark between send and commit.
-    // The explicit submission takes precedence over that older measurement.
-    const anchor = submitted ? null : state.anchor
-    if (submitted) conversation.remember(null)
-    const index = anchor ? state.messages.findIndex(message => message.id === anchor.id) : -1
-    restoring.current = index >= 0 ? anchor! : null
-    following.current = !anchor && !conversation.hasNewer
-    setAtBottom(following.current)
-    if (index >= 0) list.current?.scrollToIndex({index, viewOffset: -anchor!.offset, animated: false})
-    else if (!following.current) {position.current = 0; list.current?.scrollToOffset({offset: 0, animated: false})}
-    settle()
-  }, [state.history?.start, state.loadingHistory, state.followRequest])
-  useLayoutEffect(() => () => {if (frame.current !== undefined) cancelAnimationFrame(frame.current)}, [])
-  const latest = async () => {
-    restoring.current = null; following.current = true; setAtBottom(true); conversation.remember(null)
-    if (conversation.hasNewer) await conversation.history('latest')
-    settle()
-  }
   return <KeyboardAvoidingView style={{flex: 1, minWidth: 0, minHeight: 0}} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-    <Layouts.Provider value={reportLayout}>
-    <FlatList ref={list} data={state.messages} keyExtractor={message => message.id} CellRendererComponent={Cell}
-      accessibilityLabel="Conversation history" testID="conversation-history" style={{flex: 1}}
-      initialNumToRender={12} maxToRenderPerBatch={12} windowSize={5} removeClippedSubviews={false}
-      keyboardShouldPersistTaps="handled" scrollEventThrottle={16}
-      contentContainerStyle={{width: '100%', maxWidth: metrics.contentWidth, alignSelf: 'center', paddingHorizontal: 18,
-        paddingTop: 12, paddingBottom: composerHeight + 64}}
-      onScrollToIndexFailed={({index, averageItemLength}) => {
-        if (restoring.current) list.current?.scrollToOffset({offset: averageItemLength * index, animated: false})
-      }}
-      {...gesture}
-      onScroll={({nativeEvent: {contentOffset, contentSize, layoutMeasurement}}) => {
-        const atEnd = contentSize.height - layoutMeasurement.height - contentOffset.y <= 3
-        if (restoring.current) return
-        // Layout, virtualization and a shrinking pending footer also emit scroll
-        // events. Only a reading gesture can interrupt following the latest input.
-        if (atEnd || !following.current) {
-          following.current = atEnd && !conversation.hasNewer
-          setAtBottom(following.current)
-        }
-        position.current = contentOffset.y
-        if (following.current && !atEnd) settle()
-        if (following.current) conversation.remember(null); else remember()
-      }}
-      onContentSizeChange={(_width, height) => {size.current.height = height; settle()}}
-      onLayout={event => {size.current.viewport = event.nativeEvent.layout.height; settle()}}
-      ListHeaderComponent={state.history && state.history.start > 0 ? <View style={{alignItems: 'center', marginBottom: 12}}>
+    <ConversationList ref={list} conversation={conversation} state={state} inset={composerHeight + 64} onAtBottom={setAtBottom}
+      header={state.history && state.history.start > 0 ? <View style={{alignItems: 'center', marginBottom: 12}}>
         <Button label={state.loadingHistory ? 'Loading messages…' : 'Earlier messages'} disabled={!!state.loadingHistory} icon="arrow-up"
-          onPress={() => {remember(); void conversation.history('older')}} />
+          onPress={() => {list.current?.remember(); void conversation.history('older')}} />
         {state.history.partial && <Text style={{color: color.secondary, fontSize: 12, textAlign: 'center'}}>This is a section of a longer conversation. Earlier messages shows what came before.</Text>}
       </View> : null}
-      ListEmptyComponent={<ConversationWelcome state={state} conversation={conversation} />}
-      renderItem={({item: message, index}) => <View testID="conversation-message" {...{dataSet: {messageId: message.id, position: String(message.position)}}} style={{marginBottom: 8, minWidth: 0}}>
+      empty={<ConversationWelcome state={state} conversation={conversation} />}
+      renderItem={(message, index) => <View testID="conversation-message" {...{dataSet: {messageId: message.id, position: String(message.position)}}} style={{marginBottom: 8, minWidth: 0}}>
         {(!index || day(state.messages[index - 1]!.at) !== day(message.at)) && <Text style={{textAlign: 'center', color: color.muted, fontSize: 12, marginVertical: 16}}>{day(message.at)}</Text>}
         {message.role === 'progress' ? <Progress lines={message.content} working={working && index === state.messages.length - 1 && !state.preview} />
           : message.role === 'activity' ? <ActivityReport report={message.content} />
@@ -181,9 +73,9 @@ export function ConversationFeed({conversation, api, environment, onOpen, onInst
               autoOpen={() => conversation.claimPresentation(message.id, index)} />} />}
         <MessageActions message={message} />
       </View>}
-      ListFooterComponent={<View style={{gap: 10}}>
+      footer={<View style={{gap: 10}}>
         {conversation.hasNewer && <Button label={state.loadingHistory ? 'Loading messages…' : 'Later messages'} disabled={!!state.loadingHistory} icon="arrow-down"
-          onPress={() => {remember(); void conversation.history('newer')}} />}
+          onPress={() => {list.current?.remember(); void conversation.history('newer')}} />}
         {state.pending && !readConversationConfigure(state.pending.content) && !readConversationRestart(state.pending.content)
           && !state.messages.some(message => message.id === state.pending!.id) && <View style={{gap: 5, alignItems: 'flex-end'}}>
           <Message value={state.pending.content} mine provisional onOpen={onOpen} /><Text style={{color: color.muted, fontSize: 11}}>{state.sending ? 'Sending…' : 'Delivery unconfirmed'}</Text>
@@ -197,13 +89,12 @@ export function ConversationFeed({conversation, api, environment, onOpen, onInst
           {!!state.pending && !state.sending && <Button label="Retry delivery" onPress={() => {void conversation.send()}} />}
         </View>}
       </View>} />
-    </Layouts.Provider>
     {audioState && <View onLayout={event => setAudioHeight(event.nativeEvent.layout.height)}
       style={{marginBottom: agent?.conversation ? composerHeight : 0, width: '100%', maxWidth: metrics.contentWidth, alignSelf: 'center'}}>
       <AudioPanel state={audioState} mute={audio.mute} close={audio.close} />
     </View>}
     {(!atBottom || conversation.hasNewer) && <View style={{position: 'absolute', bottom: composerHeight + (audioState ? audioHeight : 0) + 7, alignSelf: 'center', backgroundColor: color.surface, borderRadius: 22}}>
-      <Button label="Latest messages" icon="arrow-down" disabled={!!state.loadingHistory} onPress={() => {void latest()}} />
+      <Button label="Latest messages" icon="arrow-down" disabled={!!state.loadingHistory} onPress={() => {void list.current?.latest()}} />
     </View>}
     {!readOnly && agent?.conversation && <Composer conversation={conversation} state={state} environment={environment} onHeight={setComposerHeight}
       newConversation={newConversation} manage={manage} />}

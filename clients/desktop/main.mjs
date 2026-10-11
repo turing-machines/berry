@@ -1,6 +1,6 @@
 import {credentialEnvironment} from './generated/credentials.mjs'
 import {requireCompleteDeployment} from './generated/deployment.mjs'
-import {app, BrowserWindow, dialog, Menu, Tray, nativeImage, ipcMain, safeStorage, powerMonitor, shell, screen, Notification} from 'electron'
+import {app, BrowserWindow, dialog, Menu, Tray, nativeImage, ipcMain, safeStorage, powerMonitor, shell, screen, Notification, nativeTheme} from 'electron'
 import {join} from 'node:path'
 import {readFile, writeFile, mkdir, rm} from 'node:fs/promises'
 import {serveAssets} from './assets.mjs'
@@ -10,6 +10,7 @@ import {BrowserHost} from './browser.mjs'
 import {Presentations} from './presentations.mjs'
 import {destination, destinationURL, parseDestination} from './generated/destination.mjs'
 import {connection as readConnection} from './generated/connection.mjs'
+import {light, dark} from './generated/appearance.mjs'
 import {shortcutContent} from './shortcuts.mjs'
 
 BrowserHost.configure(app)
@@ -55,10 +56,16 @@ else {
       const width = Math.max(390, Math.min(Math.round(bounds.width), area.width)), height = Math.max(320, Math.min(Math.round(bounds.height), area.height))
       return {width, height, x: Math.max(area.x, Math.min(Math.round(bounds.x), area.x + area.width - width)), y: Math.max(area.y, Math.min(Math.round(bounds.y), area.y + area.height - height))}
     }
-    const createWindow = descriptor => new BrowserWindow({...geometry(descriptor.bounds), minWidth: 390, minHeight: 320, title: 'Berry', icon,
-      show: false, backgroundColor: '#f2f4f7', autoHideMenuBar: true,
-      webPreferences: {nodeIntegration: false, contextIsolation: true, sandbox: true, preload: join(app.getAppPath(), 'preload.cjs'),
-        additionalArguments: ['--berry-view=' + Buffer.from(JSON.stringify(descriptor)).toString('base64')]}})
+    const createWindow = descriptor => {
+      const color = nativeTheme.shouldUseDarkColors ? dark : light
+      return new BrowserWindow({...geometry(descriptor.bounds), minWidth: 390, minHeight: 320, title: 'Berry', icon,
+        show: false, backgroundColor: color.ground, autoHideMenuBar: true,
+        titleBarStyle: 'hidden',
+        ...(process.platform === 'darwin' ? {trafficLightPosition: {x: 12, y: 16}} : {titleBarOverlay: {
+          color: color.panel, symbolColor: color.ink, height: 48}}),
+        webPreferences: {nodeIntegration: false, contextIsolation: true, sandbox: true, preload: join(app.getAppPath(), 'preload.cjs'),
+          additionalArguments: ['--berry-view=' + Buffer.from(JSON.stringify(descriptor)).toString('base64')]}})
+    }
     const window = createWindow({id: 'main', dedicated: false})
     // A cold destination keeps the primary shell dormant. Initialize its native
     // document without loading the client or starting an unrelated backend.
@@ -131,6 +138,12 @@ else {
       return result
     })
     ipcMain.handle('view:close', event => {const view = presentations.trusted(event); if (view.target) view.window.close()})
+    ipcMain.handle('view:colors', (event, value) => {
+      const view = presentations.trusted(event)
+      if (!value || typeof value !== 'object' || !/^#[\da-f]{6}$/i.test(value.background) || !/^#[\da-f]{6}$/i.test(value.foreground)) throw new Error('Invalid window colors')
+      view.window.setBackgroundColor(value.background)
+      if (process.platform !== 'darwin') view.window.setTitleBarOverlay({color: value.background, symbolColor: value.foreground, height: 48})
+    })
     ipcMain.handle('view:external', async (event, value) => {
       presentations.trusted(event)
       if (typeof value !== 'string' || value.length > 8192) throw new Error('Select a bounded external web address')

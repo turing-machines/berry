@@ -6,6 +6,7 @@ import type {Json} from '../machine/memory/value.ts'
 import type {SurfaceReference} from '../machine/ui/content.ts'
 import {UIHost} from '../composition/ui-host.ts'
 import {jsonRenderer} from '../composition/ui-renderers.ts'
+import {fencedCode} from '../utils/markdown.ts'
 
 const signal=()=>new AbortController().signal
 async function output(f:Awaited<ReturnType<typeof uiResponseFixture>>,id:string,completed=true){
@@ -115,4 +116,19 @@ test('inline parser uses bounded upstream patches and refuses malformed, quoted 
   for(const text of [inlineText.replace('```\nSaved','Saved'),inlineText.replace('"op":"add"','"op":"copy"'),
     inlineText.replace('"path":"/root"','"path":"/state/__proto__/x"'),inlineText.replace('"path":"/root"','"path":"/state/999999999/x"'),
     inlineText.replace('\n```\n','\nnot-json\n```\n')])assert.throws(()=>readInlineSpec(text,true))
+})
+
+test('catalog envelope fields in an inline spec refuse the entire publication, without losing its original response', async t => {
+  const malformed = inlineText.replace('\n```\n', '\n'+JSON.stringify({op:'add',path:'/catalogId',value:'urn:berry:json-render:shadcn:1'})+'\n```\n')
+  const f = await uiResponseFixture({text:malformed}); t.after(f.close)
+  const id = await f.start(); await f.machine.run(id)
+  await assert.rejects(f.ui.resource.send(await output(f,id),signal()),/catalogId and catalogVersion belong to the show_ui document envelope/)
+  assert.equal((await f.ui.surfaces.list()).length,0)
+  assert.equal(f.machine.inspect(id).outcome?.content,malformed)
+  const block = fencedCode(malformed,'spec')!
+  assert.equal(block.before,'Here is your note.')
+  assert.equal(block.after,'Saved in the machine when you submit.')
+  assert.equal(fencedCode('````markdown\n'+malformed+'\n````','spec'),undefined)
+  assert.equal(fencedCode('```json\n{"type":"Card"}\n```','spec'),undefined)
+  assert.equal(fencedCode('Reply\n```spec\n{"op":','spec')?.closed,false)
 })

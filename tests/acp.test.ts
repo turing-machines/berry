@@ -368,7 +368,8 @@ test('cancelled and prematurely confirmed sign-in terminals stop their original 
       if(value.type==='acp.interaction')channel.send({type:'acp.interaction',request:value.request,answer:value.presentation.kind==='form'
         ? {action:'accept',values:{method:'native-account'}} : {action}})
     })
-    const result=(await binding.tool.execute({operation:'inspect',...(session ? {session} : {})},{id:'terminal-'+action,signal,port:channel.io})).content as {session:string;status:string}
+    const result=(await binding.tool.execute({operation:'inspect',...(session ? {session} : {})},{id:'terminal-'+action,signal,port:channel.io})
+      .catch(error=>{t.diagnostic(JSON.stringify(errorDiagnostic(error)));throw error})).content as {session:string;status:string}
     session=result.session;assert.equal(result.status,'refused')
     const login=await f.computer.attach('terminal-'+action+':login');await login.done
     assert.equal(login.finished,true);assert.equal(login.cleanupFailure,undefined)

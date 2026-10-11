@@ -1,7 +1,7 @@
 models:
   preference:
     - openrouter-jev
-entry: choose_pattern
+entry: berry/authoring
 permissions:
   - openrouter-jev
 limits:
@@ -11,6 +11,8 @@ limits:
   timeout: 60000
 capabilities: []
 packages:
-  - package: berry/openrouter@2
-  - id: choose_pattern
-    package: ../../bundles/authoring/manifest.yaml
+  berry/openrouter:
+    version: "2"
+  berry/authoring:
+    version: "1"
+    source: ../../bundles/authoring/package.yaml

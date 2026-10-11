@@ -1,8 +1,9 @@
+import {Notice} from '../ui/notice.tsx'
 import {useState} from 'react'
 import {Text, View} from 'react-native'
 import type {AccountController} from '../account.ts'
-import {useTheme} from '../theme.tsx'
-import {Button} from './button.tsx'
+import {useTheme} from '../ui/theme.tsx'
+import {Button} from '../ui/button.tsx'
 
 export function AccountMachines({account, identity, openHosted}: {account: AccountController; identity(): string; openHosted?(id: string): Promise<void>}) {
   const {color} = useTheme(), {value, act, disabled} = account
@@ -34,7 +35,7 @@ export function AccountMachines({account, identity, openHosted}: {account: Accou
           setOpening(true); setError('')
           void openHosted(selected.id).catch(() => setError('The machine could not be opened. Refresh its status and account access before trying again.')).finally(() => setOpening(false))
         }} />}
-      {!!error && <Text accessibilityRole="alert" style={{color: color.danger}}>{error}</Text>}
+      {!!error && <Notice>{error}</Notice>}
       <Button label={selected.desired === 'running' ? 'Stop machine' : 'Start machine'} disabled={disabled || !hosting?.fresh || !!hosting.pending}
         onPress={() => {void act({action: 'machines-desire', id: selected.id, expectedRevision: selected.revision, desired: selected.desired === 'running' ? 'stopped' : 'running'})}} />
     </View>}

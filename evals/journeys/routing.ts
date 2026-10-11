@@ -11,7 +11,7 @@ export default async function run(session: DesktopSession) {
   const {signal} = session
   const initial = await session.api.info(signal)
   const assistant = initial.agents.find(agent => agent.name === 'assistant')!
-  const builder = initial.agents.find(agent => agent.name === 'agent_builder')!
+  const builder = initial.agents.find(agent => agent.name === 'agent-builder')!
   assert.ok(assistant?.available && builder?.available)
   const open = async () => {
     await allAgents(session.page)
@@ -72,16 +72,22 @@ export default async function run(session: DesktopSession) {
       // Observe its own accepted receipt instead of treating the UI list as all work.
       const submitted = (await trace(id)).filter(call => !before.has(call.id)
         && ['start_execution', 'send_message'].includes(call.target?.definition.name ?? '') && call.outcome?.status === 'completed')
-      let replied = false
+      let replied = false, observed = false
       if (submitted.length) {
         const destination = (submitted.at(-1)!.outcome!.content as {executionId: string}).executionId
         const recipient = await session.api.inspect(destination, signal)
         const replies = await page(destination, destination === originalRecipient ? recipientCursor : 0)
-        replied = (recipient.waitingInput || !!recipient.outcome) && replies.records.some(record =>
-          record.direction === 'output' && (record.content as any)?.type === 'response.completed')
+        const response = replies.records.findLast(record => record.direction === 'output' && (record.content as any)?.type === 'response.completed')
+        replied = (recipient.waitingInput || !!recipient.outcome) && !!response
+        // A recipient's idle state can precede delivery of its settled notice.
+        // Wait for that exact output before closing the paid Assistant lane.
+        observed = !!response && output.records.some(record => {
+          const content = record.content as any
+          return content?.type === 'execution.output' && content.execution === destination && content.sequence >= response.sequence
+        })
       }
       if (view.waitingInput && views.every(view => view.waitingInput || view.outcome)
-        && replied
+        && replied && observed
         && output.records.some(record => record.direction === 'output' && (record.content as any)?.type === 'response.completed')
         && Date.now() - quiet > 750) break
       assert.ok(Date.now() < deadline, 'Original UI request exceeded its deadline; no repeat')
@@ -131,7 +137,7 @@ export default async function run(session: DesktopSession) {
   const readable = builderPreparation.installation.permissions.every(permission => observation.permissions.includes(permission))
   await session.evidence.json('reader-scopes', {reader: observation.permissions, delegatedPreparation: permissions,
     recipient: builderPreparation.installation.permissions, directReaderPermitsRecipient: readable})
-  assert.equal(values.machine.values['$.machine.summary'].contract, 'machine-description-v3')
+  assert.equal(values.machine.values['$.machine.summary'].contract, 'machine-description-v4')
   assert.ok(Buffer.byteLength(JSON.stringify(values.machine.values['$.machine.summary'])) <= 4096)
   for (const execution of projects.values()) {
     const work = values.machine.values['$.machine.work'].items.find((item: any) => item.executionId === execution)

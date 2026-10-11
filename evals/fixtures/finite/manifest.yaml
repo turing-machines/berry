@@ -1,8 +1,0 @@
-package:
-  name: eval/finite
-  version: "1"
-agents:
-  calculate:
-    title: Calculate
-    description: Calculate two independent results through child routines.
-    entry: calculate

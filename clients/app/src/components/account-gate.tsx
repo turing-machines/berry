@@ -1,8 +1,9 @@
+import {Notice} from '../ui/notice.tsx'
 import {ActivityIndicator, ScrollView, Text, View} from 'react-native'
 import type {AccountController} from '../account.ts'
-import {useTheme} from '../theme.tsx'
+import {useTheme} from '../ui/theme.tsx'
 import {AccountEntry, type AccountRecovery} from './account-entry.tsx'
-import {Button} from './button.tsx'
+import {Button} from '../ui/button.tsx'
 import {AccountSettings} from './cloud-server.tsx'
 
 /** This screen never mounts the machine workspace or its observations. */
@@ -29,7 +30,7 @@ export function AccountGate({account, disconnect, apply, recovery}: {account: Ac
         onPress={() => {void act({action: signingOut ? 'disconnect' : 'resume'})}} />}
       {!!value && !signingOut && !['signed-out', 'unavailable', 'server-changed'].includes(value.phase) && <Button label="Sign out" disabled={disabled}
         onPress={() => {void act({action: 'disconnect'})}} />}
-      {!!account.error && <Text accessibilityRole="alert" style={{color: color.danger}}>{account.error}</Text>}
+      {!!account.error && <Notice>{account.error}</Notice>}
     </View>
   </View></AccountSettings>
 }

@@ -110,6 +110,7 @@ test('a user selection survives closing its UI, waits for the accepted response 
   t.after(async () => {f.release(); await host.close(); await f.close()})
   const api = new Api({url: await host.listen(), token}, fetch), signal = AbortSignal.timeout(20000)
   const before = await api.conversationSettings(f.id, signal), defaults = address(f.machine.selections)
+  assert.equal((await f.ui.surfaces.list()).length, 0, 'Grant configuration has no Gen UI publication dependency')
   assert.equal(before.status, 'applied'); assert.deepEqual(before.permissions, initialPermissions)
   f.hold()
   await api.sendInput(f.id, {id: 'site', content: 'Remember my NOCTURNE website'}, signal)
@@ -121,6 +122,12 @@ test('a user selection survives closing its UI, waits for the accepted response 
   const repeated = await api.sendInput(f.id, {id: 'site', content: 'Remember my NOCTURNE website'}, signal)
   assert.equal(repeated.executionId, f.id, 'An accepted message receipt remains recoverable while configuration is pending')
   await assert.rejects(api.sendInput(f.id, {id: 'too-early', content: 'Use new access now'}, signal), /pending/)
+  await assert.rejects(f.machine.sendInstance(f.id, {id: 'other-transport', content: 'Bypass the HTTP settings adapter'},
+    {...f.limits, deadline: f.clock.now() + f.limits.timeout}), /pending/,
+    'UI actions, communication and observers share the same domain input admission')
+  assert.equal((await f.machine.sendInstance(f.id, {id: 'site', content: 'Remember my NOCTURNE website'},
+    {...f.limits, deadline: f.clock.now() + f.limits.timeout})).executionId, f.id,
+    'The original receipt remains recoverable through every transport while settings are pending')
   await assert.rejects(api.configureConversation(f.id, before.version, initialPermissions, signal), /changed/)
   f.release()
   await until(async () => (await api.conversationSettings(f.id, signal)).status === 'applied')
@@ -147,6 +154,7 @@ test('a user selection survives closing its UI, waits for the accepted response 
     {machineId: f.machine.id, generation: f.machine.generation + 1}), /different machine generation/)
   await assert.rejects(api.configureConversation(f.id, version, [...initialPermissions, 'invented.tool'], signal), /permission|grant|unknown/i)
   assert.equal((await api.conversationSettings(f.id, signal)).version, version)
+  assert.equal((await f.ui.surfaces.list()).length, 0, 'Grant/revoke and activation never manufacture a UI surface')
 })
 
 test('retained pending permissions activate when their owner reopens without replaying prior model work', async t => {
@@ -174,4 +182,24 @@ test('retained pending permissions activate when their owner reopens without rep
   await f.agents.sendInput(id, {id: 'continue', content: 'What was my site?'}, {...f.limits, deadline: f.clock.now() + f.limits.timeout})
   await until(() => f.requests.length === 1 && f.machine.inspect(f.machine.queries.latest(id)).status === 'idle')
   assert.match(JSON.stringify(f.requests[0].messages), /Remember NOCTURNE across reopening/)
+})
+
+test('a retained grant removed from the live machine ceiling remains visible and removable without Gen UI', async t => {
+  let ceiling: readonly string[] = permittedTools
+  const f = await agentPermissionsFixture(undefined, 60000, new JavaScript(), () => ceiling)
+  const host = new Host(f.machine, {limits: f.limits, token: 'retained-choice-controlled-owner-token-32'}, f.clock)
+  t.after(async () => {await host.close(); await f.close()})
+  await host.listen()
+  await until(() => f.machine.inspect(f.id).status === 'idle')
+  const selected = await f.agents.configure(f.id, 0, permittedTools)
+  assert.equal(selected.status, 'applied')
+  ceiling = initialPermissions
+  const current = await f.agents.settings(f.id)
+  assert.equal(current.choices.find(choice => choice.id === 'higgsfield.mcp')?.available, false)
+  assert.ok(current.permissions.includes('higgsfield.mcp'))
+  const removed = await f.agents.configure(f.id, current.version, initialPermissions)
+  assert.equal(removed.status, 'applied')
+  assert.ok(!removed.appliedPermissions.includes('higgsfield.mcp'))
+  assert.equal(f.requests.length, 0)
+  assert.equal((await f.ui.surfaces.list()).length, 0)
 })

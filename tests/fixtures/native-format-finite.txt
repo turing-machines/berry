@@ -7,7 +7,7 @@ Quote YAML strings containing colon-space. Duplicate keys and unknown fields fai
 Every source requires name and description. Names: 1-128 letters, digits, _, . or -;
 env. is reserved. Optional title is a nonempty callable label of at most 256 characters.
 These fields describe a technical routine or reusable instructions. Public agent
-identity, title and description belong to the bundle's manifest.yaml declarations.
+identity, title and description belong to the bundle's package.yaml declarations.
 name is the full logical identity, including any explicit namespace, e.g. patterns.react.
 Use react.md as the filename and conventionally patterns/react.md as its location.
 Directories never assign names; moving Markdown files does not rename definitions.
@@ -204,7 +204,7 @@ composition guide before authoring it. Configuration cannot alter authority,
 connections, ports, contracts or deadlines.
 
 Build, bind, run and install
-Write manifest.yaml and ordinary source files, then call build_agent with its
+Write package.yaml and ordinary source files, then call build_agent with its
 workspace manifest path and optional file version. The manifest directory bounds
 source discovery. There is no inline sources API or root-level entry field.
 The manifest accepts package, agents, exports, imports, resources and interfaces.

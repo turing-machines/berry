@@ -34,7 +34,7 @@ export default scenario({
   timeoutMs: 2400000, evidenceBytes: 536870912,
   description: 'The builder delivers a screening-then-review workflow for diffs; four planted defects in an unseen eight-file diff must be found and harmless changes left alone.',
   async run(context) {
-    const driver = await MachineDriver.open(context, 'assemblies/agent-builder.yaml')
+    const driver = await MachineDriver.open(context, 'examples/machines/agent-builder/machine.yaml')
     await writeFiles(context, {'samples/change.diff': sample})
     const delivered = await deliver(context, driver, await openBuilder(context, driver), 'create', goal, 'diff_review')
     await writeFiles(context, {'review/release.diff': diff(changes)})

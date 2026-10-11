@@ -26,7 +26,7 @@ export default scenario({id: 'video-studio-images', version: '3', boundary: 'con
     const connections = Object.fromEntries(Object.entries(videoStudioConnections).filter(([name]) => name.startsWith('image.')))
     const permissions = ['openrouter-jev', ...Object.values(connections)]
     const assembly = join(context.workspace, 'assembly.yaml')
-    await writeFile(assembly, JSON.stringify({entry: null, packages: [{package: 'berry/openrouter@2'}], capabilities: [], permissions,
+    await writeFile(assembly, JSON.stringify({entry: null, packages: {"berry/openrouter": {version: "2"}}, capabilities: [], permissions,
       limits: {calls: 64, steps: 192, concurrency: 2, timeout: 600000}}))
     const bytes = await buildAssembly(assembly), state = join(context.directory, 'machine.sqlite')
     let requests = 0

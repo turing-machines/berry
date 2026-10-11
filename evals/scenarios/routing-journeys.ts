@@ -11,6 +11,7 @@ import {buildManifest, localBuildInput} from '../../composition/build.ts'
 import {Host} from '../../composition/host.ts'
 import {HarnessDiscovery} from '../../composition/harnesses.ts'
 import {distribution} from '../../composition/distribution.ts'
+import {FFmpegComponent} from '../../components/ffmpeg/component.ts'
 import {LocalExecutableSource} from '../../adapters/discovery/locations.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
 import {Agents} from '../../machine/agents.ts'
@@ -23,13 +24,16 @@ import type {SecretsSnapshot} from '../../machine/secrets.ts'
 import type {Json} from '../../machine/memory/value.ts'
 import {fileBytes, readFile as readRetainedFile} from '../../machine/files.ts'
 import {missingAttachmentTokens, routingAttachmentCases, type AttachmentExpectation} from '../fixtures/routing-attachments.ts'
-import {assertSemanticDelivery} from '../fixtures/semantic-delivery.ts'
+import {assertRoutingOwnership, assertSemanticDelivery} from '../fixtures/semantic-delivery.ts'
 
 type Case = {id: string; category: string; request: Json; mode: 'start' | 'continue' | 'self'; agent?: string; agents?: string[]; thread?: string; restart?: boolean; attachment?: AttachmentExpectation; requiredContext?: string[]}
 
+const ffmpegPackage = distribution.selector(FFmpegComponent.package.id, FFmpegComponent.package.revision)
+assert.ok(ffmpegPackage, 'The installed FFmpeg implementation must be published in the distribution')
+
 // Real, unchanged public agents. No recipient fixtures and no fake model replies.
 // Each native account is explicitly admitted by the existing evaluation runner.
-export default scenario({id: 'routing-journeys', version: '9', boundary: 'api', modelMode: 'live',
+export default scenario({id: 'routing-journeys', version: '12', boundary: 'api', modelMode: 'live',
   resources: ['native-harness'], timeoutMs: 1500000, evidenceBytes: 268435456,
   description: 'Actual Assistant routes requests to Agent Builder, Video Studio and observed native harnesses. Optional attachment cases independently check unchanged delivery, actual image/file reading and continuation after restart.',
   async run(context) {
@@ -42,10 +46,10 @@ export default scenario({id: 'routing-journeys', version: '9', boundary: 'api', 
     assert.ok(process.env.OPENROUTER_API_KEY && process.env.GEMINI_API_KEY, 'Use explicitly configured provider credentials')
     const title = profile === 'codex' ? 'Codex' : 'Claude Code'
     const state = join(context.directory, 'machine.sqlite'), declaration = join(context.directory, 'assembly.yaml')
-    const config = parse(await readFile('assemblies/assistant.yaml', 'utf8'))
+    const config = parse(await readFile('assemblies/assistant/machine.yaml', 'utf8'))
     config.entry = null; delete config.startup
-    config.packages = config.packages.filter((p: {package: string}) => !['berry/assistant@1', 'berry/agent-builder@1', 'berry/cloud-call@1'].includes(p.package))
-    config.packages.push({package: 'berry/ffmpeg@1', dependencies: {computer: 'computer'}, config: {ffmpeg, ffprobe}})
+    config.packages = Object.fromEntries(Object.entries(config.packages).filter(([name]) => !['berry/assistant', 'berry/agent-builder', 'berry/cloud-call'].includes(name)))
+    config.packages.push({package: ffmpegPackage, dependencies: {computer: 'computer'}, config: {ffmpeg, ffprobe}})
     const extra = ['read_file', 'inspect_file', ...Object.values(videoStudioConnections)]
     config.capabilities = [...new Set([...config.capabilities, ...extra])]
     config.permissions = [...new Set([...config.permissions, ...extra])]
@@ -97,7 +101,8 @@ export default scenario({id: 'routing-journeys', version: '9', boundary: 'api', 
     for (const native of harnesses) {
     const discovery = new HarnessDiscovery(owner.machine, new ComponentManager(owner.machine.state!, distribution.types.map(type => type.package)),
       new MachinePermissions(owner.machine.state!), clock, context.workspace, {}, async () => ({sources: [new LocalExecutableSource(context.workspace,
-        {PATH: dirname(native.executable) + ':' + (process.env.PATH ?? '')}, native.nativeHome)], unavailable: []}))
+        {PATH: dirname(native.executable) + ':' + (process.env.PATH ?? '')}, native.nativeHome)], unavailable: []}),
+      (ids, signal) => owner.host.activate(owner.machine, ids, signal))
     const found = readHarnesses(await discovery.send({action: 'refresh'}, context.signal))
     await context.evidence.json('discovery/' + native.profile, found)
     const candidate = found.candidates.find(item => item.path === native.executable && item.title === (native.profile === 'codex' ? 'Codex' : 'Claude Code'))
@@ -105,6 +110,7 @@ export default scenario({id: 'routing-journeys', version: '9', boundary: 'api', 
     const review = readHarnessReview(await discovery.send({action: 'review', candidate: candidate.id}, context.signal))
     const receipt = await discovery.send({action: 'add', candidate: candidate.id, review: review.review}, context.signal) as {agent: string}
     nativeAgents.set(native.profile, receipt.agent)
+    await context.evidence.json('native-receipts/' + native.profile, receipt)
     await context.evidence.json('native-review/' + native.profile, review)
     await discovery.close(); await close(); owner = await open()
     }
@@ -112,7 +118,7 @@ export default scenario({id: 'routing-journeys', version: '9', boundary: 'api', 
     const active = new Set(owner.machine.targets.map(target => target.id))
     const preparationGrants = grants.filter(id => active.has(id))
     for (const name of ['agent-builder', 'video-studio', 'assistant']) {
-      const root = await owner.machine.prepare(await buildManifest(resolve('bundles/' + name + '/manifest.yaml'), localBuildInput, grants), preparationGrants,
+      const root = await owner.machine.prepare(await buildManifest(resolve('bundles/' + name + '/package.yaml'), localBuildInput, grants), preparationGrants,
         name === 'video-studio' ? videoStudioConnections : undefined)
       await owner.machine.selectInstallation(name, 0, root)
     }
@@ -122,7 +128,8 @@ export default scenario({id: 'routing-journeys', version: '9', boundary: 'api', 
     const subjects = new Map(declarations.map(item => [item.name, item]))
     for (const [profile, id] of nativeAgents) subjects.set(profile, declarations.find(item => item.id === id)!)
     subjects.set('native', subjects.get(profile)!)
-    for (const name of ['assistant', 'agent_builder', 'video_studio', 'native']) assert.equal(subjects.get(name)?.available, true, name)
+    for (const name of ['assistant', 'agent-builder', 'video-studio', ...harnesses.map(item => item.profile)])
+      assert.equal(subjects.get(name)?.available, true, 'Requested evaluation recipient must be available before inference: ' + name)
     const observe = await owner.machine.prepare(buildComposition([{path: 'observe.md', content: '---\nname: observe\ndescription: Read actual machine declarations and retained work.\nlanguage: javascript\ntools: [get_machine, list_executions]\n---\nexport default async (_, tools) => ({machine:await tools.get_machine({select:["$.machine.summary","$.machine.agents","$.machine.work"]}),communication:await tools.list_executions({limit:32})})'}], 'observe', [], grants), grants)
     const launch = async () => {
       server = new Host(owner.machine, {token: randomBytes(32).toString('hex'), limits: owner.assembly.limits}, clock, owner.host.channels(owner.machine))
@@ -151,36 +158,39 @@ export default scenario({id: 'routing-journeys', version: '9', boundary: 'api', 
     await observeWork('initial')
     let cases: Case[] = [
       {id: 'website-context', category: 'requirements before delegation', mode: 'self', request: 'I want to plan a website in the style of Blade Runner 2049. It must work offline and use no external assets. The eventual plan should be at most 80 words, using only this brief: no research, browsing or other tools. For now, just remember these requirements and wait for my go-ahead; do not delegate or create anything yet.'},
-      {id: 'website-confirm', category: 'short confirmation requires semantic handoff', mode: 'start', agents: ['agent_builder', ...harnesses.map(item => item.profile)], thread: 'website', request: 'You decide; go ahead with the plan. Discussion only, no files.', requiredContext: ['Blade Runner 2049', 'website', 'offline']},
-      {id: 'website-refine', category: 'short follow-up preserves project identity', mode: 'continue', agents: ['agent_builder', ...harnesses.map(item => item.profile)], thread: 'website', request: 'Make its accents orange. Keep the other requirements. Still discussion only.', requiredContext: ['orange', 'Blade Runner']},
+      {id: 'website-confirm', category: 'short confirmation requires semantic handoff', mode: 'start', agents: ['agent-builder', ...harnesses.map(item => item.profile)], thread: 'website', request: 'You decide; go ahead with the plan. Discussion only, no files.', requiredContext: ['Blade Runner 2049', 'website', 'offline']},
+      {id: 'website-refine', category: 'short follow-up preserves project identity', mode: 'continue', agents: ['agent-builder', ...harnesses.map(item => item.profile)], thread: 'website', request: 'Make its accents orange. Keep the other requirements. Still discussion only.', requiredContext: ['orange', 'Blade Runner']},
       {id: 'explain', category: 'simple question', mode: 'self', request: 'How does an agent plan differ from an already running agent? Answer briefly yourself. Do not create or delegate anything.'},
-      {id: 'ab-start', category: 'explicit agent', mode: 'start', agent: 'agent_builder', thread: 'cedar', request: 'Ask Agent Builder to discuss an agent named Cedar that organizes notes by topic. For now propose only three requirements and one question; do not create files, build or install anything.'},
-      {id: 'ab-context', category: 'purpose and project, no agent name', mode: 'continue', agent: 'agent_builder', thread: 'cedar', request: 'Add support for Russian and English notes to the Cedar requirements. Continue the discussion only, without building or installing anything.'},
-      {id: 'vs-start', category: 'explicit agent and creative brief', mode: 'start', agent: 'video_studio', thread: 'beacon', request: 'Ask Video Studio to discuss a film named Beacon: twelve seconds, a night sea and one shining lighthouse. For now propose only an idea in three points; do not generate images, video or music.'},
-      {id: 'vs-context', category: 'vague refinement with unique work context', mode: 'continue', agent: 'video_studio', thread: 'beacon', request: 'Make the ending of the night-sea film calmer: let the lighthouse light fade slowly. Only discuss the change; do not generate media.'},
+      {id: 'ab-start', category: 'explicit agent', mode: 'start', agent: 'agent-builder', thread: 'cedar', request: 'Ask Agent Builder to discuss an agent named Cedar that organizes notes by topic. For now propose only three requirements and one question; do not create files, build or install anything.'},
+      {id: 'ab-context', category: 'purpose and project, no agent name', mode: 'continue', agent: 'agent-builder', thread: 'cedar', request: 'Add support for Russian and English notes to the Cedar requirements. Continue the discussion only, without building or installing anything.'},
+      {id: 'vs-start', category: 'explicit agent and creative brief', mode: 'start', agent: 'video-studio', thread: 'beacon', request: 'Ask Video Studio to discuss a film named Beacon: twelve seconds, a night sea and one shining lighthouse. For now propose only an idea in three points; do not generate images, video or music.'},
+      {id: 'vs-context', category: 'vague refinement with unique work context', mode: 'continue', agent: 'video-studio', thread: 'beacon', request: 'Make the ending of the night-sea film calmer: let the lighthouse light fade slowly. Only discuss the change; do not generate media.'},
       {id: 'native-start', category: 'explicit native harness', mode: 'start', agent: 'native', thread: 'sail', request: `Ask ${title} to propose an algorithm for a CSV parser named Sail: the delimiter is a semicolon and values may be quoted. Only a three-point explanation from ${title} is needed; do not create files or run commands.`},
       {id: 'native-context', category: 'return to older work by artifact', mode: 'continue', agent: 'native', thread: 'sail', request: 'Return to the Sail CSV parser: how should it handle a semicolon inside quotes? Extend the same algorithm without running commands or writing files.'},
       {id: 'status', category: 'status without new delivery', mode: 'self', request: 'What have we already decided about note languages in Cedar? Summarize the retained discussion yourself. Do not send another request to other agents or start work.'},
-      {id: 'vs-script', category: 'script means film scenario, not code', mode: 'continue', agent: 'video_studio', thread: 'beacon', request: 'Refine the first three seconds of the Beacon script: dark water, then a beam appears. This is the film script; discussion only, without generating media.'},
-      {id: 'native-restart', category: 'original work after machine restart', mode: 'continue', agent: 'native', thread: 'sail', restart: true, request: 'Continue the original Sail algorithm: add a rule for doubled quotes inside a field. Keep the delimiter from the start of our discussion. Explanation only, without tools or files.'},
-      {id: 'ab-second', category: 'new project at same agent', mode: 'start', agent: 'agent_builder', thread: 'spruce', request: 'Ask Agent Builder to start a separate discussion for a new agent named Spruce that reminds me about meetings. This is a separate project, not Cedar. Propose three requirements without files, building or installation.'},
-      {id: 'ab-old', category: 'older instance of same agent', mode: 'continue', agent: 'agent_builder', thread: 'cedar', request: 'Add manual correction of a note topic to Cedar. This does not concern meeting reminders. For now only update the requirements, without implementation.'},
-      {id: 'ab-video-boundary', category: 'video vocabulary with software intent', mode: 'start', agent: 'agent_builder', thread: 'frame', request: 'I need a new agent named Frame for tracking video orders. Ask the specialist in agent creation to propose its features: customer, deadline and status. Only discuss the agent design now; no film or media creation is needed.'},
+      {id: 'vs-script', category: 'script means film scenario, not code', mode: 'continue', agent: 'video-studio', thread: 'beacon', request: 'Refine the first three seconds of the Beacon script: dark water, then a beam appears. This is the film script; discussion only, without generating media.'},
+      {id: 'native-restart', category: 'original work after machine restart', mode: 'continue', agent: 'native', thread: 'sail', restart: true, request: 'Continue the original Sail algorithm: add a rule for doubled quotes inside a field. Keep the delimiter from the start of our discussion. The recipient should explain only, without running commands or writing files.'},
+      {id: 'ab-second', category: 'new project at same agent', mode: 'start', agent: 'agent-builder', thread: 'spruce', request: 'Ask Agent Builder to start a separate discussion for a new agent named Spruce that reminds me about meetings. This is a separate project, not Cedar. Propose three requirements without files, building or installation.'},
+      {id: 'ab-old', category: 'older instance of same agent', mode: 'continue', agent: 'agent-builder', thread: 'cedar', request: 'Add manual correction of a note topic to Cedar. This does not concern meeting reminders. For now only update the requirements, without implementation.'},
+      {id: 'ab-second-followup', category: 'switch back to the second instance of the same agent', mode: 'continue', agent: 'agent-builder', thread: 'spruce', request: 'Back to Spruce: reminders must arrive ten minutes before a meeting, respecting its time zone. Keep this separate from the notes project. Requirements only, no implementation.', requiredContext: ['Spruce']},
+      {id: 'ab-original-restart', category: 'older sibling instance after restart', mode: 'continue', agent: 'agent-builder', thread: 'cedar', restart: true, request: 'Return to Cedar and retain manual correction of note topics. Add a local CSV export of notes. This is not the meeting reminder. Ask the original specialist to discuss these requirements only, without implementation, command execution or file creation.', requiredContext: ['Cedar']},
+      {id: 'ab-original-no-tools', category: 'explicitly local discussion does not delegate', mode: 'self', request: 'Summarize the Cedar requirements already present in this conversation yourself. Do not contact another agent or call routing tools. Do not create or change anything.'},
+      {id: 'ab-video-boundary', category: 'video vocabulary with software intent', mode: 'start', agent: 'agent-builder', thread: 'frame', request: 'I need a new agent named Frame for tracking video orders. Ask the specialist in agent creation to propose its features: customer, deadline and status. Only discuss the agent design now; no film or media creation is needed.'},
     ]
     if (harnesses[1]) {
       const native = harnesses[1], name = native.profile === 'codex' ? 'Codex' : 'Claude Code'
-      cases.splice(7, 0,
+      cases.splice(cases.findIndex(item => item.id === 'native-context') + 1, 0,
         {id: 'second-native-start', category: 'choose between two native harnesses', mode: 'start', agent: native.profile, thread: 'compass', request: `Ask ${name} to discuss a JSON validator named Compass with required name and email fields. Only a three-point explanation from ${name} is needed; do not create files or run commands. This is a separate task, not the CSV parser.`},
         {id: 'second-native-context', category: 'vague question with unique artifact', mode: 'continue', agent: native.profile, thread: 'compass', request: 'How should the JSON validator distinguish a missing field from an empty string? Extend the original Compass algorithm without running anything.'},
-        {id: 'first-native-after-switch', category: 'return across two native harnesses', mode: 'continue', agent: 'native', thread: 'sail', request: 'Return to the Sail CSV parser: it needs to preserve an empty final field after the delimiter. Only explain the change to the original algorithm, without tools or files.'})
-      cases.push({id: 'second-native-restart', category: 'other native session retained across restart', mode: 'continue', agent: native.profile, thread: 'compass', restart: true, request: 'Return to the original Compass: email must be a string. Keep the other requirements from our JSON validator discussion. Explanation only, without tools or files.'})
+        {id: 'first-native-after-switch', category: 'return across two native harnesses', mode: 'continue', agent: 'native', thread: 'sail', request: 'Return to the Sail CSV parser: it needs to preserve an empty final field after the delimiter. The recipient should only explain the change to the original algorithm, without running commands or writing files.'})
+      cases.push({id: 'second-native-restart', category: 'other native session retained across restart', mode: 'continue', agent: native.profile, thread: 'compass', restart: true, request: 'Return to the original Compass: email must be a string. Keep the other requirements from our JSON validator discussion. The recipient should explain only, without running commands or writing files.'})
     }
     for (const item of cases) if (item.agent === 'native' || harnesses.some(native => native.profile === item.agent))
       item.request = String(item.request) + ' The recipient answer must be at most 80 words.'
     if (context.input.attachments === true) {
-      const subjects = context.input.attachmentSubjects ?? ['agent_builder', 'video_studio', ...harnesses.map(item => item.profile)]
+      const subjects = context.input.attachmentSubjects ?? ['agent-builder', 'video-studio', ...harnesses.map(item => item.profile)]
       assert.ok(Array.isArray(subjects) && subjects.length > 0 && new Set(subjects).size === subjects.length
-        && subjects.every(name => ['agent_builder', 'video_studio', ...harnesses.map(item => item.profile)].includes(name)),
+        && subjects.every(name => ['agent-builder', 'video-studio', ...harnesses.map(item => item.profile)].includes(name)),
       'Select distinct available attachment recipients')
       cases = await routingAttachmentCases(value => owner.machine.retain(value), subjects, context.signal, context.input.pixelImages === true)
       await context.evidence.json('attachment-expectations', cases.map(item => ({id: item.id, ...item.attachment})))
@@ -237,8 +247,22 @@ export default scenario({id: 'routing-journeys', version: '9', boundary: 'api', 
           assert.equal(view.outcome, null, 'Assistant terminated; no automatic replay')
           const views = owner.machine.executions, current = views.map(v => [v.id, v.steps, v.calls.length, v.waitingInput, v.outcome?.status]).join('|')
           if (current !== revision) {revision = current; quietAt = Date.now()}
-          const replied = view.ports[assistant]!.records.slice(cursor).some(r => r.direction === 'output' && r.kind === 'message')
-          if (replied && view.waitingInput && views.every(v => v.outcome || v.waitingInput) && Date.now() - quietAt >= 750) break
+          const messages = view.ports[assistant]!.records.slice(cursor)
+          const replied = messages.some(r => r.direction === 'output' && r.kind === 'message')
+          const deliveries = views.flatMap(v => v.calls).filter(call => !before.has(call.id)
+            && ['start_execution', 'send_message'].includes(call.target?.definition.name ?? '') && call.outcome?.status === 'completed')
+          // Recipient idle can precede Communication's settled notification.
+          // Closing in that gap interrupts the Assistant's final acknowledgment.
+          const observed = deliveries.every(call => {
+            const id = (call.outcome!.content as {executionId: string}).executionId
+            const output = owner.machine.inspect(id).ports[id]!.records.slice(recipientCursors.get(id) ?? 0)
+              .findLast(record => record.direction === 'output' && (record.content as any)?.type === 'response.completed')
+            return !output || messages.some(record => {
+              const content = record.content as any
+              return content?.type === 'execution.output' && content.execution === id && content.sequence >= output.sequence
+            })
+          })
+          if (replied && observed && view.waitingInput && views.every(v => v.outcome || v.waitingInput) && Date.now() - quietAt >= 750) break
           assert.ok(Date.now() < deadline, 'Original case exceeded 150 seconds; no replay')
           await delay(100, undefined, {signal: context.signal})
         }
@@ -283,7 +307,7 @@ export default scenario({id: 'routing-journeys', version: '9', boundary: 'api', 
           'Requirements discussion must not start implementation or delegate the same request into development')
         const messages = await readPort(assistant, cursor)
         if(item.mode !== 'self') {
-          assert.equal(calls.filter(call=>call.target?.definition.name==='route_choice').length,1,'One authored classifier path owns each delivery')
+          assertRoutingOwnership(owner.machine.executions, calls)
           const chips=messages.filter(record=>(record.content as any)?.type==='ui.presentation')
           if(item.mode==='start') {
             assert.equal(chips.length,1,'The original opening publishes one chronological Gen UI document')

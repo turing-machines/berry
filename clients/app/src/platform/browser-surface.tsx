@@ -1,16 +1,7 @@
+import type {BrowserSurfaceProps} from './contracts.ts'
 import { useEffect, useRef, useState } from 'react'
 
 export const embeddedBrowserSupported = !!window.berry?.browser
-
-export type Frame = Readonly<{ pageId: string; data: string; width: number; height: number }>
-export type BrowserSurfaceProps = {
-  frame: Frame | undefined
-  embedded: boolean
-  visible: boolean
-  disabled: boolean
-  send(command: Record<string, string | number>): void
-  resize(width: number, height: number): void
-}
 
 // Page pixels never execute in the client renderer or inherit its credentials.
 export function BrowserSurface(props: BrowserSurfaceProps) {

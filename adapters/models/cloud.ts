@@ -1,6 +1,6 @@
 import {GatewayClient, GatewayFailure, type GenerationProfile, type ChatSubmission, type Replay, type OperationPage} from '@berry/cloud-client/gateway'
 import {ResponsesStream} from '@berry/cloud-client/responses'
-import {ChatStream, readChatInput} from '@berry/cloud-client/chat'
+import {ChatStream, readChatInput, readChatReasoning} from '@berry/cloud-client/chat'
 import {GenerationResource, type ModelAccess} from '../../machine/models/resource.ts'
 import type {GenerationDescriptor} from '../../machine/models/descriptor.ts'
 import {readGeneration, type GenerationInput, type GenerationResult} from '../../machine/models/generation.ts'
@@ -64,7 +64,7 @@ export class CloudGeneration extends GenerationResource {
       inputTokens: this.#profile.contextTokens, outputTokens: this.#profile.outputTokens,
       recovery: 'Read the original Cloud operation; missing output never permits resubmission.'}
   }
-  prepare(input: GenerationInput, settings: Readonly<Record<string, Json>>): Json {
+  prepare(input: GenerationInput, settings: Readonly<Record<string, Json>>, contextChanged = false): Json {
     if (this.unavailable) throw new Error(this.unavailable)
     validateValue(settings, this.descriptor.settings)
     const max = settings.max_output_tokens
@@ -83,6 +83,13 @@ export class CloudGeneration extends GenerationResource {
           if (!turn.response.calls.some(call => call.id === item.call_id && call.error) || !turn.results.some(result => result.id === item.call_id && result.outcome.status === 'failed')) throw new Error('Malformed function continuation requires its recorded rejection')
           return {...item, arguments: JSON.stringify({invalid_json_arguments: item.arguments})}
         })
+      }
+      const original = turn.response.continuation
+      if (contextChanged && isObject(original) && original.reasoning_details != null
+        && (!Array.isArray(original.reasoning_details) || original.reasoning_details.some(detail =>
+          !isObject(detail) || detail.type !== 'reasoning.text' || typeof detail.text !== 'string'
+          || Object.keys(detail).some(key => !['type', 'text', 'format', 'index'].includes(key))))) {
+        throw new Error('Context edit cannot replay Cloud reasoning under a changed prefix')
       }
       const message = replayContinuation(turn)
       if (!isObject(message) || message.role !== 'assistant') throw new Error('Cloud text continuation requires its original assistant message')
@@ -185,6 +192,8 @@ export class CloudGeneration extends GenerationResource {
     const message = choice.message
     if (message.content !== null && typeof message.content !== 'string') return undefined
     if (message.refusal !== undefined && message.refusal !== null && typeof message.refusal !== 'string') return undefined
+    let reasoning: Record<string, unknown>
+    try {reasoning = readChatReasoning(message)} catch {return undefined}
     let text = (message.content ?? '') + (message.refusal ?? '')
     const status: GenerationResult['status'] = message.refusal || choice.finish_reason === 'content_filter' ? 'refused'
       : choice.finish_reason === 'stop' ? 'completed' : choice.finish_reason === 'tool_calls' ? 'tool_calls' : 'incomplete'
@@ -205,7 +214,7 @@ export class CloudGeneration extends GenerationResource {
     let error: string | undefined
     if (status === 'completed' && request.output) try {text = outputText(text, request.output)} catch (cause) {error = (cause as Error).message}
     const result = readGeneration({status, text, calls, ...(error ? {error} : {}),
-      continuation: {role: 'assistant', content: message.content, ...(wire.length ? {tool_calls: wire} : {})},
+      continuation: {role: 'assistant', content: message.content, ...reasoning, ...(wire.length ? {tool_calls: wire} : {})},
       usage: normalizeUsage((body.usage ?? null) as Json, ['prompt_tokens', 'completion_tokens']),
       metadata: {model: body.model, finish_reason: choice.finish_reason, cloud: evidence},
       ...(status === 'incomplete' && choice.finish_reason === 'length' ? {incomplete_details: {reason: 'max_output_tokens'}} : {})})

@@ -1,0 +1,5 @@
+kind: component
+name: berry/openrouter
+version: "2"
+component:
+  module: ./component.ts#OpenRouterComponent

@@ -37,11 +37,11 @@ export function readInstallationConnections(value: unknown): InstallationConnect
   if (!Object.keys(selected).length) return undefined
   return selected as InstallationConnections
 }
-export type CompositionLoader = ((read: (ref: string) => Json, root: string, permissions: readonly string[], resources: readonly Binding[], expected?: readonly Target[], captures?: ReadonlyMap<string, Json>, connections?: InstallationConnections) => BoundComposition) & {
+export type CompositionLoader = ((read: (ref: string) => Json, root: string, permissions: readonly string[], resources: readonly Binding[], expected?: readonly Target[], captures?: ReadonlyMap<string, Json>, connections?: InstallationConnections) => BoundComposition | Promise<BoundComposition>) & {
   // Presentation metadata comes from the retained composition, independently of
   // whether its resources can currently bind. Exports alone imply no launcher.
   describe?(read: (ref: string) => Json, root: string): CompositionDescription
-  inspect?(read: (ref: string) => Json, root: string, resources: readonly Binding[], connections?: InstallationConnections): CompositionRequirements | undefined
+  inspect?(read: (ref: string) => Json, root: string, resources: readonly Binding[], connections?: InstallationConnections): CompositionRequirements | undefined | Promise<CompositionRequirements | undefined>
 }
 export type Installation = Readonly<{
   implementation: 'installation-v1'
@@ -220,7 +220,7 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
             const target = expected.get(binding.id)
             return target ? candidates.get(target)?.implementation ?? binding : binding
           })
-          const bound = load(ref => content.get(ref), installation.composition.$ref, installation.permissions, Object.freeze([...resources, ...missing]), installation.bindings, captures, installation.connections)
+          const bound = await load(ref => content.get(ref), installation.composition.$ref, installation.permissions, Object.freeze([...resources, ...missing]), installation.bindings, captures, installation.connections)
           const rebound = new Map(bound.bindings.map(binding => [binding.id, targetOf(binding)]))
           const changed = installation.bindings.filter(target => !rebound.has(target.id) || address(rebound.get(target.id)) !== address(target))
           // A derived Step identity can change with its dependencies. Prefer a
@@ -416,13 +416,13 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
   async prepare(bytes: Uint8Array, permissions: readonly string[], connections?: InstallationConnections): Promise<string> {
     const grants = immutable(permissions), selected = readInstallationConnections(connections)
     const {memory, root} = importBundle(bytes)
-    return this.#history.transaction(transaction => this.#accept(transaction, this.#candidate(memory, root, grants, selected)))
+    return this.#history.transaction(async transaction => this.#accept(transaction, await this.#candidate(memory, root, grants, selected)))
   }
 
-  #candidate(memory: Memory, root: string, grants: readonly string[], selected?: InstallationConnections): Candidate {
+  async #candidate(memory: Memory, root: string, grants: readonly string[], selected?: InstallationConnections): Promise<Candidate> {
       if (!this.#load) throw new Error('No composition loader is configured')
       const content = packageContent(ref => memory.get(ref), root)
-      const bound = this.#load(ref => memory.get(ref), content.root, grants, Object.freeze(this.#bindings.implementations), undefined, undefined, selected)
+      const bound = await this.#load(ref => memory.get(ref), content.root, grants, Object.freeze(this.#bindings.implementations), undefined, undefined, selected)
       const installed = description(content.root, grants, bound, content.package ? root : undefined, selected), id = memory.put(installed)
       const projection = describe(this.#load, ref => memory.get(ref), installed, content.package)
       const publish = this.#bindings.prepare(bound.bindings)
@@ -450,7 +450,7 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
         if (this.#selections.get(selected.id)?.version !== selected.version) return
         const memory = await this.#history.load(selected.root!)
         let candidate
-        try {candidate = this.#candidate(memory, selected.root!, selected.permissions!, selected.connections)}
+        try {candidate = await this.#candidate(memory, selected.root!, selected.permissions!, selected.connections)}
         catch (error) {
           const pending = this.#pending.get(selected.id)!
           this.#pending.set(selected.id, immutable({...pending, reason: error instanceof Error ? error.message : 'Installation could not be prepared'}))
@@ -469,7 +469,7 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
     const content = await this.#history.load(root)
     const packaged = packageContent(ref => content.get(ref), root)
     if (!packaged.package) throw new Error('Choose a packaged Berry bundle with a name and version')
-    const inspected = this.#load?.inspect?.(ref => content.get(ref), packaged.root, this.#bindings.implementations, selected)
+    const inspected = await this.#load?.inspect?.(ref => content.get(ref), packaged.root, this.#bindings.implementations, selected)
     const needs = inspected ?? (!packaged.package.agents && !selected ? {permissions: [], problems: [], exports: []} : undefined)
     if (!needs) throw new Error('This machine cannot inspect the composition’s installation requirements')
     const missing = Object.entries(packaged.package.agents ?? {}).filter(([, agent]) => !needs.exports.includes(agent.entry))

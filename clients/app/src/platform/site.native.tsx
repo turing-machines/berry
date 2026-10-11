@@ -2,7 +2,7 @@ import {useEffect, useMemo, useRef, useState} from 'react'
 import {Text, View} from 'react-native'
 import {WebView} from 'react-native-webview'
 import {randomUUID} from 'expo-crypto'
-import type {Json} from '../../../../machine/memory/value.ts'
+import type {SiteViewProps} from './contracts.ts'
 import {uiHeight, useUIAppearance} from '../ui-appearance.ts'
 import {nativeDocument} from './native-document.ts'
 import {scriptValue} from '../../../../utils/html.ts'
@@ -11,10 +11,7 @@ import {formatUnavailable} from '../presentation.ts'
 
 const origin = 'https://berry-native.invalid'
 
-export function SiteView({url, name, format, inline=false, onResize, bridge}: {
-  url: string; name: string; format?: string | undefined; inline?: boolean; initial?: Json | undefined;
-  onResize?: ((height: number) => void) | undefined; bridge?: ((command: unknown) => Promise<Json>) | undefined
-}) {
+export function SiteView({url, name, format, inline=false, onResize, bridge}: SiteViewProps) {
   const nonce = useMemo(randomUUID, [url])
   const document = useMemo(() => nativeDocument(url, nonce), [url, nonce])
   const frame = useRef<WebView>(null), alive = useRef<string | undefined>(nonce)

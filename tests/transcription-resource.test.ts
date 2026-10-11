@@ -78,7 +78,7 @@ test('model admission captures exact validated owners and rejects undeclared mod
     }}], resources: () => [collision]},
   ]
   const declaration = join(directory, 'assembly.yaml')
-  await writeFile(declaration, stringify({packages: cases.map(({id}) => ({package: id + '@1'})), entry: null,
+  await writeFile(declaration, stringify({packages: Object.fromEntries(cases.map(({id}) => [id, {version: '1'}])), entry: null,
     permissions: [original.id, foreign.id, undeclared.id, collision.id], limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
   const bytes = await buildAssembly(declaration)
   const host = await new HostComponents(undefined, undefined, assemblyConfiguration(bytes), cases.map(item => ({targets: item.targets,
@@ -124,7 +124,7 @@ test('a profile exports only its captured declared value while extra model resou
     }}, resources: [hidden], close: async () => {closed++}}
   }}
   const declaration = join(directory, 'assembly.yaml')
-  await writeFile(declaration, stringify({packages: [], entry: null, permissions: [declared.id, hidden.id],
+  await writeFile(declaration, stringify({packages: {}, entry: null, permissions: [declared.id, hidden.id],
     limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
   const bytes = await buildAssembly(declaration)
   let storage = new MemoryStore()
@@ -281,7 +281,7 @@ test('a packaged transcription owner supplies code and offered Tools through one
   const url = 'http://127.0.0.1:' + (server.address() as {port: number}).port, state = join(directory, 'machine')
   const vault = new SecretVault(state + '.secrets'); await vault.set('MODEL', 'controlled-model-key', [url])
   const declaration = join(directory, 'assembly.yaml')
-  await writeFile(declaration, stringify({packages: [{package: 'berry/vault@1'}, {package: 'fixture@1'}], entry: null,
+  await writeFile(declaration, stringify({packages: {"berry/vault": {version: "1"}, "fixture": {version: "1"}}, entry: null,
     permissions: ['speech.transcribe', 'fixture.text'], limits: {calls: 12, steps: 24, concurrency: 2, timeout: 10000}}))
   const bytes = await buildAssembly(declaration)
   let storage = new MemoryStore()

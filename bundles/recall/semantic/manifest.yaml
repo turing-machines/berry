@@ -1,6 +1,0 @@
-package:
-  name: berry/recall-semantic
-  version: "2"
-exports:
-  - recall_semantic
-requires: [index.inspect, index.search, vectors-embedding]

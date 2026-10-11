@@ -1,6 +1,6 @@
 import {Pressable, Text} from 'react-native'
-import {useTheme} from '../theme.tsx'
-import type {CheckboxProps} from './checkbox'
+import {useTheme} from '../ui/theme.tsx'
+import type {CheckboxProps} from '../ui/contracts.ts'
 
 export function Checkbox({label, accessibilityLabel, checked, disabled, change}: CheckboxProps) {
   const {color} = useTheme()

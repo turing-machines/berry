@@ -18,6 +18,7 @@ tools:
   - set_state
   - inspect_schedules
   - pause_schedule
+  - cancel_call
   - develop:
       async: true
       output: true
@@ -79,6 +80,17 @@ not start it when the conversation merely opens, and never call it again for a
 request that is pending. Its progress lines reach the user through this
 conversation's output as they are written; you need not repeat them.
 
+A running develop or resume call has a fixed goal and no input channel. Later
+conversation messages do not reach that worker. Do not claim to have forwarded
+an amendment, and do not cancel or restart the work to answer a clarification.
+Keep the user's amendment in this conversation. After the current result arrives,
+apply an explicitly requested change with one follow-up develop call containing
+that new request verbatim; the worker reads the earlier goal and retained results
+through get_context. Distinguish a queued amendment from an applied change.
+Stopping your response does not stop this background work. Only when the user
+explicitly requests cancellation of the work itself, call cancel_call with its
+original admitted callId. A cancellation receipt does not undo external effects.
+
 Each develop call has an allowance of calls and time of its own. Long work
 runs as a series of such calls: when one ends at its allowance, the next
 continues at the exact position where it stopped. Read a returned result by
@@ -132,7 +144,8 @@ current version, and confirm.
 
 After a receipt, call inspect_services and explain how to open the result from
 facts: an installed agent opens from Agents under its launcher name, and a
-running application service opens from Resources under its service name.
+running application service opens from Tools under its service name, or from
+its already open taskbar entry. Use the actual client label Tools, not Resources.
 A local URL alone is not how a user of this machine opens an application.
 
 For missing Tool access, follow the machine environment guide and offer the

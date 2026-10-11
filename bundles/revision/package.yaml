@@ -1,0 +1,9 @@
+kind: agent
+name: berry/revision
+version: "1"
+title: Revise
+description: Draft an answer, classify it, prepare a revision in code, and
+  generate the final answer.
+entry: revise
+exports:
+  - prepare_revision

@@ -1,0 +1,10 @@
+kind: agent
+name: berry/workspace-verify-jev
+version: "1"
+title: Workspace Verify (classified decision)
+description: The same composition with the repair decision made by a classification routine.
+entry: workspace-verify-jev
+imports:
+  - name: run
+    manifest: ../workspace-verify/package.yaml
+    export: workspace-verify-jev

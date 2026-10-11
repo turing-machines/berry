@@ -57,7 +57,7 @@ export function cloudCallWindows(duration = false) {return scenario({id: duratio
       account: 'ordinary-signup-and-local-enrollment', expectedRelayAddress})
     const client = await DesktopDriver.open(context, {credentials: [],
       observerCredentials: ['BERRY_CLOUD_ENROLLMENT_KEY', 'BERRY_CLOUD_ACCEPTANCE_PASSWORD'],
-      account: 'external', assembly: {path: 'assemblies/assistant.yaml', budgetUSD: '0'}})
+      account: 'external', assembly: {path: 'assemblies/assistant/machine.yaml', budgetUSD: '0'}})
     await client.run('evals/journeys/cloud-call.ts', {origin, enrollmentId, desktop, duration})
   },
   graders: [{id: 'packaged-funded-call', version: '2', required: true, async assess(evidence) {

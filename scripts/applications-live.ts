@@ -135,8 +135,8 @@ export default async function(input, tools) { return tools[input.target](input.a
         const resources = authored.files.map(file => ({uri: `file:///${file.path}`, mimeType: file.mimeType, path: '../' + file.path}))
           for (const file of authored.files) await workspace.write(file.path, file.text, undefined, new AbortController().signal)
           for (const source of authored.sources) await workspace.write('native/' + source.path, source.content, undefined, new AbortController().signal)
-          await workspace.write('native/manifest.yaml', stringify({exports: authored.entry ? [authored.entry] : [], resources}), undefined, new AbortController().signal)
-          const built = await call('build_agent', {manifest: 'native/manifest.yaml'})
+          await workspace.write('native/package.yaml', stringify({exports: authored.entry ? [authored.entry] : [], resources}), undefined, new AbortController().signal)
+          const built = await call('build_agent', {manifest: 'native/package.yaml'})
         installation = (await call('prepare_agent', {root: built.root, permissions: authored.requirements})).root
         await boot()
         const runtimeRequests = requests

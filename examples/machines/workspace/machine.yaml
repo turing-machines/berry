@@ -1,0 +1,40 @@
+models:
+  preference:
+    - openrouter-grok-4.7
+entry: berry/workspace
+permissions:
+  - openrouter-grok-4.7
+  - create_directory
+  - delete_path
+  - list_directory
+  - read_text_file
+  - read_media_file
+  - write_file
+  - edit_file
+  - exec
+  - write_stdin
+limits:
+  calls: 32
+  steps: 64
+  concurrency: 2
+  timeout: 180000
+capabilities:
+  - create_directory
+  - delete_path
+  - list_directory
+  - read_text_file
+  - read_media_file
+  - write_file
+  - edit_file
+  - exec
+  - write_stdin
+packages:
+  berry/vault:
+    version: "1"
+  berry/local-computer:
+    version: "2"
+  berry/openrouter:
+    version: "2"
+  berry/workspace:
+    version: "1"
+    source: ../../../bundles/workspace/package.yaml

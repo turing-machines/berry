@@ -4,7 +4,7 @@ import type {ModelProvider} from '../machine/models/provider.ts'
 import type {ModelOperationResource} from '../machine/models/resource.ts'
 import type {ModelCatalog} from '../machine/models/catalog.ts'
 import type {ConfiguredExecutions} from './communication.ts'
-import type {HostConfiguration} from './distribution.ts'
+import type {HostConfiguration} from './machine-config.ts'
 import type {AudioAttachments} from '../machine/audio-attachment.ts'
 import type {Target} from '../machine/control/call.ts'
 
@@ -22,7 +22,7 @@ export interface MachineComponents {
   observeModels?(machine: Machine, catalog: ModelCatalog): void
   unavailable?(machine: Machine): readonly string[]
   environment?(machine: Machine): ReadonlyMap<string, string>
-  permissions?(machine: Machine): readonly string[]
+  permissions?(machine: Machine): readonly string[] | Promise<readonly string[]>
   bindingsFor?(machine: Machine, bindings: readonly Binding[], expected: readonly Target[]): readonly Binding[]
   release?(machine: Machine): Promise<void>
 }

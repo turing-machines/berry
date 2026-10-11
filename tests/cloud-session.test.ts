@@ -174,7 +174,7 @@ test('an observed Cloud quota limit stops capture cleanly without fabricating mi
 
 test('the shipped Cloud call prepares only against an explicitly granted account-funded session and can end before listening', async t => {
   const f = await fixture(t), runtime = new JavaScript()
-  const grants = ['rtc.open_audio', 'read_call', 'send_call', 'cancel_call', f.descriptor.connection]
+  const grants = ['webrtc-audio.open_audio', 'read_call', 'send_call', 'cancel_call', f.descriptor.connection]
   const direct = new GeminiLiveResource(geminiLiveDescriptor('personal', 'conversation'), 'unused-personal-key', clock, f.content, {identity: 'personal'})
   const catalog = new ModelCatalog([direct, f.resource], [direct.descriptor.connection, f.descriptor.connection])
   const selector = {select: {operation: 'generation', interaction: 'session', funding: 'account-quota'}} as const
@@ -182,9 +182,9 @@ test('the shipped Cloud call prepares only against an explicitly granted account
   assert.equal(catalog.resolve(selector, needs).descriptor.connection, f.descriptor.connection)
   assert.throws(() => new ModelCatalog([direct]).resolve(selector, needs), /No configured model/)
   let opened = 0, closed = 0
-  const source: Binding = {id: 'rtc.open_audio', version: 'controlled-source',
+  const source: Binding = {id: 'webrtc-audio.open_audio', version: 'controlled-source',
     port: {input: true, output: true, limits: {messages: 8, bytes: 8192, pending: 1}}, tool: {
-      definition: {name: 'rtc.open_audio', description: 'Open one controlled audio source'},
+      definition: {name: 'webrtc-audio.open_audio', description: 'Open one controlled audio source'},
       async execute(_input, call) {
         opened++
         await call.port!.emit({id: 'ready', kind: 'message', content: {type: 'audio.ready'}})
@@ -196,7 +196,7 @@ test('the shipped Cloud call prepares only against an explicitly granted account
   const machine = await compose(new MemoryStore(), owner => [source, ...catalog.bindings, ...new Communication(owner, clock, grants).bindings],
     6, {clock, load: compositionLoader(catalog, grants, runtime)})
   t.after(async () => {await machine.close(); await runtime.close()})
-  const bundle = await buildFile(fileURLToPath(new URL('../bundles/cloud-call/manifest.yaml', import.meta.url)), grants)
+  const bundle = await buildFile(fileURLToPath(new URL('../bundles/cloud-call/package.yaml', import.meta.url)), grants)
   await assert.rejects(machine.prepare(bundle, grants.filter(value => value !== f.descriptor.connection)), /No configured model|not granted|permission/)
   const prepared = await machine.prepare(bundle, grants)
   const id = await machine.invoke(prepared, 'call', {milliseconds: 1000}, {calls: 32, steps: 64, concurrency: 6, deadline: Date.now() + 5000})
@@ -213,9 +213,9 @@ for (const ending of ['input', 'drain', 'end', 'loss', 'timeout', 'duration', 'r
   const outputCredit = Promise.withResolvers<void>()
   void outputCredit.promise.catch(() => {})
   class Audio extends RealtimeAudioResource {
-    readonly name = 'rtc'; readonly version = '1'
+    readonly name = 'webrtc-audio'; readonly version = '1'
     active = new Map<string, RealtimeAudioConnection>()
-    constructor() {super('rtc', 'audio', 'controlled-cloud-call-audio')}
+    constructor() {super('webrtc-audio', 'audio', 'controlled-cloud-call-audio')}
     async validate() {}
     connection(id: string) {return this.active.get(id)}
     async start(id: string, _args: Json, signal: AbortSignal): Promise<RealtimeAudioConnection> {
@@ -252,13 +252,13 @@ for (const ending of ['input', 'drain', 'end', 'loss', 'timeout', 'duration', 'r
     content, {identity: 'controlled-account-call'}, true)
   const catalog = new ModelCatalog([resource], [], {bind: (...args) => usage.bind(...args), observe: (...args) => usage.observe(...args)},
     (scope, signal) => audioAttachments(machine, [audio])(scope, signal))
-  const grants = ['rtc.open_audio', 'read_call', 'send_call', 'cancel_call', f.descriptor.connection]
+  const grants = ['webrtc-audio.open_audio', 'read_call', 'send_call', 'cancel_call', f.descriptor.connection]
   machine = await compose(store, owner => {
     usage = new Usage(owner.state!, 0, '0')
     return [...catalog.bindings, realtimeAudioBinding(audio), ...new Communication(owner, clock, grants).bindings]
   }, 6, {clock, load: compositionLoader(catalog, grants, runtime)})
   t.after(async () => {await machine.close(); await runtime.close()})
-  const bundle = await buildFile(fileURLToPath(new URL('../bundles/cloud-call/manifest.yaml', import.meta.url)), grants)
+  const bundle = await buildFile(fileURLToPath(new URL('../bundles/cloud-call/package.yaml', import.meta.url)), grants)
   const prepared = await machine.prepare(bundle, grants)
   const id = await machine.invoke(prepared, 'call', {milliseconds: 1280}, {calls: 64, steps: 256, concurrency: 6, deadline: Date.now() + 10000})
   await machine.send(id, {id: 'controlled-participant-connected', content: {type: 'connected'}})

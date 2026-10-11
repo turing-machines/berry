@@ -16,7 +16,7 @@ import type { Json } from '../machine/memory/value.ts'
 if (!process.env.OPENROUTER_API_KEY) throw new Error('OPENROUTER_API_KEY is required')
 const javascript = new JavaScript()
 try {
-  const grants = ['openrouter-haiku', 'openrouter-jev']
+  const grants = ['openrouter-grok-4.7', 'openrouter-jev']
   let requests = 0
   const send: typeof fetch = async (url, init) => {
     if (++requests > 8) throw new Error('Live import witness exceeded eight provider attempts')
@@ -35,7 +35,7 @@ try {
     source('check', { language: 'javascript', tools: ['classify'] }, `export default async function(input, tools) { const value=await tools.classify(input); return value.done >= 0.8 ? 'DONE' : 'PENDING' }`),
   ], null, ['check'])
   const imports = [{ name: 'judge', bundle: library, export: 'check' }]
-  const native = buildComposition([source('assistant', { model: { provider: 'openrouter', id: 'anthropic/claude-haiku-4.5', max_output_tokens: 256 }, tools: ['judge'] },
+  const native = buildComposition([source('assistant', { model: { provider: 'openrouter', id: 'x-ai/grok-4.7', max_output_tokens: 256 }, tools: ['judge'] },
     `Call judge exactly twice in one tool-call batch, passing each case as a text argument in this order:
 1. ${complete}
 2. ${incomplete}

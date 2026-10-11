@@ -10,6 +10,7 @@
 !bundles/**
 !composition/**
 !assemblies/**
+!distribution.yaml
 !clients/ui-kit/**
 !vendor/berry-cloud-client-0.1.0.tgz
 **/.git

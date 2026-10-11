@@ -1,3 +1,4 @@
+import {Notice} from '../ui/notice.tsx'
 import {useEffect, useRef, useState} from 'react'
 import {ScrollView, Text, TextInput, View} from 'react-native'
 import type {Api, Preparation, ExecutionStatus} from '../../../shared/api.ts'
@@ -8,9 +9,9 @@ import type {Schema} from '../../../../machine/control/tool-definition.ts'
 import {readComponents, readCorpus, type CorpusPage, type RetrievalResult} from '../../../../server/observations.ts'
 import {immutable} from '../../../../server/protocol.ts'
 import {useResource} from '../resource.ts'
-import {useTheme} from '../theme.tsx'
-import {Button} from './button.tsx'
-import {Details} from './collection.tsx'
+import {useTheme} from '../ui/theme.tsx'
+import {Button} from '../ui/button.tsx'
+import {Details} from '../ui/collection.tsx'
 import {ConfigurationForm, initialConfiguration} from './configuration-form.tsx'
 import {uiStorage} from '../platform/ui-storage'
 import {isObject} from '../../../../utils/object.ts'
@@ -210,6 +211,6 @@ export function RetrievalPane({api, view, environment, close}: {
       <Details><Text selectable style={{color: color.muted}}>Request: {operation.requestId}{'\n'}Execution: {operation.executionId ?? 'Unconfirmed'}</Text></Details>
       <Text style={{color: color.secondary}}>Closing this view does not cancel accepted work. An uncertain outcome is not a reason to repeat inference.</Text>
     </View>}
-    {!!(error || observed.error) && <Text accessibilityRole="alert" style={{color: color.danger}}>{error || observed.error}</Text>}
+    {!!(error || observed.error) && <Notice>{error || observed.error}</Notice>}
   </ScrollView>
 }

@@ -1,10 +1,12 @@
+import {Notice} from '../ui/notice.tsx'
 import {useEffect, useState} from 'react'
-import {Text, TextInput, View} from 'react-native'
+import {Text, View} from 'react-native'
+import {TextField} from '../ui/text-field.tsx'
 import {setStringAsync} from '../platform/clipboard.ts'
 import type {Mailbox, MailboxAccess} from '@berry/cloud-client/mailboxes'
 import type {AccountController} from '../account.ts'
-import {useTheme} from '../theme.tsx'
-import {Button} from './button.tsx'
+import {useTheme} from '../ui/theme.tsx'
+import {Button} from '../ui/button.tsx'
 import {Checkbox} from '../platform/checkbox'
 
 function Permission({mailbox, machine, permission, label, account, disabled}: {mailbox: string; machine: string;
@@ -27,7 +29,7 @@ function Permission({mailbox, machine, permission, label, account, disabled}: {m
       <Checkbox label="Read" accessibilityLabel={`Read: ${label}`} checked={read} disabled={disabled} change={() => change(!read, send)} />
       <Checkbox label="Send" accessibilityLabel={`Send: ${label}`} checked={send} disabled={disabled} change={() => change(read, !send)} />
     </View>
-    {stale && <><Text accessibilityRole="alert" style={{color: color.danger}}>Permissions changed elsewhere. Review the saved access before editing again.</Text>
+    {stale && <><Notice>Permissions changed elsewhere. Review the saved access before editing again.</Notice>
       <Button label={`Use saved access: ${label}`} disabled={disabled} onPress={() => setDraft(null)} /></>}
     <Button label="Save access" accessibilityLabel={`Save access: ${label}`} disabled={disabled || stale || mode === current}
       onPress={() => {void account.act({action: 'mail-access', id: mailbox, machineId: machine, expectedRevision: draft?.revision ?? revision, mode})}} />
@@ -57,12 +59,10 @@ function MailboxCard({box, account}: {box: Mailbox; account: AccountController})
     {!!box.aliases.length && <View style={{gap: 4}}><Text style={{color: color.secondary}}>Previous addresses for this mailbox</Text>
       {box.aliases.map(alias => <Text selectable key={alias} style={{color: color.ink}}>{alias}</Text>)}
     </View>}
-    <Text style={{color: color.ink}}>Address name</Text>
-    <TextInput accessibilityLabel={`Address name: ${box.address}`} value={name} onChangeText={name => setDraft({name, revision: draft?.revision ?? box.revision})} autoCapitalize="none" autoCorrect={false}
-      editable={!disabled} maxLength={32} style={{padding: 12, borderRadius: 8, borderWidth: 1, borderColor: color.border, color: color.ink, backgroundColor: color.surface}} />
-    <Text style={{color: color.secondary}}>3–32 letters, digits or internal hyphens. Previous names stay attached to this mailbox.</Text>
+    <TextField label="Address name" accessibilityLabel={`Address name: ${box.address}`} value={name} onChangeText={name => setDraft({name, revision: draft?.revision ?? box.revision})} autoCapitalize="none" autoCorrect={false}
+      editable={!disabled} maxLength={32} description="3–32 letters, digits or internal hyphens. Previous names stay attached to this mailbox." />
     {changed && <Text style={{color: valid ? color.ink : color.danger}}>New address: {normalized}@{box.domain}</Text>}
-    {stale && <><Text accessibilityRole="alert" style={{color: color.danger}}>The address changed elsewhere. Your edited name is still here.</Text>
+    {stale && <><Notice>The address changed elsewhere. Your edited name is still here.</Notice>
       <Button label="Review current address" disabled={disabled} onPress={() => setDraft(null)} /></>}
     <Button label="Save address" accessibilityLabel={`Save address: ${box.address}`} disabled={disabled || stale || !valid || !changed}
       onPress={() => {void account.act({action: 'mail-rename', id: box.id, expectedRevision: draft?.revision ?? box.revision, handle: normalized})}} />

@@ -47,14 +47,14 @@ export async function runTask(config: Configuration, keys: Readonly<{ openrouter
   try {
     const selected = config.assembly ?? 'workspace'
     if (!assemblies.includes(selected)) throw new Error('Unknown benchmark assembly: ' + selected)
-    const declaration = parseYaml(readFileSync(resolve(root, `assemblies/${selected}.yaml`), 'utf8'), 'Invalid workspace assembly') as Record<string, unknown>
+    const declaration = parseYaml(readFileSync(resolve(root, `examples/machines/${selected}/machine.yaml`), 'utf8'), 'Invalid workspace assembly') as Record<string, unknown>
     const previous = declaration.models as {preference: string[]}
     const kept = previous.preference.includes(classifier) ? [classifier] : []
     const classifiers = describeModels([new OpenRouterComponent()], kept).models
     const allowed = new Set([config.model, ...classifiers.map(model => model.id)])
     declaration.models = { preference: [config.connection, ...kept] }
-    declaration.packages = (declaration.packages as {package: string}[]).map(item => ({...item,
-      package: item.package.startsWith('.') ? resolve(root, 'assemblies', item.package) : item.package}))
+    declaration.packages = Object.fromEntries(Object.entries(declaration.packages as Record<string, {source?: string}>).map(([name, item]) =>
+      [name, {...item, ...(item.source ? {source: resolve(root, 'examples/machines', selected, item.source)} : {})}]))
     declaration.permissions = [...(declaration.permissions as string[]).filter(id => !previous.preference.includes(id)), config.connection, ...kept]
     declaration.limits = { calls: config.calls, steps: config.steps, concurrency: 2, timeout: Math.max(1, config.deadline - Date.now()) }
     const assemblyPath = resolve(config.logs, 'assembly.yaml')

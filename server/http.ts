@@ -409,13 +409,14 @@ export class Server {
         json(await this.#agents.workspace(id))
       } else if (resource === 'executions' && id && action === 'status' && request.method === 'GET') {
         try { json(this.#machine.status(id) satisfies ExecutionStatus) } catch { throw new HTTPError(404, 'Execution not found') }
-      } else if (resource === 'executions' && id && (request.method === 'GET' && action === undefined || request.method === 'POST' && action === 'cancel')) {
+      } else if (resource === 'executions' && id && (request.method === 'GET' && action === undefined || request.method === 'POST' && (action === 'cancel' || action === 'interrupt'))) {
         try { this.#machine.inspect(id) } catch { throw new HTTPError(404, 'Execution not found') }
-        if (action === 'cancel') {
+        if (action === 'cancel' || action === 'interrupt') {
           object(await body(request), [])
           lifetime.signal.throwIfAborted()
           if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
-          await this.#machine.cancel(id)
+          if (action === 'interrupt') await this.#machine.interrupt(id)
+          else await this.#machine.cancel(id)
         }
         json(this.#machine.inspect(id))
       } else if (resource === 'values' && id && path.length === 2 && request.method === 'GET') {

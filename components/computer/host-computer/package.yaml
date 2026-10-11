@@ -1,0 +1,5 @@
+kind: component
+name: berry/host-computer
+version: "1"
+component:
+  module: ../host-component.ts#HostComputerComponent

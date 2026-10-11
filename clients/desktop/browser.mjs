@@ -16,6 +16,7 @@ export class BrowserHost {
   #sockets = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024 })
   #wire
   #tabs = new Map()
+  #opening = new Set()
   #active
   #bounds
   #attach = false
@@ -124,73 +125,97 @@ export class BrowserHost {
   }
 
   async #create() {
-    if (this.#closed || this.#tabs.size >= 24) throw new Error('Browser tab limit reached')
+    if (this.#closed || this.#tabs.size + this.#opening.size >= 24) throw new Error('Browser tab limit reached')
     const view = new WebContentsView({ webPreferences: { session: this.#session,
       nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false } })
-    const page = view.webContents
-    // Electron 44's native dialog manager opens a window-modal message box even
-    // when CDP owns the response, and does not implement CDP's UI cleanup hook.
-    // Keep Chromium's real pending dialog and let the connected driver answer
-    // it. Do not auto-accept, replace window.confirm, or block the user's shell.
-    // This version-pinned bridge is confined to our unprivileged guest pages.
-    const nativeDialogs = page.listeners('-run-dialog')
-    if (nativeDialogs.length !== 1) {
-      page.close({waitForBeforeUnload: false})
-      throw new Error('Unsupported Electron guest dialog handler')
+    const page = view.webContents, owner = this.#window
+    const finished = Promise.withResolvers()
+    const opening = {view, finished: finished.promise}
+    this.#opening.add(opening)
+    let admitted = false, attached = false
+    const active = () => {
+      if (this.#closed || page.isDestroyed() || owner.isDestroyed()) throw new Error('Browser guest opening was closed')
     }
-    page.removeListener('-run-dialog', nativeDialogs[0])
-    const dialogs = new Set()
-    const dismissDialogs = () => {
-      const pending = [...dialogs]
-      dialogs.clear()
-      for (const answer of pending) answer(false, '')
-    }
-    page.on('-run-dialog', (_info, answer) => {
-      if (!this.#wire) answer(false, '')
-      else dialogs.add(answer)
-    })
-    page.on('-cancel-dialogs', dismissDialogs)
-    page.debugger.on('detach', dismissDialogs)
-    view.setBounds({ x: 0, y: 0, width: 1280, height: 800 })
-    view.setVisible(false)
-    this.#window.contentView.addChildView(view)
-    const allowed = url => url === 'about:blank' || /^https?:/.test(url)
-    page.on('will-navigate', (event, url) => { if (!allowed(url)) event.preventDefault() })
-    page.setWindowOpenHandler(({ url }) => {
-      if (allowed(url)) void page.loadURL(url).catch(() => {})
-      return { action: 'deny' }
-    })
-    page.on('context-menu', (_event, params) => {
-      const template = params.isEditable ? [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' },
-        { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] : [{ role: 'copy', enabled: !!params.selectionText }]
-      Menu.buildFromTemplate(template).popup({ window: this.#window })
-    })
-    await page.loadURL('about:blank')
-    await this.#debugger(page)
-    const { targetInfo } = await page.debugger.sendCommand('Target.getTargetInfo')
-    const { frameTree } = await page.debugger.sendCommand('Page.getFrameTree')
-    const tab = { view, owner: this.#window, id: targetInfo.targetId, frameId: frameTree.frame.id,
-      session: `page-${targetInfo.targetId}`, children: new Set(), dismissDialogs }
-    this.#tabs.set(tab.id, tab)
-    this.#active ??= tab
-    page.debugger.on('message', (_event, method, params, sessionId) => {
-      if (method === 'Page.javascriptDialogClosed') dialogs.clear()
-      if (method === 'Page.frameNavigated' && !sessionId && !params.frame.parentId) tab.frameId = params.frame.id
-      if (method === 'Target.attachedToTarget') tab.children.add(params.sessionId)
-      if (method === 'Target.detachedFromTarget') tab.children.delete(params.sessionId)
-      this.#send({ method, params, sessionId: sessionId || tab.session })
-    })
-    page.once('destroyed', () => {
-      dialogs.clear()
-      this.#tabs.delete(tab.id)
-      if (this.#active === tab) this.#active = this.#tabs.values().next().value
-      if (!tab.owner.isDestroyed()) tab.owner.contentView.removeChildView(view)
-      this.#send({ method: 'Target.detachedFromTarget', params: { sessionId: tab.session, targetId: tab.id } })
+    try {
+      // Electron 44's native dialog manager opens a window-modal message box even
+      // when CDP owns the response, and does not implement CDP's UI cleanup hook.
+      // Keep Chromium's real pending dialog and let the connected driver answer
+      // it. Do not auto-accept, replace window.confirm, or block the user's shell.
+      // This version-pinned bridge is confined to our unprivileged guest pages.
+      const nativeDialogs = page.listeners('-run-dialog')
+      if (nativeDialogs.length !== 1) {
+        throw new Error('Unsupported Electron guest dialog handler')
+      }
+      page.removeListener('-run-dialog', nativeDialogs[0])
+      const dialogs = new Set()
+      const dismissDialogs = () => {
+        const pending = [...dialogs]
+        dialogs.clear()
+        for (const answer of pending) answer(false, '')
+      }
+      page.on('-run-dialog', (_info, answer) => {
+        if (!this.#wire) answer(false, '')
+        else dialogs.add(answer)
+      })
+      page.on('-cancel-dialogs', dismissDialogs)
+      page.debugger.on('detach', dismissDialogs)
+      view.setBounds({ x: 0, y: 0, width: 1280, height: 800 })
+      view.setVisible(false)
+      owner.contentView.addChildView(view)
+      attached = true
+      const allowed = url => url === 'about:blank' || /^https?:/.test(url)
+      page.on('will-navigate', (event, url) => { if (!allowed(url)) event.preventDefault() })
+      page.setWindowOpenHandler(({ url }) => {
+        if (allowed(url)) void page.loadURL(url).catch(() => {})
+        return { action: 'deny' }
+      })
+      page.on('context-menu', (_event, params) => {
+        const template = params.isEditable ? [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' },
+          { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] : [{ role: 'copy', enabled: !!params.selectionText }]
+        Menu.buildFromTemplate(template).popup({ window: this.#window })
+      })
+      await page.loadURL('about:blank')
+      active()
+      await this.#debugger(page)
+      active()
+      const { targetInfo } = await page.debugger.sendCommand('Target.getTargetInfo')
+      active()
+      const { frameTree } = await page.debugger.sendCommand('Page.getFrameTree')
+      active()
+      const tab = { view, owner, id: targetInfo.targetId, frameId: frameTree.frame.id,
+        session: `page-${targetInfo.targetId}`, children: new Set(), dismissDialogs }
+      this.#tabs.set(tab.id, tab)
+      this.#active ??= tab
+      page.debugger.on('message', (_event, method, params, sessionId) => {
+        if (method === 'Page.javascriptDialogClosed') dialogs.clear()
+        if (method === 'Page.frameNavigated' && !sessionId && !params.frame.parentId) tab.frameId = params.frame.id
+        if (method === 'Target.attachedToTarget') tab.children.add(params.sessionId)
+        if (method === 'Target.detachedFromTarget') tab.children.delete(params.sessionId)
+        this.#send({ method, params, sessionId: sessionId || tab.session })
+      })
+      page.once('destroyed', () => {
+        dialogs.clear()
+        this.#tabs.delete(tab.id)
+        if (this.#active === tab) this.#active = this.#tabs.values().next().value
+        if (!tab.owner.isDestroyed()) tab.owner.contentView.removeChildView(view)
+        this.#send({ method: 'Target.detachedFromTarget', params: { sessionId: tab.session, targetId: tab.id } })
+        this.#layout()
+      })
+      if (this.#attach) this.#attached(tab)
       this.#layout()
-    })
-    if (this.#attach) this.#attached(tab)
-    this.#layout()
-    return tab
+      admitted = true
+      return tab
+    } finally {
+      try {
+        if (!admitted) {
+          try {if (attached && !owner.isDestroyed()) owner.contentView.removeChildView(view)}
+          finally {if (!page.isDestroyed()) page.close({waitForBeforeUnload: false})}
+        }
+      } finally {
+        this.#opening.delete(opening)
+        finished.resolve()
+      }
+    }
   }
 
   #info(tab) {
@@ -302,11 +327,14 @@ export class BrowserHost {
   async close() {
     this.#closed = true
     this.#downloads.close()
+    const opening = [...this.#opening]
+    for (const {view} of opening) if (!view.webContents.isDestroyed()) view.webContents.close({waitForBeforeUnload: false})
     for (const tab of [...this.#tabs.values()]) tab.view.webContents.close({ waitForBeforeUnload: false })
     this.#renderWindow?.destroy()
     this.#wire?.terminate()
     this.#sockets.close()
     await new Promise(resolve => this.#http.close(resolve))
+    await Promise.all(opening.map(item => item.finished))
     await this.#session.cookies.flushStore()
   }
 }

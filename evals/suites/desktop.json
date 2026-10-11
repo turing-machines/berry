@@ -1,0 +1,8 @@
+{
+  "description": "Packaged Windows smoke: owned application shutdown, message, independent window and downloads. Add feature journeys for the change being qualified.",
+  "cases": [
+    {"scenario": "evals/scenarios/finite.ts"},
+    {"scenario": "evals/scenarios/desktop-close-windows.ts"},
+    {"scenario": "evals/scenarios/desktop-smoke.ts"}
+  ]
+}

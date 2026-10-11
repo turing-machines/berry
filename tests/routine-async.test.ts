@@ -128,6 +128,55 @@ test('accepted descendants and their eventual delivery survive reopening without
   }finally{await f.close()}
 })
 
+for (const boundary of ['admission', 'clarification'] as const) test(`interrupting ${boundary} preserves the admitted background task, continuation and one completion across restart`,async()=>{
+  const f=await fixture(2,true)
+  const response=Promise.withResolvers<void>()
+  try {
+    if(boundary==='admission') await f.until(()=>f.control.view(f.root).calls.some(call=>call.async))
+    else {
+      await f.until(()=>f.control.executions.some(view=>view.target.id==='child1'&&view.waitingInput)&&f.control.view(f.root).waitingInput)
+      let held=false
+      f.model.hold=async input=>{if(input.messages?.some(message=>message.id==='clarification')){held=true;await response.promise}}
+      await f.control.send(f.root,{id:'clarification',content:'The video should fill the first screen'})
+      await f.until(()=>held)
+      await f.control.send(f.root,{id:'queued-amendment',content:'Preserve the original project'})
+    }
+    const original=f.control.view(f.root).calls.find(call=>call.async)!
+    const foreground=f.control.view(f.root).calls.filter(call=>!call.async&&!call.outcome)
+    await f.control.interrupt(f.root)
+    assert.equal(f.control.view(f.root).outcome,null)
+    assert.equal(f.control.view(original.childId!).outcome,null)
+    assert.equal(f.control.view(f.root).calls.find(call=>call.id===original.id)!.outcome,null)
+    for(const call of foreground) assert.equal(f.control.view(f.root).calls.find(item=>item.id===call.id)!.outcome?.status,'cancelled')
+    assert.equal(f.control.view(f.root).waitingInput,true)
+    assert.deepEqual(f.control.view(f.root).ports[f.root]!.pending,[])
+    const revision=f.control.revision
+    await f.control.interrupt(f.root)
+    assert.equal(f.control.revision,revision,'Repeated Stop at the same waiting boundary is a no-op')
+    delete f.model.hold
+    response.resolve()
+    const requests=f.model.requests.length
+    await f.until(()=>f.control.executions.some(view=>view.target.id==='child1'&&view.waitingInput))
+    for(let n=0;n<4;n++){await f.control.pump();await flush()}
+    assert.equal(f.model.requests.length,requests,'Stop and late foreground output do not start another inference')
+    const leaf=f.control.executions.find(view=>view.target.id==='child1')!.id
+    await f.reopen()
+    await f.control.send(f.root,{id:'edited-request',content:'Continue the existing project with a blue skyline'})
+    await f.until(()=>f.model.requests.length>requests&&f.control.view(f.root).waitingInput)
+    const continued=f.model.requests.at(-1)!
+    assert.match(JSON.stringify(continued),/blue skyline/)
+    assert.match(JSON.stringify(continued),new RegExp(original.id))
+    if(boundary==='clarification') assert.match(JSON.stringify(continued),/Preserve the original project/)
+    assert.equal(f.control.executions.length,3,'Continuation must not open another root or child')
+    assert.equal(f.control.view(f.root).calls.filter(call=>call.async).length,1)
+    await f.control.send(leaf,{id:'finish-original',content:'Original project completed'})
+    await f.until(()=>f.model.requests.some(request=>request.notifications?.length)&&f.control.view(f.root).waitingInput)
+    assert.deepEqual(f.model.requests.flatMap(request=>request.notifications??[]),[
+      {id:original.id,outcome:{status:'completed',content:'Original project completed'}},
+    ])
+  }finally{response.resolve();await f.close()}
+})
+
 test('parent cancellation and generation failure terminate attached descendants with the original outcome',async()=>{
   for (const cancel of [true,false]) {
     const f=await fixture(3,true)

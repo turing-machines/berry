@@ -5,13 +5,13 @@ const api = (id: string, input?: Readonly<Record<string, unknown>>): NightCase =
 const conversation = {prompt: 'Reply with exactly NIGHTLY_READY and nothing else.', expected: 'NIGHTLY_READY'}
 
 export const canaries: readonly NightCase[] = [api('finite'), api('conversation', conversation),
-  api('model-capabilities', {connections: ['openrouter-deepseek-v4.1-flash', 'openrouter-deepseek-v4.1-flash-stream']}), api('agent-builder')]
+  api('model-capabilities', {connections: ['openrouter-grok-4.7', 'openrouter-grok-4.7-stream']}), api('agent-builder')]
 
 // These are runnable witnesses, not a claim that all proposed scenario families
 // in scenarios.md have been implemented. Every queued case retains its boundary.
 export const apiCases: readonly NightCase[] = [
   api('finite'), api('resident'), api('bundle', {bundle: Buffer.from(buildComposition([{path: 'sum.md', content: '---\nname: sum\ndescription: Sum the supplied numbers deterministically.\nlanguage: javascript\n---\nexport default input => input.reduce((sum, value) => sum + value, 0)'}], 'sum')).toString(), entry: 'sum', input: [4, 8, 15, 16, 23, 42], expected: 108}), api('conversation', conversation),
-  api('model-capabilities', {connections: ['openrouter-deepseek-v4.1-flash', 'openrouter-deepseek-v4.1-flash-stream']}),
+  api('model-capabilities', {connections: ['openrouter-grok-4.7', 'openrouter-grok-4.7-stream']}),
   {id: 'workflows-operations', scenario: 'evals/scenarios/workflows/operations.ts', input: {seed: 1}, repeat: true},
   {id: 'workflows-reconciliation', scenario: 'evals/scenarios/workflows/reconciliation.ts', input: {seed: 1}, repeat: true},
   api('context-retention'), api('public-clients'), api('container-lifecycle'), api('model-server'), api('usage-accounting'), api('assistant-work'), api('mail-admission'), api('ui-protocols'), api('model-configuration'), api('agent-builder'), api('agent-builder-workflow'), api('workflows/invoice-intake'),

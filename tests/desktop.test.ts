@@ -4,9 +4,49 @@ import fs, { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, sy
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { deployDesktop, writeDesktopManifest } from '../scripts/desktop-deploy.ts'
+import { deployDesktop, writeDesktopManifest, readDesktopInputs } from '../scripts/desktop-deploy.ts'
 import { EventEmitter } from 'node:events'
+import {createServer} from 'node:http'
 import {requireCompleteDeployment} from '../clients/desktop/deployment.ts'
+
+test('retained native inputs verify only requested bytes and reject tampering or substituted links', t => {
+  const root = mkdtempSync(join(tmpdir(), 'berry-desktop-inputs-'))
+  t.after(() => rmSync(root, {recursive: true, force: true}))
+  mkdirSync(join(root, 'resources'))
+  writeFileSync(join(root, 'Berry.exe'), 'unused executable'); writeFileSync(join(root, 'resources/app.asar'), 'unused application')
+  writeFileSync(join(root, 'resources/helper'), 'verified helper'); writeDesktopManifest(root)
+  rmSync(join(root, 'Berry.exe')); rmSync(join(root, 'resources/app.asar'))
+  const original = readDesktopInputs(root, ['resources/helper'])
+  assert.equal(original.inputs['resources/helper']!.toString(), 'verified helper', 'Unrelated payload is never read')
+  assert.match(original.identity, /^sha256:[a-f0-9]{64}$/)
+  assert.throws(() => readDesktopInputs(root, ['../outside']), /absent/)
+  const before = statSync(join(root, 'resources/helper'))
+  writeFileSync(join(root, 'resources/helper'), 'tampered helper'); utimesSync(join(root, 'resources/helper'), before.atime, before.mtime)
+  assert.throws(() => readDesktopInputs(root, ['resources/helper']), /hash mismatch/)
+  assert.equal(original.inputs['resources/helper']!.toString(), 'verified helper', 'Consumers retain the bytes that were actually verified')
+  rmSync(join(root, 'resources/helper')); writeFileSync(join(root, 'elsewhere'), 'verified helper')
+  symlinkSync(join(root, 'elsewhere'), join(root, 'resources/helper'))
+  assert.throws(() => readDesktopInputs(root, ['resources/helper']), /symbolic/)
+})
+
+test('an attached desktop backend cannot be reported as reopened by a non-owning shell', async t => {
+  const {DesktopMachine} = await import(new URL('../clients/desktop/machine.mjs', import.meta.url).href)
+  const directory = mkdtempSync(join(tmpdir(), 'berry-desktop-attached-'))
+  t.after(() => rmSync(directory, {recursive: true, force: true}))
+  const server = createServer((_request, response) => {response.setHeader('content-type', 'application/json'); response.end('{"machineId":"original"}')})
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise<void>(resolve => {server.closeAllConnections(); server.close(() => resolve())}))
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('Expected local fixture address')
+  const saved = {url: `http://127.0.0.1:${address.port}`, token: 'x'.repeat(32), machineId: 'original', pid: process.pid}
+  writeFileSync(join(directory, 'connection.json'), JSON.stringify(saved))
+  const machine = new DesktopMachine({directory, credentials: async () => {throw new Error('Must not create another history writer')}})
+  t.after(() => machine.stop())
+  await machine.ensure()
+  await assert.rejects(machine.reopen('original'), /does not own/)
+  assert.equal(machine.status, 'Running', 'Refusal retains the attached observation without interrupting its real owner')
+  assert.equal((await (await fetch(saved.url)).json()).machineId, 'original')
+})
 
 test('desktop deployment retires only manifest-owned files and rejects escaping paths before copying', t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-desktop-test-'))

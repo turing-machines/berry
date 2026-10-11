@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict'
+import {test} from 'node:test'
+import {execFileSync} from 'node:child_process'
+import {mkdtemp, mkdir, writeFile, readFile, rm} from 'node:fs/promises'
+import {join} from 'node:path'
+import {tmpdir} from 'node:os'
+import {qualify} from '../evals/qualification.ts'
+
+test('qualification retains an original check failure and never proceeds to a build or scenario', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-qualification-test-'))
+  t.after(() => rm(root, {recursive: true, force: true}))
+  await mkdir(join(root, 'evals/scenarios'), {recursive: true})
+  await mkdir(join(root, 'clients/desktop/node_modules'), {recursive: true})
+  await writeFile(join(root, '.gitignore'), 'node_modules/\nclients/desktop/.downloads/\n')
+  await writeFile(join(root, 'package.json'), JSON.stringify({name: 'berry-qualification-fixture', type: 'module', scripts: {check: 'node check.mjs'}}))
+  await writeFile(join(root, 'check.mjs'), `import assert from 'node:assert/strict'
+    import {execFileSync} from 'node:child_process'
+    const files = execFileSync('git', ['ls-files', '--others', '--exclude-standard'], {encoding: 'utf8'})
+    assert.ok(!files.includes('.downloads'), 'Build cache must not enter another source capture')
+    console.log('CACHE_EXCLUDED')
+    process.exit(17)
+  `)
+  await writeFile(join(root, 'selection.json'), JSON.stringify({description: 'Check failure', cases: [{scenario: 'evals/scenarios/fixture.ts'}]}))
+  await writeFile(join(root, 'evals/scenarios/fixture.ts'), `export default {
+    id: 'fixture', version: '1', description: 'The failed check must prevent this subject from starting.',
+    boundary: 'desktop', modelMode: 'none', timeoutMs: 1000, evidenceBytes: 1000,
+    async run() {throw new Error('Subject must not start')},
+    graders: [{id: 'result', version: '1', required: true, assess() {throw new Error('Grader must not start')}}]
+  }`)
+  const git = (...args: string[]) => execFileSync('git', args, {cwd: root, stdio: 'pipe'})
+  git('init', '-q'); git('add', '.')
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture')
+  const result = await qualify({root, suite: 'selection.json', signal: new AbortController().signal})
+  t.after(() => rm(result.directory, {recursive: true, force: true}))
+  assert.equal(result.report.status, 'error')
+  const check = result.report.steps.at(-1)!
+  assert.equal(check.name, 'check', result.report.error)
+  assert.equal(check.code, 17)
+  assert.equal(check.status, 'error')
+  assert.ok(check.elapsedMs! >= 0)
+  assert.equal(result.report.artifact, undefined)
+  assert.equal(result.report.experiment, undefined)
+  assert.equal(JSON.parse(await readFile(join(result.directory, 'qualification.json'), 'utf8')).status, 'error')
+  assert.match(await readFile(check.log!, 'utf8'), /CACHE_EXCLUDED/)
+  await assert.rejects(qualify({root, suite: 'selection.json', directory: result.directory, signal: new AbortController().signal}), {code: 'EEXIST'})
+})
+
+test('continuation reuses an exact successful check and preserves failed build attempts', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-qualification-resume-'))
+  t.after(() => rm(root, {recursive: true, force: true}))
+  await mkdir(join(root, 'evals/scenarios'), {recursive: true})
+  await mkdir(join(root, 'clients/desktop/node_modules'), {recursive: true})
+  await writeFile(join(root, '.gitignore'), 'node_modules/\nclients/desktop/.downloads/\n')
+  const counter = join(root, 'checks.txt')
+  await writeFile(join(root, 'package.json'), JSON.stringify({name: 'fixture', type: 'module', scripts: {
+    check: 'node check.mjs', 'desktop:build': 'node build.mjs'}}))
+  await writeFile(join(root, 'check.mjs'), `import {appendFileSync} from 'node:fs'; appendFileSync(${JSON.stringify(counter)}, 'check\n')`.replace("'check\n'", "'check\\n'"))
+  await writeFile(join(root, 'build.mjs'), 'process.exit(19)')
+  await writeFile(join(root, 'selection.json'), JSON.stringify({description: 'Build failure', cases: [{scenario: 'evals/scenarios/fixture.ts'}]}))
+  await writeFile(join(root, 'evals/scenarios/fixture.ts'), `export default {
+    id:'fixture', version:'1', description:'Must not reach a subject', boundary:'desktop', modelMode:'none', timeoutMs:1000, evidenceBytes:1000,
+    async run(){throw Error('Must not run')}, graders:[{id:'result',version:'1',required:true,assess(){throw Error('Must not grade')}}]}`)
+  const git = (...args: string[]) => execFileSync('git', args, {cwd: root, stdio: 'pipe'})
+  git('init', '-q'); git('add', '.')
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture')
+  const first = await qualify({root, suite: 'selection.json', signal: new AbortController().signal})
+  t.after(() => rm(first.directory, {recursive: true, force: true}))
+  assert.equal(first.report.steps.at(-1)?.name, 'build', first.report.error)
+  assert.equal(first.report.steps.at(-1)?.code, 19)
+  const receipt = await readFile(join(first.directory, 'qualification.json'), 'utf8')
+  const second = await qualify({root, suite: 'selection.json', resume: first.directory, signal: new AbortController().signal})
+  t.after(() => rm(second.directory, {recursive: true, force: true}))
+  assert.equal(second.report.steps.find(step => step.name === 'check')?.reusedFrom, first.directory, second.report.error)
+  assert.equal(second.report.steps.at(-1)?.code, 19)
+  assert.equal(await readFile(counter, 'utf8'), 'check\n')
+  assert.equal(await readFile(join(first.directory, 'qualification.json'), 'utf8'), receipt)
+  await writeFile(join(first.report.source!.directory, 'build.mjs'), 'process.exit(0)')
+  const third = await qualify({root, suite: 'selection.json', resume: first.directory, signal: new AbortController().signal})
+  t.after(() => rm(third.directory, {recursive: true, force: true}))
+  assert.match(third.report.error!, /Prepared source changed/)
+  assert.equal(await readFile(counter, 'utf8'), 'check\n', 'Changed captures cannot reuse or restart qualification')
+})

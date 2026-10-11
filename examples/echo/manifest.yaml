@@ -1,8 +1,0 @@
-package:
-  name: example/echo
-  version: "1"
-agents:
-  echo:
-    title: Echo
-    description: Return a named message without model inference.
-    entry: echo

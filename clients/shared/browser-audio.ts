@@ -1,6 +1,7 @@
 import type {Api} from './api.ts'
 import type {AudioSource, AudioState} from './audio.ts'
 import {gatherIce} from '../../adapters/webrtc/gathering.ts'
+import {snapshot} from './state.ts'
 
 // One explicitly opened local use. No global inventory or reconnect policy.
 // Signaling stays ephemeral; semantic commands use the original admitted Port.
@@ -10,7 +11,7 @@ export class BrowserAudio {
   readonly #changed: (state: AudioState) => void
   readonly #lifetime = new AbortController()
   readonly #id = crypto.randomUUID()
-  #state: AudioState = {phase: 'starting', muted: false, message: 'Checking audio invitation…', remote: 'not-requested'}
+  #state: AudioState = snapshot({phase: 'starting', muted: false, message: 'Checking audio invitation…', remote: 'not-requested'})
   #started = false
   #peer: RTCPeerConnection | undefined
   #stream: MediaStream | undefined
@@ -21,10 +22,10 @@ export class BrowserAudio {
   #lossDeadline = 0
   #closing: Promise<void> | undefined
   constructor(api: Api, source: AudioSource, changed: (state: AudioState) => void) {
-    this.#api = api; this.#source = source; this.#changed = changed
+    this.#api = api; this.#source = snapshot(source); this.#changed = changed
   }
   get state(): AudioState {return this.#state}
-  #publish(change: Partial<AudioState>) {this.#state = {...this.#state, ...change}; this.#changed(this.#state)}
+  #publish(change: Partial<AudioState>) {this.#state = snapshot({...this.#state, ...change}); this.#changed(this.#state)}
   async start(): Promise<void> {
     if (this.#started || this.#lifetime.signal.aborted) throw new Error('This audio use cannot be reopened')
     this.#started = true

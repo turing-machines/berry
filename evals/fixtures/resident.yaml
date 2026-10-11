@@ -1,4 +1,4 @@
-entry: counter
+entry: eval/resident
 permissions: []
 limits:
   calls: 32
@@ -7,5 +7,6 @@ limits:
   timeout: 120000
 capabilities: []
 packages:
-  - id: counter
-    package: ./resident/manifest.yaml
+  eval/resident:
+    version: "1"
+    source: ./resident/package.yaml

@@ -74,37 +74,37 @@ test('fresh default keeps voice inert until ordinary sign-in and separate exact 
   const peer = await accountService({models: [live], relayProfiles: [relay]})
   t.after(() => peer.close())
   peer.state.registered = true; peer.state.verified = true; peer.state.password = 'controlled-password-for-account'
-  const f = await fixture(t, peer.origin), bytes = await buildAssembly(resolve('assemblies/assistant.yaml'))
+  const f = await fixture(t, peer.origin), bytes = await buildAssembly(resolve('assemblies/assistant/machine.yaml'))
   const inputs: Parameters<CloudGeminiLiveResource['prepare']>[0][] = []
   const prepare = CloudGeminiLiveResource.prototype.prepare
   t.mock.method(CloudGeminiLiveResource.prototype, 'prepare', function(this: CloudGeminiLiveResource, ...args: Parameters<typeof prepare>) {
     inputs.push(args[0]); return prepare.apply(this, args)
   })
   let opened = await f.open(bytes)
-  assert.deepEqual(opened.assembly.entrySelection, {id: 'assistant'})
+  assert.deepEqual(opened.assembly.entrySelection, {id: 'berry/assistant'})
   assert.equal(opened.assembly.startup, true)
   assert.deepEqual(opened.assembly.limits, {calls: 8192, steps: 24576, concurrency: 6, timeout: 86400000})
-  assert.ok(opened.machine.pendingInstallations.some(item => item.selection.id === 'cloud-call' && item.agents.call?.title === 'Voice Call'))
-  assert.ok(opened.machine.selections.some(item => item.id === 'assistant'), 'Home remains a separate configured composition')
-  const first = await f.components(), rtc = first.selections.find((item: any) => item.id === 'rtc')
+  assert.ok(opened.machine.pendingInstallations.some(item => item.selection.id === 'berry/cloud-call' && item.agents['cloud-call']?.title === 'Voice Call'))
+  assert.ok(opened.machine.selections.some(item => item.id === 'berry/assistant'), 'Home remains a separate configured composition')
+  const first = await f.components(), rtc = first.selections.find((item: any) => item.id === 'webrtc-audio')
   assert.equal(rtc.selection.package.id, 'webrtc-audio')
   assert.deepEqual(rtc.selection.configuration, {maxSeconds: 1860, taskMaxSeconds: 1860, maxConnections: 1, managedRelay: {serviceRevision: ''}})
-  const activation = first.activation.bindings.find((item: any) => item.id === 'rtc')
+  const activation = first.activation.bindings.find((item: any) => item.id === 'webrtc-audio')
   assert.equal(activation.status, 'failed'); assert.match(activation.reason, /Sign in to Berry/)
-  assert.equal(opened.machine.targets.some(item => item.id === 'rtc.open_audio'), false)
+  assert.equal(opened.machine.targets.some(item => item.id === 'webrtc-audio.open_audio'), false)
   assert.deepEqual(opened.machine.executions, []); assert.deepEqual(f.outbound, [])
   const account = await f.account().read(signal()) as any
   await f.account().send({action: 'select-server', version: account.server.version, origin: peer.origin}, signal())
   await f.close(); opened = await f.open(bytes)
   const permissions = new MachinePermissions(opened.machine.state!), before = await permissions.read()
-  assert.ok(before.permissions.includes('rtc.open_audio') && before.permissions.includes('cancel_call'))
+  assert.ok(before.permissions.includes('webrtc-audio.open_audio') && before.permissions.includes('cancel_call'))
   assert.ok(!before.permissions.some(id => id.includes(live.revision.slice(7))))
   const signed = await f.account().send({action: 'signin', email: peer.email, password: peer.state.password}, signal()) as any
   assert.equal(signed.phase, 'connected', JSON.stringify({message: signed.message, feedback: signed.feedback, errors: peer.state.errors,
     paths: f.outbound.map(url => new URL(url).pathname), enrollment: peer.state.enrollment})); assert.equal(signed.models.available, 1)
   assert.equal(signed.models.reopenRequired, true)
   assert.deepEqual(await permissions.read(), before, 'Commercial discovery cannot grant a model or native authority')
-  assert.ok(opened.machine.pendingInstallations.some(item => item.selection.id === 'cloud-call'))
+  assert.ok(opened.machine.pendingInstallations.some(item => item.selection.id === 'berry/cloud-call'))
   assert.equal(peer.state.relayDiscoveries, 0, 'Failed activation is not silently retried during account sign-in')
   const applied = await f.account().send({action: 'apply-models', review: signed.models.review}, signal())
   assert.deepEqual(applied, {applied: signed.models.review})
@@ -112,10 +112,10 @@ test('fresh default keeps voice inert until ordinary sign-in and separate exact 
   assert.equal(selectedPermissions.permissions.length, before.permissions.length + 1)
   assert.ok(selectedPermissions.permissions.includes(`berry-cloud-${address(peer.origin).slice(7)}-${live.revision.slice(7)}`))
   await f.close(); opened = await f.open(bytes)
-  const after = await f.components(), ready = after.activation.bindings.find((item: any) => item.id === 'rtc')
+  const after = await f.components(), ready = after.activation.bindings.find((item: any) => item.id === 'webrtc-audio')
   assert.equal(ready.status, 'ready')
-  assert.ok(opened.machine.targets.some(item => item.id === 'rtc.open_audio'))
-  const pending = opened.machine.pendingInstallations.find(item => item.selection.id === 'cloud-call')!
+  assert.ok(opened.machine.targets.some(item => item.id === 'webrtc-audio.open_audio'))
+  const pending = opened.machine.pendingInstallations.find(item => item.selection.id === 'berry/cloud-call')!
   assert.ok(pending); assert.match(pending.reason, /outside the supplied permissions/)
   const voice = opened.assembly.catalog.resources().find(resource => resource.descriptor.interaction === 'session')!
   assert.ok(voice); assert.equal(voice.descriptor.funding, 'account-quota')
@@ -126,12 +126,12 @@ test('fresh default keeps voice inert until ordinary sign-in and separate exact 
     const api = f.client(await server.listen(), token)
     const proposal = await reviewPendingAgent(api, {installation: pending.selection.id, version: pending.selection.version}, signal())
     assert.ok(proposal.prepared && proposal.review)
-    assert.deepEqual(proposal.prepared.installation.permissions, ['rtc.open_audio', 'read_call', 'send_call', 'cancel_call', voice.descriptor.connection].sort())
+    assert.deepEqual(proposal.prepared.installation.permissions, ['webrtc-audio.open_audio', 'read_call', 'send_call', 'cancel_call', voice.descriptor.connection].sort())
     assert.deepEqual(opened.machine.selections.find(item => item.id === pending.selection.id), pending.selection, 'Review prepares but does not select or launch')
     assert.equal(await pendingAgentSetupStatus(api, proposal, signal()), 'pending')
     await api.applyInstallation(proposal.selection.id, proposal.selection.version, proposal.prepared.root, proposal.review.review, signal())
     assert.equal(await pendingAgentSetupStatus(api, proposal, signal()), 'selected')
-    assert.ok(!opened.machine.pendingInstallations.some(item => item.selection.id === 'cloud-call'), 'Confirmation enables the exact preparation without another reopen')
+    assert.ok(!opened.machine.pendingInstallations.some(item => item.selection.id === 'berry/cloud-call'), 'Confirmation enables the exact preparation without another reopen')
   } finally {await server.close()}
   const call = agents.list().find(item => item.title === 'Voice Call')!
   assert.ok(call); assert.equal(call.available, true); assert.equal(call.conversation, false); assert.equal(call.acceptsEmptyInput, true)
@@ -145,12 +145,14 @@ test('fresh default keeps voice inert until ordinary sign-in and separate exact 
 })
 
 test('fresh voice defaults never add selections, authority or limits to an existing predecessor machine', async t => {
-  const f = await fixture(t), current = parse(await readFile(resolve('assemblies/assistant.yaml'), 'utf8'))
+  const f = await fixture(t), current = parse(await readFile(resolve('assemblies/assistant/machine.yaml'), 'utf8'))
   const oldLimits = {calls: 1024, steps: 3072, concurrency: 2, timeout: 86400000}
   const predecessor = {...current, limits: oldLimits,
-    permissions: current.permissions.filter((id: string) => !['rtc.open_audio', 'cancel_call'].includes(id)),
-    capabilities: current.capabilities.filter((id: string) => !['rtc.open_audio', 'cancel_call'].includes(id)),
-    packages: current.packages.filter((item: {package: string}) => !['berry/webrtc-audio@1', 'berry/cloud-call@1'].includes(item.package))}
+    // cancel_call is also a Builder capability; only voice-specific authority
+    // is absent here. Reopening still must retain the entire original grant set.
+    permissions: current.permissions.filter((id: string) => id !== 'webrtc-audio.open_audio'),
+    capabilities: current.capabilities.filter((id: string) => id !== 'webrtc-audio.open_audio'),
+    packages: Object.fromEntries(Object.entries(current.packages).filter(([name]) => !['berry/webrtc-audio', 'berry/cloud-call'].includes(name)))}
   const file = join(f.directory, 'predecessor.yaml')
   await writeFile(file, stringify(predecessor))
   let opened = await f.open(await buildAssembly(file))
@@ -161,13 +163,13 @@ test('fresh voice defaults never add selections, authority or limits to an exist
   const removed = await manager.read('serper')
   await manager.select('serper', removed.version, null)
   const selections = opened.machine.selections, components = await manager.list()
-  await f.close(); opened = await f.open(await buildAssembly(resolve('assemblies/assistant.yaml')))
+  await f.close(); opened = await f.open(await buildAssembly(resolve('assemblies/assistant/machine.yaml')))
   assert.equal(opened.machine.id, id)
   assert.deepEqual(opened.assembly.limits, oldLimits)
   assert.deepEqual(await opened.machine.state!.get('machine.configuration', 'source'), source)
   assert.deepEqual(await new MachinePermissions(opened.machine.state!).read(), permissions)
   assert.deepEqual(opened.machine.selections, selections)
   assert.deepEqual(await new ComponentManager(opened.machine.state!, []).list(), components)
-  assert.equal(opened.machine.targets.some(item => item.id === 'rtc.open_audio'), false)
+  assert.equal(opened.machine.targets.some(item => item.id === 'webrtc-audio.open_audio'), false)
   assert.deepEqual(opened.machine.executions, []); assert.deepEqual(f.outbound, [])
 })

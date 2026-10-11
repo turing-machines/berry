@@ -1,0 +1,15 @@
+kind: component
+name: example/video-review
+version: "1"
+component:
+  program: .
+  entry: entry.mjs
+  dependencies: []
+  capabilities:
+    - "{id}.open"
+  presentation:
+    name: Video Studio review
+    description: Read-only playback of retained projects through existing Services
+      and Content.
+    publisher: Example
+    family: tools

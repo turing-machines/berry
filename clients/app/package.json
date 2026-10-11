@@ -6,7 +6,6 @@
   "main": "index.ts",
   "scripts": {
     "web": "expo start --web --localhost --max-workers 2",
-    "export:web": "expo export --platform web --max-workers 2",
     "export:android": "expo export --platform android --max-workers 2",
     "android": "expo run:android"
   },
@@ -34,7 +33,8 @@
     "react-native": "0.86.3",
     "react-native-safe-area-context": "~5.7.0",
     "react-native-web": "^0.21.2",
-    "react-native-webview": "13.16.1"
+    "react-native-webview": "13.16.1",
+    "react-virtuoso": "4.18.16"
   },
   "devDependencies": {
     "@playwright/test": "1.63.0"

@@ -30,7 +30,7 @@ export default scenario({
   description: 'One generation routine, a chain of generation positions and the same chain with classification at its decisions answer identical support tickets from identical instructions; code grades each result against rule-derived truth.',
   timeoutMs: 10_800_000, assessmentTimeoutMs: 120_000, evidenceBytes: 268_435_456,
   async run(context) {
-    const {generation = 'openrouter-deepseek-v4.1-flash', repeats = 1, limit = cases.length} = context.input
+    const {generation = 'openrouter-grok-4.7', repeats = 1, limit = cases.length} = context.input
     if (typeof generation !== 'string' || typeof repeats !== 'number' || !Number.isSafeInteger(repeats) || repeats < 1 || repeats > 5
       || typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > cases.length) {
       throw new Error(`Input accepts generation (a request generation connection), repeats (1 to 5) and limit (1 to ${cases.length} cases)`)
@@ -44,7 +44,7 @@ export default scenario({
     // The machine receives only the two connections under comparison.
     const assembly = join(context.directory, 'prompt-or-chain.yaml')
     await writeFile(assembly, stringify({models: {preference: [generation, classifier]}, entry: null, permissions: [generation, classifier],
-      limits: {calls: 32, steps: 96, concurrency: 2, timeout: 600000}, capabilities: [], packages: [{package: 'berry/openrouter@2'}]}))
+      limits: {calls: 32, steps: 96, concurrency: 2, timeout: 600000}, capabilities: [], packages: {"berry/openrouter": {version: "2"}}}))
     const driver = await MachineDriver.open(context, assembly)
     const bundle = buildComposition(sources(descriptor.interaction), arms[0].entry, arms.slice(1).map(arm => arm.entry))
     await context.evidence.save('subject.bundle', bundle, 'application/json')

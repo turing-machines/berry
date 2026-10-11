@@ -19,40 +19,39 @@ const limits = {calls: 16, steps: 32, concurrency: 2, timeout: 30000}
 const code = (name: string, body: string, tools: string[] = []) => `---\n${stringify({name, description: 'Manifest witness', language: 'javascript', ...(tools.length ? {tools} : {})})}---\n${body}`
 const network: typeof fetch = async () => {throw new Error('No inference or dependency download is required')}
 const graph = (bytes: Uint8Array) => {const found = importBundle(bytes), read = (ref: string) => found.memory.get(ref); return readComposition(read, packageContent(read, found.root).root)}
-const manifest = (entry: string, extra: Record<string, unknown> = {}) => stringify({package: {name: 'test/application', version: '1'},
-  agents: {[entry]: {title: entry, description: 'Manifest witness', entry}}, ...extra})
+const manifest = (entry: string, extra: Record<string, unknown> = {}) => stringify({kind: 'agent', name: 'test/' + entry, version: '1', title: entry, description: 'Manifest witness', entry, ...extra})
 
 test('source imports, private definitions and Tool contracts produce an exact portable closure', async t => {
   const root = mkdtempSync(join(tmpdir(), 'berry-manifests-'))
   t.after(() => rmSync(root, {recursive: true, force: true}))
   const write = (path: string, text: string) => {mkdirSync(join(root, path, '..'), {recursive: true}); writeFileSync(join(root, path), text)}
-  write('library/manifest.yaml', 'exports: [double]\n')
+  write('library/package.yaml', "kind: library\nname: test/library\nversion: \"1\"\nexports:\n  - double\n")
   write('library/arbitrary.md', code('double', 'export default input => input * 2'))
   write('library/private.md', code('hidden', 'export default () => null'))
-  write('app/manifest.yaml', manifest('calculate', {imports: [{name: 'twice', manifest: '../library/manifest.yaml', export: 'double'}]}))
+  write('app/package.yaml', manifest('calculate', {imports: [{name: 'twice', manifest: '../library/package.yaml', export: 'double'}]}))
   write('app/unusual.md', code('calculate', 'export default async (input, tools) => tools.twice(input)', ['twice']))
   write('app/unused.md', code('unused', 'export default () => null', ['unknown_unused']))
   write('app/README.md', '# Not a definition')
   write('app/dangerous.mjs', 'throw new Error("Build must not execute source modules")')
-  const bytes = await buildFile(join(root, 'app/manifest.yaml'))
+  const bytes = await buildFile(join(root, 'app/package.yaml'))
   assert.deepEqual(graph(bytes).routines.map(item => item.definition.name), ['calculate'])
   assert.deepEqual(graph(bytes).definition.requirements, [])
   renameSync(join(root, 'app/unusual.md'), join(root, 'app/renamed.md'))
-  assert.deepEqual(await buildFile(join(root, 'app/manifest.yaml'), ['unused_host_tool']), bytes)
-  write('app/manifest.yaml', manifest('calculate', {imports: [{name: 'twice', manifest: '../library/manifest.yaml', export: 'hidden'}]}))
-  await assert.rejects(buildFile(join(root, 'app/manifest.yaml')), /not a public export/)
-  write('app/manifest.yaml', manifest('calculate'))
-  await assert.rejects(buildFile(join(root, 'app/manifest.yaml')), /build catalog/)
-  assert.deepEqual(graph(await buildFile(join(root, 'app/manifest.yaml'), ['twice'])).definition.requirements, ['twice'])
-  write('app/manifest.yaml', manifest('external_tool'))
-  await assert.rejects(buildFile(join(root, 'app/manifest.yaml'), ['external_tool']), /exports require local/)
-  write('app/manifest.yaml', manifest('twice', {imports: [{name: 'twice', manifest: '../library/manifest.yaml', export: 'double'}]}))
-  await assert.rejects(buildFile(join(root, 'app/manifest.yaml')), /exports require local/)
-  write('app/manifest.yaml', stringify({imports: [{name: 'cycle', manifest: 'manifest.yaml'}]}))
-  await assert.rejects(buildFile(join(root, 'app/manifest.yaml')), /import cycle/)
+  assert.deepEqual(await buildFile(join(root, 'app/package.yaml'), ['unused_host_tool']), bytes)
+  write('app/package.yaml', manifest('calculate', {imports: [{name: 'twice', manifest: '../library/package.yaml', export: 'hidden'}]}))
+  await assert.rejects(buildFile(join(root, 'app/package.yaml')), /not a public export/)
+  write('app/package.yaml', manifest('calculate'))
+  await assert.rejects(buildFile(join(root, 'app/package.yaml')), /build catalog/)
+  assert.deepEqual(graph(await buildFile(join(root, 'app/package.yaml'), ['twice'])).definition.requirements, ['twice'])
+  write('app/package.yaml', manifest('external_tool'))
+  await assert.rejects(buildFile(join(root, 'app/package.yaml'), ['external_tool']), /exports require local/)
+  write('app/package.yaml', manifest('twice', {imports: [{name: 'twice', manifest: '../library/package.yaml', export: 'double'}]}))
+  await assert.rejects(buildFile(join(root, 'app/package.yaml')), /exports require local/)
+  write('app/package.yaml', stringify({kind: 'library', name: 'test/cycle', version: '1', imports: [{name: 'cycle', manifest: 'package.yaml'}]}))
+  await assert.rejects(buildFile(join(root, 'app/package.yaml')), /import cycle/)
   for (const invalid of [{entry: null}, {routines: ['renamed.md']}, {requirements: ['twice']}, {entry: 'calculate', onStart: []}]) {
-    write('app/manifest.yaml', stringify(invalid))
-    await assert.rejects(buildFile(join(root, 'app/manifest.yaml')), /manifest|Manifest/)
+    write('app/package.yaml', stringify(invalid))
+    await assert.rejects(buildFile(join(root, 'app/package.yaml')), /manifest|Manifest/)
   }
 })
 
@@ -60,23 +59,23 @@ test('assembly preinstallation and startup use ordinary selections, preserving r
   const root = mkdtempSync(join(tmpdir(), 'berry-preinstalled-')), runtime = new JavaScript()
   t.after(async () => {await runtime.close(); rmSync(root, {recursive: true, force: true})})
   for (const name of ['first', 'second', 'data']) mkdirSync(join(root, name))
-  writeFileSync(join(root, 'first/manifest.yaml'), manifest('welcome'))
+  writeFileSync(join(root, 'first/package.yaml'), manifest('welcome'))
   writeFileSync(join(root, 'first/not-main.md'), code('welcome', 'export default () => "original"'))
-  writeFileSync(join(root, 'second/manifest.yaml'), manifest('worker'))
+  writeFileSync(join(root, 'second/package.yaml'), manifest('worker'))
   writeFileSync(join(root, 'second/other.md'), code('worker', 'export default () => "worker"'))
-  writeFileSync(join(root, 'data/manifest.yaml'), 'resources:\n  - uri: file:///note.txt\n    mimeType: text/plain\n    path: note.txt\n')
+  writeFileSync(join(root, 'data/package.yaml'), "kind: library\nname: test/library\nversion: \"1\"\nresources:\n  - uri: file:///note.txt\n    mimeType: text/plain\n    path: note.txt\n")
   writeFileSync(join(root, 'data/note.txt'), 'Retained data without execution')
   const declaration = join(root, 'host.yaml'), state = join(root, 'state.sqlite')
-  writeFileSync(declaration, stringify({packages: [{id: 'desk', package: './first/manifest.yaml'}, {id: 'author', package: './second/manifest.yaml'}, {id: 'notes', package: './data/manifest.yaml'}],
-    entry: 'desk', startup: true, permissions: [], limits}))
+  writeFileSync(declaration, stringify({packages: {'test/welcome': {version: '1', source: './first/package.yaml'}, 'test/worker': {version: '1', source: './second/package.yaml'}, 'test/library': {version: '1', source: './data/package.yaml'}},
+    entry: 'test/welcome', startup: true, permissions: [], limits}))
   const open = async () => openAssembly(state, await buildAssembly(declaration), [], {}, network, runtime)
   const first = await open()
   let oldRoot: string
   const startupIds: string[] = []
   try {
     assert.equal(first.machine.executions.length, 0, 'Preinstallation itself starts nothing')
-    assert.deepEqual(first.machine.selections.map(item => item.id).sort(), ['author', 'desk', 'notes'])
-    oldRoot = first.machine.selections.find(item => item.id === 'desk')!.root!
+    assert.deepEqual(first.machine.selections.map(item => item.id).sort(), ['test/library', 'test/welcome', 'test/worker'])
+    oldRoot = first.machine.selections.find(item => item.id === 'test/welcome')!.root!
     const id = (await startAssembly(first.machine, first.assembly, Date.now()))!
     startupIds.push(id)
     assert.deepEqual(await first.machine.run(id), {status: 'completed', content: 'original'})
@@ -85,20 +84,20 @@ test('assembly preinstallation and startup use ordinary selections, preserving r
     assert.ok(agents.list().every(item => item.selection), 'Default startup membership comes from the same selections')
     const startup = agents.list().find(item => item.name === 'welcome')!
     assert.equal(startup.executionId, id, 'The installed entry points to its already opened startup')
-    const selected = first.machine.selections.find(item => item.id === 'author')!
+    const selected = first.machine.selections.find(item => item.id === 'test/worker')!
     await first.machine.selectInstallation(selected.id, selected.version, null)
     assert.deepEqual(agents.list().map(item => item.name), ['welcome'])
   } finally {await first.machine.close()}
   writeFileSync(join(root, 'first/not-main.md'), code('welcome', 'export default () => "changed default"'))
   const second = await open()
   try {
-    assert.equal(second.machine.selections.find(item => item.id === 'desk')!.root, oldRoot)
-    assert.equal(second.machine.selections.find(item => item.id === 'author')!.root, null)
+    assert.equal(second.machine.selections.find(item => item.id === 'test/welcome')!.root, oldRoot)
+    assert.equal(second.machine.selections.find(item => item.id === 'test/worker')!.root, null)
     const id = (await startAssembly(second.machine, second.assembly, Date.now()))!
     if (!startupIds.includes(id)) startupIds.push(id)
     assert.deepEqual(await second.machine.run(id), {status: 'completed', content: 'original'})
     const agents = new Agents(second.machine, {entry: second.assembly.entry, limits, executionId: id}, new SystemClock())
-    const selected = second.machine.selections.find(item => item.id === 'desk')!
+    const selected = second.machine.selections.find(item => item.id === 'test/welcome')!
     await second.machine.selectInstallation(selected.id, selected.version, null)
     assert.deepEqual(agents.list(), [], 'Removing startup membership takes effect before host restart')
     assert.throws(() => agents.startEntry(undefined, 'removed'), /No default entry is selected/)
@@ -119,14 +118,14 @@ test('unselected defaults never bind resources or change the accepted startup in
   const root = mkdtempSync(join(tmpdir(), 'berry-default-authority-')), runtime = new JavaScript()
   t.after(async () => {await runtime.close(); rmSync(root, {recursive: true, force: true})})
   mkdirSync(join(root, 'app'))
-  const source = join(root, 'app/launch.md'), manifest = join(root, 'app/manifest.yaml'), declaration = join(root, 'machine.yaml')
-  writeFileSync(manifest, stringify({package: {name: 'test/launch', version: '1'}, agents: {launch: {title: 'Launch', description: 'Startup witness', entry: 'launch'}}}))
+  const source = join(root, 'app/launch.md'), manifest = join(root, 'app/package.yaml'), declaration = join(root, 'machine.yaml')
+  writeFileSync(manifest, stringify({kind: 'agent', name: 'test/launch', version: '1', title: 'Launch', description: 'Startup witness', entry: 'launch'}))
   writeFileSync(source, code('launch', 'export default () => "accepted"'))
-  writeFileSync(declaration, stringify({packages: [{id: 'app', package: './app/manifest.yaml'}], entry: 'app', startup: true, permissions: [], limits}))
+  writeFileSync(declaration, stringify({packages: {'test/launch': {version: '1', source: './app/package.yaml'}}, entry: 'test/launch', startup: true, permissions: [], limits}))
   const store = new MemoryStore()
   const initialBytes = await buildAssembly(declaration)
   const graph = importBundle(initialBytes)
-  const colliding = graph.memory.put({...graph.memory.get(graph.root) as Record<string, Json>, capabilities: ['app']})
+  const colliding = graph.memory.put({...graph.memory.get(graph.root) as Record<string, Json>, capabilities: ['test/launch']})
   await assert.rejects(openAssembly(new MemoryStore(), exportBundle(graph.memory, colliding), [], {}, network, runtime), /names collide/)
   const first = await openAssembly(store, initialBytes, [], {}, network, runtime)
   const accepted = first.machine.selections[0]!
@@ -142,7 +141,7 @@ test('unselected defaults never bind resources or change the accepted startup in
     assert.equal(second.assembly.bindings.length, 0, 'Host bindings never contain application definitions')
     const id = (await startAssembly(second.machine, second.assembly, Date.now()))!
     assert.deepEqual(await second.machine.run(id), {status: 'completed', content: 'accepted'})
-    await second.machine.selectInstallation('app', accepted.version, null)
+    await second.machine.selectInstallation('test/launch', accepted.version, null)
     await second.machine.close()
     const third = await openAssembly(new MemoryStore(await Array.fromAsync(secondStore.read())), bytes, [], {}, network)
     try {

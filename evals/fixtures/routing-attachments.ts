@@ -53,12 +53,12 @@ export function numberImage(number: string, pixel = false): Buffer {
 
 export async function routingAttachmentCases(retain: (value: Json) => Promise<string>, subjects: readonly string[],
   signal: AbortSignal, pixel = false): Promise<AttachmentCase[]> {
-  const titles: Record<string, string> = {agent_builder: 'Agent Builder', video_studio: 'Video Studio', codex: 'Codex', claude: 'Claude Code'}
+  const titles: Record<string, string> = {'agent-builder': 'Agent Builder', 'video-studio': 'Video Studio', codex: 'Codex', claude: 'Claude Code'}
   const cases: AttachmentCase[] = []
   for (const [index, agent] of subjects.entries()) {
     if (!titles[agent]) throw new Error('Unknown attachment recipient')
     const title = titles[agent], project = ['Cedar', 'Beacon', 'Sail', 'Compass'][index]!, thread = 'attachments-' + agent
-    const subject = agent === 'video_studio' ? 'a film' : agent === 'agent_builder' ? 'a notes agent' : 'a CSV parser'
+    const subject = agent === 'video-studio' ? 'a film' : agent === 'agent-builder' ? 'a notes agent' : 'a CSV parser'
     const image = () => {
       const token = String(randomInt(10000000, 100000000)), bytes = numberImage(token, pixel)
       return {token, file: {part: {mediaType: 'image/png', raw: bytes.toString('base64'), filename: 'board.png'}, sha256: digest(bytes), bytes: bytes.length}}

@@ -57,6 +57,7 @@ export class DesktopSession {
   #accountedApi: Api | undefined
   #machineId: string | undefined
   #launches = 0
+  #connections = 0
   #clientPort = 0
   #diagnostics: unknown[] = []
   #overflow = false
@@ -142,9 +143,9 @@ export class DesktopSession {
       if (prior) await writeJson(join(this.#config.directory, 'usage.json'), {...prior, at: new Date().toISOString(), finalized: false})
     }
     const explicit = this.#config.assembly
-    if (explicit && (evaluation || !/^assemblies\/[a-z0-9-]+\.yaml$/.test(explicit.path) || !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(explicit.budgetUSD)))
+    if (explicit && (evaluation || !/^(?:assemblies|examples\/machines)\/[a-z0-9-]+\.yaml$/.test(explicit.path) || !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(explicit.budgetUSD)))
       throw new Error('An isolated desktop requires one captured packaged assembly and an explicit estimated budget')
-    let assembly = evaluation ? await profileAssembly(join(this.#config.source, 'assemblies/assistant.yaml'), this.profile, evaluation) : undefined
+    let assembly = evaluation ? await profileAssembly(join(this.#config.source, 'assemblies/assistant/machine.yaml'), this.profile, evaluation) : undefined
     if (explicit) {
       assembly = join(dirname(executable), 'resources/runtime/host', explicit.path)
       const captured = await readFile(join(this.#config.source, explicit.path)), packaged = await readFile(assembly)
@@ -189,6 +190,7 @@ export class DesktopSession {
     page.on('response', response => {if (response.status() >= 400) add({type: 'http', at: Date.now(), url: response.url(), status: response.status()})})
   }
   async connectRemote(connection: {url: string; token: string; sameHost?: boolean}) {
+    const transition = `${this.#launches}/${++this.#connections}`
     let disconnect: {at: number; machineUrl: string} | undefined
     await this.page.getByTestId('account-gate').or(this.page.getByRole('button', {name: 'Home', exact: true})).or(this.page.getByRole('button', {name: 'Connect to a remote machine', exact: true})).first().waitFor()
     if (await this.page.getByTestId('account-gate').isVisible()) {
@@ -201,13 +203,13 @@ export class DesktopSession {
       await this.page.getByRole('button', {name: 'Advanced settings', exact: true}).click()
       disconnect = {at: Date.now(), machineUrl: this.#api?.url
         ?? JSON.parse(await readFile(join(this.profile, 'machine/connection.json'), 'utf8')).url}
-      await this.evidence.json(`disconnect/${this.#launches}`, disconnect)
+      await this.evidence.json(`disconnect/${transition}`, disconnect)
       await this.page.getByRole('button', {name: 'Disconnect', exact: true}).click()
     }
     const remote = this.page.getByRole('button', {name: 'Connect to a remote machine', exact: true})
     const address = this.page.getByRole('textbox', {name: 'Machine address', exact: true})
     await this.expect(remote.or(address)).toBeVisible()
-    if (disconnect) await this.evidence.json(`disconnected/${this.#launches}`, {...disconnect, at: Date.now()})
+    if (disconnect) await this.evidence.json(`disconnected/${transition}`, {...disconnect, at: Date.now()})
     if (await remote.isVisible()) await remote.click()
     await this.page.getByRole('textbox', {name: 'Machine address', exact: true}).fill(connection.url)
     await this.page.getByRole('textbox', {name: 'Access token', exact: true}).fill(connection.token)

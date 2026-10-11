@@ -3,18 +3,19 @@ import {scenario} from '../scenario.ts'
 import {DesktopDriver} from '../drivers/desktop.ts'
 
 type Diagnostic = {type: string; at?: number; url?: string; method?: string; error?: string; message?: string}
-type Closure = {at: number; end: number; machineUrl?: string; kind?: 'disconnect'}
+type Closure = {at: number; end: number; machineUrl?: string; kind?: 'disconnect' | 'selection'}
 
 export function unexpectedConversationDiagnostics(diagnostics: readonly Diagnostic[], closures: readonly Closure[]): readonly Diagnostic[] {
   // A deliberate restart closes the backend while its renderer may still poll.
   // Keep those observations, but admit only refused GETs to that exact machine
   // during its recorded close interval, and their matching Chromium messages.
-  const duringClose = (item: Diagnostic, kind?: 'disconnect') => typeof item.at === 'number' && typeof item.url === 'string'
+  const duringClose = (item: Diagnostic, kind?: Closure['kind']) => typeof item.at === 'number' && typeof item.url === 'string'
     && closures.some(close => (!kind || close.kind === kind) && close.machineUrl && close.at <= item.at! && item.at! <= close.end
       && new URL(item.url!).origin === new URL(close.machineUrl).origin)
   const expected = diagnostics.filter(item => item.type === 'requestfailed' && item.method === 'GET'
     && (item.error === 'net::ERR_CONNECTION_REFUSED' && duringClose(item)
-      || item.error === 'net::ERR_ABORTED' && duringClose(item, 'disconnect')))
+      || item.error === 'net::ERR_ABORTED' && (duringClose(item, 'disconnect')
+        || duringClose(item, 'selection') && new URL(item.url!).pathname === '/machine')))
   return diagnostics.filter(item => !expected.includes(item) && !(item.type === 'error'
     && item.message === 'Failed to load resource: net::ERR_CONNECTION_REFUSED' && duringClose(item)
     && expected.some(request => request.error === 'net::ERR_CONNECTION_REFUSED'

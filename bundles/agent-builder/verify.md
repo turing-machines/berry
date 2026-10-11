@@ -138,8 +138,8 @@ to install or update with one row about the proposal: passed when
 candidate.selection names a prepared root listed in candidate.artifacts,
 check_installation accepts that selection unchanged, and its agents array
 contains the public agent ID required by the goal. Inspect the retained package
-declaration for the requested title and description; these belong in
-manifest.agents, while entry names a callable implementation routine. It is
+declaration for the requested title and description; these are direct fields in
+package.yaml, while entry names a callable implementation routine. It is
 failed when selection is null, when check_installation refuses it, or when the
 public identity or display name differs from the request. A content-only root,
 an empty agents array, or a matching distribution package/selection name does

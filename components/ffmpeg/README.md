@@ -10,6 +10,11 @@ sandbox or remote path mismatch. It does not claim a portable filesystem merely
 because it uses ProcessResource. No provider credential or Video Studio is needed.
 The distribution advertises the package without installing or downloading binaries.
 
+Programmatic test setup resolves the installed `FFmpegComponent` through
+`distribution.selector(FFmpegComponent.package.id, FFmpegComponent.package.revision)`.
+The distribution owns the published selector. A component's internal revision
+must not be appended to `berry/ffmpeg` to invent another package name.
+
 The Computer is borrowed from its activated Component contribution, through
 `ComponentContext`. An independent supplier needs no Computer-specific superclass.
 The dependency must supply exactly one ProcessResource in its own component scope;

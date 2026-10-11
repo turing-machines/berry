@@ -22,6 +22,7 @@ export async function videoStudioAsyncFixture(fail = false) {
   const sources = await Promise.all(['conversation', 'studio_request', 'main', 'revise_shot', 'project', 'inspect_edit'].map(name =>
     readFile(new URL('../../bundles/video-studio/' + name + '.md', import.meta.url), 'utf8')))
   sources.push(await readFile(new URL('../../bundles/environment/machine_environment.md', import.meta.url), 'utf8'))
+  sources.push(await readFile(new URL('../../bundles/ui/conversation.md', import.meta.url), 'utf8'))
   const requests: GenerationInput[] = [], media: string[] = [], notifications: unknown[] = []
   const gates: ReturnType<typeof Promise.withResolvers<void>>[] = []
   let reviews = 0, rendering = 0

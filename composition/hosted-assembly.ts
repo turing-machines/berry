@@ -13,11 +13,11 @@ export function hostedDeclaration(assistant: string, profiles: unknown): string 
     || !models.some(p => p.profile === 'berry-cloud-chat-request-v1' && p.tools && p.outputTokens >= 16384)
     || !models.some(p => p.profile === 'berry-cloud-classification-v1')) throw new Error('The shared Assistant needs request, streaming and classification profiles')
   const value = parseYaml(assistant, 'Invalid Assistant declaration')
-  if (!isObject(value) || !Array.isArray(value.permissions) || !Array.isArray(value.packages)) throw new Error('Invalid Assistant declaration')
+  if (!isObject(value) || !Array.isArray(value.permissions) || !isObject(value.packages)) throw new Error('Invalid Assistant declaration')
   // Machine software remains the shared Assistant. Hosted defaults use its
   // portable tools and account providers; OS devices remain optional installs.
-  const omitted = /^(?:berry\/(?:openrouter|anthropic|windows-audio|alsa-audio|webrtc-audio|cloud-call))@/
+  const omitted = /^(?:berry\/(?:openrouter|anthropic|windows-audio|alsa-audio|webrtc-audio|cloud-call))$/
   return JSON.stringify({...value, models: {preference: connections},
-    permissions: [...value.permissions.filter(id => typeof id === 'string' && !/^(openrouter-|anthropic-|windows-audio\.|alsa-audio\.|rtc\.)/.test(id)), ...connections],
-    packages: value.packages.filter(p => isObject(p) && typeof p.package === 'string' && !omitted.test(p.package))})
+    permissions: [...value.permissions.filter(id => typeof id === 'string' && !/^(openrouter-|anthropic-|windows-audio\.|alsa-audio\.|webrtc-audio\.)/.test(id)), ...connections],
+    packages: Object.fromEntries(Object.entries(value.packages).filter(([name]) => !omitted.test(name)))})
 }

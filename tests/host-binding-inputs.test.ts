@@ -13,7 +13,7 @@ test('machine binding captures its permission ceiling before opening the host', 
   const binding = host.bind(machine, grants, {version: 'test', entries: () => []})
   grants.push('get_state')
   await binding
-  assert.deepEqual(host.permissions(machine), [], 'Mutation after invocation cannot add a saved host grant')
+  assert.deepEqual(await host.permissions(machine), [], 'Mutation after invocation cannot add a saved host grant')
 })
 
 for (const boundary of ['constructor', 'bind'] as const) test(`${boundary} captures the machine package selection before construction`, async t => {

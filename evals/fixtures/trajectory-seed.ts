@@ -27,8 +27,8 @@ const turns = Math.ceil(requested / 5), path = join(directory, 'machine.sqlite')
 await mkdir(join(directory, 'workspace'), {recursive: true})
 await writeFile(join(directory, 'workspace', 'owned.txt'), 'Reset must remove the isolated workspace.')
 const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {openrouter: 'controlled-fixture'},
-  async () => {throw new Error('The retained fixture must not dispatch inference')}, ['openrouter-haiku'])
-const model = catalog.resolve({provider: 'openrouter', id: 'anthropic/claude-haiku-4.5', max_output_tokens: 128},
+  async () => {throw new Error('The retained fixture must not dispatch inference')}, ['openrouter-grok-4.7'])
+const model = catalog.resolve({provider: 'openrouter', id: 'x-ai/grok-4.7', max_output_tokens: 128},
   {operation: 'generation', tools: false, structured_output: false})
 const modelTarget = targetOf(catalog.bindings.find(binding => binding.id === model.descriptor.connection)!)
 const memory = new MemoryStore(), history = await History.open(memory, () => 'trajectory-stress')

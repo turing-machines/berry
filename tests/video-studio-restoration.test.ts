@@ -21,6 +21,7 @@ test(`Video Studio separates exact restoration from generation: ${mode}`, {timeo
   const sources = await Promise.all(['conversation', 'studio_request', 'restore_project'].map(async name => ({path: name + '.md',
     content: await readFile(new URL('../bundles/video-studio/' + name + '.md', import.meta.url), 'utf8')})))
   sources.push({path: 'environment.md', content: await readFile(new URL('../bundles/environment/machine_environment.md', import.meta.url), 'utf8')})
+  sources.push({path: 'ui-conversation.md', content: await readFile(new URL('../bundles/ui/conversation.md', import.meta.url), 'utf8')})
   const requests: GenerationInput[] = [], effects: string[] = []
   const reply = (text = 'Done'): GenerationResult => ({status: 'completed', text, calls: [], continuation: null, usage: null, metadata: null})
   const invoke = (name: string): GenerationResult => ({...reply(''), status: 'tool_calls', calls: [{id: 'wire-' + requests.length, name, args: {}}]})

@@ -1,0 +1,6 @@
+kind: agent
+name: example/echo
+version: "1"
+title: Echo
+description: Return a named message without model inference.
+entry: echo

@@ -31,12 +31,11 @@ try {
     input: { type: 'object' }, model: { select: { operation: 'generation', interaction: 'stream', input_modalities: ['image'] }, max_output_tokens: 512 },
     tools: ['word-count'], port: { input: true, output: true, limits: { messages: 128, bytes: 1_048_576, pending: 4 } },
   })}---\nIdentify the tallest bar from the supplied image. Before calling a tool, briefly describe what you will check. Call word-count exactly once with the text "one two three". Report the observed color and the returned count in one sentence.\n`)
-  writeFileSync(join(directory, 'manifest.yaml'), stringify({package: {name: 'test/server-check', version: '1'},
-    agents: {'server-check': {title: 'Server check', description: 'Check HTTP media, tools and streaming.', entry: 'server-check'}}}))
+  writeFileSync(join(directory, 'package.yaml'), stringify({kind: 'agent', name: 'test/server-check', version: '1', title: 'Server check', description: 'Check HTTP media, tools and streaming.', entry: 'server-check'}))
   writeFileSync(join(directory, 'assembly.yaml'), stringify({
-    models: { preference: ['openrouter-haiku-stream'] },
-    capabilities: ['word-count'], packages: [{package: 'berry/openrouter@2'}, {id: 'server-check', package: './manifest.yaml'}], entry: 'server-check',
-    permissions: ['openrouter-haiku-stream', 'word-count'], limits: { calls: 6, steps: 16, concurrency: 2, timeout: 60000 },
+    models: { preference: ['openrouter-grok-4.7-stream'] },
+    capabilities: ['word-count'], packages: {"berry/openrouter": {version: "2"}, "test/server-check": {version: "1", source: './package.yaml'}}, entry: "test/server-check",
+    permissions: ['openrouter-grok-4.7-stream', 'word-count'], limits: { calls: 6, steps: 16, concurrency: 2, timeout: 60000 },
   }))
   const bytes = await buildAssembly(join(directory, 'assembly.yaml'))
   const open = () => openAssembly(state, bytes, installed, { openrouter: process.env.OPENROUTER_API_KEY! }, async (url, init) => {

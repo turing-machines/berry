@@ -1,6 +1,7 @@
 import {bindInterfaceActions} from './ui-actions.ts'
 import type {InstanceScope} from './instance.ts'
 import type {ExecutionView} from '../machine/control/execution.ts'
+import type {Target} from '../machine/control/call.ts'
 import type { Machine } from '../machine/machine.ts'
 import {retainedExports} from '../machine/installations.ts'
 import {targetOf,type Binding} from '../machine/control/step.ts'
@@ -22,6 +23,8 @@ import {UIActions, type ToolAction} from './ui-actions.ts'
 import {UIInputs} from './ui-input.ts'
 import {uiCatalogContent} from './ui-catalogs.ts'
 import {UIResponses} from './ui-responses.ts'
+import {instanceEvents} from './ag-ui.ts'
+import {executionEvidence} from '../machine/agents.ts'
 
 const sourceSchema = {type: 'object', properties: {surface: {type: 'string'}, revision: {type: 'integer'}}, required: ['surface', 'revision'], additionalProperties: false} as const
 const preparedRootSchema = {type:'string',description:'Exact prepared composition containing this action handler. An import_directory snapshot is not a prepared composition. UI documents themselves do not require a composition.'} as const
@@ -32,6 +35,18 @@ const show: ToolDefinition = {name:'show_ui', description:'Display a UI document
 const outputPort = {input:false,output:true,limits:{messages:1,bytes:65536,pending:1}}
 const unpublish: ToolDefinition = {name: 'unpublish_ui', description: 'Unpublish an owned UI revision. New actions are refused; accepted work and exact historical content remain.',
   input: sourceSchema, output: {type: 'object'}}
+const inspect: ToolDefinition = {name: 'inspect_ui', description: 'Read this instance’s retained UI publications and accepted user actions without rendering, submitting, retrying or starting inference. With no source, lists current publications; with an exact source, reads its document and action input/results. after and limit page the corresponding list. Observations are bounded and marked when truncated. Local unsent edits are not accepted actions; publication is not proof of rendering. owned:true permits show_ui(previous:source); attached interfaces keep their original owner.',
+  input: {type: 'object', properties: {source: sourceSchema,
+    after: {type: 'string'}, limit: {type: 'integer', minimum: 1, maximum: 8}}, additionalProperties: false},
+  output: {type: 'object'}}
+const publicationSummary = (p: Publication) => ({surface: p.surface, revision: p.revision, title: p.title, fallback: p.fallback, active: p.active, format: p.document.format,
+  ...(p.instanceId ? {instanceId: p.instanceId} : {})})
+// An observation identity is data, not a Content edge: decoded documents and
+// outcome envelopes need not themselves be retained graph nodes.
+const uiObservation = (value: Json, limit: number) => {
+  const {value: identity, ...shown} = executionEvidence(value,limit)
+  return {identity: identity.$ref, ...shown}
+}
 const sendInstance: ToolDefinition = {name: 'send_instance_input', description: 'Deliver content to this explicitly bound instance input port. Attached UI actions require publisher access.input: instance. Returns an input receipt, not the agent answer. Resumes the same retained chain when supported; never routes to the selected chat.',
   input: {type: 'object', properties: {content: {}}, required: ['content'], additionalProperties: false}, output: {type: 'object'}}
 const update: ToolDefinition = {name: 'update_ui', description: 'Replace only the document/title/fallback of the exact UI revision that admitted this action, when its publisher explicitly delegated document access. Preserves recipients, grants, attachment and remaining action allowance. Stale revisions are refused.',
@@ -111,6 +126,7 @@ export class UIHost {
           const receipt = caller.calls.find(item => item.id === call.id)
           if (!receipt?.dispatched || receipt.outcome || caller.outcome || receipt.target?.id !== definition.name) throw new UIRefusal('UI publication requires an active admitted call')
           const owner = machine.queries.first(caller.rootId)
+          if (definition.name === inspect.name) return {isError: false, content: await this.#observe(owner, input as {source?: SurfaceReference; after?: string; limit?: number})}
           if (definition.name === show.name) {
             if (!call.port || !receipt.output) throw new UIRefusal('UI output requires an explicitly connected output port')
             const result=await this.#publish(owner,call.id,input as PublicationInput,accepted.position?.permissions ?? accepted.permissions,call.signal,profile.selected.get((input as PublicationInput).format))
@@ -137,7 +153,9 @@ export class UIHost {
             const instanceId = context ? context.publication.instanceId : owner
             if (!instanceId) throw new UIRefusal('This UI action has no attached instance')
             if (context && action?.access?.input !== 'instance') throw new UIRefusal('This action has no instance input authority')
-            const receipt = await machine.sendInstance(instanceId, {id: `ui-input:${address(call.id).slice(7)}`, content: (input as {content: Json}).content},
+            const receipt = await machine.sendInstance(instanceId, {id: `ui-input:${address(call.id).slice(7)}`, content: (input as {content: Json}).content,
+              source: {execution: caller.id, instance: owner, call: call.id},
+              ...(context ? {correlation: context.interaction.id} : {})},
               context?.interaction.limits ?? root.limits, call.signal)
             return {isError: false, content: receipt}
           }
@@ -158,14 +176,12 @@ export class UIHost {
       this.#contracts.set(address(targetOf(binding)),profile.selected)
       return binding
     })
-    this.bindings=[catalogBindings[0]!,...([unpublish,update,sendInstance].map(definition=>bind(definition))),this.#actions.binding,...this.#inputs.bindings]
+    this.bindings=[catalogBindings[0]!,...([inspect,unpublish,update,sendInstance].map(definition=>bind(definition))),this.#actions.binding,...this.#inputs.bindings]
     this.retainedBindings=catalogBindings.slice(1)
     const responses=new UIResponses(machine,catalogBindings.map(targetOf))
-    const summary = (p: Publication) => ({surface: p.surface, revision: p.revision, title: p.title, fallback: p.fallback, active: p.active, format: p.document.format,
-      ...(p.instanceId ? {instanceId: p.instanceId} : {})})
     let pending: readonly {id: string; error: string}[] = []
     this.resource = {name: 'ui', open: async () => { pending = await this.surfaces.recover() }, close: () => this.close(),
-      read: async () => ({items: (await this.surfaces.list()).map(summary), offers: await this.offers(),
+      read: async () => ({items: (await this.surfaces.list()).map(publicationSummary), offers: await this.offers(),
         pending: (await this.surfaces.pending()).map(item => ({id: item.id, source: item.source,
           error: pending.find(previous => previous.id === item.id)?.error ?? 'Action admission acknowledgement is unresolved'}))}),
       send: async (value, signal) => {
@@ -212,11 +228,21 @@ export class UIHost {
           })
           if(parsed.document===undefined)throw new UIRefusal('Inline UI response has no complete document')
           const publication=await this.#publish(response.owner,response.id,{format:value.format,document:parsed.document,
-            title:parsed.title ?? 'Generated interface',fallback:parsed.before.slice(0,512) || 'Generated component interface',actions},response.permissions,signal,renderer)
+            title:parsed.title ?? 'Generated interface',fallback:parsed.before.slice(0,512) || 'Generated component interface',actions},response.permissions,signal,renderer,response.targets)
           return {...prose,complete:true,source:{surface:publication.surface,revision:publication.revision}}
         }
         if (isObject(value) && value.operation === 'offers' && hasKeys(value, ['operation', 'instanceId']) && typeof value.instanceId === 'string') {
           return {items: await this.instanceOffers(value.instanceId)}
+        }
+        if (isObject(value) && value.operation === 'ag_ui') {
+          if (!hasKeys(value, ['operation', 'machineId', 'generation', 'source'], ['executionId', 'after'])
+            || value.machineId !== machine.id || value.generation !== machine.generation) throw new UIRefusal('UI machine identity or generation changed')
+          if (value.executionId !== undefined && typeof value.executionId !== 'string'
+            || value.after !== undefined && (!Number.isSafeInteger(value.after) || Number(value.after) < 0)) throw new UIRefusal('Invalid AG-UI observation cursor')
+          const source = readSurface(value.source), publication = await this.surfaces.resolve(source), head = await this.surfaces.head(source)
+          if (publication.events !== 'ag-ui' || !publication.instanceId || !head.active || head.revision !== source.revision)
+            throw new UIRefusal('This publication has no current AG-UI observation authority')
+          return instanceEvents(machine, publication.instanceId, value.executionId as string | undefined, Number(value.after ?? 0), signal)
         }
         if (isObject(value) && ['read_draft', 'write_draft', 'interactions'].includes(String(value.operation))) {
           const fields = value.operation === 'interactions' ? ['after'] : value.operation === 'write_draft' ? ['name', 'version', 'value'] : ['name']
@@ -265,7 +291,7 @@ export class UIHost {
         if (value.operation === 'unmount') { await this.unmount(source, value.mount as string); return {closed: true} }
         if (value.operation === 'renew') { this.renew(source, value.mount as string); return {renewed: true} }
         const head = await this.surfaces.head(source)
-        return {...summary(publication), current: head.revision === source.revision && head.active,
+        return {...publicationSummary(publication), current: head.revision === source.revision && head.active,
           passive: publication.document.format === 'json-render' && publication.actions.length === 0,
           ...(publication.document.format === 'input' ? await this.#inputs.view(publication)
             : value.operation === 'mount' ? await this.#mount(source, value.mount as string) : {})}
@@ -342,6 +368,7 @@ export class UIHost {
     if (actions.some(action => action.access?.input) && (!instanceId || !this.#instance(instanceId).target.port?.input)) throw new UIRefusal('Interface input access requires an attached input port')
     await this.#files(document)
     const publication = await this.surfaces.publish(owner, 'launch', {title: offer.title, fallback: offer.fallback, document, actions, active: true,
+      ...(offer.events ? {events: offer.events} : {}),
       ...(instanceId === undefined ? {} : {instanceId})}, undefined, signal)
     return {surface: publication.surface, revision: publication.revision}
   }
@@ -363,14 +390,14 @@ export class UIHost {
     if (added.length) await this.#machine.admit(exportBundle(memory,memory.put(added)))
   }
 
-  async #publish(owner:string, id:string, args:PublicationInput, permissions:readonly string[], signal:AbortSignal, renderer:UIRenderer|undefined) {
+  async #publish(owner:string, id:string, args:PublicationInput, permissions:readonly string[], signal:AbortSignal, renderer:UIRenderer|undefined, targets?:readonly Target[]) {
     const memory=new Memory()
     if (args.previous && (await this.surfaces.resolve(args.previous)).document.format === 'input') throw new UIRefusal('Input requests are immutable; publish a new question')
     let actions:readonly UIAction[]
     try { actions=(args.actions??[]).map(item=>{
       if(item.tool!==undefined) {
         if(item.entry!==undefined || item.root!==undefined)throw new UIRefusal('Choose a Tool or a prepared export for each UI action')
-        return this.#actions.bind(item as ToolAction,permissions,memory)
+        return this.#actions.bind(item as ToolAction,permissions,memory,targets)
       }
       const root=item.root
       if(!root || !item.entry)throw new UIRefusal('UI action requires an already granted Tool or an existing prepared root and entry')
@@ -402,7 +429,30 @@ export class UIHost {
     return isObject(value)?this.#versions.get(document.format+':'+String(value.renderer ?? (document.format==='html'?'html-v1':''))):undefined
   }
 
-  async #files(document: Publication['document']) {
+  async #observe(owner: string, {source, after = '', limit = 4}: {source?: SurfaceReference; after?: string; limit?: number}): Promise<Json> {
+    const visible = (publication: Publication) => publication.owner === owner || publication.instanceId === owner
+    if (!source) {
+      if (after && !/^surface:[a-f0-9]{64}$/.test(after)) throw new UIRefusal('Invalid UI publication cursor')
+      const all = (await this.surfaces.list()).filter(p => visible(p) && p.surface > after).sort((a,b) => a.surface < b.surface ? -1 : 1)
+      const page = all.slice(0,limit)
+      return {items: page.map(p => ({...publicationSummary(p), owned: p.owner === owner})), cursor: page.at(-1)?.surface ?? after, more: all.length > limit}
+    }
+    try {source = readSurface(source)} catch {throw new UIRefusal('Invalid UI surface reference')}
+    const publication = await this.surfaces.resolve(source)
+    if (!visible(publication)) throw new UIRefusal('Surface is outside this agent instance')
+    const head = await this.surfaces.head(source), actions = await this.surfaces.interactions(source, after, limit)
+    const content = publication.document.format === 'input' ? undefined : await this.#resources(publication.document)
+    const resource = content?.resources.find(item => item.uri === content.index)
+    return {...publicationSummary(publication), owned: publication.owner === owner, current: head.active && head.revision === source.revision,
+      document: resource ? {mimeType: resource.mimeType, ...uiObservation(Buffer.from(resource.blob,'base64').toString('utf8'),16384)}
+        : {mimeType:'application/json', ...uiObservation(publication.document.content,16384)},
+      actions: publication.actions.map(action => ({name: action.name, uses: action.uses})),
+      interactions: {...actions, items: actions.items.map(item => ({id: item.id, action: item.action, input: uiObservation(item.input,2048),
+        ...(item.executionId ? {executionId: item.executionId, outcome: this.#machine.inspect(item.executionId).outcome
+          ? uiObservation(this.#machine.inspect(item.executionId).outcome!,2048) : null} : {outcome: null})}))}}
+  }
+
+  async #resources(document: Publication['document']) {
     const value = document.content, renderer = this.#renderer(document)
     const direct=isObject(value) && value.resources !== undefined, key=direct ? 'resources' : 'root'
     if (!renderer || !isObject(value) || !hasKeys(value, [key, 'index', ...(value.renderer === undefined ? [] : ['renderer'])])
@@ -412,7 +462,12 @@ export class UIHost {
     const graph = importBundle(await this.#machine.export(direct ? root : this.#installed(root).composition.$ref))
     const read = (ref: string) => graph.memory.get(ref)
     const resources=direct ? read(graph.root) as readonly ContentResource[] : this.#machine.installations.find(item => item.root === root)!.description.resources ?? []
-    try { return await renderer.prepare(readContentResources(read,resources), value.index) }
+    return {renderer, resources: readContentResources(read,resources), index: value.index}
+  }
+
+  async #files(document: Publication['document']) {
+    const {renderer, resources, index} = await this.#resources(document)
+    try { return await renderer.prepare(resources,index) }
     catch (error) { throw new UIRefusal(error instanceof Error ? error.message : 'Invalid UI resources') }
   }
 

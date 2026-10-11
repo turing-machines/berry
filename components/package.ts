@@ -24,7 +24,7 @@ export type ModuleDefinition = Readonly<{implementation: 'host-module-v1'; progr
   dependencies: readonly string[]; capabilities: readonly string[]; presentation: ComponentPresentation;
   credentials?: readonly ComponentCredential[]; secretUses?: readonly string[]; configuration?: Schema; defaults?: Json; optionalDependencies?: readonly string[]; contracts?: readonly string[]}>
 
-type Definition = Readonly<{implementation: 'component-v1';
+export type ComponentDefinition = Readonly<{implementation: 'component-v1';
   credentials?: readonly ComponentCredential[]; secretUses?: readonly string[]; configuration?: Schema;
   presentation?: ComponentPresentation;
   defaults?: Json;
@@ -35,7 +35,10 @@ type Definition = Readonly<{implementation: 'component-v1';
   capabilities: Readonly<Record<string, Readonly<{profile: string; definition: Json; service?: string}>>>}>
 const validName = (value: string) => /^[a-zA-Z][a-zA-Z0-9._-]{0,95}$/.test(value)
 
-export function readComponentPackage(bytes: Uint8Array, profiles: readonly ComponentProfile[]) {
+// Source compilation checks the closed package and structural contracts only.
+// Acquisition/activation supplies the receiving host's profiles and validates
+// actual supported capability definitions before publishing anything.
+export function readComponentPackage(bytes: Uint8Array, profiles?: readonly ComponentProfile[]) {
   const {memory, root} = importBundle(bytes), content = packageContent(ref => memory.get(ref), root)
   if (!content.package) throw new Error('Component release requires package-v1 distribution metadata')
   const value = memory.get(content.root)
@@ -76,11 +79,13 @@ export function readComponentPackage(bytes: Uint8Array, profiles: readonly Compo
       || typeof capability.profile !== 'string' || capability.definition === undefined
       || capability.service !== undefined && (typeof capability.service !== 'string' || !Object.hasOwn(value.services, capability.service)))
       throw new Error('Invalid component capability declaration')
-    const profile = profiles.find(profile => profile.id === capability.profile)
-    if (!profile) throw new Error('Unsupported component capability profile: ' + capability.profile)
-    profile.validate(capability.definition)
+    if (profiles) {
+      const profile = profiles.find(profile => profile.id === capability.profile)
+      if (!profile) throw new Error('Unsupported component capability profile: ' + capability.profile)
+      profile.validate(capability.definition)
+    }
   }
-  const definition = immutable(value) as Definition
+  const definition = immutable(value) as ComponentDefinition
   const descriptor = readComponentDescriptor({id: content.package.name, revision: root, release: reference(root),
     dependencies: definition.dependencies, capabilities: Object.keys(value.capabilities),
     ...(definition.credentials ? {credentials: definition.credentials} : {}),

@@ -11,6 +11,7 @@ function fixture(t: TestContext) {
   const capture = Promise.withResolvers<any>(), observation = Promise.withResolvers<void>()
   const stream = {getTracks: () => [input], getAudioTracks: () => [input]}
   const calls: string[] = [], states: AudioState[] = [], peers: Peer[] = []
+  const source = {executionId: 'visible-parent', recordId: 'invitation'}, sources: typeof source[] = []
   let deniedPlayback = false, failedSend = false, deniedClaim = false
   let expiresAt: number | undefined
   class Peer extends EventTarget {
@@ -28,6 +29,9 @@ function fixture(t: TestContext) {
   }
   const replacements = {window: new EventTarget(), navigator: {mediaDevices: {getUserMedia() {calls.push('capture'); return capture.promise}}},
     RTCPeerConnection: Peer, MediaStream: class {}, Audio: class {srcObject = null; autoplay = false; async play() {if (deniedPlayback) throw new Error('Denied')}; pause() {}}}
+  // Release this use while its browser globals still exist, including when a
+  // behavioral assertion fails before the scenario explicitly closes it.
+  t.after(async () => {await audio.close()})
   for (const [key, value] of Object.entries(replacements)) {
     const original = Object.getOwnPropertyDescriptor(globalThis, key)
     Object.defineProperty(globalThis, key, {configurable: true, value})
@@ -36,6 +40,7 @@ function fixture(t: TestContext) {
   const api = {
     async resource(_name: string, _signal: AbortSignal, command: any) {
       calls.push(command.action)
+      sources.push(structuredClone(command.source))
       if (deniedClaim) throw new Error('The original peer is already claimed')
       if (command.action === 'claim') return {executionId: 'original-parent', call: 'original-source', deadline: Date.now() + 30000, ice: {iceServers: [], iceTransportPolicy: 'all', expiresAt}}
       if (command.action === 'offer') return {type: 'offer', sdp: 'controlled-offer'}
@@ -49,9 +54,8 @@ function fixture(t: TestContext) {
       finally {signal.removeEventListener('abort', abort)}
     },
   } as unknown as Api
-  const audio = new BrowserAudio(api, {executionId: 'visible-parent', recordId: 'invitation'}, value => states.push(value))
-  t.after(async () => {await audio.close()})
-  return {audio, input, capture, stream, calls, states, peers, observation,
+  const audio = new BrowserAudio(api, source, value => states.push(value))
+  return {audio, input, capture, stream, calls, states, peers, observation, source, sources,
     denyPlayback: () => {deniedPlayback = true}, failSend: () => {failedSend = true}, denyClaim: () => {deniedClaim = true},
     expireCredentials: () => {expiresAt = Date.now() - 1}}
 }
@@ -60,6 +64,34 @@ async function until(predicate: () => boolean) {
   for (let i = 0; i < 100 && !predicate(); i++) await delay(1)
   assert.ok(predicate())
 }
+
+test('audio captures its original invitation across the microphone permission boundary', async t => {
+  const f = fixture(t), starting = f.audio.start()
+  await until(() => f.calls.includes('capture'))
+  f.source.executionId = 'different-parent'; f.source.recordId = 'different-invitation'
+  f.capture.resolve(f.stream)
+  await until(() => f.calls.includes('answer'))
+  const peer = f.peers[0]!
+  peer.connectionState = 'connected'; peer.dispatchEvent(new Event('connectionstatechange'))
+  await starting
+  assert.deepEqual(f.sources, Array.from({length: 3}, () => ({executionId: 'visible-parent', recordId: 'invitation'})))
+})
+
+test('audio observations cannot fabricate transport state or disable the mute operation', async t => {
+  const f = fixture(t)
+  Reflect.set(f.audio.state, 'phase', 'connected')
+  assert.equal(f.audio.state.phase, 'starting')
+  f.capture.resolve(f.stream)
+  const starting = f.audio.start()
+  await until(() => f.calls.includes('answer'))
+  const peer = f.peers[0]!
+  peer.connectionState = 'connected'; peer.dispatchEvent(new Event('connectionstatechange'))
+  await starting
+  Reflect.set(f.states.at(-1)!, 'phase', 'ended')
+  f.audio.mute(true)
+  assert.equal(f.input.enabled, false)
+  assert.equal(f.audio.state.phase, 'connected')
+})
 
 test('closing during permission stops a late stream and never negotiates or reports connected', async t => {
   const f = fixture(t), starting = f.audio.start()

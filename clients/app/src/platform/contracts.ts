@@ -1,7 +1,9 @@
+import type {Storage} from '../../../shared/storage.ts'
 import type {Api, Connection} from '../../../shared/api.ts'
 import type {Destination, Placement, PresentationResult} from '../../../shared/destination.ts'
-import type {Storage} from '../client-storage.ts'
+
 import type {Part, RetainedPart} from '../../../../machine/ports/content.ts'
+import type {Json} from '../../../../machine/memory/value.ts'
 
 export type PickedFile = Readonly<{file: Blob; filename: string; release?(): void}>
 export type MediaSource = Readonly<{part: Exclude<Part, {text: string} | RetainedPart>; release(): void}>
@@ -39,3 +41,22 @@ export interface Environment {
   local?: Readonly<{connection(): Promise<Connection | null>; reopen(machineId: string): Promise<Connection>
     onStartup(listener: (state: Startup) => void): () => void}>
 }
+
+// Embedded presentations carry data and explicit callbacks across the platform
+// boundary. Their native implementations must not import DOM implementations.
+export type BrowserFrame = Readonly<{pageId: string; data: string; width: number; height: number}>
+export type BrowserSurfaceProps = {
+  frame: BrowserFrame | undefined
+  embedded: boolean
+  visible: boolean
+  disabled: boolean
+  send(command: Record<string, string | number>): void
+  resize(width: number, height: number): void
+}
+export type PaymentDetails = Readonly<{origin: string; publishableKey: string; clientSecret: string}>
+export type SiteViewProps = Readonly<{
+  url: string; name: string; format?: string | undefined; inline?: boolean; initial?: Json | undefined
+  onResize?: ((height: number) => void) | undefined
+  bridge?: ((command: unknown) => Promise<Json>) | undefined
+}>
+export type PreviewProps = Readonly<{api: Api; spec: Json; renderer?: string}>

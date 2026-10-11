@@ -88,8 +88,8 @@ test('assembly reopen retains bound content and resource readers without grantin
   const f=fixture(t)
   writeFileSync(join(f.directory,'main.md'),'---\nname: main\ndescription: Read owned content when needed.\nlanguage: javascript\ntools: [load, read_resource]\n---\nexport default function(input) { return input }')
   writeFileSync(join(f.directory,'data.json'),'{}')
-  writeFileSync(join(f.directory, 'manifest.yaml'), stringify({package:{name:'test/main',version:'1'}, agents:{main:{title:'Test agent',description:'Controlled application fixture',entry:'main'}}, resources:[{uri:'file:///data.json',mimeType:'application/json',path:'data.json'}]}))
-  f.write({capabilities:['word-count'],packages: [{id: 'main', package: './manifest.yaml'}],entry:'main',permissions:[],limits:base.limits})
+  writeFileSync(join(f.directory, 'package.yaml'), stringify({kind: 'agent', name:'test/main',version:'1', title:'Test agent',description:'Controlled application fixture',entry:'main', resources:[{uri:'file:///data.json',mimeType:'application/json',path:'data.json'}]}))
+  f.write({capabilities:['word-count'],packages: {"test/main": {version: "1", source: './package.yaml'}},entry:"test/main",permissions:[],limits:base.limits})
   const {machine: first, assembly} = await f.open(installedBase.bindings, {}, f.state)
   for(const name of ['load','read_resource']){
     const reader=first.targets.find(target=>target.definition.name===name)!
@@ -131,7 +131,7 @@ test('invalid assembly declarations fail before creating a history file', async 
     assert.equal(existsSync(f.state), false)
   })
   writeFileSync(f.path, stringify(base) + 'entry: text-report\n')
-  await assert.rejects(() => f.load(), /Invalid assembly YAML/)
+  await assert.rejects(() => f.load(), /Map keys must be unique/)
   writeFileSync(f.path, stringify(base).replace('permissions:\n  - word-count', 'permissions: &grant [word-count]') + 'routines: *grant\n')
   await assert.rejects(() => f.load(), /alias/i)
 })
@@ -166,9 +166,9 @@ test('startup reuses recorded unfinished work without renewing limits and create
 test('assembly paths remain relative; model preference retains ports without expanding application grants', async t => {
   const f = fixture(t)
   writeFileSync(join(f.directory, 'report.md'), readFileSync('bundles/text/report.md', 'utf8'))
-  writeFileSync(join(f.directory, 'manifest.yaml'), 'package: {name: test/language-report, version: "1"}\nagents: {language-report: {title: Test agent, description: Controlled application fixture, entry: language-report}}\n')
+  writeFileSync(join(f.directory, 'package.yaml'), "kind: agent\nname: test/language-report\nversion: \"1\"\ntitle: Test agent\ndescription: Controlled application fixture\nentry: language-report\n")
   const data = { models: { preference: ['openrouter-haiku-stream'] }, capabilities: ['word-count'],
-    packages: [{id: 'language-report', package: './manifest.yaml'}], entry: 'language-report', permissions: ['word-count', 'openrouter-haiku-stream'], limits: base.limits }
+    packages: {"test/language-report": {version: "1", source: './package.yaml'}}, entry: "test/language-report", permissions: ['word-count', 'openrouter-haiku-stream'], limits: base.limits }
   f.write(data)
   const {assembly, machine} = await f.open(installedBase.bindings, {openrouter: 'fixture', anthropic: 'unselected'})
   assert.ok(machine.targets.some(target => target.definition.name === 'language-report'))

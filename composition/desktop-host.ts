@@ -42,7 +42,7 @@ try {
   do {
     await reset.complete()
     mkdirSync(workspace, { recursive: true })
-    const bytes = await buildAssembly(process.env.BERRY_MACHINE_CONFIG ?? fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)))
+    const bytes = await buildAssembly(process.env.BERRY_MACHINE_CONFIG ?? fileURLToPath(new URL('../assemblies/assistant/machine.yaml', import.meta.url)))
     progress('components')
     installed = await new HostComponents({ workspace, state, environment, ...hostConfiguration(process.env), browserEndpoint: boot.browserEndpoint,
       credentialEnvironment: boot.credentials, ...(boot.keyProtection ? {keyProtection: new DesktopKeyProtection()} : {}) }, undefined, assemblyConfiguration(bytes)).open()

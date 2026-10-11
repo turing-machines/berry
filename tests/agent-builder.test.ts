@@ -17,12 +17,12 @@ const source = (name: string) => {
 }
 const tools = (name: string) => source(name).tools.map(item => typeof item === 'string' ? item : Object.keys(item)[0]!)
 
-test('Agent Builder is a generator, observer and classifier loop whose only code moves checkpoints exactly', async () => {
+test('Agent Builder keeps model decisions in its native loop; code moves checkpoints', async () => {
   const files = readdirSync('bundles/agent-builder')
   // Five loop routines, one shared instructions source, and three continuation
   // routines with their shared module: the loop decides, the code only carries
   // a checkpoint to the position it names without any model copying it.
-  assert.deepEqual(files.sort(), ['agent_builder.md', 'boundaries.md', 'conclude.md', 'continuation.mjs', 'continue_development.md', 'develop.md', 'evaluate.md', 'handoff.md', 'manifest.yaml', 'resume.md', 'verify.md'])
+  assert.deepEqual(files.sort(), ['agent_builder.md', 'boundaries.md', 'conclude.md', 'continuation.mjs', 'continue_development.md', 'develop.md', 'evaluate.md', 'handoff.md', 'package.yaml', 'resume.md', 'review.html', 'review.js', 'verify.md'])
   const continuation = ['continue_development', 'handoff', 'resume']
   for (const file of files) {
     if (!file.endsWith('.md') || file === 'boundaries.md') continue
@@ -61,7 +61,7 @@ test('Agent Builder is a generator, observer and classifier loop whose only code
   // Scheduling an export requires its transitive authority, just like invoking it.
   assert.deepEqual(tools('handoff'), ['get_context', 'get_state', 'set_state', 'get_instance_context', 'inspect_schedules', 'create_schedule', 'continue_development'])
   for (const name of continuation) assert.equal(source(name).next, undefined)
-  assert.deepEqual(parse(readFileSync('bundles/agent-builder/manifest.yaml', 'utf8')).exports, ['continue_development', 'resume', 'handoff'])
+  assert.deepEqual(parse(readFileSync('bundles/agent-builder/package.yaml', 'utf8')).exports, ['continue_development', 'resume', 'handoff'])
   // Every position connection of the continuation code gives the position its own allowance.
   for (const name of ['resume', 'continue_development']) for (const tool of source(name).tools as any[]) {
     if (typeof tool === 'string') continue
@@ -82,13 +82,13 @@ test('Agent Builder is a generator, observer and classifier loop whose only code
     assert.ok(tools('verify').includes(tool), tool)
     assert.ok(tools('develop').includes(tool), tool)
   }
-  for (const path of ['assemblies/agent-builder.yaml', 'assemblies/assistant.yaml']) await buildAssembly(path)
+  for (const path of ['examples/machines/agent-builder/machine.yaml', 'assemblies/assistant/machine.yaml']) await buildAssembly(path)
 })
 
-test('the retained previous builder and the shared authoring library still compile', async () => {
-  const catalog = parse(readFileSync('assemblies/agent-builder.yaml', 'utf8')).capabilities as string[]
-  for (const manifest of ['bundles/agent-builder-old/manifest.yaml', 'bundles/authoring/manifest.yaml'])
-    assert.ok((await buildFile(manifest, catalog)).length > 0, manifest)
+test('current authoring compiles and the protected previous builder source is rejected', async () => {
+  const catalog = parse(readFileSync('examples/machines/agent-builder/machine.yaml', 'utf8')).capabilities as string[]
+  assert.ok((await buildFile('bundles/authoring/package.yaml', catalog)).length > 0)
+  await assert.rejects(buildFile('bundles/agent-builder-old/manifest.yaml', catalog), /Invalid package manifest/)
 })
 
 test('authoring guide source names and basenames remain aligned', () => {
@@ -112,12 +112,12 @@ test('authoring guide source names and basenames remain aligned', () => {
 test('the checkpoint evaluation sources are the shipped builder with scaled connection allowances', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-checkpoints-'))
   const {assembly, bundle} = checkpointSources(64, directory)
-  const shipped = parse(readFileSync('assemblies/agent-builder.yaml', 'utf8')), generated = parse(readFileSync(assembly, 'utf8'))
+  const shipped = parse(readFileSync('examples/machines/agent-builder/machine.yaml', 'utf8')), generated = parse(readFileSync(assembly, 'utf8'))
   assert.deepEqual({...generated, packages: shipped.packages}, shipped)
-  assert.equal(generated.packages.find((item: {id?: string}) => item.id === 'agent_builder').package, './agent-builder-64/manifest.yaml')
+  assert.equal(generated.packages['berry/agent-builder'].source, './agent-builder-64/package.yaml')
   for (const file of readdirSync('bundles/agent-builder')) {
     const original = readFileSync(join('bundles/agent-builder', file), 'utf8'), copy = readFileSync(join(bundle, file), 'utf8')
-    if (file === 'manifest.yaml') { assert.equal(copy.replaceAll(`manifest: ${resolve('bundles')}/`, 'manifest: ../'), original); continue }
+    if (file === 'package.yaml') { assert.equal(copy.replaceAll(`manifest: ${resolve('bundles')}/`, 'manifest: ../'), original); continue }
     assert.equal(scaleAllowances(original, 64), copy)
     assert.equal(copy.replace(/\b(calls|steps): \d+\b/g, 'N'), original.replace(/\b(calls|steps): \d+\b/g, 'N'), file + ' differs beyond its allowances')
   }

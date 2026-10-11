@@ -25,9 +25,23 @@ import { targetOf } from '../machine/control/step.ts'
 import { SourceCapture } from '../composition/build.ts'
 import {OpenRouterGeneration} from '../components/openrouter/generation.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
+import {toolReader} from '../native/tool-reader.ts'
 
 const javascript = new JavaScript()
 after(() => javascript.close())
+
+test('the original captured Tool reader reconstructs without adopting new output connections', () => {
+  const captured = JSON.parse(readFileSync(new URL('./fixtures/tool-reader.capture.json', import.meta.url), 'utf8'))
+  const target = captured.targets[0]
+  const binding = {id: target.id, version: target.version, port: target.port,
+    tool: {definition: target.definition, execute: async () => ({isError: false, content: null})}}
+  const reader = toolReader(captured.composition, [binding], [target.id], new Map([[address(captured), captured]]))
+  assert.deepEqual(reader.capture, captured)
+  assert.equal(reader.binding.version, address(captured))
+  assert.deepEqual([...reader.values.keys()], captured.documents.map((ref: {$ref: string}) => ref.$ref))
+  assert.ok([...reader.interfaces.values()].every(items => items.every(item => !item.output)))
+  assert.throws(() => toolReader(captured.composition, [{...binding, version: 'changed'}], [target.id], new Map([[address(captured), captured]])), /exact granted implementations/)
+})
 const descriptor: GenerationDescriptor = {
   connection: 'model', version: '1', provider: 'controlled', id: 'content', operation: 'generation',
   input_modalities: ['text'], output_modalities: ['text'], interaction: 'request', tools: true, structured_output: true,

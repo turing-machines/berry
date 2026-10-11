@@ -20,6 +20,8 @@ export type ModelContext = Readonly<{
 }>
 export type ModelState = Readonly<{
   context?: ModelContext
+  // Exact captured capabilities, including interfaces available on demand.
+  // This is not the provider's current advertised Tool schema list.
   generation?: Readonly<{connection: string; tools: readonly Target[]}>
 }>
 

@@ -1,4 +1,5 @@
-import type { Storage } from './client-storage.ts'
+import type {Storage} from '../../shared/storage.ts'
+import {ObservableState, snapshot} from '../../shared/state.ts'
 import {readClientState} from './client-storage.ts'
 import type {Service} from '../../../machine/services.ts'
 import type {OfferReference} from './presentation.ts'
@@ -35,22 +36,14 @@ function readInterfaceView(value: unknown): InterfaceView {
 
 // These are presentation preferences only. Launch receipts remain the source of
 // instances/resources; closing a view never stops work or changes installation.
-export class Views {
+export class Views extends ObservableState<Snapshot> {
   readonly #storage: Storage
   readonly #key: string
-  readonly #listeners = new Set<() => void>()
-  #snapshot: Snapshot = {ready: false, closed: [], opened: []}
   #loading: Promise<void> | undefined
   #writes: Promise<unknown> = Promise.resolve()
 
   readonly #origin: string | undefined
-  constructor(storage: Storage, key: string, origin?: string) { this.#storage = storage; this.#key = key; this.#origin = origin }
-  snapshot = (): Snapshot => this.#snapshot
-  subscribe = (listener: () => void) => { this.#listeners.add(listener); return () => { this.#listeners.delete(listener) } }
-  #publish(snapshot: Snapshot) {
-    this.#snapshot = snapshot
-    for (const listener of this.#listeners) listener()
-  }
+  constructor(storage: Storage, key: string, origin?: string) { super({ready: false, closed: [], opened: []}); this.#storage = storage; this.#key = key; this.#origin = origin }
   load(): Promise<void> {
     return this.#loading ??= (async () => {
       try {
@@ -68,33 +61,34 @@ export class Views {
           if (!value.interfaces || typeof value.interfaces !== 'object' || Array.isArray(value.interfaces)) throw new Error('Invalid saved interfaces')
           interfaces = Object.fromEntries(Object.entries(value.interfaces).map(([id, view]) => [id, readInterfaceView(view)]))
         }
-        this.#publish({ready: true, closed, opened: [...new Set<string>(value.opened)].filter(id => !closed.includes(id)), ...(interfaces ? {interfaces} : {})})
+        this.replace({ready: true, closed, opened: [...new Set<string>(value.opened)].filter(id => !closed.includes(id)), ...(interfaces ? {interfaces} : {})})
       } catch (error) {
-        this.#publish({ready: true, closed: [], opened: [], error: error instanceof Error ? error.message : 'Could not read saved views'})
+        this.replace({ready: true, closed: [], opened: [], error: error instanceof Error ? error.message : 'Could not read saved views'})
       }
     })()
   }
   open(id: string): Promise<void> { return this.#change((closed, opened) => {closed.delete(id); opened.add(id)}) }
   close(id: string): Promise<void> { return this.#change((closed, opened) => {closed.add(id); opened.delete(id)}) }
-  interface(id: string, view: InterfaceView): Promise<void> { return this.#change(() => {}, {id, view: readInterfaceView(view)}) }
+  interface(id: string, view: InterfaceView): Promise<void> { return this.#change(() => {}, {id, view: snapshot(readInterfaceView(view))}) }
   // Discover live observations once. A later completion keeps its existing view;
   // observation cannot reopen an explicitly closed view or execute anything.
   observe(ids: readonly string[]): Promise<void> {
-    return this.#change((closed, opened) => {for (const id of ids) if (!closed.has(id)) opened.add(id)})
+    const captured = [...ids]
+    return this.#change((closed, opened) => {for (const id of captured) if (!closed.has(id)) opened.add(id)})
   }
   #change(update: (closed: Set<string>, opened: Set<string>) => void, selected?: {id: string; view: InterfaceView}): Promise<void> {
     const change = this.#writes.then(async () => {
       await this.load()
-      const closed = new Set(this.#snapshot.closed), opened = new Set(this.#snapshot.opened)
+      const closed = new Set(this.state.closed), opened = new Set(this.state.opened)
       update(closed, opened)
-      const interfaces = selected ? {...this.#snapshot.interfaces, [selected.id]: selected.view} : this.#snapshot.interfaces
+      const interfaces = selected ? {...this.state.interfaces, [selected.id]: selected.view} : this.state.interfaces
       const value = {closed: [...closed], opened: [...opened], ...(interfaces ? {interfaces} : {})}
-      if (JSON.stringify(value) === JSON.stringify({closed: this.#snapshot.closed, opened: this.#snapshot.opened,
-        ...(this.#snapshot.interfaces ? {interfaces: this.#snapshot.interfaces} : {})})) return
+      if (JSON.stringify(value) === JSON.stringify({closed: this.state.closed, opened: this.state.opened,
+        ...(this.state.interfaces ? {interfaces: this.state.interfaces} : {})})) return
       await this.#storage.write(this.#key, JSON.stringify(value))
-      this.#publish({ready: true, ...value})
+      this.replace({ready: true, ...value})
     }).catch(error => {
-      this.#publish({...this.#snapshot, error: error instanceof Error ? error.message : 'Could not save views'})
+      this.replace({...this.state, error: error instanceof Error ? error.message : 'Could not save views'})
     })
     this.#writes = change
     return change

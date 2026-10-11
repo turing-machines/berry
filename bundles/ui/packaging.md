@@ -20,3 +20,14 @@ an existing instance, add `scope:"instance"` alongside `entry`. The shared clien
 then opens it from that specific instance, with its exact prepared root; opening
 does not create another agent or deliver a chat message. Two instances receive
 different surfaces, and each keeps its old root after installation changes.
+An instance offer may additionally declare `events:"ag-ui"` to observe its
+recorded execution through `berryUI.events`. Read `ui.ag_ui` for the standard
+events and evidence bounds. This is read authority only; declare ordinary
+actions for any requested change.
+
+For a conversation's empty feed, the public agent declaration may include
+`welcome: {text: "What would you like to work on?", suggestions: ["Plan my day"]}`.
+Both fields are optional. Use plain text up to 4096 characters and at most eight
+distinct, nonblank suggestions of at most 512 characters. Omitted suggestions
+produce no buttons. A suggestion only fills an empty draft, never sends input.
+Keep the agent name in its public title instead of repeating it in the welcome.

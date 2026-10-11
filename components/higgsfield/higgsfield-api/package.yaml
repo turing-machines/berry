@@ -1,0 +1,5 @@
+kind: component
+name: berry/higgsfield-api
+version: "1"
+component:
+  module: ../api-component.ts#HiggsfieldAPIComponent

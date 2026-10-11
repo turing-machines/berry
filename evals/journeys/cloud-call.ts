@@ -146,7 +146,7 @@ export default async function run(session: DesktopSession, input: {origin: strin
   await expect(page.getByRole('button', {name: 'Connect audio', exact: true})).toBeVisible()
   assert.equal((await observe()).captures, 0)
   const instances = await session.api.instances(session.signal)
-  const instance = instances.find(item => !before.some(prior => prior.id === item.id) && item.name === 'call')
+  const instance = instances.find(item => !before.some(prior => prior.id === item.id) && item.name === 'cloud-call')
   assert.ok(instance)
   const root = instance.executionId
   const executions = async () => {

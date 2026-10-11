@@ -8,7 +8,7 @@ import {address, immutable, type Json} from '../machine/memory/value.ts'
 import {Observations} from '../machine/observations.ts'
 import type {HostChannel} from '../server/channel.ts'
 import type {Entry} from '../machine/installations.ts'
-import {agentId, describeExecution, describeWork, executionEvidence, visibleExecution} from '../machine/agents.ts'
+import {agentId, describeExecution, describeWork, executionEvidence, executionAccess} from '../machine/agents.ts'
 import {reference} from '../machine/memory/memory.ts'
 import type {DelegatedBindings} from './delegated-bindings.ts'
 
@@ -129,11 +129,17 @@ export class Communication {
         sequence: {type: 'integer', minimum: 1, description: 'Read this exact output position from an execution.output notification instead of the latest message. Do not combine with instance:true.'},
       }, ['execution'], async (args, caller) => {
         if (args.sequence !== undefined && args.instance === true) throw new Error('An output position belongs to an exact execution, not a changing instance tip')
-        const view = this.#recipient(String(args.execution), args.instance === true, caller, grants)
+        const view = this.#recipient(String(args.execution), args.instance === true, caller, grants, 'metadata')
+        const access = this.#access(view, caller, grants)!
+        const description = await describeExecution(machine, view, {configured: this.#configured?.entries(), access})
+        if (access === 'metadata') {
+          if (args.sequence !== undefined) throw new Error('An output position requires access to the execution conversation; only public metadata is available')
+          return description
+        }
         const output = view.ports[view.id]?.records.findLast(record => record.direction === 'output' && record.kind === 'message'
           && (args.sequence === undefined || record.sequence === args.sequence))
         if (args.sequence !== undefined && !output) throw new Error(`Output position is unavailable in this execution: execution=${view.id}, sequence=${args.sequence}. Copy both values from the same execution.output notice; another execution or the latest instance tip does not identify this retained output.`)
-        return {...await describeExecution(machine, view, true, this.#configured?.entries()),
+        return {...description,
           ...(view.outcome ? {outcome: {status: view.outcome.status, ...executionEvidence(view.outcome, 4096)}} : {}),
           ...(output ? {output: executionEvidence(await machine.value(output.content), 4096), cursor: output.sequence} : {}),
           observationError: this.observations.failure,
@@ -224,16 +230,17 @@ export class Communication {
     return [...configured, ...installed]
   }
 
-  #allowed(view: ExecutionView, caller: ExecutionView, grants: readonly string[]): boolean {
-    return visibleExecution(this.#machine, view, {caller, grants, configured: this.#configured?.entries()})
+  #access(view: ExecutionView, caller: ExecutionView, grants: readonly string[]) {
+    return executionAccess(this.#machine, view, {caller, grants, configured: this.#configured?.entries()})
   }
 
-  #recipient(id: string, instance: boolean, caller: ExecutionView, grants: readonly string[]): ExecutionView {
+  #recipient(id: string, instance: boolean, caller: ExecutionView, grants: readonly string[], minimum: 'context' | 'metadata' = 'context'): ExecutionView {
+    const allowed = (view: ExecutionView) => {const access = this.#access(view, caller, grants); return access === 'context' || minimum === 'metadata' && access === 'metadata'}
     const initial = this.#machine.inspect(id)
-    if (!this.#allowed(initial, caller, grants)) throw new Error('Execution is outside the communication grant')
+    if (!allowed(initial)) throw new Error('Execution is outside the communication grant')
     if (instance && (initial.parentCallId !== null || initial.previousExecutionId)) throw new Error('Instance delivery requires an initial root identity')
     const view = instance ? this.#machine.inspect(this.#machine.queries.latest(id)) : initial
-    if (!this.#allowed(view, caller, grants)) throw new Error('Continuation is outside the communication grant')
+    if (!allowed(view)) throw new Error('Continuation is outside the communication grant')
     return view
   }
 

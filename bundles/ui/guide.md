@@ -18,8 +18,9 @@ another answer is required. Reading this guide grants no Tools or input port.
 For forms, tables, tabs, cards and compositions of controls, read the installed
 catalog guide from the exact load address in show_ui's Tool description.
 ONE selected guide contains the document grammar and all component schemas.
-Use its json-render inline response format for ordinary conversation components;
-the completed response itself carries the UI. Never assume a catalog or version.
+Publish the structured document with show_ui and inspect its validation result
+before finishing the answer. Correct refused fields using the catalog; never
+assume a catalog or version or print the document instead of publishing it.
 The general component guide is [[ui.catalogs]]. For the A2UI wire profile, use [[ui.a2ui]].
 
 A component action and an answer to a pending question have different meanings.

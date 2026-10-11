@@ -32,7 +32,7 @@ export default scenario({id: 'workflow-operations', version: '1', boundary: 'api
   async run(context) {
     const seed = Number(context.input.seed ?? 1)
     assert.ok(Number.isSafeInteger(seed) && seed >= 1 && seed <= 1000000)
-    const driver = await MachineDriver.open(context, 'assemblies/agent-builder.yaml')
+    const driver = await MachineDriver.open(context, 'examples/machines/agent-builder/machine.yaml')
     let conversation = await openBuilder(context, driver)
     const first = await deliver(context, driver, conversation, 'create', goal, 'stock_ledger')
     const quantities = new Map<string, number>(), seen = new Set<string>(), checks: string[] = []

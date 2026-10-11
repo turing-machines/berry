@@ -15,6 +15,7 @@ COPY utils/ ./utils/
 COPY bundles/ ./bundles/
 COPY composition/ ./composition/
 COPY assemblies/ ./assemblies/
+COPY distribution.yaml ./distribution.yaml
 COPY clients/ui-kit/ ./clients/ui-kit/
 RUN npm --prefix clients/ui-kit ci --ignore-scripts --no-audit --no-fund
 RUN npm --prefix clients/ui-kit run build
@@ -27,4 +28,4 @@ ENV NODE_ENV=production HOME=/data/home BERRY_SERVER_PORT=8080
 USER 1000:1000
 STOPSIGNAL SIGTERM
 ENTRYPOINT ["node", "composition/serve.ts"]
-CMD ["/data/state/machine.sqlite", "assemblies/hosted.yaml", "/data/workspace"]
+CMD ["/data/state/machine.sqlite", "assemblies/hosted/machine.yaml", "/data/workspace"]

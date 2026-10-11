@@ -48,11 +48,11 @@ test('pattern selection captures every inert guide by exact reference and exampl
 })
 
 test('both shipping assemblies retain the selector and its content closure', async () => {
-  for (const path of ['assemblies/agent-builder.yaml', 'assemblies/assistant.yaml']) {
+  for (const path of ['examples/machines/agent-builder/machine.yaml', 'assemblies/assistant/machine.yaml']) {
     const graph = importBundle(await buildAssembly(path))
     const assembly = graph.memory.get(graph.root) as any
     assert.ok(!assembly.permissions.includes('choose_pattern'), 'Internal calls are not host grants')
-    const packaged = graph.memory.get(assembly.packages.find((item: any) => ['agent-builder', 'agent_builder'].includes(item.id)).content.$ref) as {content: {$ref: string}}
+    const packaged = graph.memory.get(assembly.packages.find((item: any) => item.id === 'berry/agent-builder').content.$ref) as {content: {$ref: string}}
     const composition = readComposition(ref => graph.memory.get(ref), packaged.content.$ref)
     for (const name of ['agent_builder', 'develop']) {
       const source = composition.routines.find(item => item.definition.name === name)!

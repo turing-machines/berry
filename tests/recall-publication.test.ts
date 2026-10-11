@@ -16,10 +16,10 @@ import type {CorpusView, CorpusPage} from '../machine/retrieval.ts'
 test('publication preserves original Unicode spans, updates only its source and reads an actual parent result', {timeout: 60000}, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-recall-publication-'))
   const symbolic = ['index.inspect', 'index.page', 'index.update', 'index.search', 'get_context', 'read_text_file']
-  const destination = (name: string) => name.replace(/^index\./, 'notes.')
+  const destination = (name: string) => name.replace(/^index\./, 'retained-index.')
   const connections = (names: string[]) => Object.fromEntries(names.filter(name => name.startsWith('index.')).map(name => [name, destination(name)]))
   const permissions = symbolic.map(destination), declaration = join(directory, 'assembly.yaml')
-  await writeFile(declaration, stringify({packages: [{package: 'berry/retained-index@2', id: 'notes'}, {package: 'berry/local-computer@2', id: 'computer'}], capabilities: ['get_context'], entry: null, permissions,
+  await writeFile(declaration, stringify({packages: {"berry/retained-index": {version: "2"}, "berry/local-computer": {version: "2"}}, capabilities: ['get_context'], entry: null, permissions,
     limits: {calls: 64, steps: 160, concurrency: 2, timeout: 20000}}))
   const workspace = join(directory, 'workspace'); await mkdir(workspace)
   const bytes = await buildAssembly(declaration), host = await new HostComponents({workspace, state: join(directory, 'state'), environment: {}}, undefined, assemblyConfiguration(bytes)).open()
@@ -30,12 +30,12 @@ test('publication preserves original Unicode spans, updates only its source and 
     const id = await machine.invoke(root, entry, input, {calls: 64, steps: 160, concurrency: 2, deadline: Date.now() + 20000})
     return {id, outcome: await machine.run(id)}
   }
-  const published = await buildFile(fileURLToPath(new URL('../bundles/recall/publication/manifest.yaml', import.meta.url)), symbolic)
+  const published = await buildFile(fileURLToPath(new URL('../bundles/recall/publication/package.yaml', import.meta.url)), symbolic)
   const root = await prepare(published, ['index.inspect', 'index.page', 'index.update'])
   const reader = buildComposition([{path: 'page.md', content: '---\nname: page\ndescription: Inspect original published passages\nlanguage: javascript\ntools: [index.page]\n---\nexport default (input, tools) => tools["index.page"](input)'}], 'page', [], ['index.page'])
   const read = await prepare(reader, ['index.page'])
   const text = 'A'.repeat(2047) + '🫐' + 'Café original. '.repeat(150)
-  const first = await run(root, 'publish_document', {document: 'notes', revision: 'r1', text})
+  const first = await run(root, 'publish_document', {document: 'retained-index', revision: 'r1', text})
   assert.equal(first.outcome.status, 'completed', JSON.stringify(first))
   let selected = first.outcome.content as CorpusView
   const page = (await run(read, 'page', {version: selected.version})).outcome.content as CorpusPage
@@ -45,37 +45,37 @@ test('publication preserves original Unicode spans, updates only its source and 
   for (const {passage, source, contentHash} of page.items) {
     const bytes = Buffer.byteLength(passage.text)
     assert.equal(passage.text.isWellFormed(), true)
-    assert.deepEqual(passage.provenance, {document: 'notes', revision: 'r1', startByte: offset, endByte: offset + bytes})
+    assert.deepEqual(passage.provenance, {document: 'retained-index', revision: 'r1', startByte: offset, endByte: offset + bytes})
     assert.equal(source, address(passage)); assert.equal(contentHash, address(passage.text))
     offset += bytes
   }
   assert.equal(offset, Buffer.byteLength(text))
-  const unchanged = await run(root, 'publish_document', {document: 'notes', revision: 'r1', text})
+  const unchanged = await run(root, 'publish_document', {document: 'retained-index', revision: 'r1', text})
   assert.equal(unchanged.outcome.status, 'completed'); assert.deepEqual(unchanged.outcome.content, selected)
   assert.equal(machine.executions.filter(view => view.rootId === unchanged.id).flatMap(view => view.calls)
-    .filter(call => call.target?.id === 'notes.update').length, 0, 'Identical source publication does not advance State')
+    .filter(call => call.target?.id === 'retained-index.update').length, 0, 'Identical source publication does not advance State')
   const gap = await run(root, 'publish_document', {document: 'gap', revision: 'r1', text: ' '.repeat(2048) + 'Original tail.'})
   assert.notEqual(gap.outcome.status, 'completed', 'No accepted document may silently omit an original whitespace span')
   assert.equal(machine.executions.filter(view => view.rootId === gap.id).flatMap(view => view.calls)
-    .filter(call => call.target?.id === 'notes.update').length, 0, 'Unrepresentable complete source refuses before any publication')
+    .filter(call => call.target?.id === 'retained-index.update').length, 0, 'Unrepresentable complete source refuses before any publication')
   const other = await run(root, 'publish_document', {document: 'other', revision: 'r1', text: 'A separately authorized document.'})
   assert.equal(other.outcome.status, 'completed'); selected = other.outcome.content as CorpusView
   const before = (await run(read, 'page', {version: selected.version})).outcome.content as CorpusPage
   const otherSource = before.items.find(item => item.passage.provenance?.document === 'other')!.source
-  const revised = await run(root, 'publish_document', {document: 'notes', revision: 'r2', text: 'A shorter new original.'})
+  const revised = await run(root, 'publish_document', {document: 'retained-index', revision: 'r2', text: 'A shorter new original.'})
   assert.equal(revised.outcome.status, 'completed'); selected = revised.outcome.content as CorpusView
   const after = (await run(read, 'page', {version: selected.version})).outcome.content as CorpusPage
   assert.equal(after.items.length, 2)
   assert.equal(after.items.find(item => item.passage.provenance?.document === 'other')!.source, otherSource)
-  assert.equal(after.items.find(item => item.passage.provenance?.document === 'notes')!.passage.text, 'A shorter new original.')
-  const forgotten = await run(root, 'forget_document', {document: 'notes'})
+  assert.equal(after.items.find(item => item.passage.provenance?.document === 'retained-index')!.passage.text, 'A shorter new original.')
+  const forgotten = await run(root, 'forget_document', {document: 'retained-index'})
   assert.equal(forgotten.outcome.status, 'completed'); selected = forgotten.outcome.content as CorpusView
   assert.equal(selected.passages, 1)
   const retained = (await run(read, 'page', {version: selected.version})).outcome.content as CorpusPage
   assert.equal(retained.items[0]!.source, otherSource)
   assert.deepEqual(await machine.value(page.items[0]!.source), page.items[0]!.passage, 'Removing current membership preserves original History')
 
-  const fileLibrary = await buildFile(fileURLToPath(new URL('../bundles/recall/files/manifest.yaml', import.meta.url)), symbolic)
+  const fileLibrary = await buildFile(fileURLToPath(new URL('../bundles/recall/files/package.yaml', import.meta.url)), symbolic)
   await assert.rejects(prepare(fileLibrary, ['index.inspect', 'index.page', 'index.update']), /not granted/)
   const fileRoot = await prepare(fileLibrary, ['index.inspect', 'index.page', 'index.update', 'read_text_file'])
   const fileText = 'Line🫐.\n'.repeat(1200)
@@ -93,9 +93,9 @@ test('publication preserves original Unicode spans, updates only its source and 
   const deniedFile = await run(fileRoot, 'publish_file', {document: 'outside', path: '../outside.txt'})
   assert.notEqual(deniedFile.outcome.status, 'completed')
   assert.equal(machine.executions.filter(view => view.rootId === deniedFile.id).flatMap(view => view.calls)
-    .filter(call => call.target?.id === 'notes.update').length, 0)
+    .filter(call => call.target?.id === 'retained-index.update').length, 0)
 
-  const resultLibrary = await buildFile(fileURLToPath(new URL('../bundles/recall/results/manifest.yaml', import.meta.url)), symbolic)
+  const resultLibrary = await buildFile(fileURLToPath(new URL('../bundles/recall/results/package.yaml', import.meta.url)), symbolic)
   const original = 'Completed original tool result with 🫐, not a preview.'
   const caller = buildComposition([
     {path: 'caller.md', content: `---\nname: caller\ndescription: Publish a previously completed exact child result\nlanguage: javascript\ntools: [produce, publish_result]\n---\nexport default async (input, tools) => {await tools.produce({}); return tools.publish_result(input);}`},
@@ -118,5 +118,5 @@ test('publication preserves original Unicode spans, updates only its source and 
   const refused = await run(callerRoot, 'caller', {document: 'private', select: '$.parent.private'})
   assert.notEqual(refused.outcome.status, 'completed')
   assert.equal(machine.executions.filter(view => view.rootId === refused.id).flatMap(view => view.calls)
-    .filter(call => call.target?.id === 'notes.update').length, 0)
+    .filter(call => call.target?.id === 'retained-index.update').length, 0)
 })

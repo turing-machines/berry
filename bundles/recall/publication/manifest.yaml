@@ -1,6 +1,0 @@
-package:
-  name: berry/publish-recall
-  version: "1"
-  description: Explicitly publish or remove bounded source documents in a selected retrieval corpus. No automatic source reading or inference.
-exports: [publish_document, forget_document]
-requires: [index.inspect, index.page, index.update]

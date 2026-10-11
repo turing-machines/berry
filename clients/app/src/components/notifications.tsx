@@ -6,8 +6,8 @@ import type {Environment} from '../platform/contracts.ts'
 import {useResource} from '../resource.ts'
 import {readNotifications} from '../../../../server/observations.ts'
 
-import {useTheme} from '../theme.tsx'
-import {Button} from './button.tsx'
+import {useTheme} from '../ui/theme.tsx'
+import {Button} from '../ui/button.tsx'
 import {Dialog} from '../platform/dialog'
 
 export function useNotifications(api: Api, environment: Environment, enabled: boolean) {

@@ -60,7 +60,7 @@ export default async function run(session: DesktopSession, input: {job: string; 
   await open()
   await expect(session.page.getByRole('button', {name: 'Interface', exact: true})).toBeVisible()
   await expect(session.page.frameLocator('#workspace-dock iframe').getByText('No project yet. Describe the film you want in the conversation.', {exact: true})).toBeVisible()
-  const instance = (await api.instances(signal)).find(item => item.name === 'video_studio')!
+  const instance = (await api.instances(signal)).find(item => item.name === 'video-studio')!
   const execution = instance.executionId
   const trace = async (): Promise<Execution['calls'][number][]> => {
     const pending = [execution], seen = new Set<string>(), calls: Execution['calls'][number][] = []

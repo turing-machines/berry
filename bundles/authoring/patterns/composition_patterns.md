@@ -29,7 +29,7 @@ its grant. Use the receiving Tool definitions and native authoring reference;
 never infer a host API from an example name. A source declares its full logical
 name in frontmatter; use its final segment as the filename. For example,
 patterns/react.md declares name: patterns.react. Directories do not assign names.
-The bundle's manifest.yaml declares public agents with stable IDs, titles,
+The bundle's package.yaml declares public agents with stable IDs, titles,
 descriptions and callable entries, plus reusable exports. Agents require package
 name/version; libraries omit agents. Routine frontmatter remains the technical
 call contract. Tool requirements are derived from the connected definitions

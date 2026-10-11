@@ -1,14 +1,15 @@
+import {Notice} from '../ui/notice.tsx'
 import {useState, type ReactNode} from 'react'
 import {Text, View, useWindowDimensions} from 'react-native'
 import type {Agent, Api, PendingAgent} from '../../../shared/api.ts'
 import type {Snapshot} from '../client.ts'
-import {useTheme} from '../theme.tsx'
-import {Button} from './button.tsx'
+import {useTheme} from '../ui/theme.tsx'
+import {Button} from '../ui/button.tsx'
 import {BundleInstall} from './bundle-install.tsx'
 import type {Environment} from '../platform/contracts.ts'
 import {AgentUpdate} from './agent-update.tsx'
 import {PendingAgentSetup} from './pending-agent-setup.tsx'
-import {AgentIcon, CollectionPage, CollectionSearch, CollectionEmpty, Details, StatusLabel, displayName} from './collection.tsx'
+import {AgentIcon, CollectionPage, CollectionSearch, CollectionEmpty, Details, StatusLabel, displayName} from '../ui/collection.tsx'
 import type {InterfaceOffer} from './surface.tsx'
 import {DiscoveredAgents} from './discovered-agents.tsx'
 
@@ -61,7 +62,7 @@ export function Agents({api, environment, state, pendingAgents, offers, renderOf
           }} /><Button label="Keep agent" disabled={removing} onPress={() => setConfirmRemove(false)} />
         </> : <Button label={bundled ? 'Remove bundle' : 'Remove agent'} accessibilityLabel={`Remove ${pending.title}${bundled ? ' bundle' : ''}`}
           icon="trash-outline" disabled={!connected} onPress={() => setConfirmRemove(true)} />}</View>
-        {!!error && <Text accessibilityRole="alert" style={{color: color.danger}}>{error}</Text>}
+        {!!error && <Notice>{error}</Notice>}
       </View>
     </CollectionPage>
   }

@@ -1,0 +1,6 @@
+kind: agent
+name: berry/classify
+version: "1"
+title: Support Classifier
+description: Classify a support message by problem, topic and urgency.
+entry: classify-text

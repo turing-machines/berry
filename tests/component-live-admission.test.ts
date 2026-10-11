@@ -32,7 +32,7 @@ async function fixture(t: TestContext, mode: 'environment' | 'channel' | 'waitin
     }
     override async close() {closed.push(this.id + ':component')}
   }
-  await writeFile(join(root, 'assembly.yaml'), 'packages: []\ncapabilities: []\npermissions: []\nentry: null\nlimits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}\n')
+  await writeFile(join(root, 'assembly.yaml'), "packages: {}\ncapabilities: []\npermissions: []\nentry: null\nlimits:\n  calls: 4\n  steps: 8\n  concurrency: 1\n  timeout: 10000\n")
   const bytes = await buildAssembly(join(root, 'assembly.yaml'))
   const host = await new HostComponents(undefined, undefined, assemblyConfiguration(bytes), [], [], [Supplier]).open()
   const {machine} = await openAssembly(new MemoryStore(), bytes, host, {}, async () => {throw new Error('Unexpected network')}, host.code)

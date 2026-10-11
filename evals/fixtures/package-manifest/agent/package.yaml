@@ -1,0 +1,8 @@
+kind: agent
+name: evaluation/manifest-agent
+version: "1"
+title: Manifest reader
+description: Read explicitly granted retained component code.
+entry: read
+requires:
+  - portable.read

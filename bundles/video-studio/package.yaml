@@ -1,0 +1,55 @@
+kind: agent
+name: example/video-studio
+version: "1"
+title: Video Studio
+description: Create an original visual music film of the requested duration,
+  retaining its shots, captions and reviewable edits.
+entry: studio
+exports:
+  - video_studio
+  - render_revision
+  - open_review
+imports:
+  - name: machine_environment
+    manifest: ../environment/package.yaml
+    export: machine_environment
+resources:
+  - uri: file:///review.html
+    mimeType: text/html
+    path: review.html
+interfaces:
+  - name: review
+    title: Video Studio review
+    fallback: Watch saved films, compare versions and inspect source scenes. Discuss
+      changes in the conversation.
+    format: html
+    entry: studio
+    scope: instance
+    index: file:///review.html
+    actions:
+      - name: load
+        entry: open_review
+        uses: 128
+        access:
+          state: instance
+          files: output
+        limits:
+          calls: 8
+          steps: 24
+          concurrency: 1
+          timeout: 30000
+requires:
+  - get_machine
+  - get_instance_state
+  - set_instance_state
+  - get_context
+  - read_file
+  - inspect_file
+  - image.sunburst
+  - image.flare
+  - video.clip
+  - video.collect
+  - video.music
+  - video.probe
+  - video.sample
+  - video.render

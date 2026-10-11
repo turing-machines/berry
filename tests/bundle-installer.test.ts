@@ -25,6 +25,29 @@ const bundle = (required = false, agents = true) => packageBundle(content(requir
   first: {title: 'First agent', description: 'First entry.', entry: 'hello'}, second: {title: 'Second agent', description: 'Second entry.', entry: 'hello'},
 } : undefined)
 
+test('installation observations cannot supply an unchosen permission to preparation', async t => {
+  const code = new JavaScript()
+  const machine = await compose(new MemoryStore(), [tool(() => {throw new Error('No tool execution is admitted')})], 1,
+    {load: compositionLoader(new ModelCatalog([]), ['echo'], code)})
+  const server = new Host(machine, {token, limits: {calls: 4, steps: 8, concurrency: 1, timeout: 30000}}, new SystemClock())
+  const values = new Map<string, string>()
+  const form = new BundleInstaller(new Api({url: await server.listen(), token}, fetch), {
+    identity: () => 'original-proposal', pickBundle: async () => ({name: 'permission.bundle', bytes: bundle(true)}),
+    storage: {read: async key => values.get(key) ?? null, write: async (key, value) => {values.set(key, value)}},
+  }, machine.id, machine.generation)
+  t.after(async () => {form.close(); await server.close(); await code.close()})
+  await form.choose()
+  const observed = form.snapshot()
+  assert.equal(observed, form.snapshot())
+  assert.ok(observed.proposal)
+  Reflect.set(observed.proposal.permissions, '0', 'echo')
+  await form.review()
+  assert.match(form.snapshot().error ?? '', /Review each required permission/)
+  assert.equal(form.snapshot().proposal?.review, undefined)
+  assert.equal(machine.selections.length, 0)
+  assert.equal(machine.executions.length, 0)
+})
+
 test('inspection explains receiving grants without accepting bindings, selecting or executing', async () => {
   const code = new JavaScript(), echo = tool(() => {throw new Error('Inspection must not execute')})
   const machine = await compose(new MemoryStore(), [echo], 1, {load: compositionLoader(new ModelCatalog([]), ['echo'], code)})

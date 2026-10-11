@@ -1,5 +1,182 @@
 # Evaluation harness
 
+## Daily workflow
+
+Use maintained commands and case files. Keep executable automation in `evals/`
+or `scripts/`; task artifact directories hold results, logs and captured source.
+The [industry review and process decisions](RESEARCH.md) explain the current
+changes and their limits. Historical evidence is preserved.
+
+| Need | Command |
+| --- | --- |
+| Inspect a controlled selection without running it | `node scripts/eval.ts plan evals/suites/desktop.json` |
+| Fast feedback on a changed mechanism | `npm test -- tests/<feature>.test.ts` |
+| Controlled API smoke | `npm run eval -- suite evals/suites/smoke.json` |
+| Several journeys against an existing exact distribution | `npm run eval -- suite evals/suites/desktop.json --desktop /absolute/distribution` |
+| Final source/check/build/packaged qualification | `npm run eval -- qualify evals/suites/desktop.json --output /absolute/new-directory` |
+| Continue an unchanged interrupted qualification | `npm run eval -- resume /absolute/result-directory` |
+| Inspect progress or failure without taking a workload slot | `node scripts/eval.ts status /absolute/result-directory` |
+| Correct grading without executing the subject again | `npm run eval -- assess /absolute/trial-directory --scenario evals/scenarios/example.ts` |
+| Explicitly budgeted live quality campaign | See [nightly commands and accounting](nightly/README.md). |
+
+`qualify` runs locally on Linux/WSL through the existing workload guard. It captures
+dirty source once, generates UI outputs, seals that final source, runs the required
+full `check`, and builds Windows x64 once if any
+case uses desktop, verifies the distribution and captured host files, then runs
+the selection through the existing trial runner. Optional `--native-source`
+names a verified previous distribution for native build inputs and retained UI
+catalogs. `--windows-node` and `--browser-directory` select explicit installed
+test dependencies. Source/build/trial identities and every stage's elapsed time
+are retained in `qualification.json`, `plan.json` and `experiment/`. The command
+does not install or quit the user's app. Test applications close through their
+owned `DesktopSession`, without tray searching.
+
+`resume` creates a new attempt and retains the original report. It verifies the
+frozen source, toolchain/dependency locks, packaged artifact and completed trial
+receipts. Successful checks, builds and passing controlled cases are reused;
+only missing or unsuccessful controlled cases execute again. Changed captured
+source or an altered artifact refuses continuation. Live/paid evaluations are
+never resumed by this command. It continues the captured code, not newer edits in
+the working tree; use `qualify` for new sources.
+
+Root `ui:build`, `client:build` and `desktop:build` are the supported build
+entrypoints. Package-local direct desktop packaging and raw web-export npm
+scripts were removed. The UI compiler itself owns its guard and cache, including
+when invoked directly; there is no separate uncached UI entrypoint. Expo and
+Electron Builder are implementation tools invoked by their build owners.
+
+Local `ui:build`, `client:build` and `desktop:build` share bounded stage receipts
+in `.build-cache` (one small file per stage; `BERRY_BUILD_CACHE` may select a shared
+receipt directory). Content hashes include source closures, target, dependency
+locks and build implementation; outputs are read and verified before reuse.
+Timestamps are never an identity. Missing or modified output rebuilds its owner.
+Dependencies are the existing lockfile-installed closure: direct edits inside
+`node_modules` are unsupported; reinstall through its package manager. Receipts
+are disposable, not test evidence. Each stage emits elapsed time and `reused`.
+Deleting receipts forces fresh work without touching any profile. Final checks
+are run once after source/fixture stabilization. Inspect the compact `status`
+command and the failing stage's log instead of re-reading entire trial bundles.
+
+Native retention verifies only the named WASAPI source/executable bytes from the
+previous manifest; it does not scan the Windows installation or certify its other
+files. Finished candidate verification still checks the complete artifact. Node
+archives use the reviewed upstream checksum file under `components/computer`;
+cached archives require no network and are verified before extraction.
+
+Suites are JSON objects with `description` and `cases`; each case contains
+`scenario` and optional `input`. All cases are validated before the first trial.
+Every case gets separate state. Controlled suites reject live model scenarios,
+pass no provider credentials, run serially and stop on the first non-pass without
+retries. A missing case cannot make the selection pass. Add the actual feature's
+journeys to a maintained suite: the supplied desktop selection is smoke coverage,
+not acceptance of every feature or proof of live model quality.
+
+Ordinary repeated experiments also stop on an evaluator error or interrupted
+trial. A completed quality failure can remain one observation in an explicitly
+requested series; a broken setup cannot justify repeating that setup. Resolve
+installed component package names through the existing distribution catalog,
+never by appending the component's internal revision to a guessed package name.
+
+`--output` requires a new directory; existing attempts are never overwritten.
+Without it, the runner prints its new temporary result directory immediately.
+Keep that directory when it is release evidence. `status` reads original records;
+where a Linux supervisor identity is available it also checks PID, boot and start
+time. If a nonterminal record's supervisor is gone, it displays `interrupted`
+alongside `recordedStatus` and `ownerAlive: false`, preserving the original file.
+This is never a reason to silently start the subject again. Use direct `node`
+for read-only commands: npm's installed host hook also guards the `eval` lifecycle.
+
+The detailed scenario recipes follow. Their specialized inputs and evidence
+limits still apply.
+
+## Interaction ownership
+
+`interaction-observation.ts` runs the shipped Assistant with live Grok 4.7 (default), Luna or Opus
+against a public worker whose grants exceed the reader's. It checks active and
+completed status without exposing the worker's private input. Input requires
+`model` (`grok`, `luna` or `opus`; default `grok`) and `budgetUSD` up to one dollar; `preflight:true`
+constructs the same owners without inference.
+
+`interaction-interruption.ts` uses real parent and worker models with controlled
+resource/status barriers. It checks one original async call through Stop and new
+input, then one completion. `agent-builder-interruption.ts` uses the unmodified
+shipped Builder and actual isolated workspace Tools to build, independently
+verify and install a small agent across the same interruption. It also checks
+the delivered behavior after reopening. Both require an explicit `budgetUSD`;
+the latter permits up to two dollars. Rejected proposals remain evidence and
+are not counted as admitted workers. Cancellation-related unknown Usage remains
+unknown; a functional grade is not a zero-charge assertion.
+
+`evals/suites/interaction.json` is the controlled final check/build/desktop gate.
+Its actual Stop button journey checks retained partial output, background work,
+drafts and reload. It also exercises the existing workspace and live permission
+admission paths. This suite does not replace the separately budgeted live runs.
+
+## Ten-agent routing stress
+
+`routing-team.ts` installs ten distinct public worker agents with separate
+capabilities, tasks and retained histories. With input
+`{"agents":10,"budgetUSD":"0.05"}`, ten asynchronous worker calls overlap while
+the shipped `route_request` and live Jev classifier route ten amendments. Similar
+project names, exact execution delivery, an attachment containing conflicting
+instructions, Unicode and an exact transport retry are included. Independent
+expected computation results and original execution identities determine success;
+a new duplicate instance is a failure even when it calculates a correct answer.
+
+Add `"phase":"start"` to separately route ten initial tasks through the same
+mechanism. This reveals agents omitted from the classifier's candidate page.
+These are **controlled callers and code workers with a live classifier**; they
+do not measure Assistant context formulation, native harness behavior or the
+packaged renderer. Use `routing-journeys.ts` for those public-agent/live model
+paths. Keep the exact installed source snapshot when qualifying an installed app.
+
+Run live cases with the ordinary `eval run` command and explicit private provider
+credentials. The scenario bounds both request count and conservative classifier
+exposure, retains all quality failures, and stops on provider/evaluator errors.
+The separate `evals/suites/routing-team.json` contains only the no-inference
+preflight. `evals/analysis/routing-team.ts` reads original evidence and final closed
+Usage without reopening a runnable machine or repeating a failed operation.
+
+`npm run eval:semantic-routing` runs both live ten-agent phases through that
+same maintained runner. Each input has one admitted `route_request`; semantic
+choices may span several bounded comparisons, while exact literal execution
+delivery needs no classifier. Analysis groups comparisons by their original
+routing Call rather than assuming one model call per request. The controlled
+`routing-release.json` suite adds actual packaged Gen UI/workspace and distribution
+journeys; use `eval qualify` to run the full source check before rebuilding it.
+
+## Live conversation permission cards
+
+`evals/scenarios/agent-permissions-live.ts` exercises the actual Assistant,
+Agent Builder or Video Studio package against real OpenRouter inference and the
+packaged desktop renderer. Supply an input JSON with `subject` equal to
+`assistant`, `agent-builder` or `video-studio`, and an explicit `budgetUSD` up to
+`"2"`. Run each subject through `npm run eval -- run ... --input <input.json>
+--desktop <verified-distribution> --resource eval-laptop`. This is a paid live
+evaluation, separate from the controlled `agent-permissions` suite.
+
+The fixed Russian conversation asks about Higgsfield without requesting UI. It
+checks a neutral greeting, immediate status card, connection request without
+self-grant, refusal, a false textual grant claim, actual checkbox grant, and checkbox revocation followed by
+reload. The original agent must retain the NOCTURNE context and observe the new
+grant in the same conversation. Missing rendered controls fail even if prose
+mentions permission settings. Model replies are never injected. Provider sign-in
+observations and unrelated external operations are controlled; no Higgsfield
+media operation is authorized. This qualifies model choice of the UI and live
+permission handling, not Higgsfield transport health or generated media quality.
+Original History, public answers, screenshots, provider request identities and
+Usage accounting remain trial evidence, including failures. Stop on evaluator
+errors; a corrected source requires a new retained trial and final desktop build.
+
+Set `journey:"duplex"` for the five-step form → agent → same-surface update
+scenario. The real model must bind input delivery, receive an unpredictable
+submitted value, replace the original surface, preserve that result on reload,
+and read the accepted action through `inspect_ui`. Local-only confirmation is a
+failure. `model:"grok"` (default), `model:"luna"`, `model:"haiku"` and `model:"opus"` select explicit chat models;
+the public package's classification dependencies remain available. The grader
+also checks that the requested chat model actually ran. Each trial has its own
+finite budget and retains failed model behavior rather than retrying it invisibly.
+
 ## Higgsfield tool probes
 
 `higgsfield-tools` is an opt-in, finite API witness on a fresh ordinary machine.
@@ -56,7 +233,7 @@ The input contains `reference: {path, filename, bytes, sha256}`, absolute Window
 `OPENROUTER_API_KEY` and `GEMINI_API_KEY` in the runner environment. The observer
 places them in the isolated machine's ordinary Secrets custody with exact
 destinations; the desktop does not inherit these environment credentials.
-The packaged `assemblies/assistant.yaml`, prepared connections and existing
+The packaged `assemblies/assistant/machine.yaml`, prepared connections and existing
 Usage owner determine models, authorization and estimated spending admission.
 Optional `retainedMediaRoot` pins the frozen `video-tools-predecessor.bundle`
 component and its original `video.*` bindings instead of Gemini Media. This
@@ -232,7 +409,7 @@ acceptance through the original Assistant/classifier/Communication path. It runs
 two cases per recipient: a new discussion with an inline PNG, then continuation
 after machine restart with a different PNG, a retained text document over 4 MiB
 and a retained binary file. Optional `attachmentSubjects` selects distinct
-`agent_builder`, `video_studio`, `codex` and `claude` entries available in that
+`agent-builder`, `video-studio`, `codex` and `claude` entries available in that
 trial. Both native profiles must be explicitly selected to cover all four.
 Case IDs are `<subject>-attachment-start` and `<subject>-attachment-restart`;
 the restart case requires its original start in the same trial.
@@ -674,7 +851,7 @@ does not qualify physical sound or independent recognition quality; real checkpo
 continuation does not prove lossless context or complete invoice reconciliation.
 
 `gemini-call-windows` uses the manifest-pinned desktop's actual
-`assemblies/gemini-call.yaml` through the normal machine boot and account boundary.
+`examples/machines/gemini-call/machine.yaml` through the normal machine boot and account boundary.
 Run it with `--desktop <distribution> --resource eval-laptop`. Default input
 `{"speech":"/absolute/retained/mono-48000-speech.pcm"}` substitutes only synthetic
 browser input and mutes the isolated renderer. It starts the public Voice Call
@@ -979,7 +1156,7 @@ so fixture construction cannot retain a second full journal on the measured heap
 This complements the runtime automatic-compaction, retry and restart
 tests; it does not evaluate summary quality or live append throughput.
 
-`evals/scenarios/runtime-templates.ts` checks five independent live Luna/Jev
+`evals/scenarios/runtime-templates.ts` checks five independent live Grok/Jev
 compositions selecting caller inputs, completed plan outputs and instance State
 before inference, then reopens their retained results. It uses the ordinary API
 and isolated assembly. `evals/scenarios/agent-builder.ts` exercises creation and
@@ -1018,7 +1195,7 @@ the environment or `.env`. It tests the ordinary owner API and retained public
 output. It is **not** desktop acceptance, exact-answer grading, or evidence that
 a developer has built a working application. Supply a scenario-specific grader
 for those criteria. An optional `assembly` selects another source-snapshot YAML;
-`agent: "agent_builder"` addresses the shipped Agent Builder on the same assembly.
+`agent: "agent-builder"` addresses the shipped Agent Builder on the same assembly.
 
 To evaluate a previously built agent, use `bundle` with an input JSON file:
 
@@ -1310,7 +1487,7 @@ npm run eval:prompt-or-chain -- --input /tmp/input.json --resource eval-laptop
 ```
 
 The optional JSON input selects `generation` (a request generation connection,
-default `openrouter-deepseek-v4.1-flash`), `repeats` (1 to 5) and `limit` (the
+default `openrouter-grok-4.7`), `repeats` (1 to 5) and `limit` (the
 first N of 24 cases, for a smoke run). All three arms are rendered from one
 instruction table in `evals/fixtures/prompt-or-chain.ts`, so they differ in
 structure, not in supplied knowledge. Expected decisions come from the same rule

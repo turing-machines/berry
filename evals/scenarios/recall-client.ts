@@ -19,9 +19,8 @@ export default scenario({id: 'recall-client', version: '1', boundary: 'desktop',
   description: 'Actual packaged client captures shipped libraries, selects real corpus/provider connections, reviews grants and explicitly publishes/indexes/searches. Lost invocation acknowledgement retains its original request.',
   async run(context) {
     const desktop = await DesktopDriver.open(context, {credentials: []}), clock = new SystemClock()
-    const declaration = join(context.workspace, 'assembly.yaml'), permissions = ['notes.inspect', 'notes.page', 'notes.update', 'notes.search', 'localvectors-embedding']
-    await writeFile(declaration, stringify({packages: [{package: 'berry/vault@1'}, {package: 'berry/retained-index@2', id: 'notes'},
-      {package: 'berry/tei@1', id: 'localvectors', config: teiConfiguration}], entry: null, permissions,
+    const declaration = join(context.workspace, 'assembly.yaml'), permissions = ['retained-index.inspect', 'retained-index.page', 'retained-index.update', 'retained-index.search', 'tei-embedding']
+    await writeFile(declaration, stringify({packages: {"berry/vault": {version: "1"}, "berry/retained-index": {version: "2"}, "berry/tei": {version: "1", config: teiConfiguration}}, entry: null, permissions,
       limits: {calls: 256, steps: 1024, concurrency: 4, timeout: 90000}}))
     const bytes = await buildAssembly(declaration), requests: unknown[] = []
     const send: typeof fetch = async (url, init) => {

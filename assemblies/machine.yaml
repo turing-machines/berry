@@ -1,4 +1,3 @@
-entry: null
 permissions:
   - word-count
   - get_state
@@ -12,4 +11,4 @@ capabilities:
   - word-count
   - get_state
   - set_state
-packages: []
+packages: {}

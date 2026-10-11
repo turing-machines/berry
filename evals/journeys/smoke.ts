@@ -51,10 +51,14 @@ export default async function run(session: DesktopSession, input: {holdMs?: numb
   }
   const httpDownload = await downloads(session)
   const {page, expect} = session
+  const selection = {at: Date.now(), machineUrl: session.api.url, kind: 'selection'}
   await page.getByRole('button', {name: 'Agents', exact: true}).click()
   await page.getByRole('button', {name: 'Open assistant', exact: true}).click()
   const composer = page.getByRole('textbox', {name: 'Message', exact: true})
   await expect(composer).toBeEditable()
+  // Client.launch reconnects the selected conversation and cancels obsolete
+  // refreshAgents /machine reads. Retain the exact user action interval.
+  await session.evidence.json('selection', {...selection, end: Date.now()})
   await composer.fill('READY'); await composer.press('Enter')
   const answer = page.getByText('assistant: READY', {exact: true})
   await expect(answer).toBeVisible()

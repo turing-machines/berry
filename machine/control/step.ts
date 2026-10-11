@@ -47,6 +47,10 @@ export type StepHandler = (input: StepInput) => Step | Promise<Step>
 export type Binding = Readonly<{ id: string; version: string; port?: PortDefinition }> & (
   | Readonly<{ tool: Tool }>
   | Readonly<{ definition: ToolDefinition; step: StepHandler; resume?: (input: StepInput & Readonly<{ outcome: Outcome }>) => Json | Promise<Json>;
+      // Stop the current response in this invocation. Control supplies settled
+      // foreground calls; the implementation retains independent async work
+      // and returns waiting state without issuing new operations.
+      interrupt?: (input: StepInput & Readonly<{outcome: Outcome}>) => Pick<Step, 'state' | 'updates'> | Promise<Pick<Step, 'state' | 'updates'>>;
       // Explicit authored updates additionally require the implementation to
       // accept the predecessor's retained state through resume. Configuration
       // changes alone do not imply this capability.

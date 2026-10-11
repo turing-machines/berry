@@ -19,11 +19,11 @@ mkdirSync(workspace)
 const installed=await new HostComponents({workspace,state,environment:{PATH:process.env.PATH??'',LANG:'C.UTF-8'}}).open()
 const requests:{model:string;status:number}[]=[]
 let dispatched=0
-const opened=await openAssembly(state,await buildAssembly('assemblies/assistant.yaml'),installed,
+const opened=await openAssembly(state,await buildAssembly('assemblies/assistant/machine.yaml'),installed,
   {openrouter:process.env.OPENROUTER_API_KEY},async(url,init)=>{
     if(++dispatched>16)throw new Error('UI evaluation inference budget exhausted')
     const body=JSON.parse(String(init?.body))
-    assert.ok(['openai/gpt-6-luna','typesafe/jev-1.13'].includes(body.model),'Use the configured generation or classification model')
+    assert.ok(['x-ai/grok-4.7','typesafe/jev-1.13'].includes(body.model),'Use the configured generation or classification model')
     const response=await fetch(url,init)
     requests.push({model:body.model,status:response.status})
     return response

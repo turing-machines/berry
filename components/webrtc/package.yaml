@@ -1,0 +1,5 @@
+kind: component
+name: berry/webrtc-audio
+version: "1"
+component:
+  module: ./component.ts#WebRTCAudioComponent

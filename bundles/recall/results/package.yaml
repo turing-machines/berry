@@ -1,0 +1,13 @@
+kind: library
+name: berry/recall-result
+version: "1"
+description: Publish one selected original string from the admitted caller
+  context, without scanning History.
+exports:
+  - publish_result
+requires:
+  - get_context
+imports:
+  - name: publish_document
+    manifest: ../publication/package.yaml
+    export: publish_document

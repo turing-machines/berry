@@ -1,0 +1,28 @@
+permissions:
+  - webrtc-audio.open_audio
+  - read_call
+  - send_call
+  - cancel_call
+limits:
+  calls: 8192
+  steps: 24576
+  concurrency: 6
+  timeout: 1860000
+capabilities:
+  - webrtc-audio.open_audio
+  - read_call
+  - send_call
+  - cancel_call
+packages:
+  berry/vault:
+    version: "1"
+  berry/webrtc-audio:
+    version: "1"
+    config:
+      maxSeconds: 1860
+      taskMaxSeconds: 1860
+      maxConnections: 1
+      managedRelay:
+        serviceRevision: ""
+  berry/cloud-call:
+    version: "1"

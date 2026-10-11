@@ -6,10 +6,10 @@ import type { Part } from '../../../../machine/ports/content.ts'
 import type {Environment, MediaSource} from '../platform/contracts.ts'
 import type {Api} from '../../../shared/api.ts'
 import { Media } from '../platform/media'
-import { useTheme } from '../theme.tsx'
-import { Button } from './button.tsx'
+import { useTheme } from '../ui/theme.tsx'
+import { Button } from '../ui/button.tsx'
 import {attachmentInfo} from '../attachment.ts'
-import {ReferenceChip} from './reference-chip.tsx'
+import {ReferenceChip} from '../ui/reference-chip.tsx'
 
 export type MediaPart = Exclude<Part, { text: string }>
 export const mediaUri = (part: MediaSource['part']): string => 'raw' in part ? new MediaType(part.mediaType).dataURL(part.raw) : part.url

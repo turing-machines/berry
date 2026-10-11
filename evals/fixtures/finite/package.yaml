@@ -1,0 +1,6 @@
+kind: agent
+name: eval/finite
+version: "1"
+title: Calculate
+description: Calculate two independent results through child routines.
+entry: calculate

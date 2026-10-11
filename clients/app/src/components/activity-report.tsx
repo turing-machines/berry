@@ -1,7 +1,7 @@
 import {useState} from 'react'
 import {Pressable, Text, View} from 'react-native'
 import type {ActivityReport as Report, ReportStatus} from '../../../../machine/ports/report.ts'
-import {useTheme} from '../theme.tsx'
+import {useTheme} from '../ui/theme.tsx'
 
 const statusText: Record<ReportStatus, string> = {pending: 'Pending', running: 'In progress', completed: 'Completed', failed: 'Failed', unknown: 'Unknown'}
 

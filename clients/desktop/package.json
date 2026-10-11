@@ -6,11 +6,6 @@
   "main": "main.mjs",
   "description": "The shared Berry language machine client",
   "author": "Berry contributors",
-  "scripts": {
-    "build:win": "electron-builder --win --x64 --dir",
-    "build:mac": "electron-builder --mac --dir",
-    "build:linux": "electron-builder --linux --dir"
-  },
   "devDependencies": {
     "electron": "44.4.5",
     "electron-builder": "26.15.3"

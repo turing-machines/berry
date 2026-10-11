@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { View } from 'react-native'
-import { useTheme } from '../theme.tsx'
-import type { SplitterProps } from './splitter.tsx'
+import { useTheme } from '../ui/theme.tsx'
+import type {SplitterProps} from '../ui/contracts.ts'
 
 export function Splitter({ value, min, max, onChange, onDrag }: SplitterProps) {
   const { color } = useTheme()

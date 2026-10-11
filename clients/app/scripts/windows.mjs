@@ -51,7 +51,7 @@ try {
     await expect(page.getByText(`tutor: View message ${index}`, {exact: true})).toBeVisible()
     await expect(composer).toHaveValue(`Main draft ${index}`)
     await options(page)
-    await page.getByRole('menuitem', {name: 'Activity', exact: true}).click()
+    await page.getByRole('menuitemcheckbox', {name: 'Activity', exact: true}).click()
     if ([2, 5, 10].includes(windows.length)) samples.push({views: windows.length, status: 'passed'})
   }
   const page = windows[0], composer = page.getByRole('textbox', {name: 'Message', exact: true})
@@ -73,7 +73,8 @@ try {
   await expect(composer).toHaveValue('Retained window draft')
   await page.screenshot({path: join(config.artifacts, 'dedicated.png')})
   if (config.executable) {
-    await page.getByRole('button', {name: 'Close view', exact: true}).click()
+    await page.getByRole('button', {name: 'Agent menu', exact: true}).click()
+  await page.getByRole('menuitem', {name: 'Close agent', exact: true}).click()
     await expect.poll(() => page.isClosed()).toBe(true)
     await switchTo(main, 'tutor 1')
     const reopened = await open(); windows.push(reopened)

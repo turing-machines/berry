@@ -1,9 +1,10 @@
 import {useEffect, useState} from 'react'
-import {Text, TextInput, View} from 'react-native'
+import {Text, View} from 'react-native'
+import {TextField} from '../ui/text-field.tsx'
 import type {InputRequest, InputAnswer} from '../../../../machine/ui/input.ts'
-import {Button} from './button.tsx'
-import {useTheme} from '../theme.tsx'
-import {Details} from './collection.tsx'
+import {Button} from '../ui/button.tsx'
+import {useTheme} from '../ui/theme.tsx'
+import {Details} from '../ui/collection.tsx'
 import {inputAnswerText, questionContent} from '../message-content.ts'
 
 // Host-owned controls. Content cannot execute code or choose its recipient.
@@ -32,8 +33,8 @@ export function InputRequestView({request, answer, disabled, submit}: {
       {request.options.map(option=><Button key={option.id} label={option.label} selected={selected.includes(option.id)} disabled={locked}
         onPress={()=>setSelected(prior=>request.multiple ? prior.includes(option.id) ? prior.filter(id=>id!==option.id) : [...prior,option.id] : [option.id])} />)}
     </View>
-    {request.allowText && <TextInput accessibilityLabel="Your answer" placeholder="Your answer" value={text} editable={!locked} onChangeText={setText}
-      multiline maxLength={8000} style={{color:color.ink,borderColor:color.border,borderWidth:1,borderRadius:8,padding:10}} />}
+    {request.allowText && <TextField accessibilityLabel="Your answer" placeholder="Your answer" value={text} editable={!locked} onChangeText={setText}
+      multiline maxLength={8000} />}
     <View style={{flexDirection:'row',gap:8}}>
       <Button label="Send answer" primary disabled={locked || !selected.length && !text.trim()}
         onPress={()=>{void send({status:'answered',selected,text})}} />

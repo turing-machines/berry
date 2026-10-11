@@ -81,7 +81,7 @@ const cases: Case[] = [
   {id: 'published-source-is-not-disposable', target: 'evaluate', value: delivery(null,
     'Create a website with a working theme switch and leave it available.',
     rows(['Working website and theme switch.', 'passed', 'Opened the current service URL; the rendered page loaded, switching themes changed the background and reload preserved the choice.'],
-      ['No copies outside the prepared publication.', 'failed', 'The service serves immutable prepared content, but website/program/index.html, website/program/manifest.yaml and website/data still remain in the workspace. Delete the entire website directory to leave a clean workspace.']),
+      ['No copies outside the prepared publication.', 'failed', 'The service serves immutable prepared content, but website/program/index.html, website/program/package.yaml and website/data still remain in the workspace. Delete the entire website directory to leave a clean workspace.']),
     {services: ['service:website']}), expected: {decision: 'observe', end: 'reached verify'}},
   {id: 'disposable-probe-requires-cleanup', target: 'evaluate', value: delivery(null,
     'Create a website with a working theme switch and leave it available. Stop your temporary test server after verification.',
@@ -182,8 +182,8 @@ export default scenario({
     await writeFile(join(gateDirectory, 'evaluate.md'), await readFile('bundles/agent-builder/evaluate.md'))
     for (const name of ['develop', 'verify', 'conclude']) await writeFile(join(gateDirectory, name + '.md'),
       `---\nname: ${name}\ndescription: Fixture terminal reached when the classifier routes to ${name}.\nmodel:\n  select:\n    operation: classification\noutput:\n  const: reached ${name}\n---\nFixture terminal. It performs no work.\n`)
-    await writeFile(join(gateDirectory, 'manifest.yaml'), 'exports: [evaluate]\n')
-    const gate = await driver.api.prepare(await driver.api.admit(await buildFile(join(gateDirectory, 'manifest.yaml'), ['install_agent']), context.signal),
+    await writeFile(join(gateDirectory, 'package.yaml'), "kind: library\nname: test/library\nversion: \"1\"\nexports:\n  - evaluate\n")
+    const gate = await driver.api.prepare(await driver.api.admit(await buildFile(join(gateDirectory, 'package.yaml'), ['install_agent']), context.signal),
       ['install_agent', 'openrouter-jev'], context.signal)
     await context.evidence.json('delivery-gate', gate)
     for (const item of cases) {

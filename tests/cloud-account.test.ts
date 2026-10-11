@@ -322,7 +322,7 @@ test('the ordinary hosted process completes configured Home after sign-in withou
     {...profile, profile: 'berry-cloud-chat-stream-v1', outputTokens: 16384, contextTokens: 128000, revision: 'sha256:' + 'b'.repeat(64)}, classificationProfile]
   f.state.models = models; f.state.externalCustody = state + '.secrets'
   await mkdir(workspace)
-  await writeFile(join(root, 'hosted.yaml'), hostedDeclaration(await readFile(new URL('../assemblies/assistant.yaml', import.meta.url), 'utf8'), models))
+  await writeFile(join(root, 'hosted.yaml'), hostedDeclaration(await readFile(new URL('../assemblies/assistant/machine.yaml', import.meta.url), 'utf8'), models))
   await writeFile(bundle, await buildAssembly(join(root, 'hosted.yaml')))
   await writeFile(join(root, 'account.json'), JSON.stringify(f.record.hosted))
   const token = 'isolated-hosted-administration-' + randomUUID()

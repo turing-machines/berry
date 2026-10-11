@@ -1,0 +1,24 @@
+kind: component
+name: evaluation/portable-reader
+version: "1"
+component:
+  program: ./program
+  entry: entry.mjs
+  dependencies: []
+  capabilities:
+    - "{id}.read"
+  presentation:
+    name: Portable manifest reader
+    description: Controlled retained-program witness; no external operations.
+    publisher: Evaluation
+    family: data
+  configuration:
+    type: object
+    properties:
+      label:
+        type: string
+    required:
+      - label
+    additionalProperties: false
+  defaults:
+    label: package default

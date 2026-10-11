@@ -1,5 +1,8 @@
+import {Notice} from '../ui/notice.tsx'
+import type {IconName} from '../ui/contracts.ts'
 import {useState, type ReactNode} from 'react'
 import {ActivityIndicator, Pressable, ScrollView, Text, TextInput, View} from 'react-native'
+import {TextField} from '../ui/text-field.tsx'
 import {Ionicons} from '@expo/vector-icons'
 import type {Api} from '../../../shared/api.ts'
 import type {ComponentPackage, ComponentRecord, ComponentRequest, ComponentSnapshot, ComponentReview} from '../../../../machine/components.ts'
@@ -9,8 +12,8 @@ import type {Json} from '../../../../machine/memory/value.ts'
 import {useResource} from '../resource.ts'
 import {readComponents, readSecrets, readMachineLimits, type MachineLimitsView} from '../../../../server/observations.ts'
 import {immutable} from '../../../../server/protocol.ts'
-import {useTheme} from '../theme.tsx'
-import {Button, type IconName} from './button.tsx'
+import {useTheme} from '../ui/theme.tsx'
+import {Button} from '../ui/button.tsx'
 import {BrowserPane} from './browser.tsx'
 import {RetrievalPane} from './retrieval.tsx'
 import {AuthorizationPane} from './authorization.tsx'
@@ -69,7 +72,7 @@ export function ComponentSettings({api, apply, onNavigate, initialComponent}: {a
     {!snapshot.connected && <View style={{flexDirection: 'row', alignItems: 'center', gap: 10}}>
       <ActivityIndicator size="small" color={color.muted} /><Text style={{color: color.secondary}}>{data ? 'Reconnecting… Showing the last saved status.' : 'Loading components…'}</Text>
     </View>}
-    {!!error && <Text accessibilityRole="alert" style={{color: color.danger}}>{error}</Text>}
+    {!!error && <Notice>{error}</Notice>}
     {selected && record && data ? <ComponentSetting key={record.id} api={api} record={record} packages={data.packages}
       connected={snapshot.connected} observation={observation(record)} close={back} acknowledge={acknowledge} />
       : page !== 'installed' ? <>
@@ -128,7 +131,7 @@ function MachineLimits({api, limits, connected, error: observationError, acknowl
         concurrency: {type: 'integer', minimum: 1, description: 'Maximum simultaneous calls. Live audio needs capacity for capture, the model session and its control commands.'},
         timeout: {type: 'integer', minimum: 1, description: 'Task duration in milliseconds.'},
       }}} />
-    {draft && draft.version !== limits.version && <Text accessibilityRole="alert" style={{color: color.danger}}>The saved configuration changed. Discard this draft and review the current values.</Text>}
+    {draft && draft.version !== limits.version && <Notice>The saved configuration changed. Discard this draft and review the current values.</Notice>}
     <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>
       <Button label="Save execution limits" primary disabled={busy || !connected || !draft || draft.version !== limits.version} onPress={() => {
         if (!draft) return
@@ -141,7 +144,7 @@ function MachineLimits({api, limits, connected, error: observationError, acknowl
       }} />
       {draft && <Button label="Discard limit changes" disabled={busy} onPress={() => {setDraft(undefined); setError('')}} />}
     </View>
-    {!!error && <Text accessibilityRole="alert" style={{color: color.danger}}>{error}</Text>}
+    {!!error && <Notice>{error}</Notice>}
   </Section>
 }
 
@@ -228,12 +231,8 @@ function ComponentCatalog({api, snapshot, connected, installed, onNavigate, ackn
         label={`Set up ${pkg.id} ${pkg.revision}`} onPress={() => open(pkg)} />)}
       {!available.length && <Text style={{color: color.secondary}}>All included components are installed. You can import another package below.</Text>}
       <Section title="Import a package" description="Use the package file or HTTPS link and the SHA-256 checksum supplied by its publisher. Importing makes it available to install.">
-        <Text style={{color: color.ink}}>Package location</Text>
-        <TextInput accessibilityLabel="Component package source" placeholder="File path or HTTPS address" placeholderTextColor={color.muted} value={source} onChangeText={setSource} editable={!busy && connected}
-          style={{color: color.ink, borderColor: color.border, backgroundColor: color.panel, borderWidth: 1, borderRadius: 10, padding: 12}} />
-        <Text style={{color: color.ink}}>Publisher checksum</Text>
-        <TextInput accessibilityLabel="Component package integrity" placeholder="sha256:…" placeholderTextColor={color.muted} value={integrity} onChangeText={setIntegrity} editable={!busy && connected}
-          style={{color: color.ink, borderColor: color.border, backgroundColor: color.panel, borderWidth: 1, borderRadius: 10, padding: 12}} />
+        <TextField label="Package location" accessibilityLabel="Component package source" placeholder="File path or HTTPS address" value={source} onChangeText={setSource} editable={!busy && connected} />
+        <TextField label="Publisher checksum" accessibilityLabel="Component package integrity" placeholder="sha256:…" value={integrity} onChangeText={setIntegrity} editable={!busy && connected} />
         <View style={{alignItems: 'flex-start'}}><Button label={busy ? 'Importing package…' : 'Import package'} icon="download-outline" primary disabled={busy || !connected || !source.trim() || !integrity.trim()} onPress={() => {
           setBusy(true); setError('')
           void api.resource('components', AbortSignal.timeout(60000), {action: 'acquire', source: source.trim(), integrity: integrity.trim()})
@@ -241,7 +240,7 @@ function ComponentCatalog({api, snapshot, connected, installed, onNavigate, ackn
             .catch(error => setError(error instanceof Error ? error.message : 'Package import is unconfirmed. Check the available components before trying again.'))
             .finally(() => setBusy(false))
         }} /></View>
-        {!!error && <Text accessibilityRole="alert" style={{color: color.danger}}>{error}</Text>}
+        {!!error && <Notice>{error}</Notice>}
       </Section>
     </>}
   </View>
@@ -251,10 +250,8 @@ function PackageInstaller({api, pkg, records, connected, installed, acknowledge}
   const {color} = useTheme(), [id, setId] = useState(pkg.release ? pkg.id.split('/').at(-1)! : pkg.id)
   const existing = records.find(record => record.id === id)
   return <View style={{gap: 10}}>
-    {!!pkg.release && <><Text style={{color: color.ink}}>Instance name</Text>
-    <Text style={{color: color.secondary}}>A unique name for this installation. Each instance has its own settings.</Text>
-    <TextInput accessibilityLabel={`${pkg.id} instance name`} value={id} onChangeText={setId}
-      style={{color: color.ink, borderColor: color.border, borderWidth: 1, borderRadius: 10, padding: 12}} /></>}
+    {!!pkg.release && <TextField label="Instance name" accessibilityLabel={`${pkg.id} instance name`} value={id} onChangeText={setId}
+      description="A unique name for this installation. Each instance has its own settings." />}
     {existing?.selection ? <Text style={{color: color.secondary}}>This name is already installed. Choose another name or open it from your installed components.</Text>
       : !!id && <ComponentSetting key={id} api={api} packages={[pkg]} candidate={pkg} connected={connected}
         record={existing ?? {id, version: 0, selection: null}} installed={() => installed(id)} acknowledge={acknowledge} />}
@@ -314,7 +311,7 @@ function ComponentSetting({api, record, packages, candidate, connected, observat
       <Button label="Confirm component change" primary disabled={busy || !connected} onPress={() => {void select(review.request, review.result)}} />
       <Button label="Back to component settings" disabled={busy} onPress={() => {setReview(undefined); setError('')}} />
     </View>
-    {!!error && <Text accessibilityRole="alert" style={{color: color.danger}}>{error}</Text>}
+    {!!error && <Notice>{error}</Notice>}
   </View>
   return <View testID={`component-${record.id}`} style={{gap: 18}}>
     {close && <View style={{alignItems: 'flex-start'}}><Button label="Back to components" icon="arrow-back-outline" disabled={busy} onPress={() => editing ? setConfirmLeave(true) : close()} /></View>}
@@ -385,12 +382,10 @@ function ComponentSetting({api, record, packages, candidate, connected, observat
       {packages.filter(item => item.id === pkg.id && item.revision !== selectedPackage!.revision).map(item =>
         <Button key={item.revision} label={`Choose revision ${item.revision}`} disabled={busy || !connected} onPress={() => {setSaved(false); setEditing(current); setRevision(item.revision); setTrusted(undefined)}} />)}
       <Text selectable style={{color: color.secondary, lineHeight: 21}}>Capabilities: {selectedPackage && componentCapabilities(selectedPackage, record.id).join(', ') || 'No callable tools declared'}</Text>
-      {Object.entries(dependencySelection).map(([role, id]) => <View key={role} style={{gap: 4}}>
-        <Text style={{color: color.secondary}}>{selectedPackage?.dependencies.includes(role) ? 'Required' : 'Optional'}: {role}</Text>
-        <TextInput accessibilityLabel={`${record.id} dependency ${role}`} value={id} editable={!busy && connected}
-          onChangeText={value => {setSaved(false); setEditing(current); setDependencies({...dependencySelection, [role]: value})}}
-          style={{color: color.ink, borderColor: color.border, borderWidth: 1, borderRadius: 10, padding: 12}} />
-      </View>)}
+      {Object.entries(dependencySelection).map(([role, id]) => <TextField key={role}
+        label={`${selectedPackage?.dependencies.includes(role) ? 'Required' : 'Optional'}: ${role}`}
+        accessibilityLabel={`${record.id} dependency ${role}`} value={id} editable={!busy && connected}
+        onChangeText={value => {setSaved(false); setEditing(current); setDependencies({...dependencySelection, [role]: value})}} />)}
       </Section>
       <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>
         {record.selection?.configuration !== undefined && selectedPackage?.defaults !== undefined && <Button label={`Use ${record.id} package defaults`} disabled={busy || !connected}
@@ -415,7 +410,7 @@ function ComponentSetting({api, record, packages, candidate, connected, observat
         </View>}
       </Section>}
     </>}
-    {!!error && <Text accessibilityRole="alert" style={{color: color.danger}}>{error}</Text>}
+    {!!error && <Notice>{error}</Notice>}
   </View>
 }
 
@@ -429,7 +424,7 @@ function ComponentPermissions({api, snapshot, connected}: {api: Api; snapshot: C
       ...observation.resources?.flatMap(resource => 'model' in resource ? [resource.model.connection] : []) ?? []])])].sort()
   return <View style={{gap: 18}}>
     <Text accessibilityRole="header" style={{color: color.ink, fontSize: 24, fontWeight: '600'}}>Agent access</Text>
-    <Text style={{color: color.secondary, lineHeight: 21}}>Choose the tools available to newly prepared agents. Installing a component does not grant access. Apply changes to use these permissions; existing work keeps its original access.</Text>
+    <Text style={{color: color.secondary, lineHeight: 21}}>Choose the tools available to newly prepared agents. Installing a component does not grant access. Changes apply immediately to new preparations; existing work keeps its original access.</Text>
     {selected.version !== snapshot.permissions.applied.version && <Text style={{color: color.secondary}}>Permission changes pending</Text>}
     <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>{candidates.map(id => <Button key={id}
       label={`${current.permissions.includes(id) ? 'Allowed' : 'Blocked'}: ${id}`} selected={current.permissions.includes(id)} disabled={busy || !connected}
@@ -445,7 +440,7 @@ function ComponentPermissions({api, snapshot, connected}: {api: Api; snapshot: C
       }} />
       <Button label="Cancel access changes" disabled={busy} onPress={() => {setDraft(undefined); setError('')}} />
     </>}
-    {!!error && <Text accessibilityRole="alert" style={{color: color.danger}}>{error}</Text>}
+    {!!error && <Notice>{error}</Notice>}
   </View>
 }
 

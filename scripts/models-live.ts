@@ -62,7 +62,7 @@ if (caseIndex !== -1) {
   filter.splice(caseIndex, 2)
 }
 if (filter.some(id => !descriptors.some(d => d.connection === id))) throw new Error('Arguments must be catalog connection IDs')
-const selected = descriptors.filter(d => !filter.length || filter.includes(d.connection))
+const selected = descriptors.filter(d => (filter.length ? filter : ['openrouter-grok-4.7', 'openrouter-grok-4.7-stream', 'openrouter-jev']).includes(d.connection))
 const available = new Set(catalog.bindings.map(b => b.id))
 const blocked = new Set<string>()
 const childSource = readFileSync('bundles/classify/classify.md', 'utf8')

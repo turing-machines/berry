@@ -1,8 +1,0 @@
-package:
-  name: berry/classify
-  version: "1"
-agents:
-  classify-text:
-    title: Support Classifier
-    description: Classify a support message by problem, topic and urgency.
-    entry: classify-text

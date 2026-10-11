@@ -21,12 +21,11 @@ export default scenario({id: 'recall', version: '2', boundary: 'contract', model
   description: 'Native Recall over a configured retained corpus and independently admitted finite embeddings: original passages, restart and uncertain derivation. Synthetic model vectors establish mechanics only.',
   async run(context) {
     const symbolic = ['index.inspect', 'index.page', 'index.update', 'index.search', 'vectors-embedding']
-    const destination = (name: string) => name.replace(/^index\./, 'notes.').replace(/^vectors-embedding$/, 'localvectors-embedding')
+    const destination = (name: string) => name.replace(/^index\./, 'retained-index.').replace(/^vectors-embedding$/, 'tei-embedding')
     const permissions = symbolic.map(destination)
     const connections = (names: string[]) => Object.fromEntries(names.map(name => [name, destination(name)]))
     const declaration = join(context.workspace, 'assembly.yaml')
-    await writeFile(declaration, stringify({packages: [{package: 'berry/retained-index@2', id: 'notes'},
-      {package: 'berry/tei@1', id: 'localvectors', config: teiConfiguration}], entry: null, permissions,
+    await writeFile(declaration, stringify({packages: {"berry/retained-index": {version: "2"}, "berry/tei": {version: "1", config: teiConfiguration}}, entry: null, permissions,
       limits: {calls: 32, steps: 96, concurrency: 2, timeout: 15000}}))
     const bytes = await buildAssembly(declaration), requests: Json[] = [], observations: Record<string, Json> = {}
     let lost = false, storage = new MemoryStore()
@@ -58,16 +57,16 @@ export default scenario({id: 'recall', version: '2', boundary: 'contract', model
       {id: 'receipt', text: 'The receipt number is 482.'}]
     await context.evidence.json('original', original)
     const edit = buildComposition([{path: 'edit.md', content: '---\nname: edit\ndescription: Publish controlled original passages\nlanguage: javascript\ntools: [index.update]\n---\nexport default (input, tools) => tools["index.update"](input)'}], 'edit', [], ['index.update'])
-    const editRoot = await owner.machine.prepare(edit, ['notes.update'], connections(['index.update']))
+    const editRoot = await owner.machine.prepare(edit, ['retained-index.update'], connections(['index.update']))
     observations.initial = await run(editRoot, 'edit', {version: 0, upsert: original.map(passage => ({passage}))})
-    const library = await buildFile(fileURLToPath(new URL('../../bundles/recall/manifest.yaml', import.meta.url)), symbolic)
-    const semanticLibrary = await buildFile(fileURLToPath(new URL('../../bundles/recall/semantic/manifest.yaml', import.meta.url)), symbolic)
-    const indexingLibrary = await buildFile(fileURLToPath(new URL('../../bundles/recall/indexing/manifest.yaml', import.meta.url)), symbolic)
+    const library = await buildFile(fileURLToPath(new URL('../../bundles/recall/package.yaml', import.meta.url)), symbolic)
+    const semanticLibrary = await buildFile(fileURLToPath(new URL('../../bundles/recall/semantic/package.yaml', import.meta.url)), symbolic)
+    const indexingLibrary = await buildFile(fileURLToPath(new URL('../../bundles/recall/indexing/package.yaml', import.meta.url)), symbolic)
     const prepare = (bytes: Uint8Array, names: string[]) => owner.machine.prepare(bytes, names.map(destination), connections(names))
     const root = await prepare(library, ['index.inspect', 'index.search'])
     const semantic = await prepare(semanticLibrary, ['index.inspect', 'index.search', 'vectors-embedding'])
     const indexing = await prepare(indexingLibrary, ['index.inspect', 'index.page', 'index.update', 'vectors-embedding'])
-    const descriptor = owner.assembly.catalog.resolve({provider: 'localvectors', id: teiConfiguration.model.id}, {operation: 'embedding'}).resource.descriptor
+    const descriptor = owner.assembly.catalog.resolve({provider: 'tei', id: teiConfiguration.model.id}, {operation: 'embedding'}).resource.descriptor
     const space = descriptor.embedding, selection = {space: space.space, dimensions: space.dimensions, normalization: space.normalization}
     await context.evidence.json('selection', {root, semantic, indexing, descriptor})
     const indexed = await run(indexing, 'index_semantic', selection)

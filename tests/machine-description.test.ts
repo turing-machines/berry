@@ -347,6 +347,12 @@ test('machine work context follows accepted history, exact grants and continuati
     return values
   }
   const before = await read(), observed = before['$.machine.work'].items.find((item: any) => item.executionId === id)
+  const metadata = before['$.machine.work'].items.find((item: any) => item.executionId === hidden)
+  assert.equal(metadata.access, 'metadata')
+  assert.equal(metadata.acceptsInput, false)
+  assert.equal(metadata.status, 'completed')
+  assert.deepEqual(metadata.recent, [])
+  assert.equal(metadata.request, undefined)
   assert.equal(observed.agent.id, agentId('team', 'writer'))
   assert.equal(observed.request.preview, JSON.stringify('Draft Cedar'))
   assert.equal(observed.acceptsInput, true)

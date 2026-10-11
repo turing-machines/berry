@@ -12,6 +12,7 @@ export default scenario({
     const mode = context.input.mode ?? 'pass'
     await writeFile(join(context.workspace, 'owned.txt'), context.directory)
     await context.evidence.json('result', {mode, owner: await readFile(join(context.workspace, 'owned.txt'), 'utf8'),
+      providerCredentialPresent: !!process.env.OPENROUTER_API_KEY,
       ...(typeof context.input.note === 'string' ? {note: context.input.note} : {}),
       // What a process of this trial can reach on the evaluating host.
       ...(typeof context.input.probe === 'string' ? {reach: {probe: await readFile(context.input.probe, 'utf8').catch(error => error.code),

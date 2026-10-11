@@ -1,14 +1,16 @@
+import {Notice} from '../ui/notice.tsx'
 import {useEffect, useRef, useState} from 'react'
-import {Text, TextInput, View} from 'react-native'
+import {Text, View} from 'react-native'
+import {TextField} from '../ui/text-field.tsx'
 import {interactionDefaults, readInteractionAnswer, type InteractionRequest, type InteractionAnswer, type FormValue} from '../../../../machine/ui/interaction.ts'
 import {openExternalLink} from '../platform/external-link'
-import {Button} from './button.tsx'
-import {useTheme} from '../theme.tsx'
+import {Button} from '../ui/button.tsx'
+import {useTheme} from '../ui/theme.tsx'
 import type {Json} from '../../../../machine/memory/value.ts'
 import {isObject} from '../../../../utils/object.ts'
 import type {Api} from '../../../shared/api.ts'
 import {TerminalInput} from './terminal-input.tsx'
-import {Details} from './collection.tsx'
+import {Details} from '../ui/collection.tsx'
 
 const unconfirmedDraft = 'We could not confirm that your edits were saved. Reload the saved draft before sending.'
 
@@ -103,7 +105,7 @@ export function InteractionView({request, answer, disabled, submit, draft, api}:
       const choices=field.type==='string' || field.type==='multiple' ? field.choices : undefined
       return <View key={field.id} style={{gap:6}}>
         <Text style={{color:color.ink,fontWeight:'600'}}>{field.label}{field.required ? ' *' : ' (optional)'}</Text>
-        {!!field.description && <Text style={{color:color.secondary}}>{field.description}</Text>}
+        {!!field.description && (field.type==='boolean' || choices) && <Text style={{color:color.secondary}}>{field.description}</Text>}
         {field.type==='boolean' ? <View style={{flexDirection:'row',flexWrap:'wrap',gap:6}}>{[true,false].map(option=><Button key={String(option)}
           label={(option ? 'Yes' : 'No')+(value===option ? ' · Selected' : '')} selected={value===option} disabled={fieldsLocked} onPress={()=>set(field.id,option)} />)}</View>
           : choices ? <View style={{gap:6}}>{choices.map(choice=>{
@@ -112,12 +114,12 @@ export function InteractionView({request, answer, disabled, submit, draft, api}:
               onPress={()=>set(field.id,field.type==='multiple' ? selected ? (value as readonly string[]).filter(item=>item!==choice.value) : [...(Array.isArray(value) ? value : []),choice.value] : choice.value)} />
               {!!choice.description && <Text style={{color:color.secondary}}>{choice.description}</Text>}</View>
           })}</View>
-            : <TextInput accessibilityLabel={field.label} value={value===undefined ? '' : String(value)} editable={!fieldsLocked}
-              onChangeText={value=>set(field.id,value)} maxLength={8192} style={{color:color.ink,borderColor:color.border,borderWidth:1,borderRadius:8,padding:10}} />}
+            : <TextField accessibilityLabel={field.label} description={field.description} value={value===undefined ? '' : String(value)} editable={!fieldsLocked}
+              onChangeText={value=>set(field.id,value)} maxLength={8192} />}
         {!field.required && value!==undefined && !fieldsLocked && <Button label={'Clear '+field.label} onPress={()=>set(field.id,undefined)} />}
       </View>
     })}
-    {!!error && <Text accessibilityRole="alert" style={{color:color.danger}}>{error}</Text>}
+    {!!error && <Notice>{error}</Notice>}
     {request.kind==='form' && saved.current.failed && !answer && <>
       <Text style={{color:color.secondary}}>Your edits remain visible. Reloading replaces them with the saved draft.</Text>
       <Button label="Reload saved draft" disabled={locked || saving} onPress={()=>{setReady(false);setError('');setReload(value=>value+1)}} />

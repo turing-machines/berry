@@ -62,7 +62,7 @@ test('configured provider instances namespace models and dispatch with their own
 test('an independently acquired provider supplies two agents without a central model declaration and survives replacement/removal', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-provider-package-'))
   const declaration = join(directory, 'machine.yaml')
-  await writeFile(declaration, stringify({packages: [], capabilities: [], entry: null, permissions: ['local.reply'], limits}))
+  await writeFile(declaration, stringify({packages: {}, capabilities: [], entry: null, permissions: ['local.reply'], limits}))
   const bytes = await buildAssembly(declaration)
   let store = new MemoryStore()
   const open = async (source = bytes) => {
@@ -142,7 +142,7 @@ export default class LocalModels extends ModelProviderComponent {
 
 test('retained assembly model snapshots preserve exact bindings while installed components supply the catalog', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-provider-history-')), path = join(directory, 'machine.yaml')
-  await writeFile(path, stringify({packages: [{package: 'berry/openrouter@2'}], capabilities: [], entry: null, permissions: ['openrouter-haiku'], limits}))
+  await writeFile(path, stringify({packages: {"berry/openrouter": {version: "2"}}, capabilities: [], entry: null, permissions: ['openrouter-haiku'], limits}))
   const current = await buildAssembly(path), captured = importBundle(current)
   const original = JSON.parse(await readFile(new URL('./fixtures/model-catalog-before-components.json', import.meta.url), 'utf8'))
   const root = captured.memory.put({...captured.memory.get(captured.root) as Record<string, Json>, models: reference(captured.memory.put(original))})

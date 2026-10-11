@@ -1,8 +1,8 @@
 import {Modal, ScrollView, Text, View} from 'react-native'
 import {SafeAreaView} from 'react-native-safe-area-context'
-import {useTheme} from '../theme.tsx'
-import {Button} from '../components/button.tsx'
-import type {DialogProps} from './dialog.tsx'
+import {useTheme} from '../ui/theme.tsx'
+import {Button} from '../ui/button.tsx'
+import type {DialogProps} from '../ui/contracts.ts'
 
 export function Dialog({title, close, children, edge, wide}: DialogProps) {
   const {color} = useTheme()

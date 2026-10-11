@@ -1,6 +1,6 @@
-import {useTheme} from '../theme.tsx'
+import type {CheckboxProps} from '../ui/contracts.ts'
+import {useTheme} from '../ui/theme.tsx'
 
-export type CheckboxProps = {label: string; accessibilityLabel: string; checked: boolean; disabled: boolean; change(): void}
 
 /** Native HTML supplies Space-key activation, checked semantics and form focus. */
 export function Checkbox({label, accessibilityLabel, checked, disabled, change}: CheckboxProps) {

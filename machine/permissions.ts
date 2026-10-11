@@ -11,7 +11,7 @@ function permissions(value: unknown): readonly string[] {
 }
 
 // Host authorization is independent of component installation. State owns the
-// selected ceiling; an opened host captures it for preparation and delegation.
+// selected ceiling; new preparation reads it at its acceptance boundary.
 // Updating this selection never changes grants of an already accepted call.
 export class MachinePermissions {
   readonly #state: State

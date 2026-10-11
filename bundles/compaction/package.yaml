@@ -1,0 +1,6 @@
+kind: agent
+name: berry/compaction
+version: "1"
+title: Compaction
+description: Summarize completed exchanges so a task can continue with less context.
+entry: compaction

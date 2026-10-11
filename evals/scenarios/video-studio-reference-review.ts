@@ -6,7 +6,7 @@ import type {ReviewTrial} from '../journeys/video-studio-reference-review.ts'
 export default scenario({id:'video-studio-reference-review',version:'1',boundary:'desktop',modelMode:'live',timeoutMs:600000,evidenceBytes:1073741824,assessmentTimeoutMs:120000,
   description:'Restore an exact retained film through the conversation, exercise both versions and retain final playback after restart without generating media.',
   async run(context){const input=context.input as ReviewTrial;validateInput(input)
-    const desktop=await DesktopDriver.open(context,{credentials:[],observerCredentials:['OPENROUTER_API_KEY','GEMINI_API_KEY'],assembly:{path:'assemblies/assistant.yaml',budgetUSD:input.budgetUSD}})
+    const desktop=await DesktopDriver.open(context,{credentials:[],observerCredentials:['OPENROUTER_API_KEY','GEMINI_API_KEY'],assembly:{path:'assemblies/assistant/machine.yaml',budgetUSD:input.budgetUSD}})
     await desktop.run('evals/journeys/video-studio-reference-review.ts',input)},
   graders:[trajectoryGrader('desktop/history.bundle'),{id:'retained-film-review',version:'1',required:true,async assess(evidence){
     const r=await evidence.json<{versions:number;seconds:number;position:number;restoredWithoutGeneration:boolean;mediaGenerations:number}>('desktop/result')

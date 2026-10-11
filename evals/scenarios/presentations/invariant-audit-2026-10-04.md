@@ -367,7 +367,7 @@ failures. Earlier successful presentation acceptance remains a separate result.
 The repairs were ported onto main revision
 `1296535bb045d21ca9533322c8c2b79b55907ed8`, preserving its subsequent manifest,
 provider, navigation and nightly-concurrency changes. The web fixture keeps the
-new `manifest.yaml` path and a distinct installation ID. Added feedback fixtures
+new `package.yaml` path and a distinct installation ID. Added feedback fixtures
 use the current `agents` receipt contract; their scenario and grader are version
 9. The two live 36-of-36 results above belong to version 8, before this interface
 port. They are not presented as new live verification of main.

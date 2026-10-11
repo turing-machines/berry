@@ -1,15 +1,16 @@
+import type {BrowserFrame} from '../platform/contracts.ts'
 import { useEffect, useRef, useState } from 'react'
 import { AppState, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
 import type { Api } from '../../../shared/api.ts'
-import { useTheme } from '../theme.tsx'
-import { Button } from './button.tsx'
-import { BrowserSurface, embeddedBrowserSupported, type Frame } from '../platform/browser-surface'
+import { useTheme } from '../ui/theme.tsx'
+import { Button } from '../ui/button.tsx'
+import { BrowserSurface, embeddedBrowserSupported } from '../platform/browser-surface'
 import {readBrowserEvent, type BrowserState} from '../../../../server/presentation.ts'
 
 export function BrowserPane({ api, close, resizing = false, resource = 'browser' }: { api: Api; close(): void; resizing?: boolean; resource?: string }) {
   const { color } = useTheme()
   const [state, setState] = useState<BrowserState>({type: 'state', embedded: false, active: null, busy: false, model: false, tabs: [] })
-  const [frame, setFrame] = useState<Frame>()
+  const [frame, setFrame] = useState<BrowserFrame>()
   const [address, setAddress] = useState(''), [error, setError] = useState(''), [connected, setConnected] = useState(false)
   const [size, setSize] = useState({ width: 0, height: 0 }), [retry, setRetry] = useState(0)
   const [foreground, setForeground] = useState(AppState.currentState === 'active')

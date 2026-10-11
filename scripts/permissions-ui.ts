@@ -36,7 +36,8 @@ try {
   const child = spawn(process.execPath, ['clients/app/scripts/permissions.mjs', file], {stdio: ['ignore', 'inherit', 'inherit', 'ipc'], timeout: 120000})
   child.on('message', message => {
     const operation = (message as {operation: string}).operation
-    if (operation === 'load') f.stage('load')
+    if (operation === 'publish') assert.equal(f.requests.length, 1, 'UI retry and reload must not start inference')
+    if (operation === 'load' || operation === 'malformed' || operation === 'publish') f.stage(operation)
     else if (operation === 'hold') f.hold()
     else if (operation === 'release') f.release()
     child.send({done: operation})

@@ -50,7 +50,7 @@ test('independent component classes use public contracts and rejected contributi
   }
   const manifest = join(directory, 'assembly.yaml')
   await writeFile(manifest, stringify({capabilities: ['independent_read', 'invalid_read'], entry: null, permissions: ['independent_read'],
-    packages: [{package: 'independent@1'}, {package: 'rejected@1'}, {package: 'dependent@1'}],
+    packages: {"independent": {version: "1"}, "rejected": {version: "1"}, "dependent": {version: "1"}},
     limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
   const bytes = await buildAssembly(manifest)
   const host = new HostComponents(undefined, undefined, assemblyConfiguration(bytes), [], [], [Dependent, Rejected, Working])
@@ -164,7 +164,7 @@ test('independent MCP implementations install as packages with optional UI and s
   const retained = await Array.fromAsync(store.read())
   await owner.host.close(); await owner.machine.close()
   store = new MemoryStore(retained); owner = await open()
-  assert.deepEqual(owner.host.permissions(owner.machine), ['word-count'])
+  assert.deepEqual(await owner.host.permissions(owner.machine), ['word-count'])
   assert.ok(owner.machine.targets.some(target => target.id === 'provider0.gateway'))
   assert.ok(!owner.machine.targets.some(target => target.id === 'provider1.gateway'))
   const denied = buildComposition([{path: 'denied.md', content: '---\nname: denied\ndescription: Use a revoked capability\nlanguage: javascript\ntools: [provider0.gateway]\n---\nexport default (_, tools) => tools["provider0.gateway"]({action: "servers"})'}], 'denied', [], ['provider0.gateway'])

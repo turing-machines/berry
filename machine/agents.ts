@@ -4,7 +4,7 @@ import type { Limits } from './control/limits.ts'
 import type { ExecutionView } from './control/execution.ts'
 import { address, encode, immutable, type Json } from './memory/value.ts'
 import { isObject } from '../utils/object.ts'
-import { isReference, reference } from './memory/memory.ts'
+import { reference } from './memory/memory.ts'
 import type { AgentDeclaration } from './package.ts'
 import {retainedExports, type Entry} from './installations.ts'
 import {textEvidence} from './context/evidence.ts'
@@ -12,9 +12,10 @@ import type {ExecutionQuery} from './control/executions.ts'
 import {reviewUpdate, requireUpdateReview} from './updates.ts'
 import {validateInput} from './control/tool-definition.ts'
 import type {Message} from './ports/port.ts'
+import {ConversationPermissions} from './conversation-permissions.ts'
 
 type PublicEntry = Readonly<{ target: string; permissions: readonly string[]; conversation?: true; origin?: Json }>
-const settingsNamespace = 'machine.agent-settings'
+const settingsNamespace = ConversationPermissions.namespace
 export type ConversationSettings = Readonly<{instanceId: string; title: string; version: number; preparation: string; appliedPreparation: string;
   permissions: readonly string[]; appliedPermissions: readonly string[]; status: 'applied' | 'pending' | 'unavailable'; reason?: string;
   choices: readonly Readonly<{id: string; title: string; description: string; available: boolean; reason?: string}>[]}>
@@ -43,7 +44,7 @@ export function selectedAgentEntries(machine: Machine): ReadonlyMap<string, List
 }
 
 export type WorkScope = Readonly<{caller: ExecutionView; grants: readonly string[]; configured?: readonly Entry[] | undefined}>
-export function visibleExecution(machine: Machine, view: ExecutionView, scope: WorkScope): boolean {
+export function canAccessExecution(machine: Machine, view: ExecutionView, scope: WorkScope): boolean {
   if (machine.queries.first(view.rootId) === machine.queries.first(scope.caller.rootId)) return true
   let root = machine.inspect(view.rootId)
   for (;;) {
@@ -59,6 +60,15 @@ export function visibleExecution(machine: Machine, view: ExecutionView, scope: W
   }
 }
 
+export function executionAccess(machine: Machine, view: ExecutionView, scope: WorkScope): 'context' | 'metadata' | undefined {
+  if (canAccessExecution(machine, view, scope)) return 'context'
+  const root = machine.inspect(view.rootId), origin = machine.executionOrigin(root.id)
+  // A public declaration establishes observability, never conversation or
+  // command authority. Technical roots cannot infer this role from their name.
+  return retainedExports(machine.installations, {...root, ...(origin === undefined ? {} : {origin})})
+    .some(item => item.agent !== undefined) ? 'metadata' : undefined
+}
+
 export function executionEvidence(value: Json, limit = 1024) {
   const text = encode(textEvidence(value))
   const preview = new TextDecoder().decode(new TextEncoder().encode(text.slice(0, limit)).subarray(0, limit), {stream: true})
@@ -67,19 +77,26 @@ export function executionEvidence(value: Json, limit = 1024) {
 
 // Work context comes from accepted input/output and exact opening provenance.
 // A new selection cannot relabel old work; private child traces stay private.
-export async function describeExecution(machine: Machine, view: ExecutionView, context = true, configured?: readonly Entry[]) {
+export async function describeExecution(machine: Machine, view: ExecutionView,
+  options: Readonly<{context?: boolean; configured?: readonly Entry[] | undefined; access?: 'context' | 'metadata'}> = {}) {
+  const {configured, access = 'context'} = options, context = options.context !== false && access === 'context'
   const instance = machine.queries.first(view.rootId), activity = machine.queries.activity(view.id)
   const input = view.parentCallId === null ? activity.input : view.input
   const root = machine.inspect(view.rootId), origin = machine.executionOrigin(root.id)
   const retained = retainedExports(machine.installations, {...root, ...(origin === undefined ? {} : {origin})})[0]
   const agent = retained?.agent
   const recent = context ? machine.queries.recentMessages(view.id) : []
+  const calls = [...view.calls.filter(call => !call.outcome), ...view.calls.filter(call => call.outcome).reverse()]
   return {executionId: view.id, instance, rootExecutionId:view.rootId,parentCallId: view.parentCallId,
     parentExecutionId:view.parentCallId===null?null:machine.queries.owner(view.parentCallId)??null,
     target: view.target.id, description: view.target.definition.description, status: machine.inspect(view.id).status,
+    waitingInput: view.waitingInput,
+    calls: {items: calls.slice(0, 8).map(call => ({id: call.id, name: call.target?.definition.name ?? null,
+      status: call.outcome?.status ?? (call.childId ? machine.inspect(call.childId).status : call.dispatched ? 'running' : 'accepted'),
+      async: call.async === true, childExecutionId: call.childId})), total: calls.length, complete: calls.length <= 8},
     input: !!view.target.port?.input, output: !!view.target.port?.output,
     conversation: retained?.entry.conversation === true || configured?.some(entry => entry.target === root.target.id && entry.conversation === true) === true,
-    acceptsInput: machine.hasTarget(view.target) && (view.outcome ? view.parentCallId===null && machine.canResume(view.id) : !!view.target.port?.input),
+    access, acceptsInput: access === 'context' && machine.hasTarget(view.target) && (view.outcome ? view.parentCallId===null && machine.canResume(view.id) : !!view.target.port?.input),
     latest: machine.queries.latest(view.id), updatedAt: activity.updatedAt,
     ...(agent ? {agent: {name: agent.id, title: agent.title, description: agent.description,
       ...(isObject(origin) && typeof origin.selection === 'string' ? {id: agentId(origin.selection, agent.id)} : {})}} : {}),
@@ -91,8 +108,13 @@ export async function describeExecution(machine: Machine, view: ExecutionView, c
 
 export async function describeWork(machine: Machine, scope: WorkScope, query: ExecutionQuery = {}, context = true) {
   const page = machine.queries.list({roots: true, reverse: true, limit: 32, ...query})
-  return {...page, items: await Promise.all(page.items.filter(view => visibleExecution(machine, view, scope))
-    .map(view => describeExecution(machine, view, context, scope.configured))),
+  const items = []
+  for (const view of page.items) {
+    const access = executionAccess(machine, view, scope)
+    if (access) items.push(await describeExecution(machine, view, {context, configured: scope.configured, access}))
+  }
+  return {...page, items,
+    scope: 'Public agent activity and accessible work, in bounded reverse admission order. Metadata-only items omit requests, messages and results and cannot be commanded. Call lists prefer open calls and may be incomplete. Private technical roots are excluded.',
     caller: {execution: scope.caller.id, instance: machine.queries.first(scope.caller.rootId), target: machine.inspect(scope.caller.rootId).target.id}}
 }
 export type Configuration = Readonly<{
@@ -189,8 +211,10 @@ export class Agents {
     const instanceId = executionId === undefined ? undefined : this.#machine.queries.first(executionId)
     const origin = instanceId === undefined ? undefined : this.#machine.inspect(instanceId).origin
     const selected = this.#configuration.entrySelection
+    const pending = selected && this.pending().find(item => item.id === selected.id)?.agents
     const publicId = isObject(origin) && typeof origin.selection === 'string' && typeof origin.agent === 'string'
-      ? agentId(origin.selection, origin.agent) : this.entry ?? (selected?.agent ? agentId(selected.id, selected.agent) : undefined)
+      ? agentId(origin.selection, origin.agent) : this.entry ?? (selected?.agent ? agentId(selected.id, selected.agent)
+        : pending?.length === 1 ? pending[0]!.id : undefined)
     return { ...(publicId === undefined ? {} : {agentId: publicId}),
       ...(this.#configuration.entrySelection ? {installation: this.#configuration.entrySelection.id} : {}),
       ...(instanceId === undefined ? {} : {instanceId}) }
@@ -455,22 +479,8 @@ export class Agents {
   }
 
   async #settings(instanceId: string) {
-    const machine = this.#machine
     this.instance(instanceId)
-    const previous = machine.inspect(machine.queries.latest(instanceId)), origin = machine.executionOrigin(previous.id)
-    const applied = retainedExports(machine.installations, {...previous, ...(origin === undefined ? {} : {origin})})[0]?.prepared
-    if (!applied || !machine.state) throw new Error('Conversation settings require an exact retained preparation')
-    const selection = await machine.state.get(settingsNamespace, instanceId)
-    if (selection.version && !isReference(selection.value)) throw new Error('Invalid retained conversation settings')
-    const root = isReference(selection.value) ? selection.value.$ref : applied.root
-    let desired = machine.installations.find(item => item.root === root)
-    if (!desired) throw new Error('Selected conversation preparation is unavailable')
-    // A permission selection belongs to its captured authored program. An
-    // explicit reviewed source update supersedes that earlier selection; it
-    // cannot be reapplied to the new program by the background reconciler.
-    if (address(desired.installation.package ?? null) !== address(applied.installation.package ?? null)
-      || address(desired.installation.composition) !== address(applied.installation.composition)) desired = applied
-    return {previous, applied, desired, selection}
+    return this.#machine.conversationPermissions.read(instanceId)
   }
 
   async settings(instanceId: string): Promise<ConversationSettings> {
@@ -483,10 +493,19 @@ export class Agents {
       catch (error) {reason = error instanceof Error ? error.message : 'Conversation configuration is unavailable'}
     }
     const instance = this.instance(instanceId)
+    // Discovery lists currently eligible additions. A retained grant which is
+    // no longer eligible must still be visible and removable by its owner.
+    const choices = [...inspection.permissions]
+    for (const id of installed.permissions) if (!choices.some(choice => choice.id === id)) {
+      const target = this.#machine.targets.find(target => target.id === id)
+      choices.push({id, title: target?.definition.title ?? target?.definition.name ?? id,
+        description: target?.definition.description ?? 'Retained Tool access', available: false,
+        reason: 'This retained grant is outside the currently available preparation choices. You can remove it.'})
+    }
     return immutable({instanceId, title: instance.title ?? instance.name, version: selection.version, preparation: desired.root, appliedPreparation: applied.root,
       permissions: installed.permissions, appliedPermissions: applied.installation.permissions,
       status: reason || !desired.available ? 'unavailable' : desired.root === applied.root ? 'applied' : 'pending',
-      ...(reason ? {reason} : {}), choices: inspection.permissions})
+      ...(reason ? {reason} : {}), choices})
   }
 
   // The user's explicit selection is the only desired state. Preparations keep
@@ -500,7 +519,7 @@ export class Agents {
     const installed = desired.installation
     const root = await machine.prepare(await machine.export(installed.package?.$ref ?? installed.composition.$ref), requested, installed.connections)
     signal?.throwIfAborted()
-    await state.set(settingsNamespace, instanceId, version, reference(root), signal, conditions)
+    await machine.conversationPermissions.select(instanceId, version, root, signal, conditions)
     await this.#applySettings(instanceId)
     return this.settings(instanceId)
   }
@@ -508,17 +527,9 @@ export class Agents {
   async sendInput(instanceId: string, message: Message, limits: Limits, signal?: AbortSignal) {
     const held = immutable({message, limits}), machine = this.#machine
     this.instance(instanceId)
-    const selection = await machine.state?.get(settingsNamespace, instanceId)
-    let refusal: string | undefined
-    if (selection?.version) {
-      await this.#applySettings(instanceId)
-      const {applied, desired} = await this.#settings(instanceId)
-      if (desired.root !== applied.root) refusal = 'Conversation settings are pending; wait for the current response before sending another message'
-    }
+    await this.#applySettings(instanceId)
     const permissions = machine.inspect(machine.queries.latest(instanceId)).permissions
-    return machine.sendInstance(instanceId, held.message, held.limits, signal, {permissions,
-      ...(refusal ? {refusal} : {}),
-      conditions: selection ? [{namespace: settingsNamespace, key: instanceId, version: selection.version}] : []})
+    return machine.sendInstance(instanceId, held.message, held.limits, signal, {permissions, conditions: []})
   }
 
   async applySettings(instanceId: string): Promise<boolean> {

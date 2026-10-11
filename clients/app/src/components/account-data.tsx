@@ -1,9 +1,11 @@
+import {Notice} from '../ui/notice.tsx'
 import {useEffect, useRef, useState} from 'react'
-import {Text, TextInput, View} from 'react-native'
+import {Text, View} from 'react-native'
+import {TextField} from '../ui/text-field.tsx'
 import type {AccountController} from '../account.ts'
-import {useTheme} from '../theme.tsx'
+import {useTheme} from '../ui/theme.tsx'
 import {readAccountClosure, type AccountClosure} from '../../../../server/account.ts'
-import {Button} from './button.tsx'
+import {Button} from '../ui/button.tsx'
 import {Dialog} from '../platform/dialog'
 import {saveAccountExport} from '../platform/account-export'
 
@@ -54,7 +56,7 @@ export function AccountData({account, identity}: {account: AccountController; id
     <Button label="Export account records" disabled={disabled} onPress={() => {void run(exported)}} />
     {closure ? <>
       <Text style={{color: color.ink}}>Account closes on {new Date(closure.effectiveAt).toLocaleString()}. Your paid access continues until then.</Text>
-      {closure.phase === 'review' && <Text accessibilityRole="alert" style={{color: color.danger}}>Subscription cancellation needs review. Contact support.</Text>}
+      {closure.phase === 'review' && <Notice>Subscription cancellation needs review. Contact support.</Notice>}
       {closure.phase === 'cancelling' && <Text style={{color: color.secondary}}>Cancelling subscription renewals…</Text>}
       <Text style={{color: color.secondary}}>Keeping your account does not restart subscription renewals. You can choose that separately under your plan.</Text>
       <Button label="Keep my account" disabled={disabled || Date.parse(closure.effectiveAt) <= Date.now()} onPress={() => {void run(async () => {
@@ -67,8 +69,8 @@ export function AccountData({account, identity}: {account: AccountController; id
     {!!request && <Dialog title="Close your account" close={() => {if (!working) {setRequest(undefined); setPassword('')}}}>
       <Text style={{color: color.ink}}>Renewals for your plan and add-ons will be cancelled. Your account closes when your paid access ends; a Free account closes immediately. Your local conversations and files are kept.</Text>
       <Text style={{color: color.secondary}}>Export your account records before closing. Financial records are retained.</Text>
-      <TextInput accessibilityLabel="Current password" secureTextEntry value={password} onChangeText={setPassword} autoCapitalize="none" autoCorrect={false}
-        editable={!disabled} maxLength={128} placeholder="Current password" style={{color: color.ink, borderWidth: 1, borderColor: color.border, padding: 12}} />
+      <TextField label="Current password" accessibilityLabel="Current password" secureTextEntry value={password} onChangeText={setPassword} autoCapitalize="none" autoCorrect={false}
+        editable={!disabled} maxLength={128} placeholder="Current password" />
       <Button label="Confirm account closure" disabled={disabled || password.length < 12} onPress={() => {void run(async () => {
         const id = request, result = await account.act({action: 'close-account', id, password})
         if (!result || typeof result !== 'object' || !('closure' in result)) throw new Error('Closure unconfirmed')
@@ -78,6 +80,6 @@ export function AccountData({account, identity}: {account: AccountController; id
         await account.act({action: 'refresh'})
       })}} />
     </Dialog>}
-    {!!error && <Text accessibilityRole="alert" style={{color: color.danger}}>{error}</Text>}
+    {!!error && <Notice>{error}</Notice>}
   </View>
 }

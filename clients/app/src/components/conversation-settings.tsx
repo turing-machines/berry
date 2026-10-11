@@ -1,9 +1,10 @@
+import {Notice} from '../ui/notice.tsx'
 import {useState} from 'react'
 import {Text, View} from 'react-native'
 import type {Conversation, Snapshot} from '../conversation.ts'
 import {Dialog} from '../platform/dialog.tsx'
-import {useTheme} from '../theme.tsx'
-import {Button} from './button.tsx'
+import {useTheme} from '../ui/theme.tsx'
+import {Button} from '../ui/button.tsx'
 
 export function SessionSettings({conversation, state}: {conversation: Conversation; state: Snapshot}) {
   const {color} = useTheme(), [open, setOpen] = useState(false), settings = state.settings
@@ -31,7 +32,7 @@ export function SessionSettings({conversation, state}: {conversation: Conversati
           {!!choice.description && <Text style={{color: color.secondary, fontSize: 13}}>{choice.description}</Text>}
         </View>)}</View>}
       </View>)}
-      {!!state.error && <Text accessibilityRole="alert" style={{color: color.danger}}>{state.error}</Text>}
+      {!!state.error && <Notice>{state.error}</Notice>}
     </Dialog>}
   </>
 }

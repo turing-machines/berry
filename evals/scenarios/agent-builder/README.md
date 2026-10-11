@@ -2,7 +2,8 @@
 
 The shipped composition lives in `bundles/agent-builder`. It was rewritten on
 2026-10-02 as a native loop of two generators and one classifier. It has no
-JavaScript routine and no coordinating model. The previous builder is retained
+JavaScript coordinator and no coordinating model. Continuation handlers and the
+finite UI input handler do not own its development policy. The previous builder is retained
 in `bundles/agent-builder-old` for comparison; no assembly selects it. Both
 import the same authoring knowledge from `bundles/authoring`.
 
@@ -25,6 +26,16 @@ agent_builder (conversation, generator)
 ```
 
 ## Structure
+
+The packaged Development review interface reads accepted AG-UI ActivitySnapshot
+and Tool Call events from its explicitly attached instance. Candidate versions,
+independent coverage, evidence and installation receipts come from those retained
+facts, without asking a model to copy them. It shows progress, the result and
+expandable independent checks; feedback stays in the conversation and detailed
+execution stays in Activity. `evals/scenarios/agent-builder-review.ts` checks
+two real candidate executions, retained iframe state across agent switching and
+explicit permission changes with controlled inference in the packaged desktop;
+this establishes UI and binding behavior, not model decision quality.
 
 Every arrow is a native `next` connection executed by the machine. Generators do
 the work, the classifier decides, and the connections carry exact data:

@@ -1,7 +1,7 @@
 import {Memory} from '../../machine/memory/memory.ts'
 import {exportBundle} from '../../machine/memory/bundle.ts'
 import {address, type Json} from '../../machine/memory/value.ts'
-import {packageBundle} from '../../machine/package.ts'
+import {packageBundle, type AgentWelcome} from '../../machine/package.ts'
 import {Installations, type CompositionLoader, type Entry} from '../../machine/installations.ts'
 import {Machine} from '../../machine/machine.ts'
 import {State} from '../../machine/history/state.ts'
@@ -23,11 +23,11 @@ export const hostAgentLoader: CompositionLoader = (read, root, permissions, reso
 
 export const hostAgentId = (name: string) => `installation:${address(['host', name]).slice(7)}`
 
-export async function installHostAgent(machine: Machine, entry: Readonly<{target: string; permissions: readonly string[]; conversation?: true}>) {
+export async function installHostAgent(machine: Machine, entry: Readonly<{target: string; permissions: readonly string[]; conversation?: true}>, welcome?: AgentWelcome) {
   if (machine.selections.some(selection => selection.id === 'host')) return
   const memory = new Memory(), root = memory.put({name: entry.target, ...entry} as Json)
   const bytes = packageBundle(exportBundle(memory, root), {name: 'test/host', version: '1'}, {
-    [entry.target]: {title: entry.target, description: 'Controlled host agent', entry: entry.target},
+    [entry.target]: {title: entry.target, description: 'Controlled host agent', entry: entry.target, ...(welcome === undefined ? {} : {welcome})},
   })
   const preparation = await machine.prepare(bytes, entry.permissions)
   await machine.selectInstallation('host', 0, preparation)

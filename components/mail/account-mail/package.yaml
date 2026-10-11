@@ -1,0 +1,5 @@
+kind: component
+name: berry/account-mail
+version: "2"
+component:
+  module: ../cloud-component.ts#CloudMailComponent

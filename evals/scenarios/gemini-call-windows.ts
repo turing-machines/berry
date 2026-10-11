@@ -20,7 +20,7 @@ export default scenario({id: 'gemini-call-windows', version: '1', boundary: 'des
       await context.evidence.save('source.pcm', bytes, 'application/octet-stream')
     }
     const desktop = await DesktopDriver.open(context, {credentials,
-      assembly: {path: 'assemblies/gemini-call.yaml', budgetUSD: '1'}})
+      assembly: {path: 'examples/machines/gemini-call/machine.yaml', budgetUSD: '1'}})
     await desktop.run('evals/journeys/gemini-call.ts', {physical, ...(speech ? {speech} : {})})
   },
   graders: [{id: 'published-call', version: '1', required: true, async assess(evidence) {

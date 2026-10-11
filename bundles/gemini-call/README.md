@@ -19,13 +19,13 @@ deadline. Send `{type: "close"}` through the entry's Port to end early.
 
 ## Installation
 
-The explicit [assembly](../../assemblies/gemini-call.yaml) selects:
+The explicit [assembly](../../examples/machines/gemini-call/machine.yaml) selects:
 
 - Gemini Live revision 5, with only `gemini-live-conversation` granted/preferred;
 - WebRTC Audio revision 6 as `rtc`, with `maxSeconds` and `taskMaxSeconds` of
   1,860 and one concurrent native connection;
 - this bundle and the existing Vault component;
-- ordinary `read_call`, `send_call`, `cancel_call` and `rtc.open_audio` authority.
+- ordinary `read_call`, `send_call`, `cancel_call` and `webrtc-audio.open_audio` authority.
 
 It declares no startup entry. Existing Home, installed selections and permission
 ceilings are not changed by publishing the package. A receiving machine must

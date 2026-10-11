@@ -1,0 +1,10 @@
+permissions: []
+limits:
+  calls: 128
+  steps: 512
+  concurrency: 4
+  timeout: 300000
+capabilities: []
+packages:
+  berry/vault:
+    version: "1"

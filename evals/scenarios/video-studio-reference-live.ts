@@ -10,7 +10,7 @@ export default scenario({id: 'video-studio-reference-live', version: '3', bounda
     const input = context.input as ReferenceTrial
     validateInput(input)
     const desktop = await DesktopDriver.open(context, {credentials: [], observerCredentials: ['OPENROUTER_API_KEY', 'GEMINI_API_KEY', ...(input.higgsfield ? ['HIGGSFIELD_CLI_SECRET'] : [])],
-      assembly: {path: 'assemblies/assistant.yaml', budgetUSD: input.budgetUSD}})
+      assembly: {path: 'assemblies/assistant/machine.yaml', budgetUSD: input.budgetUSD}})
     await desktop.run('evals/journeys/video-studio-reference-live.ts', input)
   },
   graders: [trajectoryGrader('desktop/history.bundle'), {id: 'original-reference-film', version: '2', required: true,

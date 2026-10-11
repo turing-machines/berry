@@ -1,0 +1,10 @@
+{
+  "description": "Controlled packaged UI recovery for the observed malformed Agent Builder response, retained work references and combined package/machine source format. No paid inference or user runtime changes.",
+  "cases": [
+    {"scenario": "evals/scenarios/agent-permissions.ts"},
+    {"scenario": "evals/scenarios/gen-ui-work.ts"},
+    {"scenario": "evals/scenarios/package-manifest.ts"},
+    {"scenario": "evals/scenarios/machine-configuration.ts"},
+    {"scenario": "evals/scenarios/desktop-smoke.ts"}
+  ]
+}

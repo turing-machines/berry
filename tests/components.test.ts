@@ -35,7 +35,7 @@ test('component observations derive current resources without persisting an inve
   const directory = await mkdtemp(join(tmpdir(), 'berry-resource-observation-'))
   t.after(() => rm(directory, {recursive: true, force: true}))
   const declaration = join(directory, 'assembly.yaml')
-  await writeFile(declaration, stringify({capabilities: ['word-count', 'get_machine'], packages: [{package: 'dynamic@1'}], entry: null, permissions: ['get_machine'],
+  await writeFile(declaration, stringify({capabilities: ['word-count', 'get_machine'], packages: {"dynamic": {version: "1"}}, entry: null, permissions: ['get_machine'],
     limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
   const bytes = await buildAssembly(declaration)
   let current: Resource[] = []
@@ -79,7 +79,7 @@ test('resource provenance and interface conflicts refuse component admission and
     {id: 'invalid', resources: [new SuppliedResource('invalid', 'access', 'invalid', [{name: 'example.read', version: 0}])]},
   ]
   const closed: string[] = [], declaration = join(directory, 'assembly.yaml')
-  await writeFile(declaration, stringify({capabilities: ['probe'], packages: declarations.map(item => ({package: item.id + '@1'})), entry: null, permissions: ['probe'],
+  await writeFile(declaration, stringify({capabilities: ['probe'], packages: Object.fromEntries(declarations.map(item => [item.id, {version: '1'}])), entry: null, permissions: ['probe'],
     limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
   const bytes = await buildAssembly(declaration)
   const host = await new HostComponents(undefined, undefined, assemblyConfiguration(bytes), declarations.map(({id, resources}) => ({targets: ['probe'],
@@ -142,7 +142,7 @@ test('component admission pins callable contributions and provider facts while r
     return {value: {}}
   })
   await writeFile(declaration, stringify({capabilities: ['probe', 'accepted-tool', 'accepted-bound', 'accepted-scope'],
-    packages: [{package: 'snapshot@1'}, {package: 'mutator@1'}], entry: null, permissions: ['accepted-tool', 'accepted-bound', 'accepted-scope', 'snapshot-model'],
+    packages: {"snapshot": {version: "1"}, "mutator": {version: "1"}}, entry: null, permissions: ['accepted-tool', 'accepted-bound', 'accepted-scope', 'snapshot-model'],
     limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
   const bytes = await buildAssembly(declaration)
   const workspace = join(directory, 'workspace')
@@ -191,7 +191,7 @@ test('a provider cannot claim another installation while an independent componen
   const declaration = join(directory, 'assembly.yaml')
   let closed = 0
   const provider: ModelProvider = {id: 'someone-else', describe() {throw new Error('Foreign inventory must not be consulted')}, connect() {throw new Error('Foreign provider must not connect')}}
-  await writeFile(declaration, stringify({capabilities: ['probe'], packages: [{package: 'foreign-provider@1'}, {package: 'healthy@1'}], entry: null,
+  await writeFile(declaration, stringify({capabilities: ['probe'], packages: {"foreign-provider": {version: "1"}, "healthy": {version: "1"}}, entry: null,
     permissions: [], limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
   const bytes = await buildAssembly(declaration)
   const host = await new HostComponents(undefined, undefined, assemblyConfiguration(bytes), [
@@ -219,7 +219,7 @@ test('a directly supplied model is observed once through its catalog and keeps i
   const model = new ControlledGeneration(descriptor, {definition: {name: 'generate', description: 'Direct model'}, prepare: () => null,
     execute: async () => ({isError: false, content: 'Direct reply'})})
   let current: Resource[] = [model]
-  await writeFile(declaration, stringify({capabilities: [], packages: [{package: 'direct@1'}], entry: null, permissions: ['direct-model'],
+  await writeFile(declaration, stringify({capabilities: [], packages: {"direct": {version: "1"}}, entry: null, permissions: ['direct-model'],
     limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
   const bytes = await buildAssembly(declaration)
   const host = await new HostComponents(undefined, undefined, assemblyConfiguration(bytes), [{targets: ['direct-model'],
@@ -360,10 +360,9 @@ test('separately granted connection views retain identity when another account i
   const registration = {targets: ['probe'], component: new TestComponent('probe', [], () => ({value: {bindings: [probe]}}))}
   const open = async (extra: boolean) => {
     await writeFile(declaration, stringify({capabilities: ['probe', 'mail.personal', 'mcp.docs', 'word-count'],
-      packages: [{package: 'probe@1'}, {package: 'berry/resend@3', config: [{id: 'personal', address: 'personal@example.com', secret: 'PERSONAL'},
-        ...(extra ? [{id: 'other', address: 'other@example.com', secret: 'OTHER'}] : [])]},
-      {package: 'berry/mcp@4', config: {servers: [{id: 'docs', transport: 'http', url: 'https://docs.example.com/mcp', tools: ['read']},
-        ...(extra ? [{id: 'other', transport: 'http', url: 'https://other.example.com/mcp', tools: ['write']}] : [])]}}],
+      packages: {"probe": {version: "1"}, "berry/resend": {version: "3", config: [{id: 'personal', address: 'personal@example.com', secret: 'PERSONAL'},
+        ...(extra ? [{id: 'other', address: 'other@example.com', secret: 'OTHER'}] : [])]}, "berry/mcp": {version: "4", config: {servers: [{id: 'docs', transport: 'http', url: 'https://docs.example.com/mcp', tools: ['read']},
+        ...(extra ? [{id: 'other', transport: 'http', url: 'https://other.example.com/mcp', tools: ['write']}] : [])]}}},
       entry: null, permissions: ['mail.personal', 'mcp.docs', 'word-count'], limits: {calls: 8, steps: 16, concurrency: 2, timeout: 10000}}))
     const bytes = await buildAssembly(declaration)
     const host = await new HostComponents({workspace, state: join(directory, 'state.sqlite'), environment: {},
@@ -401,7 +400,7 @@ test('two machines share host construction and retain separate bound resources a
   const directory = await mkdtemp(join(tmpdir(), 'berry-bound-component-'))
   t.after(() => rm(directory, {recursive: true, force: true}))
   const declaration = join(directory, 'assembly.yaml'), closed: string[] = []
-  await writeFile(declaration, stringify({capabilities: ['probe'], packages: [{package: 'shared-surface@1'}, {package: 'bound-probe@1'}], entry: null, permissions: [], limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
+  await writeFile(declaration, stringify({capabilities: ['probe'], packages: {"shared-surface": {version: "1"}, "bound-probe": {version: "1"}}, entry: null, permissions: [], limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
   const bytes = await buildAssembly(declaration)
   let sharedOpens = 0, sharedCloses = 0
   const host = await new HostComponents(undefined, undefined, assemblyConfiguration(bytes), [{targets: [], component: new TestComponent('shared-surface', [], () => ({value: {
@@ -446,9 +445,8 @@ test('two accepted agents reuse a scoped mailbox across reopening and refuse rep
   const declaration = join(directory, 'assembly.yaml')
   let store = new MemoryStore()
   const open = async (extra: boolean, replaced = false) => {
-    await writeFile(declaration, stringify({capabilities: ['mail.personal'], packages: [{package: 'berry/resend@3',
-      config: [{id: 'personal', address: replaced ? 'replacement@example.com' : 'personal@example.com', secret: 'PERSONAL'},
-        ...(extra ? [{id: 'other', address: 'other@example.com', secret: 'OTHER'}] : [])]}], entry: null, permissions: ['mail.personal'],
+    await writeFile(declaration, stringify({capabilities: ['mail.personal'], packages: {"berry/resend": {version: "3", config: [{id: 'personal', address: replaced ? 'replacement@example.com' : 'personal@example.com', secret: 'PERSONAL'},
+        ...(extra ? [{id: 'other', address: 'other@example.com', secret: 'OTHER'}] : [])]}}, entry: null, permissions: ['mail.personal'],
       limits: {calls: 8, steps: 16, concurrency: 1, timeout: 10000}}))
     const bytes = await buildAssembly(declaration)
     const host = await new HostComponents({workspace, state: join(directory, 'state.sqlite'), environment: {},
@@ -521,7 +519,7 @@ test('a contributed model provider builds and binds without adding a branch to t
   const host = await new HostComponents(undefined, undefined, {packages: [], capabilities: []}, [{targets: [], component: new TestComponent('local-fixture', [], () => ({value: {providers: [provider]}}))}]).open()
   t.after(() => host.close())
   await writeFile(join(directory, 'assembly.yaml'), stringify({models: {preference: ['local-model']},
-    packages: [{package: 'local-fixture@1'}], entry: null, permissions: ['local-model'], limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
+    packages: {"local-fixture": {version: "1"}}, entry: null, permissions: ['local-model'], limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
   const bytes = await buildAssembly(join(directory, 'assembly.yaml'))
   const {machine, assembly} = await openAssembly(new MemoryStore(), bytes, host, {}, async () => {throw new Error('Unexpected network')}, host.code)
   t.after(() => machine.close())

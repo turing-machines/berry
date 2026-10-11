@@ -48,8 +48,8 @@ const load: CompositionLoader = (read, root, permissions, resources) => {
 load.describe = (read, root) => ({entry: (read(root) as {entry: string}).entry})
 
 test('finite public agents start through the shared client only when their accepted input permits an empty invocation', async t => {
-  const explicit: CompositionLoader = (...args) => {
-    const result = load(...args)
+  const explicit: CompositionLoader = async (...args) => {
+    const result = await load(...args)
     return {...result, bindings: result.bindings.map(binding => 'step' in binding && binding.definition.name === 'required'
       ? {...binding, definition: {...binding.definition, input: {type: 'object' as const, properties: {message: {type: 'string' as const}}, required: ['message']}}}
       : 'step' in binding ? {...binding, port: {input: false, output: true, limits: {messages: 8, bytes: 4096, pending: 2}},
@@ -202,14 +202,14 @@ test('a retained opening without origin resumes with its exact export grants whe
 test('source manifests own public descriptors and reject legacy or noncallable agent declarations', async t => {
   const root = mkdtempSync(join(tmpdir(), 'berry-agent-manifests-'))
   t.after(() => rmSync(root, {recursive: true, force: true}))
-  const path = join(root, 'manifest.yaml')
+  const path = join(root, 'package.yaml')
   writeFileSync(join(root, 'worker.md'), '---\nname: flow\ntitle: Technical Handler\ndescription: Return the input.\nlanguage: javascript\n---\nexport default input => input')
   writeFileSync(join(root, 'skill.md'), '---\nname: guidance\ndescription: Reusable drafting guidance.\n---\nUse direct verbs.')
-  const definition = {package: {name: 'test/desk', version: '1'}, agents: declarations, exports: ['guidance']}
+  const definition = {kind: 'agent', name: 'test/desk', version: '1', ...declarations.writer!, exports: ['guidance']}
   writeFileSync(path, stringify(definition))
   const captured = importBundle(await buildFile(path)), read = (ref: string) => captured.memory.get(ref)
   const packaged = packageContent(read, captured.root), compiled = readComposition(read, packaged.root)
-  assert.deepEqual(packaged.package!.agents, declarations)
+  assert.deepEqual(packaged.package!.agents, {desk: declarations.writer})
   assert.equal(compiled.definition.entry, null, 'The compiler does not need a competing public entry')
   assert.equal(compiled.routines.find(item => item.definition.name === 'flow')!.definition.title, 'Technical Handler')
   assert.deepEqual(compiled.exports.map(item => item.definition.name).sort(), ['flow', 'guidance'], 'One package can supply agents and reusable instructions')
@@ -238,38 +238,37 @@ test('receiving machines validate public entries before accepting a package prep
   assert.deepEqual(machine.selections, [])
 })
 
-test('assembly startup chooses an explicit public agent when several agents share one callable', async t => {
+test('machine startup selects one package without a separate agent ID', async t => {
   const root = mkdtempSync(join(tmpdir(), 'berry-agent-startup-')), runtime = new JavaScript()
   t.after(async () => {await runtime.close(); rmSync(root, {recursive: true, force: true})})
-  writeFileSync(join(root, 'manifest.yaml'), stringify({package: {name: 'test/desk', version: '1'}, agents: declarations}))
+  writeFileSync(join(root, 'package.yaml'), stringify({kind: 'agent', name: 'test/desk', version: '1', ...declarations.writer!}))
   writeFileSync(join(root, 'worker.md'), '---\nname: flow\ndescription: Return a startup result.\nlanguage: javascript\n---\nexport default () => "started"')
   const path = join(root, 'machine.yaml')
-  const definition = {packages: [{id: 'desk', package: './manifest.yaml'}], entry: 'desk', startup: true, permissions: [], limits}
+  const definition = {packages: {"test/desk": {version: "1", source: './package.yaml'}}, entry: "test/desk", startup: true, permissions: [], limits}
   const network: typeof fetch = async () => {throw new Error('This controlled test requires no network')}
   writeFileSync(path, stringify(definition))
-  await assert.rejects(openAssembly(new MemoryStore(), await buildAssembly(path), [], {}, network, runtime), /installation#agent/)
-  writeFileSync(path, stringify({...definition, entry: 'desk#planner'}))
   const opened = await openAssembly(new MemoryStore(), await buildAssembly(path), [], {}, network, runtime)
   t.after(() => opened.machine.close())
   const executionId = (await startAssembly(opened.machine, opened.assembly, Date.now()))!
   assert.deepEqual(await opened.machine.run(executionId), {status: 'completed', content: 'started'})
   const agents = new Agents(opened.machine, {entry: opened.assembly.entry, executionId, limits}, new SystemClock())
-  assert.equal(agents.list().find(agent => agent.name === 'planner')!.executionId, executionId)
-  assert.equal(agents.list().find(agent => agent.name === 'writer')!.executionId, undefined, 'A shared target does not make both public agents current')
-  assert.equal(agents.instance(executionId).title, 'Project Planner')
-  assert.equal(agents.entry, agents.list().find(agent => agent.name === 'planner')!.id)
-  writeFileSync(path, stringify({...definition, entry: 'desk#missing'}))
-  await assert.rejects(openAssembly(new MemoryStore(), await buildAssembly(path), [], {}, network, runtime), /no launcher/)
+  assert.equal(agents.list().length, 1)
+  assert.equal(agents.list()[0]!.executionId, executionId)
+  assert.equal(agents.instance(executionId).title, 'Writing Desk')
+  assert.equal(agents.entry, agents.list()[0]!.id)
+  writeFileSync(path, stringify({...definition, entry: 'test/desk#writer'}))
+  await assert.rejects(buildAssembly(path), /without a separate agent id/)
+
 })
 
 test('Home keeps its accepted startup across code updates, removal and reopening without borrowing a shared callable', async t => {
   const root = mkdtempSync(join(tmpdir(), 'berry-home-update-')), runtime = new JavaScript()
   const store = join(root, 'machine.sqlite')
   t.after(async () => {await runtime.close(); rmSync(root, {recursive: true, force: true})})
-  const manifest = join(root, 'manifest.yaml'), path = join(root, 'machine.yaml'), source = join(root, 'worker.md')
-  writeFileSync(manifest, stringify({package: {name: 'test/desk', version: '1'}, agents: declarations}))
+  const manifest = join(root, 'package.yaml'), path = join(root, 'machine.yaml'), source = join(root, 'worker.md')
+  writeFileSync(manifest, stringify({kind: 'agent', name: 'test/desk', version: '1', ...declarations.writer!}))
   writeFileSync(source, '---\nname: flow\ndescription: Return a retained result.\nlanguage: javascript\n---\nexport default () => "original"')
-  writeFileSync(path, stringify({packages: [{id: 'desk', package: './manifest.yaml'}], entry: 'desk#writer', startup: true, permissions: [], limits}))
+  writeFileSync(path, stringify({packages: {"test/desk": {version: "1", source: './package.yaml'}}, entry: 'test/desk', startup: true, permissions: [], limits}))
   const network: typeof fetch = async () => {throw new Error('Home must not use the network')}
   const bytes = await buildAssembly(path)
   let opened = await openAssembly(store, bytes, [], {}, network, runtime)
@@ -279,14 +278,14 @@ test('Home keeps its accepted startup across code updates, removal and reopening
   const original = opened.machine.inspect(initial)
   let agents = new Agents(opened.machine, {...(opened.assembly.entry ? {entry: opened.assembly.entry} : {}), entrySelection: opened.assembly.entrySelection!, startup: true, limits, executionId: initial}, new SystemClock())
   const publicId = agents.entry!
-  assert.deepEqual(agents.home, {agentId: publicId, installation: 'desk', instanceId: initial})
-  assert.equal(agents.list().find(agent => agent.name === 'planner')!.instanceId, undefined)
+  assert.deepEqual(agents.home, {agentId: publicId, installation: 'test/desk', instanceId: initial})
+  assert.equal(agents.list().length, 1)
   assert.equal(await startAssembly(opened.machine, opened.assembly, Date.now() + limits.timeout), initial,
     'Even an ended startup is retained; reopening never replaces its conversation')
   writeFileSync(source, '---\nname: flow\ndescription: Return a revised result.\nlanguage: javascript\n---\nexport default () => "updated"')
-  writeFileSync(manifest, stringify({package: {name: 'test/desk', version: '2'}, agents: declarations}))
+  writeFileSync(manifest, stringify({kind: 'agent', name: 'test/desk', version: '2', ...declarations.writer!}))
   const updated = await opened.machine.prepare(await buildFile(manifest), [])
-  const selected = await opened.machine.selectInstallation('desk', opened.machine.selections[0]!.version, updated)
+  const selected = await opened.machine.selectInstallation('test/desk', opened.machine.selections[0]!.version, updated)
   await opened.machine.close()
   opened = await openAssembly(store, bytes, [], {}, network, runtime)
   assert.notEqual(opened.assembly.entry!.target, original.target.id, 'The selected release really changes executable code')
@@ -297,8 +296,8 @@ test('Home keeps its accepted startup across code updates, removal and reopening
   assert.equal(agents.entry, publicId)
   assert.deepEqual(opened.machine.inspect(initial), original, 'No accepted target, grants, outcome or provenance changed')
   assert.equal(opened.machine.executions.length, 1)
-  assert.throws(() => new Agents(opened.machine, {entry: opened.assembly.entry, limits, entrySelection: {id: 'desk', agent: 'planner'}, executionId: initial}, new SystemClock()), /does not match/)
-  await opened.machine.selectInstallation('desk', selected.version, null)
+  assert.throws(() => new Agents(opened.machine, {entry: opened.assembly.entry, limits, entrySelection: {id: 'test/desk', agent: 'planner'}, executionId: initial}, new SystemClock()), /does not match/)
+  await opened.machine.selectInstallation('test/desk', selected.version, null)
   await opened.machine.close()
   opened = await openAssembly(store, bytes, [], {}, network, runtime)
   assert.equal(opened.assembly.entry, undefined)
@@ -307,28 +306,28 @@ test('Home keeps its accepted startup across code updates, removal and reopening
   agents = new Agents(opened.machine, {...(opened.assembly.entry ? {entry: opened.assembly.entry} : {}), entrySelection: opened.assembly.entrySelection!, startup: true, limits, executionId: retained!}, new SystemClock())
   assert.equal(agents.entry, undefined)
   assert.deepEqual(agents.list(), [])
-  assert.deepEqual(agents.home, {agentId: publicId, installation: 'desk', instanceId: initial})
+  assert.deepEqual(agents.home, {agentId: publicId, installation: 'test/desk', instanceId: initial})
   assert.deepEqual(opened.machine.inspect(initial), original)
 })
 
-test('pending multi-agent declarations remain inspectable and an explicit removal survives reopening', async t => {
+test('a pending agent declaration remain inspectable and an explicit removal survives reopening', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-configured-agents-'))
   t.after(() => rmSync(directory, {recursive: true, force: true}))
-  writeFileSync(join(directory, 'manifest.yaml'), stringify({package: {name: 'test/desk', version: '1'}, agents: declarations}))
+  writeFileSync(join(directory, 'package.yaml'), stringify({kind: 'agent', name: 'test/desk', version: '1', ...declarations.writer!}))
   writeFileSync(join(directory, 'flow.md'), '---\nname: flow\ndescription: Configured agent witness\nlanguage: javascript\n---\nexport default () => "unused"')
-  writeFileSync(join(directory, 'machine.yaml'), stringify({packages: [{id: 'desk', package: './manifest.yaml'}], entry: 'desk#writer', startup: true, permissions: [], limits}))
+  writeFileSync(join(directory, 'machine.yaml'), stringify({packages: {"test/desk": {version: "1", source: './package.yaml'}}, entry: 'test/desk', startup: true, permissions: [], limits}))
   const bytes = await buildAssembly(join(directory, 'machine.yaml')), components = {managed: true as const, bind: () => []}
   const network: typeof fetch = async () => {throw new Error('Inspecting configured agents requires no network')}
   const store = new MemoryStore(), opened = await openAssembly(store, bytes, components, {}, network)
   t.after(() => opened.machine.close())
   const status = new Agents(opened.machine, {limits}, clock)
-  assert.deepEqual(status.pending()[0]!.agents.map(item => item.title), ['Project Planner', 'Writing Desk'])
+  assert.deepEqual(status.pending()[0]!.agents.map(item => item.title), ['Writing Desk'])
   const home = new Agents(opened.machine, {entrySelection: opened.assembly.entrySelection!, startup: true, limits}, clock).home!
   assert.equal(home.instanceId, undefined)
-  assert.equal(home.agentId, status.pending()[0]!.agents.find(item => item.name === 'writer')!.id,
-    'Pending Home names the configured public agent, not the first declaration in its bundle')
+  assert.equal(home.agentId, status.pending()[0]!.agents.find(item => item.name === 'desk')!.id,
+    'Pending Home names the configured public agent, without another authored ID')
   assert.deepEqual(opened.machine.executions, [])
-  await opened.machine.selectInstallation('desk', status.pending()[0]!.version, null)
+  await opened.machine.selectInstallation('test/desk', status.pending()[0]!.version, null)
   assert.deepEqual(status.pending(), [], 'Removal immediately updates the observed list')
   const records = await Array.fromAsync(store.read())
   await opened.machine.close()

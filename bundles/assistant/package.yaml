@@ -1,0 +1,34 @@
+kind: agent
+name: berry/assistant
+version: "1"
+title: Assistant
+description: Help with ongoing work, questions, notes, and files in the
+  configured workspace.
+entry: assistant
+welcome:
+  text: What would you like to work on?
+  suggestions:
+    - Help me plan my day
+    - What can you help me with?
+exports:
+  - remind
+  - receive_mail
+imports:
+  - name: machine_environment
+    manifest: ../environment/package.yaml
+    export: machine_environment
+  - name: publish_reminder
+    manifest: ../reminders/package.yaml
+    export: reminders.publish
+  - name: poll_mail
+    manifest: ../mail/package.yaml
+    export: mail.receive
+  - name: gen_ui
+    manifest: ../ui/package.yaml
+    export: gen_ui
+  - name: task
+    manifest: ../task/package.yaml
+    export: task
+  - name: route_choice
+    manifest: ./routing/package.yaml
+    export: route_choice

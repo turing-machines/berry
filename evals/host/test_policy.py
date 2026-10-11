@@ -10,6 +10,7 @@ import client
 import copy
 import json
 from settings import LIMITS, load, implementation
+from supervisor import Host
 
 docker = importlib.machinery.SourceFileLoader('workload_docker', str(Path(__file__).with_name('docker'))).load_module()
 
@@ -142,6 +143,41 @@ class PolicyTests(unittest.TestCase):
             self.assertFalse(decision['admit']); self.assertLess(decision['cpus'], 2)
 
 
+class HostTemperatureTests(unittest.TestCase):
+    def test_gpu_telemetry_never_changes_cpu_admission_capacity_or_lifetime(self):
+        # Exercise the host reader too: the former GPU cancellation lived here,
+        # outside Policy. No physical heating or privileged host is needed.
+        for cpu in [60, 105, 105.001]:
+            baseline = None
+            for gpu in [None, 0, 60, 78, 100, 125, 'unknown', float('nan'), float('inf')]:
+                with self.subTest(cpu=cpu, gpu=gpu):
+                    host = Host.__new__(Host)
+                    host.limits, host.policy_identity = load()
+                    host.policy = Policy(limits=host.limits)
+                    host.policy.cpus = 4
+                    host.directory = Path('/fixture')
+                    host.session = 'test-session'
+                    host.policy_error = host.last_sensor = host.previous_cpu = None
+                    host.queue, host.active = [object()], {}
+                    receipt = {'unixMs': 100000, 'cpuC': cpu, 'cpuTemperatureValid': True,
+                               'hostSession': host.session}
+                    if gpu is not None: receipt['gpuLenovoC'] = gpu
+                    def read(path, *args, **kwargs):
+                        if path == host.directory/'latest.json': return json.dumps(receipt)
+                        if str(path) == '/proc/meminfo': return 'MemAvailable: 20971520 kB\n'
+                        if str(path) == '/proc/stat': return 'cpu 1 0 0 9 0 0 0 0\n'
+                        if path.parent == Path('/proc/pressure'): return 'some avg10=0 avg60=0 avg300=0 total=0\n'
+                        raise AssertionError(path)
+                    with patch.object(Path, 'read_text', read), patch('supervisor.load', return_value=(host.limits, host.policy_identity)), patch('supervisor.time.time', return_value=100), patch('supervisor.time.monotonic', return_value=0):
+                        observed = host.observe()
+                    decision = {key: observed[key] for key in ['admit', 'stop', 'reason', 'cpus', 'slots']}
+                    self.assertTrue(decision['admit'])
+                    self.assertFalse(decision['stop'])
+                    self.assertEqual(decision['cpus'], .25 if cpu > 105 else 4)
+                    if baseline is None: baseline = decision
+                    self.assertEqual(decision, baseline)
+
+
 class PolicyUpdateTests(unittest.TestCase):
     def test_live_policy_update_preserves_capacity_and_changes_boundary(self):
         policy = Policy(); policy.cpus = 4
@@ -267,6 +303,37 @@ class DockerTests(unittest.TestCase):
 
 
 class JournalTests(unittest.TestCase):
+    def test_collector_can_retire_a_file_between_enumeration_and_stat(self):
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            current = directory/'events-current.jsonl'
+            current.write_bytes(b'x'*100)
+            with patch.object(Path, 'glob', return_value=iter([directory/'gone.jsonl', current])):
+                retain(directory, current, maximum=150, reserve=0)
+            self.assertTrue(current.exists())
+
+    def test_collector_can_retire_a_file_before_linux_unlinks_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            current, old = directory/'events-current.jsonl', directory/'old.jsonl'
+            for path in [current, old]: path.write_bytes(b'x'*100)
+            unlink = Path.unlink
+            def retired(path):
+                unlink(path)
+                raise FileNotFoundError(path)
+            with patch.object(Path, 'unlink', retired):
+                retain(directory, current, maximum=150, reserve=0)
+            self.assertTrue(current.exists())
+            self.assertFalse(old.exists())
+
+    def test_other_retirement_failures_still_refuse_an_exceeded_bound(self):
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            current = directory/'events-current.jsonl'
+            for path in [current, directory/'old.jsonl']: path.write_bytes(b'x'*100)
+            with patch.object(Path, 'unlink', side_effect=PermissionError):
+                with self.assertRaises(RuntimeError): retain(directory, current, maximum=150, reserve=0)
+
     def test_age_and_byte_retention_preserve_open_files_and_unrelated_evidence(self):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)

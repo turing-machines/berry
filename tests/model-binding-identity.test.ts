@@ -74,6 +74,7 @@ test('price observations preserve prepared execution across reopen; changed reso
     let catalog: ModelCatalog, usage: Usage
     const load: ReturnType<typeof compositionLoader> = (...args) => compositionLoader(catalog, ['local.generate'])(...args)
     load.describe = (...args) => compositionLoader(catalog, ['local.generate']).describe!(...args)
+    load.inspect = (...args) => compositionLoader(catalog, ['local.generate']).inspect(...args)
     const machine = await compose(store, machine => {
       usage = new Usage(machine.state!, machine.revision)
       catalog = new ModelCatalog([new ControlledGeneration(current, {

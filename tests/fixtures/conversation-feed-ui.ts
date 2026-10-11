@@ -1,0 +1,204 @@
+import assert from 'node:assert/strict'
+import type {Page, expect as Expect} from '../../clients/app/node_modules/@playwright/test/index.js'
+import type {Api} from '../../clients/shared/api.ts'
+import {history} from './client-navigation.ts'
+
+type Frame = {at: number; top: number; gap: number; id?: string; offset?: number}
+export async function conversationFeedJourney(page: Page, expect: typeof Expect, api: Api,
+  fixture: {home: string; long: string}, save: (name: string, value: unknown) => Promise<void>) {
+  const feed = page.locator('[data-testid="conversation-history"]:visible'), composer = page.getByRole('textbox', {name: 'Message', exact: true})
+  const latest = page.getByRole('button', {name: 'Latest messages', exact: true})
+  const gap = () => feed.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop)
+  let bottomCheck = 0
+  const bottom = async () => {
+    const check = ++bottomCheck
+    let stable = 0
+    try {await expect.poll(async () => {
+      const measured = await feed.evaluate(node => {
+        const content = node.querySelector('[data-testid="virtuoso-item-list"]') ?? node
+        return node.scrollHeight > node.clientHeight && getComputedStyle(content).visibility === 'visible'
+      })
+      stable = measured && await gap() <= 3 ? stable + 1 : 0
+      return stable
+    }, {intervals: [75], timeout: 10000}).toBeGreaterThanOrEqual(3)} catch (error) {
+      await save('bottom-failure', {check, latest: await latest.count(), geometry: await feed.evaluate(node => ({
+        top: node.scrollTop, height: node.scrollHeight, viewport: node.clientHeight,
+        active: document.activeElement?.outerHTML.slice(0, 500),
+      })), stack: error instanceof Error ? error.stack : String(error)})
+      throw error
+    }
+  }
+  const openLong = async () => {
+    await history(page)
+    await page.getByTestId('instance-' + fixture.long).getByRole('button', {name: /^Open instance of /}).click()
+  }
+  const trace = () => page.evaluate(() => {
+    const frames: Frame[] = []
+    const record = () => {
+      const node = [...document.querySelectorAll<HTMLElement>('[data-testid="conversation-history"]')].find(node => node.getClientRects().length && getComputedStyle(node).visibility === 'visible')
+      if (node) {
+        const top = node.getBoundingClientRect().top
+        const row = [...node.querySelectorAll<HTMLElement>('[data-message-id]')].find(row => {
+          const rect = row.getBoundingClientRect()
+          return getComputedStyle(row).visibility === 'visible' && rect.bottom > top + 1 && rect.top < top + node.clientHeight
+        })
+        frames.push({at: performance.now(), top: node.scrollTop, gap: node.scrollHeight - node.clientHeight - node.scrollTop,
+          ...(row ? {id: row.dataset.messageId!, offset: top - row.getBoundingClientRect().top} : {})})
+      }
+      if (frames.length < 360) request = requestAnimationFrame(record)
+    }
+    let request = requestAnimationFrame(record)
+    Object.assign(window, {feedTrace: {frames, stop: () => cancelAnimationFrame(request)}})
+  })
+  const stop = async (name: string) => {
+    // Include late layout/ResizeObserver work, not only the first correct frame.
+    await page.waitForTimeout(400)
+    const frames = await page.evaluate(() => {
+      const trace = (window as unknown as {feedTrace: {frames: Frame[]; stop(): void}}).feedTrace
+      trace.stop(); return trace.frames
+    })
+    await save(name, frames)
+    return frames
+  }
+  await page.getByRole('button', {name: 'Home', exact: true}).click()
+  await expect(composer).toBeEditable()
+  await composer.fill('Home retained answer'); await composer.press('Enter')
+  await expect(page.getByRole('heading', {name: 'A readable answer'})).toBeVisible()
+  await history(page); await trace()
+  await page.getByTestId('instance-' + fixture.long).getByRole('button', {name: /^Open instance of /}).click()
+  await expect(page.getByText('Saved answer 899', {exact: false})).toBeVisible()
+  await bottom()
+  const opening = await stop('opening-frames')
+  assert.ok(opening.filter(frame => frame.id).every(frame => frame.gap <= 3), 'Opening must never paint the wrong part of history')
+  const rows = await page.locator('[data-testid="conversation-message"]:visible').count()
+  assert.ok(rows < 100, `Long history stays virtualized (${rows} rows)`)
+  await feed.hover({position: {x: 10, y: 250}}); await page.mouse.wheel(0, -700)
+  await expect(latest).toBeVisible()
+  await page.waitForTimeout(200)
+  const anchor = await feed.evaluate(node => {
+    const top = node.getBoundingClientRect().top
+    const row = [...node.querySelectorAll<HTMLElement>('[data-message-id]')].find(row => row.getBoundingClientRect().bottom > top + 1)!
+    return {id: row.dataset.messageId!, offset: top - row.getBoundingClientRect().top}
+  })
+  for (let i = 0; i < 4; i++) {
+    await page.getByRole('button', {name: 'Home', exact: true}).click()
+    await expect(page.getByRole('heading', {name: 'A readable answer'})).toBeVisible()
+    await history(page); await trace()
+    await page.getByTestId('instance-' + fixture.long).getByRole('button', {name: /^Open instance of /}).click()
+    await expect(feed.locator(`[data-message-id="${anchor.id}"]`)).toBeVisible()
+    const frames = (await stop('restore-frames-' + i)).filter(frame => frame.id)
+    assert.ok(frames.length > 0)
+    assert.ok(frames.every(frame => frame.id === anchor.id && Math.abs(frame.offset! - anchor.offset) <= 3),
+      'Every painted restored frame must retain the same message and offset')
+  }
+  // Model a late attachment growing above the visible reader. Its actual DOM
+  // measurement must preserve the visible message, even with native anchoring off.
+  await feed.evaluate(node => {
+    const top = node.getBoundingClientRect().top
+    const row = [...node.querySelectorAll<HTMLElement>('[data-message-id]')].filter(row => row.getBoundingClientRect().bottom < top).at(-1)!
+    if (!row) throw new Error('The reflow witness needs an overscanned row')
+    row.dataset.reflowWitness = 'true'; row.style.paddingBottom = '160px'
+  })
+  const anchorOffset = () => feed.locator(`[data-message-id="${anchor.id}"]`).evaluate(row =>
+    row.closest('[data-testid="conversation-history"]')!.getBoundingClientRect().top - row.getBoundingClientRect().top)
+  await page.waitForTimeout(200)
+  await expect.poll(async () => Math.abs(await anchorOffset() - anchor.offset)).toBeLessThanOrEqual(3)
+  await save('reader-reflow', {anchor, restoredOffset: await anchorOffset()})
+  await feed.locator('[data-reflow-witness]').evaluate(node => {node.style.paddingBottom = ''})
+  await page.waitForTimeout(200)
+  await expect.poll(async () => Math.abs(await anchorOffset() - anchor.offset)).toBeLessThanOrEqual(3)
+  const before = await feed.evaluate(node => node.scrollTop)
+  const tail = await api.history(fixture.long, AbortSignal.timeout(15000))
+  await api.sendInput(fixture.long, {id: 'feed-external', content: 'An external answer while reading'}, AbortSignal.timeout(15000))
+  await expect.poll(async () => (await api.history(fixture.long, AbortSignal.timeout(15000))).total).toBeGreaterThan(tail.total + 1)
+  assert.ok(Math.abs(await feed.evaluate(node => node.scrollTop) - before) <= 3, 'Incoming output does not steal reading position')
+  await latest.click(); await bottom()
+  await feed.hover({position: {x: 10, y: 250}}); await page.mouse.wheel(0, -700)
+  await expect(latest).toBeVisible()
+  await composer.fill('Explicit send resumes follow'); await composer.press('Enter'); await bottom()
+  await expect(page.getByText('Explicit send resumes follow', {exact: true})).toBeVisible()
+  // Focus/copy does not turn following off. Neither does a horizontal gesture.
+  await feed.getByRole('button', {name: 'Copy message', exact: true}).last().click()
+  await page.mouse.wheel(300, 0)
+  await page.mouse.wheel(0, 300)
+  await expect(latest).toHaveCount(0)
+  await page.setViewportSize({width: 820, height: 650}); await bottom()
+  await page.setViewportSize({width: 1180, height: 900}); await bottom()
+  await save('follow', {explicitSend: true, copy: true, horizontalWheel: true, endWheel: true, resizing: true})
+  for (let i = 1; i <= 6; i++) {
+    await api.sendInput(fixture.long, {id: `feed-fragment-${i}`, content: `Feed fragment ${i}`}, AbortSignal.timeout(15000))
+    await expect(feed.locator('.berry-prose').last()).toContainText(`Feed fragment ${i}`)
+    if (i <= 3) await bottom()
+    if (i === 3) {
+      await feed.hover({position: {x: 10, y: 100}}); await page.mouse.wheel(0, -700)
+      await expect(latest).toBeVisible()
+    }
+    await save('streaming-' + i, await feed.evaluate(node => ({top: node.scrollTop, height: node.scrollHeight, viewport: node.clientHeight})))
+  }
+  await expect(latest).toBeVisible()
+  // End can land inside a tall preview with no retained row visible. Following
+  // must resume there too; a message-only anchor is not proof of user intent.
+  await feed.press('End'); await bottom(); await expect(latest).toHaveCount(0)
+  await feed.hover({position: {x: 10, y: 100}}); await page.mouse.wheel(0, -700)
+  await expect(latest).toBeVisible()
+  const reading = await feed.evaluate(node => node.scrollTop)
+  await api.sendInput(fixture.long, {id: 'feed-stream-finished', content: 'Finish the streaming answer'}, AbortSignal.timeout(15000))
+  await expect(feed.locator('.berry-prose').filter({hasText: 'Feed fragment'})).toHaveCount(0)
+  // Completing a provisional preview may shrink the document and clamp its end;
+  // it must not initiate a separate animated trip through the retained history.
+  assert.ok(await feed.evaluate(node => node.scrollTop) <= reading + 3)
+  if (await latest.isVisible()) await latest.click()
+  await bottom()
+  await trace()
+  await feed.hover({position: {x: 10, y: 100}}); await page.mouse.wheel(0, -100000)
+  await expect.poll(() => feed.evaluate(node => node.scrollTop)).toBe(0)
+  await expect(latest).toBeVisible()
+  await expect(feed.locator('[data-message-id="feed-external"]')).toBeVisible()
+  const topOffset = () => feed.locator('[data-message-id="feed-external"]').evaluate(row =>
+    row.closest('[data-testid="conversation-history"]')!.getBoundingClientRect().top - row.getBoundingClientRect().top)
+  const savedTopOffset = await topOffset()
+  await page.getByRole('button', {name: 'Home', exact: true}).click()
+  await openLong()
+  await expect(feed.locator('[data-message-id="feed-external"]')).toBeVisible()
+  await expect.poll(async () => Math.abs(await topOffset() - savedTopOffset)).toBeLessThanOrEqual(3)
+  // Reopening can load a different bounded window around the same message;
+  // absolute scrollTop is deliberately not the bookmark identity.
+  await feed.hover({position: {x: 10, y: 100}}); await page.mouse.wheel(0, -100000)
+  await expect.poll(() => feed.evaluate(node => node.scrollTop)).toBe(0)
+  await page.getByRole('button', {name: 'Earlier messages', exact: true}).click()
+  await expect(page.getByRole('button', {name: 'Loading messages…', exact: true})).toHaveCount(0)
+  await stop('pagination-frames')
+  await latest.click(); await bottom()
+  // A browser focus/layout correction can reach the end after an upward
+  // reading gesture. That programmatic movement must not resume following.
+  await feed.hover({position: {x: 10, y: 200}}); await page.mouse.wheel(0, -300)
+  await expect(latest).toBeVisible()
+  await feed.evaluate(node => node.scrollTo({top: node.scrollHeight}))
+  await bottom()
+  await expect(latest).toBeVisible()
+  await feed.hover({position: {x: 10, y: 200}}); await page.mouse.wheel(0, 300)
+  await expect(latest).toHaveCount(0); await bottom()
+  await save('reading-intent', {upwardGestureSurvivesProgrammaticEnd: true, downwardGestureAtEndResumesFollow: true})
+  // Check asynchronous diagram sizing separately: its late measurements may
+  // legitimately restore a reading bookmark after a synthetic scrollTo.
+  await composer.fill('Show diagrams'); await composer.press('Enter')
+  await expect(page.getByRole('figure', {name: 'Mermaid diagram', exact: true})).toHaveCount(5)
+  await bottom()
+  await page.waitForTimeout(700); await bottom()
+  // A loading iframe must not paint its default white document into a dark feed.
+  const frames = await feed.locator('iframe').evaluateAll(nodes => nodes.map(node => ({
+    visibility: getComputedStyle(node).visibility, scheme: getComputedStyle(node).colorScheme,
+    background: getComputedStyle(node).backgroundColor,
+  })))
+  assert.ok(frames.every(frame => frame.scheme === 'dark' && frame.background !== 'rgba(0, 0, 0, 0)'))
+  await page.getByRole('button', {name: 'Home', exact: true}).click()
+  await expect(page.getByRole('heading', {name: 'A readable answer'})).toBeVisible()
+  await openLong()
+  await expect(page.getByRole('figure', {name: 'Mermaid diagram', exact: true})).toHaveCount(5)
+  await expect(page.getByText('The diagram will appear when its code block is complete.')).toBeVisible()
+  await expect.poll(() => feed.locator('iframe').evaluateAll(nodes => nodes.length > 0
+    && nodes.every(node => getComputedStyle(node).visibility === 'visible')), {timeout: 20000}).toBe(true)
+  await bottom()
+  return {opening: true, frameStableRestoration: true, reading: true, explicitSend: true, resizing: true,
+    pagination: true, streaming: true, readerReflow: true, readingIntent: true, dynamicDiagrams: true, themedFrames: true, rows}
+}

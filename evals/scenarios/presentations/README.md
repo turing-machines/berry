@@ -147,13 +147,13 @@ run a new immutable trial.
 
 For the 2026-10-02 model change, generation uses DeepSeek V4.1 Flash and
 classification remains Jev. Pin a separate completed desktop distribution's
-`resources/runtime/host/assemblies/assistant.yaml` to
+`resources/runtime/host/assemblies/assistant/machine.yaml` to
 `openrouter-deepseek-v4.1-flash`, `openrouter-deepseek-v4.1-flash-stream`, and
 `openrouter-jev` in both selected connections and model grants. Preserve its
 other components, permissions and preinstalled agents. Update the build manifest
 to identify these exact bytes before passing that distribution to `--desktop`.
 The ordinary assistant's Luna preference remains unchanged. Changing only
-`assemblies/agent-builder.yaml` does not change the desktop's startup assembly.
+`examples/machines/agent-builder/machine.yaml` does not change the desktop's startup assembly.
 
 The separate live model-capabilities witness passed all four request/stream
 connections for DeepSeek V4.1 Flash and GPT-6 Sol, including pixels, a native

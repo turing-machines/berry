@@ -56,8 +56,8 @@ export default async function run(session) {
     await composer.fill(goal + '\nA real food photograph, sample-food.jpg, is available in the workspace for testing the upload.')
     await composer.press('Enter')
     await options(page)
-    await page.getByRole('menuitem', {name: 'Activity', exact: true}).click()
-    const developer = (await get('/instances?limit=128')).items.find(item => item.name === 'agent_builder')
+    await page.getByRole('menuitemcheckbox', {name: 'Activity', exact: true}).click()
+    const developer = (await get('/instances?limit=128')).items.find(item => item.name === 'agent-builder')
     assert.ok(developer)
     const deadline = session.deadline
     let calls = [], work, live = false
@@ -92,10 +92,10 @@ export default async function run(session) {
       'Builder browser actions must not open a native modal over the user window')
     assert.ok(live, 'The active model must expose live progress')
     await options(page)
-    await page.getByRole('menuitem', {name: 'Activity', exact: true}).click()
+    await page.getByRole('menuitemcheckbox', {name: 'Activity', exact: true}).click()
     if (await page.getByRole('button', {name: 'Close activity', exact: true}).count() === 0) {
       await options(page)
-      await page.getByRole('menuitem', {name: 'Activity', exact: true}).click()
+      await page.getByRole('menuitemcheckbox', {name: 'Activity', exact: true}).click()
     }
     await expect(page.getByText(/Input [\d,]+ · Output [\d,]+ tokens/).first()).toBeVisible()
     await page.screenshot({path: join(artifacts, 'activity.png')})

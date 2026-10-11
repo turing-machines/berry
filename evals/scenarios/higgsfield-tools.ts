@@ -78,8 +78,8 @@ export default scenario({id: 'higgsfield-tools', version: '4', boundary: 'api', 
     const tools: Probe['tool'][] = ['higgsfield.mcp', 'download_file', ...(context.input.localUpload === true ? ['exec' as const] : [])]
     await writeFile(assembly, JSON.stringify({entry: null, permissions: tools,
       capabilities: tools, limits: {calls: 12, steps: 32, concurrency: 1, timeout: 300000},
-      packages: [{package: 'berry/vault@1'}, {package: 'berry/web@3'}, ...(context.input.localUpload === true ? [{package: 'berry/local-computer@2'}] : []),
-        {package: 'berry/higgsfield@2', config: {authorization, authentication: 'cli', tools: []}}]}))
+      packages: {'berry/vault': {version: '1'}, 'berry/web': {version: '3'}, ...(context.input.localUpload === true ? {'berry/local-computer': {version: '2'}} : {}),
+        'berry/higgsfield': {version: '2', config: {authorization, authentication: 'cli', tools: []}}}}))
     const driver = await MachineDriver.open(context, assembly)
     const components = await driver.api.resource('components', signal) as ComponentSnapshot
     const view = components.activation.views.find(item => item.owner === 'higgsfield' && item.profile === 'oauth-connections-v1')

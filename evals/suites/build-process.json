@@ -1,0 +1,7 @@
+{
+  "description": "Verify the packaged output of the local build pipeline and the controlled response journey's independent evidence collection. No live models or user profile are used.",
+  "cases": [
+    {"scenario": "evals/scenarios/desktop-smoke.ts"},
+    {"scenario": "evals/scenarios/response-interruption.ts"}
+  ]
+}

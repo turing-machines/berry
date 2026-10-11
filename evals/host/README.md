@@ -68,7 +68,7 @@ work, that sole owner rotates an outdated collector kept alive by the widget.
 The collector reports its captured source identity in each observation. No
 external idle-window watcher can race admission.
 
-Revision 10 starts with two logical CPUs of aggregate WSL execution time and
+Revision 11 starts with two logical CPUs of aggregate WSL execution time and
 permits growth by 0.5 CPU every ten seconds, up to eight CPUs/eight invocation
 slots. Every valid, fresh CPU reading up to and including **105 C** has identical
 admission, capacity and growth behavior. There are no hidden 80/95/98/100 C
@@ -102,9 +102,8 @@ IO PSI above 10% closes admission and prevents growth, but does not lower the CP
 quota of already running work. Independent thermal backoff still applies. Disk
 waiting is not evidence of CPU saturation; repeated quota reductions for IO alone
 previously starved some runs down to 0.25 CPU.
-The separate GPU policy is unchanged: an available GPU reading at
-least 78 C cancels active work. The CPU specification does not qualify a GPU
-temperature increase. A CPU sample missing/stale by more than six seconds closes new admission and
+GPU temperature is telemetry only: it cannot affect admission, capacity or
+cancellation. The sole thermal threshold is CPU strictly above 105 C. A CPU sample missing/stale by more than six seconds closes new admission and
 caps already accepted work at the same minimum CPU allowance. The original
 process continues while the collector recovers. A new valid measurement restores
 ordinary policy; copied, malformed or repeated observations cannot renew the
@@ -153,7 +152,7 @@ adds a common named CPU-budget parent when telemetry arguments are supplied. Bot
 jobs are assigned atomically at process creation. Closing one evaluation does not
 kill its peers. Missing/invalid/stale telemetry refuses initial creation. During accepted work,
 a short observation gap reduces the private CPU rate; expiry of the original
-recovery deadline or the separate GPU limit closes that evaluation's job,
+recovery deadline closes that evaluation's job,
 including detached descendants. High
 CPU temperature lowers the private job's CPU rate and continues execution.
 This is CPU rate containment,
@@ -266,6 +265,12 @@ Windows lifetime evidence is retained in `artifacts/thermal-continue-2026-10-10/
 The earlier study and small one/two-CPU measurements remain in
 `artifacts/thermal-harness-study-2026-10-10/`. Neither software guard nor a passing
 short trial establishes repair of the laptop's BSOD/hardware cause.
+
+Revision 11 (2026-10-12) removes the GPU threshold and its cancellations from
+both operating systems. GPU is observation-only, including missing/invalid
+readings. This supersedes the GPU rules in the historical revisions above.
+The one thermal action remains CPU backoff strictly above 105 C; bounded CPU
+sensor recovery, resource limits and operation lifetimes retain their owners.
 
 ## Cache retention and disk space
 

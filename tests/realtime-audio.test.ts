@@ -183,7 +183,7 @@ test('ordinary package activation publishes owner signaling without granting age
     const declaration = join(directory, 'assembly.yaml'), state = join(directory, 'machine.sqlite')
     const workspace = join(directory, 'workspace'); await mkdir(workspace)
     const configuration = {packages: [{package: 'berry/webrtc-audio@1'}], capabilities: []}
-    await writeFile(declaration, 'packages: [{package: berry/webrtc-audio@1}]\nentry: null\npermissions: []\ncapabilities: []\nlimits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}\n')
+    await writeFile(declaration, "packages:\n  berry/webrtc-audio:\n    version: \"1\"\nentry: null\npermissions: []\ncapabilities: []\nlimits:\n  calls: 4\n  steps: 8\n  concurrency: 1\n  timeout: 10000\n")
     owner = await new HostComponents({workspace, state, environment: {}}, undefined, configuration).open()
     const opened = await openAssembly(state, await buildAssembly(declaration), owner, {}, async () => {throw new Error('Unexpected network inference')}, owner.code)
     machine = opened.machine

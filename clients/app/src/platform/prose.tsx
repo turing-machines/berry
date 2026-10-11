@@ -1,7 +1,8 @@
+import {metrics} from '../ui/tokens.ts'
 import {memo, useMemo, useState, type CSSProperties, type ReactNode} from 'react'
 import hljs from 'highlight.js/lib/common'
 import {parseProse, proseLink, type ProseNode} from '../markdown.ts'
-import {useTheme, metrics} from '../theme.tsx'
+import {useTheme} from '../ui/theme.tsx'
 import {setStringAsync} from './clipboard.ts'
 import {Diagram} from './diagram'
 

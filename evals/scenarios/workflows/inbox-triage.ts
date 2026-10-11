@@ -57,7 +57,7 @@ export default scenario({
   timeoutMs: 2400000, evidenceBytes: 536870912,
   description: 'The builder delivers an inbox triage workflow; eighteen unseen messages are classified, exact rules choose the action, and drafts exist only where a reply is due.',
   async run(context) {
-    const driver = await MachineDriver.open(context, 'assemblies/agent-builder.yaml')
+    const driver = await MachineDriver.open(context, 'examples/machines/agent-builder/machine.yaml')
     await writeFiles(context, samples)
     const delivered = await deliver(context, driver, await openBuilder(context, driver), 'create', goal, 'inbox_triage')
     const leftovers = await readdir(join(context.workspace, 'drafts')).catch(() => [])

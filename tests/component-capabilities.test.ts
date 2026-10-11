@@ -31,7 +31,7 @@ test('one acquired host package supplies two independent instances through admis
   const directory = await mkdtemp(join(tmpdir(), 'berry-scoped-component-')), workspace = join(directory, 'workspace')
   await mkdir(workspace)
   const declaration = join(directory, 'assembly.yaml')
-  await writeFile(declaration, 'packages: []\ncapabilities: [word-count]\nentry: null\npermissions: []\nlimits: {calls: 8, steps: 16, concurrency: 2, timeout: 10000}\n')
+  await writeFile(declaration, "packages: {}\ncapabilities:\n  - word-count\nentry: null\npermissions: []\nlimits:\n  calls: 8\n  steps: 16\n  concurrency: 2\n  timeout: 10000\n")
   const bytes = await buildAssembly(declaration), state = join(directory, 'machine.sqlite')
   const open = async () => {
     const host = await new HostComponents({workspace, state, environment: {}}, undefined, {packages: [], capabilities: ['word-count']}).open()

@@ -51,8 +51,8 @@ test('historical preparation selections reopen as separate content and preparati
 })
 
 test('launcher entry is distinct from callable exports, survives unavailable bindings and never rewrites retained content', async t => {
-  const interpreter: CompositionLoader = (read, root, permissions, resources) => {
-    const bound = load(read, root, permissions, resources)
+  const interpreter: CompositionLoader = async (read, root, permissions, resources) => {
+    const bound = await load(read, root, permissions, resources)
     const helper = {...bound.bindings[0]!, id: root + '/helper', definition: {name: 'helper', description: 'Callable handler'}}
     return {bindings: [...bound.bindings, helper], exports: [...bound.exports,
       {name: 'helper', target: helper.id, permissions: [], conversation: true}]}

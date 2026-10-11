@@ -29,10 +29,10 @@ export async function developmentAssembly(directory: string, connection: string)
   if (!/^berry-cloud-[a-f0-9]{64}$/.test(connection)) throw new Error('Expected the published Cloud connection identity')
   const bundle = join(directory, 'probe')
   await mkdir(bundle, {recursive: true})
-  for (const name of ['manifest.yaml', 'probe.md']) await writeFile(join(bundle, name), await readFile(new URL(`./cloud-probe/${name}`, import.meta.url)))
+  for (const name of ['package.yaml', 'probe.md']) await writeFile(join(bundle, name), await readFile(new URL(`./cloud-probe/${name}`, import.meta.url)))
   const assembly = join(directory, 'assembly.json')
-  await writeFile(assembly, JSON.stringify({entry: 'cloud-probe', startup: true, models: {preference: [connection]},
-    permissions: [connection], packages: [{package: 'berry/vault@1'}, {id: 'cloud-probe', package: './probe/manifest.yaml'}],
+  await writeFile(assembly, JSON.stringify({entry: 'development/cloud-probe', startup: true, models: {preference: [connection]},
+    permissions: [connection], packages: {'berry/vault': {version: '1'}, 'development/cloud-probe': {version: '1', source: './probe/package.yaml'}},
     limits: {calls: 20, steps: 100, concurrency: 2, timeout: 300000}}), {mode: 0o600})
   return assembly
 }

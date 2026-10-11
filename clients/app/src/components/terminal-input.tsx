@@ -1,10 +1,11 @@
+import {Notice} from '../ui/notice.tsx'
 import {useCallback, useEffect, useRef, useState} from 'react'
 import {AppState, ScrollView, Text, TextInput, View} from 'react-native'
 import type {Api} from '../../../shared/api.ts'
 import type {Json} from '../../../../machine/memory/value.ts'
 import {isObject} from '../../../../utils/object.ts'
-import {Button} from './button.tsx'
-import {useTheme} from '../theme.tsx'
+import {Button} from '../ui/button.tsx'
+import {useTheme} from '../ui/theme.tsx'
 import {environment} from '../platform/environment'
 
 // A human view of an existing terminal. Keystrokes bypass conversation input,
@@ -68,7 +69,7 @@ export function TerminalInput({api, channel, use, enabled, completed}: {
     <ScrollView horizontal style={{maxHeight:360,backgroundColor:color.ground,borderRadius:8}}>
       <ScrollView style={{maxHeight:360}}><Text selectable accessibilityLabel="Sign-in terminal" style={{fontFamily:'monospace',fontSize:12,color:color.ink,padding:12}}>{screen}</Text></ScrollView>
     </ScrollView>
-    {!!error && <Text accessibilityRole="alert" style={{color:color.danger}}>{error}</Text>}
+    {!!error && <Notice>{error}</Notice>}
     <Text style={{color:color.secondary}}>Input goes directly to this terminal. It is not saved as a chat message or a form draft.</Text>
     {!controlling ? <Button label="Take terminal control" disabled={!enabled || busy} onPress={()=>{void claim()}} /> : <>
       <TextInput accessibilityLabel="Terminal input" secureTextEntry autoComplete="off" autoCorrect={false} autoCapitalize="none" value={text}

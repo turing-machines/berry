@@ -2,9 +2,9 @@ import {useState} from 'react'
 import {Pressable, Text, View} from 'react-native'
 import {Ionicons} from '@expo/vector-icons'
 import type {AccountController} from '../account.ts'
-import {useTheme} from '../theme.tsx'
+import {useTheme} from '../ui/theme.tsx'
 import {Dialog} from '../platform/dialog'
-import {Button} from './button.tsx'
+import {Button} from '../ui/button.tsx'
 import type {TaskbarPosition} from './navigation.tsx'
 
 export function AccountMenu({account, position, selected, openAccount, settings}: {

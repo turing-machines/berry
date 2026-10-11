@@ -9,7 +9,7 @@ The build catalog must contain `microphone.capture` and `audio.transcribe`.
 `microphone` and `audio` are installation slots, not vendor or OS names. Configure
 a compatible capture supplier and finite transcription supplier under those IDs;
 the composition contains no provider selection. Build with this directory's
-`manifest.yaml`, prepare with both grants, and invoke `capture_transcribe` with:
+`package.yaml`, prepare with both grants, and invoke `capture_transcribe` with:
 
 ```json
 {

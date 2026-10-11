@@ -29,11 +29,11 @@ try {
     'drawbox=x=30:y=130:w=60:h=80:color=red:t=fill,drawbox=x=130:y=30:w=60:h=180:color=blue:t=fill,drawbox=x=230:y=90:w=60:h=120:color=green:t=fill',
     '-frames:v', '1', '-threads', '1', image], { timeout: 10000, encoding: 'utf8' })
   assert.equal(fixture.status, 0, fixture.stderr || fixture.error?.message)
-  const bytes = await buildAssembly('assemblies/assistant.yaml')
+  const bytes = await buildAssembly('assemblies/assistant/machine.yaml')
   const open = () => openAssembly(state, bytes, installed, { openrouter: process.env.OPENROUTER_API_KEY! }, async (url, init) => {
     if (++attempts > 8) throw new Error('Provider request allowance exceeded')
     const body = JSON.parse(String(init?.body))
-    assert.equal(body.model, body.questions ? 'typesafe/jev-1.13' : 'openai/gpt-6-luna')
+    assert.equal(body.model, body.questions ? 'typesafe/jev-1.13' : 'x-ai/grok-4.7')
     const response = await fetch(url, init)
     requests.push({ status: response.status, model: body.model })
     return response

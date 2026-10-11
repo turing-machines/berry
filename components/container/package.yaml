@@ -1,0 +1,7 @@
+kind: component
+name: berry/docker-services
+version: "1"
+component:
+  module: ./component.ts#DockerContainerComponent
+  profiles:
+    - ../model-server/profile.ts#TranscriptionProfile

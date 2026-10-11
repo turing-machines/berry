@@ -1,0 +1,20 @@
+models:
+  preference:
+    - openrouter-grok-4.7
+entry: berry/loading
+permissions:
+  - openrouter-grok-4.7
+limits:
+  calls: 12
+  steps: 24
+  concurrency: 2
+  timeout: 60000
+capabilities: []
+packages:
+  berry/vault:
+    version: "1"
+  berry/openrouter:
+    version: "2"
+  berry/loading:
+    version: "1"
+    source: ../../../bundles/loading/package.yaml

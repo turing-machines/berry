@@ -1,9 +1,0 @@
-imports:
-  - name: machine_environment
-    manifest: ../environment/manifest.yaml
-    export: machine_environment
-  - name: environment
-    manifest: ../environment/manifest.yaml
-    export: environment
-exports:
-  - task

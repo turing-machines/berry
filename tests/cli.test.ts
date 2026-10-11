@@ -56,7 +56,7 @@ test('CLI loads a directory composition, calls both child routines and reopens w
   t.after(async () => { server.closeAllConnections(); await server.close() })
   const endpoint = `http://127.0.0.1:${(server.address() as { port: number }).port}`
   const path = join(directory, 'machine.sqlite')
-  const host = await machineClient(t, path, 'assemblies/support.yaml', (url, init) => fetch(new URL(new URL(String(url)).pathname, endpoint), init), {openrouter: 'fixture-key'})
+  const host = await machineClient(t, path, 'examples/machines/support/machine.yaml', (url, init) => fetch(new URL(new URL(String(url)).pathname, endpoint), init), {openrouter: 'fixture-key'})
   const receipt = await host.run('start', '--request-id', 'support', '--input', JSON.stringify('My payment failed.'))
   const first = await host.run('wait', receipt.executionId)
   assert.deepEqual(first.outcome, { status: 'completed', content: 'Topic: billing' })
@@ -65,7 +65,7 @@ test('CLI loads a directory composition, calls both child routines and reopens w
   assert.deepEqual(host.machine.executions.find(e => e.target.definition.name === 'answer')!.permissions, ['openrouter-haiku'])
   assert.deepEqual(await host.run('start', '--request-id', 'support', '--input', JSON.stringify('My payment failed.')), receipt)
   await host.close()
-  const reopened = await machineClient(t, path, 'assemblies/support.yaml', async () => { throw new Error('Completed work must not repeat inference') }, {openrouter: 'fixture-key'})
+  const reopened = await machineClient(t, path, 'examples/machines/support/machine.yaml', async () => { throw new Error('Completed work must not repeat inference') }, {openrouter: 'fixture-key'})
   assert.deepEqual((await reopened.run('inspect', first.id)).outcome, first.outcome)
   assert.equal(decisions, 4)
   assert.deepEqual(failures, [])

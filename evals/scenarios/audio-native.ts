@@ -126,7 +126,7 @@ export default scenario({
         {bytes: context.evidence.remainingBytes, values: 100000}), 'application/json')
       await context.evidence.json('usage', await owner.usage.read())
     })
-    const bundle = await buildFile(fileURLToPath(new URL(recording ? '../../bundles/audio-recording/manifest.yaml' : '../../bundles/audio-capture/manifest.yaml', import.meta.url)), permissions)
+    const bundle = await buildFile(fileURLToPath(new URL(recording ? '../../bundles/audio-recording/package.yaml' : '../../bundles/audio-capture/package.yaml', import.meta.url)), permissions)
     await context.evidence.save('composition.bundle', bundle, 'application/json')
     const root = await owner.machine.prepare(bundle, permissions)
     if (recording) {

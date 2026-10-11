@@ -27,7 +27,7 @@ try {
     requests.push(JSON.parse(init!.body as string))
     return fetch(url, init)
   }
-  const grants = [process.env.BERRY_GENERATION_CONNECTION ?? 'openrouter-haiku']
+  const grants = [process.env.BERRY_GENERATION_CONNECTION ?? 'openrouter-grok-4.7']
   const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], { openrouter: process.env.OPENROUTER_API_KEY }, send, grants)
   const directory = mkdtempSync(join(tmpdir(), 'berry-content-live-'))
   const path = join(directory, 'machine.sqlite'), options = { load: compositionLoader(catalog, grants, javascript) }
@@ -46,9 +46,9 @@ try {
     const build = tools.find(tool => tool.id === 'build_agent')!
     assert.ok('tool' in build)
     writeFileSync(join(directory, 'main.md'), readFileSync('bundles/loading/main.md', 'utf8').replace('max_output_tokens: 512', 'max_output_tokens: 4096'))
-    writeFileSync(join(directory, 'manifest.yaml'), stringify({exports: ['report_assistant'],
+    writeFileSync(join(directory, 'package.yaml'), stringify({exports: ['report_assistant'],
       imports: [{name: 'guide', root: installedLibrary, export: 'guide'}]}))
-    const built = await build.tool.execute({manifest: 'manifest.yaml'},
+    const built = await build.tool.execute({manifest: 'package.yaml'},
     { id: 'build-live-content', signal: new AbortController().signal })
     assert.equal(built.isError, false, JSON.stringify(built.content))
     const consumer = await machine.export((built.content as { root: string }).root)

@@ -1,4 +1,4 @@
-entry: calculate
+entry: eval/finite
 permissions: []
 limits:
   calls: 32
@@ -7,5 +7,6 @@ limits:
   timeout: 60000
 capabilities: []
 packages:
-  - id: calculate
-    package: ./finite/manifest.yaml
+  eval/finite:
+    version: "1"
+    source: ./finite/package.yaml

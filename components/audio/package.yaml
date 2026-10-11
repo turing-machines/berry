@@ -1,0 +1,5 @@
+kind: component
+name: berry/windows-audio
+version: "3"
+component:
+  module: ./component.ts#WindowsAudioComponent

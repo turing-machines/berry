@@ -15,6 +15,7 @@ configure:
 tools:
   - get_machine
   - load_tool
+  - load
   - plan_film:
       async: true
       limits:

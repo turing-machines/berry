@@ -20,21 +20,22 @@ export type UIAction = Readonly<{
 export type UIDocument = Readonly<{format: string; content: Json}>
 export type Publication = SurfaceReference & Readonly<{
   owner: string; request: string; title: string; fallback: string; document: UIDocument
-  actions: readonly UIAction[]; active: boolean; instanceId?: string; allowanceRevision?: number
+  actions: readonly UIAction[]; active: boolean; instanceId?: string; allowanceRevision?: number; events?: 'ag-ui'
 }>
 export type Interaction = Readonly<{
   id: string; source: SurfaceReference; action: string; input: Json; target: string
   permissions: readonly string[]; limits: Limits; executionId?: string
 }>
-type Definition = Pick<Publication, 'title' | 'fallback' | 'document' | 'actions' | 'active' | 'instanceId' | 'allowanceRevision'>
+type Definition = Pick<Publication, 'title' | 'fallback' | 'document' | 'actions' | 'active' | 'instanceId' | 'allowanceRevision' | 'events'>
 const namespace = 'machine.ui'
 const maximum = {pending: 1024, queued: 32, inputBytes: 65536}
 
 function validatePublication(value: unknown): asserts value is Publication {
-  if (!isObject(value) || !hasKeys(value, ['surface', 'revision', 'owner', 'request', 'title', 'fallback', 'document', 'actions', 'active', ...(value.instanceId === undefined ? [] : ['instanceId']), ...(value.allowanceRevision === undefined ? [] : ['allowanceRevision'])])) throw new Error('Invalid UI publication')
+  if (!isObject(value) || !hasKeys(value, ['surface', 'revision', 'owner', 'request', 'title', 'fallback', 'document', 'actions', 'active', ...(value.instanceId === undefined ? [] : ['instanceId']), ...(value.allowanceRevision === undefined ? [] : ['allowanceRevision']), ...(value.events === undefined ? [] : ['events'])])) throw new Error('Invalid UI publication')
   readSurface({surface: value.surface, revision: value.revision})
   if (typeof value.owner !== 'string' || !value.owner || typeof value.request !== 'string' || !value.request
     || value.instanceId !== undefined && (typeof value.instanceId !== 'string' || !value.instanceId || value.instanceId.length > 256)
+    || value.events !== undefined && (value.events !== 'ag-ui' || !value.instanceId)
     || value.allowanceRevision !== undefined && (!Number.isSafeInteger(value.allowanceRevision) || Number(value.allowanceRevision) < 1 || Number(value.allowanceRevision) > Number(value.revision))
     || typeof value.title !== 'string' || !value.title.trim() || value.title.length > 200
     || typeof value.fallback !== 'string' || value.fallback.length > 4000 || typeof value.active !== 'boolean'
@@ -188,6 +189,7 @@ export class Surfaces {
       }
       const {version, publication: head} = await this.#head(publication.surface)
       if (head && head.instanceId !== publication.instanceId) throw new UIRefusal('A surface cannot change its attached instance')
+      if (head && head.events !== publication.events) throw new UIRefusal('A surface cannot change its observation authority')
       if (previous && (!head || head.owner !== owner || head.revision !== previous.revision)
         || !previous && head) throw new UIRefusal('Surface owner or revision conflict')
       if (publication.allowanceRevision !== undefined) {

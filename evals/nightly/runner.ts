@@ -8,7 +8,7 @@ import {lease} from '../lease.ts'
 import {nightlyConnections} from '../profile.ts'
 import {runTrial, type TrialReport, type RunOptions} from '../runner.ts'
 import {scenario} from '../scenario.ts'
-import {type Snapshot} from '../snapshot.ts'
+import {verifySource, type Snapshot} from '../snapshot.ts'
 import {prepareDesktop, hostPath, windowsPath, type DesktopRuntime} from '../windows/platform.ts'
 import type {NightCase} from './catalog.ts'
 import {keepAwake} from './power.ts'
@@ -72,12 +72,7 @@ export function shareUSD(value: string, parts: number): string {
   return addUSD(text.slice(0, -places) + '.' + text.slice(-places), '0')
 }
 
-export async function verifySource(source: Snapshot) {
-  for (const [name, hash] of Object.entries(source.files)) {
-    if (digest(await readFile(join(source.directory, name))) !== hash) throw new Error('Prepared source changed: ' + name)
-  }
-  if (digest(JSON.stringify(source.files)) !== source.hash) throw new Error('Invalid prepared source identity')
-}
+export {verifySource} from '../snapshot.ts'
 
 export async function freeBytes(directory: string) {
   const info = await statfs(directory, {bigint: true})
@@ -271,7 +266,7 @@ export async function runNight(plan: NightPlan, directory: string, environment: 
         const trialController = new AbortController()
         const done = runTrial(plan.source, item.directory, {scenario: item.scenario, input: item.input ?? {},
           environment, signal: AbortSignal.any([controller.signal, trialController.signal]), timeoutMs: Math.min(available, 7200000), requireIsolation: true,
-          executionProfile: {models: 'deepseek-flash', budgetUSD},
+          executionProfile: {models: 'grok-4.7', budgetUSD},
           ...(plan.docker ? {docker: plan.docker} : {}),
           ...(plan.browser ? {browserDirectory: plan.browser.directory} : {}),
           ...(item.boundary === 'desktop' && runtime ? {runtime} : {})})

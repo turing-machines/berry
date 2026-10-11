@@ -14,7 +14,7 @@ test('adding a native agent permission preserves existing host Tool Targets and 
   await mkdir(workspace)
   const tools = ['connect_service', 'start_service', 'replace_service', 'list_executions', 'inspect_execution', 'send_message']
   const path = join(root, 'assembly.yaml')
-  await writeFile(path, stringify({packages: [{package: 'berry/local-computer@2'}], capabilities: [...tools, 'word-count'],
+  await writeFile(path, stringify({packages: {"berry/local-computer": {version: "2"}}, capabilities: [...tools, 'word-count'],
     entry: null, permissions: [...tools], limits: {calls: 32, steps: 64, concurrency: 2, timeout: 30000}}))
   const bytes = await buildAssembly(path), config = assemblyConfiguration(bytes)
   const open = async () => {

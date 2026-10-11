@@ -1,0 +1,10 @@
+kind: library
+name: berry/environment
+version: "1"
+exports:
+  - environment
+  - machine_environment
+imports:
+  - name: ui.conversation
+    manifest: ../ui/package.yaml
+    export: ui.conversation

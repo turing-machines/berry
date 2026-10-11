@@ -1,10 +1,12 @@
+import type {IconName} from '../ui/contracts.ts'
+import type {Storage} from '../../../shared/storage.ts'
 import {useEffect, useRef, useState} from 'react'
 import {Pressable, ScrollView, Text, View, useWindowDimensions} from 'react-native'
 import {Ionicons} from '@expo/vector-icons'
-import type {IconName} from './button.tsx'
-import {AgentIcon} from './collection.tsx'
-import {useTheme} from '../theme.tsx'
-import type {Storage} from '../client-storage.ts'
+
+import {AgentIcon} from '../ui/collection.tsx'
+import {useTheme} from '../ui/theme.tsx'
+
 
 export type TaskbarPosition = 'left' | 'bottom' | 'top' | 'right'
 
@@ -69,6 +71,7 @@ export function Navigation({position, place, items, navigate, settingsInAccount 
       onScroll={({nativeEvent: {contentOffset}}) => {offset.current = vertical ? contentOffset.y : contentOffset.x}}
       scrollEventThrottle={16}>
       {items.map(item => <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={item.label}
+        {...{title: `${item.title} · ${item.status}`}}
         aria-current={item.selected ? 'page' : undefined}
         accessibilityHint={item.status} accessibilityState={{selected: item.selected, disabled: item.disabled}} disabled={item.disabled} onPress={item.open}
         style={({pressed}) => ({flexShrink: 0, width: vertical ? '100%' : 56, height: 56, padding: 4, borderRadius: 14,
@@ -76,7 +79,6 @@ export function Navigation({position, place, items, navigate, settingsInAccount 
           flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 3, opacity: item.disabled ? 0.4 : 1})}>
         <View>{item.icon ? <Ionicons name={item.icon} size={24} color={color.accent} /> : <AgentIcon name={item.iconLabel ?? item.title} small />}
           {item.attention && <View style={{position: 'absolute', top: 0, right: -2, width: 7, height: 7, borderRadius: 4, backgroundColor: color.danger}} />}</View>
-        <Text numberOfLines={1} style={{maxWidth: '100%', color: color.ink, fontSize: 11, fontWeight: '500'}}>{item.title}</Text>
       </Pressable>)}
     </ScrollView>
     <View testID="taskbar-utilities" style={{flexDirection: vertical ? 'column' : 'row', flexShrink: 0, gap: short ? 4 : 6,

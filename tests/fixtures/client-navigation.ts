@@ -20,7 +20,7 @@ export async function history(page: Page) {
 }
 
 export async function options(page: Page) {
-  await page.getByRole('button', {name: 'More options', exact: true}).click()
+  await page.getByRole('button', {name: 'Agent menu', exact: true}).click()
 }
 
 // Select an existing view; this helper cannot launch a replacement instance.

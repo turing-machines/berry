@@ -133,7 +133,7 @@ test('a retained Native preparation publishes through its exact catalog after ru
     import('../native/build.ts'),import('../adapters/clock/system.ts')])
   const directory=mkdtempSync(join(tmpdir(),'berry-ui-upgrade-'));t.after(()=>rmSync(directory,{recursive:true,force:true}))
   const path=join(directory,'assembly.yaml')
-  writeFileSync(path,'packages: []\ncapabilities: [show_ui]\nentry: null\npermissions: [show_ui]\nlimits: {calls: 12, steps: 40, concurrency: 2, timeout: 30000}\n')
+  writeFileSync(path,"packages: {}\ncapabilities:\n  - show_ui\nentry: null\npermissions:\n  - show_ui\nlimits:\n  calls: 12\n  steps: 40\n  concurrency: 2\n  timeout: 30000\n")
   const assembly=await buildAssembly(path),clock=new SystemClock(),runtime=new JavaScript()
   let upgraded=false,ui!:UIHost
   const next=createJsonRenderer(createCatalog(changed()))

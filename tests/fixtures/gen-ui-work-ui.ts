@@ -1,7 +1,7 @@
 import type {Page, expect as Expect} from '../../clients/app/node_modules/@playwright/test/index.js'
 
 export async function genUIWorkUI(page:Page,expect:typeof Expect,finish:()=>Promise<void>,screenshot:(name:string)=>Promise<unknown>) {
-  const main=page.locator('#workspace-main').first(),dock=page.locator('#workspace-dock').first()
+  const main=page.locator('#workspace-main:visible').first(),dock=page.locator('#workspace-dock:visible').first()
   const feed=main.getByTestId('conversation-history')
   const frames=feed.locator('iframe[title="Work"]')
   await expect(frames).toHaveCount(2)
@@ -18,7 +18,10 @@ export async function genUIWorkUI(page:Page,expect:typeof Expect,finish:()=>Prom
   expect(rows.map(row=>row.position)).toEqual([...rows.map(row=>row.position)].sort((a,b)=>a-b))
   await first.click()
   await expect(dock.getByText(/Cinema website/)).toBeVisible()
-  await expect(dock.getByText('Running',{exact:true})).toBeVisible()
+  await dock.getByText('Working on Cinema website',{exact:true}).click()
+  await expect(page.getByTestId('window-title')).not.toHaveText('Coordinator')
+  await expect(page.locator('#window-bar').getByText('Running',{exact:true})).toBeVisible()
+  await expect(dock.locator('#workspace-header')).toHaveCount(0)
   await expect(dock.getByRole('textbox',{name:'Message',exact:true})).toHaveCount(0)
   const firstId=await dock.getByTestId('agent-workspace').getAttribute('data-instance-id')
   await second.click()
@@ -33,5 +36,7 @@ export async function genUIWorkUI(page:Page,expect:typeof Expect,finish:()=>Prom
   await screenshot('parallel-work-narrow.png')
   await finish()
   await expect(dock.getByText('Completed Cafe website',{exact:true})).toBeVisible()
+  await dock.getByText('Completed Cafe website',{exact:true}).click()
+  await expect(page.locator('#window-bar').getByText('Running',{exact:true})).toHaveCount(0)
   await screenshot('parallel-work-complete.png')
 }

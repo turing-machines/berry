@@ -5,6 +5,19 @@ import {BrowserAccount} from '../clients/app/src/browser-account.ts'
 import type {HostedMachine, Machine} from '@berry/cloud-client/machines'
 
 const cloud = 'https://account.example.test', web = 'https://app.example.test'
+
+test('browser account observations cannot mutate account presentation or server selection', t => {
+  const account = new BrowserAccount(cloud, web, {read: async () => null, write: async () => {}},
+    (async () => {throw new Error('Observation must not perform a request')}) as typeof fetch)
+  t.after(() => account.close())
+  const initial = account.snapshot()
+  assert.equal(account.snapshot(), initial)
+  assert.throws(() => {(initial as {authenticated: boolean}).authenticated = true}, TypeError)
+  assert.throws(() => {(initial.value.server as {origin: string}).origin = 'https://replacement.example.test'}, TypeError)
+  assert.equal(account.canSelectServer(), true)
+  assert.equal(account.snapshot().value.origin, cloud)
+})
+
 function fixture() {
   const stored = new Map<string, string>(), requests: {path: string; method: string; data: unknown; session: string | null}[] = []
   const id = randomUUID(), sessionId = randomUUID(), secret = 'must-never-be-stored-or-published', price = 'price_fixture'
@@ -47,6 +60,49 @@ function fixture() {
     refuseChange: () => {refusedChange = true}, setLost: (value = true) => {lost = value}, setChanged: () => {changed = true}, setLostSignout: (value: boolean) => {lostSignout = value}}
 }
 const signin = (account: BrowserAccount) => account.act({action: 'signin', email: 'person@example.test', password: 'isolated-password'})
+
+test('browser account captures an action before waiting for the saved server', async t => {
+  const f = fixture()
+  t.after(() => f.account.close())
+  const input = {action: 'verify', email: 'original@example.test'}
+  const pending = f.account.act(input)
+  input.action = 'reset'
+  input.email = 'replacement@example.test'
+  await pending
+  assert.deepEqual(f.requests.map(request => [request.path, request.data]), [
+    ['/api/auth/send-verification-email', {email: 'original@example.test', callbackURL: web}],
+  ], 'An accepted verification intent must not become an unrequested password reset')
+})
+
+test('closing a browser account during storage prevents a later request from starting', async () => {
+  const held = Promise.withResolvers<string | null>()
+  let requests = 0
+  const account = new BrowserAccount(cloud, web, {read: () => held.promise, write: async () => {}},
+    (async () => {requests++; return Response.json(null)}) as typeof fetch)
+  const pending = account.act({action: 'session'})
+  account.close()
+  held.resolve(null)
+  await pending
+  assert.equal(requests, 0)
+})
+
+test('closing during the sign-out marker read cannot restore retired session custody', async t => {
+  const f = fixture()
+  t.after(() => f.account.close())
+  await signin(f.account)
+  const held = Promise.withResolvers<string | null>(), reading = Promise.withResolvers<void>()
+  const account = new BrowserAccount(cloud, web, {
+    read: key => key.endsWith('/signout') ? (reading.resolve(), held.promise) : f.storage.read(key),
+    write: f.storage.write,
+  }, f.request)
+  t.after(() => account.close())
+  const pending = account.act({action: 'session'})
+  await reading.promise
+  account.close()
+  held.resolve(null)
+  await pending
+  assert.equal(account.canSelectServer(), true, 'Retired cookie-session identity must remain released')
+})
 
 test('account records and closure use the current session without retaining the confirmation password or replaying a lost effect', async t => {
   const f = fixture(); t.after(() => f.account.close()); await signin(f.account)

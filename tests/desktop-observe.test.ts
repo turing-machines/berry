@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict'
+import {test} from 'node:test'
+
+const {requireQuiescent} = await import(new URL('../scripts/desktop-observe.mjs', import.meta.url).href)
+const observation = () => ({
+  '/calls': [], '/resources/usage': {pending: 0, outstanding: 0, since: 10},
+  '/machine': {machineId: 'machine', generation: 1, revision: 20},
+  current: {machineId: 'machine', generation: 1, revision: 20},
+  global: {revision: 20, unresolvedCalls: 0,
+    executions: [{status: 'idle', waitingInput: true, unresolved: 0}], outstandingUsageReceipts: [] as any[]},
+})
+const cancelled = () => ({key: 'receipt', version: 15,
+  call: {id: 'original', dispatched: true, outcome: {status: 'cancelled'}}})
+
+test('desktop delivery preserves financial uncertainty from a terminal cancellation', () => {
+  const data = observation()
+  data['/resources/usage'].outstanding = 1
+  data.global.outstandingUsageReceipts.push(cancelled())
+  const original = JSON.stringify(data)
+  requireQuiescent(data)
+  assert.equal(JSON.stringify(data), original)
+})
+
+test('desktop delivery refuses detached Control work even when the UI is idle', () => {
+  const data = observation()
+  data.global.executions.push({status: 'running', waitingInput: false, unresolved: 1})
+  assert.throws(() => requireQuiescent(data), /active or non-input waiting work/)
+})
+
+test('desktop delivery refuses active Usage and missing original financial evidence', () => {
+  const data = observation()
+  data['/resources/usage'].pending = 1
+  assert.throws(() => requireQuiescent(data), /active operation/)
+  data['/resources/usage'].pending = 0
+  data['/resources/usage'].outstanding = 1
+  assert.throws(() => requireQuiescent(data), /Every outstanding Usage/)
+  data.global.outstandingUsageReceipts.push({...cancelled(), call: null})
+  assert.throws(() => requireQuiescent(data), /original terminal cancellation/)
+})
+
+test('desktop delivery refuses duplicated receipts and a changing machine', () => {
+  const data = observation()
+  data['/resources/usage'].outstanding = 2
+  data.global.outstandingUsageReceipts.push(cancelled(), cancelled())
+  assert.throws(() => requireQuiescent(data), /distinct/)
+  const fresh = observation()
+  fresh.current.revision++
+  assert.throws(() => requireQuiescent(fresh), /changed during observation/)
+})

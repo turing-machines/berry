@@ -67,7 +67,8 @@ export class UIInputs {
           content={inputResponse:{source,question:question.question,...value,
             labels:value.selected.map(id=>question.options.find(option=>option.id===id)!.label)}}
         }
-        const delivered=await machine.sendInstance(context.publication.instanceId,{id:context.interaction.id,content},context.interaction.limits,call.signal)
+        const delivered=await machine.sendInstance(context.publication.instanceId,{id:context.interaction.id,content,
+          source:{execution:caller.id,instance:owner,call:call.id},correlation:context.interaction.id},context.interaction.limits,call.signal)
         return {isError:false,content:delivered}
       } catch(error) {
         if (error instanceof UIRefusal) return {isError:true,content:{error:error.message}}

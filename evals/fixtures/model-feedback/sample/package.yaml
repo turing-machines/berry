@@ -1,0 +1,6 @@
+kind: agent
+name: eval/feedback-sample
+version: "1"
+title: Sample agent
+description: A controlled delivery witness.
+entry: delivered_sample

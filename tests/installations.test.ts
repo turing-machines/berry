@@ -117,7 +117,7 @@ test('unprepared agent packages expose complete source and resource evidence wit
   }
   const instructions = 'Retain this entire instruction. '.repeat(400) + 'FINAL-INSTRUCTION', text = 'Resource evidence. '.repeat(400) + 'FINAL-RESOURCE'
   const agents = {reader: {title: 'Reader', description: 'Read retained evidence.', entry: 'technical_reader'}}
-  const built = await execute('build_agent', files.capture({package: {name: 'test/reader', version: '1'}, agents,
+  const built = await execute('build_agent', files.capture({kind: 'agent', name: 'test/reader', version: '1', ...agents.reader,
     sources: [source('technical_reader', instructions, 'tools: [missing_tool]\n'),
       {path: 'guide.md', content: '---\nname: guide\ndescription: Complete retained instructions.\n---\nOriginal guide body.'}],
     exports: ['guide'], resources: [

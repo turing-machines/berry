@@ -21,10 +21,10 @@ import type { Json } from '../machine/memory/value.ts'
 if (!process.env.OPENROUTER_API_KEY) throw new Error('OPENROUTER_API_KEY is required')
 const directory = mkdtempSync(join(tmpdir(), 'berry-browser-diagnostics-'))
 console.log(directory)
-const connection = 'openrouter-deepseek-flash-non-thinking'
+const connection = 'openrouter-grok-4.7'
 let requests = 0, allowance = 0
 const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {openrouter: process.env.OPENROUTER_API_KEY}, (url, init) => {
-  assert.equal(JSON.parse(String(init?.body)).model, 'deepseek/deepseek-v4-flash')
+  assert.equal(JSON.parse(String(init?.body)).model, 'x-ai/grok-4.7')
   if (requests >= allowance) return Promise.resolve(new Response(JSON.stringify({error: {message: 'Browser diagnostics model allowance exceeded'}}), {status: 400, headers: {'content-type': 'application/json'}}))
   requests++
   return fetch(url, init)
@@ -100,7 +100,7 @@ Complete the user's requested site repair. Observe the broken behavior in the br
       const result = {name: item.name, status: error ? 'failed' : 'passed', error, elapsedMs: Date.now() - started,
         requests: requests - before, writes, errors, outcome, calls: id ? machine.inspect(id).calls.map(call => ({target: call.target?.id ?? null, outcome: call.outcome})) : []}
       results.push(result)
-      writeFileSync(join(directory, 'report.json'), JSON.stringify({model: 'deepseek/deepseek-v4-flash', connection, results}, null, 2))
+      writeFileSync(join(directory, 'report.json'), JSON.stringify({model: 'x-ai/grok-4.7', connection, results}, null, 2))
       console.log(JSON.stringify({name: item.name, status: result.status, requests: result.requests, elapsedMs: result.elapsedMs, error}))
       await page.close(); await machine.close(); await browser.close(); await workspace.close()
       server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()))

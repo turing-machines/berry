@@ -16,6 +16,22 @@ port: {input: false, output: true, limits: {messages: 32, bytes: 65536, pending:
 ---
 ${body}`})
 
+test('dynamically loaded UI uses the same explicit output connection as a declared Tool', async t => {
+  const f=await presentationFixture();t.after(f.close)
+  for(const output of [false,true]) {
+    const grants=['show_ui','get_state','set_state']
+    const root=await f.machine.prepare(buildComposition([source('dynamic',`export default async (input,tools) => {
+      const loaded=await tools.load_tool({id:'show_ui',output:${output}});
+      return tools[loaded.value.name](input);
+    }`,['load_tool'],[])],'dynamic',[],grants),grants)
+    const id=await f.machine.invoke(root,'dynamic',f.configuration,limits())
+    const outcome=await f.machine.run(id)
+    assert.equal(outcome.status,output?'completed':'failed',JSON.stringify(outcome))
+    assert.equal((await f.machine.read(id)).records.filter(r=>r.direction==='output').length,output?1:0)
+    assert.equal((await f.ui.surfaces.list()).length,output?1:0)
+  }
+})
+
 test('one UI Tool call forwards through nested routines without a publication Tool or handler execution',async t=>{
   const f=await presentationFixture();t.after(f.close)
   assert.equal(f.machine.targets.some(target=>target.id==='publish_ui'),false)

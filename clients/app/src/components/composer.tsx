@@ -2,10 +2,10 @@ import { useRef, useState } from 'react'
 import { ActivityIndicator, Platform, Pressable, ScrollView, Text, TextInput, View, type TextStyle } from 'react-native'
 import { conversationWorking, type Conversation, type Snapshot } from '../conversation.ts'
 import type { Environment } from '../platform/contracts.ts'
-import { useTheme } from '../theme.tsx'
-import { Button } from './button.tsx'
+import { useTheme } from '../ui/theme.tsx'
+import { Button } from '../ui/button.tsx'
 import { ComposerStrip } from './attachments.tsx'
-import {Details} from './collection.tsx'
+import {Details} from '../ui/collection.tsx'
 import {SessionSettings} from './conversation-settings.tsx'
 import {modality} from '../../../../machine/ports/content.ts'
 import {MediaType} from '../../../../utils/media-type.ts'
@@ -97,7 +97,7 @@ export function Composer({ conversation, state, environment, onHeight, newConver
           }} placeholder="Message" placeholderTextColor={color.faint}
           style={[{ flex: 1, minWidth: 0, minHeight: 44, maxHeight: 148, fontSize: 15, lineHeight: 21, color: color.ink, paddingHorizontal: 8, paddingVertical: 11, backgroundColor: 'transparent' },
             Platform.OS === 'web' ? { fieldSizing: 'content' } as TextStyle : {}]} />
-        {busy && <Button label="Stop response" icon="stop" compact onPress={() => { void conversation.cancel() }} />}
+        {busy && <Button label="Stop response" icon="stop" compact onPress={() => { void conversation.interrupt() }} />}
         {(!busy || !!state.draft.text.trim() || !!state.draft.attachments.length) && <Button label="Send" icon="arrow-up" compact primary disabled={!canSend} onPress={() => { void conversation.send() }} />}
       </View>
       {!!transfer && <Text accessibilityLiveRegion="polite" style={{color: color.muted, fontSize: 13, paddingHorizontal: 8}}>{transfer}</Text>}

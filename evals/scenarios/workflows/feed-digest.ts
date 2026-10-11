@@ -38,7 +38,7 @@ export default scenario({
   timeoutMs: 3000000, evidenceBytes: 536870912,
   description: 'The builder delivers and schedules a digest workflow; unseen items arriving in three batches each appear in exactly one digest, idle occurrences use no model, and the schedule continues after a restart.',
   async run(context) {
-    const driver = await MachineDriver.open(context, 'assemblies/agent-builder.yaml')
+    const driver = await MachineDriver.open(context, 'examples/machines/agent-builder/machine.yaml')
     await writeFiles(context, Object.fromEntries(samples.map(value => [`samples/feed/${value.id}.txt`, file(value)])))
     const delivered = await deliver(context, driver, await openBuilder(context, driver), 'create', goal, 'feed_digest')
     const schedules = async () => ((await driver.api.resource('schedules', context.signal)) as {items: Schedule[]}).items

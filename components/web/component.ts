@@ -10,8 +10,8 @@ import {downloadTool} from './download.ts'
 import {uploadTool} from './upload.ts'
 
 export class WebComponent extends Component<ComponentContribution> {
-  static readonly package = {id: 'web', revision: '3',
-    presentation: {name: 'Berry Web Access', description: 'Public HTTP documents, previews, retained downloads and explicit file uploads.', publisher: 'Berry', version: '3', family: 'web'}, dependencies: [], capabilities: ['web_fetch', 'web_preview', 'download_file', 'upload_file']}
+  static readonly package = {id: 'web', revision: '4',
+    presentation: {name: 'Berry Web Access', description: 'Public HTTP documents, previews, retained downloads and explicit file uploads.', publisher: 'Berry', version: '4', family: 'web'}, dependencies: [], capabilities: ['web_fetch', 'web_preview', 'download_file', 'upload_file']}
   readonly #workspace: Workspace | undefined
   constructor(host: ComponentHost, installation: ComponentRecord) {
     super(installation.id)

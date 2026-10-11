@@ -168,8 +168,8 @@ test('startup loads the same imported code closure after all original source and
   const path = directory(t)
   writeFileSync(join(path, 'library.bundle'), library(' startup'))
   writeFileSync(join(path, 'main.md'), delegate('main', 'validate').content)
-  writeFileSync(join(path, 'manifest.yaml'), stringify({package: {name: 'test/main', version: '1'}, agents: {'main': {title: 'Test agent', description: 'Controlled application fixture', entry: 'main'}}, imports: [{name: 'validate', bundle: 'library.bundle', export: 'check'}]}))
-  writeFileSync(join(path, 'machine.yaml'), stringify({ packages: [{id: 'main', package: './manifest.yaml'}], entry: 'main', permissions: [],
+  writeFileSync(join(path, 'package.yaml'), stringify({kind: 'agent', name: 'test/main', version: '1', title: 'Test agent', description: 'Controlled application fixture', entry: 'main', imports: [{name: 'validate', bundle: 'library.bundle', export: 'check'}]}))
+  writeFileSync(join(path, 'machine.yaml'), stringify({ packages: {"test/main": {version: "1", source: './package.yaml'}}, entry: "test/main", permissions: [],
     limits: { calls: 12, steps: 20, concurrency: 2, timeout: 20000 } }))
   const bytes = await buildAssembly(join(path, 'machine.yaml'))
   for (const name of ['main.md', 'library.bundle', 'machine.yaml']) rmSync(join(path, name))

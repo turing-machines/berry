@@ -76,7 +76,7 @@ export default async function run(session: DesktopSession) {
   assert.deepEqual(configured.selections.find(record => record.id === 'openrouter')!.selection!.configuration, {secret: 'FIXTURE_ROUTER'})
   assert.equal(configured.activation.bindings.find(record => record.id === 'openrouter')!.appliedVersion,
     configured.selections.find(record => record.id === 'openrouter')!.version)
-  assert.deepEqual((await session.api.info(session.signal)).agents.map(agent => agent.name).sort(), ['agent_builder', 'assistant'])
+  assert.deepEqual((await session.api.info(session.signal)).agents.map(agent => agent.name).sort(), ['agent-builder', 'assistant'])
   const audioSource = '---\nname: audio_sources\ndescription: Enumerate packaged audio inputs without opening a microphone\nlanguage: javascript\ntools: [windows-audio.devices]\n---\nexport default (_, tools) => tools["windows-audio.devices"]({})'
   const audioContent = await session.api.admit(buildComposition([{path: 'audio_sources.md', content: audioSource}], 'audio_sources', [], ['windows-audio.devices']), session.signal)
   const audioPrepared = await session.api.prepare(audioContent, ['windows-audio.devices'], session.signal)

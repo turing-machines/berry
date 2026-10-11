@@ -23,7 +23,7 @@ export default scenario({
   timeoutMs: 1800000, evidenceBytes: 536870912,
   description: 'Build, independently verify and install a model workflow - a classifier routing to generators through native connections - through the shipped Agent Builder, then exercise every route.',
   async run(context) {
-    const driver = await MachineDriver.open(context, 'assemblies/agent-builder.yaml')
+    const driver = await MachineDriver.open(context, 'examples/machines/agent-builder/machine.yaml')
     const conversation = await openBuilder(context, driver)
     const delivered = await deliver(context, driver, conversation, 'create', goal, 'ticket_router')
     const observed: {id: string; outcome: unknown; calls: (string | null)[]}[] = []

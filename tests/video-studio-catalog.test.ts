@@ -11,7 +11,7 @@ test('Video Studio stays selected after reset even while its configured resource
   const directory = await mkdtemp(join(tmpdir(), 'berry-video-catalog-')), file = join(directory, 'machine.sqlite')
   await mkdir(join(directory, 'workspace'))
   const declaration = join(directory, 'assembly.yaml')
-  await writeFile(declaration, JSON.stringify({entry: null, capabilities: [], packages: [], permissions: [], limits: {calls: 16, steps: 64, concurrency: 2, timeout: 30000}}))
+  await writeFile(declaration, JSON.stringify({entry: null, capabilities: [], packages: {}, permissions: [], limits: {calls: 16, steps: 64, concurrency: 2, timeout: 30000}}))
   const bytes = await buildAssembly(declaration)
   let owner: {host: HostComponents} & Awaited<ReturnType<typeof openAssembly>>
   const open = async () => {
@@ -27,7 +27,7 @@ test('Video Studio stays selected after reset even while its configured resource
     assert.ok(configuration.bundles.includes('example/video-studio@1'))
     const result = await channel().send({action: 'capture', package: 'example/video-studio@1'}, AbortSignal.timeout(10000)) as {root: string}
     const inspected = await owner.machine.inspectBundle(result.root)
-    assert.equal(inspected.package.agents!.video_studio!.title, 'Video Studio')
+    assert.equal(inspected.package.agents!['video-studio']!.title, 'Video Studio')
     assert.ok(inspected.requirements!.some(item => item.name === 'image.sunburst'))
     assert.ok(!owner.machine.targets.some(target => target.id === 'image.sunburst'))
     assert.equal(owner.machine.executions.length, 0)

@@ -27,7 +27,7 @@ async function fixture(t: TestContext, send: typeof fetch) {
   const directory = await mkdtemp(join(tmpdir(), 'berry-image-routing-')), workspace = join(directory, 'workspace'), state = join(directory, 'machine.sqlite')
   await mkdir(workspace)
   const assembly = join(directory, 'assembly.yaml')
-  await writeFile(assembly, JSON.stringify({entry: null, packages: [{package: 'berry/openrouter@2'}], capabilities: [], permissions,
+  await writeFile(assembly, JSON.stringify({entry: null, packages: {"berry/openrouter": {version: "2"}}, capabilities: [], permissions,
     limits: {calls: 64, steps: 192, concurrency: 2, timeout: 60000}}))
   const content = await buildAssembly(assembly)
   const open = async () => {

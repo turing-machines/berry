@@ -121,7 +121,7 @@ export default scenario({
   id: 'workflow-invoice-intake', version: '1', boundary: 'api', modelMode: 'live',
   timeoutMs: 2400000, evidenceBytes: 536870912,
   description: 'The builder delivers an invoice intake workflow; fourteen unseen documents are booked, held, rejected or recognized as duplicates, and booking survives a second run and a restart.',
-  async run(context) { await invoiceJourney(context, 'assemblies/agent-builder.yaml') },
+  async run(context) { await invoiceJourney(context, 'examples/machines/agent-builder/machine.yaml') },
   graders: [trajectory, {id: 'workflow-delivery', version: '1', required: true, async assess(evidence) {
     const result = await evidence.json<{passed: boolean}>('acceptance')
     return {status: result.passed ? 'pass' : 'fail', explanation: 'The delivered workflow classified, extracted, checked and booked unseen documents exactly, and remembered its bookings across a second run and a restart.',

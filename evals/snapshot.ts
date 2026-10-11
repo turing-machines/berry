@@ -5,6 +5,43 @@ import {digest, writeJson} from './evidence.ts'
 
 export type Snapshot = Readonly<{directory: string; hash: string; commit: string; files: Readonly<Record<string, string>>; dependencies?: readonly string[]}>
 
+const generated = (name: string) => /^adapters\/json-render\/dist\/(catalog\.json|client\.js|style\.css|stream\.js|stream\.d\.ts|licenses\.txt)$/.test(name)
+  || /^clients\/app\/src\/generated\/diagram-(runtime|assets)\.ts$/.test(name)
+  || /^clients\/app\/public\/diagram-runtime-[a-f0-9]{64}\.js$/.test(name)
+const generatedPaths = ['catalog.json', 'client.js', 'style.css', 'stream.js', 'stream.d.ts', 'licenses.txt'].map(name => 'adapters/json-render/dist/' + name)
+  .concat(['clients/app/src/generated/diagram-runtime.ts', 'clients/app/src/generated/diagram-assets.ts'])
+async function generatedFiles(root: string) {
+  return [...generatedPaths, ...(await readdir(join(root, 'clients/app/public')).catch(error => {
+    if (error.code !== 'ENOENT') throw error
+    return [] as string[]
+  })).map(name => 'clients/app/public/' + name).filter(generated)]
+}
+
+// Preparation may replace only declared generated outputs, before the source
+// becomes a qualification subject. Keep the input receipt beside the sealed
+// snapshot; never repair a source identity after checks or trials have run.
+export async function sealGeneratedSource(captured: Snapshot): Promise<Snapshot> {
+  const files: Record<string, string> = {}
+  for (const [name, expected] of Object.entries(captured.files)) {
+    if (generated(name)) continue
+    if (digest(await readFile(join(captured.directory, name))) !== expected) throw new Error('Non-generated source changed during preparation: ' + name)
+    files[name] = expected
+  }
+  for (const name of await generatedFiles(captured.directory)) files[name] = digest(await readFile(join(captured.directory, name)))
+  const sorted = Object.fromEntries(Object.entries(files).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
+  const result = {...captured, files: sorted, hash: digest(JSON.stringify(sorted))}
+  await writeJson(join(captured.directory, 'snapshot.json'), result)
+  return result
+}
+
+export async function verifySource(source: Snapshot): Promise<void> {
+  for (const [name, hash] of Object.entries(source.files)) {
+    sourcePath(source.directory, name)
+    if (digest(await readFile(join(source.directory, name))) !== hash) throw new Error('Prepared source changed: ' + name)
+  }
+  if (digest(JSON.stringify(source.files)) !== source.hash) throw new Error('Invalid prepared source identity')
+}
+
 export async function snapshot(root: string, destination: string): Promise<Snapshot> {
   const names = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {cwd: root, encoding: 'utf8'}).split('\0').filter(Boolean)
   // Only the public Cloud client is part of this subject; its declared parser
@@ -12,9 +49,7 @@ export async function snapshot(root: string, destination: string): Promise<Snaps
   // Server code, private deployment material and other gitlinks stay outside it.
   const gitlinks = execFileSync('git', ['ls-files', '--stage', '-z'], {cwd: root, encoding: 'utf8'}).split('\0')
     .filter(record => record.startsWith('160000 ')).map(record => record.slice(record.indexOf('\t') + 1))
-  for (const name of ['catalog.json', 'client.js', 'style.css', 'stream.js', 'stream.d.ts']) names.push('adapters/json-render/dist/' + name)
-  names.push('clients/app/src/generated/diagram-runtime.ts')
-  names.push('clients/app/src/generated/diagram-assets.ts')
+  names.push(...await generatedFiles(root))
   const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8').catch(error => {if (error.code === 'ENOENT') return '{}'; throw error}))
   const cloudClient = typeof manifest.dependencies?.['@berry/cloud-client'] === 'string'
   const clientSource = cloudClient ? await realpath(join(root, 'node_modules/@berry/cloud-client')) : undefined

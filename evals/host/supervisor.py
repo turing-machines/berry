@@ -171,8 +171,6 @@ class Host:
         self.previous_cpu = total, idle
         decision = self.policy.observe(time.monotonic(), temperature, age, available, pressure, bool(self.queue or self.active), busy,
                                        (sensor.get('unixMs', 0) / 1000) if isinstance(sensor.get('unixMs'), (int, float)) else None)
-        if gpu is not None and 0 <= age <= self.limits['temperature']['freshSeconds'] and gpu >= self.limits['temperature']['gpuStopC']:
-            decision.update(admit=False, stop=True, reason='gpu-temperature-stop')
         return {'cpuC': temperature, 'gpuC': gpu, 'sensorAgeSeconds': age if age != float('inf') else None,
                 'sensorReadError': sensor_error, 'policySha256': self.policy_identity, 'policyUpdateError': self.policy_error,
                 'memoryAvailableBytes': available, 'hostCpuBusyFraction': busy, 'pressure': pressure, **decision}

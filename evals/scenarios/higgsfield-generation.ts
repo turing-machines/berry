@@ -21,14 +21,13 @@ export default scenario({id: 'higgsfield-generation', version: '2', boundary: 'a
   timeoutMs: 1800000, evidenceBytes: 536870912,
   async run(context) {
     await delay(20000, undefined, {signal: context.signal})
-    const grants = ['openrouter-gpt-6-luna-routed', 'get_machine', 'higgsfield.mcp', 'download_file']
+    const grants = ['openrouter-grok-4.7', 'get_machine', 'higgsfield.mcp', 'download_file']
     const authentication = context.input.authentication === 'cli' ? 'cli' : 'browser'
     const authorization = authentication === 'cli' ? 'trial-higgsfield-cli' : 'trial-higgsfield'
     const assembly = join(context.directory, 'assembly.yaml')
     await writeFile(assembly, JSON.stringify({entry: null, models: {preference: [grants[0]]}, permissions: grants,
       capabilities: grants.slice(1), limits: {calls: 96, steps: 384, concurrency: 4, timeout: 900000},
-      packages: [{package: 'berry/vault@1'}, {package: 'berry/openrouter@2'}, {package: 'berry/web@3'},
-        {package: 'berry/higgsfield@2', config: {authorization, authentication, tools: []}}]}))
+      packages: {"berry/vault": {version: "1"}, "berry/openrouter": {version: "2"}, "berry/web": {version: "3"}, "berry/higgsfield": {version: "2", config: {authorization, authentication, tools: []}}}}))
     let predecessor: {machine: string} | undefined
     if (context.input.resume === true) {
       await writeJson(join(context.directory, 'awaiting-resume.json'), {phase: 'closed-isolated-machine', state: 'machine.sqlite'})

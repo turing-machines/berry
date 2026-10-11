@@ -15,6 +15,7 @@ import type {Json} from '../../machine/memory/value.ts'
 import {isObject} from '../../utils/object.ts'
 import {buildComposition} from '../../native/build.ts'
 import {packageBundle} from '../../machine/package.ts'
+import type {Machine} from '../../machine/machine.ts'
 
 export const readableAnswer = '# A readable answer\n\nA paragraph with **emphasis** and a [reference](https://example.com).\n\n- First item\n- Second item\n\n'
   + '```js\nconst greeting = "Hello, Berry"\nconsole.log(greeting)\n```\n\n| Name | Value |\n| --- | ---: |\n| Sample | 42 |\n\n<script>window.unsafeMarkdown = true</script>'
@@ -37,7 +38,7 @@ Return a short answer.`}], 'portable', [], missing ? ['missing_capability'] : []
   second: {title: 'Learning companion', description: 'Explore a topic with questions.', entry: 'portable'},
 })
 
-export async function clientUXFixture(account: HostChannel, clientOrigin: string, token: string) {
+export async function clientUXFixture(account: HostChannel | ((machine: Machine) => Promise<HostChannel>), clientOrigin: string, token: string) {
   const clock = new SystemClock(), code = new JavaScript()
   const catalog = new ModelCatalog([new ControlledGeneration({connection: 'model', version: '1', provider: 'controlled', id: 'reader', operation: 'generation',
     input_modalities: ['text'], output_modalities: ['text'], interaction: 'request', tools: true, structured_output: true,
@@ -53,7 +54,11 @@ export async function clientUXFixture(account: HostChannel, clientOrigin: string
         updates: Array.from({length: input.seed}, (_, i) => ({kind: 'message' as const, content: {type: 'response.completed', response: {id: `answer-${i}`, content: `Saved answer ${i}\n\nA retained paragraph for reading position acceptance.`}}})),
         result: {status: 'completed', content: null}}
       return {state: true, consume: [], calls: [], consumeMessages: messages.map(message => message.id), wait: true,
-        updates: messages.map(message => ({kind: 'message' as const, content: {type: 'response.completed', response: {id: `answer-${message.id}`, content: message.content === 'Show diagrams' ? diagramAnswer : readableAnswer}}}))}
+        updates: messages.map(message => ({kind: 'message' as const, content: typeof message.content === 'string' && /^Feed fragment \d+$/.test(message.content)
+          ? `${message.content}\n\n` + 'A streaming paragraph changes the height of the same preview.\n'.repeat(8)
+          : {type: 'response.completed', response: {id: `answer-${message.id}`, content: message.content === 'Show diagrams' ? diagramAnswer
+            : message.content === 'An external answer while reading' ? readableAnswer + '\n\n' + 'A long retained paragraph keeps the next execution scrollable.\n\n'.repeat(25)
+              : readableAnswer}}}))}
     }}
   const native = compositionLoader(catalog, ['model'], code)
   const isHost = (value: Json) => isObject(value) && value.target === 'chat'
@@ -63,12 +68,13 @@ export async function clientUXFixture(account: HostChannel, clientOrigin: string
   load.inspect = native.inspect!
   const machine = await compose(new MemoryStore(), [chat, ...catalog.bindings], 1, {load, clock})
   const entry = {target: 'chat', permissions: [], conversation: true as const}, limits = {calls: 8, steps: 32, concurrency: 1, timeout: 600000}
-  await installHostAgent(machine, entry)
+  await installHostAgent(machine, entry, {text: 'What would you like to explore?', suggestions: ['What can you help me with?', 'How do I get started?']})
   const agents = new Agents(machine, {entry, limits}, clock)
   const home = await agents.start(hostAgentId('chat'), undefined, 'home')
   const long = await agents.start(hostAgentId('chat'), {seed: 900}, 'long')
   await machine.run(long)
-  const server = new Host(machine, {token, clientOrigin, entry, executionId: home, limits}, clock, [account])
+  const server = new Host(machine, {token, clientOrigin, entry, executionId: home, limits}, clock,
+    [typeof account === 'function' ? await account(machine) : account])
   const url = await server.listen()
   return {machine, server, url, home, long}
 }

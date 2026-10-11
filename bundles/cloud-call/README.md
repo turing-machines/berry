@@ -20,7 +20,7 @@ or separately funded provider access.
 The pending agent retains its own original permission set. Applying machine model
 access does not add the newly discovered model to that agent. An explicit
 installation review must grant the exact model connection together with
-`rtc.open_audio`, `read_call`, `send_call` and `cancel_call`. In **All agents**, open
+`webrtc-audio.open_audio`, `read_call`, `send_call` and `cancel_call`. In **All agents**, open
 Voice Call's **Review setup**, review the listed access and choose **Confirm setup**.
 This prepares the original selected package under precisely that access and
 selects its exact preparation; it is ready without another reopen. Cancel leaves
@@ -28,7 +28,7 @@ the original selection unchanged. If confirmation is not acknowledged, **Check
 setup status** reads the existing selection without resending confirmation.
 Neither review nor confirmation starts the agent or opens media.
 
-The separate [assembly](../../assemblies/cloud-call.yaml) remains available for
+The separate [assembly](../../examples/machines/cloud-call/machine.yaml) remains available for
 an explicitly selected call-only installation. Neither selection contains a
 provider key or TURN issuer reference. Existing machines keep their original
 configuration source, component and bundle selections, removed selections,

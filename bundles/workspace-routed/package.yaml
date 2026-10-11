@@ -1,0 +1,14 @@
+kind: agent
+name: berry/workspace-routed
+version: "1"
+title: Workspace Routed
+description: The checklist composition with a repair policy selected by
+  classifying the task's precision, protection of existing content and
+  verifiability before any work, and a repair gate that treats a disagreement
+  between the observer's reading of an open point and the work's recorded
+  reading as no defect.
+entry: workspace-routed
+imports:
+  - name: run
+    manifest: ../workspace-verify/package.yaml
+    export: workspace-routed

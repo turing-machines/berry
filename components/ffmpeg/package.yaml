@@ -1,0 +1,5 @@
+kind: component
+name: berry/ffmpeg
+version: "1"
+component:
+  module: ./component.ts#FFmpegComponent

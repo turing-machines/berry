@@ -94,7 +94,7 @@ test('a lost connection is a retryable API failure that keeps its sanitized tran
 test('composition chooses only configured connections and preserves an explicit provider', () => {
   const send: typeof fetch = async () => { throw new Error('Selection must not perform IO') }
   const both = models(declaration, { anthropic: 'direct-key', openrouter: 'gateway-key' }, send)
-  assert.equal(both.resolve({ select: { operation: 'generation', input_modalities: ['text'] } }, needs).descriptor.connection, 'openrouter-gpt-6-luna-routed-stream')
+  assert.equal(both.resolve({ select: { operation: 'generation', input_modalities: ['text'] } }, needs).descriptor.connection, 'openrouter-grok-4.7-stream')
   assert.equal(both.resolve({ provider: 'anthropic', id: 'claude-haiku-4-5-20251001' }, needs).descriptor.connection, 'anthropic-haiku')
   assert.throws(() => models(declaration, { anthropic: 'direct-key' }, send).resolve(selection, needs), /No configured model/)
 })

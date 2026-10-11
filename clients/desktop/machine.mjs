@@ -66,6 +66,7 @@ export class DesktopMachine {
 
   async reopen(machineId) {
     if (!this.#connection || this.#connection.machineId !== machineId) throw new Error('Only the connected local machine can be reopened here')
+    if (!this.#child || this.#child.pid !== this.#connection.pid) throw new Error('This window does not own the attached machine process. Reopen it through its original owner.')
     await this.stop()
     return this.ensure()
   }

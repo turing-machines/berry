@@ -1,0 +1,5 @@
+kind: component
+name: berry/resend
+version: "3"
+component:
+  module: ./resend-component.ts#ResendComponent

@@ -32,7 +32,7 @@ export default scenario({
     })
     const assembly = join(context.directory, 'task-labels.yaml')
     await writeFile(assembly, stringify({models: {preference: [classifier]}, entry: null, permissions: [classifier],
-      limits: {calls: 8, steps: 16, concurrency: 3, timeout: 120000}, capabilities: [], packages: [{package: 'berry/openrouter@2'}]}))
+      limits: {calls: 8, steps: 16, concurrency: 3, timeout: 120000}, capabilities: [], packages: {"berry/openrouter": {version: "2"}}}))
     const driver = await MachineDriver.open(context, assembly)
     const names = labelNames.map(label => classifiers[label])
     const bundle = buildComposition(sources(root), names[0]!, names.slice(1))

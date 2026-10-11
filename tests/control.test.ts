@@ -5,6 +5,7 @@ import { address } from '../machine/memory/value.ts'
 import type { ToolResult } from '../machine/control/tool.ts'
 import { batch, FaultStore, flush, limits, program, setup, TestClock, tool } from './helpers.ts'
 import { childLimits } from '../machine/control/limits.ts'
+import type {Binding} from '../machine/control/step.ts'
 
 test('Control records synchronous exceptions, rejected promises and invalid results without replaying effects', async t => {
   const cause = Object.assign(new Error('Response body stopped arriving'), { code: 'UND_ERR_BODY_TIMEOUT', headers: { authorization: 'not-recordable' } })
@@ -67,6 +68,52 @@ test('an unretainable program proposal fails its execution while unrelated work 
   assert.equal(f.control.available, true)
   assert.deepEqual(await f.control.run(unaffected), {status: 'completed', content: ['ready']})
   assert.equal(JSON.stringify(await Array.fromAsync(f.store.read())).includes(address('absent')), false)
+})
+
+test('response interruption rejects an invalid binding proposal without cancelling any admitted operation', async t => {
+  const held=Promise.withResolvers<ToolResult>(), port={input:true,output:true,limits:{messages:16,bytes:8192,pending:4}}
+  let signal:AbortSignal|undefined
+  const binding:Binding={id:'conversation',version:'1',definition:{name:'conversation',description:'Controlled conversation'},port,
+    step:()=>({state:null,consume:[],calls:[{target:'echo'}]}),
+    interrupt:()=>({state:{$ref:address('missing-interruption-state')}})}
+  const f=await setup([binding,tool(async(_,call)=>{signal=call.signal;return held.promise})])
+  t.after(async()=>{held.resolve({isError:false,content:null});await f.control.close()})
+  const id=await f.control.start('conversation',undefined,['echo'],limits)
+  for(let n=0;n<10&&!signal;n++){await f.control.pump();await flush()}
+  assert.ok(signal)
+  const before=f.control.view(id), revision=f.control.revision
+  await assert.rejects(()=>f.control.interrupt(id),/Unresolved|Unknown|missing|reference/i)
+  assert.deepEqual(f.control.view(id),before)
+  assert.equal(f.control.revision,revision)
+  assert.equal(signal.aborted,false)
+})
+
+for(const after of [false,true]) test(`response interruption is one durable transition across ${after?'lost acknowledgement':'append refusal'}`,async t=>{
+  const held=Promise.withResolvers<ToolResult>(), port={input:true,output:true,limits:{messages:16,bytes:8192,pending:4}}
+  const child:Binding={id:'child',version:'1',definition:{name:'child',description:'Background work'},port,
+    step:({state,messages})=>({state,consume:[],calls:[],wait:true,consumeMessages:messages.map(message=>message.id)})}
+  const parent:Binding={id:'conversation',version:'1',definition:{name:'conversation',description:'Foreground and background'},port,
+    step:({state,results})=>({state:true,consume:results.map(result=>result.id),calls:state===null?[{target:'child',async:true},{target:'echo'}]:[],wait:state!==null}),
+    interrupt:()=>({state:'interrupted',updates:[{kind:'message',content:{type:'response.interrupted'}}]})}
+  const bindings=[parent,child,tool(async()=>held.promise)],store=new FaultStore(),f=await setup(bindings,store)
+  t.after(async()=>{held.resolve({isError:false,content:null});await f.control.close()})
+  const id=await f.control.start('conversation',undefined,['child','echo'],limits)
+  await f.control.pump()
+  const original=f.control.view(id),foreground=original.calls.find(call=>!call.async)!,background=original.calls.find(call=>call.async)!
+  store.failAt=f.control.revision;store.after=after
+  await assert.rejects(()=>f.control.interrupt(id),/Injected/)
+  await f.control.close()
+  const restored=await setup(bindings,new MemoryStore(await Array.fromAsync(store.read())))
+  t.after(()=>restored.control.close())
+  const view=restored.control.view(id)
+  assert.equal(view.outcome,null)
+  assert.equal(restored.control.view(background.childId!).outcome,null)
+  assert.equal(view.calls.find(call=>call.id===background.id)!.outcome,null)
+  assert.equal(view.calls.find(call=>call.id===foreground.id)!.outcome?.status,after?'cancelled':undefined)
+  assert.equal(view.waitingInput,after)
+  const output=(await restored.control.read(id)).records
+  assert.equal(output.length,after?1:0)
+  if(after) assert.deepEqual(output[0]!.content,{type:'response.interrupted'})
 })
 
 test('step budgets observe shared admitted work and elapsed time across children and restart', async t => {

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {fileURLToPath} from 'node:url'
 import type {TestContext} from 'node:test'
 import {HostComponents} from '../../composition/components.ts'
 import {buildAssembly, openAssembly, startAssembly} from '../../composition/assembly.ts'
@@ -11,13 +12,15 @@ import {SystemClock} from '../../adapters/clock/system.ts'
 import {setTimeout as delay} from 'node:timers/promises'
 import {modelCalls} from './model-calls.ts'
 import type {Json} from '../../machine/memory/value.ts'
+import type {CodeRuntime} from '../../machine/code.ts'
 
 export type Role = 'agent_builder' | 'develop' | 'verify' | 'conclude'
 type Reply = Readonly<{call: string; args?: Json; say?: string}> | Readonly<{answer: Json}>
 export type Script = Readonly<{
+  conversation?: (text: string) => Reply | undefined
   // One reply per model request of a worker position. The request's own text is supplied for assertions.
-  develop: (round: number, text: string, request: any) => Reply
-  verify: (round: number, text: string, request: any) => Reply
+  develop: (round: number, text: string, request: any) => Reply | Promise<Reply>
+  verify: (round: number, text: string, request: any) => Reply | Promise<Reply>
   conclude?: (text: string) => Reply
   // The scheduled continuation, when a test invokes it.
   // The delivery classifier's decisions, in order.
@@ -29,7 +32,7 @@ let assembly: Promise<Uint8Array> | undefined
 // The shipped focused assembly, real Tools and real native connections; only
 // inference is scripted. This proves the composition's mechanics, never the
 // quality of a model's decisions.
-export async function builderMachine(t: TestContext, script: Script, options: Readonly<{calls?: number; handoff?: boolean}> = {}) {
+export async function builderMachine(t: Pick<TestContext, 'after'>, script: Script, options: Readonly<{calls?: number; handoff?: boolean; runtime?: CodeRuntime}> = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'berry-builder-flow-')), path = join(directory, 'machine.sqlite')
   const workspace = join(directory, 'workspace')
   mkdirSync(workspace, {recursive: true})
@@ -37,7 +40,7 @@ export async function builderMachine(t: TestContext, script: Script, options: Re
   const rounds: Record<Role, number> = {agent_builder: 0, develop: 0, verify: 0, conclude: 0}
   const seen: {role: Role | 'evaluate'; text: string}[] = []
   let decisions = 0
-  const opened = await openAssembly(path, await (assembly ??= buildAssembly('assemblies/agent-builder.yaml')), host,
+  const opened = await openAssembly(path, await (assembly ??= buildAssembly(fileURLToPath(new URL('../../examples/machines/agent-builder/machine.yaml',import.meta.url)))), host,
     {openrouter: 'controlled-builder-flow'}, async (_url, init) => {
       const request = JSON.parse(String(init!.body))
       if ('questions' in request) {
@@ -68,17 +71,17 @@ export async function builderMachine(t: TestContext, script: Script, options: Re
         const result = last.role === 'tool' ? (() => { try { return JSON.parse(last.content) } catch { return undefined } })() : undefined
         const checkpoint = result?.status === 'failed' && String(result.content?.reason ?? '').startsWith('Call allowance exhausted') && result.content.position
           || result?.status === 'deadline' && result.content?.position || result?.status === 'checkpoint' && result.checkpoint?.position
-        reply = pending.size ? {answer: 'Working.'}
+        reply = script.conversation?.(String(messages.findLast((message: any) => message.role === 'user')?.content ?? '')) ?? (pending.size ? {answer: 'Working.'}
           : checkpoint
             ? (assert.ok(typeof last.callId === 'string', 'The notification names the call'),
               options.handoff ? {call: 'handoff', args: {call: last.callId, name: 'sample', at: Date.now()}} : {call: 'resume', args: {call: last.callId}})
           : last.role === 'tool' ? {answer: last.content}
-          : {call: 'develop', args: {goal: messages.findLast((message: any) => message.role === 'user')!.content}}
+          : {call: 'develop', args: {goal: messages.findLast((message: any) => message.role === 'user')!.content}})
       } else if (role === 'conclude') reply = (script.conclude ?? (() => { throw new Error('Unexpected conclude request') }))(text)
       else {
         // A position's first request has no assistant turn yet; count rounds by those first requests.
         if (!messages.some((message: any) => message.role === 'assistant')) rounds[role]++
-        reply = script[role](rounds[role], text, request)
+        reply = await script[role](rounds[role], text, request)
       }
       const message = 'answer' in reply
         ? {role: 'assistant', content: typeof reply.answer === 'string' ? reply.answer : JSON.stringify(reply.answer)}
@@ -88,7 +91,7 @@ export async function builderMachine(t: TestContext, script: Script, options: Re
       if (!request.stream) return Response.json({choices: [{finish_reason, message}], usage})
       return new Response(`data: ${JSON.stringify({id: 'fixture', choices: [{index: 0, delta: message, finish_reason}], usage})}\n\ndata: [DONE]\n\n`,
         {headers: {'content-type': 'text/event-stream'}})
-    }, host.code, undefined, host.files)
+    }, options.runtime ?? host.code, undefined, host.files)
   const {machine} = opened
   // The ordinary Host drives accepted work exactly as it does for a served machine.
   const server = new Host(machine, {limits: opened.assembly.limits, token: 'controlled-builder-flow-owner-token-0000'}, new SystemClock())
@@ -97,7 +100,9 @@ export async function builderMachine(t: TestContext, script: Script, options: Re
   assert.equal(await startAssembly(machine, opened.assembly, Date.now()), undefined, 'The focused assembly starts no work by itself')
   // Open the installed builder the way Agents does: one conversation instance of its selected preparation.
   const {timeout, ...budget} = opened.assembly.limits
-  const conversation = await machine.invoke(machine.selections.find(item => item.id === 'agent_builder')!.preparation!, 'agent_builder',
+  const builder = machine.selections.find(item => item.id === opened.assembly.entrySelection?.id)
+  assert.ok(builder?.preparation, 'The focused assembly selects its declared Builder package')
+  const conversation = await machine.invoke(builder.preparation, 'agent_builder',
     undefined, {...budget, ...(options.calls === undefined ? {} : {calls: options.calls}), deadline: Date.now() + timeout})
   let inputs = 0
   const ask = async (goal: string) => {
@@ -120,17 +125,17 @@ export async function builderMachine(t: TestContext, script: Script, options: Re
     }
   }
   // A real accepted preparation that an accepted decision can install.
-  const sample = async () => {
+  const sample = async (prefix = '') => {
     const source = join(directory, 'sample')
     mkdirSync(source, {recursive: true})
-    writeFileSync(join(source, 'manifest.yaml'), 'package: {name: test/delivered-sample, version: "1"}\nagents:\n  delivered_sample:\n    title: Delivered sample\n    description: Echo the supplied text.\n    entry: delivered_sample\n')
-    writeFileSync(join(source, 'delivered_sample.md'), '---\nname: delivered_sample\ndescription: Return the supplied text.\nlanguage: javascript\ninput:\n  type: string\n---\nexport default function(input) { return input }\n')
-    return machine.prepare(await buildFile(join(source, 'manifest.yaml')), [])
+    writeFileSync(join(source, 'package.yaml'), "kind: agent\nname: test/delivered-sample\nversion: \"1\"\ntitle: Delivered sample\ndescription: Echo the supplied text.\nentry: delivered_sample\n")
+    writeFileSync(join(source, 'delivered_sample.md'), '---\nname: delivered_sample\ndescription: Return the supplied text.\nlanguage: javascript\ninput:\n  type: string\n---\nexport default function(input) { return '+JSON.stringify(prefix)+' + input }\n')
+    return machine.prepare(await buildFile(join(source, 'package.yaml')), [])
   }
   const installs = () => machine.executions.flatMap(execution => machine.inspect(execution.id).calls)
     .filter(call => call.target?.definition.name === 'install_agent')
   const schedules = host.channels(machine).find(resource => resource.name === 'schedules')!
-  return {machine, conversation, ask, sample, seen, installs, schedules}
+  return {machine, builder, conversation, ask, sample, seen, installs, schedules, ui: host.channels(machine).find(resource => resource.name === 'ui')!, server, directory, limits:opened.assembly.limits}
 }
 
 const root = 'sha256:' + 'c'.repeat(64)

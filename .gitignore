@@ -5,6 +5,7 @@ __pycache__/
 workspace/
 !/adapters/workspace/
 !/bundles/workspace/
+!/examples/machines/workspace/
 .env
 .expo/
 clients/app/dist/
@@ -30,3 +31,6 @@ docs/
 /artifacts/
 # a second machine's directory (a federation peer on this host) is machine-lived state too
 .berry-b/
+
+# Disposable verified build receipts (shared by local sessions).
+.build-cache

@@ -1,4 +1,4 @@
-entry: web_trial
+entry: eval/web
 permissions:
   - web_search
   - web_fetch
@@ -13,7 +13,10 @@ capabilities:
   - web_fetch
   - web_preview
 packages:
-  - package: berry/web@3
-  - package: berry/serper@1
-  - id: web_trial
-    package: ./web/manifest.yaml
+  berry/web:
+    version: "3"
+  berry/serper:
+    version: "1"
+  eval/web:
+    version: "1"
+    source: ./web/package.yaml

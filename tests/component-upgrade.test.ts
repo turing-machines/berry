@@ -7,25 +7,97 @@ import {stringify} from 'yaml'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {JavaScript} from '../adapters/code/javascript.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
-import {buildAssembly, openAssembly} from '../composition/assembly.ts'
+import {assemblyConfiguration, buildAssembly, openAssembly} from '../composition/assembly.ts'
 import {HostComponents} from '../composition/components.ts'
 import {ComponentManager} from '../machine/components.ts'
 import {DuckDuckGoComponent, SerperComponent} from '../components/web/search-component.ts'
 import {targetOf} from '../machine/control/step.ts'
 import {retiredSearchBinding} from './fixtures/retired-search.ts'
+import {Component} from '../machine/component.ts'
+import type {ComponentHost} from '../components/host.ts'
+import type {ComponentContribution} from '../components/contracts.ts'
+import {WebComponent} from '../components/web/component.ts'
+import {PublicHttp} from '../adapters/http/client.ts'
+import {webTools} from '../components/web/tools.ts'
+import {downloadTool} from '../components/web/download.ts'
 
 const legacyWeb = {id: 'web', revision: '1', dependencies: [], capabilities: ['web_search', 'web_fetch', 'web_preview']}
 const limits = {calls: 4, steps: 8, concurrency: 1, timeout: 10000}
 const noNetwork: typeof fetch = async () => {throw new Error('This upgrade witness dispatches no external work')}
 
+test('an explicit Web component update preserves prior Targets, work and grants across the disabled transition', async t => {
+  class BeforeUpload extends Component<ComponentContribution> {
+    static readonly package = {id:'web',revision:'3',dependencies:[],capabilities:['web_fetch','web_preview','download_file']}
+    readonly host: ComponentHost
+    constructor(host: ComponentHost) {super('web');this.host=host}
+    start(): ComponentContribution {
+      const http = new PublicHttp()
+      return {bindings:webTools(http,this.host.workspace),bind:context=>({value:{bindings:[downloadTool(http,context)]}})}
+    }
+  }
+  const directory = await mkdtemp(join(tmpdir(),'berry-web-upgrade-')), runtime = new JavaScript()
+  t.after(async()=>{await runtime.close();await rm(directory,{recursive:true,force:true})})
+  await writeFile(join(directory,'package.yaml'),"kind: agent\nname: test/web-user\nversion: \"1\"\ntitle: Web user\ndescription: Retained Web user\nentry: agent\n")
+  await writeFile(join(directory,'agent.md'),'---\nname: agent\ndescription: Retained Web user\nlanguage: javascript\ntools: [web_fetch]\n---\nexport default () => "independent retained work"\n')
+  await writeFile(join(directory,'assembly.yaml'),stringify({capabilities:['web_fetch'],packages:{"web": {version: "3"}, "test/web-user": {version: "1", source: './package.yaml'}},entry:"test/web-user",permissions:['web_fetch'],limits}))
+  const bytes = await buildAssembly(join(directory,'assembly.yaml'))
+  let store = new MemoryStore()
+  let host = await new HostComponents(undefined,undefined,assemblyConfiguration(bytes),[],undefined,[BeforeUpload]).open()
+  let opened = await openAssembly(store,bytes,host,{},noNetwork,runtime)
+  t.after(async()=>{await host.release(opened.machine);await opened.machine.close();await host.close()})
+  const original = opened.machine.installations[0]!, targets = opened.machine.targets, selected = opened.machine.selections
+  assert.ok(original,JSON.stringify({selected,components:await host.channels(opened.machine).find(channel=>channel.name==='components')!.read(AbortSignal.timeout(10000))}))
+  const execution = await opened.machine.invoke(original.root,'agent',null,{...limits,deadline:Date.now()+limits.timeout})
+  const outcome = await opened.machine.run(execution)
+  const current = new ComponentManager(opened.machine.state!,[WebComponent.package]);await current.open()
+  assert.equal(WebComponent.package.revision,'4')
+  assert.equal((await current.plan()).get('web')?.reason,'Selected package revision is unavailable','A changed capability contract must not alias the old revision')
+  const administration = () => host.channels(opened.machine).find(channel=>channel.name==='components')!
+  const update = async (revision:string,enabled:boolean) => {
+    const state = await administration().read(AbortSignal.timeout(10000)) as any
+    const held = state.selections.find((record:any)=>record.id==='web')
+    const request = {id:'web',version:held.version,selection:{package:'web',revision,enabled,dependencies:{}}}
+    const review = await administration().send({...request,dryRun:true},AbortSignal.timeout(10000)) as any
+    await administration().send({...request,review:review.review},AbortSignal.timeout(10000))
+    return (await administration().read(AbortSignal.timeout(10000)) as any).permissions
+  }
+  const permissions = (await administration().read(AbortSignal.timeout(10000)) as any).permissions
+  assert.deepEqual(await update('3',false),permissions)
+  for(const phase of ['disabled','enabled']) {
+    const journal = await Array.fromAsync(store.read())
+    await host.release(opened.machine);await opened.machine.close();await host.close()
+    store = new MemoryStore(journal)
+    host = await new HostComponents(undefined,undefined,{packages:[],capabilities:['web_fetch']}).open()
+    opened = await openAssembly(store,bytes,host,{},noNetwork,runtime)
+    assert.deepEqual(opened.machine.installations.find(item=>item.root===original.root)?.installation,original.installation)
+    assert.deepEqual(opened.machine.selections,selected)
+    assert.deepEqual(opened.machine.inspect(execution).outcome,outcome)
+    for(const target of targets.filter(item=>phase==='enabled'||original.installation.bindings.some(binding=>binding.id===item.id)))
+      assert.deepEqual(opened.machine.targets.find(item=>item.id===target.id),target)
+    assert.equal(opened.machine.installations.find(item=>item.root===original.root)?.available,true)
+    assert.deepEqual((await administration().read(AbortSignal.timeout(10000)) as any).permissions,permissions)
+    if(phase==='disabled') {
+      const independent = await opened.machine.invoke(original.root,'agent','while-disabled',{...limits,deadline:Date.now()+limits.timeout})
+      assert.deepEqual(await opened.machine.run(independent),outcome)
+      assert.deepEqual(await update('4',true),permissions)
+    }
+    else {
+      const state = await administration().read(AbortSignal.timeout(10000)) as any
+      assert.equal(state.activation.bindings.find((item:any)=>item.id==='web').status,'ready')
+      assert.ok(!state.permissions.selected.permissions.includes('upload_file'),'The new upload operation is not automatically granted')
+    }
+  }
+  await host.release(opened.machine);await opened.machine.close();await host.close()
+})
+
 for (const Search of [DuckDuckGoComponent, SerperComponent]) test(`removed Web ownership does not migrate ${Search.package.id} selections or rewrite completed work`, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-component-upgrade-'))
   const runtime = new JavaScript()
   t.after(async () => {await runtime.close(); await rm(directory, {recursive: true, force: true})})
-  await writeFile(join(directory, 'manifest.yaml'), 'package: {name: test/agent, version: "1"}\nagents: {agent: {title: Test agent, description: Controlled application fixture, entry: agent}}\n')
+  await writeFile(join(directory, 'package.yaml'), "kind: agent\nname: test/agent\nversion: \"1\"\ntitle: Test agent\ndescription: Controlled application fixture\nentry: agent\n")
   await writeFile(join(directory, 'agent.md'), '---\nname: agent\ndescription: Retained search-dependent agent\nlanguage: javascript\ntools: [web_search]\n---\nexport default (input, tools) => input === "search" ? tools.web_search({query: "controlled missing resource"}) : "retained outcome"\n')
-  await writeFile(join(directory, 'assembly.yaml'), stringify({capabilities: ['web_search'], packages: [{id: 'agent', package: './manifest.yaml'}],
-    entry: 'agent', permissions: ['web_search'], limits}))
+  await writeFile(join(directory, 'assembly.yaml'), stringify({capabilities: ['web_search'], packages: {"test/agent": {version: "1", source: './package.yaml'}},
+    entry: "test/agent", permissions: ['web_search'], limits}))
   const bytes = await buildAssembly(join(directory, 'assembly.yaml'))
   const legacyBinding = retiredSearchBinding(Search === DuckDuckGoComponent ? 'duckduckgo' : 'serper')
   let store = new MemoryStore()

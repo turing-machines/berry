@@ -1,9 +1,0 @@
-package:
-  name: berry/acp-conversation
-  version: "1"
-exports: [a2ui_input]
-agents:
-  conversation:
-    title: Harness conversation
-    description: Talk to your configured harness with its declared settings, supported attachments and questions. Native permissions require your answer. An interrupted turn is never repeated.
-    entry: conversation

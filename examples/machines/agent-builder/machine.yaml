@@ -1,0 +1,180 @@
+models:
+  preference:
+    - openrouter-grok-4.7-stream
+    - openrouter-grok-4.7
+    - openrouter-jev
+entry: berry/agent-builder
+permissions:
+  - inspect_file
+  - web_search
+  - web_fetch
+  - web_preview
+  - download_file
+  - request_user_input
+  - get_state
+  - set_state
+  - serve
+  - show_ui
+  - inspect_ui
+  - unpublish_ui
+  - get_instance_context
+  - get_instance_state
+  - set_instance_state
+  - update_ui
+  - send_instance_input
+  - start_service
+  - connect_service
+  - create_directory
+  - delete_path
+  - list_directory
+  - read_text_file
+  - read_media_file
+  - write_file
+  - edit_file
+  - exec
+  - list_secrets
+  - mcp
+  - mail
+  - cloud-mail.mail
+  - notify
+  - write_stdin
+  - inspect_services
+  - stop_service
+  - replace_service
+  - browser_navigate
+  - browser_snapshot
+  - browser_click
+  - browser_type
+  - browser_press_key
+  - browser_select_option
+  - browser_file_upload
+  - browser_handle_dialog
+  - browser_take_screenshot
+  - browser_console_messages
+  - browser_network_requests
+  - browser_network_request
+  - get_context
+  - get_machine
+  - openrouter-grok-4.7
+  - openrouter-grok-4.7-stream
+  - openrouter-jev
+  - word-count
+  - build_agent
+  - import_package
+  - import_directory
+  - export_directory
+  - prepare_agent
+  - check_installation
+  - install_agent
+  - start_agent
+  - inspect_agent
+  - list_executions
+  - read_call
+  - send_call
+  - cancel_call
+  - create_schedule
+  - inspect_schedules
+  - pause_schedule
+limits:
+  calls: 1024
+  steps: 3072
+  concurrency: 2
+  timeout: 3600000
+capabilities:
+  - inspect_file
+  - web_search
+  - web_fetch
+  - web_preview
+  - download_file
+  - get_state
+  - set_state
+  - serve
+  - ui_action
+  - submit_user_input
+  - request_user_input
+  - show_ui
+  - inspect_ui
+  - unpublish_ui
+  - get_instance_context
+  - get_instance_state
+  - set_instance_state
+  - update_ui
+  - send_instance_input
+  - start_service
+  - connect_service
+  - create_directory
+  - delete_path
+  - list_directory
+  - read_text_file
+  - read_media_file
+  - write_file
+  - edit_file
+  - exec
+  - list_secrets
+  - mcp
+  - mail
+  - cloud-mail.mail
+  - notify
+  - write_stdin
+  - inspect_services
+  - stop_service
+  - replace_service
+  - browser_navigate
+  - browser_snapshot
+  - browser_click
+  - browser_type
+  - browser_press_key
+  - browser_select_option
+  - browser_file_upload
+  - browser_handle_dialog
+  - browser_take_screenshot
+  - browser_console_messages
+  - browser_network_requests
+  - browser_network_request
+  - get_context
+  - get_machine
+  - word-count
+  - build_agent
+  - import_package
+  - import_directory
+  - export_directory
+  - prepare_agent
+  - check_installation
+  - install_agent
+  - start_agent
+  - inspect_agent
+  - list_executions
+  - read_call
+  - send_call
+  - cancel_call
+  - create_schedule
+  - inspect_schedules
+  - pause_schedule
+packages:
+  berry/retained-files:
+    version: "2"
+  berry/vault:
+    version: "1"
+  berry/local-computer:
+    version: "2"
+  berry/docker-services:
+    version: "1"
+  berry/mcp:
+    version: "4"
+    dependencies:
+      computer: computer
+  berry/resend:
+    version: "3"
+  berry/account-mail:
+    version: "2"
+  berry/playwright-browser:
+    version: "1"
+  berry/web:
+    version: "4"
+  berry/serper:
+    version: "1"
+  berry/openrouter:
+    version: "2"
+  berry/agent-builder:
+    version: "1"
+    source: ../../../bundles/agent-builder/package.yaml

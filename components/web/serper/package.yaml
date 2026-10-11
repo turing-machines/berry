@@ -1,0 +1,5 @@
+kind: component
+name: berry/serper
+version: "1"
+component:
+  module: ../search-component.ts#SerperComponent

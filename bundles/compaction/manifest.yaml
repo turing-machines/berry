@@ -1,8 +1,0 @@
-package:
-  name: berry/compaction
-  version: "1"
-agents:
-  compaction:
-    title: Compaction
-    description: Summarize completed exchanges so a task can continue with less context.
-    entry: compaction

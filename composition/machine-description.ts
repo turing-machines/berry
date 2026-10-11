@@ -228,8 +228,8 @@ async function describe(machine: Machine, sources: Sources, scope: WorkScope, si
   const result: Json = {observation, summary, environments, agents: groups[1]!,
   work: Object.assign(groups.at(-3)!, {cursor: work.cursor, more: work.more, caller: work.caller,
     children: Object.assign(groups.at(-2)!, {cursor: children.cursor, more: children.more,
-      scope: 'permitted child executions from the bounded all-execution traversal; continue with list_executions roots:false and this cursor'}),
-    scope: 'permitted work in reverse admission order; total counts this page only; more means traversal is incomplete; list_executions pages the same owners under its captured communication ceiling'}),
+      scope: 'Children of public agents and accessible work from the bounded all-execution traversal; continue with list_executions roots:false and this cursor'}),
+    scope: work.scope + ' Total counts this page only; more means traversal is incomplete. list_executions pages the same owners.'}),
   software: {components: groups[0]!, harnesses: Object.assign(groups[2]!, {
     source: {status: !harnesses ? 'unavailable' : harnesses.observedAt === null ? harnesses.attemptedAt === null ? 'unobserved' : 'failed' : harnesses.incomplete ? 'incomplete' : 'observed',
       at: harnesses?.observedAt ?? null, ageMs: harnesses?.observedAt == null ? null : Math.max(0, at - harnesses.observedAt),

@@ -2,9 +2,9 @@ import {useEffect, useRef, useState} from 'react'
 import {Text, View} from 'react-native'
 import {ApiError, type Api, type PendingAgent} from '../../../shared/api.ts'
 import {pendingAgentSetupStatus, reviewPendingAgent, type PendingSetup} from '../pending-agent-setup.ts'
-import {useTheme} from '../theme.tsx'
-import {Button} from './button.tsx'
-import {Details, StatusLabel} from './collection.tsx'
+import {useTheme} from '../ui/theme.tsx'
+import {Button} from '../ui/button.tsx'
+import {Details, StatusLabel} from '../ui/collection.tsx'
 
 export function PendingAgentSetup({api, pending, connected, updated}: {
   api: Api; pending: PendingAgent; connected: boolean; updated(): Promise<void>

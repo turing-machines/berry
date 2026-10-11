@@ -3,8 +3,8 @@ import {Text, View} from 'react-native'
 import type {AudioState, AudioSource} from '../../../shared/audio.ts'
 import type {Api} from '../../../shared/api.ts'
 import {AudioUse, audioSupported} from '../platform/audio'
-import {useTheme} from '../theme.tsx'
-import {Button} from './button.tsx'
+import {useTheme} from '../ui/theme.tsx'
+import {Button} from '../ui/button.tsx'
 
 // One view owns its explicit local media use, independently of a transcript.
 // Disposal releases that use; it never guesses that remote completion occurred.
@@ -19,7 +19,7 @@ export function useAudioConnection(api: Api, owner: string | undefined) {
     if (!audioSupported() || current.current && current.current.state.phase !== 'ended') return
     const use = new AudioUse(api, source, next => {if (current.current === use) setState(next)})
     current.current = use
-    setState({phase: 'starting', muted: false, message: 'Checking audio invitation…', remote: 'not-requested'})
+    setState(use.state)
     void use.start()
   }, mute: (muted: boolean) => current.current?.mute(muted), close: () => {void current.current?.close()}}
 }

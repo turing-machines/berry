@@ -1,0 +1,9 @@
+{
+  "description": "Final combined local desktop qualification for response interruption and public work observation. Live model scenarios are run separately with explicit finite budgets.",
+  "cases": [
+    {"scenario": "evals/scenarios/desktop-smoke.ts"},
+    {"scenario": "evals/scenarios/response-interruption.ts"},
+    {"scenario": "evals/scenarios/agent-workspace.ts"},
+    {"scenario": "evals/scenarios/agent-permissions.ts"}
+  ]
+}

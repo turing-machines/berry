@@ -15,11 +15,11 @@ const send: typeof fetch = async () => { throw new Error('Catalog loading must n
 const needs = { operation: 'generation' as const, tools: false, structured_output: false }
 const select = { select: { operation: 'generation' as const, input_modalities: ['text'] } }
 
-test('new generation selections prefer Luna for each interaction while classification keeps Jev', () => {
+test('new generation selections prefer Grok 4.7 for each interaction while classification keeps Jev', () => {
   const catalog = models(source, {openrouter: 'fixture'}, send)
   for (const interaction of ['request', 'stream'] as const) {
     assert.equal(catalog.resolve({select: {operation: 'generation', interaction}}, needs).descriptor.connection,
-      'openrouter-gpt-6-luna-routed' + (interaction === 'stream' ? '-stream' : ''))
+      'openrouter-grok-4.7' + (interaction === 'stream' ? '-stream' : ''))
   }
   assert.equal(catalog.resolve({select: {operation: 'classification'}}, {operation: 'classification'}).descriptor.connection, 'openrouter-jev')
   assert.equal(catalog.resolve({provider: 'openrouter', id: 'deepseek/deepseek-v4.1-flash'}, needs).descriptor.id, 'deepseek/deepseek-v4.1-flash')

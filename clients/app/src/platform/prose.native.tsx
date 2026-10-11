@@ -1,8 +1,9 @@
+import {metrics} from '../ui/tokens.ts'
 import {memo, useMemo, useState, type ReactNode} from 'react'
 import {Linking, ScrollView, Text, View} from 'react-native'
 import {parseProse, proseLink, type ProseNode} from '../markdown.ts'
-import {metrics, useTheme} from '../theme.tsx'
-import {Button} from '../components/button.tsx'
+import {useTheme} from '../ui/theme.tsx'
+import {Button} from '../ui/button.tsx'
 import {setStringAsync} from './clipboard.ts'
 import {Diagram} from './diagram'
 

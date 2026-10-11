@@ -61,6 +61,40 @@ bounds. Unsupported protocol versions and unknown top-level fields are refused.
 This is an owner API for trusted frontends. Never embed its bearer credential in
 agent-authored pages: those use publication-bound HTML/MCP App actions instead.
 
+## Attached instance observation
+
+A packaged offer may explicitly declare `scope: instance` and `events: ag-ui`.
+Its existing publication retains that read authority and the original instance;
+an updated surface cannot change either. The HTML bridge exposes
+`berryUI.events({executionId?, after?})`, returning `{events, cursor, more}`.
+Omitting the execution selects the attached instance's latest continuation.
+Explicit executions must belong to that original root/continuation chain or its
+recorded children. Generation mismatch, retired publication, stale revision and
+other instances are refused. Opening, polling and reconnecting never invoke,
+resume, cancel or install work. Pages receive no owner bearer credential.
+
+Both transports use one projection and the official AG-UI event validator.
+Native `next` transitions use ACTIVITY_SNAPSHOT (`execution.position`), with the
+exact next target, carried input and previous outcome. Each observation page
+also contains an ACTIVITY_SNAPSHOT (`execution`) of current public status, input,
+position, outcome and the latest 32 direct child references. These are activity
+records, not STATE_SNAPSHOT replacements for an application's authored state.
+Tool calls use the standard Tool event family; lifecycle uses Run events.
+`metadata.berry` records execution identity and native event provenance. Authored
+events retain `port.message` provenance and cannot impersonate a native transition.
+Provider calls and private Step state remain excluded.
+
+The scoped reader's cursor is an existing execution-journal position. Each read projects up to eight
+journal commits; consumers keep a cursor per execution, deduplicate stable IDs
+and follow recorded child references. Each displayed value is bounded to 64 KiB;
+call arguments share 128 KiB per step. `metadata.berry.arguments/result` and
+activity evidence distinguish complete text projections from incomplete previews
+with retained Content references. An incomplete preview is never a replacement
+for an actual Tool input. Authored application events keep the existing 1 MiB
+event limit. These preview bounds apply only to attached observation; the owner
+endpoint retains complete Tool arguments/results within its existing event
+allowance. This transport adds no execution registry or domain evaluator.
+
 ## Verification
 
 `tests/ag-ui.test.ts`: official HttpAgent, tool/text/result events, preserved

@@ -1,8 +1,9 @@
+import {Notice} from '../ui/notice.tsx'
 import { useEffect, useState } from 'react'
 import { ScrollView, Text, View } from 'react-native'
 import type { Api, Observation, Page } from '../../../shared/api.ts'
-import { useTheme } from '../theme.tsx'
-import { Button } from './button.tsx'
+import { useTheme } from '../ui/theme.tsx'
+import { Button } from '../ui/button.tsx'
 import { activityRows, activityUsage, activityWait, outcomeText } from '../activity.ts'
 import { useAutoScroll } from '../scroll.ts'
 import type {Environment} from '../platform/contracts.ts'
@@ -76,8 +77,8 @@ export function Activity({api, executionId, output, close}: {api: Api; execution
       {close && <Button label="Close activity" icon="close" compact onPress={close} />}
     </View>
     <ScrollView {...scroll} accessibilityLabel="Activity history" contentContainerStyle={{padding: 18, gap: 14}}>
-      {!!error && <Text accessibilityRole="alert" style={{color: color.danger}}>{error}</Text>}
-      {!!outputError && <Text accessibilityRole="alert" style={{color: color.danger}}>{outputError}</Text>}
+      {!!error && <Notice>{error}</Notice>}
+      {!!outputError && <Notice>{outputError}</Notice>}
       {view?.input!==undefined && <View style={{gap:6}}><Text style={{color:color.muted}}>Original request</Text>
         <Text selectable numberOfLines={12} style={{color:color.ink}}>{outcomeText(view.input)}</Text></View>}
       {!!records.length && <View testID="execution-output" style={{gap: 8}}>

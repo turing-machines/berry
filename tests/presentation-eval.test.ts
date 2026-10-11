@@ -57,7 +57,7 @@ test('runnable presentation candidates do not waive the independent development 
   const directory = await mkdtemp(join(tmpdir(), 'berry-presentation-acceptance-'))
   t.after(() => rm(directory, {recursive: true, force: true}))
   const preinstalled = [{name: 'assistant', selection: {id: 'assistant', preparation: 'sha256:a'}},
-    {name: 'agent_builder', selection: {id: 'agent-builder', preparation: 'sha256:b'}}]
+    {name: 'agent-builder', selection: {id: 'agent-builder', preparation: 'sha256:b'}}]
   const installed = {name: 'presenter.agent', selection: {id: 'presenter', preparation: 'sha256:c', root: 'sha256:d'}}
   const receipt = {id: 'presenter', version: 9, root: 'sha256:d', preparation: 'sha256:c', agents: ['presenter.agent']}
   for (const [index, [outcome, agents, expected]] of ([

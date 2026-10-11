@@ -59,11 +59,11 @@ function selectedConnections(read: (ref: string) => Json, root: string, input?: 
 }
 
 export function compositionLoader(management: ContextManagement, catalog: ModelCatalog, ceiling: readonly string[] | (() => readonly string[]), code?: CodeRuntime,
-  environment: ReadonlyMap<string, string> = new Map()): CompositionLoader {
+  environment: ReadonlyMap<string, string> = new Map()) {
   const current = typeof ceiling === 'function' ? ceiling : () => ceiling
   management = contextManagement(management)
   const snapshot = new Map(environment)
-  const load: CompositionLoader = (read, root, permissions, resources, _expected, captures, connections) => {
+  const load = (...[read, root, permissions, resources, _expected, captures, connections]: Parameters<CompositionLoader>): BoundComposition => {
     const granted = Object.freeze([...current()])
     if (new Set(permissions).size !== permissions.length) throw new Error('Duplicate installation permissions')
     const denied = permissions.find(id => !granted.includes(id))
@@ -72,11 +72,11 @@ export function compositionLoader(management: ContextManagement, catalog: ModelC
     const tools = resources.filter(binding => 'tool' in binding && !modelIds.has(binding.id) && granted.includes(binding.id))
     return loadComposition(management, read, root, catalog, tools, permissions, code, true, snapshot, captures, connections)
   }
-  load.describe = (read, root) => {
+  load.describe = (...[read, root]: Parameters<NonNullable<CompositionLoader['describe']>>) => {
     const {entry, resources, interfaces} = readCompositionDefinition(read(root))
     return {...(entry === null ? {} : {entry}), ...(resources ? {resources} : {}), ...(interfaces ? {interfaces} : {})}
   }
-  load.inspect = (read, root, resources, connections) => {
+  load.inspect = (...[read, root, resources, connections]: Parameters<NonNullable<CompositionLoader['inspect']>>): CompositionRequirements | undefined => {
     const granted = Object.freeze([...current()])
     const definition = read(root)
     if (!isObject(definition) || definition.implementation !== 'composition-v1') return undefined

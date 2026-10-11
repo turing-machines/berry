@@ -15,6 +15,7 @@ import {reference} from '../machine/memory/memory.ts'
 import type {BindingContext} from '../components/contracts.ts'
 import {HostComponents} from '../composition/components.ts'
 import {Host} from '../composition/host.ts'
+import {exportBundle, importBundle} from '../machine/memory/bundle.ts'
 import {assemblyConfiguration, buildAssembly, openAssembly} from '../composition/assembly.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {Api} from '../clients/shared/api.ts'
@@ -312,9 +313,13 @@ test('verified-root reuse still observes State changes and never shares one call
 test('configured Recall views construct a real Host and serve authenticated API reads and commands for arbitrary valid installation IDs', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-recall-host-')), declaration = join(directory, 'assembly.yaml')
   const ids = ['index', 'Recall.Mixed_name-' + 'long'.repeat(20)]
-  await writeFile(declaration, stringify({packages: ids.map(id => ({package: 'berry/retained-index@2', id})),
+  await writeFile(declaration, stringify({packages: {'berry/retained-index': {version: '2'}},
     entry: null, permissions: [], limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
-  const bytes = await buildAssembly(declaration)
+  // Existing component selections can have arbitrary IDs; authoring uses package names.
+  const captured = importBundle(await buildAssembly(declaration))
+  const initial = captured.memory.get(captured.root) as Record<string, Json>
+  const bytes = exportBundle(captured.memory, captured.memory.put({...initial,
+    packages: ids.map(id => ({package: 'berry/retained-index@2', id}))}))
   const components = await new HostComponents(undefined, undefined, assemblyConfiguration(bytes)).open()
   let host: Host | undefined
   const {machine} = await openAssembly(new MemoryStore(), bytes, components, {}, async () => {throw new Error('Unexpected network')}, components.code)

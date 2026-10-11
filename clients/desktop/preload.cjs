@@ -6,6 +6,7 @@ const connect = async (channel, ...args) => {
 }
 
 contextBridge.exposeInMainWorld('berry', Object.freeze({
+  chrome: Object.freeze({platform: process.platform, colors: value => ipcRenderer.invoke('view:colors', value)}),
   view: JSON.parse(Buffer.from(process.argv.find(value => value.startsWith('--berry-view='))?.slice('--berry-view='.length) ?? '', 'base64').toString('utf8')),
   savedConnection: () => ipcRenderer.invoke('view:connection'),
   saveConnection: (connection, identity) => ipcRenderer.invoke('view:save', connection, identity),

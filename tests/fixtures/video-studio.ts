@@ -4,6 +4,8 @@ import {join, resolve} from 'node:path'
 import {createReadStream} from 'node:fs'
 import {stringify} from 'yaml'
 import {HostComponents} from '../../composition/components.ts'
+import {distribution} from '../../composition/distribution.ts'
+import {FFmpegComponent} from '../../components/ffmpeg/component.ts'
 import {buildAssembly, openAssembly, assemblyConfiguration} from '../../composition/assembly.ts'
 import {buildManifest, localBuildInput} from '../../composition/build.ts'
 import {FileStore} from '../../adapters/stores/file.ts'
@@ -18,13 +20,15 @@ import type {SecretsSnapshot} from '../../machine/secrets.ts'
 // Actual authored conversation, acquired media package and shared Services.
 // Only text-model responses are controlled; no generation Tool is invoked.
 export async function videoStudioFixture(directory: string, media: {film: string; clip: string; music?: string; image?: string}, origin: string) {
+  const ffmpegPackage = distribution.selector(FFmpegComponent.package.id, FFmpegComponent.package.revision)
+  assert.ok(ffmpegPackage, 'The installed FFmpeg implementation must be published in the distribution')
   const workspace = join(directory, 'workspace'), state = join(directory, 'machine.sqlite'), declaration = join(directory, 'assembly.yaml')
   await mkdir(workspace, {recursive: true})
   const grants = ['get_machine', 'get_instance_state', 'set_instance_state', 'get_context', 'read_file', 'inspect_file',
     ...Object.values(videoStudioConnections), 'openrouter-jev', 'openrouter-gpt-6-luna', 'openrouter-gpt-6-luna-stream']
   await writeFile(declaration, stringify({entry: null, capabilities: ['get_instance_state', 'set_instance_state', 'get_context'],
-    packages: [{package: 'berry/vault@1'}, {package: 'berry/local-computer@2'}, {package: 'berry/retained-files@2'}, {package: 'berry/openrouter@2'},
-      {package: 'berry/ffmpeg@1', dependencies: {computer: 'computer'}, config: {ffmpeg: process.execPath, ffprobe: process.execPath}}],
+    packages: {'berry/vault': {version: '1'}, 'berry/local-computer': {version: '2'}, 'berry/retained-files': {version: '2'}, 'berry/openrouter': {version: '2'},
+      [ffmpegPackage.slice(0, ffmpegPackage.lastIndexOf('@'))]: {version: ffmpegPackage.slice(ffmpegPackage.lastIndexOf('@') + 1), dependencies: {computer: 'computer'}, config: {ffmpeg: process.execPath, ffprobe: process.execPath}}},
     permissions: [], models: {preference: ['openrouter-gpt-6-luna-stream', 'openrouter-gpt-6-luna']},
     limits: {calls: 160, steps: 640, concurrency: 4, timeout: 300000}}))
   const assembly = await buildAssembly(declaration), requests: any[] = []
@@ -60,10 +64,10 @@ export async function videoStudioFixture(directory: string, media: {film: string
     const snapshot = await channel('components').read(signal()) as ComponentSnapshot
     await channel('components').send({action: 'permissions', version: snapshot.permissions.selected.version, permissions: grants}, signal())
     await close(); owner = await open()
-    const root = await owner.machine.prepare(await buildManifest(resolve('bundles/video-studio/manifest.yaml'), localBuildInput), grants, videoStudioConnections)
+    const root = await owner.machine.prepare(await buildManifest(resolve('bundles/video-studio/package.yaml'), localBuildInput), grants, videoStudioConnections)
     await owner.machine.selectInstallation('video-studio', 0, root)
     const agents = new Agents(owner.machine, {limits: {calls: 160, steps: 640, concurrency: 4, timeout: 300000}}, new SystemClock())
-    const listed = agents.list().find(agent => agent.name === 'video_studio')!
+    const listed = agents.list().find(agent => agent.name === 'video-studio')!
     assert.equal(listed.conversation, true); assert.equal(listed.available, true)
     const id = await agents.open(listed.id)
     const retain = async (path: string, mediaType: string, filename: string) => (await retainFile(value => owner.machine.retain(value), createReadStream(path), {mediaType, filename})).file

@@ -1,7 +1,7 @@
 models:
   preference:
     - openrouter-jev
-entry: feedback_probe
+entry: eval/model-feedback
 permissions:
   - get_context
   - install_agent
@@ -13,8 +13,6 @@ limits:
   timeout: 60000
 capabilities:
   - get_context
-  # Compile the unchanged routing module's complete exports. The probe's
-  # permissions above remain limited to its classifier and delivery witness.
   - get_machine
   - list_executions
   - start_execution
@@ -24,8 +22,11 @@ capabilities:
   - show_ui
   - install_agent
 packages:
-  - package: berry/openrouter@2
-  - id: feedback_probe
-    package: ./model-feedback/manifest.yaml
-  - id: delivered_sample
-    package: ./model-feedback/sample.yaml
+  berry/openrouter:
+    version: "2"
+  eval/model-feedback:
+    version: "1"
+    source: ./model-feedback/package.yaml
+  eval/feedback-sample:
+    version: "1"
+    source: ./model-feedback/sample/package.yaml

@@ -11,7 +11,7 @@ export default scenario({id: 'assistant-work', version: '2', boundary: 'api', mo
   async run(context) {
     const seed = Number(context.input.seed ?? 1)
     assert.ok(Number.isSafeInteger(seed) && seed > 0 && seed < 1000000)
-    const driver = await MachineDriver.open(context, 'assemblies/assistant.yaml')
+    const driver = await MachineDriver.open(context, 'assemblies/assistant/machine.yaml')
     const rows = Array.from({length: 180}, (_, index) => ({id: 'row-' + index, team: ['cedar', 'birch', 'maple'][index % 3]!, cents: 100 + (seed * 17 + index * 31) % 2000}))
     const files: Record<string, string> = {...Object.fromEntries(Array.from({length: 6}, (_, index) => ['input/part-' + index + '.json', JSON.stringify(rows.slice(index * 30, index * 30 + 30))])),
       'secondary/input.json': JSON.stringify({values:[seed,7,19]}),

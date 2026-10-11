@@ -13,7 +13,7 @@ import { buildAssembly, openAssembly, checkAssembly } from '../composition/assem
 // same policy without filling a production-sized model window.
 const [mode, directory, executionId] = process.argv.slice(2)
 const timeout = 900_000
-const model = 'deepseek/deepseek-v4-flash'
+const model = 'x-ai/grok-4.7'
 if (mode === 'worker') {
   if (!directory || !process.env.OPENROUTER_API_KEY) throw new Error('Missing worker inputs')
   const state = join(directory, 'machine.sqlite')
@@ -59,13 +59,11 @@ if (mode === 'worker') {
   writeFileSync(join(project, 'sum.test.mjs'), testSource)
   writeFileSync(join(directory, 'main.md'), readFileSync('bundles/workspace/main.md', 'utf8')
     .replace('max_tokens: 120000', 'max_tokens: 1000'))
-  writeFileSync(join(directory, 'manifest.yaml'), stringify({package: {name: 'test/workspace-context', version: '1'},
-    agents: {'workspace-task': {title: 'Workspace task', description: 'Exercise workspace work and retained context.', entry: 'workspace-task'}},
-    imports: [{name: 'compaction', manifest: resolve('bundles/compaction/manifest.yaml'), export: 'compaction'}]}))
-  writeFileSync(join(directory, 'assembly.yaml'), stringify({ models: { preference: ['openrouter-deepseek-flash'] },
+  writeFileSync(join(directory, 'package.yaml'), stringify({kind: 'agent', name: 'test/workspace-context', version: '1', title: 'Workspace task', description: 'Exercise workspace work and retained context.', entry: 'workspace-task', imports: [{name: 'compaction', manifest: resolve('bundles/compaction/package.yaml'), export: 'compaction'}]}))
+  writeFileSync(join(directory, 'assembly.yaml'), stringify({ models: { preference: ['openrouter-grok-4.7'] },
     capabilities: ['create_directory', 'list_directory', 'read_text_file', 'read_media_file', 'write_file', 'edit_file', 'exec', 'write_stdin'],
-    packages: [{package: 'berry/local-computer@2'}, {package: 'berry/openrouter@2'}, {id: 'workspace-task', package: './manifest.yaml'}], entry: 'workspace-task',
-    permissions: ['openrouter-deepseek-flash', 'create_directory', 'list_directory', 'read_text_file', 'read_media_file', 'write_file', 'edit_file', 'exec', 'write_stdin'],
+    packages: {"berry/local-computer": {version: "2"}, "berry/openrouter": {version: "2"}, "test/workspace-context": {version: "1", source: './package.yaml'}}, entry: "test/workspace-context",
+    permissions: ['openrouter-grok-4.7', 'create_directory', 'list_directory', 'read_text_file', 'read_media_file', 'write_file', 'edit_file', 'exec', 'write_stdin'],
     limits: { calls: 48, steps: 72, concurrency: 2, timeout } }))
   const run = (name: string, id?: string) => {
     const result = spawnSync(process.execPath, [resolve('scripts/context-live.ts'), 'worker', directory, ...(id ? [id] : [])],

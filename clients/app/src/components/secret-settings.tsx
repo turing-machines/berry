@@ -1,5 +1,7 @@
+import {Notice} from '../ui/notice.tsx'
 import {useState} from 'react'
-import {ActivityIndicator, Text, TextInput, View} from 'react-native'
+import {ActivityIndicator, Text, View} from 'react-native'
+import {TextField} from '../ui/text-field.tsx'
 import {Ionicons} from '@expo/vector-icons'
 import type {Api} from '../../../shared/api.ts'
 import type {SecretsSnapshot, SecretObservation, SecretStoreObservation} from '../../../../machine/secrets.ts'
@@ -7,8 +9,8 @@ import {validSecretName} from '../../../../machine/secret-names.ts'
 import {useResource} from '../resource.ts'
 import {readSecrets} from '../../../../server/observations.ts'
 
-import {useTheme} from '../theme.tsx'
-import {Button} from './button.tsx'
+import {useTheme} from '../ui/theme.tsx'
+import {Button} from '../ui/button.tsx'
 import {ConfigurationForm} from './configuration-form.tsx'
 
 export function SecretSettings({api}: {api: Api}) {
@@ -51,7 +53,7 @@ export function SecretSettings({api}: {api: Api}) {
     {editing && data ? <SecretEditor key={editing === 'new' ? 'new' : editing.id} api={api} snapshot={data} connected={connected}
       initial={editing === 'new' ? undefined : editing} onSaved={() => setEditing(undefined)} onCancel={() => setEditing(undefined)} />
       : <View style={{alignItems: 'flex-start'}}><Button label="Add credential" icon="add-outline" primary disabled={busy || !connected || !data?.stores.some(store => store.available)} onPress={() => {setEditing('new'); setRemoving(undefined)}} /></View>}
-    {!!error && <Text accessibilityRole="alert" style={{color: color.danger}}>{error}</Text>}
+    {!!error && <Notice>{error}</Notice>}
   </View>
 }
 
@@ -70,23 +72,19 @@ export function SecretEditor({api, snapshot, connected, initial, suggestedName, 
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [linking, setLinking] = useState(false)
   const observed = snapshot.stores.find(current => current.id === store?.id && current.identity === store.identity)
   const stale = observed?.revision !== revision, collision = !initial && snapshot.entries.some(entry => entry.name === name || entry.id === name)
-  const style = {color: color.ink, backgroundColor: color.panel, borderColor: color.border, borderWidth: 1, borderRadius: 10, padding: 12}
   return <View style={{gap: 12, padding: 20, borderColor: color.border, borderWidth: 1, borderRadius: 16, backgroundColor: color.surface}}>
     <Text style={{color: color.ink, fontSize: 16, fontWeight: '600'}}>{initial ? 'Replace a saved key' : 'Add a credential'}</Text>
     {!initial && snapshot.stores.length > 1 && <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 6}}>{snapshot.stores.map(candidate =>
       <Button key={candidate.id} label={candidate.name} selected={store?.id === candidate.id} disabled={busy || !candidate.available} onPress={() => {setStore(candidate); setRevision(candidate.revision); setItem(''); setValue('')}} />)}</View>}
     <Text style={{color: color.secondary}}>{store?.name ?? 'No storage available'}</Text>
-    <Text style={{color: color.secondary}}>Name</Text>
-    <TextInput accessibilityLabel="Credential name" placeholder="OPENROUTER_API_KEY" placeholderTextColor={color.muted} autoCapitalize="characters" autoCorrect={false}
-      value={name} onChangeText={setName} editable={!initial && !busy && connected} style={style} />
-    {!initial && <Text style={{color: color.secondary}}>Use a descriptive name such as OPENROUTER_API_KEY or WORK_API_TOKEN.</Text>}
-    {collision && <Text style={{color: color.danger}}>This name is already saved. Choose another name or replace the existing key.</Text>}
+    <TextField label="Name" accessibilityLabel="Credential name" placeholder="OPENROUTER_API_KEY" autoCapitalize="characters" autoCorrect={false}
+      value={name} onChangeText={setName} editable={!initial && !busy && connected}
+      description={!initial ? 'Use a descriptive name such as OPENROUTER_API_KEY or WORK_API_TOKEN.' : undefined}
+      error={collision ? 'This name is already saved. Choose another name or replace the existing key.' : undefined} />
     {!initial && !!store?.entries.length && store.writable && <Button label={linking ? 'Create a new key' : 'Use an existing store item'} disabled={busy || !connected} onPress={() => {setLinking(!linking); setValue('')}} />}
     {store?.writable && !linking ? <>
-      <Text style={{color: color.secondary}}>Key value</Text>
-      <TextInput accessibilityLabel="Credential value" placeholder="Paste your key" placeholderTextColor={color.muted} secureTextEntry autoCapitalize="none" autoCorrect={false} value={value} onChangeText={setValue} editable={!busy && connected} style={style} />
-      <Text style={{color: color.secondary}}>Description · Optional</Text>
-      <TextInput accessibilityLabel="Credential description" placeholder="What is this key for?" placeholderTextColor={color.muted} value={hint} onChangeText={setHint} editable={!busy && connected} style={style} />
+      <TextField label="Key value" accessibilityLabel="Credential value" placeholder="Paste your key" secureTextEntry autoCapitalize="none" autoCorrect={false} value={value} onChangeText={setValue} editable={!busy && connected} />
+      <TextField label="Description · Optional" accessibilityLabel="Credential description" placeholder="What is this key for?" value={hint} onChangeText={setHint} editable={!busy && connected} />
       <Text style={{color: color.secondary}}>Allowed destinations</Text>
       <ConfigurationForm schema={{type: 'array', minItems: 1, maxItems: 32, items: {type: 'string'}, description: 'Exact destinations permitted to use this credential.'}}
         label="Credential destinations" value={uses} onChange={next => setUses(next as string[])} disabled={busy || !connected} />
@@ -107,7 +105,7 @@ export function SecretEditor({api, snapshot, connected, initial, suggestedName, 
         void api.resource('secrets', AbortSignal.timeout(30000), command).then(() => {setValue(''); onSaved(initial?.id ?? name)})
           .catch(() => {setValue(''); setError('The credential was not confirmed. Refresh the store and inspect the saved reference before submitting another value.')}).finally(() => setBusy(false))
       }} /><Button label="Cancel credential changes" disabled={busy} onPress={() => {setValue(''); onCancel()}} /></View>
-    {!!error && <Text accessibilityRole="alert" style={{color: color.danger}}>{error}</Text>}
+    {!!error && <Notice>{error}</Notice>}
   </View>
 }
 
@@ -117,10 +115,9 @@ export function ComponentCredentialField({api, snapshot, connected, value, desti
   const {color} = useTheme(), [adding, setAdding] = useState(false)
   const selected = snapshot?.entries.find(entry => entry.id === value)
   if (managed) return <View style={{gap: 8}}>
-    <Text style={{color: color.secondary}}>Choose a unique credential name. The component stores and updates its value when you connect.</Text>
-    <TextInput accessibilityLabel="Managed credential reference" value={value} onChangeText={onChange} editable={connected}
-      placeholder={suggestedName ?? 'CONNECTION_CREDENTIAL'} placeholderTextColor={color.muted}
-      style={{color: color.ink, borderColor: color.border, borderWidth: 1, borderRadius: 10, padding: 12}} />
+    <TextField accessibilityLabel="Managed credential reference" value={value} onChangeText={onChange} editable={connected}
+      placeholder={suggestedName ?? 'CONNECTION_CREDENTIAL'}
+      description="Choose a unique credential name. The component stores and updates its value when you connect." />
     {selected && <Text style={{color: color.secondary}}>Saved credential: {selected.name}</Text>}
   </View>
   return <View style={{gap: 8}}>

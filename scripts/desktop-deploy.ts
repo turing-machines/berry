@@ -24,8 +24,8 @@ function safePath(root: string, relative: string, checked?: Set<string>): string
   return current
 }
 
-function hashFile(file: string): string {
-  const handle = openSync(file, 'r'), hash = createHash('sha256'), buffer = Buffer.allocUnsafe(1024 * 1024)
+function hashFile(file: string, buffer = Buffer.allocUnsafe(1024 * 1024)): string {
+  const handle = openSync(file, 'r'), hash = createHash('sha256')
   try {
     for (;;) {
       const length = readSync(handle, buffer)
@@ -38,6 +38,7 @@ function hashFile(file: string): string {
 // Run once on the local completed build, never by traversing the installation.
 export function writeDesktopManifest(source: string): void {
   const files: Record<string, string> = Object.create(null)
+  const buffer = Buffer.allocUnsafe(1024 * 1024)
   const visit = (directory: string) => {
     for (const entry of readdirSync(join(source, directory), { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
       const file = directory ? `${directory}/${entry.name}` : entry.name
@@ -45,7 +46,7 @@ export function writeDesktopManifest(source: string): void {
       if (reserved.includes(file)) throw new Error('Desktop build contains an unfinished deployment')
       if (entry.isSymbolicLink()) throw new Error(`Desktop source cannot contain symbolic links: ${file}`)
       if (entry.isDirectory()) visit(file)
-      else if (entry.isFile()) files[file] = hashFile(join(source, file))
+      else if (entry.isFile()) files[file] = hashFile(join(source, file), buffer)
       else throw new Error('Unexpected desktop distribution entry')
     }
   }
@@ -118,7 +119,24 @@ export function inspectDesktop(source: string): string {
   const files = manifest(JSON.parse(content))
   for (const required of ['Berry.exe', 'resources/app.asar', 'resources/runtime/host/composition/runtime-compatibility.ts'])
     if (!files[required]) throw new Error('Desktop candidate is incomplete: ' + required)
+  const checked = new Set<string>(), buffer = Buffer.allocUnsafe(1024 * 1024)
   for (const [file, digest] of Object.entries(files))
-    if (hashFile(safePath(source, file)) !== digest) throw new Error('Desktop candidate hash mismatch: ' + file)
+    if (hashFile(safePath(source, file, checked), buffer) !== digest) throw new Error('Desktop candidate hash mismatch: ' + file)
   return 'sha256:' + createHash('sha256').update(content).digest('hex')
+}
+
+// Borrow only named build inputs. Return the verified bytes themselves so a
+// caller cannot accidentally consume a second, unverified read. This receipt
+// qualifies these inputs, not the integrity of the whole installed application.
+export function readDesktopInputs(source: string, names: readonly string[]) {
+  if (lstatSync(source).isSymbolicLink()) throw new Error('Desktop path cannot be a symbolic link')
+  const content = readFileSync(safePath(source, manifestName)), files = manifest(JSON.parse(content.toString('utf8')))
+  const checked = new Set<string>(), inputs: Record<string, Buffer> = Object.create(null)
+  for (const name of names) {
+    if (!Object.hasOwn(files, name)) throw new Error('Desktop input is absent from manifest: ' + name)
+    const bytes = readFileSync(safePath(source, name, checked))
+    if (createHash('sha256').update(bytes).digest('hex') !== files[name]) throw new Error('Desktop input hash mismatch: ' + name)
+    inputs[name] = bytes
+  }
+  return {identity: 'sha256:' + createHash('sha256').update(content).digest('hex'), inputs}
 }

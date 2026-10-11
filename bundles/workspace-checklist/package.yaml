@@ -1,0 +1,12 @@
+kind: agent
+name: berry/workspace-checklist
+version: "1"
+title: Workspace Checklist
+description: List the task's requirements first, complete it, observe each item
+  independently of the work's own account, and repair unmet items for up to two
+  rounds.
+entry: workspace-checklist
+imports:
+  - name: run
+    manifest: ../workspace-verify/package.yaml
+    export: workspace-checklist

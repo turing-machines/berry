@@ -93,7 +93,7 @@ Revision 6 adds optional `taskMaxSeconds` from 1 to 1,860, no greater than
 `maxSeconds`. Omission retains the original 300-second task Tool contract and
 complete Target. A longer task allowance is an explicit installation selection
 with a distinct Target, not an automatic extension of old work. The
-[Gemini call assembly](../../assemblies/gemini-call.yaml) selects 1,860 seconds
+[Gemini call assembly](../../examples/machines/gemini-call/machine.yaml) selects 1,860 seconds
 for a 30-minute input allowance plus setup/cleanup. BrowserAudio also observes
 the original execution/source deadline and ICE expiration. Model checkpoints
 never reopen this transport or its microphone.

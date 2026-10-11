@@ -42,7 +42,7 @@ const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {o
   } catch (error) { requests.push({model, status: null, elapsedMs: Date.now() - started}); throw error }
 }, selected)
 const paths = ['tests/fixtures/communication/main.md', 'tests/fixtures/communication/developer.md',
-  ...['route', 'choice', 'messaging'].map(name => `bundles/assistant/${name}.md`)]
+  ...['route', 'routing/choice', 'messaging'].map(name => `bundles/assistant/${name}.md`)]
 const bytes = buildComposition(paths.map(path => ({path, content: readFileSync(path, 'utf8')})), 'coordinator', ['developer'], [...communicationNames, 'get_context', 'get_machine'])
 writeFileSync(join(directory, 'composition.bundle'), bytes)
 const graph = importBundle(bytes), grants = [...communicationNames, 'get_context', 'get_machine', ...selected, 'coordinator', 'developer', 'route_request', 'route_choice']

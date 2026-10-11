@@ -1,9 +1,0 @@
-package:
-  name: example/greeting
-  version: 1.0.0
-  description: A portable greeting release.
-agents:
-  echo:
-    title: Echo
-    description: Return a named message without model inference.
-    entry: echo

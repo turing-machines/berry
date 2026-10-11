@@ -18,7 +18,7 @@ export default scenario({
   async run(context) {
     const kind = context.input.kind
     if (kind !== 'spreadsheet' && kind !== 'knowledge' && kind !== 'planning') throw new Error('Office workflow requires kind: spreadsheet, knowledge or planning')
-    const driver = await MachineDriver.open(context, 'assemblies/agent-builder.yaml')
+    const driver = await MachineDriver.open(context, 'examples/machines/agent-builder/machine.yaml')
     await writeFiles(context, {'samples/spend.csv': 'date,category,amount,currency\n2026-01-01,Food,12.50,USD\n2026-01-02,Travel,4.25,USD\n',
       'samples/policies/leave.txt': 'Published: 2025-01-01\nAnnual leave is 20 days.\n'})
     const delivered = await deliver(context, driver, await openBuilder(context, driver), 'create', goals[kind], names[kind])

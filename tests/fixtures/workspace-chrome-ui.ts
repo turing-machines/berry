@@ -1,0 +1,54 @@
+import type {Page, expect as Expect} from '../../clients/app/node_modules/@playwright/test/index.js'
+
+// Shared browser/packaged acceptance: real layout and keyboard behavior.
+export async function workspaceChromeUI(page: Page, expect: typeof Expect) {
+  const composer = page.getByRole('textbox', {name: 'Message', exact: true})
+  await expect(composer).toBeEditable()
+  await expect(page.locator('#workspace-header:visible')).toHaveCount(0)
+  await expect(page.getByTestId('window-title')).toHaveText('chat')
+  await expect(page).toHaveTitle('chat · Berry')
+  await expect(page.getByTestId('taskbar-open-views').getByText('chat 2', {exact: true})).toHaveCount(0)
+  for (const width of [1180, 640, 390]) {
+    await page.setViewportSize({width, height: 900})
+    const content = page.getByTestId('conversation-welcome-content')
+    await expect(content).toBeVisible()
+    await expect.poll(async () => {
+      const inner = await content.boundingBox(), outer = await page.getByTestId('conversation-history').boundingBox()
+      return inner && outer ? Math.abs(inner.x + inner.width / 2 - outer.x - outer.width / 2) : 999
+    }).toBeLessThanOrEqual(5)
+    const bar = await page.locator('#window-bar').boundingBox(), trigger = await page.getByRole('button', {name: 'Agent menu'}).boundingBox()
+    expect(trigger!.y).toBeGreaterThanOrEqual(bar!.y)
+    expect(trigger!.x).toBeLessThan(width / 2)
+    const toggle = await page.getByTestId('auxiliary-toggle').boundingBox()
+    expect(toggle!.x + toggle!.width).toBeLessThanOrEqual(width)
+    expect(toggle!.x).toBeGreaterThan(width / 2)
+  }
+  await page.setViewportSize({width: 1180, height: 900})
+  const menu = page.getByRole('button', {name: 'Agent menu', exact: true})
+  await menu.focus(); await page.keyboard.press('ArrowDown')
+  await expect(page.getByRole('menuitemcheckbox', {name: 'Activity', exact: true})).toBeFocused()
+  await expect(page.getByRole('menuitemcheckbox', {name: 'Activity', exact: true})).not.toBeChecked()
+  await expect(page.getByRole('menuitem', {name: 'Close agent', exact: true})).toHaveCount(0)
+  await page.keyboard.press('Escape'); await expect(menu).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Tab')
+  await expect(page.getByRole('menu', {name: 'Agent options', exact: true})).toHaveCount(0)
+  await expect(menu).not.toBeFocused()
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false)
+  if (await page.evaluate(() => !!(window as unknown as {berry?: {chrome?: unknown}}).berry?.chrome)) {
+    await page.setViewportSize({width: 390, height: 320})
+    await menu.click()
+    const bounds = await page.getByRole('menu', {name: 'Agent options', exact: true}).boundingBox()
+    const bar = await page.locator('#window-bar').boundingBox()
+    expect(bounds!.y).toBeGreaterThanOrEqual(bar!.y + bar!.height)
+    expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(320)
+    await page.keyboard.press('End')
+    await expect(page.getByRole('menuitem').last()).toBeFocused()
+    await page.keyboard.press('Escape')
+    await page.setViewportSize({width: 1180, height: 900})
+  }
+  await page.getByRole('button', {name: 'Show auxiliary panel', exact: true}).click()
+  await expect(page.locator('#workspace-dock:visible')).toBeVisible()
+  await page.getByRole('button', {name: 'Hide auxiliary panel', exact: true}).click()
+  await expect(page.locator('#workspace-dock:visible')).toHaveCount(0)
+}

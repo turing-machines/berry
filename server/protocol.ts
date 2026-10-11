@@ -3,6 +3,7 @@ import type {Call, Outcome, Target} from '../machine/control/call.ts'
 import type {ExecutionView} from '../machine/control/execution.ts'
 import type {Installation, InstallationSelection, InstallationReview, CompositionDescription, CompositionRequirements} from '../machine/installations.ts'
 import type {PackageDefinition, AgentDeclarations} from '../machine/package.ts'
+import {isAgentWelcome, type AgentWelcome} from '../machine/agent-welcome.ts'
 import type {PortRecord} from '../machine/ports/port.ts'
 import type {UpdateReview} from '../machine/updates.ts'
 import type {ConversationSettings} from '../machine/agents.ts'
@@ -17,9 +18,11 @@ export type ExecutionStatus = Readonly<{id: string; instanceId: string; status: 
   port?: Readonly<{input: boolean; output: boolean}>;
   calls: readonly Readonly<{id: string; target: Target | null}>[]; previousExecutionId?: string}>
 export type Agent = Readonly<{id: string; target: string; name: string; title?: string; description: string;
+  welcome?: AgentWelcome;
   conversation: boolean; acceptsEmptyInput?: boolean; available: boolean; reason?: string;
   executionId?: string; instanceId?: string; selection?: InstallationSelection}>
 export type Instance = Readonly<{id: string; target: string; name: string; title?: string; description: string;
+  welcome?: AgentWelcome;
   agentId?: string; executionId: string; conversation: boolean; available: boolean; reason?: string;
   startedAt: number; updatedAt: number; revision: number; preview: string; acceptsInput: boolean;
   status: 'running' | 'idle' | 'terminated' | 'unknown'; outcome: Outcome | null; waitingInput: boolean}>
@@ -39,7 +42,7 @@ export type Observation = Readonly<{executionId: string; entry: string; input?: 
   position?: Readonly<{target: Target; input: string | null; offset: number}>;
   status: ExecutionState; outcome: Outcome | null; waitingInput: boolean; cursor: number; more: boolean;
   calls: readonly Readonly<{executionId: string; parentCallId: string | null; id: string; name: string | null;
-    kind: 'tool' | 'step' | null; childId: string | null; recoveries?: number; attempts?: Call['attempts']; retry?: Call['retry'];
+    kind: 'tool' | 'step' | null; childId: string | null; rejected?: true; async?: true; recoveries?: number; attempts?: Call['attempts']; retry?: Call['retry'];
     status: 'running' | 'pending' | Outcome['status']; args?: Json; outcome?: Outcome;
     progress?: Readonly<{sequence: number; content: Json}>;
     usage?: Readonly<{input_tokens: number | null; output_tokens: number | null; reasoning_tokens: number | null}>}>[]}>
@@ -85,6 +88,7 @@ function agent(value: unknown): boolean {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const item = value as Record<string, unknown>
   return id(item.id) && id(item.target) && id(item.name) && string(item.description) && optional(item.title, string)
+    && optional(item.welcome, isAgentWelcome)
     && typeof item.conversation === 'boolean' && typeof item.available === 'boolean'
     && optional(item.acceptsEmptyInput, value => typeof value === 'boolean') && optional(item.reason, string)
     && optional(item.executionId, id) && optional(item.instanceId, id) && optional(item.selection, selection)

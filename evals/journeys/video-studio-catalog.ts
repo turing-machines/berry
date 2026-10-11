@@ -26,7 +26,7 @@ export default async function run(session: DesktopSession) {
     assert.ok(configuration.bundles.includes('example/video-studio@1'))
     const root = await api.resource('configuration', signal, {action: 'capture', package: 'example/video-studio@1'}) as {root: string}
     const inspection = await api.inspectBundle(root.root, signal)
-    assert.equal(inspection.package.agents!.video_studio!.title, 'Video Studio')
+    assert.equal(inspection.package.agents!['video-studio']!.title, 'Video Studio')
     assert.ok(!(await api.targets(signal)).some(target => target.id === 'video.image'))
     await session.evidence.save(name + '.png', await page.screenshot(), 'image/png')
     await dialog.getByRole('button', {name: 'Discard proposal', exact: true}).click()

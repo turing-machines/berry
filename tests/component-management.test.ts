@@ -94,10 +94,10 @@ test('a managed machine opens without model credentials and installs its absent 
   const {buildAssembly, openAssembly} = await import('../composition/assembly.ts')
   const {stringify} = await import('yaml')
   const directory = await mkdtemp(join(tmpdir(), 'berry-no-provider-'))
-  await writeFile(join(directory, 'manifest.yaml'), 'package: {name: test/reply, version: "1"}\nagents: {reply: {title: Test agent, description: Controlled application fixture, entry: reply}}\n')
+  await writeFile(join(directory, 'package.yaml'), "kind: agent\nname: test/reply\nversion: \"1\"\ntitle: Test agent\ndescription: Controlled application fixture\nentry: reply\n")
   await writeFile(join(directory, 'reply.md'), '---\nname: reply\ndescription: Controlled optional-model default\nmodel: {provider: openrouter, id: openai/gpt-6-luna}\n---\nReply to the supplied input.\n')
   await writeFile(join(directory, 'assembly.yaml'), stringify({models: {preference: ['openrouter-gpt-6-luna-routed']},
-    capabilities: [], packages: [{package: 'berry/openrouter@2'}, {id: 'assistant', package: './manifest.yaml'}], entry: 'assistant', permissions: ['openrouter-gpt-6-luna-routed'],
+    capabilities: [], packages: {'berry/openrouter': {version: '2'}, 'test/reply': {version: '1', source: './package.yaml'}}, entry: 'test/reply', permissions: ['openrouter-gpt-6-luna-routed'],
     limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
   const bytes = await buildAssembly(join(directory, 'assembly.yaml'))
   const store = new MemoryStore(), host = await new HostComponents(undefined, undefined, {packages: [], capabilities: []}).open()
@@ -108,14 +108,14 @@ test('a managed machine opens without model credentials and installs its absent 
   assert.equal(machine.selections.length, 1)
   assert.equal(machine.selections[0]!.preparation, undefined)
   assert.equal(machine.executions.length, 0)
-  assert.deepEqual(opened.machine.pendingInstallations.map(item => item.selection.id), ['assistant'])
+  assert.deepEqual(opened.machine.pendingInstallations.map(item => item.selection.id), ['test/reply'])
   assert.ok(host.channels(machine).some(resource => resource.name === 'components'))
   const originalId = machine.id
   await host.release(machine); await machine.close()
   machine = (await openAssembly(new MemoryStore(await Array.fromAsync(store.read())), bytes, host, {openrouter: 'controlled-not-dispatched'}, noNetwork, host.code)).machine
   assert.equal(machine.id, originalId)
   assert.equal(machine.selections.length, 1)
-  assert.equal(machine.selections[0]!.id, 'assistant')
+  assert.equal(machine.selections[0]!.id, 'test/reply')
   assert.equal(machine.executions.length, 0)
 })
 
