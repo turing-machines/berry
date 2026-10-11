@@ -165,20 +165,40 @@ export default async function run(session: DesktopSession, input: ReferenceTrial
         const pending = originalProject.pending
         assert.equal(pending.kind, 'clip'); assert.equal(pending.role, 'clip')
         assert.equal(pending.index, originalProject.shots.length)
-        assert.equal(pending.higgsfield?.phase, 'collecting')
-        assert.equal(pending.higgsfield.submission.id, pending.higgsfield.jobId)
-        let confirmations = 0
+        const operation = pending.higgsfield
+        assert.ok(operation && ['prepared', 'collecting'].includes(operation.phase))
+        const prepared = operation.phase === 'prepared'
+        if (prepared) {
+          for (const key of ['jobId', 'submission', 'quote', 'upload']) assert.equal(Object.hasOwn(operation, key), false)
+          assert.ok(operation.mediaId && operation.uploadReceipt?.accepted && operation.uploadReceipt.status === 200)
+          assert.deepEqual(operation.uploadReceipt.file, operation.reference)
+        } else assert.equal(operation.submission.id, operation.jobId)
+        let confirmations = 0, quotations = 0
         for (const call of held.calls.values()) {
           if (call.target?.id !== originalProject.videoProvider.connection || !call.args) continue
           const args = object(await held.history.value(call.args)), outcome = held.outcomes.get(call.id)
-          if (args.action !== 'call' || args.tool !== 'generate_video' || outcome?.status !== 'completed') continue
+          if (args.action !== 'call' || args.tool !== 'generate_video') continue
+          if (prepared) {
+            assert.equal(typeof args.arguments, 'string')
+            const params = object(JSON.parse(args.arguments as string)).params
+            assert.ok(isObject(params)); assert.equal(params.get_cost, true, 'Prepared recovery cannot repeat a submitted or unknown generation')
+            assert.deepEqual(params, {...operation.request.params, medias: [{value: operation.mediaId, role: 'start_image'}], get_cost: true})
+            assert.equal(outcome?.status, 'completed')
+          }
+          if (outcome?.status !== 'completed') continue
           const parts = object(outcome.content).parts
           assert.ok(Array.isArray(parts) && isObject(parts[0]) && typeof parts[0].text === 'string')
           const response = JSON.parse(parts[0].text).result?.structuredContent
+          if (prepared) {
+            assert.equal(response?.notice?.type, 'preset_recommendation')
+            assert.equal(response?.results?.length ?? 0, 0); assert.equal(response?.cost, undefined)
+            quotations++
+          }
           confirmations += response?.results?.filter((job: {id: string; model: string; type: string}) =>
             job.id === pending.higgsfield.jobId && job.model === pending.higgsfield.model && job.type === 'video').length ?? 0
         }
-        assert.equal(confirmations, 1, 'Recovery requires the original accepted video submission, not only a project-shaped claim')
+        if (prepared) assert.equal(quotations, 1, 'Prepared recovery requires the original quote-only refusal and no submitted generation')
+        else assert.equal(confirmations, 1, 'Recovery requires the original accepted video submission, not only a project-shaped claim')
       }
       assert.equal(originalProject.brief, input.request)
       assert.equal(originalProject.seconds, input.durationSeconds)

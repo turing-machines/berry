@@ -16,7 +16,7 @@ import type {Binding} from '../machine/control/step.ts'
 // Runs the shipped worker, its authored provider module and Native's actual
 // captured load_tool interfaces. Only external services and media encoding are
 // controlled here; real transport/media qualification is a separate journey.
-for (const scenario of ['text', 'image', 'input-preview', 'final-input-preview', 'foreign-job', 'foreign-model', 'seedance', 'invalid-bool', 'invalid-parameter', 'missing-upload', 'unknown-upload', 'unknown-submit', 'failed-job', 'collect-failure', 'credit-cap'] as const)
+for (const scenario of ['text', 'image', 'input-preview', 'final-input-preview', 'foreign-job', 'foreign-model', 'seedance', 'invalid-bool', 'invalid-parameter', 'missing-upload', 'unknown-upload', 'unknown-submit', 'failed-job', 'collect-failure', 'credit-cap', 'preset', 'preset-quote-failure', 'preset-repeated', 'preset-contradictory', 'preset-unadvertised', 'preset-with-job'] as const)
 test(`Higgsfield film uses captured resources and original jobs: ${scenario}`, {timeout: 60000}, async t => {
   const names = ['main.md', 'higgsfield_clip.md', 'higgsfield_preflight.md', 'higgsfield.mjs', 'revise_shot.md']
   const sources = await Promise.all(names.map(async path => ({path, content: await readFile(new URL('../bundles/video-studio/' + path, import.meta.url), 'utf8')})))
@@ -36,10 +36,12 @@ export default async (input, tools) => {
   if (first) revised = await tools.revise_shot({index: 0, instruction: 'Keep the scene; shift to a lower camera angle'});
   return {first, error, held, continued, recoveryError, revised};
 }`})
-  const images = ['image', 'input-preview', 'final-input-preview', 'missing-upload', 'unknown-upload'].includes(scenario)
+  const images = scenario.startsWith('preset') || ['image', 'input-preview', 'final-input-preview', 'missing-upload', 'unknown-upload'].includes(scenario)
   const directory = scenario === 'image' ? await mkdtemp(join(tmpdir(), 'berry-higgsfield-film-')) : undefined
   const calls: string[] = [], requests: any[] = [], renders: any[] = []
   const jobs = new Map<string, number>()
+  const quotes: any[] = []
+  let quoteFailure = scenario === 'preset-quote-failure'
   let statusFailure = scenario === 'collect-failure'
   const seedance = scenario === 'seedance' || scenario === 'invalid-bool'
   const model = {id: seedance ? 'seedance_2_5' : 'kling3_0', output_type: 'video', parameters: seedance ? [
@@ -58,7 +60,8 @@ export default async (input, tools) => {
       assert.equal(input.server, 'higgsfield')
       if (input.action === 'list') return wire({catalog: 'captured-catalog'})
       assert.equal(input.catalog, 'captured-catalog')
-      if (input.action === 'describe') return wire({tool: {name: input.tool}, permitted: true})
+      if (input.action === 'describe') return wire({tool: {name: input.tool, ...(scenario === 'preset-unadvertised' ? {} : {
+        inputSchema: {properties: {params: {anyOf: [{properties: {declined_preset_id: {type: 'string'}}}]}}}})}, permitted: true})
       assert.equal(input.action, 'call')
       const args = JSON.parse(input.arguments); calls.push('provider:' + input.tool)
       let output: any
@@ -71,7 +74,18 @@ export default async (input, tools) => {
         assert.equal(args.params.model, model.id); assert.equal(args.params.use_unlim, false)
         if (seedance) {assert.equal(args.params.generate_audio, false); assert.equal(args.params.draft, false)}
         if (images) assert.deepEqual(args.params.medias, [{value: 'uploaded-reference', role: 'start_image'}])
-        if (args.params.get_cost) output = {cost: {credits: 2, credits_exact: 2}}
+        if (args.params.get_cost) {
+          quotes.push(args)
+          if (scenario.startsWith('preset') && (!args.params.declined_preset_id || scenario === 'preset-repeated'))
+            output = {notice: {type: 'preset_recommendation', data: {preset: {id: 'original-preset'},
+              retry_literal_with: {declined_preset_id: scenario === 'preset-contradictory' ? 'another-preset' : 'original-preset'},
+              use_preset_with: {model: 'higgsfield_preset', preset_id: 'original-preset'}}},
+              ...(scenario === 'preset-with-job' ? {results: [{id: 'unexpected-job'}]} : {})}
+          else {
+            if (quoteFailure) {quoteFailure = false; throw Error('Read-only quote reply lost after literal decision was retained')}
+            output = {cost: {credits: 2, credits_exact: 2}}
+          }
+        }
         else {
           requests.push(args)
           if (scenario === 'unknown-submit') throw Error('Original submission reply lost')
@@ -147,6 +161,12 @@ export default async (input, tools) => {
     assert.match(JSON.stringify(trace), /no confirmed job ID/)
     assert.equal(value.held.pending.higgsfield.phase, 'submitting'); assert.equal(requests.length, 1); assert.equal(renders.length, 0)
     assert.equal(value.held.higgsfieldCredits, 2, 'An unknown charge keeps its reservation')
+  } else if (['preset-repeated', 'preset-contradictory', 'preset-unadvertised', 'preset-with-job'].includes(scenario)) {
+    assert.ok(value.error); assert.ok(value.recoveryError)
+    assert.equal(value.held.pending.higgsfield.phase, 'prepared')
+    assert.equal(requests.length, 0); assert.equal(renders.length, 0)
+    assert.equal(calls.filter(name => name === 'upload_file').length, 1)
+    assert.equal(quotes.length, scenario === 'preset-repeated' ? 3 : 2, 'No unbounded recommendation loop')
   } else if (scenario === 'credit-cap') {
     assert.ok(value.error); assert.ok(value.recoveryError)
     const trace = await machine.observe(id, {signal: AbortSignal.timeout(5000), limit: 128})
@@ -156,7 +176,7 @@ export default async (input, tools) => {
     const result = value.first ?? value.continued
     assert.ok(result, JSON.stringify(value)); assert.equal(result.seconds, 8)
     assert.deepEqual(result.project.plan, plan)
-    assert.equal(requests.length, scenario === 'collect-failure' ? 2 : 3)
+    assert.equal(requests.length, ['collect-failure', 'preset-quote-failure'].includes(scenario) ? 2 : 3)
     assert.deepEqual(requests.slice(0, 2).map(input => input.params.duration), [seedance ? 4 : 3, 6])
     assert.equal(calls.filter(name => name === 'video.music').length, 1)
     assert.deepEqual(renders[0].shots.map((shot: any) => shot.seconds), [2, 6])
@@ -165,7 +185,21 @@ export default async (input, tools) => {
       assert.deepEqual(renders[0].shots[1], renders[1].shots[1])
       assert.notDeepEqual(renders[0].shots[0].file, renders[1].shots[0].file)
     }
-    assert.equal(calls.filter(name => name === 'upload_file').length, images ? 3 : 0)
+    assert.equal(calls.filter(name => name === 'upload_file').length, images ? requests.length : 0)
+    if (scenario.startsWith('preset')) {
+      for (const request of requests) {
+        assert.equal(request.params.declined_preset_id, 'original-preset')
+        assert.equal(request.params.preset_id, undefined)
+        const original = quotes.find(quote => quote.params.prompt === request.params.prompt && !quote.params.declined_preset_id)
+        assert.ok(original)
+        const {get_cost, ...literal} = original.params
+        assert.deepEqual(request.params, {...literal, declined_preset_id: 'original-preset'})
+      }
+      if (scenario === 'preset-quote-failure') {
+        assert.equal(value.held.pending.higgsfield.presetDecision.choice, 'literal')
+        assert.equal(value.held.pending.higgsfield.request.params.declined_preset_id, 'original-preset')
+      }
+    }
     const dispatched = calls.length
     if (directory) {await machine.close(); machine = await open()}
     assert.deepEqual(await machine.run(id), outcome); assert.equal(calls.length, dispatched)

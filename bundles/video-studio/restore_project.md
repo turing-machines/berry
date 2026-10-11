@@ -28,19 +28,31 @@ export default async function (_input, tools) {
     && typeof pending.image.request?.prompt === 'string' && pending.image.request.prompt.trim()
     && (pending.role === 'reference' ? pending.index === undefined
       : Number.isInteger(pending.index) && pending.index >= 0 && pending.index < plan?.shots?.length)
-  const providerJob = !pending?.job && operation?.phase === 'collecting'
-    && typeof operation.jobId === 'string' && operation.jobId.trim()
+  const providerIdentity = !pending?.job && operation
     && profile?.kind === 'higgsfield' && typeof profile.connection === 'string' && profile.connection.trim()
     && typeof profile.model === 'string' && profile.model.trim()
     && operation.model === profile.model && operation.request?.params?.model === profile.model
+    && Number.isFinite(profile.maxCredits) && profile.maxCredits > 0
+    && Number.isFinite(project.higgsfieldCredits ?? 0) && (project.higgsfieldCredits ?? 0) >= 0
+    && (project.higgsfieldCredits ?? 0) <= profile.maxCredits
+  const providerPrepared = providerIdentity && operation.phase === 'prepared'
+    && !['jobId', 'submission', 'quote', 'upload'].some(key => Object.hasOwn(operation, key))
+    && operation.request.params.count === 1 && operation.request.params.use_unlim === false
+    && operation.request.params.get_cost === undefined
+    && typeof operation.request.params.prompt === 'string' && operation.request.params.prompt.trim()
+    && Number.isInteger(operation.request.params.duration) && operation.request.params.duration >= plan?.shots?.[pending.index]?.seconds
+    && (!operation.reference || typeof operation.mediaId === 'string' && operation.mediaId.trim()
+      && operation.uploadReceipt?.accepted === true && operation.uploadReceipt.status === 200
+      && operation.uploadReceipt.file?.$ref === operation.reference.$ref)
+  const providerJob = providerIdentity && operation.phase === 'collecting'
+    && typeof operation.jobId === 'string' && operation.jobId.trim()
     && operation.submission?.id === operation.jobId && operation.submission.model === profile.model
     && Number.isFinite(operation.quote?.credits_exact) && operation.quote.credits_exact >= 0
     && Number.isFinite(project.higgsfieldCredits) && project.higgsfieldCredits >= operation.quote.credits_exact
-    && Number.isFinite(profile.maxCredits) && profile.maxCredits > 0 && project.higgsfieldCredits <= profile.maxCredits
   if (!input.source?.trim() || project?.format !== 'video-studio/2'
     || project.pending && !unresolvedImage && (project.pending.kind !== 'clip' || !['clip', 'revision-clip'].includes(project.pending.role)
       || !Number.isInteger(project.pending.index) || project.pending.index < 0 || project.pending.index >= plan?.shots?.length
-      || !retainedJob && !providerJob)
+      || !retainedJob && !providerJob && !providerPrepared)
     || typeof project.brief !== 'string' || !Number.isSafeInteger(project.seconds) || project.seconds < 1
     || !['image_to_video', 'text_to_video'].includes(project.visualMode)
     || !['once', 'loop'].includes(project.musicMode ?? 'once')
@@ -53,7 +65,7 @@ export default async function (_input, tools) {
     || !Array.isArray(project.edits) || !Array.isArray(project.reviews)
     || project.reviews.length > project.edits.length
     || project.shots.some((shot, index) => shot.index !== index || shot.seconds !== plan.shots[index].seconds))
-    throw new Error('Restore requires a complete original project and an exact retained job for any unresolved clip')
+    throw new Error('Restore requires a complete original project and an exact retained job or unsubmitted prepared request for any unresolved clip')
   const check = async (file, prefix) => {
     if (!/^sha256:[a-f0-9]{64}$/.test(file?.$ref)) throw new Error('Restore requires an exact retained file operand')
     const metadata = await tools.read_file({file})

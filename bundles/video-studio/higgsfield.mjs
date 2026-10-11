@@ -29,13 +29,14 @@ async function connection(tools, profile) {
   const server = 'higgsfield';
   const catalog = document(await call({action: 'list', server, limit: 1})).catalog;
   if (typeof catalog !== 'string') throw new Error('Higgsfield discovery returned no original catalog');
-  const described = new Set();
+  const described = new Map();
   const describe = async name => {
     if (!described.has(name)) {
       const contract = document(await call({action: 'describe', server, catalog, tool: name}));
       if (!contract.permitted || contract.tool?.name !== name) throw new Error('Higgsfield operation is outside the selected tool policy: ' + name);
-      described.add(name);
+      described.set(name, contract.tool);
     }
+    return described.get(name);
   };
   const invoke = async (name, parameters) => {
     await describe(name);
@@ -96,7 +97,7 @@ export async function higgsfieldClip(tools, project, save, args) {
   const pending = project.pending ?? {kind: 'clip', role: args.role, index: args.index};
   if (pending.kind !== 'clip' || pending.role !== args.role || pending.index !== args.index)
     throw new Error('Higgsfield video requires the original pending shot');
-  const {invoke} = await connection(tools, profile);
+  const {invoke, describe} = await connection(tools, profile);
   let operation = pending.higgsfield;
   if (!operation) {
     if (!Number.isInteger(args.seconds) || args.seconds < 1 || typeof args.prompt !== 'string' || !args.prompt.trim())
@@ -137,9 +138,28 @@ export async function higgsfieldClip(tools, project, save, args) {
       delete operation.upload; await save();
     }
     if (operation.mediaId) operation.request.params.medias = [{value: operation.mediaId, role: 'start_image'}];
-    const quoted = await invoke('generate_video', {params: {...operation.request.params, get_cost: true}});
+    let quoted = await invoke('generate_video', {params: {...operation.request.params, get_cost: true}});
+    if (quoted.notice) {
+      const notice = quoted.notice, id = notice.data?.preset?.id;
+      const contract = await describe('generate_video');
+      const params = contract.inputSchema?.properties?.params;
+      const variants = params?.anyOf ?? [params];
+      if (notice.type !== 'preset_recommendation' || typeof id !== 'string' || !id.trim()
+        || notice.data?.retry_literal_with?.declined_preset_id !== id
+        || Object.keys(notice.data.retry_literal_with).length !== 1
+        || quoted.results?.length || quoted.cost || operation.presetDecision || operation.request.params.declined_preset_id
+        || !variants.some(variant => variant?.properties?.declined_preset_id?.type === 'string'))
+        throw new Error('Higgsfield returned an unsupported or repeated preset recommendation');
+      // The user selected this model and original film plan. A provider preset
+      // is a different creative request: retain the notice and choose the
+      // advertised literal path without changing the accepted prompt/model.
+      operation.presetDecision = {notice, choice: 'literal', reason: 'Keep the selected model and original shot'};
+      operation.request.params.declined_preset_id = id;
+      await save();
+      quoted = await invoke('generate_video', {params: {...operation.request.params, get_cost: true}});
+    }
     const credits = quoted.cost?.credits_exact;
-    if (!Number.isFinite(credits) || credits < 0 || quoted.results?.length) throw new Error('Higgsfield did not return a generation-free exact quote');
+    if (quoted.notice || !Number.isFinite(credits) || credits < 0 || quoted.results?.length) throw new Error('Higgsfield did not return a generation-free exact quote');
     const already = project.higgsfieldCredits ?? 0;
     if (already + credits > profile.maxCredits) throw new Error('The quoted video exceeds this project’s selected Higgsfield credit allowance');
     // Reserve the quote before dispatch. Unknown charges keep this reservation;

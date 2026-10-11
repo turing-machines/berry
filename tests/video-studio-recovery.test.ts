@@ -90,7 +90,7 @@ export default async function (input, tools) {
   }
 })
 
-for (const recovery of ['retained', 'image', 'higgsfield-job', 'higgsfield-model', 'higgsfield-unconfirmed'])
+for (const recovery of ['retained', 'image', 'higgsfield-job', 'higgsfield-model', 'higgsfield-unconfirmed', 'prepared', 'prepared-submitted', 'prepared-reference'])
 test(`Video Studio restores exact project operands and refuses overwrite or inconsistent recovery: ${recovery}`, {timeout: 60000}, async t => {
   const restore = await readFile(new URL('../bundles/video-studio/restore_project.md', import.meta.url), 'utf8')
   const witness = `---
@@ -111,7 +111,9 @@ export default async (input, tools) => {
   let project: any
   const invalidProject = () => ({...project, pending: recovery === 'image' ? {...project.pending, index: 50} : recovery === 'retained' ? {kind: 'clip'} : {...project.pending,
     higgsfield: {...project.pending.higgsfield, ...(recovery === 'higgsfield-job' ? {jobId: 'another-job'}
-      : recovery === 'higgsfield-model' ? {model: 'another-model'} : {phase: 'submitting', jobId: null})}}})
+      : recovery === 'higgsfield-model' ? {model: 'another-model'} : recovery === 'prepared-submitted' ? {submission: {id: 'unknown'}}
+      : recovery === 'prepared-reference' ? {uploadReceipt: {accepted: true, status: 200, file: project.character}}
+      : {phase: 'submitting', jobId: null})}}})
   const machine = await compose(new MemoryStore(), machine => {
     const bindings: Binding[] = [...instanceTools(machine), {id: 'get_context', version: 'controlled', tool: {
       definition: {name: 'get_context', description: 'Original frozen conversation message'},
@@ -136,6 +138,12 @@ export default async (input, tools) => {
     project.pending = {kind: 'clip', role: 'clip', index: 0, higgsfield: {phase: 'collecting', jobId: 'original-job',
       model: 'kling3_0', request: {params: {model: 'kling3_0'}}, reference: project.character,
       submission: {id: 'original-job', model: 'kling3_0', status: 'pending'}, quote: {credits_exact: 9}}}
+  }
+  if (recovery.startsWith('prepared')) {
+    const reference = {$ref: await machine.retain({mediaType: 'image/png', bytes: 22})}
+    project.pending.higgsfield = {phase: 'prepared', model: 'kling3_0', reference, mediaId: 'original-upload',
+      uploadReceipt: {accepted: true, status: 200, file: reference},
+      request: {params: {model: 'kling3_0', prompt: 'Original shot', duration: 6, count: 1, use_unlim: false}}}
   }
   const id = await machine.start('restore_witness', {project, source: 'Original execution and exact successful outcomes'}, machine.targets.map(target => target.id),
     {calls: 30, steps: 120, concurrency: 2, deadline: Date.now() + 45000})
