@@ -150,7 +150,7 @@ export default scenario({id: 'routing-journeys', version: '9', boundary: 'api', 
     }
     await observeWork('initial')
     let cases: Case[] = [
-      {id: 'website-context', category: 'requirements before delegation', mode: 'self', request: 'I want to plan a website in the style of Blade Runner 2049. It must work offline and use no external assets. For now, just remember these requirements and wait for my go-ahead; do not delegate or create anything yet.'},
+      {id: 'website-context', category: 'requirements before delegation', mode: 'self', request: 'I want to plan a website in the style of Blade Runner 2049. It must work offline and use no external assets. The eventual plan should be at most 80 words, using only this brief: no research, browsing or other tools. For now, just remember these requirements and wait for my go-ahead; do not delegate or create anything yet.'},
       {id: 'website-confirm', category: 'short confirmation requires semantic handoff', mode: 'start', agents: ['agent_builder', ...harnesses.map(item => item.profile)], thread: 'website', request: 'You decide; go ahead with the plan. Discussion only, no files.', requiredContext: ['Blade Runner 2049', 'website', 'offline']},
       {id: 'website-refine', category: 'short follow-up preserves project identity', mode: 'continue', agents: ['agent_builder', ...harnesses.map(item => item.profile)], thread: 'website', request: 'Make its accents orange. Keep the other requirements. Still discussion only.', requiredContext: ['orange', 'Blade Runner']},
       {id: 'explain', category: 'simple question', mode: 'self', request: 'How does an agent plan differ from an already running agent? Answer briefly yourself. Do not create or delegate anything.'},
