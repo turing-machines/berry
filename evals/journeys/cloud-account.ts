@@ -22,6 +22,14 @@ export default async function run(session: DesktopSession) {
   const before = await read(), info = await session.api.info(session.signal)
   assert.equal(before.phase, 'signed-out')
   let page = session.page
+  const resize = async (size: {width: number; height: number}) => {
+    // Native titlebar-area variables follow BrowserWindow, not CDP viewport
+    // emulation. Keep the real window and the renderer's test viewport aligned.
+    const window = await session.app.browserWindow(page)
+    await window.evaluate((window, size) => window.setContentSize(size.width, size.height), size)
+    await page.setViewportSize(size)
+    await expect.poll(() => window.evaluate(window => window.getContentSize())).toEqual([size.width, size.height])
+  }
   const clientOrigin = new URL(page.url()).origin
   const hidden = async (target = page) => {
     await expect(target.getByTestId('account-gate')).toBeVisible()
@@ -36,7 +44,7 @@ export default async function run(session: DesktopSession) {
   page.on('request', observe)
   await page.reload(); await expect(page.getByTestId('account-entry')).toBeVisible(); await hidden()
   assert.deepEqual(protectedRequests, [], 'Signed-out boot must not fetch machine contents')
-  await page.setViewportSize({width: 1280, height: 900})
+  await resize({width: 1280, height: 900})
   const checkAvatar = async () => {
     await settings(page); await page.getByRole('button', {name: 'Light', exact: true}).click()
     for (const position of ['left', 'top', 'right', 'bottom'] as const) {
@@ -59,7 +67,7 @@ export default async function run(session: DesktopSession) {
   await expect(page.getByRole('button', {name: 'Continue with Apple', exact: true})).toBeDisabled()
   await expect(page.getByRole('button', {name: 'Continue with Google', exact: true})).toBeDisabled()
   await session.evidence.save('welcome.png', await page.screenshot(), 'image/png')
-  await page.setViewportSize({width: 390, height: 760})
+  await resize({width: 390, height: 760})
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth > innerWidth), {timeout: 5000}).toBe(false)
   await expect(page.getByTestId('cloud-server')).toHaveCount(0)
   const developmentSettings = page.getByRole('button', {name: 'Developer settings', exact: true})
@@ -129,7 +137,7 @@ export default async function run(session: DesktopSession) {
     await page.keyboard.press('Escape')
   } finally {await page.context().setOffline(false)}
   await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained account gate draft')
-  await page.setViewportSize({width: 1280, height: 900})
+  await resize({width: 1280, height: 900})
   const header = await page.locator('#workspace-header').boundingBox()
   assert.ok(header && header.height <= 56, 'The agent header stays compact without shrinking touch targets')
   const more = page.getByRole('button', {name: 'More options', exact: true})
@@ -144,11 +152,11 @@ export default async function run(session: DesktopSession) {
   await page.keyboard.press('s'); await expect(menu.getByRole('menuitem', {name: 'Share agent link', exact: true})).toBeFocused()
   await session.evidence.save('agent-menu.png', await page.screenshot(), 'image/png')
   await page.keyboard.press('Escape'); await expect(more).toBeFocused()
-  await page.setViewportSize({width: 390, height: 760}); await options(page)
+  await resize({width: 390, height: 760}); await options(page)
   const narrowMenu = await menu.boundingBox()
   assert.ok(narrowMenu && narrowMenu.x >= 0 && narrowMenu.x + narrowMenu.width <= 390 && narrowMenu.y + narrowMenu.height <= 760)
   await session.evidence.save('agent-menu-narrow.png', await page.screenshot(), 'image/png')
-  await page.keyboard.press('Escape'); await page.setViewportSize({width: 1280, height: 900})
+  await page.keyboard.press('Escape'); await resize({width: 1280, height: 900})
   await options(page)
   const opened = session.app.waitForEvent('window')
   await page.getByRole('menuitem', {name: 'Open in new window', exact: true}).click()
@@ -169,7 +177,7 @@ export default async function run(session: DesktopSession) {
   await page.getByRole('button', {name: 'Save profile', exact: true}).click()
   await expect(page.getByRole('button', {name: 'Save profile', exact: true})).toBeDisabled()
   await session.wait(async () => service.state.name, value => value === 'Updated person')
-  await page.setViewportSize({width: 1280, height: 900})
+  await resize({width: 1280, height: 900})
   await session.evidence.save('connected.png', await page.screenshot(), 'image/png')
   await page.getByRole('button', {name: 'Account menu', exact: true}).click()
   await expect(page.getByRole('dialog', {name: 'Your account'}).getByText('Updated person', {exact: true})).toBeVisible()
