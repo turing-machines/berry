@@ -58,8 +58,6 @@ function acceptsComputer(resource: ProcessResource): resource is ACPComputer {
 // This resource owns native continuity and live connections. State holds its
 // exclusive native-session claim; Control still owns calls, outcomes and Ports.
 export class ACPResource extends Resource {
-  readonly id = 'acp'
-  readonly component: string
   readonly version: string
   readonly interfaces = Object.freeze([Object.freeze({name: 'berry.acp.text', version: 1})])
   readonly #computer: ACPComputer
@@ -77,10 +75,9 @@ export class ACPResource extends Resource {
   readonly terminalChannel: HostChannel
   #cleanupFailed = false
   constructor(component: string, computer: ProcessResource, configuration: ACPConfiguration, workspace: string, state: ComponentState, execution?: ACPExecution, clock?: Clock, files?: Workspace, retain?: (value: Json) => Promise<string>) {
-    super(address({component, computer: computer.identity, configuration, ...(execution ? {execution: execution.identity} : {})}))
+    super(component, 'acp', address({component, computer: computer.identity, configuration, ...(execution ? {execution: execution.identity} : {})}))
     if (!acceptsComputer(computer) || computer.platform !== configuration.runtime.candidate.platform)
       throw new Error('ACP requires a durable local Computer in the reviewed host scope; this profile does not translate sandbox paths')
-    this.component = component
     this.#computer = computer; this.#configuration = immutable(configuration); this.#workspace = workspace; this.#state = state; this.#execution = execution
     this.#clock=clock; this.#files=files; this.#retain=retain
     this.terminalChannel={name:'terminal-'+address(component).slice(7,31),read:async()=>({}),subscribe:async function*(){yield {}},send:async(value,signal)=>{

@@ -32,7 +32,6 @@ function ownerRoute(value: unknown): OwnerRoute {
 // The bridge owns transport, while the native owner's original journal and
 // deadline survive it. It is not a second supervisor or process inventory.
 export class HostComputerResource extends ProcessResource {
-  readonly version: string
   readonly platform: string
   readonly runtime: string
   readonly durable = true
@@ -50,9 +49,9 @@ export class HostComputerResource extends ProcessResource {
     {name: 'berry.process.ordered-output', version: 1},
   ])}
   private constructor(component: string, endpoint: HostEndpoint, bridge: HostBridge, configuration: Readonly<{version: string; platform: string}>, runtime: string) {
-    super(component, 'host-computer', address({endpoint, version: configuration.version}))
+    super(component, 'host-computer', address({endpoint, version: configuration.version}),
+      address({implementation: 'host-computer-v1', endpoint, native: configuration.version}))
     this.#bridge = bridge
-    this.version = address({implementation: 'host-computer-v1', endpoint, native: configuration.version})
     this.platform = configuration.platform; this.runtime = runtime; this.#endpoint = endpoint
   }
   static async open(component: string, endpoint: HostEndpoint, directory: string, workspace: string, signal: AbortSignal) {

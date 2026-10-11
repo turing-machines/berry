@@ -45,8 +45,8 @@ test('one acquired host package supplies two independent instances through admis
   const snapshot = async () => await admin().read(signal()) as ComponentSnapshot
   const source = `import {Component, Resource, Device} from './berry-sdk.mjs';
 class Reader extends Resource {
-  constructor(component, value) {super(component + ':' + value); this.component = component; this.value = value;}
-  id = 'reader'; interfaces = [{name: 'fixture.reader', version: 1}];
+  constructor(component, value) {super(component, 'reader', component + ':' + value); this.value = value;}
+  interfaces = [{name: 'fixture.reader', version: 1}];
   read() {return {owner: this.component, value: this.value};}
 }
 class Peripheral extends Device {

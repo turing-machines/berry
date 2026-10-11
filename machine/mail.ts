@@ -35,14 +35,6 @@ const inbox = Object.freeze({name: 'berry.mail.inbox', version: 2})
 // Provider implementations own connections and credential scope. State and
 // Endpoint retain correspondence and admission; closing never deletes an inbox.
 export abstract class MailResource extends Resource {
-  readonly #component: string
-  protected constructor(component: string, identity: string) {
-    super(identity)
-    if (!component.trim()) throw new Error('Mail resource requires its supplying component')
-    this.#component = component
-  }
-  get component(): string {return this.#component}
-  get id(): string {return this.configuration.id}
   get interfaces(): readonly ResourceInterface[] {return Object.freeze([...(this.sender ? [sender] : []), ...(this.inbox ? [inbox] : [])])}
   abstract readonly version: string
   abstract readonly configuration: MailConfiguration

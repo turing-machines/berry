@@ -21,22 +21,19 @@ export const deviceReferenceSchema: Schema = immutable({type: 'object', properti
 // Installed suppliers own these objects. Neither descriptions nor serializable
 // references grant authority, open native handles or attest physical continuity.
 export abstract class Device extends Resource {
-  readonly id: string
-  readonly component: string
   readonly reference: DeviceReference
   readonly environment: DeviceEnvironment
   #observation: DeviceObservation
   #withdrawn = false
 
   protected constructor(reference: DeviceReference, environment: DeviceEnvironment, observation: DeviceObservation) {
-    super(reference.identity)
+    super(reference.component, reference.id, reference.identity)
     for (const [field, limit] of [['component', 128], ['id', 512], ['instance', 128]] as const) {
       if (typeof reference[field] !== 'string' || !reference[field].trim() || reference[field].length > limit)
         throw new Error('Invalid device reference ' + field)
     }
     if (!['host', 'client', 'remote'].includes(environment.kind) || !environment.identity || environment.identity.length > 512
       || typeof environment.description !== 'string' || environment.description.length > 512) throw new Error('Invalid device environment')
-    this.id = reference.id; this.component = reference.component
     this.reference = immutable(reference); this.environment = immutable(environment)
     this.#observation = this.#validate(observation)
   }

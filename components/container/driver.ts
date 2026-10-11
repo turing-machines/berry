@@ -45,20 +45,15 @@ function configuration(value: Json): Configuration {
 export class ContainerServiceDriver extends Resource implements ServiceDriver {
   readonly name = 'container'
   readonly recoverable = false
-  readonly #component: string
   readonly #docker: DockerClient
   readonly #state: ComponentState
   readonly #secrets: SecretResolver
   readonly #owner: string
   constructor(component: string, docker: DockerClient, state: ComponentState, secrets: SecretResolver, owner: string) {
-    super(address({implementation: 'docker-container-v1', component, custody: secrets.version, docker: docker.version, owner}))
-    if (!component.trim()) throw new Error('Container resource requires its supplying component')
-    this.#component = component
+    super(component, 'container', address({implementation: 'docker-container-v1', component, custody: secrets.version, docker: docker.version, owner}))
     this.#docker = docker; this.#state = state; this.#secrets = secrets
     this.#owner = owner
   }
-  get component(): string {return this.#component}
-  get id(): string {return this.name}
   get interfaces(): readonly ResourceInterface[] {return interfaces}
   get version(): string {return this.identity}
   async validate(value: Json): Promise<void> {configuration(value)}

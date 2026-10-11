@@ -54,3 +54,12 @@ test('family dispatch refuses a non-audio Device and foreign or fabricated refer
   assert.throws(() => new Sensor({...reference, instance: ''}), /Invalid device reference/)
   assert.throws(() => new Sensor(reference, {...observed, at: NaN}), /Invalid device observation/)
 })
+
+test('resource provenance and local identity cannot diverge from the original device reference', () => {
+  const device = new Sensor()
+  assert.equal(Reflect.set(device, 'component', 'another-supplier'), false)
+  assert.equal(Reflect.set(device, 'id', 'another-sensor'), false)
+  assert.equal(device.matches(reference), true)
+  assert.equal(device.description.component, reference.component)
+  assert.equal(device.description.id, reference.id)
+})

@@ -57,7 +57,6 @@ export class LocalComputerResource extends ProcessResource implements ProcessExe
   readonly #workspace: Workspace | undefined
   readonly #interfaces: readonly ResourceInterface[]
   #closed = false
-  readonly version: string
   readonly #environment: Readonly<Record<string, string>>
   readonly #clock: Clock
   readonly #secrets: SecretResolver | undefined
@@ -67,13 +66,13 @@ export class LocalComputerResource extends ProcessResource implements ProcessExe
   readonly #reservations = new Map<string, () => void>()
   readonly #runtime: string
   constructor(component: string, environment: Readonly<Record<string, string>>, clock: Clock, secrets?: SecretResolver, sandbox?: DockerSandboxResource, directory?: string, workspace?: Workspace) {
-    super(component, 'computer', resourceIdentity(component, environment, secrets?.version, sandbox?.version, directory, workspace?.version))
+    super(component, 'computer', resourceIdentity(component, environment, secrets?.version, sandbox?.version, directory, workspace?.version),
+      LocalComputerResource.bindingVersion(component, environment, secrets?.version, sandbox?.version, directory, workspace?.version))
     this.#environment = Object.freeze({...environment})
     this.#clock = clock
     this.#secrets = secrets
     this.#sandbox = sandbox
     this.#runtime = sandbox ? 'node' : runtimeName(environment)
-    this.version = LocalComputerResource.bindingVersion(component, environment, secrets?.version, sandbox?.version, directory, workspace?.version)
     /* binding identity is shared with the authenticated durable owner */
     if (directory) this.#owners = new ProcessOwners(directory, {version: this.version, component, directory: resolve(directory), environment: this.#environment, ...(workspace ? {workspace: workspace.version} : {}),
       ...(secrets ? {secretNamespace: secrets.version} : {})}, clock)

@@ -98,9 +98,8 @@ test('current FFmpeg borrows an independent activated process scope without star
 test('a dependency cannot choose an ambiguous process scope or lend another supplier identity', async t => {
   const f = await fixture(t)
   class Process extends ProcessResource {
-    readonly version = 'controlled-process-v1'
     readonly interfaces = [{name: 'berry.process', version: 1}]
-    constructor(component: string, id: string) {super(component, id, component + '/' + id)}
+    constructor(component: string, id: string) {super(component, id, component + '/' + id, 'controlled-process-v1')}
     async start(): Promise<never> {throw new Error('No process may start during dependency admission')}
   }
   for (const resources of [[], [new Process('different-owner', 'one')], [new Process('supplier', 'one'), new Process('supplier', 'two')]]) {
@@ -120,9 +119,8 @@ test('FFmpeg refuses a durable-only process supplier before publishing direct la
   const f = await fixture(t)
   let launched = 0
   class DurableProcess extends ProcessResource {
-    readonly version = 'durable-only'
     override get interfaces() {return [{name: 'berry.durable-host-process', version: 1}, {name: 'berry.process.environment', version: 1}]}
-    constructor() {super('durable-supplier', 'process', 'durable-only')}
+    constructor() {super('durable-supplier', 'process', 'durable-only', 'durable-only')}
     directory(path: string) {return f.host.workspace.directory(path)}
     async start(): Promise<never> {launched++; throw new Error('Direct launch is unsupported')}
   }
@@ -141,9 +139,8 @@ test('FFmpeg refuses a durable-only process supplier before publishing direct la
 test('MCP borrows only direct process execution and keeps HTTP independent of that role', async t => {
   const f = await fixture(t)
   class DurableProcess extends ProcessResource {
-    readonly version = 'durable-only'
     readonly interfaces = [{name: 'berry.durable-host-process', version: 1}]
-    constructor() {super('durable-supplier', 'process', 'durable-only')}
+    constructor() {super('durable-supplier', 'process', 'durable-only', 'durable-only')}
   }
   const resource = new DurableProcess()
   assert.equal(processExecutor(resource), undefined)

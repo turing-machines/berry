@@ -33,7 +33,7 @@ export class ResendMailResource extends MailResource {
   readonly #credential: string | undefined
   readonly #lifetime = new AbortController()
   constructor(component: string, configuration: MailConfiguration & {webhook?: string}, selected: SecretUse | undefined, secrets: SecretResolver, workspace: Workspace, http: WebReader = new PublicHttp()) {
-    super(component, address({implementation: 'resend-mail-v2', component, configuration, custody: secrets.version,
+    super(component, configuration.id, address({implementation: 'resend-mail-v2', component, configuration, custody: secrets.version,
       credential: selected?.version ?? null, workspace: workspace.version}))
     if (!isObject(configuration) || Object.keys(configuration).some(key => !['id', 'provider', 'address', 'secret', 'webhook'].includes(key))
       || !validId(configuration.id) || configuration.provider !== 'resend' || typeof configuration.address !== 'string'

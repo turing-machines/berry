@@ -39,17 +39,14 @@ export interface ProcessExecutor {
 // A supplied process scope. Direct execution and durable ownership are separate
 // roles: an owner requiring an admitted ID need not implement start().
 export abstract class ProcessResource extends Resource {
-  readonly #component: string
-  readonly #id: string
-  protected constructor(component: string, id: string, identity: string) {
-    super(identity)
-    if (!component.trim() || !id.trim()) throw new Error('Process resource requires its supplying component and local ID')
-    this.#component = component; this.#id = id
+  readonly #version: string
+  protected constructor(component: string, id: string, identity: string, version: string) {
+    super(component, id, identity)
+    if (typeof version !== 'string' || !version.trim()) throw new Error('Process resource requires its execution version')
+    this.#version = version
   }
-  get component(): string {return this.#component}
-  get id(): string {return this.#id}
+  get version(): string {return this.#version}
   abstract get interfaces(): readonly ResourceInterface[]
-  abstract readonly version: string
 }
 
 // Declaring a process scope does not promise direct launch. Check both the

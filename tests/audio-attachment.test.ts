@@ -152,8 +152,8 @@ test('attachment admission uses exact frozen child Targets, not root membership 
   const f = fixture()
   let claimed = 0
   class Resource extends RealtimeAudioResource {
-    readonly id = 'audio'; readonly component = 'rtc'; readonly name = 'rtc'; readonly version = '1'
-    constructor() {super('controlled-transport')}
+    readonly name = 'rtc'; readonly version = '1'
+    constructor() {super('rtc', 'audio', 'controlled-transport')}
     async validate() {}
     async start(): Promise<RealtimeAudioConnection> {throw new Error('Unused')}
     connection(id: string) {return id === 'transport' ? {attach: () => {claimed++; return f.attachment}} as unknown as RealtimeAudioConnection : undefined}

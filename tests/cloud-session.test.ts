@@ -223,9 +223,9 @@ for (const ending of ['input', 'drain', 'end', 'loss', 'timeout', 'duration', 'r
   const outputCredit = Promise.withResolvers<void>()
   void outputCredit.promise.catch(() => {})
   class Audio extends RealtimeAudioResource {
-    readonly id = 'audio'; readonly component = 'rtc'; readonly name = 'rtc'; readonly version = '1'
+    readonly name = 'rtc'; readonly version = '1'
     active = new Map<string, RealtimeAudioConnection>()
-    constructor() {super('controlled-cloud-call-audio')}
+    constructor() {super('rtc', 'audio', 'controlled-cloud-call-audio')}
     async validate() {}
     connection(id: string) {return this.active.get(id)}
     async start(id: string, _args: Json, signal: AbortSignal): Promise<RealtimeAudioConnection> {
