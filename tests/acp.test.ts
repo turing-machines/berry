@@ -28,6 +28,7 @@ import {ModelCatalog} from '../machine/models/catalog.ts'
 import {buildComposition} from '../native/build.ts'
 import {packageBundle} from '../machine/package.ts'
 import type {SurfaceReference} from '../machine/ui/content.ts'
+import type {ToolResult} from '../machine/control/tool.ts'
 import {errorDiagnostic} from '../utils/error.ts'
 import {readActivityReport} from '../machine/ports/report.ts'
 import type {ConversationSettings} from '../machine/ports/settings.ts'
@@ -574,12 +575,55 @@ test('ACP terminal loss stops its original child and keeps uncertain native cont
   assert.equal((await f.trace()).filter(event=>event.type==='prompt').length,1)
 })
 
+test('ACP terminal completion before its creation reply retains the original output and confirmed exit',linux,async t=>{
+  const f=await fixture(t),binding=f.resource.operationalBinding,signal=new AbortController().signal
+  assert.ok('tool' in binding)
+  const own=f.computer.own.bind(f.computer)
+  f.computer.own=async(...args)=>{
+    const process=await own(...args)
+    if(args[0]==='terminal-tail:terminal:1')await process.done
+    return process
+  }
+  const channel=port(signal)
+  const outcome:ToolResult=await binding.tool.execute({operation:'prompt',content:'terminal-tail'},{id:'terminal-tail',signal,port:channel.io}).catch(async(error:unknown):Promise<never>=>{
+    t.diagnostic(JSON.stringify({error:errorDiagnostic(error),peer:await f.trace(),events:channel.events}))
+    throw error
+  })
+  assert.equal((outcome.content as {text:string}).text,'Terminal released')
+  const output=(await f.trace()).find(item=>item.type==='terminal-output')
+  assert.deepEqual(output.result,{output:'🍓Z',truncated:true,exitStatus:{exitCode:0}})
+  assert.equal((await f.trace()).filter(item=>item.type==='terminal-create').length,1)
+})
+
+test('ACP refuses a lost stdin-close receipt while the original terminal is still running',linux,async t=>{
+  const f=await fixture(t),binding=f.resource.operationalBinding,signal=new AbortController().signal
+  assert.ok('tool' in binding)
+  const own=f.computer.own.bind(f.computer)
+  let inputAttempts=0
+  f.computer.own=async(...args)=>{
+    const process=await own(...args)
+    if(args[0]==='terminal-uncertain:terminal:1')process.write=async()=>{inputAttempts++;throw new Error('Controlled missing input receipt')}
+    return process
+  }
+  await assert.rejects(binding.tool.execute({operation:'prompt',content:'terminal-kill'},
+    {id:'terminal-uncertain',signal,port:port(signal).io}),/continuity/)
+  const original=await f.computer.attach('terminal-uncertain:terminal:1');await original.done
+  assert.equal(original.finished,true);assert.equal(original.cleanupFailure,undefined)
+  assert.equal(inputAttempts,1,'An uncertain close never repeats input')
+  const trace=await f.trace()
+  assert.equal(trace.filter(item=>item.type==='prompt').length,1)
+  assert.equal(trace.some(item=>item.type==='terminal-create' && item.result?.terminalId),false)
+})
+
 test('ACP terminal create, tail output, wait, kill and release share original durable processes and reject foreign or released handles',linux,async t=>{
   const f=await fixture(t),binding=f.resource.operationalBinding,signal=new AbortController().signal
   assert.ok('tool' in binding)
   for(const content of ['terminal-tail','terminal-kill']) {
     const channel=port(signal)
-    const outcome=await binding.tool.execute({operation:'prompt',content},{id:content,signal,port:channel.io})
+    const outcome:ToolResult=await binding.tool.execute({operation:'prompt',content},{id:content,signal,port:channel.io}).catch(async(error:unknown):Promise<never>=>{
+      t.diagnostic(JSON.stringify({content,error:errorDiagnostic(error),peer:await f.trace(),events:channel.events}))
+      throw error
+    })
     assert.equal((outcome.content as {text:string}).text,'Terminal released')
     assert.ok(channel.events.some(item=>(item.content as {type:string}).type==='acp.terminal'))
     const process=await f.computer.attach(content+':terminal:1');await process.done

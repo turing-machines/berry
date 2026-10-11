@@ -65,7 +65,17 @@ export class ACPTerminals {
       void terminal.done.catch(()=>{})
       try {
         if(this.#closed){await process.stop();await terminal.done;throw new Error('Terminal closed while opening')}
-        await process.ready;await process.write('',true,signal);return {terminalId}
+        await process.ready
+        try {await process.write('',true,signal)}
+        catch(error) {
+          // A short command can finish before its empty stdin close is delivered.
+          // Admit only its original, fully observed exit; never repeat input or
+          // treat an uncertain/live process as a completed terminal.
+          signal.throwIfAborted()
+          if((await process.read()).state!=='exited')throw error
+          await terminal.done
+        }
+        return {terminalId}
       }
       catch {this.#failed();throw RequestError.internalError(undefined,'Terminal opening is unconfirmed; it was not repeated')}
       } finally {this.#opening--}
