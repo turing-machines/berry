@@ -132,7 +132,7 @@ function ClientView() {
   const [error, setError] = useState(environment.presentation.error ?? '')
   const [remote, setRemote] = useState(!environment.local)
   const [starting, setStarting] = useState(false)
-  const [startup, setStartup] = useState<StartupState>()
+  const [, setStartup] = useState<StartupState>()
   const [localFailure, setLocalFailure] = useState(false)
   const [manual, setManual] = useState(false)
   const target = environment.presentation.initial
