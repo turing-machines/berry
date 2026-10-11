@@ -11,14 +11,17 @@ import {readFile as fileManifest} from '../../machine/files.ts'
 import {videoStudioConnections} from '../../scripts/video-studio-package.ts'
 import {isObject} from '../../utils/object.ts'
 import {allAgents} from '../../tests/fixtures/client-navigation.ts'
+import {references} from '../../machine/memory/memory.ts'
+import {retainedProject} from '../fixtures/video-studio-budget-recovery.ts'
 
 export type ReferenceTrial = {reference: {path: string; filename: string; bytes: number; sha256: string};
   ffmpeg: string; ffprobe: string; request: string; durationSeconds: number; budgetUSD: string; retainedMediaRoot?: string;
-  higgsfield?: {model: string; parameters: Record<string, string | number | boolean>; maxCredits: number}}
+  higgsfield?: {model: string; parameters: Record<string, string | number | boolean>; maxCredits: number};
+  restore?: {path: string; sha256: string}}
 export type ReferenceResult = {reference: {sha256: string; bytes: number}; expected: {sha256: string; bytes: number};
   seconds: number; requestedSeconds: number; playbackSeconds: number; samples: number; imageDelivered: boolean;
   statusWhilePending: boolean; workers: number; restoredWithoutGeneration: boolean; uploads: number;
-  imageSelections: {profile: string; model: string; quality: string}[]}
+  imageSelections: {profile: string; model: string; quality: string}[]; retainedProject?: boolean}
 export function validateInput(input: ReferenceTrial) {
   assert.ok(input.reference && /^[a-zA-Z]:\\/.test(input.reference.path), 'Supply an explicit original Windows reference path')
   assert.match(input.reference.sha256, /^sha256:[a-f0-9]{64}$/)
@@ -29,6 +32,7 @@ export function validateInput(input: ReferenceTrial) {
   assert.ok(Number(input.budgetUSD) > 0 && Number(input.budgetUSD) <= 50, 'This finite live witness requires an explicit budget of at most USD 50')
   for (const path of [input.ffmpeg, input.ffprobe]) assert.match(path, /^[a-zA-Z]:\\/)
   if (input.retainedMediaRoot !== undefined) assert.match(input.retainedMediaRoot, /^sha256:[a-f0-9]{64}$/)
+  if (input.restore) {assert.ok(win32.isAbsolute(input.restore.path)); assert.match(input.restore.sha256, /^sha256:[a-f0-9]{64}$/)}
   if (input.higgsfield) {
     assert.ok(input.higgsfield.model.trim())
     assert.ok(Number.isFinite(input.higgsfield.maxCredits) && input.higgsfield.maxCredits > 0)
@@ -128,6 +132,30 @@ export default async function run(session: DesktopSession, input: ReferenceTrial
   await session.evidence.json('reference-source', input.reference)
   await configureReferenceMachine(session, input)
   let api = session.api, page = session.page
+  let originalProject: Record<string, any> | undefined, originalDesign: unknown
+  if (input.restore) {
+    const held = await retainedProject(input.restore, signal, false)
+    try {
+      // Continue this exact partial project without clearing an uncertain effect,
+      // changing old accounting or generating its retained soundtrack again.
+      originalProject = held.project
+      assert.equal(originalProject.pending, null)
+      assert.equal(originalProject.brief, input.request)
+      assert.equal(originalProject.seconds, input.durationSeconds)
+      assert.ok(originalProject.music && originalProject.shots.length === 0 && originalProject.edits.length === 0)
+      assert.deepEqual(originalProject.videoProvider, {kind: 'higgsfield', connection: 'higgsfield.mcp', ...input.higgsfield})
+      const reference = fileManifest(await held.history.value(originalProject.plan.references[0].file.$ref))
+      assert.equal(reference.sha256, input.reference.sha256); assert.equal(reference.bytes, input.reference.bytes)
+      const design = [...held.calls.values()].find(call => call.target?.definition.name === 'design_film')
+      assert.ok(design?.args && held.outcomes.get(design.id)?.status === 'completed')
+      originalDesign = await held.history.value(design.args)
+      for (const ref of references(originalProject)) assert.equal(await api.admit(await held.history.export(ref), signal), ref)
+      await session.evidence.save('original/history.bundle', createReadStream(input.restore.path), 'application/octet-stream')
+      await session.evidence.json('original-project', originalProject)
+      await session.evidence.json('recovery', {source: input.restore.sha256, changedProjectFields: [], reusedSoundtrack: originalProject.music,
+        originalAccountingUnchanged: true, newMachineAllowance: input.budgetUSD})
+    } finally {await held.history.close()}
+  }
   await page.setViewportSize({width: 1440, height: 1000})
   await allAgents(page)
   await page.getByRole('button', {name: 'Open Video Studio', exact: true}).click()
@@ -137,6 +165,17 @@ export default async function run(session: DesktopSession, input: ReferenceTrial
   await expect(page.getByRole('button', {name: 'Interface', exact: true})).toBeVisible()
   if (!(await page.locator('#workspace-dock').isVisible())) await page.getByRole('button', {name: 'Interface', exact: true}).click()
   await expect(frame.getByText('No project yet. Describe the film you want in the conversation.', {exact: true})).toBeVisible({timeout: 30000})
+  if (originalProject) {
+    await composer.fill(JSON.stringify({operation: 'restore_project', source: input.restore!.sha256,
+      project: originalProject}))
+    await composer.press('Enter')
+    const opened = (await session.wait(async () => (await api.instances(signal)).find(item => item.title === 'Video Studio'), Boolean))!
+    await expect.poll(async () => (await api.calls(opened.executionId, signal)).calls
+      .filter(call => call.name === 'restore_project' && call.outcome?.status === 'completed').length, {timeout: 180000}).toBe(1)
+    const restored = (await api.calls(opened.executionId, signal)).calls.find(call => call.name === 'restore_project')!
+    assert.deepEqual(object(restored.outcome!.content).project, originalProject)
+    await session.wait(() => api.inspect(opened.executionId, signal), view => view.waitingInput && view.calls.every(call => call.outcome))
+  }
   if (input.higgsfield) {
     // This is an explicit earlier user decision in the same conversation. The
     // subsequent original creative request and reference stay byte-for-byte exact.
@@ -190,9 +229,13 @@ export default async function run(session: DesktopSession, input: ReferenceTrial
     assert.ok(worker.childId)
     const args = object(worker.args)
     assert.equal(args.brief, input.request)
-    assert.deepEqual(args.references, [attachment.file])
+    if (originalProject) {
+      assert.equal(args.resume, true)
+      if (args.references !== undefined) assert.deepEqual(args.references, [attachment.file])
+    } else assert.deepEqual(args.references, [attachment.file])
     assert.equal(args.reference, undefined, 'A style video is not a character image')
-    if (input.higgsfield) assert.deepEqual(args.videoProvider, {kind: 'higgsfield', connection: 'higgsfield.mcp', ...input.higgsfield})
+    if (input.higgsfield && (!originalProject || args.videoProvider !== undefined))
+      assert.deepEqual(args.videoProvider, {kind: 'higgsfield', connection: 'higgsfield.mcp', ...input.higgsfield})
     assert.equal((await api.inspect(worker.childId, signal)).outcome, null)
     await session.wait(() => api.inspect(instance.executionId, signal), view => view.waitingInput)
     const beforeStatus = await api.history(instance.id, signal)
@@ -220,6 +263,10 @@ export default async function run(session: DesktopSession, input: ReferenceTrial
     await session.evidence.json('trace', trace)
     assert.equal(production(trace.calls).length, 1)
     assert.ok(Array.isArray(project.generations))
+    if (originalProject) {
+      assert.deepEqual(project.music, originalProject.music)
+      assert.ok(!trace.calls.some(call => ['plan_film', 'video.music', 'gemini-media.music'].includes(call.name ?? '')))
+    }
     if (input.higgsfield) {
       assert.deepEqual(project.videoProvider, {kind: 'higgsfield', connection: 'higgsfield.mcp', ...input.higgsfield})
       const generated = project.generations.filter(value => isObject(value) && ['clip', 'revision-clip'].includes(String(value.role)))
@@ -249,7 +296,7 @@ export default async function run(session: DesktopSession, input: ReferenceTrial
     assert.equal(trace.calls.filter(call => call.name === 'choose_image' && call.outcome?.status === 'completed').length, imageSelections.length)
     await session.evidence.json('image-selections', imageSelections)
     const design = trace.calls.find(call => call.name === 'design_film')
-    const parts = object(design?.args).parts
+    const parts = object(originalDesign ?? design?.args).parts
     assert.ok(Array.isArray(parts))
     const image = parts.find(part => isObject(part) && part.mediaType === 'image/jpeg')
     assert.ok(isObject(image) && typeof image.raw === 'string' && image.raw.length > 100)
@@ -286,7 +333,8 @@ export default async function run(session: DesktopSession, input: ReferenceTrial
     await session.evidence.save('restored.png', await page.screenshot(), 'image/png')
     await session.evidence.json('result', {reference: {sha256: reference.sha256, bytes: reference.bytes}, expected: input.reference,
       seconds: output.seconds, requestedSeconds: input.durationSeconds, playbackSeconds, samples: observed.samples.length,
-      imageDelivered: true, statusWhilePending: true, workers: 1, uploads, restoredWithoutGeneration: true, imageSelections} satisfies ReferenceResult)
+      imageDelivered: true, statusWhilePending: true, workers: 1, uploads, restoredWithoutGeneration: true, imageSelections,
+      ...(originalProject ? {retainedProject: true} : {})} satisfies ReferenceResult)
   } finally {
     const captureSignal = AbortSignal.timeout(15000)
     await session.evidence.json('usage', await api.resource('usage', captureSignal))
