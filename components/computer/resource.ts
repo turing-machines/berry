@@ -174,7 +174,7 @@ export class LocalComputerResource extends ProcessResource implements ProcessExe
     const active = await this.#owners.active()
     this.#sandbox.inherit([...active.keys()].filter(key => key !== adopting && !this.#reservations.has(key)).length)
   }
-  async start(launch: Launch, added: Environment = [], emit?: ConstructorParameters<typeof Process>[3], signal?: AbortSignal, redactions: readonly string[] = []): Promise<ProcessHandle> {
+  async start(launch: Launch, added: Environment = [], emit?: ConstructorParameters<typeof Process>[3], signal?: AbortSignal, redactions: readonly string[] = []): Promise<Process | Pty> {
     this.#available()
     signal?.throwIfAborted()
     launch = environmentLaunch(launch)

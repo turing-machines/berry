@@ -16,9 +16,7 @@ export interface ProcessHandle {
   readonly finished: boolean
   readonly cleanupFailure: Error | undefined
   readonly cursor: number
-  // `until` ends the page at that cursor, so a retained record can keep a page
-  // boundary at every cursor a reader was given.
-  read(after?: number, until?: number): ProcessObservation | Promise<ProcessObservation>
+  read(after?: number): ProcessObservation | Promise<ProcessObservation>
   observe(after: number, milliseconds: number, signal: AbortSignal): Promise<ProcessObservation>
   discard(after: number): void | Promise<void>
   write(chars: string, end: boolean, signal: AbortSignal): Promise<void>
