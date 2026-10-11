@@ -141,6 +141,10 @@ or substitute prompt guidance. Declared async/output connections remain intact.
 No choice changes ports, input/output schemas, next,
 instructions, permissions or deadlines. Unsupported choices fail before inference.
 Each new decision starts from defaults; retries retain their accepted choice.
+When a configuration decision depends on exact original input, its routine can
+use a granted `get_context` reader. During preparation it exposes the caller's
+current messages and completed exchanges without inventing a model response.
+The bounded `evidence` previews alone do not establish omitted input.
 
 ## Decompose the program by model responsibility
 

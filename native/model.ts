@@ -159,13 +159,14 @@ export class ModelRoutine {
       connection: saved.observation?.model.connection ?? this.#model.descriptor.connection,
       tools: (this.#composition as {tools: Target[]}).tools,
     }}
-    if (saved.phase !== 'tools' || !saved.pending) return {}
+    if (saved.phase !== 'configuration' && (saved.phase !== 'tools' || !saved.pending)) return {}
     const context = new Context(saved.context)
     const visible = (turn: Omit<ContextTurn, 'results'>) => ({id: turn.id,
       ...(turn.notifications?.length ? {notifications: turn.notifications} : {}),
       ...(turn.messages ? {messages: turn.messages} : {}),
       response: {text: turn.response.text, calls: turn.response.calls}})
-    return {context: {turns: context.turns.map(turn => ({...visible(turn), results: turn.results})), pending: visible(saved.pending)}}
+    return {context: {turns: context.turns.map(turn => ({...visible(turn), results: turn.results})),
+      ...(saved.phase === 'configuration' ? {messages: saved.messages} : {pending: visible(saved.pending!)})}}
   }
 
   #resume({ state, input, calls, messages, outcome, background = [] }: StepInput & { outcome: Outcome }): State {
