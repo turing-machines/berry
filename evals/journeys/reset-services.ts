@@ -57,6 +57,11 @@ export default async function run(session: DesktopSession) {
   const connectedAccount = () => session.wait(() => session.api.resource('account', signal) as Promise<Account & {enrollmentId: string; revision: string}>,
     value => value.phase === 'connected' && !!value.access && !value.busy)
   const before = await session.api.info(signal), account = await connectedAccount()
+  const selectedAgents = before.agents.map(agent => ({id: agent.id, target: agent.target, preparation: agent.selection?.preparation}))
+  assert.ok(selectedAgents.length > 0, 'The reset witness must have configured agents')
+  assert.ok(before.agents.every(agent => agent.available), 'Every configured agent must be available before the reset witness')
+  const nativeTargets = (await session.api.targets(signal)).filter(target => /^(windows-audio|ffmpeg)\./.test(target.id))
+  assert.ok(nativeTargets.some(target => target.id === 'windows-audio.capture'), 'The original failing audio binding must be present')
   const configuration = await session.api.resource('components', signal) as ComponentSnapshot
   const secrets = await session.api.resource('secrets', signal) as SecretsSnapshot
   const initialWorkspace = (await readdir(join(machine, 'workspace'))).sort()
@@ -85,6 +90,9 @@ export default async function run(session: DesktopSession) {
     await expect(session.page.getByText('Berry couldn’t open', {exact: true})).toHaveCount(0)
     durations.push(Date.now() - started)
     const after = await session.api.info(signal)
+    assert.ok(after.agents.every(agent => agent.available), 'Reset must not invalidate a configured agent through an unused Tool')
+    assert.deepEqual(after.agents.map(agent => ({id: agent.id, target: agent.target, preparation: agent.selection?.preparation})), selectedAgents)
+    assert.deepEqual((await session.api.targets(signal)).filter(target => /^(windows-audio|ffmpeg)\./.test(target.id)), nativeTargets)
     assert.equal(after.machineId, before.machineId); assert.notEqual(after.home!.instanceId, before.home!.instanceId)
     assert.equal((await services()).length, 0)
     assert.deepEqual(counts(), auth)
@@ -110,8 +118,14 @@ export default async function run(session: DesktopSession) {
   await session.close(); await session.launch(undefined, {credentials: false}); await session.attachLocal(false)
   await expect(session.page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
   await connectedAccount()
-  assert.equal((await session.api.info(signal)).home!.instanceId, home); assert.deepEqual(counts(), auth)
+  const reopened = await session.api.info(signal)
+  assert.ok(reopened.agents.every(agent => agent.available))
+  assert.deepEqual(reopened.agents.map(agent => ({id: agent.id, target: agent.target, preparation: agent.selection?.preparation})), selectedAgents)
+  assert.deepEqual((await session.api.targets(signal)).filter(target => /^(windows-audio|ffmpeg)\./.test(target.id)), nativeTargets)
+  assert.equal(reopened.home!.instanceId, home); assert.deepEqual(counts(), auth)
   await session.evidence.save('fresh-home.png', await session.page.screenshot(), 'image/png')
   await session.evidence.json('result', {durations, failedServiceCloseExercised: true, accountRetained: true, configurationRetained: true,
-    automaticHome: true, quietReset: true, draftErased: true, workspaceErased: true, evidenceRetained: true, repeatedReset: true, restarted: true})
+    automaticHome: true, quietReset: true, draftErased: true, workspaceErased: true, evidenceRetained: true, repeatedReset: true, restarted: true,
+    exactAgentsRetained: true, exactNativeTargetsRetained: true, agents: selectedAgents,
+    nativeTargets: nativeTargets.map(target => ({id: target.id, version: target.version}))})
 }

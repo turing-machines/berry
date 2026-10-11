@@ -9,6 +9,7 @@ import {buildWindowsWebRTC} from '../components/webrtc/build.ts'
 import {stageSourceNative} from '../components/webrtc/native-build/install.ts'
 import {buildHostRuntime} from '../components/computer/build-host.ts'
 import {buildBridgeCorrections} from '../components/acp/bridges/release.ts'
+import {inspectDesktop} from './desktop-deploy.ts'
 
 await guardWorkload()
 
@@ -50,7 +51,20 @@ for (const path of ['machine', 'server', 'adapters', 'components', 'native', 'ut
     && path.split(/[\\/]/).at(-1) !== 'node_modules' && path !== resolve('components/computer/runtime') })
 }
 if (process.env.BERRY_UI_CATALOG_SOURCE) retainUICatalogs(resolve(process.env.BERRY_UI_CATALOG_SOURCE),join(host,'adapters/json-render/dist'))
-if (platform === 'win32') buildWindowsAudio(join(host, 'components/audio/wasapi.exe'))
+if (platform === 'win32') {
+  const installed = process.platform === 'win32' ? 'C:/Berry' : '/mnt/c/Berry'
+  const previous = process.env.BERRY_DESKTOP_NATIVE_SOURCE
+    ?? (existsSync(join(installed, '.berry-desktop-files.json')) ? installed : undefined)
+  let retained: string | undefined
+  if (previous) {
+    const identity = inspectDesktop(resolve(previous))
+    const audio = join(resolve(previous), 'resources/runtime/host/components/audio')
+    if (readFileSync(join(audio, 'wasapi.cs')).equals(readFileSync('components/audio/wasapi.cs'))) retained = audio
+    else if (process.env.BERRY_DESKTOP_NATIVE_SOURCE) throw new Error('Explicit native source does not match Windows audio build inputs')
+    if (retained) console.log('Retaining unchanged Windows audio from ' + identity)
+  }
+  buildWindowsAudio(join(host, 'components/audio/wasapi.exe'), retained)
+}
 const npm = process.env.npm_execpath
 // The immutable public client archive is part of the pinned npm closure.
 mkdirSync(join(host, 'vendor'), {recursive: true})

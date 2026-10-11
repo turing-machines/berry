@@ -115,8 +115,12 @@ AudioHelper verifies accepted executable/source digests before dispatch. Windows
 also checks its native host scope; the Linux helper derives scope from the host,
 selected ALSA configuration roots and loaded library. These checks do not attest
 all transitive native plugins or physical hardware. The current Windows compiler
-can produce different bytes from the same source; rebuilding can require explicit
-resource review. Old `sources`/capture-v1 implementations are removed rather than
+can produce different bytes from the same source. Local desktop builds verify the
+installed distribution and retain its exact helper when `wasapi.cs` is unchanged.
+`BERRY_DESKTOP_NATIVE_SOURCE` can name an explicitly qualified distribution instead;
+its complete manifest and matching source are checked before reusing the binary.
+Fresh builds compile the helper; changed source requires new resource qualification.
+Old `sources`/capture-v1 implementations are removed rather than
 kept behind a compatibility facade; exact unavailable historical bindings remain
 observable and must not silently resolve to capture-v2.
 
