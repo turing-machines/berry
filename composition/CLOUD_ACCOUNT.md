@@ -235,6 +235,18 @@ user gesture after the short-lived link is received. The plan-switch and funded
 period laws belong to the [Cloud subscription contract](../cloud/docs/STRIPE.md)
 and its [research and acceptance record](../cloud/docs/research/2026-10-10-subscription-lifecycle.md).
 
+Local subscription qualification, 2026-10-11: the complete sandbox management
+journey passed using the renderer extracted from the actual Windows package,
+including plan changes, cancellation, reload, undo and repeated sign-in. Product
+source `0030c794b9a0e6d1355d600b28c9c66c81c928b3` built artifact
+`43a3f2b500f85824623f6b8bc525934e8bc9cba4defbfb13636c0574b6050751`.
+That package also passed its native account journey in an independent profile
+while the user's existing Berry continued running unchanged. Installation was
+explicitly deferred; later source commits are not certified by this artifact.
+The linked Cloud record and private `artifacts/subscription-lifecycle/qualification.json`
+retain exact trials, controlled-fixture boundaries and original failures. The
+earlier thermally cancelled full root suite remains unqualified.
+
 The desktop/web payment adapter presents an isolated Stripe document, passing
 only the current payment's client secret. No account bearer or machine bridge is
 available to Stripe scripts. Purchases require the server's publishable-key
