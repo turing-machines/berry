@@ -13,6 +13,7 @@ import {remainingUSD, shareUSD, runNight, verifySource, validatePlan, type Night
 import {identity, alive} from '../evals/nightly/process.ts'
 import {digest, Evidence, EvidenceReader, writeJson} from '../evals/evidence.ts'
 import {trajectoryGrader} from '../evals/graders/trajectory.ts'
+import {runTrial} from '../evals/runner.ts'
 import {limits, program, setup} from './helpers.ts'
 
 const root = await mkdtemp(join(tmpdir(), 'berry-nightly-test-'))
@@ -33,6 +34,26 @@ test('source capture excludes gitlinks and private cloud repositories while pres
   const result = await snapshot(directory, join(root, 'captured-gitlink'))
   assert.deepEqual(Object.keys(result.files), ['subject.ts'])
   assert.equal(await readFile(join(result.directory, 'subject.ts'), 'utf8'), 'dirty')
+})
+
+test('capturing a prepared source excludes its predecessor receipt and verifies the resulting bytes', async () => {
+  const directory = join(root, 'nested-fixture'); await mkdir(directory)
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', args, {cwd, encoding: 'utf8'})
+  git(directory, 'init', '-q')
+  await writeFile(join(directory, 'subject.ts'), 'captured subject')
+  git(directory, 'add', 'subject.ts')
+  git(directory, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture')
+  const first = await snapshot(directory, join(root, 'first-capture'))
+  git(first.directory, 'init', '-q')
+  git(first.directory, 'add', 'subject.ts')
+  git(first.directory, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'prepared subject')
+  const second = await snapshot(first.directory, join(root, 'nested-capture'))
+  assert.deepEqual(second.files, first.files)
+  assert.equal(second.hash, first.hash)
+  await verifySource(second)
+  assert.equal(JSON.parse(await readFile(join(second.directory, 'snapshot.json'), 'utf8')).directory, second.directory)
+  await writeFile(join(second.directory, 'subject.ts'), 'changed')
+  await assert.rejects(verifySource(second), /Prepared source changed: subject.ts/)
 })
 
 test('evaluation selection pins generation and classification before compilation without changing shipped defaults', async () => {
@@ -129,6 +150,30 @@ test('trajectory grading retains failed resource attempts even when their logica
     assert.equal(grade.metrics!.resourceRetries, 1)
     assert.ok(grade.findings!.some(item => item.summary.includes('original failed resource attempt')))
   } finally {await f.control.close()}
+})
+
+test('the actual worker keeps budget-only grading independent of an explicitly selected model profile', async () => {
+  const fixture = await setup([program(({state, results}) => state === null
+    ? {state: true, consume: [], calls: [{target: 'supplied-model'}]}
+    : {state: true, consume: results.map(item => item.id), calls: [], result: {status: 'completed', content: []}}),
+  {id: 'supplied-model', version: 'fixture', tool: {definition: {name: 'generate', description: 'Controlled provider observation'},
+    execute: async () => ({isError: false, content: {metadata: {model: 'supplied/model'}, usage: {prompt_tokens: 1, completion_tokens: 1}}})}}])
+  const original = join(root, 'worker-profile-evidence')
+  try {
+    await fixture.control.run(await fixture.control.start('main', null, ['supplied-model'], limits))
+    const evidence = new Evidence(join(original, 'evidence'), 1000000)
+    await evidence.save('history.bundle', await fixture.control.export(), 'application/json')
+    await evidence.json('acceptance', {passed: true, delegatedCalls: ['controlled']})
+    for (const name of ['requests/audit', 'responses/audit', 'requests/correction', 'responses/correction']) await evidence.json(name, [])
+    await evidence.seal()
+  } finally {await fixture.control.close()}
+  for (const models of [undefined, 'deepseek-flash'] as const) {
+    const report = await runTrial(source, join(root, 'worker-profile-' + (models ?? 'budget-only')),
+      {scenario: 'evals/scenarios/assistant-work.ts', executionProfile: {budgetUSD: '1', ...(models ? {models} : {})}}, original)
+    assert.deepEqual(report.errors, [])
+    assert.equal(report.status, models ? 'fail' : 'pass')
+    assert.equal(report.assessment!.grades.find(grade => grade.id === 'trajectory')!.status, models ? 'fail' : 'pass')
+  }
 })
 
 test('nightly queue retains failures, cleanup errors and child crashes and reaches the last independent case', async () => {

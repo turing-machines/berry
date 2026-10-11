@@ -1037,7 +1037,11 @@ test('competing continuation cannot overlap the original native claim; cancellat
 })
 
 test('closing delegated input on cancellation still delivers the original native cancel before teardown', linux, async t => {
-  const f = await fixture(t), controller = new AbortController(), channel = port(controller.signal)
+  const f = await fixture(t), controller = new AbortController(), ready = Promise.withResolvers<void>()
+  const channel = port(controller.signal, value => {
+    const event = value as {native?: {update?: {content?: {text?: string}}}}
+    if (event.native?.update?.content?.text === 'Waiting for cancel') ready.resolve()
+  })
   const binding = f.resource.delegatedBinding
   assert.ok('tool' in binding)
   const own = f.computer.own.bind(f.computer)
@@ -1052,8 +1056,9 @@ test('closing delegated input on cancellation still delivers the original native
   const running = binding.tool.execute({operation:'prompt', content:'hanging', tools:[{
     name:'echo', description:'An unused offered tool', input:{type:'object',properties:{},additionalProperties:false},
   }]}, {id:'delegated-cancel',signal:controller.signal,port:channel.io})
-  void running.catch(() => {})
-  for (let i=0; i<500 && !(await f.trace()).some(event=>event.text==='hanging'); i++) await delay(10)
+  // Wait for the real peer observation within the operation's own deadline.
+  // A launch failure must surface here, not masquerade as a five-second poll timeout.
+  await Promise.race([ready.promise, running.then(() => {throw new Error('Native operation ended before the cancellation witness')})])
   assert.ok((await f.trace()).some(event=>event.text==='hanging'))
   controller.abort()
   await running.catch(() => {}) // Cancellation can leave admission unconfirmed.

@@ -28,6 +28,9 @@ export async function snapshot(root: string, destination: string): Promise<Snaps
   const commit = execFileSync('git', ['rev-parse', 'HEAD'], {cwd: root, encoding: 'utf8'}).trim()
   await mkdir(destination, {recursive: true})
   for (const name of [...new Set(names)].sort()) {
+    // This file describes the capture, not its subject. A nested capture must
+    // not hash predecessor metadata that it will replace with its own receipt.
+    if (name === 'snapshot.json') continue
     // Secrets and user machines never belong in a runnable source snapshot.
     if (!clientFiles.includes(name) && ['berry', 'cloud', ...gitlinks].some(path => name === path || name.startsWith(path + '/'))
       || /(^|\/)(\.env(?:\..*)?|node_modules|\.git)(\/|$)/.test(name) || /\.(?:sqlite|db|pem|key)$/.test(name)) continue
