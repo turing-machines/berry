@@ -11,10 +11,10 @@ import {isObject, hasKeys} from '../utils/object.ts'
 import {agentId} from '../machine/agents.ts'
 import {packageBundle, readPackage} from '../machine/package.ts'
 import {importBundle, exportBundle} from '../machine/memory/bundle.ts'
-import {ExecutableSource} from '../adapters/discovery/locations.ts'
+import type {ExecutableSource} from '../adapters/discovery/locations.ts'
 import type {RuntimeCandidate} from '../adapters/discovery/executables.ts'
 import type {StateWrite} from '../machine/history/state.ts'
-import {executableSources, HostExecutableSource} from '../components/computer/host-location.ts'
+import {executableSources} from '../components/computer/host-location.ts'
 import {HostComputerComponent} from '../components/computer/host-component.ts'
 import {harnessProfiles, type HarnessProfile} from '../components/acp/profiles.ts'
 import {HarnessComponent, type HarnessConfiguration} from '../components/acp/harness.ts'
@@ -130,6 +130,7 @@ export class HarnessDiscovery implements HostChannel {
       throw new Error('This machine distribution does not supply the communication capabilities needed by external agents')
     const conditions = ['machine.components', 'machine.component-packages', 'machine.permissions', 'selected.installations']
       .map(namespace => ({namespace, version: machine.state!.version(namespace)}))
+    const endpoint = immutable(source.endpoint)
     const runtimeReview = await source.review(runtime, [profile.discovery], signal)
     const previous = await this.#components.read(component), ceiling = await this.#authority.read()
     const selected = machine.selections.find(item => item.id === installation)
@@ -158,7 +159,7 @@ export class HarnessDiscovery implements HostChannel {
       if (saved.runtime.candidate.profile !== runtime.profile || saved.runtime.candidate.path !== runtime.path
         || saved.runtime.candidate.platform !== runtime.platform || saved.home !== source.location.home
         || saved.cwd !== source.location.workspace
-        || address(saved.location) !== address(source instanceof HostExecutableSource ? source.endpoint : {kind: 'local'}))
+        || address(saved.location) !== address(endpoint))
         throw new Error('This update must retain the original native account, workspace and execution host')
       const prepared = machine.installations.find(item => item.root === selected.preparation)!.installation
       const connections = prepared.connections
@@ -188,8 +189,8 @@ export class HarnessDiscovery implements HostChannel {
     }
     const related: StateWrite[] = []
     let computer: string
-    if (source instanceof HostExecutableSource) {
-      const configuration = {endpoint: source.endpoint, workspace: source.location.workspace}
+    if (endpoint.kind !== 'local') {
+      const configuration = {endpoint, workspace: source.location.workspace}
       computer = 'host-' + address(configuration).slice(7, 27)
       const current = await this.#components.read(computer)
       if (current.selection) {
@@ -206,7 +207,7 @@ export class HarnessDiscovery implements HostChannel {
     }
     const config: HarnessConfiguration = {runtime: runtimeReview, cwd: source.location.workspace, home: source.location.home,
       timeouts: {setup: 60, work: 1800, human: 900},
-      bridge: bridgeIdentity(profile), location: source instanceof HostExecutableSource ? source.endpoint : {kind: 'local'}}
+      bridge: bridgeIdentity(profile), location: endpoint}
     const componentWrite = await this.#components.selectionWrite(component, previous.version, {package: HarnessComponent.package.id,
       revision: HarnessComponent.package.revision, enabled: true, configuration: config, dependencies: {computer}})
     const access = requestedAccess ?? []

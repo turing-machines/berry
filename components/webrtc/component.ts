@@ -42,6 +42,7 @@ export class WebRTCAudioResource extends RealtimeAudioResource {
     if ((configuration as {seconds: number}).seconds > this.#configuration.maxSeconds) throw new ServiceRefusal(`Requested duration exceeds the installed transport limit of ${this.#configuration.maxSeconds} seconds; inspect the component settings before a new open`)
   }
   async start(id: string, configuration: Json, signal: AbortSignal): Promise<WebRTCAudioConnection> {
+    configuration = immutable(configuration)
     await this.validate(configuration); signal.throwIfAborted()
     if (this.#lifetime.signal.aborted || this.#connections.has(id) || this.#opening.has(id)
       || this.#connections.size + this.#opening.size >= this.#configuration.maxConnections) throw new ServiceRefusal('Transport is closed, already opened or at capacity')

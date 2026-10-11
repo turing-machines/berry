@@ -16,7 +16,7 @@ import {JavaScript} from '../adapters/code/javascript.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {readPackageSource} from '../adapters/packages/source.ts'
 import {readPackageArchive} from '../adapters/packages/archive.ts'
-import {decodePackage} from '../composition/package.ts'
+import {acquirePackage, decodePackage} from '../composition/package.ts'
 import {buildFile} from '../composition/build.ts'
 import {compose} from '../composition/compose.ts'
 import {developmentAccess, Development} from '../composition/development.ts'
@@ -123,6 +123,24 @@ test('packaged revisions share one prepare/select path, retain pending work and 
   assert.deepEqual(await receiver.run(invocation), {status: 'completed', content: 'Transferred: 1.0.0'})
   assert.equal(receiver.installations.length, 1, 'Dependency closure requires no separate library installation')
   assert.deepEqual(receiver.selections, [])
+})
+
+test('original package metadata survives asynchronous archive decoding', async () => {
+  const options = {format: 'skill' as const, package: {...metadata, name: 'example/original'}}
+  const pending = decodePackage(archive([{name: 'sample/SKILL.md', content: skill()}]), options, signal())
+  options.package.name = 'example/replacement'
+  const {memory, root} = importBundle(await pending)
+  assert.equal(readPackage(memory.get(root)).name, 'example/original')
+})
+
+test('original package integrity remains required while the source is being read', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-package-admission-')), path = join(directory, 'source.berry')
+  t.after(() => rmSync(directory, {recursive: true, force: true}))
+  const bytes = app('1.0.0'); writeFileSync(path, bytes)
+  const options = {format: 'bundle' as const, integrity: 'sha256:' + '0'.repeat(64)}
+  const pending = acquirePackage(path, options, signal())
+  options.integrity = 'sha256:' + createHash('sha256').update(bytes).digest('hex')
+  await assert.rejects(pending, /integrity mismatch/)
 })
 
 test('skill and plugin archives lower to content libraries, preserve bytes and never acquire executable grants', async t => {

@@ -28,7 +28,7 @@ export class Communication {
 
   constructor(machine: Machine, clock: Clock, grants: readonly string[], configured?: ConfiguredExecutions) {
     this.#machine = machine
-    this.#configured = configured
+    this.#configured = configured && Object.freeze({version: configured.version, entries: configured.entries.bind(configured)})
     this.observations = new Observations(machine, clock)
     this.bindings = this.delegated(grants).bindings
     const read = async () => ({entries: await this.observations.list(), error: this.observations.failure})

@@ -4,7 +4,7 @@ import { constants, realpathSync, statSync } from 'node:fs'
 import { lstat, open, opendir, mkdtemp, mkdir, link, rename, rm } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { digest, encode } from '../../machine/memory/value.ts'
+import { digest, encode, immutable } from '../../machine/memory/value.ts'
 import { buildDirectory, readDirectory, directoryName, DirectoryBudget, directoryAllowance, type Directory, type DirectoryAllowance } from './directory.ts'
 import type { Schema } from '../../machine/control/tool-definition.ts'
 import {WorkspaceDisk} from './disk.ts'
@@ -258,6 +258,7 @@ export class Workspace {
   }
 
   editMany(path: string, version: string, edits: readonly {oldText: string; newText: string}[], signal: AbortSignal) {
+    edits = immutable(edits)
     return this.#serialize(async () => {
       signal.throwIfAborted()
       this.#validateVersion(version)
@@ -276,6 +277,7 @@ export class Workspace {
   }
 
   capture(path: string, signal: AbortSignal, allowance: DirectoryAllowance = directoryAllowance): Promise<Uint8Array> {
+    allowance = immutable(allowance)
     return this.#serialize(async () => {
       const {bundle: _, ...limits} = allowance
       const budget = new DirectoryBudget(limits)

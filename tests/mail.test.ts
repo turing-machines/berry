@@ -33,6 +33,25 @@ const signal = () => AbortSignal.timeout(10000)
 const limits = () => ({calls: 8, steps: 24, concurrency: 1, deadline: Date.now() + 10000})
 const reply = (url: string, value: unknown, status = 200) => ({url, status, headers: {}, bytes: Buffer.from(JSON.stringify(value))})
 
+test('original mail recipients and content survive an asynchronous attachment read', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-mail-admission-')), workspace = new Workspace(directory)
+  t.after(async () => {await workspace.close(); await rm(directory, {recursive: true, force: true})})
+  await writeFile(join(directory, 'attachment.txt'), 'original attachment')
+  let submitted: {to: string[]; subject: string; text: string} | undefined
+  const selected = {value: 'controlled-mail-secret', version: 'original'}
+  const mail = new ResendMailResource('mail', {id: 'original', provider: 'resend', address: 'sender@example.com', secret: 'MAIL'},
+    selected, {version: 'controlled-custody', use: async () => selected}, workspace,
+    {read: async (url, _limits, _signal, options) => {submitted = JSON.parse(options!.body as string); return reply(url, {id: 'original-send'})}})
+  t.after(() => mail.close())
+  const letter = {to: ['original@example.com'], subject: 'Original subject', text: 'Original text', attachments: [{path: 'attachment.txt'}]}
+  const pending = mail.send(letter, 'original-send', signal())
+  letter.to[0] = 'changed@example.com'; letter.subject = 'Changed subject'; letter.text = 'Changed text'
+  await pending
+  assert.ok(submitted)
+  assert.deepEqual(submitted.to, ['original@example.com'])
+  assert.equal(submitted.subject, 'Original subject'); assert.equal(submitted.text, 'Original text')
+})
+
 test('a send-only provider shares Mail admission without implementing a Resend inbox', async t => {
   let sent = 0
   class OutgoingResource extends MailResource {

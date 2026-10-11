@@ -24,7 +24,7 @@ import type {SurfaceReference} from '../machine/ui/content.ts'
 
 const linux = {skip: process.platform !== 'linux'}, clock = new SystemClock()
 const signal = () => AbortSignal.timeout(20000)
-async function fixture(t: TestContext, initial: Store = new MemoryStore(), omittedCapabilities: readonly string[] = [], live = false) {
+async function fixture(t: TestContext, initial: Store = new MemoryStore(), omittedCapabilities: readonly string[] = [], live = false, independentHost = false) {
   const root = await mkdtemp(join(tmpdir(), 'berry-harness-')), workspace = join(root, 'workspace'), home = join(root, 'home'), bin = join(home, '.local', 'bin')
   await mkdir(workspace); await mkdir(bin, {recursive: true})
   const command = join(bin, 'opencode'), state = join(root, 'machine.sqlite')
@@ -39,8 +39,14 @@ async function fixture(t: TestContext, initial: Store = new MemoryStore(), omitt
       ANTHROPIC_API_KEY: 'obsolete-key-must-not-override-native-login', OPENAI_API_KEY: 'unrelated-host-key'}}, undefined, configuration).open()
     const {machine, assembly} = await openAssembly(store, bytes, host, {}, async () => {throw new Error('No external network in this fixture')}, host.code)
     const manager = new ComponentManager(machine.state!, distribution.types.map(type => type.package)), authority = new MachinePermissions(machine.state!)
+    const local = new LocalExecutableSource(workspace, {PATH: bin}, home)
+    const source = independentHost ? {
+      location: {...local.location, id: 'controlled-host', label: 'Independent host'},
+      endpoint: {kind: 'wsl' as const, distribution: 'controlled-distribution', principal: 'controlled-user'},
+      scan: local.scan.bind(local), review: local.review.bind(local), close: local.close.bind(local),
+    } : local
     const discovery = new HarnessDiscovery(machine, manager, authority, clock, workspace, {}, async () => ({
-      sources: [new LocalExecutableSource(workspace, {PATH: bin}, home)], unavailable: [],
+      sources: [source], unavailable: [],
     }), live ? (ids, signal) => host.activate(machine, ids, signal) : undefined)
     return {host, machine, assembly, manager, authority, discovery}
   }
@@ -59,6 +65,19 @@ async function fixture(t: TestContext, initial: Store = new MemoryStore(), omitt
     trace: async () => (await readFile(join(home, 'native.log'), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map(line => JSON.parse(line)),
   }
 }
+
+test('independent discovery source retains its declared host instead of being classified by constructor', linux, async t => {
+  const f = await fixture(t, new MemoryStore(), [], false, true)
+  const review = await f.review()
+  await f.add(review)
+  const native = (await f.owner.manager.list()).find(item => item.selection?.package.id === 'harness')
+  assert.ok(native?.selection)
+  const configuration = native.selection.configuration as {location: unknown}
+  assert.deepEqual(configuration.location, {kind: 'wsl', distribution: 'controlled-distribution', principal: 'controlled-user'})
+  const computer = await f.owner.manager.read(native.selection.dependencies.computer!)
+  assert.deepEqual((computer.selection?.configuration as {endpoint: unknown}).endpoint, configuration.location)
+  assert.deepEqual(await f.trace(), [], 'Discovery and selection do not execute the observed native agent')
+})
 
 test('adding a discovered agent activates its new dependency closure without reopening the machine',linux,async t=>{
   const f=await fixture(t,new MemoryStore(),[],true), machine=f.owner.machine

@@ -40,6 +40,40 @@ async function fixture(store=new MemoryStore(),capabilityVersion='1',configureAc
   return{machine,ui,publish,close:async()=>{await ui.close();await machine.close()}}
 }
 
+for (const when of ['opening', 'mounted']) test(`UI mount keeps its publication when the caller changes the source while ${when}`, async t => {
+  const f = await fixture(); t.after(f.close)
+  const first = (await f.publish()).outcome.content as {surface: string; revision: number}
+  const second = (await f.publish()).outcome.content as typeof first
+  const source = {...first}, opening = f.ui.mount(source, 'original-mount')
+  if (when === 'opening') source.surface = second.surface
+  const url = await opening
+  if (when === 'mounted') source.surface = second.surface
+  const response = await fetch(url + 'api/calls/save', {method: 'POST',
+    headers: {'content-type': 'application/json'},
+    body: JSON.stringify({requestId: 'original-action', input: {key: 'notes', version: 0, value: ['Original publication']}})})
+  assert.equal(response.status, 202)
+  const receipt = await response.json() as {executionId: string}
+  assert.equal((await f.machine.run(receipt.executionId)).status, 'completed')
+  assert.equal((await f.ui.surfaces.interactions(first)).items.length, 1, 'The displayed publication retains its action authority')
+  assert.equal((await f.ui.surfaces.interactions(second)).items.length, 0, 'Changing a caller object cannot redirect the mounted actions')
+})
+
+test('UI host channel retains the original action source and input across resolution', async t => {
+  const f = await fixture(); t.after(f.close)
+  const first = (await f.publish()).outcome.content as {surface: string; revision: number}
+  const second = (await f.publish()).outcome.content as typeof first
+  const command = {operation: 'act', machineId: f.machine.id, generation: f.machine.generation,
+    source: {...first}, action: 'save', requestId: 'original-command', input: {key: 'notes', version: 0, value: ['Original input']}}
+  const pending = f.ui.resource.send(command, new AbortController().signal)
+  command.source.surface = second.surface; command.input.value[0] = 'Replacement input'
+  const receipt = await pending as {executionId: string}
+  assert.equal((await f.machine.run(receipt.executionId)).status, 'completed')
+  const accepted = await f.ui.surfaces.interactions(first)
+  assert.equal(accepted.items.length, 1)
+  assert.deepEqual(accepted.items[0]!.input, {key: 'notes', version: 0, value: ['Original input']})
+  assert.equal((await f.ui.surfaces.interactions(second)).items.length, 0)
+})
+
 test('an existing agent publishes interactive UI and durable Tool actions without any agent build, preparation or installation',async t=>{
   const f=await fixture();t.after(f.close)
   const {id,outcome}=await f.publish()

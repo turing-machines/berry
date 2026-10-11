@@ -3,8 +3,7 @@ import {ProcessResource, type ProcessHandle, type Launch} from '../../machine/co
 import type {Environment} from '../../machine/secrets.ts'
 import type {ComponentContribution} from '../contracts.ts'
 import type {RuntimeCandidate, RuntimeProfile} from '../../adapters/discovery/executables.ts'
-import type {ExecutableReview} from '../../adapters/discovery/locations.ts'
-export type HostEndpoint = Readonly<{kind: 'wsl'; distribution: string; principal: string} | {kind: 'windows'; principal: string}>
+import type {ExecutableReview, HostEndpoint} from '../../adapters/discovery/locations.ts'
 
 // The Computer dependency supplies one process scope during activation. The
 // dependency scope owns its lifetime; a consumer neither constructs nor closes

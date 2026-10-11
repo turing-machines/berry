@@ -1,4 +1,5 @@
 import { hasKeys } from '../../utils/object.ts'
+import {validateBase64} from '../../utils/base64.ts'
 import { compare } from '../../utils/string.ts'
 import { Memory, reference, isReference } from '../../machine/memory/memory.ts'
 import { exportBundle, importBundle } from '../../machine/memory/bundle.ts'
@@ -61,9 +62,8 @@ export function readDirectory(bytes: Uint8Array, allowance: DirectoryAllowance =
       && isReference(value.blob!) && typeof value.executable === 'boolean') {
       const blob = memory.get(value.blob.$ref)
       if (typeof blob !== 'string' || blob.length > Math.ceil(limits.fileBytes / 3) * 4) throw new Error('Invalid directory file bytes')
-      const data = Buffer.from(blob, 'base64')
-      if (data.toString('base64') !== blob) throw new Error('Invalid directory file base64')
-      budget.file(data.length)
+      validateBase64(blob, 'directory.file')
+      budget.file(Buffer.byteLength(blob, 'base64'))
       return { type: 'file', blob, executable: value.executable }
     }
     if (value.type !== 'directory' || !hasKeys(value, ['children', 'type']) || !Array.isArray(value.children)) throw new Error('Invalid directory graph')

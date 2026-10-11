@@ -10,6 +10,7 @@ import {encode, immutable, type Json} from '../../machine/memory/value.ts'
 import {Memory, reference} from '../../machine/memory/memory.ts'
 import {exportBundle} from '../../machine/memory/bundle.ts'
 import {readGeneration, type GenerationResult} from '../../machine/models/generation.ts'
+import {validateBase64} from '../../utils/base64.ts'
 
 const inputRetention = Object.freeze({frames: 100, segments: 8, milliseconds: 10000})
 import type {ComponentContent} from '../contracts.ts'
@@ -455,8 +456,9 @@ class GeminiUse implements ModelSession {
       if (!part.inlineData) continue
       const data = part.inlineData
       if (data.mimeType !== 'audio/pcm;rate=24000' || !data.data) throw new Error('Unsupported Gemini audio format')
+      validateBase64(data.data, 'gemini.audio')
       const pcm = Buffer.from(data.data, 'base64')
-      if (!pcm.length || pcm.length % 2 || pcm.toString('base64') !== data.data) throw new Error('Invalid Gemini PCM bytes')
+      if (!pcm.length || pcm.length % 2) throw new Error('Invalid Gemini PCM bytes')
       this.#samples += pcm.length / 2
       if (this.#samples > this.#descriptor.output_audio!.max_samples) throw new Error('Gemini retained speech allowance exhausted')
       this.#pcm.push(pcm)

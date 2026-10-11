@@ -22,6 +22,35 @@ const call = (id: string) => ({id, signal: new AbortController().signal})
 const response = {isError: false, content: {usage: {prompt_tokens: 1000000, completion_tokens: 0}}}
 const operation: Tool = {definition: {name: 'generate', description: 'Usage fixture'}, execute: async () => response}
 
+test('original tariff stays bound when the descriptor supplier changes its object', async t => {
+  const history = await History.open(new MemoryStore(), () => 'bound-tariff'), state = new State(history)
+  t.after(() => history.close())
+  const usage = new Usage(state, 0, '1000')
+  const selected = {...descriptor, pricing: descriptor.pricing!.map(rate => ({...rate}))}
+  const original = address(selected), expected = modelCost(selected, response.content.usage).usd
+  const metered = usage.bind(selected, operation)
+  for (const rate of selected.pricing) rate.amount = '99'
+  await metered.execute({}, call('original-tariff'))
+  const retained = (await state.get('model-usage', address('original-tariff'))).value as {descriptor: string; cost: {usd: string}}
+  assert.equal(retained.descriptor, original)
+  assert.equal(retained.cost.usd, expected)
+})
+
+test('original usage observation is retained before the accounting queue waits', async t => {
+  const history = await History.open(new MemoryStore(), () => 'observed-usage'), state = new State(history)
+  t.after(() => history.close())
+  const usage = new Usage(state, 0, '10'), profile = geminiLiveDescriptor('gemini-live', 'conversation')
+  const original = {isError: false, content: {usage: {prompt_tokens: 1, completion_tokens: 0}, marker: 'original'}}
+  await usage.bind(profile, {definition: operation.definition, execute: async () => {
+    const pending = usage.observe(profile, 'original-observation', 'turn:1', original)
+    original.content.marker = 'changed'; original.content.usage.prompt_tokens = 999999
+    await pending
+    return {isError: false, content: {status: 'closed', usage: null}}
+  }}).execute({}, call('original-observation'))
+  const retained = (await state.get('model-usage', address('original-observation'))).value as any
+  assert.deepEqual(retained.observations[0].evidence, {usage: {prompt_tokens: 1, completion_tokens: 0}, marker: 'original'})
+})
+
 test('a qualified failed finite inference retains its maximum original exposure and permits affordable later work', async t => {
   const history = await History.open(new MemoryStore(), () => 'finite-exposure'), state = new State(history)
   t.after(() => history.close())

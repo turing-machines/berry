@@ -56,6 +56,7 @@ export class ResendMailResource extends MailResource {
   async send(letter: Letter, id: string, signal: AbortSignal): Promise<Json> {
     signal = AbortSignal.any([signal, this.#lifetime.signal])
     signal.throwIfAborted()
+    letter = immutable(letter)
     const recipients = (values: unknown, required: boolean) => Array.isArray(values) && values.length >= (required ? 1 : 0)
       && values.length <= this.sending.maximumRecipientsPerField && values.every(value => typeof value === 'string' && value.length <= 320 && email.test(value))
     if (!recipients(letter.to, true) || letter.cc !== undefined && !recipients(letter.cc, false)

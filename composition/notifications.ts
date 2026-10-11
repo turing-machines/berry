@@ -3,7 +3,7 @@ import type {Clock} from '../machine/control/clock.ts'
 import type {Binding} from '../machine/control/step.ts'
 import type {ToolResult} from '../machine/control/tool.ts'
 import {validateInput, type ToolDefinition} from '../machine/control/tool-definition.ts'
-import {address} from '../machine/memory/value.ts'
+import {address, immutable} from '../machine/memory/value.ts'
 import type {HostChannel} from '../server/channel.ts'
 import {isObject} from '../utils/object.ts'
 
@@ -63,17 +63,20 @@ export class Notifications {
         const index = await state.get(namespace, 'index'), ids = (index.value as string[] | null) ?? []
         return {items: await Promise.all(ids.map(async id => (await state.get(namespace, id)).value))}
       },
-      send: async (input, signal) => this.#serial(async () => {
-        signal.throwIfAborted()
-        if (!isObject(input) || Object.keys(input).some(key => !['id', 'action'].includes(key))
-          || typeof input.id !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(input.id) || !['dismiss', 'claim'].includes(String(input.action))) throw new Error('Expected notification id and action:dismiss|claim')
-        const held = await state.get(namespace, input.id)
-        if (!held.value) throw new Error('Unknown notification')
-        const notice = held.value as Notice
-        if (input.action === 'claim' && (notice.dismissed || notice.presentation === 'claimed')) return {claimed: false}
-        await state.set(namespace, input.id, held.version, {...notice, ...(input.action === 'dismiss' ? {dismissed: true} : {presentation: 'claimed'})}, signal)
-        return input.action === 'dismiss' ? {dismissed: true} : {claimed: true, title: notice.title, text: notice.text}
-      }),
+      send: async (input, signal) => {
+        input = immutable(input)
+        return this.#serial(async () => {
+          signal.throwIfAborted()
+          if (!isObject(input) || Object.keys(input).some(key => !['id', 'action'].includes(key))
+            || typeof input.id !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(input.id) || !['dismiss', 'claim'].includes(String(input.action))) throw new Error('Expected notification id and action:dismiss|claim')
+          const held = await state.get(namespace, input.id)
+          if (!held.value) throw new Error('Unknown notification')
+          const notice = held.value as Notice
+          if (input.action === 'claim' && (notice.dismissed || notice.presentation === 'claimed')) return {claimed: false}
+          await state.set(namespace, input.id, held.version, {...notice, ...(input.action === 'dismiss' ? {dismissed: true} : {presentation: 'claimed'})}, signal)
+          return input.action === 'dismiss' ? {dismissed: true} : {claimed: true, title: notice.title, text: notice.text}
+        })
+      },
       subscribe: async function* (signal) {while (!signal.aborted) {yield await this.read(signal); await clock.wait(1000, signal)}},
     }
   }

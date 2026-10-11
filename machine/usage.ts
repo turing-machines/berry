@@ -166,6 +166,8 @@ export class Usage implements ModelAccounting {
   }
 
   bind(descriptor: ModelDescriptor, operation: Tool, scope?: ResponseScope): Tool {
+    descriptor = immutable(descriptor)
+    scope = scope === undefined ? undefined : immutable(scope)
     // Capture methods now, like ModelCatalog: later mutation cannot replace an
     // accepted operation behind its descriptor identity.
     const execute = operation.execute.bind(operation), recover = operation.recover?.bind(operation)
@@ -200,6 +202,8 @@ export class Usage implements ModelAccounting {
   }
 
   observe(descriptor: ModelDescriptor, call: string, id: string, result: ToolResult): Promise<boolean> {
+    descriptor = immutable(descriptor)
+    result = immutable(result)
     return this.#serial(async () => {
       const held = await this.#state.get(namespace, address(call)), receipt = held.value as Receipt
       if (!this.#active.has(call) || !receipt || receipt.cost !== null || receipt.descriptor !== address(descriptor)

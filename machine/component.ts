@@ -69,8 +69,8 @@ class ComponentActivation {
   close(rejected = false): Promise<void> {
     if (this.#closing) return this.#closing
     this.#status = 'closing'; this.#value = undefined
-    this.#lifetime.abort(new Error('Component is unavailable: ' + this.id))
-    return this.#closing = Promise.resolve().then(async () => {
+    // Publish the joined release before abort listeners can reject this use again.
+    this.#closing = Promise.resolve().then(async () => {
       // Construction may still return an allocation after withdrawal. Join its
       // raw result, never the public continuation that itself joins this close.
       await this.#opening?.catch(() => {})
@@ -79,6 +79,8 @@ class ComponentActivation {
         this.#status = rejected ? 'failed' : 'closed'
       } catch (error) {this.#status = 'unknown'; throw error}
     })
+    this.#lifetime.abort(new Error('Component is unavailable: ' + this.id))
+    return this.#closing
   }
 }
 

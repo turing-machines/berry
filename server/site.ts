@@ -19,7 +19,7 @@ export type SiteContent = Readonly<{
 // An ordinary HTTP origin. The unguessable path grants this site's operations,
 // never the owner API. Separate listeners prevent cross-site DOM/storage access.
 export class Site {
-  readonly #content: SiteContent
+  readonly #content: Omit<SiteContent, 'files'>
   readonly #files: ReadonlyMap<string, SiteContent['files'][number]>
   readonly #key = randomBytes(32).toString('hex')
   readonly #http
@@ -28,11 +28,18 @@ export class Site {
   #pending = 0
 
   constructor(content: SiteContent) {
-    this.#content = content
-    if (content.files.some(file => !file.path.startsWith('/') || file.path.includes('\\') || file.path.includes('\0'))
-      || new Set(content.files.map(file => file.path)).size !== content.files.length) throw new Error('Invalid site file paths')
-    this.#files = new Map(content.files.map(file => [file.path, file]))
-    if (!this.#files.has(content.index)) throw new Error('Site index is missing')
+    const {index, policy, clientScript, call, inspect, file, resource} = content
+    this.#content = {index, call: call.bind(content), inspect: inspect.bind(content),
+      ...(policy === undefined ? {} : {policy}), ...(clientScript === undefined ? {} : {clientScript}),
+      ...(file ? {file: file.bind(content)} : {}),
+      ...(resource ? {resource: {read: resource.read.bind(resource), send: resource.send.bind(resource)}} : {})}
+    const files = content.files.map(item => 'bytes' in item
+      ? {path: item.path, mimeType: item.mimeType, bytes: new Uint8Array(item.bytes)}
+      : {path: item.path, file: {root: item.file.root, get: item.file.get.bind(item.file)}})
+    if (files.some(file => !file.path.startsWith('/') || file.path.includes('\\') || file.path.includes('\0'))
+      || new Set(files.map(file => file.path)).size !== files.length) throw new Error('Invalid site file paths')
+    this.#files = new Map(files.map(file => [file.path, file]))
+    if (!this.#files.has(index)) throw new Error('Site index is missing')
     this.#http = createServer({ requestTimeout: 15000, headersTimeout: 10000, maxHeaderSize: 8192 }, (request, response) => {
       void this.#handle(request, response)
     })

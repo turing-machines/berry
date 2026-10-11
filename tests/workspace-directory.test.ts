@@ -71,7 +71,7 @@ test('malformed paths, invalid graphs and repeated-edge expansion fail before di
   }
   const bad = [bundle(['..']), bundle(['a/b']), bundle(['a\\b']), bundle(['C:drive']), bundle(['NUL.txt']), bundle(['COM¹']),
     bundle(['trailing.']), bundle(['wild*']), bundle(['x', 'x']), bundle(['z', 'a']),
-    bundle(['file'], 'not base64'), bundle(['file'], 'eA==', 11),
+    ...['not base64', 'eB==', 'eAB=', 'eA'].map(blob => bundle(['file'], blob)), bundle(['file'], 'eA==', 11),
     bundle(Array.from({ length: 17 }, (_, index) => String(index).padStart(2, '0')), Buffer.alloc(1024 * 1024).toString('base64'))]
   const memory = new Memory()
   bad.push(exportBundle(memory, memory.put({ implementation: 'composition-v1', secret: 'Not a directory' })))

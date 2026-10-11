@@ -3,6 +3,7 @@ import {Device, type DeviceEnvironment, type DeviceObservation} from '../../mach
 import {captureFormat, audioCaptureInterface, audioRecordingInterface, type AudioCapture, type AudioCaptureResult, type AudioPacket, type AudioRecording, type AudioRecordingResult} from '../../machine/audio.ts'
 import {address, immutable} from '../../machine/memory/value.ts'
 import {isObject} from '../../utils/object.ts'
+import {validateBase64} from '../../utils/base64.ts'
 import type {AudioHelper} from './helper.ts'
 
 // A concrete implementation of the bounded native-helper protocol. WASAPI and
@@ -109,8 +110,8 @@ export class NativeAudioDevice extends Device implements AudioCapture, AudioReco
       || Object.entries(value.clocks).length !== 3 || Object.values(value.clocks).some(clock => typeof clock !== 'string' || clock.length > 512)
       || !['offset', 'position', 'timestamp'].every(key => Object.hasOwn(value.clocks!, key)))
       throw new Error('Invalid audio capture reply; original capture outcome is uncertain')
-    const bytes = Buffer.from(value.pcm16, 'base64')
-    if (bytes.toString('base64') !== value.pcm16 || bytes.length !== Number(value.samples) * 2) throw new Error('Audio capture bytes do not match their sample observation')
+    validateBase64(value.pcm16, 'capture.pcm16')
+    if (Buffer.byteLength(value.pcm16, 'base64') !== Number(value.samples) * 2) throw new Error('Audio capture bytes do not match their sample observation')
     let count = 0
     for (const packet of value.packets) {
       if (!isObject(packet) || packet.offset !== count || !Number.isSafeInteger(packet.samples) || Number(packet.samples) < 1

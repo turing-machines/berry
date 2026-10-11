@@ -57,6 +57,7 @@ export class History {
 
   static async erase(store: ResetStore, expected: Readonly<{machineId: string; generation: number; revision?: number}>, cleanup: () => void | Promise<void>): Promise<void> {
     try {
+      expected = immutable(expected)
       const boundaries = await store.boundaries()
       if (boundaries.length < 1 || boundaries.length > 2) throw new Error('Pending reset has no machine history')
       const commits = boundaries.map(boundary => {

@@ -7,22 +7,24 @@ import {discoverRuntimes, inspectRuntime, type RuntimeCandidate, type RuntimePro
 export type ExecutableReview = Awaited<ReturnType<typeof inspectRuntime>>
 export type ExecutableInventory = Awaited<ReturnType<typeof discoverRuntimes>>
 export type DiscoveryLocation = Readonly<{id: string; label: string; platform: string; home: string; workspace: string}>
+export type HostEndpoint = Readonly<{kind: 'wsl'; distribution: string; principal: string} | {kind: 'windows'; principal: string}>
 
 // A source owns observation in one execution scope. It has no installation,
 // grant or native-session state. Other observers can use the same locations;
 // a program profile never needs to know how a host is reached.
-export abstract class ExecutableSource {
-  abstract readonly location: DiscoveryLocation
-  abstract scan(profiles: readonly RuntimeProfile[], signal: AbortSignal): Promise<ExecutableInventory>
-  abstract review(candidate: RuntimeCandidate, profiles: readonly RuntimeProfile[], signal: AbortSignal): Promise<ExecutableReview>
-  async close(): Promise<void> {}
+export interface ExecutableSource {
+  readonly location: DiscoveryLocation
+  readonly endpoint: Readonly<{kind: 'local'}> | HostEndpoint
+  scan(profiles: readonly RuntimeProfile[], signal: AbortSignal): Promise<ExecutableInventory>
+  review(candidate: RuntimeCandidate, profiles: readonly RuntimeProfile[], signal: AbortSignal): Promise<ExecutableReview>
+  close(): Promise<void>
 }
 
-export class LocalExecutableSource extends ExecutableSource {
+export class LocalExecutableSource implements ExecutableSource {
   readonly location: DiscoveryLocation
+  readonly endpoint = Object.freeze({kind: 'local'} as const)
   readonly #environment: Readonly<Record<string, string>>
   constructor(workspace: string, environment: Readonly<Record<string, string>>, home = homedir()) {
-    super()
     this.#environment = immutable(Object.fromEntries(Object.entries(environment).filter(([key, value]) => typeof value === 'string'
       && ['PATH', 'APPDATA', 'LOCALAPPDATA', 'PROGRAMFILES'].includes(key.toUpperCase()))))
     this.location = immutable({id: 'local', label: process.platform === 'win32' ? 'Windows' : process.platform === 'darwin' ? 'macOS' : 'Linux',
@@ -68,4 +70,5 @@ export class LocalExecutableSource extends ExecutableSource {
   async review(candidate: RuntimeCandidate, profiles: readonly RuntimeProfile[], signal: AbortSignal): Promise<ExecutableReview> {
     return inspectRuntime(candidate, (await this.#scope(signal)).scope, profiles, signal)
   }
+  async close(): Promise<void> {}
 }

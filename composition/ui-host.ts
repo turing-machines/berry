@@ -6,7 +6,7 @@ import {retainedExports} from '../machine/installations.ts'
 import {targetOf,type Binding} from '../machine/control/step.ts'
 import type { Clock } from '../machine/control/clock.ts'
 import { validateInput, type ToolDefinition } from '../machine/control/tool-definition.ts'
-import { address, type Json } from '../machine/memory/value.ts'
+import { address, immutable, type Json } from '../machine/memory/value.ts'
 import { Memory, reference, references, isReference } from '../machine/memory/memory.ts'
 import { exportBundle, importBundle } from '../machine/memory/bundle.ts'
 import { Surfaces, UIRefusal, type Publication, type UIAction } from '../machine/ui/surfaces.ts'
@@ -170,6 +170,7 @@ export class UIHost {
           error: pending.find(previous => previous.id === item.id)?.error ?? 'Action admission acknowledgement is unresolved'}))}),
       send: async (value, signal) => {
         signal.throwIfAborted()
+        value = immutable(value)
         if(isObject(value) && value.operation==='preview_template' && hasKeys(value,['operation','format',...(value.renderer===undefined?[]:['renderer'])]) && typeof value.format==='string'){
           const renderer=value.renderer===undefined?this.#renderers.get(value.format):this.#versions.get(value.format+':'+String(value.renderer))
           if(!renderer?.response)throw new UIRefusal('Inline UI renderer is not installed')
@@ -436,6 +437,7 @@ export class UIHost {
   }
 
   async #mount(source: SurfaceReference, mount: string): Promise<{url: string; initial?: Json}> {
+    source = immutable(readSurface(source))
     const publication = await this.surfaces.resolve(source)
     const head = await this.surfaces.head(source)
     if (!head?.active || head.revision !== source.revision) throw new UIRefusal('Historical UI is inert; open the current revision in Resources')

@@ -206,13 +206,15 @@ export class AudioAttachment {
       output_pending_samples: this.#queued, output_discarded_samples: this.#discarded, interruptions: this.#interruptions,
       output_error: this.#outputError?.message ?? null} : {})}}
   close(): Promise<void> {
-    return this.#closed ??= (async () => {
-      this.#lifetime.abort(new Error('Audio attachment released'))
-      this.#wake.resolve()
+    if (this.#closed) return this.#closed
+    this.#closed = Promise.resolve().then(async () => {
       await this.#pump
       try {await this.#io.cut(); this.#cut = 'confirmed'}
       catch {this.#cut = 'unconfirmed'}
       finally {this.#release()}
-    })()
+    })
+    this.#lifetime.abort(new Error('Audio attachment released'))
+    this.#wake.resolve()
+    return this.#closed
   }
 }

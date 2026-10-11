@@ -148,7 +148,6 @@ export class Agents {
   #installations: Machine['installations'] | undefined
   #selections: Machine['selections'] | undefined
   #entries: ReadonlyMap<string, ListedEntry> = new Map()
-  readonly #previews = new Map<string, Promise<string>>()
   #startupRevision = -1
   #startupId: string | undefined
 
@@ -296,24 +295,23 @@ export class Agents {
   async describe(id: string) {
     const instance = this.instance(id), input = this.#machine.queries.activity(id).input
     if (input === null) return {...instance, preview: ''}
-    let preview = this.#previews.get(input)
-    if (!preview) {
-      preview = this.#machine.value(input).then(value => {
-        const brief = (text: string) => text.slice(0, 512).replace(/\s+/g, ' ').trim().slice(0, 200)
-        if (typeof value === 'string') return brief(value)
-        if (isObject(value) && Array.isArray(value.parts)) {
-          return brief(value.parts.slice(0, 8).map(part => isObject(part)
-            ? typeof part.text === 'string' ? brief(part.text)
-              : typeof part.mediaType === 'string' ? `[${brief(typeof part.filename === 'string' ? part.filename : part.mediaType)}]` : ''
-            : '').filter(Boolean).join(' '))
-        }
-        // Structured input is opaque application data. Do not stringify media
-        // bytes or guess a task title from arbitrary nested fields.
-        return Array.isArray(value) ? 'Structured input (array)' : isObject(value) ? 'Structured input (object)' : String(value)
-      }).catch(error => { this.#previews.delete(input); throw error })
-      this.#previews.set(input, preview)
+    // History owns bounded value caching; the projection retains no growing
+    // inventory of every input ever visited in the work list.
+    const value = await this.#machine.value(input)
+    const brief = (text: string) => text.slice(0, 512).replace(/\s+/g, ' ').trim().slice(0, 200)
+    let preview: string
+    if (typeof value === 'string') preview = brief(value)
+    else if (isObject(value) && Array.isArray(value.parts)) {
+      preview = brief(value.parts.slice(0, 8).map(part => isObject(part)
+        ? typeof part.text === 'string' ? brief(part.text)
+          : typeof part.mediaType === 'string' ? `[${brief(typeof part.filename === 'string' ? part.filename : part.mediaType)}]` : ''
+        : '').filter(Boolean).join(' '))
+    } else {
+      // Structured input is opaque application data. Do not stringify media
+      // bytes or guess a task title from arbitrary nested fields.
+      preview = Array.isArray(value) ? 'Structured input (array)' : isObject(value) ? 'Structured input (object)' : String(value)
     }
-    return {...instance, preview: await preview}
+    return {...instance, preview}
   }
 
   async instances(after = 0, limit = 64, target?: string) {

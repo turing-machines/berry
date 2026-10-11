@@ -4,11 +4,9 @@ import {existsSync} from 'node:fs'
 import {win32} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {HostBridge, type HostLaunch} from '../../adapters/discovery/bridge.ts'
-import {ExecutableSource, LocalExecutableSource, type DiscoveryLocation, type ExecutableInventory, type ExecutableReview} from '../../adapters/discovery/locations.ts'
+import {LocalExecutableSource, type ExecutableSource, type DiscoveryLocation, type ExecutableInventory, type ExecutableReview, type HostEndpoint} from '../../adapters/discovery/locations.ts'
 import type {RuntimeCandidate, RuntimeProfile} from '../../adapters/discovery/executables.ts'
 import {immutable, type Json} from '../../machine/memory/value.ts'
-import type {HostEndpoint} from './contract.ts'
-export type {HostEndpoint} from './contract.ts'
 
 const execute = promisify(execFile)
 export type HostInformation = Readonly<{platform: string; arch: string; home: string; principal: string; node: string}>
@@ -72,12 +70,11 @@ export async function openHost(endpoint: HostEndpoint, signal: AbortSignal): Pro
   } catch (error) {await bridge.close(); throw error}
 }
 
-export class HostExecutableSource extends ExecutableSource {
+export class HostExecutableSource implements ExecutableSource {
   readonly location: DiscoveryLocation
   readonly endpoint: HostEndpoint
   readonly #bridge: HostBridge
   private constructor(endpoint: HostEndpoint, bridge: HostBridge, information: HostInformation, workspace: string) {
-    super()
     this.endpoint = immutable({...endpoint, principal: information.principal})
     this.#bridge = bridge
     this.location = immutable({id: endpoint.kind === 'wsl' ? 'wsl:' + endpoint.distribution + ':' + information.principal : 'windows:' + information.principal,
@@ -98,7 +95,7 @@ export class HostExecutableSource extends ExecutableSource {
   review(candidate: RuntimeCandidate, profiles: readonly RuntimeProfile[], signal: AbortSignal): Promise<ExecutableReview> {
     return this.#bridge.request({action: 'review', workspace: this.location.workspace, candidate, profiles} as Json, signal)
   }
-  override close(): Promise<void> {return this.#bridge.close()}
+  close(): Promise<void> {return this.#bridge.close()}
 }
 
 export async function executableSources(workspace: string, environment: Readonly<Record<string, string>>, signal: AbortSignal): Promise<{

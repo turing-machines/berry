@@ -2,6 +2,7 @@ import {readPackageArchive} from '../adapters/packages/archive.ts'
 import {readPackageSource, verifyPackageBytes} from '../adapters/packages/source.ts'
 import {packageBundle, packageContent, readPackageMetadata, type PackageMetadata} from '../machine/package.ts'
 import {Memory, reference} from '../machine/memory/memory.ts'
+import {immutable} from '../machine/memory/value.ts'
 import {exportBundle, importBundle} from '../machine/memory/bundle.ts'
 import {buildContentResources} from '../machine/content-resources.ts'
 import {readCompiledSource} from '../native/compile.ts'
@@ -15,6 +16,7 @@ export const packageFormats = ['bundle', 'skill', 'agent-plugin'] as const
 export type PackageInput = Readonly<{format: typeof packageFormats[number]; package?: PackageMetadata; integrity?: string}>
 
 export async function acquirePackage(source: string, options: PackageInput, signal: AbortSignal): Promise<Uint8Array> {
+  options = immutable(options)
   return decodePackage(await readPackageSource(source, signal), options, signal)
 }
 
@@ -84,6 +86,7 @@ function skillLibrary(files: ReadonlyMap<string, Uint8Array>, skills: readonly S
 // installation are deliberately separate and owned by the existing machine API.
 export async function decodePackage(input: Uint8Array, options: PackageInput, signal: AbortSignal): Promise<Uint8Array> {
   signal.throwIfAborted()
+  options = immutable(options)
   const bytes = new Uint8Array(input)
   verifyPackageBytes(bytes, options.integrity)
   if (options.package !== undefined) readPackageMetadata(options.package)

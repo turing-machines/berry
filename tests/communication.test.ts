@@ -5,7 +5,7 @@ import {Control} from '../machine/control/control.ts'
 import {Bindings} from '../machine/control/bindings.ts'
 import {History} from '../machine/history/history.ts'
 import {State} from '../machine/history/state.ts'
-import {Communication, communicationNames} from '../composition/communication.ts'
+import {Communication, communicationNames, type ConfiguredExecutions} from '../composition/communication.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {FaultStore, TestClock, flush, limits} from './helpers.ts'
 import type {Binding} from '../machine/control/step.ts'
@@ -51,13 +51,13 @@ const replier: Binding = {id: 'replier', version: '1', definition: {name: 'repli
       consume: [], consumeMessages: [message.id]}
   },
 }
-async function fixture(store: Store = new MemoryStore(), capacity = 1) {
+async function fixture(store: Store = new MemoryStore(), capacity = 1, configured?: ConfiguredExecutions) {
   const clock = new TestClock()
   const history = await History.open(store, () => 'communication-test'), bindings = new Bindings([])
   const control = await Control.open(history, bindings, clock, capacity)
   const machine = new Machine(control, undefined, new State(history))
   controls.set(machine, control)
-  const communication = new Communication(machine, clock, [...communicationNames, 'worker', 'driver', 'replier'], {version: 'test', entries: () => [
+  const communication = new Communication(machine, clock, [...communicationNames, 'worker', 'driver', 'replier'], configured ?? {version: 'test', entries: () => [
     {name: 'worker', target: 'worker', permissions: []}, {name: 'driver', target: 'driver', permissions: [...communicationNames]},
     {name: 'replier', target: 'replier', permissions: ['send_message']},
   ]})
@@ -75,6 +75,24 @@ async function eventually(check: () => boolean | Promise<boolean>) {
   for (let i = 0; i < 100; i++) { if (await check()) return; await flush() }
   assert.fail('Expected recorded transition')
 }
+
+test('communication captures the configured reader without replacing its live owner', async t => {
+  const configured = {version: 'original', available: true,
+    entries() {return this.available ? [{name: 'worker', target: 'worker', permissions: [] as string[]}] : []}}
+  const {machine, communication} = await fixture(new MemoryStore(), 1, configured)
+  t.after(async () => {await communication.observations.close(); await machine.close()})
+  const before = communication.delegated(['worker']).configurations
+  configured.version = 'replacement'
+  configured.entries = () => [{name: 'worker', target: 'worker', permissions: ['private']}]
+  const started = await call(machine, 'start_execution', {target: 'worker', input: 'Original delegation'})
+  assert.equal(started.result.status, 'completed')
+  const opened = machine.inspect((started.result.content as {executionId: string}).executionId)
+  assert.deepEqual(opened.permissions, [], 'Replacing a supplier method cannot widen an accepted configured delegation')
+  assert.deepEqual(communication.delegated(['worker']).configurations, before)
+  configured.available = false
+  const listed = await call(machine, 'list_executions', {})
+  assert.deepEqual((listed.result.content as {targets: Json[]}).targets, [], 'The captured method still observes its original owner')
+})
 
 test('separate consumers discover, send media, retain provenance and correlate explicit replies', async () => {
   const {machine, communication} = await fixture()

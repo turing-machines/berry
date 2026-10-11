@@ -1,6 +1,6 @@
 import {Component} from '../../machine/component.ts'
 import {HostComputerResource} from './host-resource.ts'
-import type {HostEndpoint} from './host-location.ts'
+import type {HostEndpoint} from '../../adapters/discovery/locations.ts'
 import type {ComponentHost} from '../host.ts'
 import type {ComponentRecord} from '../../machine/components.ts'
 import type {ComponentContribution} from '../contracts.ts'

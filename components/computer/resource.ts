@@ -41,13 +41,14 @@ function runtimeName(environment: Readonly<Record<string, string>>): string {
 }
 
 function environmentLaunch(launch: Launch): Launch {
+  launch = immutable(launch)
   if(launch.orderedOutput && launch.terminal)throw new Refusal('Ordered byte output requires pipes; interactive terminals retain screen observations')
   if (launch.inheritEnvironment === undefined) return launch
-  const held = immutable(launch), names = held.inheritEnvironment!
+  const names = launch.inheritEnvironment
   if (names.length > 64 || names.some(name => !/^[a-zA-Z_][a-zA-Z0-9_]{0,127}$/.test(name))
     || new Set(names.map(name => process.platform === 'win32' ? name.toUpperCase() : name)).size !== names.length)
     throw new Refusal('Process environment selection requires at most 64 distinct variable names')
-  return held
+  return launch
 }
 
 // One host launch boundary shared by finite commands and owned services.
@@ -128,6 +129,7 @@ export class LocalComputerResource extends ProcessResource implements ProcessExe
   async own(id: string, launch: Launch, added: Environment = [], signal?: AbortSignal, cleanup?: string): Promise<ProcessHandle> {
     this.#available()
     launch = environmentLaunch(launch)
+    added = immutable(added)
     if (!this.#owners) return this.start(launch, added, undefined, signal)
     return this.#hold(id, async () => {
       const resolved = await resolveEnvironment(this.#secrets, {}, added)
@@ -178,6 +180,7 @@ export class LocalComputerResource extends ProcessResource implements ProcessExe
     this.#available()
     signal?.throwIfAborted()
     launch = environmentLaunch(launch)
+    added = immutable(added)
     await this.#capacity()
     let environment = this.#sandbox ? {} : {...this.#environment}
     if (launch.inheritEnvironment !== undefined) {
