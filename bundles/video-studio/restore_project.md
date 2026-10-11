@@ -21,10 +21,21 @@ export default async function (_input, tools) {
     : Array.isArray(message?.parts) ? JSON.parse(message.parts.map(part => part.text ?? '').join('\n')) : message
   if (input?.operation !== 'restore_project') throw new Error('The current original message must explicitly supply a restore_project document')
   const project = input.project, plan = project?.plan
+  const pending = project?.pending, operation = pending?.higgsfield, profile = project?.videoProvider
+  const retainedJob = !operation && /^sha256:[a-f0-9]{64}$/.test(pending?.job?.$ref)
+  const providerJob = !pending?.job && operation?.phase === 'collecting'
+    && typeof operation.jobId === 'string' && operation.jobId.trim()
+    && profile?.kind === 'higgsfield' && typeof profile.connection === 'string' && profile.connection.trim()
+    && typeof profile.model === 'string' && profile.model.trim()
+    && operation.model === profile.model && operation.request?.params?.model === profile.model
+    && operation.submission?.id === operation.jobId && operation.submission.model === profile.model
+    && Number.isFinite(operation.quote?.credits_exact) && operation.quote.credits_exact >= 0
+    && Number.isFinite(project.higgsfieldCredits) && project.higgsfieldCredits >= operation.quote.credits_exact
+    && Number.isFinite(profile.maxCredits) && profile.maxCredits > 0 && project.higgsfieldCredits <= profile.maxCredits
   if (!input.source?.trim() || project?.format !== 'video-studio/2'
     || project.pending && (project.pending.kind !== 'clip' || !['clip', 'revision-clip'].includes(project.pending.role)
       || !Number.isInteger(project.pending.index) || project.pending.index < 0 || project.pending.index >= plan?.shots?.length
-      || !/^sha256:[a-f0-9]{64}$/.test(project.pending.job?.$ref))
+      || !retainedJob && !providerJob)
     || typeof project.brief !== 'string' || !Number.isSafeInteger(project.seconds) || project.seconds < 1
     || !['image_to_video', 'text_to_video'].includes(project.visualMode)
     || !['once', 'loop'].includes(project.musicMode ?? 'once')
@@ -45,6 +56,7 @@ export default async function (_input, tools) {
   }
   if (project.music) await check(project.music, 'audio/')
   if (project.character) await check(project.character, 'image/')
+  if (operation?.reference) await check(operation.reference, 'image/')
   for (const file of Object.values(project.frames ?? {})) await check(file, 'image/')
   if (project.revisionFrame) await check(project.revisionFrame, 'image/')
   for (const shot of project.shots) {await check(shot.file, 'video/'); if (shot.frame) await check(shot.frame, 'image/')}

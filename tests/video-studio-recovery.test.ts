@@ -90,7 +90,8 @@ export default async function (input, tools) {
   }
 })
 
-test('Video Studio restores retained project operands exactly and refuses overwrite or unsettled generations', {timeout: 60000}, async t => {
+for (const recovery of ['retained', 'higgsfield-job', 'higgsfield-model', 'higgsfield-unconfirmed'])
+test(`Video Studio restores exact project operands and refuses overwrite or inconsistent recovery: ${recovery}`, {timeout: 60000}, async t => {
   const restore = await readFile(new URL('../bundles/video-studio/restore_project.md', import.meta.url), 'utf8')
   const witness = `---
 name: restore_witness
@@ -108,11 +109,14 @@ export default async (input, tools) => {
 }`
   let checks = 0, contextReads = 0
   let project: any
+  const invalidProject = () => ({...project, pending: recovery === 'retained' ? {kind: 'clip'} : {...project.pending,
+    higgsfield: {...project.pending.higgsfield, ...(recovery === 'higgsfield-job' ? {jobId: 'another-job'}
+      : recovery === 'higgsfield-model' ? {model: 'another-model'} : {phase: 'submitting', jobId: null})}}})
   const machine = await compose(new MemoryStore(), machine => {
     const bindings: Binding[] = [...instanceTools(machine), {id: 'get_context', version: 'controlled', tool: {
       definition: {name: 'get_context', description: 'Original frozen conversation message'},
       execute: async () => ({isError: false, content: {messages: [{content: {operation: 'restore_project', source: 'Original execution and exact successful outcomes',
-        project: ++contextReads === 1 ? {...project, pending: {kind: 'clip'}} : project}}]}})}}, {id: 'read_file', version: 'controlled', tool: {
+        project: ++contextReads === 1 ? invalidProject() : project}}]}})}}, {id: 'read_file', version: 'controlled', tool: {
       definition: {name: 'read_file', description: 'Metadata for the explicit original operand'},
       execute: async input => {checks++; return {isError: false, content: await machine.value((input as any).file.$ref)}}}}]
     const {routines} = composeRoutines([restore, witness].map(parseRoutine), new ModelCatalog([]), bindings,
@@ -124,6 +128,13 @@ export default async (input, tools) => {
     plan: {title: 'City', style: 'Cyberpunk', character: 'Amber knot', music: 'Instrumental', shots: [{seconds: 6, image: 'City', motion: 'Pan', caption: 'City wakes'}]},
     music: {$ref: await machine.retain({mediaType: 'audio/mpeg', bytes: 10})}, character: {$ref: await machine.retain({mediaType: 'image/jpeg', bytes: 20})},
     shots: [], edits: [], reviews: [], generations: [{role: 'reference', result: {billingUnknown: true, receipt: {$ref: await machine.retain('original incomplete counters')}}}]}
+  if (recovery !== 'retained') {
+    project.videoProvider = {kind: 'higgsfield', connection: 'higgsfield.mcp', model: 'kling3_0', maxCredits: 20}
+    project.higgsfieldCredits = 9
+    project.pending = {kind: 'clip', role: 'clip', index: 0, higgsfield: {phase: 'collecting', jobId: 'original-job',
+      model: 'kling3_0', request: {params: {model: 'kling3_0'}}, reference: project.character,
+      submission: {id: 'original-job', model: 'kling3_0', status: 'pending'}, quote: {credits_exact: 9}}}
+  }
   const id = await machine.start('restore_witness', {project, source: 'Original execution and exact successful outcomes'}, machine.targets.map(target => target.id),
     {calls: 30, steps: 120, concurrency: 2, deadline: Date.now() + 45000})
   const outcome = await machine.run(id)
@@ -132,5 +143,5 @@ export default async (input, tools) => {
   assert.ok(result.invalid); assert.ok(result.repeated); assert.equal(result.empty, null)
   assert.deepEqual(result.saved.value, project)
   assert.equal(result.result.generated, false)
-  assert.equal(checks, 2)
+  assert.equal(checks, recovery === 'retained' ? 2 : 3)
 })

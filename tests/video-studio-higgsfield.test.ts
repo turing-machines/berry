@@ -16,7 +16,7 @@ import type {Binding} from '../machine/control/step.ts'
 // Runs the shipped worker, its authored provider module and Native's actual
 // captured load_tool interfaces. Only external services and media encoding are
 // controlled here; real transport/media qualification is a separate journey.
-for (const scenario of ['text', 'image', 'seedance', 'invalid-bool', 'invalid-parameter', 'missing-upload', 'unknown-upload', 'unknown-submit', 'failed-job', 'collect-failure', 'credit-cap'] as const)
+for (const scenario of ['text', 'image', 'input-preview', 'final-input-preview', 'foreign-job', 'foreign-model', 'seedance', 'invalid-bool', 'invalid-parameter', 'missing-upload', 'unknown-upload', 'unknown-submit', 'failed-job', 'collect-failure', 'credit-cap'] as const)
 test(`Higgsfield film uses captured resources and original jobs: ${scenario}`, {timeout: 60000}, async t => {
   const names = ['main.md', 'higgsfield_clip.md', 'higgsfield_preflight.md', 'higgsfield.mjs', 'revise_shot.md']
   const sources = await Promise.all(names.map(async path => ({path, content: await readFile(new URL('../bundles/video-studio/' + path, import.meta.url), 'utf8')})))
@@ -36,7 +36,7 @@ export default async (input, tools) => {
   if (first) revised = await tools.revise_shot({index: 0, instruction: 'Keep the scene; shift to a lower camera angle'});
   return {first, error, held, continued, recoveryError, revised};
 }`})
-  const images = ['image', 'missing-upload', 'unknown-upload'].includes(scenario)
+  const images = ['image', 'input-preview', 'final-input-preview', 'missing-upload', 'unknown-upload'].includes(scenario)
   const directory = scenario === 'image' ? await mkdtemp(join(tmpdir(), 'berry-higgsfield-film-')) : undefined
   const calls: string[] = [], requests: any[] = [], renders: any[] = []
   const jobs = new Map<string, number>()
@@ -82,8 +82,12 @@ export default async (input, tools) => {
         assert.ok(jobs.has(args.jobId), 'Only the original admitted job is observed')
         if (statusFailure) {statusFailure = false; throw Error('Original status observation failed')}
         const observed = jobs.get(args.jobId)!; jobs.set(args.jobId, observed + 1)
-        output = {generation: {id: args.jobId, model: model.id, type: 'video', status: scenario === 'failed-job' ? 'failed' : observed ? 'completed' : 'queued',
-          ...(observed ? {results: {rawUrl: 'https://video.example.com/' + args.jobId}} : {})}}
+        const preview = scenario === 'final-input-preview' || scenario === 'input-preview' && !observed
+        output = {generation: {id: scenario === 'foreign-job' ? 'different-job' : args.jobId,
+          model: scenario === 'foreign-model' ? 'different-model' : model.id, type: preview ? 'image' : 'video',
+          status: scenario === 'failed-job' ? 'failed' : observed || scenario === 'final-input-preview' ? 'completed' : 'in_progress',
+          ...(preview ? {results: {previewSource: 'input', rawUrl: 'https://image.example.com/input.png'}}
+            : observed ? {results: {rawUrl: 'https://video.example.com/' + args.jobId}} : {})}}
       } else throw Error('Unexpected provider operation: ' + input.tool)
       return wire({result: {structuredContent: output, isError: false}})
     })
@@ -128,6 +132,11 @@ export default async (input, tools) => {
     assert.equal(value.held.pending.higgsfield.phase, 'uploading')
     assert.equal(calls.filter(name => name === 'upload_file').length, 1)
     assert.equal(requests.length, 0); assert.equal(renders.length, 0)
+  } else if (['final-input-preview', 'foreign-job', 'foreign-model'].includes(scenario)) {
+    assert.ok(value.error); assert.ok(value.recoveryError)
+    assert.equal(requests.length, 1); assert.equal(value.held.pending.higgsfield.jobId, 'original-job-1')
+    assert.equal(calls.filter(name => name === 'download_file').length, 0)
+    assert.equal(renders.length, 0)
   } else if (scenario === 'failed-job') {
     assert.ok(value.error); assert.ok(value.recoveryError)
     assert.equal(requests.length, 1); assert.equal(value.held.pending.higgsfield.jobId, 'original-job-1')

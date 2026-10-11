@@ -154,13 +154,16 @@ export async function higgsfieldClip(tools, project, save, args) {
   }
   const status = await invoke('job_status', {jobId: operation.jobId, sync: true});
   const job = status.generation;
-  if (job?.id !== operation.jobId || job.type !== 'video' || job.model !== operation.model)
+  if (job?.id !== operation.jobId || job.model !== operation.model)
     throw new Error('Higgsfield returned a different job while observing the original video');
   operation.status = job.status; await save();
   if (['failed', 'canceled', 'nsfw', 'ip_detected'].includes(job.status))
     throw new Error('The original Higgsfield job ended without a usable video: ' + JSON.stringify(status));
   if (job.status !== 'completed') return {pending: true};
-  if (job.results?.previewSource === 'input' || job.results?.exrUrl || typeof job.results?.rawUrl !== 'string')
+  // A pending image-to-video job can expose its starting image as type:image.
+  // Identity remains the original submitted ID/model; only completed video
+  // output may enter the editor, never that intermediate input preview.
+  if (job.type !== 'video' || job.results?.previewSource === 'input' || job.results?.exrUrl || typeof job.results?.rawUrl !== 'string')
     throw new Error('Higgsfield returned no final video output for this original job');
   const downloader = await tools.load_tool({id: 'download_file'});
   const asset = await tools[downloader.value.name]({url: job.results.rawUrl, filename: operation.jobId + '.mp4'});

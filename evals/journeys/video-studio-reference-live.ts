@@ -17,7 +17,7 @@ import {retainedProject} from '../fixtures/video-studio-budget-recovery.ts'
 export type ReferenceTrial = {reference: {path: string; filename: string; bytes: number; sha256: string};
   ffmpeg: string; ffprobe: string; request: string; durationSeconds: number; budgetUSD: string; retainedMediaRoot?: string;
   higgsfield?: {model: string; parameters: Record<string, string | number | boolean>; maxCredits: number};
-  restore?: {path: string; sha256: string}}
+  restore?: {path: string; sha256: string}; planning?: {path: string; sha256: string}}
 export type ReferenceResult = {reference: {sha256: string; bytes: number}; expected: {sha256: string; bytes: number};
   seconds: number; requestedSeconds: number; playbackSeconds: number; samples: number; imageDelivered: boolean;
   statusWhilePending: boolean; workers: number; restoredWithoutGeneration: boolean; uploads: number;
@@ -33,6 +33,9 @@ export function validateInput(input: ReferenceTrial) {
   for (const path of [input.ffmpeg, input.ffprobe]) assert.match(path, /^[a-zA-Z]:\\/)
   if (input.retainedMediaRoot !== undefined) assert.match(input.retainedMediaRoot, /^sha256:[a-f0-9]{64}$/)
   if (input.restore) {assert.ok(win32.isAbsolute(input.restore.path)); assert.match(input.restore.sha256, /^sha256:[a-f0-9]{64}$/)}
+  if (input.planning) {
+    assert.ok(input.restore && win32.isAbsolute(input.planning.path)); assert.match(input.planning.sha256, /^sha256:[a-f0-9]{64}$/)
+  }
   if (input.higgsfield) {
     assert.ok(input.higgsfield.model.trim())
     assert.ok(Number.isFinite(input.higgsfield.maxCredits) && input.higgsfield.maxCredits > 0)
@@ -139,16 +142,40 @@ export default async function run(session: DesktopSession, input: ReferenceTrial
       // Continue this exact partial project without clearing an uncertain effect,
       // changing old accounting or generating its retained soundtrack again.
       originalProject = held.project
-      assert.equal(originalProject.pending, null)
+      if (originalProject.pending) {
+        const pending = originalProject.pending
+        assert.equal(pending.kind, 'clip'); assert.equal(pending.role, 'clip')
+        assert.equal(pending.index, originalProject.shots.length)
+        assert.equal(pending.higgsfield?.phase, 'collecting')
+        assert.equal(pending.higgsfield.submission.id, pending.higgsfield.jobId)
+        let confirmations = 0
+        for (const call of held.calls.values()) {
+          if (call.target?.id !== originalProject.videoProvider.connection || !call.args) continue
+          const args = object(await held.history.value(call.args)), outcome = held.outcomes.get(call.id)
+          if (args.action !== 'call' || args.tool !== 'generate_video' || outcome?.status !== 'completed') continue
+          const parts = object(outcome.content).parts
+          assert.ok(Array.isArray(parts) && isObject(parts[0]) && typeof parts[0].text === 'string')
+          const response = JSON.parse(parts[0].text).result?.structuredContent
+          confirmations += response?.results?.filter((job: {id: string; model: string; type: string}) =>
+            job.id === pending.higgsfield.jobId && job.model === pending.higgsfield.model && job.type === 'video').length ?? 0
+        }
+        assert.equal(confirmations, 1, 'Recovery requires the original accepted video submission, not only a project-shaped claim')
+      }
       assert.equal(originalProject.brief, input.request)
       assert.equal(originalProject.seconds, input.durationSeconds)
-      assert.ok(originalProject.music && originalProject.shots.length === 0 && originalProject.edits.length === 0)
+      assert.ok(originalProject.music && originalProject.shots.length < originalProject.plan.shots.length && originalProject.edits.length === 0)
       assert.deepEqual(originalProject.videoProvider, {kind: 'higgsfield', connection: 'higgsfield.mcp', ...input.higgsfield})
       const reference = fileManifest(await held.history.value(originalProject.plan.references[0].file.$ref))
       assert.equal(reference.sha256, input.reference.sha256); assert.equal(reference.bytes, input.reference.bytes)
-      const design = [...held.calls.values()].find(call => call.target?.definition.name === 'design_film')
-      assert.ok(design?.args && held.outcomes.get(design.id)?.status === 'completed')
-      originalDesign = await held.history.value(design.args)
+      const planning = input.planning ? await retainedProject(input.planning, signal, false) : held
+      try {
+        assert.deepEqual(originalProject.plan, planning.project.plan)
+        assert.deepEqual(originalProject.music, planning.project.music)
+        const design = [...planning.calls.values()].find(call => call.target?.definition.name === 'design_film')
+        assert.ok(design?.args && planning.outcomes.get(design.id)?.status === 'completed')
+        originalDesign = await planning.history.value(design.args)
+        if (input.planning) await session.evidence.save('original/planning.bundle', createReadStream(input.planning.path), 'application/octet-stream')
+      } finally {if (planning !== held) await planning.history.close()}
       for (const ref of references(originalProject)) assert.equal(await api.admit(await held.history.export(ref), signal), ref)
       await session.evidence.save('original/history.bundle', createReadStream(input.restore.path), 'application/octet-stream')
       await session.evidence.json('original-project', originalProject)
@@ -267,6 +294,7 @@ export default async function run(session: DesktopSession, input: ReferenceTrial
     assert.ok(Array.isArray(project.generations))
     if (originalProject) {
       assert.deepEqual(project.music, originalProject.music)
+      assert.deepEqual(project.generations.slice(0, originalProject.generations.length), originalProject.generations)
       assert.ok(!trace.calls.some(call => ['plan_film', 'video.music', 'gemini-media.music'].includes(call.name ?? '')))
     }
     if (input.higgsfield) {
@@ -295,7 +323,9 @@ export default async function run(session: DesktopSession, input: ReferenceTrial
       return [{profile: String(selected.id), model: String(result.model), quality: String(settings.quality)}]
     })
     assert.ok(imageSelections.length > 0, 'The full film must exercise the installed image selection chain')
-    assert.equal(trace.calls.filter(call => call.name === 'choose_image' && call.outcome?.status === 'completed').length, imageSelections.length)
+    const originalImages = originalProject?.generations.filter((generation: Record<string, unknown>) =>
+      isObject(generation.result) && isObject(generation.result.imageSelection)).length ?? 0
+    assert.equal(trace.calls.filter(call => call.name === 'choose_image' && call.outcome?.status === 'completed').length, imageSelections.length - originalImages)
     await session.evidence.json('image-selections', imageSelections)
     const design = trace.calls.find(call => call.name === 'design_film')
     const parts = object(originalDesign ?? design?.args).parts
