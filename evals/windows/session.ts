@@ -267,9 +267,12 @@ export class DesktopSession {
     if (this.#captured && !this.#application) return
     if (this.#captured) throw new Error('Final desktop evidence was already captured')
     this.#captured = true
-    // Final observation gets one bounded cleanup allowance after the scenario
-    // deadline. It cannot restart work or extend the execution's own deadline.
-    const signal = AbortSignal.timeout(20000)
+    // Large retained media belongs to the ordinary scenario lifetime. Observe
+    // for at most two minutes while its original deadline/cancellation remains
+    // authoritative. Only an already cancelled session uses cleanup's bounded
+    // twenty-second allowance; collection never restarts or extends work.
+    const signal = this.signal.aborted ? AbortSignal.timeout(20000)
+      : AbortSignal.any([this.signal, AbortSignal.timeout(120000)])
     const capture = async (name: string, action: () => Promise<void>) => {
       try {await action()} catch (error) {await this.evidence.gap(name + ': ' + this.#redactor.error(error))}
     }

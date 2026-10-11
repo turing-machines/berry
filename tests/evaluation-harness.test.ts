@@ -11,7 +11,7 @@ import {assess, summary} from '../evals/report.ts'
 import {buildComposition} from '../native/build.ts'
 import {lease} from '../evals/lease.ts'
 import {isolation} from '../evals/isolation.ts'
-import {retainUnsealedState} from '../evals/drivers/desktop.ts'
+import {collectDesktopEvidence, retainUnsealedState} from '../evals/drivers/desktop.ts'
 import {authorSource} from '../scripts/fixtures/web-authoring.ts'
 import {parseSource} from '../native/parse.ts'
 import {parseTemplate} from '../utils/template.ts'
@@ -113,6 +113,26 @@ test('an unsealed desktop session retains the isolated machine state without pre
   assert.ok(!reader.index.entries.some(entry => entry.name === 'desktop/history.bundle'), 'Raw state never satisfies a History grader')
   // A session without a local machine, such as one attached to a remote owner, has nothing to retain.
   assert.deepEqual(await retainUnsealedState(join(root, 'no-such-session'), new Evidence(join(root, 'unsealed-empty'), 1000)), [])
+})
+
+test('sealed desktop diagnostics preserve durable state when the original History export failed', async () => {
+  const session = join(root, 'sealed-without-history'), collected = join(root, 'sealed-without-history-collected')
+  await mkdir(join(session, 'profile', 'machine'), {recursive: true})
+  const original = Buffer.from('original closed durable state')
+  await writeFile(join(session, 'profile', 'machine', 'machine.sqlite'), original)
+  const source = new Evidence(join(session, 'evidence'), 10000)
+  await source.json('failure', {message: 'Original journey failed'})
+  await source.gap('history.bundle: original export timed out')
+  await source.seal()
+  const destination = new Evidence(collected, 10000)
+  await collectDesktopEvidence(session, destination)
+  await destination.seal()
+  const reader = await EvidenceReader.open(collected)
+  assert.deepEqual(Buffer.from(await reader.bytes('desktop/unsealed/machine.sqlite')), original)
+  assert.deepEqual(await reader.json('desktop/failure'), {message: 'Original journey failed'})
+  assert.ok(reader.index.gaps.includes('Desktop: history.bundle: original export timed out'))
+  assert.ok(!reader.index.entries.some(entry => entry.name === 'desktop/history.bundle'))
+  assert.deepEqual(await readFile(join(session, 'profile', 'machine', 'machine.sqlite')), original)
 })
 
 test('trial failures preserve evidence and cannot become successful grades', async () => {

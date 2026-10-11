@@ -22,6 +22,18 @@ export async function retainUnsealedState(directory: string, evidence: Pick<Tria
   return retained
 }
 
+export async function collectDesktopEvidence(directory: string, destination: Pick<TrialContext['evidence'], 'save' | 'gap'>): Promise<void> {
+  const evidence = await EvidenceReader.open(join(directory, 'evidence'))
+  if (!evidence.index.sealed) await destination.gap('Desktop evidence was not sealed')
+  for (const gap of evidence.index.gaps) await destination.gap('Desktop: ' + gap)
+  for (const entry of evidence.index.entries) await destination.save('desktop/' + entry.name, evidence.stream(entry.name), entry.mediaType)
+  // A sealed evidence index can still contain a failed History export. Retain
+  // the original durable files for diagnosis without manufacturing a History
+  // receipt or changing the original failed trial's grade.
+  if (!evidence.index.sealed || !evidence.index.entries.some(entry => entry.name === 'history.bundle'))
+    await retainUnsealedState(directory, destination)
+}
+
 export class DesktopDriver {
   readonly origin: string
   readonly #process: ProcessDriver
@@ -66,11 +78,7 @@ export class DesktopDriver {
         ...(process.env.BERRY_WORKLOAD_ID ? [process.env.BERRY_WORKLOAD_TELEMETRY!, process.env.BERRY_WORKLOAD_SESSION!] : [])], 8388608, true)
     context.collect('desktop', async () => {
       await copyFile(join(directory, 'usage.json'), join(context.directory, 'usage.json')).catch(error => {if (error.code !== 'ENOENT') throw error})
-      const evidence = await EvidenceReader.open(join(directory, 'evidence'))
-      if (!evidence.index.sealed) await context.evidence.gap('Desktop evidence was not sealed')
-      for (const gap of evidence.index.gaps) await context.evidence.gap('Desktop: ' + gap)
-      for (const entry of evidence.index.entries) await context.evidence.save('desktop/' + entry.name, evidence.stream(entry.name), entry.mediaType)
-      if (!evidence.index.sealed) await retainUnsealedState(directory, context.evidence)
+      await collectDesktopEvidence(directory, context.evidence)
     })
     let closed = false
     void child.done.then(() => {closed = true})

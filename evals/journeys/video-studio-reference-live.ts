@@ -426,10 +426,22 @@ export default async function run(session: DesktopSession, input: ReferenceTrial
     await session.evidence.save('reference-contact.jpg', originalImage, 'image/jpeg')
     const film = object(output.file)
     await session.evidence.save('film.mp4', api.file(String(film.$ref), signal), 'video/mp4')
-    await frame.getByRole('button', {name: 'Refresh', exact: true}).click()
+    const refresh = frame.getByRole('button', {name: 'Refresh', exact: true})
+    await refresh.click()
+    // Refresh preserves the viewer's saved source selection. Explicitly open
+    // the completed edit before checking the film, rather than measuring a
+    // previously selected six-second source scene.
+    assert.ok(Array.isArray(project.edits) && project.edits.length > 0)
+    const filmVersion = `edit:Edit ${project.edits.length}:${film.$ref}`
+    const versions = frame.getByRole('combobox', {name: 'Film version', exact: true})
+    await expect(versions.locator('option')).toHaveCount(project.edits.length + 1)
+    await expect(refresh).toBeEnabled()
+    await versions.selectOption(filmVersion)
+    await expect(versions).toHaveValue(filmVersion)
     const player = frame.locator('video')
     await expect(player).toBeVisible()
-    const playbackSeconds = await session.wait(() => player.evaluate(el => (el as HTMLVideoElement).duration), Number.isFinite)
+    const playbackSeconds = await session.wait(() => player.evaluate(el => (el as HTMLVideoElement).duration),
+      seconds => Number.isFinite(seconds) && Math.abs(seconds - input.durationSeconds) < 0.1)
     assert.ok(Math.abs(playbackSeconds - input.durationSeconds) < 0.1)
     await player.evaluate(async el => {const video = el as HTMLVideoElement; video.muted = true; await video.play()})
     await session.wait(() => player.evaluate(el => (el as HTMLVideoElement).currentTime), seconds => seconds > 0.2)

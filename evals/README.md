@@ -1454,6 +1454,12 @@ exit, pipe loss, forced supervisor termination and deadline expiry.
 The common finalizer retains full History, machine/instance views, page text,
 visible screenshots, console/page/network errors and bounded process diagnostics,
 including after a failed journey. Missing evidence prevents a complete pass.
+Large History exports may use up to two minutes within the original scenario
+deadline; cancellation still applies. An already cancelled session has only the
+bounded twenty-second cleanup allowance. If History export is absent, even from
+a sealed evidence index, the collector retains the original SQLite files as
+private diagnostic evidence. They do not replace the missing export or turn a
+failed trial into a pass.
 No extra guest browser connection dismisses dialogs or supplies focus behavior.
 Native hidden/minimized capture keeps its existing unsupported boundary.
 Credentials never appear in command arguments; transient private configuration
