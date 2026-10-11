@@ -180,7 +180,9 @@ export default async function run(session: DesktopSession, input: ReferenceTrial
     // This is an explicit earlier user decision in the same conversation. The
     // subsequent original creative request and reference stay byte-for-byte exact.
     const selection = {kind: 'higgsfield', connection: 'higgsfield.mcp', ...input.higgsfield}
-    await composer.fill('For my next film use this videoProvider selection: ' + JSON.stringify(selection)
+    await composer.fill((originalProject
+      ? 'My upcoming creative request continues the restored project, using resume:true. Reuse its existing plan, soundtrack, visual mode and retained assets. Keep this videoProvider selection: '
+      : 'For my next film use this videoProvider selection: ') + JSON.stringify(selection)
       + '. This is the authorized total Higgsfield credit allowance including revisions. Keep the separate USD limit for other resources. Do not generate anything yet; wait for my reference and creative request.')
     await composer.press('Enter')
     const opened = (await session.wait(async () => (await api.instances(signal)).find(item => item.title === 'Video Studio'), Boolean))!
