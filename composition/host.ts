@@ -11,6 +11,7 @@ export class Host {
   readonly server: Server
   readonly closed: Promise<void>
   readonly #machine: Machine
+  readonly #agents: Agents
   readonly #resources: () => readonly HostChannel[]
   readonly #channels = new Map<HostChannel, {open: HostChannel['open']; close: HostChannel['close']}>()
   readonly #listeners = new Map<Pick<Server, 'closed' | 'close'>, Server['close']>()
@@ -19,6 +20,8 @@ export class Host {
   readonly #finalize: (() => Promise<void>) | undefined
   #opening: Promise<string> | undefined
   #running: Promise<void> | undefined
+  #configuring: Promise<void> | undefined
+  #configurationChanged = false
   #ready = false
   #closing: Promise<void> | undefined
   #stopping = false
@@ -31,6 +34,7 @@ export class Host {
       ...(configuration.entrySelection ? {entrySelection: configuration.entrySelection} : {}),
       ...(configuration.startup ? {startup: configuration.startup} : {}),
       ...(configuration.executionId ? { executionId: configuration.executionId } : {}) }, clock)
+    this.#agents = agents
     const supplied = typeof resources === 'function' ? resources : [...resources]
     const channel = agUI(machine, agents)
     this.#resources = () => {
@@ -48,7 +52,7 @@ export class Host {
     this.#settle = settle
     void this.closed.catch(() => {})
     this.attach(this.server)
-    this.#unwatch = machine.watch(error => { if (error) this.#fail(error); else this.#drive() })
+    this.#unwatch = machine.watch(error => { if (error) this.#fail(error); else {this.#configure(); this.#drive()} })
   }
 
   attach(listener: Pick<Server, 'closed' | 'close'>): void {
@@ -69,8 +73,24 @@ export class Host {
       const url = await this.server.listen(port)
       if (this.#stopping) throw new Error('Host is closing')
       this.#ready = true
+      this.#configure()
       this.#drive()
       return url
+    })
+  }
+
+  #configure(): void {
+    if (!this.#ready || this.#stopping) return
+    this.#configurationChanged = true
+    if (this.#configuring) return
+    this.#configuring = Promise.resolve().then(async () => {
+      while (this.#configurationChanged && !this.#stopping) {
+        this.#configurationChanged = false
+        await this.#agents.applySelectedSettings()
+      }
+    }).catch(error => this.#fail(error)).finally(() => {
+      this.#configuring = undefined
+      if (this.#configurationChanged && !this.#stopping) this.#configure()
     })
   }
 
@@ -103,6 +123,7 @@ export class Host {
       await this.#opening?.catch(() => {})
       const stopped = await Promise.allSettled([...this.#listeners.values()].map(close => close()))
       for (const result of stopped) if (result.status === 'rejected') this.#fault ??= result.reason
+      await this.#configuring
       // Current discovery may omit previously opened channels. It cannot replace
       // their original cleanup authority; newly supplied channels are owned too.
       try {this.#resources()} catch (error) {this.#fault ??= error}

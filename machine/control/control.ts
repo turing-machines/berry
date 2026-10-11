@@ -8,7 +8,7 @@ import { prepareValues } from '../memory/memory.ts'
 import type { Call, Outcome, Target } from './call.ts'
 import type { Clock } from './clock.ts'
 import { eventJson, readEvent, validateReconciliation, type Event } from './events.ts'
-import { Execution, executionPermissions, type ExecutionView } from './execution.ts'
+import { Execution, executionPermissions, executionStatus, type ExecutionView } from './execution.ts'
 import { Executions } from './executions.ts'
 import { childLimits, validateLimits, type Limits } from './limits.ts'
 import { type Step, type Binding } from './step.ts'
@@ -161,8 +161,9 @@ export class Control {
   // Deliver to an explicit initial root through its existing continuation chain.
   // Search retained port receipts before selecting/resuming work: a lost reply
   // must never turn one input into another message on a later continuation.
-  async sendInstance(instanceId: string, message: Message, limits: Limits, signal?: AbortSignal): Promise<Readonly<{executionId: string; sequence: number}>> {
-    const held = immutable(message), allowance = immutable(limits)
+  async sendInstance(instanceId: string, message: Message, limits: Limits, signal?: AbortSignal,
+    admission?: Readonly<{permissions: readonly string[]; check(transaction: Transaction): void}>): Promise<Readonly<{executionId: string; sequence: number}>> {
+    const held = immutable(message), allowance = immutable(limits), ceiling = admission && immutable(admission.permissions), check = admission?.check.bind(admission)
     validateMessage(held, false)
     return this.#history.transaction(async transaction => {
       this.#available()
@@ -180,8 +181,13 @@ export class Control {
         if (!next) break
         id = next
       }
+      check?.(transaction)
       const latest = this.view(id)
-      if (latest.permissions.some(permission => !initial.permissions.includes(permission))) throw new Error('Instance input binding or authority changed')
+      // Retained observers and actions keep their original ceiling. A trusted
+      // owner may explicitly admit input under the current conversation grant;
+      // merely following a stable instance ID never broadens old authority.
+      if (latest.permissions.some(permission => !(ceiling ?? initial.permissions).includes(permission)))
+        throw new Error('Instance input binding or authority changed')
       validateLimits(allowance, this.#clock.now())
       if (latest.outcome) id = await this.#resume(transaction, id, allowance)
       signal?.throwIfAborted()
@@ -236,10 +242,11 @@ export class Control {
   }
 
   async resume(id: string, limits: Limits, permissions?: readonly string[], replacement?: Readonly<{
-    target: Target; origin: Json; check(transaction: Transaction): void
+    target: Target; origin: Json; expected?: string; check(transaction: Transaction): void
   }>): Promise<string> {
     const held = immutable(limits), grants = permissions === undefined ? undefined : immutable(permissions)
-    const selected = replacement && immutable({target: replacement.target, origin: replacement.origin})
+    const selected = replacement && immutable({target: replacement.target, origin: replacement.origin,
+      ...(replacement.expected === undefined ? {} : {expected: replacement.expected})})
     const check = replacement?.check.bind(replacement)
     return this.#history.transaction(transaction => {
       check?.(transaction)
@@ -280,7 +287,7 @@ export class Control {
 
   // The binding selects retained state. A terminal execution is never reopened,
   // and its effects are never dispatched again. One predecessor has one successor.
-  async #resume(transaction: Transaction, id: string, limits: Limits, permissions?: readonly string[], replacement?: Readonly<{target: Target; origin: Json}>): Promise<string> {
+  async #resume(transaction: Transaction, id: string, limits: Limits, permissions?: readonly string[], replacement?: Readonly<{target: Target; origin: Json; expected?: string}>): Promise<string> {
     this.#available()
     const previous = this.view(id)
     const existing = this.#executions.next(id)
@@ -292,9 +299,16 @@ export class Control {
       }
       return existing
     }
+    if (replacement?.expected !== undefined && address(previous) !== replacement.expected)
+      throw new Error('Conversation advanced before the reviewed configuration could apply')
     const binding = this.#continuation(previous, permissions !== undefined, replacement?.target)
-    if (!previous.outcome || !binding
+    const idleUpdate = replacement !== undefined && executionStatus(previous) === 'idle'
+    if (!previous.outcome && !idleUpdate || !binding
       || permissions === undefined && address(binding.target) !== address(previous.position?.target ?? previous.target)) throw new Error('Execution does not support continuation')
+    // Retire an idle segment only after the replacement has accepted its state.
+    // Cancellation is a lifecycle receipt, not an invented agent result. No
+    // running call, pending input or unconsumed result can cross this boundary.
+    const outcome: Outcome = previous.outcome ?? {status: 'cancelled', content: {reason: 'configuration-applied-at-idle-boundary'}}
     const granted = permissions ?? executionPermissions(previous)
     if (new Set(granted).size !== granted.length || granted.some(id => !this.#bindings.has(id))) throw new Error('Invalid continuation permissions')
     const inputRef = previous.position ? previous.position.input : previous.input
@@ -309,7 +323,7 @@ export class Control {
     validateInput(binding.target.definition, input)
     const at = this.#clock.now()
     validateLimits(limits, at)
-    const state = await binding.resume({ state: retained, input, outcome: previous.outcome, memory: content.memory,
+    const state = await binding.resume({ state: retained, input, outcome, memory: content.memory,
       budget: Object.freeze({ calls: limits.calls, steps: limits.steps, time_ms: limits.deadline - at }),
       calls: previous.calls.slice(previous.position?.offset ?? 0),
       background: previous.calls.slice(0, previous.position?.offset ?? 0),
@@ -318,6 +332,7 @@ export class Control {
       messages })
     const next = `${this.machineId}/execution/${this.revision}`
     await this.#commit(transaction, [
+      ...(idleUpdate ? [{type: 'execution.completed' as const, executionId: id, at, outcome}] : []),
       { type: 'execution.started', executionId: next, at, target: binding.target, input: inputRef,
         rootId: next, parentCallId: null, previousExecutionId: id, permissions: granted, limits,
         ...(replacement ? {origin: replacement.origin} : {}) },
@@ -999,7 +1014,7 @@ export class Control {
         if (this.#executions.has(event.executionId) || changed.has(event.executionId)) throw new Error('Duplicate execution')
         if (event.origin !== undefined && event.parentCallId !== null) throw new Error('Only a root execution may declare origin')
         if (event.previousExecutionId !== undefined) {
-          const previous = this.#executions.get(event.previousExecutionId)?.view
+          const previous = changed.get(event.previousExecutionId)?.view ?? this.#executions.get(event.previousExecutionId)?.view
           if (!previous?.outcome || previous.parentCallId !== null || event.parentCallId !== null
             || event.rootId !== event.executionId || event.requestId !== undefined
             || (previous.position?.target ?? previous.target).id !== event.target.id && (event.origin === undefined

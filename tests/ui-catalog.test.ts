@@ -12,7 +12,7 @@ import {readUIReference} from '../clients/app/src/ui-reference.ts'
 
 const bytes=(value:unknown)=>Buffer.from(JSON.stringify(value))
 test('installed catalog admits typed components and refuses missing, stale, unsafe and unbounded content',()=>{
-  assert.equal(Object.keys(descriptor.components).length,37)
+  assert.equal(Object.keys(descriptor.components).length,38)
   assert.deepEqual(readDocument(bytes(document)).actions,['save'])
   const invalid=[{...document,catalogId:'remote'}, {...document,catalogVersion:'old'},
     {...document,spec:{...document.spec,elements:{...document.spec.elements,note:{type:'Unknown',props:{}}}}},
@@ -41,6 +41,16 @@ test('catalog reference chips accept existing work and files without action bind
     assert.throws(() => readDocument(bytes(publication(reference))), /JSON-render/)
     assert.throws(() => readUIReference(reference))
   }
+})
+
+test('permission cards propose context without authored authority, foreign instance selection or automatic actions', () => {
+  const publication = (props: unknown) => ({catalogId: descriptor.id, catalogVersion: descriptor.version,
+    spec: {root: 'access', state: {}, elements: {access: {type: 'AgentPermissions', props}}}})
+  const props = {reason: 'Create imagery for the site', suggestedTools: ['higgsfield.mcp']}
+  assert.deepEqual(readDocument(bytes(publication(props))).actions, [])
+  for (const extra of [{instanceId: 'some-other-work'}, {permissions: ['higgsfield.mcp']}, {approved: true}, {version: 0}])
+    assert.throws(() => readDocument(bytes(publication({...props, ...extra}))), /JSON-render/)
+  assert.throws(() => readDocument(bytes(publication({...props, suggestedTools: Array(33).fill('tool')}))), /JSON-render/)
 })
 
 test('two existing agents reuse a catalog without building or installing; actions retain exact inputs through restart',async t=>{

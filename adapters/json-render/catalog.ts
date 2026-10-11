@@ -50,6 +50,10 @@ Machine events use on:{press:{action:"submit",params:{action:"set_instance_state
 For inline output, params.action names an already granted Tool with ONE accepted invocation per action, one call, two steps and a 30-second timeout. A visible button does not prove that it was submitted or that its Tool succeeded.
 get/set_instance_state and send_instance_input bind this source instance, never the selected conversation. Read current durable state before preparing a write. Version 0 from get_instance_state/get_state means the key does not exist and is valid for the first submitted write; bind it directly without creating a placeholder record.
 Local actions setState, pushState, removeState and validateForm edit only local state. Editing fields or changing tabs performs no machine work. Draft Save/Load preserves local form state; domain data requires a bound action.
+${descriptor.components.AgentPermissions ? `
+Conversation permissions
+When the user needs Tool access in this conversation, offer AgentPermissions with reason and suggestedTools using exact IDs observed in get_machine. The installed component reads current choices from Berry and applies the user's confirmation directly, without navigating settings. Suggestions do not preselect or grant new access. Do not bind a grant Tool or claim success from the rendered card. A busy response keeps its accepted permissions; the new selection applies after it finishes, preserving the conversation. Provider login and machine availability are separate from an agent grant.
+` : ''}
 
 Explicit publication
 For repeated actions, prepared exports, custom labels or revision replacement, use show_ui({format:"json-render",document:{catalogId,catalogVersion,spec},title,fallback,actions,previous?}) with the exact catalog identity above and explicit action limits. Both producers use the same validator, retention and outbox. Keep the returned surface/revision for subsequent inspection or replacement.

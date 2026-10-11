@@ -4,15 +4,20 @@ import type { Limits } from './control/limits.ts'
 import type { ExecutionView } from './control/execution.ts'
 import { address, encode, immutable, type Json } from './memory/value.ts'
 import { isObject } from '../utils/object.ts'
-import { reference } from './memory/memory.ts'
+import { isReference, reference } from './memory/memory.ts'
 import type { AgentDeclaration } from './package.ts'
 import {retainedExports, type Entry} from './installations.ts'
 import {textEvidence} from './context/evidence.ts'
 import type {ExecutionQuery} from './control/executions.ts'
 import {reviewUpdate, requireUpdateReview} from './updates.ts'
 import {validateInput} from './control/tool-definition.ts'
+import type {Message} from './ports/port.ts'
 
 type PublicEntry = Readonly<{ target: string; permissions: readonly string[]; conversation?: true; origin?: Json }>
+const settingsNamespace = 'machine.agent-settings'
+export type ConversationSettings = Readonly<{instanceId: string; title: string; version: number; preparation: string; appliedPreparation: string;
+  permissions: readonly string[]; appliedPermissions: readonly string[]; status: 'applied' | 'pending' | 'unavailable'; reason?: string;
+  choices: readonly Readonly<{id: string; title: string; description: string; available: boolean; reason?: string}>[]}>
 export const agentId = (installation: string, name: string): string => `installation:${address([installation, name]).slice(7)}`
 type ListedEntry = PublicEntry & AgentDeclaration & Readonly<{name: string; origin: Json; available: boolean; acceptsEmptyInput: boolean; reason?: string; selection: Machine['selections'][number]}>
 
@@ -386,36 +391,50 @@ export class Agents {
     return this.#machine.resume(id, this.#limits(), entry.permissions)
   }
 
-  // Update connections for unchanged packaged code at a terminal boundary.
-  // The original instance and every accepted execution remain in History.
-  reviewContinuation(instanceId: string, executionId: string, preparation: string) {
+  #continuation(instanceId: string, executionId: string, preparation: string) {
     const machine = this.#machine, state = machine.state
     this.instance(instanceId)
     const previous = machine.inspect(executionId), initial = machine.inspect(instanceId)
-    if (!state || machine.queries.first(executionId) !== instanceId || !previous.outcome
+    if (!state || machine.queries.first(executionId) !== instanceId || !previous.outcome && previous.status !== 'idle'
       || previous.parentCallId !== null || !previous.target.port?.input) throw new Error('Stop the current response before updating this conversation')
     const origin = initial.origin
     if (!isObject(origin) || typeof origin.selection !== 'string' || typeof origin.agent !== 'string') throw new Error('Conversation has no retained public agent identity')
-    const selected = this.#public().get(agentId(origin.selection, origin.agent))
-    if (!selected?.available || !selected.conversation || selected.selection.preparation !== preparation) throw new Error('Select an available preparation of this same agent before updating the conversation')
     const inherited = machine.executionOrigin(previous.id)
     const before = retainedExports(machine.installations, {...previous, ...(inherited === undefined ? {} : {origin: inherited})})[0]
-    const after = machine.installations.find(item => item.root === preparation)!
+    const after = machine.installations.find(item => item.root === preparation)
+    if (!after?.available) throw new Error('Conversation preparation is unavailable')
+    const agent = Object.hasOwn(after.agents, origin.agent) ? after.agents[origin.agent] : undefined
+    const entry = agent && after.installation.exports.find(item => item.name === agent.entry)
+    if (!entry?.conversation) throw new Error('Preparation does not expose the original conversational agent')
     if (!before || address(before.prepared.installation.package ?? null) !== address(after.installation.package ?? null)
-      || address(before.prepared.installation.composition) !== address(after.installation.composition)
-      || address(before.prepared.installation.permissions) !== address(after.installation.permissions)) {
-      throw new Error('This update supports connection changes for the same code and permissions; a code or permission migration requires its own compatibility review')
+      || address(before.prepared.installation.composition) !== address(after.installation.composition)) {
+      throw new Error('This update supports configuration changes for the same code; a code migration requires its own compatibility review')
     }
-    const target = after.installation.bindings.find(item => item.id === selected.target)!
+    const target = after.installation.bindings.find(item => item.id === entry.target)!
     if (!machine.hasTarget(target) || address(target.definition) !== address(previous.target.definition)
       || address(target.port ?? null) !== address(previous.target.port ?? null)) throw new Error('The selected conversation contract is incompatible')
     const next = machine.queries.latest(instanceId)
     if (next !== executionId && machine.inspect(next).previousExecutionId !== executionId) throw new Error('Conversation advanced; review its latest execution')
+    return {previous, target, permissions: entry.permissions, origin: {preparation: reference(preparation), agent: origin.agent, selection: origin.selection}}
+  }
+
+  // Explicitly update configuration for unchanged code at a quiescent boundary.
+  // The original instance and every accepted execution remain in History.
+  reviewContinuation(instanceId: string, executionId: string, preparation: string) {
+    const machine = this.#machine, state = machine.state!
+    const selected = this.#continuation(instanceId, executionId, preparation)
+    const current = this.#public().get(agentId(selected.origin.selection, selected.origin.agent))
+    if (!current?.available || !current.conversation || current.selection.preparation !== preparation)
+      throw new Error('Select an available preparation of this same agent before updating the conversation')
     const conditions = ['selected.installations', 'installations', 'machine.components', 'machine.permissions']
       .map(namespace => ({namespace, version: state.version(namespace)}))
     const request = {instanceId, executionId, preparation}
-    const evidence = {previous: address(previous), target, permissions: selected.permissions, origin: selected.origin}
-    return immutable({...request, target, permissions: selected.permissions, origin: selected.origin,
+    // A successful idle handoff records the old segment's closure. That closure
+    // must not invalidate a retry of the same review; every accepted operand,
+    // call and message is still compared, including input arriving meanwhile.
+    const {outcome: _outcome, waitingInput: _waiting, status: _status, ...accepted} = selected.previous
+    const evidence = {previous: address(accepted), target: selected.target, permissions: selected.permissions, origin: selected.origin}
+    return immutable({...request, target: selected.target, permissions: selected.permissions, origin: selected.origin,
       ...reviewUpdate({owner: 'execution', activation: 'continuation', machineId: machine.id, generation: machine.generation, conditions}, request, evidence)})
   }
 
@@ -423,5 +442,100 @@ export class Agents {
     const selected = this.reviewContinuation(instanceId, executionId, preparation)
     requireUpdateReview(review, selected)
     return this.#machine.updateContinuation(executionId, selected.target, selected.permissions, selected.origin, this.#limits(), selected.update.conditions)
+  }
+
+  async #settings(instanceId: string) {
+    const machine = this.#machine
+    this.instance(instanceId)
+    const previous = machine.inspect(machine.queries.latest(instanceId)), origin = machine.executionOrigin(previous.id)
+    const applied = retainedExports(machine.installations, {...previous, ...(origin === undefined ? {} : {origin})})[0]?.prepared
+    if (!applied || !machine.state) throw new Error('Conversation settings require an exact retained preparation')
+    const selection = await machine.state.get(settingsNamespace, instanceId)
+    if (selection.version && !isReference(selection.value)) throw new Error('Invalid retained conversation settings')
+    const root = isReference(selection.value) ? selection.value.$ref : applied.root
+    const desired = machine.installations.find(item => item.root === root)
+    if (!desired) throw new Error('Selected conversation preparation is unavailable')
+    if (address(desired.installation.package ?? null) !== address(applied.installation.package ?? null)
+      || address(desired.installation.composition) !== address(applied.installation.composition)) throw new Error('Conversation settings cannot replace authored code')
+    return {previous, applied, desired, selection}
+  }
+
+  async settings(instanceId: string): Promise<ConversationSettings> {
+    const {previous, applied, desired, selection} = await this.#settings(instanceId)
+    const installed = desired.installation
+    const inspection = await this.#machine.inspectBundle(installed.package?.$ref ?? installed.composition.$ref, installed.connections)
+    let reason = desired.available ? undefined : desired.reason
+    if (!reason && desired.root !== applied.root && previous.status !== 'running') {
+      try {this.#continuation(instanceId, previous.id, desired.root)}
+      catch (error) {reason = error instanceof Error ? error.message : 'Conversation configuration is unavailable'}
+    }
+    const instance = this.instance(instanceId)
+    return immutable({instanceId, title: instance.title ?? instance.name, version: selection.version, preparation: desired.root, appliedPreparation: applied.root,
+      permissions: installed.permissions, appliedPermissions: applied.installation.permissions,
+      status: reason || !desired.available ? 'unavailable' : desired.root === applied.root ? 'applied' : 'pending',
+      ...(reason ? {reason} : {}), choices: inspection.permissions})
+  }
+
+  // The user's explicit selection is the only desired state. Preparations keep
+  // exact code, Tools and grants; Control owns when a new segment can accept it.
+  async configure(instanceId: string, version: number, permissions: readonly string[], signal?: AbortSignal): Promise<ConversationSettings> {
+    const requested = immutable(permissions), machine = this.#machine
+    const {desired, selection} = await this.#settings(instanceId)
+    if (selection.version !== version) throw new Error('Conversation settings changed; read the current choices before applying')
+    const state = machine.state!, conditions = ['machine.permissions', 'machine.components']
+      .map(namespace => ({namespace, version: state.version(namespace)}))
+    const installed = desired.installation
+    const root = await machine.prepare(await machine.export(installed.package?.$ref ?? installed.composition.$ref), requested, installed.connections)
+    signal?.throwIfAborted()
+    await state.set(settingsNamespace, instanceId, version, reference(root), signal, conditions)
+    await this.#applySettings(instanceId)
+    return this.settings(instanceId)
+  }
+
+  async sendInput(instanceId: string, message: Message, limits: Limits, signal?: AbortSignal) {
+    const held = immutable({message, limits}), machine = this.#machine
+    this.instance(instanceId)
+    const selection = await machine.state?.get(settingsNamespace, instanceId)
+    let refusal: string | undefined
+    if (selection?.version) {
+      await this.#applySettings(instanceId)
+      const {applied, desired} = await this.#settings(instanceId)
+      if (desired.root !== applied.root) refusal = 'Conversation settings are pending; wait for the current response before sending another message'
+    }
+    const permissions = machine.inspect(machine.queries.latest(instanceId)).permissions
+    return machine.sendInstance(instanceId, held.message, held.limits, signal, {permissions,
+      ...(refusal ? {refusal} : {}),
+      conditions: selection ? [{namespace: settingsNamespace, key: instanceId, version: selection.version}] : []})
+  }
+
+  async applySettings(instanceId: string): Promise<boolean> {
+    const machine = this.#machine
+    const {previous, applied, desired, selection} = await this.#settings(instanceId)
+    if (!selection.version || desired.root === applied.root || !desired.available || previous.status === 'running') return false
+    const selected = this.#continuation(instanceId, previous.id, desired.root)
+    await machine.updateContinuation(previous.id, selected.target, selected.permissions, selected.origin, this.#limits(),
+      [{namespace: settingsNamespace, key: instanceId, version: selection.version}])
+    return true
+  }
+
+  async #applySettings(instanceId: string): Promise<void> {
+    try {await this.applySettings(instanceId)}
+    catch (error) {
+      // Input and another selection can win the transaction. The durable choice
+      // remains pending, with compatibility failures projected by settings().
+      if (!this.#machine.available) throw error
+    }
+  }
+
+  async applySelectedSettings(): Promise<void> {
+    const state = this.#machine.state
+    if (!state) return
+    let after = ''
+    for (;;) {
+      const ids = state.keys(settingsNamespace, '', after, 128)
+      for (const id of ids) await this.#applySettings(id)
+      if (ids.length < 128) return
+      after = ids.at(-1)!
+    }
   }
 }

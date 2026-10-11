@@ -17,8 +17,64 @@ function Reference({props}){
     {error && <p role="alert">{error}</p>}</div>
 }
 
+function AgentPermissions({props}){
+  const preview=document.documentElement.dataset.preview==='true'
+  const [settings,setSettings]=React.useState()
+  const [pendingPermissions,setPendingPermissions]=React.useState()
+  const [busy,setBusy]=React.useState(false),[error,setError]=React.useState('')
+  const [attempt,setAttempt]=React.useState(0)
+  React.useEffect(()=>{
+    if(preview)return
+    let active=true,timer
+    const read=()=>{void berryUI.conversationSettings().then(value=>{
+      if(!active)return
+      setSettings(value);setError('')
+      if(value.status==='pending')timer=setTimeout(read,1000)
+    }).catch(error=>{if(active)setError(error.message)})}
+    read()
+    return()=>{active=false;clearTimeout(timer)}
+  },[preview,attempt])
+  const submit=async permissions=>{
+    if(!settings || busy)return
+    setBusy(true);setPendingPermissions(permissions);setError('')
+    try{setSettings(await berryUI.configureConversation(settings.version,permissions));setAttempt(value=>value+1)}
+    catch(error){setError(error.message+' Read current access before applying again.')}
+    finally{setPendingPermissions(undefined);setBusy(false)}
+  }
+  const choice=tool=><div key={tool.id} className="rounded-md border p-3 space-y-1">
+    <label className="flex items-center gap-2">
+      <input type="checkbox" aria-label={tool.title || tool.id} checked={(pendingPermissions ?? settings.permissions).includes(tool.id)}
+        disabled={!tool.available && !settings.permissions.includes(tool.id)} onChange={event=>void submit(event.target.checked ? [...settings.permissions,tool.id] : settings.permissions.filter(id=>id!==tool.id))}/>
+      <span className="font-medium">{tool.title || tool.id}</span>
+      {props.suggestedTools.includes(tool.id) && <span className="text-xs text-muted-foreground">Suggested for this task</span>}
+    </label>
+    {!tool.available && <p className="text-sm">{tool.reason || 'Unavailable on this machine'}</p>}
+    <details className="text-sm text-muted-foreground"><summary>What this tool can do</summary><p className="break-words pt-2">{tool.description}</p></details>
+  </div>
+  const suggested=settings?.choices.filter(tool=>props.suggestedTools.includes(tool.id)) ?? []
+  const other=settings?.choices.filter(tool=>!props.suggestedTools.includes(tool.id)) ?? []
+  return <section aria-label="Conversation Tool access" className="rounded-xl border p-4 space-y-3">
+    <div className="font-semibold">Tool access{settings ? ` · ${settings.title}` : ''}</div>
+    <p className="text-sm">{props.reason}</p>
+    {preview ? <p className="text-sm text-muted-foreground">Choose access when this response finishes.</p> : <>
+      {!settings && !error && <p role="status">Loading current access…</p>}
+      {settings && <>
+        <p className="text-sm text-muted-foreground">Changes apply to this conversation. Existing work and messages stay here.</p>
+        <fieldset disabled={busy} className="max-h-80 overflow-auto space-y-2">
+          {suggested.map(choice)}
+          {!!other.length && <details><summary className="text-sm">Other tools ({other.length})</summary><div className="space-y-2 pt-2">{other.map(choice)}</div></details>}
+        </fieldset>
+        {props.suggestedTools.some(id=>!settings.choices.some(tool=>tool.id===id)) && <p className="text-sm">Some suggested Tools are not available to this agent on this machine.</p>}
+        <p role="status" className="text-sm">{busy ? 'Applying access…' : settings.status==='pending' ? 'Saved. Applies after the current response finishes.'
+          : settings.status==='unavailable' ? settings.reason || 'Selected access is unavailable.' : 'Current access is applied.'}</p>
+      </>}
+      {error && <div role="alert"><p>{error}</p><button type="button" disabled={busy} onClick={()=>setAttempt(value=>value+1)}>Read current access</button></div>}
+    </>}
+  </section>
+}
+
 // This code is installed by the host. The model supplies only a validated spec.
-const {registry}=defineRegistry(defineCatalog(schema,{components:componentDefinitions,actions:{}}),{components:{...shadcnComponents,ReferenceChip:Reference}})
+const {registry}=defineRegistry(defineCatalog(schema,{components:componentDefinitions,actions:{}}),{components:{...shadcnComponents,ReferenceChip:Reference,AgentPermissions}})
 if(document.documentElement.dataset.preview==='true'){
   const root=createRoot(document.getElementById('ui-root'))
   addEventListener('message',event=>{

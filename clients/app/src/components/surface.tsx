@@ -54,6 +54,23 @@ export function Surface({api, source, identity, onInstance, onFile, autoOpen, co
     catch (error) { if (current.current === box) setError(error instanceof Error ? error.message : 'UI storage unavailable') }
   }, [])
   const bridge = useCallback(async (command: unknown) => {
+    if (isObject(command) && (command.operation === 'conversation_settings' || command.operation === 'configure_conversation')) {
+      const write = command.operation === 'configure_conversation'
+      if (!hasKeys(command, write ? ['operation', 'version', 'permissions'] : ['operation'])
+        || !opened || value?.format !== 'json-render' || !value.current || !machine.current)
+        throw new Error('Conversation settings require an opened current catalog interface')
+      if (write && (!Number.isSafeInteger(command.version) || Number(command.version) < 0 || !Array.isArray(command.permissions)
+        || command.permissions.length > 512 || command.permissions.some(id => typeof id !== 'string' || !id || id.length > 1024)))
+        throw new Error('Invalid conversation permission selection')
+      const expected = machine.current, signal = AbortSignal.timeout(30000)
+      const observed = await api.info(signal)
+      const resolved = readResolvedSurface(await api.resource('ui', signal, {operation: 'resolve', source}), source)
+      if (machine.current !== expected || observed.machineId !== expected.machineId || observed.generation !== expected.generation
+        || !resolved.current || resolved.format !== 'json-render' || !resolved.instanceId || resolved.instanceId !== value.instanceId)
+        throw new Error('This settings card no longer belongs to the current conversation')
+      return write ? api.configureConversation(resolved.instanceId, Number(command.version), command.permissions as string[], signal, expected)
+        : api.conversationSettings(resolved.instanceId, signal)
+    }
     if (isObject(command) && command.operation === 'open_reference') {
       if (!hasKeys(command, ['operation', 'reference']) || !opened || value?.format !== 'json-render' || !machine.current)
         throw new Error('Reference navigation requires an opened catalog interface')
@@ -77,7 +94,7 @@ export function Surface({api, source, identity, onInstance, onFile, autoOpen, co
     if (!outbox) throw new Error('UI action storage is unavailable; nothing was sent')
     try { return await outbox.handle(command) }
     finally { await refresh(outbox) }
-  }, [outbox, refresh, api, opened, value?.format, onInstance, onFile])
+  }, [outbox, refresh, api, opened, value?.format, value?.current, value?.instanceId, source, onInstance, onFile])
   const recover = async (item: UIRequest) => {
     if (!outbox) return
     try {

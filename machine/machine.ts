@@ -1,5 +1,5 @@
 import { Control } from './control/control.ts'
-import {immutable, type Json} from './memory/value.ts'
+import {address, immutable, type Json} from './memory/value.ts'
 import type { Limits } from './control/limits.ts'
 import type {Target} from './control/call.ts'
 import type {Binding} from './control/step.ts'
@@ -53,7 +53,7 @@ export class Machine {
     const state = this.state
     if (!state) throw new Error('Conversation updates require persistent State')
     const checked = immutable(conditions)
-    return this.#control.resume(id, limits, permissions, {target, origin,
+    return this.#control.resume(id, limits, permissions, {target, origin, expected: address(this.#control.view(id)),
       check: transaction => state.assertConditions(transaction, checked)})
   }
   executionOrigin(id: string): Json | undefined {
@@ -62,7 +62,17 @@ export class Machine {
     return current.origin
   }
   send(id: string, message: Message): Promise<number> { return this.#control.send(id, message) }
-  sendInstance(id: string, message: Message, limits: Limits, signal?: AbortSignal) { return this.#control.sendInstance(id, message, limits, signal) }
+  sendInstance(id: string, message: Message, limits: Limits, signal?: AbortSignal,
+    admission?: Readonly<{permissions: readonly string[]; conditions: readonly StateCondition[]; refusal?: string}>) {
+    const held = admission && immutable(admission)
+    return this.#control.sendInstance(id, message, limits, signal, held && {permissions: held.permissions,
+      check: transaction => {
+        if (held.refusal) throw new Error(held.refusal)
+        if (!held.conditions.length) return
+        if (!this.state) throw new Error('Conversation settings require persistent State')
+        this.state.assertConditions(transaction, held.conditions)
+      }})
+  }
   sendBatch(id: string, messages: readonly Message[]): Promise<readonly number[]> { return this.#control.sendBatch(id, messages) }
   read(id: string, after = 0, limit = 64) { return this.#control.read(id, after, limit) }
   subscribe(id: string, options: Readonly<{ signal: AbortSignal; after?: number; limit?: number }>) {
