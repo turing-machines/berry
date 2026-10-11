@@ -242,6 +242,9 @@ test('desktop startup reports a missing runtime dependency instead of hiding its
     }
   }
   assert.equal(machine.status, 'Failed')
+  const failure = JSON.parse(readFileSync(join(profile, 'backend-error.json'), 'utf8'))
+  assert.equal(failure.code, 1)
+  assert.match(failure.diagnostics, /berry-missing-runtime-dependency/)
 })
 
 test('desktop observes reset progress and failure after its first ready message', async t => {
