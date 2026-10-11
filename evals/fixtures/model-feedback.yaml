@@ -13,6 +13,15 @@ limits:
   timeout: 60000
 capabilities:
   - get_context
+  # Compile the unchanged routing module's complete exports. The probe's
+  # permissions above remain limited to its classifier and delivery witness.
+  - get_machine
+  - list_executions
+  - start_execution
+  - send_message
+  - subscribe_execution
+  - inspect_execution
+  - show_ui
   - install_agent
 packages:
   - package: berry/openrouter@2
