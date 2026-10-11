@@ -222,7 +222,13 @@ export class HostComponents implements MachineComponents {
   constructor(options?: HostOptions, renderers: readonly UIRenderer[] = [htmlRenderer, a2uiRenderer, mcpAppRenderer, jsonRenderer],
     configuration: HostConfiguration = {packages: defaultConfiguration.packages}, registrations: readonly ComponentRegistration[] = [], profiles: readonly ComponentProfile[] = distribution.profiles, types: readonly ComponentType[] = []) {
     this.#configuration = immutable(configuration)
-    this.#options = options; this.#renderers = renderers
+    if (options) {
+      const {keyProtection, hostedAccount, accountModelsAvailable, ...settings} = options
+      this.#options = Object.freeze({...immutable(settings),
+        ...(keyProtection ? {keyProtection} : {}), ...(hostedAccount ? {hostedAccount} : {}),
+        ...(accountModelsAvailable ? {accountModelsAvailable} : {})})
+    }
+    this.#renderers = renderers
     this.#access = readConnectionAccess(options?.access ?? {})
     this.#extensions = Object.freeze([...registrations])
     this.#profiles = Object.freeze([...profiles])
