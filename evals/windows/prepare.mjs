@@ -1,5 +1,5 @@
 import {createHash, randomUUID} from 'node:crypto'
-import {readFileSync, mkdirSync, existsSync, renameSync, rmSync, readdirSync, linkSync, writeFileSync, statSync} from 'node:fs'
+import {readFileSync, mkdirSync, existsSync, renameSync, rmSync, readdirSync, linkSync, writeFileSync, statSync, utimesSync} from 'node:fs'
 import {join, dirname} from 'node:path'
 import {tmpdir} from 'node:os'
 import {execFileSync} from 'node:child_process'
@@ -48,12 +48,14 @@ if (!existsSync(join(destination, '.berry-desktop-files.json'))) {
   } finally {rmSync(temporary, {recursive: true, force: true})}
 }
 if (hash(readFileSync(join(destination, '.berry-desktop-files.json'))) !== identity) throw new Error('Cached desktop receipt changed')
-const code = new URL('job.cs', import.meta.url), codeHash = hash(readFileSync(code)), job = join(root, 'job-' + codeHash + '.exe')
+// Retention follows use, so an old artifact selected for a queued trial is fresh.
+utimesSync(destination, new Date(), new Date())
+const code = new URL('job.cs', import.meta.url), policyCode = new URL('../host/HostPolicy.cs', import.meta.url), codeHash = hash(Buffer.concat([readFileSync(code), readFileSync(policyCode)])), job = join(root, 'job-' + codeHash + '.exe')
 if (!existsSync(job)) {
   const temporary = job + '.' + randomUUID() + '.exe'
   const quote = value => "'" + value.replaceAll("'", "''") + "'"
   const {fileURLToPath} = await import('node:url')
-  const script = `Add-Type -Path ${quote(fileURLToPath(code))} -OutputAssembly ${quote(temporary)} -OutputType ConsoleApplication -ErrorAction Stop`
+  const script = `Add-Type -Path ${quote(fileURLToPath(code))},${quote(fileURLToPath(policyCode))} -ReferencedAssemblies 'System.dll','System.Web.Extensions.dll' -OutputAssembly ${quote(temporary)} -OutputType ConsoleApplication -ErrorAction Stop`
   try {
     execFileSync(join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
       ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {stdio: 'pipe'})

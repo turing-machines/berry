@@ -4,9 +4,12 @@ import unittest
 import os
 import tempfile
 from unittest.mock import patch
-from policy import Policy, CpuTemperature
+from policy import Policy, CpuTemperature, POLICY_REVISION
 from journal import retain
 import client
+import copy
+import json
+from settings import LIMITS, load
 
 docker = importlib.machinery.SourceFileLoader('workload_docker', str(Path(__file__).with_name('docker'))).load_module()
 
@@ -18,115 +21,85 @@ class PolicyTests(unittest.TestCase):
     def test_quota_induced_cpu_pressure_is_not_host_saturation(self):
         decision = self.sample(Policy(), pressure={'cpu':50,'memory':0,'io':0}, cpu_busy=.1)
         self.assertTrue(decision['admit'])
-        self.assertEqual(decision['cpus'], 1)
+        self.assertEqual(decision['cpus'], 2)
 
-    def test_gradual_growth_needs_continuous_cooling_and_is_bounded(self):
-        policy = Policy(3)
-        for now in range(0, 20, 2): self.assertEqual(self.sample(policy, now)['cpus'], 1)
-        self.assertEqual(self.sample(policy, 20)['cpus'], 1.5)
-        self.sample(policy, 21, 81)
-        for now in range(22, 42, 2): self.assertEqual(self.sample(policy, now)['cpus'], 1.5)
-        for now in range(42, 1000, 2): self.sample(policy, now)
-        self.assertEqual(policy.cpus, 3)
+    def test_all_valid_cpu_readings_through_105_have_identical_decisions(self):
+        # Includes former warm, critical and immediate thresholds and a long
+        # plateau. Warm readings must affect neither growth nor admission.
+        for temperature in [10, 60, 80, 90, 95, 98, 100, 103, 104.999, 105]:
+            cold, warm = Policy(), Policy()
+            for now in range(0, 3602, 2):
+                self.assertEqual(self.sample(warm, now, temperature), self.sample(cold, now, 60))
+            self.assertEqual(warm.cpus, LIMITS['cpu']['maximum'])
 
-    def test_warm_plateau_does_not_abort_starve_or_block_tests(self):
-        policy = Policy(3); policy.cpus = 3
-        for now in range(0, 3600, 2):
-            decision = self.sample(policy, now, 85)
-            self.assertTrue(decision['admit']); self.assertFalse(decision['stop'])
-            self.assertEqual(decision['cpus'], 3)
-
-    def test_sustained_heat_backs_off_but_keeps_a_running_test_usable(self):
-        policy = Policy(); policy.cpus = 4
-        for now in range(0, 10, 2):
-            decision = self.sample(policy, now, 90)
-            self.assertEqual(decision['cpus'], 4)
-            self.assertFalse(decision['admit']); self.assertFalse(decision['stop'])
-        self.assertEqual(self.sample(policy, 10, 90)['cpus'], 2)
-        for now in range(12, 62, 2):
-            decision = self.sample(policy, now, 90)
-            self.assertGreaterEqual(decision['cpus'], 1)
-            self.assertFalse(decision['stop'])
-        self.assertEqual(decision['cpus'], 1)
-        for now in range(62, 72, 2): self.assertFalse(self.sample(policy, now, 84)['admit'])
-        self.assertTrue(self.sample(policy, 72, 84)['admit'])
-
-    def test_brief_spike_cannot_halve_quota_and_recovery_has_hysteresis(self):
-        policy = Policy(3); policy.cpus = 3
-        self.sample(policy, 0, 97)
-        for now in range(2, 32, 2):
-            decision = self.sample(policy, now, 86)
-            self.assertFalse(decision['admit']); self.assertFalse(decision['stop'])
-            self.assertEqual(decision['cpus'], 3)
-        for now in range(32, 42, 2): self.assertFalse(self.sample(policy, now, 84)['admit'])
-        self.assertTrue(self.sample(policy, 42, 84)['admit'])
-
-    def test_cpu_at_or_below_100_never_cancels_running_work(self):
-        for temperature in [90, 95, 99, 100]:
-            with self.subTest(temperature=temperature):
-                policy = Policy(3); policy.cpus = 3
-                for now in range(0, 3602, 2):
-                    decision = self.sample(policy, now, temperature)
-                    self.assertFalse(decision['stop'])
-                    self.assertGreaterEqual(decision['cpus'], 1)
-        self.assertEqual(self.sample(Policy(), temperature=103)['reason'], 'temperature-emergency')
-
-    def test_critical_peaks_get_a_bounded_confirmation_window(self):
+    def test_gradual_growth_needs_fresh_samples_and_is_bounded(self):
         policy = Policy()
-        for now in range(0,16,2): self.assertFalse(self.sample(policy, now, 101)['stop'])
-        self.assertEqual(self.sample(policy, 16, 101)['reason'], 'temperature-critical-sustained')
-        exact = CpuTemperature()
-        for stamp in range(15): self.assertIsNone(exact.observe(stamp,102))
-        self.assertEqual(exact.observe(15,100.001),'temperature-critical-sustained')
-        thermal = CpuTemperature()
-        for stamp,cpu in [(0,101),(2,102),(4,100),(6,100),(8,101),(10,102),(12,100)]:
-            self.assertIsNone(thermal.observe(stamp,cpu))
-        for _ in range(100): self.assertIsNone(thermal.observe(14,102))
-        self.assertIsNone(thermal.observe(30,102))
-        self.assertEqual(thermal.observe(32,103), 'temperature-emergency')
+        for now in range(0, 10, 2): self.assertEqual(self.sample(policy, now, 105)['cpus'], 2)
+        self.assertEqual(self.sample(policy, 10, 105)['cpus'], 2.5)
+        for now in range(12, 1000, 2): self.sample(policy, now, 105)
+        self.assertEqual(policy.cpus, LIMITS['cpu']['maximum'])
 
-    def test_io_pressure_does_not_starve_cpu_or_override_thermal_backoff(self):
-        policy = Policy(3); policy.cpus = 3
-        pressure = {'cpu':0,'io':20,'memory':0}
-        for now in range(0,62,2):
-            decision = self.sample(policy, now, pressure=pressure)
-            self.assertEqual(decision['cpus'], 3)
-            self.assertFalse(decision['admit']); self.assertFalse(decision['stop'])
-            self.assertEqual(decision['reason'], 'io-pressure')
-        for now in range(62,74,2): decision = self.sample(policy, now, 91, pressure=pressure)
-        self.assertEqual(decision['cpus'], 1.5)
-        self.assertFalse(decision['stop'])
+    def test_strict_boundary_backs_off_without_cancellation(self):
+        for temperature in [105.001, 106, 110, 125]:
+            policy = Policy(); policy.cpus = 4
+            for now in range(0, 3602, 2):
+                decision = self.sample(policy, now, temperature)
+                self.assertTrue(decision['admit']); self.assertFalse(decision['stop'])
+                self.assertEqual(decision['reason'], 'temperature-backoff')
+                self.assertEqual(decision['cpus'], .25); self.assertEqual(decision['slots'], 1)
+            self.assertEqual(policy.cpus, 4)
 
-    def test_fractional_quota_allows_shared_slots_without_raising_cpu_budget(self):
-        for cpus,slots in [(1,1),(1.25,2),(1.5,2),(2,2),(2.25,3),(3,3)]:
-            policy=Policy(3); policy.cpus=cpus
-            decision=self.sample(policy, temperature=85)
-            self.assertEqual(decision['slots'],slots)
-            self.assertEqual(decision['cpus'],cpus)
-        self.assertFalse(self.sample(policy, 2, 91)['admit'])
-
-    def test_short_peaks_recovery_gaps_and_duplicate_receipts_do_not_accumulate(self):
-        thermal = CpuTemperature()
-        for cycle in range(20):
-            start = cycle * 16
-            for stamp in range(start, start + 14, 2): self.assertIsNone(thermal.observe(stamp, 102))
-            self.assertIsNone(thermal.observe(start + 14, 100))
-        thermal = CpuTemperature()
-        for _ in range(100): self.assertIsNone(thermal.observe(0, 102))
-        for stamp in range(2, 16, 2): self.assertIsNone(thermal.observe(stamp, 102))
-        # No readings between 14 and 60; elapsed wall time cannot prove heat.
-        self.assertIsNone(thermal.observe(60, 102))
-        self.assertIsNone(thermal.observe(1, 102))
-
-    def test_repeated_receipt_cannot_back_off_cpu(self):
-        policy = Policy(3); policy.cpus = 3
-        for now in range(0, 6):
-            decision = self.sample(policy, now, 96, age=now, sample_time=0)
-            self.assertEqual(decision['cpus'], 3)
+    def test_return_to_105_restores_capacity_immediately_without_latch(self):
+        for temperature in [60, 95, 100, 104.999, 105]:
+            policy = Policy(); policy.cpus = 4
+            for now in range(0, 100, 2): self.sample(policy, now, 106)
+            decision = self.sample(policy, 100, temperature)
+            self.assertIsNone(decision['reason']); self.assertEqual(decision['cpus'], 4)
+            self.assertEqual(decision['slots'], 4); self.assertTrue(decision['admit'])
             self.assertFalse(decision['stop'])
+
+    def test_oscillation_has_no_delayed_thermal_effect_below_boundary(self):
+        policy = Policy(); policy.cpus = 4
+        for now in range(100):
+            hot = now%2 == 0
+            decision = self.sample(policy, now, 105.001 if hot else 105)
+            self.assertEqual(decision['cpus'], .25 if hot else 4)
+            self.assertEqual(decision['slots'], 1 if hot else 4)
+            self.assertFalse(decision['stop']); self.assertTrue(decision['admit'])
+
+    def test_resource_pressure_still_closes_admission_during_and_after_heat(self):
+        for pressure in [{'cpu':0,'io':20,'memory':0}, {'cpu':0,'io':0,'memory':2}]:
+            policy = Policy(); policy.cpus = 4
+            for now in range(0, 30, 2):
+                decision = self.sample(policy, now, 106, pressure=pressure)
+                self.assertFalse(decision['admit']); self.assertFalse(decision['stop'])
+                self.assertEqual(decision['cpus'], .25)
+            decision = self.sample(policy, 30, 105, pressure=pressure)
+            self.assertFalse(decision['admit']); self.assertFalse(decision['stop'])
+            self.assertEqual(decision['cpus'], .25 if pressure['memory'] else 4)
+
+    def test_io_pressure_does_not_starve_cpu(self):
+        policy = Policy(); policy.cpus = 4
+        for now in range(0, 62, 2):
+            decision = self.sample(policy, now, 105, pressure={'cpu':0,'io':20,'memory':0})
+            self.assertEqual(decision['cpus'], 4); self.assertEqual(decision['reason'], 'io-pressure')
+            self.assertFalse(decision['admit']); self.assertFalse(decision['stop'])
+
+    def test_fractional_quota_allows_shared_slots_without_raising_budget(self):
+        for cpus, slots in [(1,1),(1.25,2),(1.5,2),(2,2),(2.25,3),(3,3),(4,4)]:
+            policy = Policy(); policy.cpus = cpus
+            decision = self.sample(policy, temperature=105)
+            self.assertEqual(decision['slots'], slots); self.assertEqual(decision['cpus'], cpus)
+
+    def test_initial_capacity_respects_small_ceiling_and_sensor_time(self):
+        self.assertEqual(Policy(1).cpus, 1)
+        policy = Policy()
+        for now in range(100):
+            self.assertEqual(self.sample(policy, now, 105, sample_time=0)['cpus'], 2)
+        self.assertEqual(self.sample(policy, 100, 105, sample_time=20)['cpus'], 2)
 
     def test_missing_stale_future_zero_and_nan_sensor_stop(self):
-        for temp, age in [(None,1),(0,1),(float('nan'),1),(float('inf'),1),(60,7),(60,-1)]:
+        for temp, age in [(None,1),(0,1),(float('nan'),1),(float('inf'),1),(126,1),(105,7),(105,-1)]:
             with self.subTest(temp=temp, age=age):
                 decision = self.sample(Policy(), temperature=temp, age=age)
                 self.assertFalse(decision['admit']); self.assertTrue(decision['stop'])
@@ -135,11 +108,51 @@ class PolicyTests(unittest.TestCase):
     def test_memory_and_pressure_prevent_growth(self):
         for available, pressure in [(1024**3, None),(20*1024**3, {'cpu':21,'io':0,'memory':0}),
                                     (20*1024**3, {'cpu':0,'io':0,'memory':2})]:
-            decision = self.sample(Policy(), available=available, pressure=pressure)
-            self.assertFalse(decision['admit']); self.assertLess(decision['cpus'], 1)
+            decision = self.sample(Policy(), temperature=105, available=available, pressure=pressure)
+            self.assertFalse(decision['admit']); self.assertLess(decision['cpus'], 2)
 
 
 class PolicyUpdateTests(unittest.TestCase):
+    def test_live_policy_update_preserves_capacity_and_changes_boundary(self):
+        policy = Policy(); policy.cpus = 4
+        pressure = {'cpu':0,'memory':0,'io':0}
+        self.assertEqual(policy.observe(0, 106, 0, 20*1024**3, pressure, True)['cpus'], .25)
+        limits = copy.deepcopy(LIMITS)
+        limits['cpu']['maximum'] = 3
+        limits['temperature']['backoffAboveC'] = 110
+        policy.configure(limits)
+        decision = policy.observe(2, 106, 0, 20*1024**3, pressure, True)
+        self.assertEqual(decision['cpus'], 3); self.assertIsNone(decision['reason'])
+        limits['temperature']['backoffAboveC'] = 105
+        policy.configure(limits)
+        self.assertEqual(policy.observe(4, 106, 0, 20*1024**3, pressure, True)['cpus'], .25)
+        self.assertEqual(policy.observe(6, 105, 0, 20*1024**3, pressure, True)['cpus'], 3)
+
+    def test_invalid_parameter_document_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/'limits.json'
+            for key,value in [('maximum', 0), ('maximum', float('nan')), ('critical', 3), ('initial', True)]:
+                limits = copy.deepcopy(LIMITS); limits['cpu'][key] = value
+                path.write_text(json.dumps(limits))
+                with self.assertRaises((ValueError, AssertionError)): load(path)
+
+    def test_missing_and_fractional_resource_fields_are_rejected_before_reload(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/'limits.json'
+            limits = copy.deepcopy(LIMITS); del limits['pressure']['memoryPsiPercent']
+            path.write_text(json.dumps(limits))
+            with self.assertRaises(ValueError): load(path)
+            limits = copy.deepcopy(LIMITS); limits['linux']['tasks'] = 1.5
+            path.write_text(json.dumps(limits))
+            with self.assertRaises(ValueError): load(path)
+
+    def test_non_object_policy_update_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/'limits.json'
+            for value in [1, [], None, 'invalid']:
+                path.write_text(json.dumps(value))
+                with self.assertRaises(ValueError): load(path)
+
     def test_new_submission_waits_for_old_queue_without_mutating_it(self):
         import json
         with tempfile.TemporaryDirectory() as directory:
@@ -161,7 +174,7 @@ class PolicyUpdateTests(unittest.TestCase):
             with patch.object(client.time, 'sleep') as wait, patch.object(client.subprocess, 'run') as state:
                 state.return_value.returncode = 3
                 client.wait_for_policy(config)
-                for host in [{'stopped': True}, {'decision': {'policyRevision': 5}}, {'decision': {'policyRevision': 3}}]:
+                for host in [{'stopped': True}, {'decision': {'policyRevision': POLICY_REVISION}}, {'decision': {'policyRevision': 3}}]:
                     receipt.write_text(json.dumps(host)); client.wait_for_policy(config)
                 wait.assert_not_called()
                 state.assert_called_once()
@@ -170,7 +183,7 @@ class PolicyUpdateTests(unittest.TestCase):
         import json
         with tempfile.TemporaryDirectory() as directory:
             receipt = Path(directory)/'host.json'; receipt.write_text('{}')
-            def ready(_): receipt.write_text(json.dumps({'decision': {'policyRevision': 5}}))
+            def ready(_): receipt.write_text(json.dumps({'decision': {'policyRevision': POLICY_REVISION}}))
             with patch.object(client.subprocess, 'run') as state, patch.object(client.time, 'sleep', side_effect=ready) as wait:
                 state.return_value.returncode = 0
                 client.wait_for_policy({'windowsDirectory': directory})

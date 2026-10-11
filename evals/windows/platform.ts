@@ -21,8 +21,13 @@ export function windowsArgument(value: string): string {
 export async function prepareDesktop(source: string, directory: string, node: string, dependencies: string): Promise<DesktopRuntime> {
   // Windows cannot traverse a worktree's WSL dependency symlink.
   const appPackage = join(await realpath(dependencies), 'berry-evaluation-anchor.cjs')
-  const result = execFileSync(hostPath(node), [windowsPath(resolve(source, 'evals/windows/prepare.mjs')),
-    windowsPath(directory), windowsPath(appPackage)], {encoding: 'utf8', timeout: 900000, maxBuffer: 1048576})
+  const powershell = process.platform === 'win32'
+    ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe')
+    : '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe'
+  const result = execFileSync(powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+    '-File', windowsPath(resolve(source, 'evals/host/windows-cache.ps1')),
+    '-Node', windowsPath(node), '-Prepare', windowsPath(resolve(source, 'evals/windows/prepare.mjs')),
+    '-Source', windowsPath(directory), '-Dependencies', windowsPath(appPackage)], {encoding: 'utf8', timeout: 900000, maxBuffer: 1048576})
   const runtime = JSON.parse(result.trim()) as DesktopRuntime
   if (!/^[a-f0-9]{64}$/.test(runtime.identity)) throw new Error('Invalid desktop identity')
   // This is a deployment receipt; the isolated cache is read-only during trials.

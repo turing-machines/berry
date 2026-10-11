@@ -34,22 +34,15 @@ public static class EvaluationJob {
   [DllImport("kernel32")] static extern bool GetExitCodeProcess(IntPtr h, out uint code);
   [DllImport("kernel32")] static extern bool CloseHandle(IntPtr h);
   static void Check(bool ok) { if (!ok) throw new Win32Exception(Marshal.GetLastWin32Error()); }
-  // Same CPU cancellation policy as evals/host/policy.py. A repeated read of
-  // one receipt does not count as another measurement or extend hot duration.
+  // A fresh CPU reading at or below the configured boundary never reduces
+  // work. Recovery has no historical temperature latch; lifetime checks remain.
   public sealed class CpuTemperature {
-    double? previous, criticalSince;
     public string Observe(double stamp, double cpu) {
-      if (!previous.HasValue || stamp < previous.Value || stamp - previous.Value > 6) criticalSince = null;
-      previous = stamp;
-      if (cpu >= 103) return "temperature-emergency";
-      if (cpu > 100) {
-        if (!criticalSince.HasValue) criticalSince = stamp;
-        if (stamp - criticalSince.Value >= 15) return "temperature-critical-sustained";
-      } else criticalSince = null;
-      return null;
+      return cpu > HostPolicy.Current.N("temperature.backoffAboveC") ? "temperature-backoff" : null;
     }
   }
-  static void Temperature(string path, string session, CpuTemperature thermal) {
+  static bool Temperature(string path, string session, CpuTemperature thermal) {
+    var policy=HostPolicy.Current;
     string text = null;
     for (int attempt = 0; attempt < 3; attempt++) {
       try {
@@ -64,10 +57,17 @@ public static class EvaluationJob {
     double age = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - stamp;
     double cpu = double.Parse(fields[1], CultureInfo.InvariantCulture);
     double gpu = double.Parse(fields[2], CultureInfo.InvariantCulture);
-    if (double.IsNaN(cpu) || double.IsNaN(gpu) || double.IsNaN(age) || fields[3] != session || age < 0 || age > 6000 || cpu < 10 || cpu > 125 || gpu < 0 || gpu >= 78)
+    if (double.IsNaN(cpu) || double.IsNaN(gpu) || double.IsNaN(age) || fields[3] != session || age < 0 || age > policy.N("temperature.freshSeconds")*1000 || cpu < policy.N("temperature.minimumC") || cpu > policy.N("temperature.maximumC") || gpu < 0 || gpu >= policy.N("temperature.gpuStopC"))
       throw new InvalidOperationException("Invalid workload temperature receipt: CPU=" + cpu + ", GPU=" + gpu + ", ageMs=" + age + "; no automatic retry");
-    string stop = thermal.Observe(stamp / 1000, cpu);
-    if (stop != null) throw new InvalidOperationException(stop + "; no automatic retry");
+    return thermal.Observe(stamp / 1000, cpu) != null;
+  }
+  static void ThermalRate(IntPtr job, bool backoff) {
+    // This private job's rate is relative to the shared one-CPU parent.
+    // Changing only our child avoids peers racing to reset a shared quota.
+    CpuRate rate = new CpuRate(); rate.flags = 0x1 | 0x4; rate.rate = backoff ? (uint)(HostPolicy.Current.N("windows.criticalShare")*10000) : 10000u;
+    Check(SetInformationJobObject(job, 15, ref rate, Marshal.SizeOf(typeof(CpuRate))));
+    Console.Error.WriteLine(backoff ? "[host] temperature-backoff; continuing with " + (HostPolicy.Current.N("windows.criticalShare")*100).ToString(CultureInfo.InvariantCulture) + "% of the shared Windows CPU budget"
+      : "[host] temperature-recovered; continuing with the shared Windows CPU budget");
   }
   public static int Main(string[] args) {
     IntPtr job = IntPtr.Zero, budget = IntPtr.Zero, list = IntPtr.Zero, handles = IntPtr.Zero;
@@ -75,14 +75,17 @@ public static class EvaluationJob {
     try {
       if (args.Length != 3 && args.Length != 5) throw new ArgumentException("Expected timeout, working directory, command line and optional telemetry directory/session");
       bool guarded = args.Length == 5;
+      bool backoff = false;
+      string policyIdentity = null;
       var thermal = new CpuTemperature();
       int timeout = int.Parse(args[0]); if (timeout <= 0) throw new ArgumentException("Invalid deadline");
       if (guarded) {
-        Temperature(args[3], args[4], thermal);
+        backoff = Temperature(args[3], args[4], thermal);
+        policyIdentity = HostPolicy.Current.Sha256;
         // All overlapping guarded evaluations share this named parent. Linux
         // reserves one logical CPU for it outside the WSL slice's ceiling.
         budget = CreateJobObject(IntPtr.Zero, "Local\\BerryEvaluationCpuBudget-v1"); Check(budget != IntPtr.Zero);
-        CpuRate rate = new CpuRate(); rate.flags = 0x1 | 0x4; rate.rate = (uint)Math.Max(1, 10000 / Environment.ProcessorCount);
+        CpuRate rate = new CpuRate(); rate.flags = 0x1 | 0x4; rate.rate = (uint)Math.Max(1, 10000 * HostPolicy.Current.N("windows.maximumCpus") / Environment.ProcessorCount);
         Check(SetInformationJobObject(budget, 15, ref rate, Marshal.SizeOf(typeof(CpuRate))));
       }
       job = CreateJobObject(IntPtr.Zero, null); Check(job != IntPtr.Zero);
@@ -101,12 +104,22 @@ public static class EvaluationJob {
       Check(SetHandleInformation(start.startup.output, 1, 1)); Check(SetHandleInformation(start.startup.error, 1, 1));
       Check(CreateProcess(null, new System.Text.StringBuilder(args[2]), IntPtr.Zero, IntPtr.Zero, true, 0x80000 | 0x8000000,
         IntPtr.Zero, args[1], ref start, out child));
+      if (guarded && backoff) ThermalRate(job, true);
       var lost = new ManualResetEvent(false);
       var reader = new Thread(() => { try { while (Console.Read() != -1) {} } catch {} finally { lost.Set(); } });
       reader.IsBackground = true; reader.Start();
       var clock = System.Diagnostics.Stopwatch.StartNew();
       while (WaitForSingleObject(child.process, 100) == 258) {
-        if (guarded) Temperature(args[3], args[4], thermal);
+        if (guarded) {
+          bool next = Temperature(args[3], args[4], thermal);
+          string identity = HostPolicy.Current.Sha256;
+          if(identity != policyIdentity) {
+            CpuRate shared = new CpuRate();shared.flags=0x1|0x4;shared.rate=(uint)Math.Max(1,10000*HostPolicy.Current.N("windows.maximumCpus")/Environment.ProcessorCount);
+            Check(SetInformationJobObject(budget,15,ref shared,Marshal.SizeOf(typeof(CpuRate))));
+          }
+          if (next != backoff || identity != policyIdentity) { ThermalRate(job, next); backoff = next; }
+          policyIdentity = identity;
+        }
         if (lost.WaitOne(0)) return 125;
         if (clock.ElapsedMilliseconds >= timeout) return 124;
       }

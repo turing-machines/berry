@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 from policy import POLICY_REVISION
+from settings import LIMITS
 
 
 def configured():
@@ -27,7 +28,7 @@ def inside():
 def wait_for_policy(config):
     """Let an older host drain its accepted queue before submitting new work."""
     receipt = Path(config['windowsDirectory']) / 'host.json'
-    deadline = time.monotonic() + 4 * 3600
+    deadline = time.monotonic() + LIMITS['lifecycle']['queueSeconds']
     announced = False
     while True:
         try:
@@ -68,7 +69,7 @@ def run(argv):
         # command as root. The service itself runs as the configured user.
         subprocess.run([config['wsl'], '-d', config['distribution'], '-u', 'root', '--',
                         '/usr/bin/systemctl', 'start', 'berry-workloads.service'], check=True)
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + LIMITS['lifecycle']['connectSeconds']
         while True:
             try:
                 s = connect()

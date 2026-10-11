@@ -12,6 +12,7 @@ import struct
 import time
 import uuid
 from policy import Policy
+from settings import load
 from journal import retain
 
 
@@ -32,6 +33,7 @@ def kv(path):
 class Host:
     def __init__(self, config):
         self.config = config
+        self.limits, self.policy_identity = load()
         self.session = uuid.uuid4().hex
         self.directory = Path(config['windowsDirectory'])
         self.directory.mkdir(parents=True, exist_ok=True)
@@ -42,12 +44,12 @@ class Host:
         control.mkdir(exist_ok=True)
         (control / 'cgroup.procs').write_text(str(os.getpid()))
         (self.base / 'cgroup.subtree_control').write_text('+cpu +memory +pids')
-        (control / 'cpu.weight').write_text('10000')
+        (control / 'cpu.weight').write_text(str(self.limits['linux']['controlCpuWeight']))
         self.work = self.base / 'work'
         self.work.mkdir(exist_ok=True)
         (self.work / 'cgroup.subtree_control').write_text('+cpu +memory +pids')
         self.slice = self.base.parent
-        self.policy = Policy(config.get('maximumCpus', 4))
+        self.policy = Policy(limits=self.limits)
         self.queue = []
         self.active = {}
         self.last_busy = time.monotonic()
@@ -61,6 +63,7 @@ class Host:
         self.failure = None
         self.last_sensor = None
         self.previous_cpu = None
+        self.policy_error = None
 
     def completed(self, task):
         if not task.cancelled() and task.exception():
@@ -83,7 +86,7 @@ class Host:
             except (OSError, ValueError, IndexError): pass
         self.previous_processes, self.previous_time = processes, now
         return {'cpu': kv(self.slice/'cpu.stat'), 'memoryBytes': int((self.slice/'memory.current').read_text()),
-                'topLinuxProcesses': sorted(top, key=lambda item: item['cpuCores'], reverse=True)[:8],
+                'topLinuxProcesses': sorted(top, key=lambda item: item['cpuCores'], reverse=True)[:self.limits['journal']['topProcesses']],
                 'jobs': [{'id': job['id'], 'label': job['request'].get('label'),
                           'pid': job['child'].pid if job.get('child') else None,
                           'cpu': kv(job['group']/'cpu.stat') if job.get('group') and job['group'].exists() else {}}
@@ -92,7 +95,7 @@ class Host:
     def record(self, kind, **fields):
         value = {'time': utc(), 'type': kind, 'session': self.session, **fields}
         line = json.dumps(value) + '\n'
-        if self.event_bytes + len(line) > 8 * 1024**2:
+        if self.event_bytes + len(line) > self.limits['journal']['fileBytes']:
             self.events.close()
             self.events = (self.directory / ('events-' + self.session + '-' + uuid.uuid4().hex + '.jsonl')).open('x')
             self.event_bytes = 0
@@ -100,7 +103,7 @@ class Host:
         self.events.flush()
         os.fsync(self.events.fileno())
         self.event_bytes += len(line)
-        retain(self.directory, Path(self.events.name))
+        retain(self.directory, Path(self.events.name), limits=self.limits)
 
     async def send(self, job, **message):
         try:
@@ -112,7 +115,7 @@ class Host:
     async def command(self, *args):
         child = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         try:
-            out, error = await asyncio.wait_for(child.communicate(), 20)
+            out, error = await asyncio.wait_for(child.communicate(), self.limits['lifecycle']['commandSeconds'])
         except BaseException:
             child.kill()
             await child.wait()
@@ -122,6 +125,18 @@ class Host:
         return out.decode().strip()
 
     def observe(self):
+        try:
+            limits, identity = load()
+            if identity != self.policy_identity:
+                self.policy.configure(limits)
+                self.limits, self.policy_identity = limits, identity
+                self.record('policy-updated', policyRevision=limits['revision'], policySha256=identity)
+            self.policy_error = None
+        except (OSError, ValueError, KeyError, AssertionError) as error:
+            # An invalid settings edit cannot cancel already accepted work.
+            message = str(error)
+            if message != self.policy_error: self.record('policy-update-refused', error=message)
+            self.policy_error = message
         temperature, gpu, age, sensor_session = None, None, float('inf'), None
         sensor_error = None
         try:
@@ -153,10 +168,11 @@ class Host:
         self.previous_cpu = total, idle
         decision = self.policy.observe(time.monotonic(), temperature, age, available, pressure, bool(self.queue or self.active), busy,
                                        sensor.get('unixMs', 0) / 1000)
-        if gpu is not None and gpu >= 78:
+        if gpu is not None and gpu >= self.limits['temperature']['gpuStopC']:
             decision.update(admit=False, stop=True, reason='gpu-temperature-stop')
         return {'cpuC': temperature, 'gpuC': gpu, 'sensorAgeSeconds': age if age != float('inf') else None,
-                'sensorReadError': sensor_error, 'memoryAvailableBytes': available, 'hostCpuBusyFraction': busy, 'pressure': pressure, **decision}
+                'sensorReadError': sensor_error, 'policySha256': self.policy_identity, 'policyUpdateError': self.policy_error,
+                'memoryAvailableBytes': available, 'hostCpuBusyFraction': busy, 'pressure': pressure, **decision}
 
     async def accept(self, reader, writer):
         job = None
@@ -165,13 +181,13 @@ class Host:
             _, uid, _ = struct.unpack('3i', credentials)
             if uid != os.getuid():
                 raise ValueError('Workload peer differs from service user')
-            request = json.loads(await asyncio.wait_for(reader.readline(), 10))
+            request = json.loads(await asyncio.wait_for(reader.readline(), self.limits['lifecycle']['requestSeconds']))
             argv, cwd, env = request['command'], request['cwd'], request['environment']
             if not isinstance(argv, list) or not argv or not all(isinstance(x, str) and '\0' not in x for x in argv):
                 raise ValueError('Invalid command')
             if not isinstance(cwd, str) or not Path(cwd).is_dir() or not isinstance(env, dict) or not all(isinstance(k,str) and isinstance(v,str) for k,v in env.items()):
                 raise ValueError('Invalid workload context')
-            if len(self.queue) >= 128:
+            if len(self.queue) >= self.limits['lifecycle']['queueMaximum']:
                 raise ValueError('Workload queue is full')
             job = {'id': uuid.uuid4().hex, 'request': request, 'writer': writer, 'cancel': False,
                    'done': asyncio.Event(), 'queued': time.monotonic()}
@@ -216,11 +232,11 @@ class Host:
             for pid in (group / 'cgroup.procs').read_text().split():
                 try: os.kill(int(pid), signal.SIGTERM)
                 except ProcessLookupError: pass
-            await asyncio.sleep(5)
+            await asyncio.sleep(self.limits['lifecycle']['cancelGraceSeconds'])
             if group.exists():
                 (group / 'cgroup.kill').write_text('1')
 
-    async def execute(self, job):
+    async def execute(self, job, admitted_cpus):
         identifier = job['id']
         group = self.work / identifier
         request = job['request']
@@ -228,25 +244,25 @@ class Host:
         environment.update({'BERRY_WORKLOAD_ID': identifier, 'BERRY_WORKLOAD_SESSION': self.session,
                             'BERRY_WORKLOAD_CGROUP_PARENT': 'berry-workloads.slice',
                             'BERRY_WORKLOAD_CONFIG': self.config['configPath'],
-                            'BERRY_WORKLOAD_WORKERS': str(max(1, min(8, int(self.policy.cpus)))),
+                            'BERRY_WORKLOAD_WORKERS': str(max(1, min(self.limits['cpu']['maximumWorkers'], int(admitted_cpus)))),
                             'BERRY_WORKLOAD_TELEMETRY': self.config['windowsPath'],
                             'BERRY_WORKLOAD_DOCKER_HOST': self.config['dockerHost'],
                             'PATH': self.config['bin'] + ':' + environment.get('PATH', '/usr/bin:/bin')})
         def contain():
             os.setsid()
             (group / 'cgroup.procs').write_text(str(os.getpid()))
-            Path('/proc/self/oom_score_adj').write_text('500')
+            Path('/proc/self/oom_score_adj').write_text(str(self.limits['linux']['jobOomScore']))
         code = 125
         try:
             group.mkdir()
             job['group'] = group
-            (group / 'memory.max').write_text(str(6 * 1024**3))
-            (group / 'pids.max').write_text('1024')
+            (group / 'memory.max').write_text(str(self.limits['linux']['jobMemoryBytes']))
+            (group / 'pids.max').write_text(str(self.limits['linux']['jobTasks']))
             child = await asyncio.create_subprocess_exec(*request['command'], cwd=request['cwd'], env=environment,
                 stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, preexec_fn=contain)
             job['child'] = child
-            self.record('started', job=identifier, pid=child.pid, cpus=self.policy.cpus)
-            await self.send(job, type='status', message='running; aggregate CPU budget ' + str(self.policy.cpus) + '; journal ' + str(self.directory))
+            self.record('started', job=identifier, pid=child.pid, cpus=admitted_cpus)
+            await self.send(job, type='status', message='running; aggregate CPU budget ' + str(admitted_cpus) + '; journal ' + str(self.directory))
             async def forward(stream, kind):
                 while True:
                     data = await stream.read(32768)
@@ -267,7 +283,7 @@ class Host:
             try:
                 ids = await self.command('/usr/bin/docker', '--host', self.config['dockerHost'], 'ps', '-q', '--filter', 'label=berry.workload=' + identifier) if any(self.slice.glob('docker-*.scope')) else ''
                 if ids:
-                    await self.command('/usr/bin/docker', '--host', self.config['dockerHost'], 'stop', '--time', '2', *ids.split())
+                    await self.command('/usr/bin/docker', '--host', self.config['dockerHost'], 'stop', '--time', str(self.limits['lifecycle']['containerStopSeconds']), *ids.split())
             except Exception as error:
                 self.record('container-cleanup-error', job=identifier, error=str(error))
                 code = 125
@@ -284,18 +300,18 @@ class Host:
 
     async def run(self):
         self.socket.unlink(missing_ok=True)
-        self.server = await asyncio.start_unix_server(self.accept, path=str(self.socket), limit=1024*1024)
+        self.server = await asyncio.start_unix_server(self.accept, path=str(self.socket), limit=self.limits['lifecycle']['requestBytes'])
         self.socket.chmod(0o600)
-        self.record('host-start', maximumCpus=self.policy.maximum)
+        self.record('host-start', maximumCpus=self.policy.maximum, policySha256=self.policy_identity)
         atomic(self.directory/'host.json', {'session':self.session,'time':utc(),'unixMs':int(time.time()*1000),'active':[],'queued':0})
-        ready_deadline = time.monotonic() + 30
+        ready_deadline = time.monotonic() + self.limits['lifecycle']['sensorStartupSeconds']
         tasks = set()
         try:
             await self.command(self.config['powershell'], '-NoProfile', '-NonInteractive', '-Command',
                                'Start-ScheduledTask -TaskName BerryWorkloadTelemetry -ErrorAction Stop')
             while True:
                 if self.failure: raise RuntimeError('Workload supervision failed: ' + self.failure)
-                retain(self.directory, Path(self.events.name))
+                retain(self.directory, Path(self.events.name), limits=self.limits)
                 status = self.observe()
                 (self.slice/'cpu.max').write_text(str(int(status['cpus']*100000))+' 100000')
                 document = {'session':self.session,'time':utc(),'unixMs':int(time.time()*1000),
@@ -306,7 +322,7 @@ class Host:
                         task = asyncio.create_task(self.cancel(job, 'client-cancelled' if job['cancel'] else status['reason']))
                         tasks.add(task); task.add_done_callback(tasks.discard); task.add_done_callback(self.completed)
                 for job in list(self.queue):
-                    expired = time.monotonic()-job['queued'] > 4*3600
+                    expired = time.monotonic()-job['queued'] > self.limits['lifecycle']['queueSeconds']
                     unavailable = time.monotonic()>ready_deadline and status['reason']=='temperature-unavailable'
                     if job['cancel'] or expired or unavailable:
                         self.queue.remove(job)
@@ -317,12 +333,12 @@ class Host:
                 while status['admit'] and self.queue and len(self.active)<status['slots']:
                     job = self.queue.pop(0)
                     self.active[job['id']] = job
-                    task = asyncio.create_task(self.execute(job))
+                    task = asyncio.create_task(self.execute(job, status['cpus']))
                     tasks.add(task); task.add_done_callback(tasks.discard); task.add_done_callback(self.completed)
-                if not self.active and not self.queue and time.monotonic()-self.last_busy > 30:
+                if not self.active and not self.queue and time.monotonic()-self.last_busy > self.limits['lifecycle']['idleSeconds']:
                     break
                 self.changed.clear()
-                try: await asyncio.wait_for(self.changed.wait(), 2)
+                try: await asyncio.wait_for(self.changed.wait(), self.limits['lifecycle']['sampleSeconds'])
                 except asyncio.TimeoutError: pass
         finally:
             self.server.close()

@@ -36,36 +36,56 @@ leases still apply independently.
 
 ## Capacity and thermal policy
 
-The installed configuration starts at one logical CPU of aggregate WSL execution
-time. Sustained readings below 80 C allow another 0.5 CPU every 20 seconds while
-work is pending, up to three. A separate shared Windows Job Object reserves at
-most one logical CPU across all guarded desktop evaluations. The maximum combined
-CPU allowance is therefore four logical CPUs; no affinity mask is imposed.
-These are conservative development defaults, not a hardware safe-temperature
-rating or a permanent recommendation for every host.
+All numeric policy parameters live in **[limits.json](limits.json)**. Python,
+the Windows job helper, the sensor collector and the widget read its installed
+copies; their receipts retain its SHA-256. The user installation config contains
+paths and environment identity only, with no second CPU ceiling. Hardware sensor
+IDs, OS flags, units and drawing coordinates are implementation details, not
+policy defaults.
 
-CPU temperatures of 80–85 C do not cancel work, reduce its quota or prevent
-admission. At 90 C new work waits; after ten seconds of continuous readings at
-least 90 C the common CPU quota halves, at most once every ten seconds. Ordinary
-thermal backoff bottoms out at one CPU so a running test remains usable. Admission
-reopens after ten seconds continuously below 85 C; this hysteresis avoids toggling
-on every sample. Growth still requires continuous readings below 80 C.
+To publish an edited, validated document to both operating systems:
 
-CPU temperatures up to and including 100 C never cancel running work, regardless
-of duration. CPU cancellation requires readings strictly above 100 C continuously
-for 15 seconds, or an emergency reading of at least 103 C. Shorter excursions
-invoke admission/backoff without cancellation. Returning to 100 C or below resets
-the duration timer. Duration uses fresh
-sensor timestamps: repeated receipt polls and gaps
-over six seconds cannot establish continuous heat. The Windows helper applies
-the same CPU cancellation rules independently. The Intel Core Ultra 9 275HX
+```sh
+python3 evals/host/apply-policy.py
+```
+
+Windows asks for UAC because its shared document is administrator-owned at
+`C:\ProgramData\BerryWorkloads\limits.json`. Linux's copy lives at
+`/usr/local/lib/berry-workloads/limits.json`. The existing host rereads parameters
+on each observation, retaining its queue, processes and thermal history. Existing
+Windows helpers built with the shared reader also reload the document; older
+captured helpers retain their original implementation. A malformed update keeps
+the previous valid settings and is reported rather than cancelling accepted work.
+The publisher writes the systemd slice's memory/task settings for its next
+activation; per-invocation limits apply when the next invocation is admitted.
+Sensor scheduling, journal retention and widget timing reload through their
+own observation loops; service construction settings apply on the next start. A code update
+uses `--install-code`; an older host without parameter reload drains its accepted
+work normally before new code starts. No service/task restart is forced.
+
+Revision 8 starts with two logical CPUs of aggregate WSL execution time and
+permits growth by 0.5 CPU every ten seconds, up to eight CPUs/eight invocation
+slots. Every valid, fresh CPU reading up to and including **105 C** has identical
+admission, capacity and growth behavior. There are no hidden 80/95/98/100 C
+thresholds or recovery timers. Independent resource pressure can still close
+admission and reduce capacity.
+
+Strictly above 105 C, Linux execution time is temporarily capped at 0.25 CPU
+and Windows' private job at 25% of its separate shared one-CPU budget. Work
+continues without cancellation; an otherwise idle host can admit one queued job.
+The first fresh reading at or below 105 C removes the thermal cap immediately,
+restoring the capacity allowed by independent resource pressure. No historical
+heat latch holds the queue back. CPU time budgets are not affinity masks.
+
+The Intel Core Ultra 9 275HX
 [maximum operating temperature is 105 C](https://www.intel.com/content/www/us/en/products/sku/242293/intel-core-ultra-9-processor-275hx-36m-cache-up-to-5-40-ghz/specifications.html).
 Intel explains that even sustained high temperatures can be normal, depending
 on design and workload, in its [temperature FAQ](https://www.intel.com/content/www/us/en/support/articles/000005597/processors.html).
-Our duration limits and 103 C emergency limit are provisional host policy,
-with a two-degree emergency margin to that CPU specification; they are not an
-OEM recommendation, a measured BSOD boundary, or proof that other laptop parts
-are safe. The OEM WMI reading is not qualified as the hottest core's DTS value.
+Our backoff thresholds are provisional host policy, not an OEM recommendation,
+a measured BSOD boundary, or proof that other laptop parts are safe. The OEM WMI
+reading is not qualified as the hottest core's DTS value. A reduced quota does not
+control unrelated Windows kernel work or Windows-launched WSL processes outside
+the owned cgroup; it does not guarantee that the laptop will cool.
 
 Below 4 GiB available
 memory or PSI `some avg10` above memory 1%, admission also closes
@@ -92,13 +112,14 @@ stops containers bearing this host's reserved workload label. A fixed privileged
 shutdown fence kills remaining container scopes in this private slice even if
 the Docker daemon is unavailable; it does not act on other slices.
 
-The Node test runner keeps its existing maximum of eight files; a guarded run
+The Node test runner reads its worker ceiling from the same document; a guarded run
 chooses its lower worker count from the initial admitted allowance. The OS quota
 changes while it runs. Individual Node file concurrency is not resized mid-run.
 Independent invocation slots round fractional allowances up: 1.25 CPU permits two
-jobs to share that 1.25 CPU, and 2.25 permits three to share 2.25 CPU. At most three
-jobs run under this host's three-CPU ceiling. This changes admission, not the OS
-CPU budget. Temperature and memory/pressure admission conditions still apply.
+jobs to share that 1.25 CPU, and 2.25 permits three to share 2.25 CPU. At most four
+jobs run under this host's four-CPU ceiling. During thermal backoff only one
+invocation slot is offered; existing peers retain their place and share the
+lower quota until completion. Memory/pressure admission conditions still apply.
 Low utilization alone never authorizes growth.
 
 ## Containers and Windows
@@ -121,19 +142,29 @@ calling it; such a server requires its own qualified resource limit.
 `evals/windows/job.cs` retains each evaluation's original unnamed lifetime job and
 adds a common named CPU-budget parent when telemetry arguments are supplied. Both
 jobs are assigned atomically at process creation. Closing one evaluation does not
-kill its peers. Missing/hot/stale telemetry refuses creation or closes that
-evaluation's job, including detached descendants. This is CPU rate containment,
+kill its peers. Missing/invalid/stale telemetry or the separate GPU limit refuses
+creation or closes that evaluation's job, including detached descendants. High
+CPU temperature lowers the private job's CPU rate and continues execution.
+This is CPU rate containment,
 not a GPU power limit.
 
 ## Evidence and retention
 
+The optional [Windows temperature widget](widget/README.md) shows current CPU/GPU
+readings and the last 30 minutes in a compact native window. Its process-bound
+heartbeat can keep the sensor task alive while the window/tray app is open,
+including when no workload host is running. Closing it ends that extra lifetime.
+The widget does not acquire work or change CPU limits.
+
 The Windows collector uses the existing Lenovo
 `LENOVO_OTHER_METHOD.GetFeatureValue` CPU/GPU temperature and fan sensors. It runs
-every two seconds only during the host session and the 30-second tail. Each row
-contains UTC time, sensor validity, original OEM values, session/job identities,
+every two seconds during the host session and the 30-second tail, or while the
+explicitly opened widget is alive. Host-backed rows
+contain UTC time, sensor validity, original OEM values, session/job identities,
 CPU quota, Linux cgroup accounting, available memory/PSI, and the largest observed
 Linux/Windows process CPU deltas. Package watts and CPU throttle reasons are not
-available from this source; no values are fabricated. No periodic `nvidia-smi`
+available from this source; no values are fabricated. Widget-only rows contain
+temperature/fan readings without the host or process census. No periodic `nvidia-smi`
 poll wakes the GPU.
 
 The installed journal is
@@ -147,7 +178,9 @@ this dedicated directory's JSONL files are rotated. Evidence copied into an
 evaluation artifact directory is not part of that retention policy.
 
 There is no boot trigger or 24/7 polling. A failed host heartbeat stops the Windows
-task after 15 seconds; its independent maximum lifetime is 12 hours. Losing that
+task after 15 seconds unless the opened widget still owns a fresh process lease;
+the task's independent maximum lifetime is 12 hours. The widget can start the
+same task again on demand after its readings expire. Losing that
 task fails admission closed. It does not silently disable the guard.
 
 ## Installation and validation
@@ -202,7 +235,7 @@ without CPU cancellation. An actual idle child completed normally after 38 secon
 under fresh 100 C fixtures; a 101 C fixture cancelled its child after the 15-second
 window. Both paths cleaned up detached descendants. These are synthetic sensor
 receipts, not a physical sustained-temperature trial.
-Source changes take effect in a new host process; do not interrupt admitted jobs
+Algorithm source changes take effect in a new host process; numeric parameter edits reload live. Do not interrupt admitted jobs
 to replace a policy. An updated client waits before submitting work to an older
 running policy, so that host can drain its existing queue and retire naturally.
 Nested commands already inside a workload inherit its admission and do not wait
@@ -210,9 +243,68 @@ for their own host to retire. The ordinary on-demand start then loads the instal
 policy. Windows helpers are compiled by source digest; a previously
 captured evaluation snapshot retains its earlier helper and must be refreshed
 through its ordinary preparation path to use the new one.
+Revision 6 follows the user's explicit choice to reduce CPU load and continue
+work instead of cancelling on heat. It replaces both critical CPU cancellations
+with quota reduction and permits serial queue progress at a warm idle host.
+Sensor validation, the independent GPU limit, explicit cancellation, operation
+deadlines and descendant cleanup remain in force. Its bounded synthetic and
+Windows lifetime evidence is retained in `artifacts/thermal-continue-2026-10-10/`.
 The earlier study and small one/two-CPU measurements remain in
 `artifacts/thermal-harness-study-2026-10-10/`. Neither software guard nor a passing
 short trial establishes repair of the laptop's BSOD/hardware cause.
+
+## Cache retention and disk space
+
+`limits.json` also owns the `storage` policy. Revision 9 extends the schema;
+CPU/GPU, pressure, admission and thermal behavior are unchanged from revision 8.
+An existing revision-8 owner finishes its accepted work before normal retirement;
+new clients wait for that retirement. Do not restart it to activate this schema.
+
+`python3 evals/host/apply-policy.py --install-code` installs the maintenance code
+and enables `berry-storage.timer`. The timer runs hourly while Ubuntu is running,
+with a 25% CPU cap inside the workload slice, idle IO priority, 512 MiB memory
+and a 30-minute run bound.
+It does not keep the temperature collector alive. Reapply the installer after
+changing timer/service resource parameters; cleanup parameters are read each run.
+
+`npm run workload:cleanup` previews eligible caches; add `-- --apply` to delete
+them. The installed maintenance service has already been exercised on this host.
+Its reports under `~/.local/state/berry-workloads/storage` retain seven days,
+at most 8 MiB total and 1 MiB per report. Preview performs no cache deletion.
+
+- Windows preparation and maintenance share a kernel file lock. Existing
+  evaluation leases and running cached processes prevent background eviction.
+  The cache keeps eight recent generations, never evicts a selection used within
+  six hours (longer than the four-hour queue allowance), and expires unused
+  generations after three days. Active protection takes priority over retention.
+  Reuse refreshes the timestamp. Valid manifest identities and non-linked cache
+  directories are required. Retired caches leave the lookup namespace atomically;
+  unfinished deletion is retried only in the dedicated `desktop-trash` directory.
+  Each pass starts at most two cache evictions and stops starting deletions after
+  30 seconds; an already-started filesystem deletion is allowed to finish.
+- Docker prunes unused build cache older than 24 hours toward a 4 GiB budget.
+  Old immutable Berry image tags expire after seven days while the newest two
+  per repository remain. Every container reference, including stopped containers,
+  protects its image; removal never uses `--force`. Containers and volumes are
+  not pruned. The one-time cleanup also removed unused downloadable benchmark
+  images; automatic maintenance does not evict that broader image collection.
+- When installed, uv prunes its own unused download cache using `cache prune --ci`
+  and its own in-use checks, without `--force`.
+
+Source snapshots, original test reports, native core dumps, machine History,
+profiles, model stores, installed dependencies, `C:\Berry` and Docker volumes
+are outside automatic cleanup. This is bounded disposable-cache retention, not
+an age-based deletion policy for the whole `artifacts/` tree.
+
+Linux free space and Windows free space are different measurements. This host's
+non-sparse ext4.vhdx retains its allocation after deletion and online TRIM.
+`compact-wsl.ps1` previews the registered VHD and, with `-Apply`, compacts it only
+after Ubuntu has stopped. It never stops WSL itself and is not scheduled.
+The Windows copy and desktop shortcut can be used after ending active work.
+Microsoft documents that [compact vdisk requires a detached or read-only VHD](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/compact-vdisk).
+Do not replace offline compaction with zero-filling or undocumented sparse-file
+changes on this laptop. Cleanup/installation evidence is retained under
+`artifacts/disk-cleanup-2026-10-11/`.
 
 ## Primary-source basis
 

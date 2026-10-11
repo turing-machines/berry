@@ -1,0 +1,50 @@
+"""The installed copy of limits.json is the host's only policy parameter source."""
+import hashlib
+import json
+import math
+from pathlib import Path
+
+PATH = Path(__file__).with_name('limits.json')
+FIELDS = '''revision cpu.initial cpu.maximum cpu.growthStep cpu.growthSeconds cpu.ordinaryFloor cpu.critical cpu.reductionFactor cpu.resourceReductionSeconds cpu.resourceFloor cpu.maximumWorkers temperature.minimumC temperature.maximumC temperature.freshSeconds temperature.backoffAboveC temperature.gpuStopC pressure.minimumAvailableBytes pressure.memoryPsiPercent pressure.cpuPsiPercent pressure.cpuBusyFraction pressure.ioPsiPercent linux.memoryBytes linux.swapBytes linux.jobMemoryBytes linux.tasks linux.jobTasks linux.controlCpuWeight linux.jobOomScore windows.maximumCpus windows.criticalShare windows.collectorLifetimeSeconds lifecycle.sampleSeconds lifecycle.heartbeatSeconds lifecycle.idleSeconds lifecycle.sensorStartupSeconds lifecycle.queueSeconds lifecycle.queueMaximum lifecycle.cancelGraceSeconds lifecycle.commandSeconds lifecycle.connectSeconds lifecycle.requestSeconds lifecycle.requestBytes lifecycle.serviceStopSeconds lifecycle.containerStopSeconds lifecycle.cleanupQuerySeconds lifecycle.cleanupStopSeconds journal.days journal.directoryBytes journal.reserveBytes journal.fileBytes journal.retentionSeconds journal.topProcesses journal.maximumFanRpm widget.windowSeconds widget.maximumSamples widget.historyFiles widget.refreshSeconds widget.saveSeconds widget.collectorRetrySeconds widget.collectorStartSeconds'''.split()
+INTEGERS = '''revision cpu.maximumWorkers linux.memoryBytes linux.swapBytes linux.jobMemoryBytes linux.tasks linux.jobTasks linux.controlCpuWeight linux.jobOomScore lifecycle.queueMaximum lifecycle.requestBytes journal.directoryBytes journal.reserveBytes journal.fileBytes journal.topProcesses journal.maximumFanRpm widget.maximumSamples widget.historyFiles'''.split()
+FIELDS += '''storage.maintenanceSeconds storage.maximumRunSeconds storage.cpuPercent storage.memoryBytes storage.windowsCacheDays storage.windowsCacheMinimumHours storage.windowsCacheKeep storage.dockerBuildCacheHours storage.dockerBuildCacheBytes storage.dockerImageDays storage.dockerImagesKeep storage.reportDays storage.reportBytes storage.reportFileBytes storage.lockPollMilliseconds'''.split()
+INTEGERS += '''storage.memoryBytes storage.windowsCacheKeep storage.dockerBuildCacheBytes storage.dockerImagesKeep storage.reportBytes storage.reportFileBytes'''.split()
+FIELDS += ['storage.windowsCacheBatch', 'storage.windowsCacheSeconds']
+INTEGERS += ['storage.windowsCacheBatch']
+
+
+def load(path=PATH):
+    raw = Path(path).read_bytes()
+    value = json.loads(raw)
+    if not isinstance(value, dict): raise ValueError('Workload policy must be an object')
+    def check(item):
+        if isinstance(item, dict) and item:
+            for child in item.values(): check(child)
+        elif isinstance(item, bool) or not isinstance(item, (int, float)) or not math.isfinite(item) or item <= 0:
+            raise ValueError('Workload policy values must be positive finite numbers')
+    check(value)
+    def flatten(item, prefix=''):
+        return {key: number for name, child in item.items() for key, number in
+                (flatten(child, prefix+name+'.').items() if isinstance(child, dict) else [(prefix+name, child)])}
+    flat = flatten(value)
+    if set(flat) != set(FIELDS): raise ValueError('Missing or unknown workload policy fields')
+    if any(int(flat[key]) != flat[key] for key in INTEGERS): raise ValueError('Integer policy parameter expected')
+    def require(condition):
+        if not condition: raise ValueError('Inconsistent workload policy limits')
+    cpu, thermal = value['cpu'], value['temperature']
+    require(0 < cpu['critical'] <= cpu['ordinaryFloor'] <= cpu['initial'] <= cpu['maximum'])
+    require(0 < cpu['resourceFloor'] <= cpu['ordinaryFloor'])
+    require(0 < cpu['reductionFactor'] < 1 and 0 < value['windows']['criticalShare'] <= 1)
+    require(thermal['minimumC'] < thermal['backoffAboveC'] < thermal['maximumC'])
+    require(value['lifecycle']['sampleSeconds'] < thermal['freshSeconds'] < value['lifecycle']['heartbeatSeconds'])
+    require(value['journal']['fileBytes'] <= value['journal']['reserveBytes'] < value['journal']['directoryBytes'])
+    require(value['linux']['jobMemoryBytes'] <= value['linux']['memoryBytes'])
+    require(value['linux']['jobTasks'] <= value['linux']['tasks'])
+    storage = value['storage']
+    require(storage['windowsCacheMinimumHours'] < storage['windowsCacheDays'] * 24)
+    require(storage['windowsCacheMinimumHours'] * 3600 >= value['lifecycle']['queueSeconds'])
+    require(storage['reportFileBytes'] <= storage['reportBytes'])
+    return value, hashlib.sha256(raw).hexdigest()
+
+
+LIMITS, IDENTITY = load()
