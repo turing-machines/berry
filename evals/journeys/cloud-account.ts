@@ -23,12 +23,16 @@ export default async function run(session: DesktopSession) {
   assert.equal(before.phase, 'signed-out')
   let page = session.page
   const resize = async (size: {width: number; height: number}) => {
-    // Native titlebar-area variables follow BrowserWindow, not CDP viewport
-    // emulation. Keep the real window and the renderer's test viewport aligned.
+    // Native titlebar-area variables follow BrowserWindow. CDP viewport
+    // emulation leaves that native geometry stale, so resize the real window.
     const window = await session.app.browserWindow(page)
     await window.evaluate((window, size) => window.setContentSize(size.width, size.height), size)
-    await page.setViewportSize(size)
     await expect.poll(() => window.evaluate(window => window.getContentSize())).toEqual([size.width, size.height])
+    await expect.poll(() => page.evaluate(() => ({width: innerWidth, height: innerHeight}))).toEqual(size)
+    await session.evidence.json(`window-size-${size.width}-${Date.now()}`, await page.evaluate(() => ({
+      width: innerWidth, height: innerHeight, scrollWidth: document.documentElement.scrollWidth,
+      titlebarWidth: document.querySelector('#window-bar > div')?.getBoundingClientRect().width,
+    })))
   }
   const clientOrigin = new URL(page.url()).origin
   const hidden = async (target = page) => {
