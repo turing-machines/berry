@@ -27,6 +27,8 @@ function fixture() {
     if (path === '/api/account') return Response.json({account: {id}, quotas: [], periods: []})
     if (path === '/api/catalog') return Response.json({offers: [], meters: {}, checkout: [], next: null})
     if (path === '/api/billing') return Response.json({purchases: [], mode: 'test', embedded: true})
+    if (path === '/api/account/export') return Response.json({contract: 'berry-account-export-v1', accountId: id, section: new URL(String(url)).searchParams.get('section'), items: [], next: null})
+    if (path === '/api/account/closure') {if (lost) throw new TypeError('unknown closure outcome'); return Response.json({closure: method === 'DELETE' ? null : {id: data.id}})}
     if (path === '/api/billing/checkouts') {if (lost) throw new TypeError('unknown effect'); return Response.json({id: data.id})}
     if (path === '/api/billing/changes') {if (refusedChange) return Response.json({error: 'stale'}, {status: 409}); if (lost) throw new TypeError('unknown subscription effect'); return Response.json({id: data.id, phase: 'prepared'})}
     if (path === '/api/billing/refresh') return Response.json({scheduled: true})
@@ -45,6 +47,21 @@ function fixture() {
     refuseChange: () => {refusedChange = true}, setLost: (value = true) => {lost = value}, setChanged: () => {changed = true}, setLostSignout: (value: boolean) => {lostSignout = value}}
 }
 const signin = (account: BrowserAccount) => account.act({action: 'signin', email: 'person@example.test', password: 'isolated-password'})
+
+test('account records and closure use the current session without retaining the confirmation password or replaying a lost effect', async t => {
+  const f = fixture(); t.after(() => f.account.close()); await signin(f.account)
+  const page = await f.account.act({action: 'account-export', section: 'profile', after: ''})
+  assert.deepEqual(page, {contract: 'berry-account-export-v1', accountId: f.id, section: 'profile', items: [], next: null})
+  const id = randomUUID(), password = 'private-close-password'
+  f.setLost(); assert.equal(await f.account.act({action: 'close-account', id, password}), undefined)
+  await f.account.act({action: 'refresh'})
+  assert.equal(f.requests.filter(r => r.path === '/api/account/closure').length, 1)
+  assert.ok(!JSON.stringify([...f.stored, f.account.snapshot()]).includes(password))
+  f.setLost(false); assert.deepEqual(await f.account.act({action: 'close-account', id, password}), {closure: {id}})
+  assert.deepEqual(await f.account.act({action: 'withdraw-closure', id}), {closure: null})
+  f.setChanged(); await f.account.act({action: 'account-export', section: 'profile', after: ''})
+  assert.equal(f.account.snapshot().authenticated, false)
+})
 
 test('application entry follows the server destination and polls only the accepted machine without another provisioning request', async t => {
   const f = fixture(); t.after(() => f.account.close()); await signin(f.account)

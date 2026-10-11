@@ -12,6 +12,7 @@ import {AccountMachines} from './account-machines.tsx'
 import type {SubscriptionChange} from '../../../../server/account.ts'
 import {openExternalLink} from '../platform/external-link'
 import {Dialog} from '../platform/dialog'
+import {AccountData} from './account-data.tsx'
 
 function price(offer: Offer['offer']) {
   if (!offer.price) return 'Free'
@@ -126,6 +127,7 @@ export function CloudAccount({account, environment, apply, openHosted, connect}:
           }).catch(() => setError('Payment management could not be opened. Refresh billing before trying again.'))
         }} />}
         {!!portal && <Button label="Open secure payment management" disabled={disabled} onPress={() => {void (async () => {await openExternalLink(portal)})().catch(() => setError('Payment management could not be opened.'))}} />}
+        <AccountData account={account} identity={environment.identity} />
         {account.scope === 'machine' && <Details label="Connection details">
         {!!value.verifiedAt && <Text style={{color: color.secondary}}>Last verified: {new Date(value.verifiedAt).toLocaleString()}</Text>}
         {!!value.models?.reopenRequired && !!apply && <>

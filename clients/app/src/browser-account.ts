@@ -169,6 +169,18 @@ export class BrowserAccount {
       await this.#refresh(); return
     }
     if (!this.#value.value.accountId) throw new Failure(401)
+    if (action === 'account-export') {
+      if (typeof input.section !== 'string' || typeof input.after !== 'string') throw new Error('Select an account export page')
+      return this.#http('/api/account/export?section=' + encodeURIComponent(input.section) + '&after=' + encodeURIComponent(input.after))
+    }
+    if (action === 'close-account') {
+      if (!uuid(input.id) || typeof input.password !== 'string') throw new Error('Confirm account closure with your password')
+      return this.#http('/api/account/closure', 'POST', {id: input.id, password: input.password})
+    }
+    if (action === 'withdraw-closure') {
+      if (!uuid(input.id)) throw new Error('Select the original account closure')
+      return this.#http('/api/account/closure', 'DELETE', {id: input.id})
+    }
     if (action === 'profile') {
       if (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 128) throw new Error('Enter a name of at most 128 characters')
       await this.#http('/api/auth/update-user', 'POST', {name: input.name.trim()}); await this.#refresh(); return

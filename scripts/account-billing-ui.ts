@@ -26,8 +26,11 @@ const source = resolve(process.env.BERRY_ACCOUNT_TEST_CLOUD ?? 'cloud'), run = r
 const directory = resolve('artifacts/subscription-lifecycle', run), port = '8794', origin = `http://127.0.0.1:${port}`
 await mkdir(directory, {recursive: true, mode: 0o700})
 await cp(client, join(directory, 'client'), {recursive: true, errorOnExist: true, force: false})
+// Operator configuration belongs to its retained deployment. The acceptance
+// child uses only its own loopback composition and the explicit sandbox keys.
+const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(BERRY_CLOUD_|MAIL_|RESEND_)/.test(name)))
 const cloud = spawn(process.execPath, ['scripts/dev.ts', instance], {cwd: source, stdio: ['ignore', 'pipe', 'pipe'],
-  env: {...process.env, BERRY_CLOUD_DEV_PORT: port, BERRY_CLOUD_DEV_STRIPE: 'test', BERRY_CLOUD_DEV_EMAIL_VERIFICATION: 'manual'}})
+  env: {...environment, BERRY_CLOUD_DEV_PORT: port, BERRY_CLOUD_DEV_STRIPE: 'test', BERRY_CLOUD_DEV_EMAIL_VERIFICATION: 'manual'}})
 let log = ''; cloud.stdout!.on('data', bytes => {log += bytes}); cloud.stderr!.on('data', bytes => {log += bytes})
 const exited = new Promise<number | null>(resolve => cloud.once('exit', resolve))
 const f = await instanceUIFixture(), vault = new SecretVault('vault', join(directory, 'vault')), secrets = new Secrets(f.machine.state!, vault.storeIdentity)

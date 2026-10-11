@@ -20,6 +20,18 @@ export type Offer = {product: string; revision: string; offer: {kind: string; na
 export type SubscriptionChange = {id: string; subscriptionId: string; expected: string; change: 'plan' | 'cancel' | 'keep'; priceId?: string}
 export type Subscription = {id: string; status: string; expected: string; observedAt: string; offerRevision: string | null;
   product: string | null; kind: string | null; periodEnd: string | null; cancelAtPeriodEnd: boolean; manageable: boolean}
+export type AccountClosure = {id: string; requestedAt: string; effectiveAt: string;
+  phase: 'cancelling' | 'scheduled' | 'review' | 'closed' | 'withdrawn'; pendingCancellations: number}
+export function readAccountClosure(value: unknown): AccountClosure | null {
+  if (value === null) return null
+  const row = record(value, 'account closure')
+  if (typeof row.id !== 'string' || !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(row.id)
+    || !['requestedAt','effectiveAt'].every(key => typeof row[key] === 'string' && Number.isFinite(Date.parse(row[key] as string)))
+    || !['cancelling','scheduled','review','closed','withdrawn'].includes(String(row.phase))
+    || !Number.isSafeInteger(row.pendingCancellations) || Number(row.pendingCancellations) < 0 || Number(row.pendingCancellations) > 100)
+    throw new Error('Invalid account closure observation')
+  return immutable(row) as AccountClosure
+}
 export type Account = {contract: 'berry-cloud-account-v1'; origin: string; phase: string; message: string; busy: boolean;
   hosted?: HostedAccount;
   machineId?: string; server?: {version: number; origin: string; reopenRequired: boolean; choices: {label: string; origin: string}[]};
@@ -30,6 +42,7 @@ export type Account = {contract: 'berry-cloud-account-v1'; origin: string; phase
   periods?: {offerRevision: string; startsAt: string; endsAt: string}[];
   catalog?: {offers: Offer[]; meters: Record<string, {unit: string}>; checkout: {offerRevision: string; priceId: string}[]; next: string | null} | null;
   billing?: {mode: string | null; embedded?: boolean; portal?: boolean; purchases: Purchase[]; subscriptions?: Subscription[];
+    closure?: AccountClosure | null;
     changes?: {id: string; subscriptionId: string; phase: string; detail: string | null}[]} | null;
   pendingSubscription?: SubscriptionChange | null;
   pendingPurchase?: {id: string; priceId: string} | null;
@@ -89,6 +102,7 @@ export function readAccount(value: unknown): Account {
   }
   if (item.billing != null) {
     const billing = record(item.billing, 'account billing')
+    if (billing.closure !== undefined) readAccountClosure(billing.closure)
     if (billing.mode !== null && typeof billing.mode !== 'string' || billing.embedded !== undefined && typeof billing.embedded !== 'boolean'
       || !Array.isArray(billing.purchases)) throw new Error('Invalid account billing')
     if (billing.portal !== undefined && typeof billing.portal !== 'boolean') throw new Error('Invalid billing management')

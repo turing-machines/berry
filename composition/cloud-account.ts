@@ -941,6 +941,20 @@ export class CloudAccount implements HostChannel, ModelProvider {
     // is rechecked before dispatch and publication, including concurrent logout.
     if (input.action === 'machine-access') return this.#machineAccess(input, signal)
     if (this.#busy) throw new ConnectionRefusal('Wait for the current account action')
+    if (['account-export', 'close-account', 'withdraw-closure'].includes(input.action)) {
+      const held = await this.#load()
+      if (!held?.value.session || held.value.disconnecting) throw new ConnectionRefusal('Sign in before managing account data')
+      if (input.action === 'account-export') {
+        if (!hasKeys(input, ['action','section','after']) || typeof input.section !== 'string' || typeof input.after !== 'string') throw new ConnectionRefusal('Select an account export page')
+        return await this.#request('/api/account/export?section=' + encodeURIComponent(input.section) + '&after=' + encodeURIComponent(input.after), held.value.session) as Json
+      }
+      if (input.action === 'close-account') {
+        if (!hasKeys(input, ['action','id','password']) || !uuid(input.id) || typeof input.password !== 'string') throw new ConnectionRefusal('Confirm account closure with your password')
+        return await this.#request('/api/account/closure', held.value.session, 'POST', {id: input.id, password: input.password}) as Json
+      }
+      if (!hasKeys(input, ['action','id']) || !uuid(input.id)) throw new ConnectionRefusal('Select the original account closure')
+      return await this.#request('/api/account/closure', held.value.session, 'DELETE', {id: input.id}) as Json
+    }
     if (input.action === 'disconnect') this.#signIn = undefined
     if (input.action === 'select-server') {
       if (!hasKeys(input, ['action', 'origin', 'version']) || typeof input.origin !== 'string' || !Number.isSafeInteger(input.version)

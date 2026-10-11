@@ -195,6 +195,9 @@ async function fixture(t: {after(fn: () => Promise<void>): void}, hosted = false
     }
     if (url.pathname === '/api/catalog') {reply({offers: [], meters: {}, checkout: [], next: null}); return}
     if (url.pathname === '/api/billing') {reply({purchases: [], mode: 'test', portal: false}); return}
+    if (url.pathname === '/api/account/export') {reply({contract: 'berry-account-export-v1', accountId: state.accountId,
+      section: url.searchParams.get('section'), items: [], next: null}); return}
+    if (url.pathname === '/api/account/closure') {reply({closure: req.method === 'DELETE' ? null : {id: input.id}}); return}
     if (url.pathname === '/api/billing/changes') {
       if (state.drop === 'subscription') {state.drop = ''; res.destroy(); return}
       reply({phase: 'prepared'}); return
@@ -720,6 +723,17 @@ test('server selection fences old access, isolates origin custody and restores o
   assert.deepEqual(returned.pendingPurchase, purchase)
   assert.equal(modelBindingVersion(restored.connect(originalModel, undefined, fetch, f.host.clock)), binding)
   assert.deepEqual(await f.store.read('BERRY_CLOUD'), custody)
+})
+
+test('native account export and confirmed closure keep passwords out of machine History and secret custody', async t => {
+  const f = await fixture(t); await f.login()
+  const page = await f.channel().send({action: 'account-export', section: 'profile', after: ''}, signal())
+  assert.deepEqual(page, {contract: 'berry-account-export-v1', accountId: f.state.accountId, section: 'profile', items: [], next: null})
+  const id = randomUUID(), password = 'private-close-password'
+  assert.deepEqual(await f.channel().send({action: 'close-account', id, password}, signal()), {closure: {id}})
+  assert.deepEqual(await f.channel().send({action: 'withdraw-closure', id}, signal()), {closure: null})
+  assert.ok(!JSON.stringify(await Array.fromAsync(f.history.read())).includes(password))
+  assert.ok(!JSON.stringify(await f.store.read('BERRY_CLOUD')).includes(password))
 })
 
 test('machine subscription requests survive lost replies and reconstruction with their exact original identity', async t => {
