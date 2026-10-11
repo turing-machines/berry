@@ -227,6 +227,7 @@ export class Agents {
     return [...this.#public()].map(([id, entry]) => {
       const executionId = this.current(id)
       return { id, target: entry.target, name: entry.name, title: entry.title, description: entry.description,
+        ...(entry.welcome === undefined ? {} : {welcome: entry.welcome}),
         ...(entry.selection ? {selection: entry.selection} : {}),
         available: entry.available, ...(entry.reason === undefined ? {} : { reason: entry.reason }),
         ...(!entry.conversation ? {acceptsEmptyInput: entry.acceptsEmptyInput} : {}),
@@ -259,13 +260,14 @@ export class Agents {
       const {entry, prepared, agent} = retained
       // Without opening provenance, only the recorded technical definition can
       // identify earlier work. A matching package cannot supply public labels.
-      const definition = agent ? {name: agent.id, title: agent.title, description: agent.description} : initial.target.definition
-      return {...entry, ...definition, available: prepared.available, ...(prepared.reason === undefined ? {} : {reason: prepared.reason})}
+      const definition = agent ? {name: agent.id, title: agent.title, description: agent.description,
+        ...(agent.welcome === undefined ? {} : {welcome: agent.welcome})} : initial.target.definition
+      return {...entry, ...definition, welcome: agent?.welcome, available: prepared.available, ...(prepared.reason === undefined ? {} : {reason: prepared.reason})}
     }
     if (origin !== undefined) return
     const configured = this.#configuration.entry?.target === target ? this.#configuration.entry : undefined
     return configured ? {...configured, permissions: initial.permissions, ...initial.target.definition,
-      available: this.#machine.hasTarget(initial.target)} : undefined
+      welcome: undefined, available: this.#machine.hasTarget(initial.target)} : undefined
   }
 
   instance(id: string) {
@@ -273,7 +275,7 @@ export class Agents {
     if (!this.#opened(initial)) throw new Error('Unknown public agent instance')
     const execution = this.#machine.inspect(this.#machine.queries.latest(id))
     const entry = this.#retained(execution)
-    const definition = entry ?? initial.target.definition
+    const definition: Pick<AgentDeclaration, 'description' | 'welcome'> & {name: string; title?: string} = entry ?? initial.target.definition
     const available = entry?.available === true
     const continuable = available && this.#machine.canResume(execution.id)
     const reason = !available ? (entry && 'reason' in entry ? entry.reason : undefined) ?? 'Recorded agent binding is unavailable'
@@ -290,6 +292,7 @@ export class Agents {
     return immutable({ id, target: initial.target.id, name: definition.name, description: definition.description,
       ...(publicId === undefined ? {} : {agentId: publicId}),
       ...(definition.title === undefined ? {} : {title: definition.title}),
+      ...(entry?.welcome === undefined ? {} : {welcome: entry.welcome}),
       executionId: execution.id, conversation: entry?.conversation === true,
       ...(reason === undefined ? {} : {reason}),
       startedAt: activity.startedAt, updatedAt: activity.updatedAt, revision: activity.revision,
@@ -406,11 +409,13 @@ export class Agents {
     const agent = Object.hasOwn(after.agents, origin.agent) ? after.agents[origin.agent] : undefined
     const entry = agent && after.installation.exports.find(item => item.name === agent.entry)
     if (!entry?.conversation) throw new Error('Preparation does not expose the original conversational agent')
-    if (!before || address(before.prepared.installation.package ?? null) !== address(after.installation.package ?? null)
-      || address(before.prepared.installation.composition) !== address(after.installation.composition)) {
-      throw new Error('This update supports configuration changes for the same code; a code migration requires its own compatibility review')
-    }
     const target = after.installation.bindings.find(item => item.id === entry.target)!
+    const metadata = (item: typeof after) => item.package ? {...item.package, content: null} : null
+    if (!before || address(metadata(before.prepared)) !== address(metadata(after)))
+      throw new Error('Conversation updates require the same package identity and public declarations')
+    if (address(before.prepared.installation.composition) !== address(after.installation.composition)
+      && !machine.supportsSourceUpdate(target))
+      throw new Error('This implementation supports configuration changes for the same code only')
     if (!machine.hasTarget(target) || address(target.definition) !== address(previous.target.definition)
       || address(target.port ?? null) !== address(previous.target.port ?? null)) throw new Error('The selected conversation contract is incompatible')
     const next = machine.queries.latest(instanceId)
@@ -418,7 +423,8 @@ export class Agents {
     return {previous, target, permissions: entry.permissions, origin: {preparation: reference(preparation), agent: origin.agent, selection: origin.selection}}
   }
 
-  // Explicitly update configuration for unchanged code at a quiescent boundary.
+  // Explicitly update a selected preparation at a quiescent boundary. The
+  // implementation owns compatibility of authored changes and retained state.
   // The original instance and every accepted execution remain in History.
   reviewContinuation(instanceId: string, executionId: string, preparation: string) {
     const machine = this.#machine, state = machine.state!
@@ -426,7 +432,7 @@ export class Agents {
     const current = this.#public().get(agentId(selected.origin.selection, selected.origin.agent))
     if (!current?.available || !current.conversation || current.selection.preparation !== preparation)
       throw new Error('Select an available preparation of this same agent before updating the conversation')
-    const conditions = ['selected.installations', 'installations', 'machine.components', 'machine.permissions']
+    const conditions = ['selected.installations', 'installations', 'machine.components', 'machine.permissions', settingsNamespace]
       .map(namespace => ({namespace, version: state.version(namespace)}))
     const request = {instanceId, executionId, preparation}
     // A successful idle handoff records the old segment's closure. That closure
@@ -453,10 +459,13 @@ export class Agents {
     const selection = await machine.state.get(settingsNamespace, instanceId)
     if (selection.version && !isReference(selection.value)) throw new Error('Invalid retained conversation settings')
     const root = isReference(selection.value) ? selection.value.$ref : applied.root
-    const desired = machine.installations.find(item => item.root === root)
+    let desired = machine.installations.find(item => item.root === root)
     if (!desired) throw new Error('Selected conversation preparation is unavailable')
+    // A permission selection belongs to its captured authored program. An
+    // explicit reviewed source update supersedes that earlier selection; it
+    // cannot be reapplied to the new program by the background reconciler.
     if (address(desired.installation.package ?? null) !== address(applied.installation.package ?? null)
-      || address(desired.installation.composition) !== address(applied.installation.composition)) throw new Error('Conversation settings cannot replace authored code')
+      || address(desired.installation.composition) !== address(applied.installation.composition)) desired = applied
     return {previous, applied, desired, selection}
   }
 

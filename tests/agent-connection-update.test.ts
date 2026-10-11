@@ -111,7 +111,7 @@ test('reviewed public connection updates retain Home, transcript and original gr
   await machine.cancel(resumed)
   const changed = await machine.prepare(bytes('2'), permissions)
   selection = await machine.selectInstallation('assistant', selection.version, changed)
-  assert.throws(() => agents.reviewContinuation(id, resumed, changed), /same code/)
+  assert.throws(() => agents.reviewContinuation(id, resumed, changed), /same package identity/)
   await machine.selectInstallation('assistant', selection.version, null)
   assert.throws(() => agents.reviewContinuation(id, resumed, second), /Select an available/)
 })

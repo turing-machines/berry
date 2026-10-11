@@ -313,7 +313,7 @@ class Host:
             # This sole host has not admitted any work yet. A collector kept
             # alive by the widget can adopt installed code here without racing
             # accepted jobs or an external idle-window watcher.
-            await self.command(self.config['powershell'], '-NoProfile', '-NonInteractive', '-Command',
+            await self.command(self.config['powershell'], '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
                 r"$ErrorActionPreference='Stop';"
                 r"$task=Get-ScheduledTask -TaskName BerryWorkloadTelemetry;"
                 r"$source=Join-Path $env:ProgramData 'BerryWorkloads\telemetry.ps1';"

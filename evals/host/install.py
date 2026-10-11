@@ -52,7 +52,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Cannot protect telemetry task files' }
 Copy-Item -LiteralPath POLICY_SOURCE -Destination (Join-Path $target 'limits.json') -Force
 $limits=Get-Content -Raw (Join-Path $target 'limits.json') | ConvertFrom-Json
 Copy-Item -LiteralPath SOURCE -Destination (Join-Path $target 'telemetry.ps1') -Force
-$action = New-ScheduledTaskAction -Execute "$env:SystemRoot\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Argument ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $target + '\\telemetry.ps1" -Directory "' + DIRECTORY + '"')
+$action = New-ScheduledTaskAction -Execute "$env:SystemRoot\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Argument ('-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $target + '\\telemetry.ps1" -Directory "' + DIRECTORY + '"')
 $principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Highest
 $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Seconds $limits.windows.collectorLifetimeSeconds) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 Register-ScheduledTask -TaskName BerryWorkloadTelemetry -Action $action -Principal $principal -Settings $settings -Force | Out-Null

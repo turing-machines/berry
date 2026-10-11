@@ -1,0 +1,102 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {setTimeout as delay} from 'node:timers/promises'
+import {compose} from '../composition/compose.ts'
+import {compositionLoader} from '../composition/native.ts'
+import {models} from '../composition/models.ts'
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {MemoryStore} from '../adapters/stores/memory.ts'
+import {SystemClock} from '../adapters/clock/system.ts'
+import {JavaScript} from '../adapters/code/javascript.ts'
+import {Agents} from '../machine/agents.ts'
+import {buildComposition} from '../native/build.ts'
+import {packageBundle} from '../machine/package.ts'
+import {address} from '../machine/memory/value.ts'
+import {Host} from '../composition/host.ts'
+
+const limits = {calls: 32, steps: 64, concurrency: 2, timeout: 30000}
+const grants = ['openrouter-haiku', 'higgsfield.mcp']
+const source = (instructions: string, implementation = 'model') => packageBundle(buildComposition([{path: 'main.md', content: `---
+name: main
+description: Keep the conversation and use explicitly granted tools.
+${implementation === 'model' ? 'model: {select: {operation: generation}}' : 'language: javascript'}
+conversation: true
+port: {input: true, output: true, limits: {messages: 64, bytes: 65536, pending: 8}}
+tools: [load_tool]
+---
+${instructions}`}], 'main'), {name: 'test/source-update', version: '1'},
+{assistant: {title: 'Assistant', description: 'Retained conversation.', entry: 'main'}})
+
+for (const instructions of ['Offer AgentPermissions directly in the feed.', 'Offer AgentPermissions in {{env.place}}.']) {
+  test('an explicit model source update refreshes instructions and preserves conversation settings: ' + instructions, async t => {
+    const requests: any[] = [], clock = new SystemClock(), code = new JavaScript()
+    const catalog = models([new OpenRouterComponent()], {openrouter: 'fixture'}, async (_url, init) => {
+      requests.push(JSON.parse(String(init!.body)))
+      return Response.json({choices: [{finish_reason: 'stop', message: {role: 'assistant', content: 'Remembered NOCTURNE'}}]})
+    }, ['openrouter-haiku'])
+    let store = new MemoryStore()
+    const open = () => compose(store, [...catalog.bindings, {id: 'higgsfield.mcp', version: 'fixture', tool: {
+      definition: {name: 'higgsfield.mcp', description: 'Controlled provider.'},
+      execute: async () => {throw new Error('The update cannot invoke Higgsfield')},
+    }}], 2, {clock, load: compositionLoader(catalog, grants, code, new Map([['place', 'the feed']]))})
+    let machine = await open(), host = new Host(machine, {limits, token: 'source-update-owner-token-at-least-32-characters'}, clock)
+    await host.listen()
+    t.after(async () => {await host.close(); await code.close()})
+    let agents = new Agents(machine, {limits}, clock)
+    const old = await machine.prepare(source('Legacy instruction: open settings in {{env.place}}.'), [grants[0]!])
+    let selected = await machine.selectInstallation('assistant', 0, old)
+    const id = await agents.start(agents.list()[0]!.id, undefined, 'original')
+    const idle = async (count: number) => {
+      for (let i = 0; i < 400; i++) {
+        if (requests.length >= count && machine.inspect(machine.queries.latest(id)).status === 'idle') return
+        await delay(5)
+      }
+      assert.fail('Conversation did not settle')
+    }
+    await agents.sendInput(id, {id: 'site', content: 'Remember my site NOCTURNE'}, {...limits, deadline: clock.now() + limits.timeout})
+    await idle(1)
+    assert.match(requests[0].messages.find((m: any) => m.role === 'system').content, /Legacy instruction/)
+    // A retained per-conversation choice must not reinstall the old source
+    // after the user's explicit update or after reopening the owner.
+    const settings = await agents.settings(id)
+    await agents.configure(id, settings.version, grants)
+    const before = machine.queries.latest(id), history = address(machine.inspect(before).calls)
+    const updated = await machine.prepare(source(instructions), grants)
+    selected = await machine.selectInstallation('assistant', selected.version, updated)
+    assert.equal(machine.queries.latest(id), before, 'Selecting new defaults does not replace a running instance')
+    const stale = agents.reviewContinuation(id, before, updated)
+    const permissionsBeforeUpdate = await agents.settings(id)
+    await agents.configure(id, permissionsBeforeUpdate.version, grants)
+    await assert.rejects(() => agents.updateContinuation(id, before, updated, stale.review), /stale/)
+    const review = agents.reviewContinuation(id, before, updated)
+    const next = await agents.updateContinuation(id, before, updated, review.review)
+    assert.equal(await agents.updateContinuation(id, before, updated, review.review), next, 'Lost acknowledgement joins the same update')
+    assert.equal(address(machine.inspect(before).calls), history)
+    assert.equal(requests.length, 1, 'Source activation performs no inference')
+    assert.equal((await agents.settings(id)).preparation, updated)
+    await agents.applySelectedSettings()
+    assert.equal(machine.queries.latest(id), next)
+    assert.deepEqual((await agents.settings(id)).permissions, [...grants].sort())
+    await host.close()
+    store = new MemoryStore(await Array.fromAsync(store.read()))
+    machine = await open(); agents = new Agents(machine, {limits}, clock)
+    host = new Host(machine, {limits, token: 'source-update-owner-token-at-least-32-characters'}, clock)
+    await host.listen()
+    assert.equal((await agents.settings(id)).preparation, updated)
+    await agents.sendInput(id, {id: 'connect', content: 'подключи Higgsfield'}, {...limits, deadline: clock.now() + limits.timeout})
+    await idle(2)
+    const request = requests[1], prompt = request.messages.find((m: any) => m.role === 'system').content
+    assert.match(prompt, /Offer AgentPermissions/)
+    assert.doesNotMatch(prompt, /Legacy instruction/)
+    assert.match(JSON.stringify(request.messages), /Remember my site NOCTURNE/)
+    const current = await agents.settings(id)
+    const revoked = await agents.configure(id, current.version, [grants[0]!])
+    assert.equal(revoked.status, 'applied')
+    assert.deepEqual(revoked.permissions, [grants[0]!])
+    assert.equal(requests.length, 2, 'Editing permissions after a source update remains passive')
+    const execution = machine.queries.latest(id)
+    const incompatible = await machine.prepare(source('export default async () => null', 'code'), [grants[0]!])
+    await machine.selectInstallation('assistant', selected.version, incompatible)
+    assert.throws(() => agents.reviewContinuation(id, execution, incompatible), /same code only/)
+  })
+}

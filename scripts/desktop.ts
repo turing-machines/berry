@@ -5,7 +5,7 @@ import {inspectDesktop} from './desktop-deploy.ts'
 import {verifyUICatalogs} from './ui-catalogs.ts'
 
 function run(command: string, args: string[], timeout = 600_000, environment: NodeJS.ProcessEnv = {}): void {
-  const result = spawnSync(command, args, { stdio: 'inherit', timeout, env: { ...process.env, ...environment, CSC_IDENTITY_AUTO_DISCOVERY: 'false' } })
+  const result = spawnSync(command, args, { stdio: 'inherit', timeout, windowsHide: true, env: { ...process.env, ...environment, CSC_IDENTITY_AUTO_DISCOVERY: 'false' } })
   if (result.status !== 0) throw new Error(`${command} failed: ${result.error?.message ?? result.status}`)
 }
 
@@ -27,12 +27,12 @@ const nativePath = (path: string) => {
   if (result.status !== 0) throw new Error('Could not resolve the Windows staging path')
   return result.stdout.trim()
 }
-const profile = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', "[Environment]::GetFolderPath('ApplicationData')"], {encoding: 'utf8'})
+const profile = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', "[Environment]::GetFolderPath('ApplicationData')"], {encoding: 'utf8', windowsHide: true})
 if (profile.status !== 0 || !profile.stdout.trim()) throw new Error('Could not resolve the Windows account profile')
 // Delivery has no authority to terminate accepted work. Require an explicitly
 // closed runtime, then let the candidate reader exclude concurrent writers.
 run(powershell,
-  ['-NoProfile', '-NonInteractive', '-Command',
+  ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
     "$ErrorActionPreference='Stop'; if (@(Get-Process | Where-Object { $_.Path -like 'C:\\Berry\\*' }).Count) { throw 'Berry is running. Close it explicitly before delivery; this command cannot interrupt accepted work.' }"], 30_000)
 run(join(source, 'resources/runtime/node/node.exe'), [nativePath(resolve('scripts/desktop-update.ts')), nativePath(source), 'C:\\Berry',
   profile.stdout.trim() + '\\Berry Language Machine\\machine\\machine.sqlite'])

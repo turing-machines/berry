@@ -58,7 +58,7 @@ if (!existsSync(job)) {
   const script = `Add-Type -Path ${quote(fileURLToPath(code))},${quote(fileURLToPath(policyCode))} -ReferencedAssemblies 'System.dll','System.Web.Extensions.dll' -OutputAssembly ${quote(temporary)} -OutputType ConsoleApplication -ErrorAction Stop`
   try {
     execFileSync(join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
-      ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {stdio: 'pipe'})
+      ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {stdio: 'pipe', windowsHide: true})
     try {renameSync(temporary, job)} catch (error) {if (!existsSync(job)) throw error}
   } finally {rmSync(temporary, {force: true})}
 }

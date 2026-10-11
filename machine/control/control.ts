@@ -104,6 +104,10 @@ export class Control {
     this.#subscriptions.notify('machine')
   }
   hasTarget(target: Target): boolean { return this.#bindings.get(target) !== undefined }
+  supportsSourceUpdate(target: Target): boolean {
+    const binding = this.#bindings.get(target)?.implementation
+    return !!binding && 'step' in binding && !!binding.resume && binding.sourceUpdates === true
+  }
   canResume(id: string): boolean { return this.#continuation(this.view(id)) !== undefined }
   watch(notify: (error?: Error) => void): () => void {
     this.#available()

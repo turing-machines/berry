@@ -39,6 +39,7 @@ export class Machine {
   get targets() { return this.#control.targets }
   supply(bindings: readonly Binding[]): void {this.#control.supply(bindings)}
   hasTarget(target: Target): boolean { return this.#control.hasTarget(target) }
+  supportsSourceUpdate(target: Target): boolean { return this.#control.supportsSourceUpdate(target) }
   get unresolvedCalls() { return this.#control.unresolvedCalls }
   start(target: string, input: Json | undefined, permissions: readonly string[], limits: Limits, requestId?: string, origin?: Json): Promise<string> {
     return this.#control.start(target, input, permissions, limits, requestId, origin)

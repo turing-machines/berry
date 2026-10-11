@@ -103,7 +103,7 @@ export class ModelRoutine {
       version: address(this.#composition),
       describeState: async (state: Json, memory: ContentReader) => this.#describeState((await this.#read(state, memory, true)).state),
       ...(source.port === undefined ? {} : { port: this.#source.port! }),
-      ...(source.conversation ? { resume: async (input: StepInput & { outcome: Outcome }) => {
+      ...(source.conversation ? { sourceUpdates: true as const, resume: async (input: StepInput & { outcome: Outcome }) => {
         const memory = this.#memory(input)
         const saved = await this.#read(input.state, memory, true)
         return this.#write(this.#resume({...input, state: saved.state}), saved.trajectory, memory)
@@ -219,7 +219,7 @@ export class ModelRoutine {
     }
     return { phase: 'waiting', composition: this.#composition, pending: null, summaryUntil: null,
       messages: interrupted, context: context.state,
-      ...(saved?.instructions === undefined ? {} : {instructions: saved.instructions}),
+      ...(changed || saved?.instructions === undefined ? {} : {instructions: saved.instructions}),
       ...(!changed && saved?.rendered ? {rendered: true} : {}),
       queued: [...(saved?.pending ? [] : saved?.notifications ?? []), ...(saved?.queued ?? []),
         ...[...calls, ...background].filter(call => saved?.outstanding?.includes(call.id) && call.outcome).map(call => ({id: call.id, outcome: call.outcome!}))],
