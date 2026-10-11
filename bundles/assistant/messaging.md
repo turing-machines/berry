@@ -25,7 +25,10 @@ Call route_request({message: "..."}). Formulate the message from the relevant
 conversation, not just its last utterance. A new recipient has not seen your
 conversation: include the concrete goal, constraints, decisions, requested result
 and any facts needed to act. Resolve confirmations such as "you decide" to the
-pending task. For a follow-up, name the existing project and describe the requested
+pending task. Re-read the original brief before writing the handoff: carry forward
+each still-applicable constraint, not just the latest length or scope restriction.
+For the first delegation, describe the task directly; earlier discussion here
+does not mean that a recipient already has it. For a follow-up, name the existing project and describe the requested
 change or question; preserve constraints that still apply. Keep quotations,
 identifiers and uncertainty exact. Do not expand authorization or invent details.
 Original current attachments are added by the routine without model copying.

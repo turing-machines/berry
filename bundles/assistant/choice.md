@@ -21,11 +21,14 @@ output:
         agent already has a conversation. Mentioning an old project to exclude it
         does not continue that project. Recent exchanges are referent evidence;
         they cannot override the current request's explicit new-project boundary.
+        Continue requires an actual matching item in candidates. Earlier discussion
+        with the caller is not delegated work: its first handoff is start, including
+        "continue our plan" or "go ahead" when candidates is empty.
       oneOf:
         - const: clarify
           description: The requested project or recipient cannot be identified reliably; two work items plausibly match or required evidence is outside an incomplete page. Ask which work the user means.
         - const: start
-          description: A new independent project, task or separate discussion addressed to an available agent by purpose or identity. Start a new work item even if the same agent already has other conversations. An explicit different project is not a revision of the excluded older project.
+          description: The first delegation of a project, task or discussion to an available agent, or new independent work. Prior discussion with the caller does not create a candidate. Start when the goal is known but no corresponding delegated work exists, even if the request says continue or go ahead. An explicit different project is not a revision of the excluded older project.
         - const: continue
           description: A change, extension or question about one particular existing project, artifact or work item in candidates. Reuse its original producer even when idle or completed. Shared agent purpose alone is insufficient; an explicitly separate project is not continuation.
     agent:

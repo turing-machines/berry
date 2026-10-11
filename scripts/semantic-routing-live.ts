@@ -37,6 +37,7 @@ const crowded = [diary, meetings, ...[
   ['reading-work', 'Create a reading list and book notes application'],
 ].map(([id, request]) => candidate(id!, request!))]
 const cases = [
+  {request: 'Continue the previously discussed offline website plan. The user has now approved a brief discussion without files. This is its first delegation; no specialist has received it yet.', candidates: [], expected: 'agent_1'},
   {request: 'Create a new application for planning my hiking trips.', candidates: [diary, meetings], expected: 'agent_1'},
   {request: 'Start a separate new project for appointment reminders. This is not the food diary. Discuss requirements only.', candidates: [diary], expected: 'agent_1'},
   {request: 'In the food diary, add a weekly calorie chart.', candidates: [meetings, diary], expected: 'candidate_2'},
