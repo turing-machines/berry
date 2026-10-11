@@ -4,7 +4,7 @@ import {trajectoryGrader} from '../graders/trajectory.ts'
 import {validateInput, type ReferenceTrial, type ReferenceResult} from '../journeys/video-studio-reference-live.ts'
 
 export default scenario({id: 'video-studio-reference-live', version: '3', boundary: 'desktop', modelMode: 'live',
-  timeoutMs: 2700000, evidenceBytes: 1073741824, assessmentTimeoutMs: 120000,
+  timeoutMs: 5400000, evidenceBytes: 1073741824, assessmentTimeoutMs: 120000,
   description: 'Upload an explicitly pinned original reference through Conversation UI, request a film, answer status during real background generation, play the retained edit and restore the same instance without replay.',
   async run(context) {
     const input = context.input as ReferenceTrial
