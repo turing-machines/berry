@@ -40,6 +40,24 @@ vendor account, live generation or media quality.
 
 ## Boundaries
 
+`upload_file` is an independently granted operation of the same Web component.
+It sends one retained file (at most 100 MiB) to an explicit public HTTPS URL with
+its original MIME type. The complete bounded source buffer is checked against
+the retained digest before dispatch. No cookie, authorization header, shell,
+provider name or redirect forwarding is involved. This supports presigned upload
+URLs whose supplying component owns authorization and confirmation.
+
+Scoped State claims the original operation before native HTTP dispatch. Control
+may recover a failure before dispatch; a lost response after dispatch remains
+unknown and is never automatically sent again. Recovery of a confirmed result
+returns its original status, digest and ETag without network IO. The destination
+query and response body are not included in that receipt. Source read authority,
+the upload grant and the caller's permission to share the file all remain required.
+
+`tests/web-upload.test.ts` checks retained bytes, cancellation, competing claims,
+lost State acknowledgements, inert reopening, pre-dispatch retries, uncertain
+effects, DNS restrictions and actual HTTP redirect refusal.
+
 `PublicHttp` owns anonymous public HTTP transport. Each DNS answer and redirect
 is checked, and the chosen address is pinned for the connection. URLs require
 HTTP(S), standard ports and no credentials. Local/private/reserved addresses,

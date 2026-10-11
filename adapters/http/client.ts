@@ -34,7 +34,8 @@ export function webURL(raw: string, base?: string): URL {
 }
 
 export type WebResponse = Readonly<{url: string; status: number; headers: Readonly<Record<string, string>>; bytes: Buffer}>
-export type WebRequest = Readonly<{method?: 'GET' | 'HEAD' | 'POST'; headers?: Readonly<Record<string, string>>; body?: string; redirects?: boolean}>
+export type WebRequest = Readonly<{method?: 'GET' | 'HEAD' | 'POST' | 'PUT'; headers?: Readonly<Record<string, string>>;
+  body?: string | Uint8Array; redirects?: boolean; dispatch?: () => Promise<void>}>
 export interface WebReader {
   read(url: string, maximum: number, signal: AbortSignal, request?: WebRequest): Promise<WebResponse>
 }
@@ -60,7 +61,7 @@ export class PublicHttp implements WebReader {
       try {
         const status = response.statusCode ?? 0
         if ([301, 302, 303, 307, 308].includes(status)) {
-          if (options.redirects === false || options.method === 'POST') throw new WebError('redirect_refused', 'This endpoint must not redirect')
+          if (options.redirects === false || options.method === 'POST' || options.method === 'PUT') throw new WebError('redirect_refused', 'This endpoint must not redirect')
           if (!response.headers.location) throw new WebError('invalid_response', 'HTTP redirect has no Location')
           const next = webURL(response.headers.location, url.href)
           if (url.protocol === 'https:' && next.protocol !== 'https:') throw new WebError('redirect_refused', 'HTTPS downgrade refused')
@@ -111,10 +112,14 @@ export class PublicHttp implements WebReader {
       const hostname = url.hostname.replace(/^\[|\]$/g, '')
       const literal = isIP(hostname)
       const addresses = literal ? Promise.resolve([{address: hostname, family: literal}]) : this.#lookup(hostname, {all: true})
-      void addresses.then(addresses => {
+      void addresses.then(async addresses => {
         signal.throwIfAborted()
         if (!addresses.length || addresses.some(item => !publicAddress(item.address))) throw new WebError('address_refused', 'Public web access refuses private, local and reserved addresses')
         const pinned = addresses[0]!
+        // Effect owners retain admission after public-address validation and
+        // before any request can leave this process. This is not a retry loop.
+        await options.dispatch?.()
+        signal.throwIfAborted()
         const request = this.#request(url, {method: options.method ?? 'GET', signal, agent: false, maxHeaderSize: 16384,
           headers: {'user-agent': 'Berry/1.0', accept: '*/*', 'accept-encoding': 'gzip, deflate, br', ...options.headers},
           lookup: (_host, options, done) => {

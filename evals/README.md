@@ -39,6 +39,15 @@ Version 2 also checks each retained image selection against the actual model and
 quality used by the provider. A finished-film request must exercise final profiles.
 The file is external trial input; never commit a user's media or credential.
 
+Version 3 accepts an explicit `higgsfield: {model, parameters, maxCredits}` video
+selection and `HIGGSFIELD_CLI_SECRET` through the private observer channel. The
+journey supplies that decision in the same conversation before attaching the
+unchanged original reference and sending the exact creative request. It verifies
+that every generated shot used the selected Higgsfield model and original unique
+job, with retained uploads/downloads and a bounded total credit quote. Other media
+and language models still use the separately bounded USD resources. This option
+cannot be combined with the historical `retainedMediaRoot` fixture.
+
 Run `npm run eval -- run evals/scenarios/video-studio-reference-live.ts --input
 INPUT.json --desktop clients/desktop/release/win-unpacked --resource windows-ui`.
 The input contains `reference: {path, filename, bytes, sha256}`, absolute Windows

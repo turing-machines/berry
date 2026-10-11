@@ -17,6 +17,8 @@ for (const failure of [false, true, 'character']) test(`reference planning recei
     const tool = (id: string, execute: (input: any) => any): Binding => ({id, version: 'controlled',
       tool: {definition: {name: id, description: 'Controlled reference witness'}, execute: async input => ({isError: false, content: await execute(input)})}})
     const bindings = [...instanceTools(machine),
+      tool('higgsfield_clip', () => {throw Error('Unexpected provider change')}),
+      tool('higgsfield_preflight', () => {throw Error('Unexpected provider preflight')}),
       tool('video.sample', async input => {events.push('sample'); if (failure) throw Error('Original decoder failure'); return {
         source: input.file, mediaType: 'video/mp4', seconds: 40, contact: {$ref: await machine.retain('contact')}, samples: [{cell: 1, seconds: 20}]}}),
       tool('read_file', input => input.length ? {base64: image} : {mediaType: failure === 'character' ? 'video/mp4' : 'image/jpeg', bytes: Buffer.from(image, 'base64').length}),
