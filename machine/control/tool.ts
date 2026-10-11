@@ -22,12 +22,15 @@ export type ToolMetering = Readonly<{
     | {ceiling: Readonly<Record<string, string>>; quantities?: never}) & {evidence: Json}> | undefined
 }>
 
+// Documentation snapshots carry read authority only, never a callable Target.
+export type ToolContent = Readonly<{root: string; get(address: string): Json}>
+
 export interface Tool {
   readonly definition: ToolDefinition
   readonly unavailable?: string | undefined
   // Optional immutable documentation owned by this installed Tool. Native load
   // may read this explicit graph under the Tool grant; it confers no authority.
-  readonly content?: Readonly<{root: string; get(address: string): Json}>
+  readonly content?: ToolContent & Readonly<{retained?: readonly ToolContent[]}>
   readonly metering?: ToolMetering
   // Synchronous projection of this owner's existing facts for one accepted call.
   // Must not perform IO, mutate state, or expose unrelated resources/secrets.

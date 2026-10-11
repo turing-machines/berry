@@ -8,7 +8,7 @@ import {readEvent} from '../../machine/control/events.ts'
 import {isObject} from '../../utils/object.ts'
 import type {Call,Outcome} from '../../machine/control/call.ts'
 
-export async function retainedProject(source: {path: string; sha256: string}, signal: AbortSignal) {
+export async function retainedProject(source: {path: string; sha256: string}, signal: AbortSignal, complete = true) {
   const hash=createHash('sha256')
   for await(const chunk of createReadStream(source.path))hash.update(chunk)
   assert.equal('sha256:'+hash.digest('hex'),source.sha256)
@@ -30,7 +30,9 @@ export async function retainedProject(source: {path: string; sha256: string}, si
         }
       }
     }
-    assert.ok(project?.edits?.length && project.shots.length===project.plan.shots.length)
+    assert.ok(project && Array.isArray(project.edits) && Array.isArray(project.shots) && Array.isArray(project.plan?.shots))
+    if (complete) assert.ok(project.edits.length && project.shots.length===project.plan.shots.length)
+    else assert.ok(project.shots.length<=project.plan.shots.length)
     return {history,project,calls,outcomes}
   }catch(error){await history.close();throw error}
 }

@@ -70,6 +70,36 @@ function bound(bytes: Uint8Array, catalog: ModelCatalog, scoped = true) {
   const decoded = importBundle(bytes)
   return loadComposition(ref => decoded.memory.get(ref), decoded.root, catalog, [], ['model'], javascript, scoped)
 }
+
+test('retained content readers keep exact documentation when the documented Tool was never callable', async () => {
+  const f = fixture(() => answer('unused'))
+  const bytes = buildComposition([main({}, 'Read the granted documentation.')], 'main')
+  const decoded = importBundle(bytes), read = (ref: string) => decoded.memory.get(ref)
+  const previous = new Memory(), next = new Memory()
+  const oldRoot = previous.put({guide: 'original documented contract'})
+  const newRoot = next.put({guide: 'new documented contract'})
+  const original = new Content(ref => previous.get(ref), oldRoot)
+  const current = new Content(ref => next.get(ref), newRoot)
+  const document = {id: 'documented', version: '1', tool: {
+    definition: {name: 'documented', description: 'Documented operation', input: {type: 'object' as const}, output: {type: 'object' as const}},
+    content: original, execute: async () => {throw Error('Reading documentation must not invoke the Tool')},
+  }}
+  const permissions = ['model', document.id]
+  const first = loadComposition(read, decoded.root, f.catalog, [document], permissions, javascript)
+  assert.ok(!first.bindings.some(binding => binding.id === document.id), 'Documentation alone does not install callable authority')
+  const captures = new Map(first.captures!.map(value => [address(value), value]))
+  const changed = {...document, version: '2', tool: {...document.tool, content: current}}
+  assert.throws(() => loadComposition(read, decoded.root, f.catalog, [changed], permissions, javascript, true, new Map(), captures), /documentation.*unavailable/)
+  const restored = loadComposition(read, decoded.root, f.catalog,
+    [{...changed, tool: {...changed.tool, content: {root: current.root, get: current.get.bind(current), retained: [original]}}}],
+    permissions, javascript, true, new Map(), captures)
+  assert.deepEqual(restored.bindings.map(targetOf), first.bindings.map(targetOf))
+  assert.deepEqual(restored.exports, first.exports)
+  assert.throws(() => loadComposition(read, decoded.root, f.catalog, [changed], ['model'], javascript, true, new Map(), captures), /documentation.*unavailable/)
+  const unrelated = importBundle(buildComposition([main({}, 'A separately authored routine.')], 'main'))
+  assert.doesNotThrow(() => loadComposition(ref => unrelated.memory.get(ref), unrelated.root, f.catalog, [changed], permissions,
+    javascript, true, new Map(), captures), 'Another composition constructor cannot select or refuse this documentation')
+})
 async function until(control: Awaited<ReturnType<typeof setup>>['control'], condition: () => boolean) {
   for (let i = 0; i < 100; i++) {
     if (condition()) return

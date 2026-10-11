@@ -102,7 +102,8 @@ export class UIHost {
       }
     }})
     const bind = (definition:ToolDefinition, profile= current):Binding => ({id: definition.name,
-      version: address({implementation: 'ui-publication-v1', definition}), ...(definition.name === show.name ? {port:outputPort} : {}), tool: {definition, ...(definition.name===show.name ? {content:profile.content} : {}), execute: async (input, call) => {
+      version: address({implementation: 'ui-publication-v1', definition}), ...(definition.name === show.name ? {port:outputPort} : {}), tool: {definition, ...(definition.name===show.name ? {content:{root:profile.content.root,get:profile.content.get.bind(profile.content),
+        retained:profiles.filter(candidate=>candidate!==profile).map(candidate=>candidate.content)}} : {}), execute: async (input, call) => {
         validateInput(definition, input)
         call.signal.throwIfAborted()
         try {

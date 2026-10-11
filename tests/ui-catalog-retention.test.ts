@@ -145,6 +145,19 @@ export default (input,tools)=>tools.show_ui(input)`}],'publish',[],['show_ui'])
   const root=await machine.prepare(bytes,['show_ui'])
   const previous=machine.installations.find(item=>item.root===root)!.installation
   const original=previous.bindings.find(item=>item.id==='show_ui')!
+  const documentation=ui.bindings.find(item=>item.id==='show_ui')!
+  assert.ok('tool' in documentation && documentation.tool.content)
+  const originalDocumentation=documentation.tool.content.root
+  const readBytes=buildComposition([{path:'read.md',content:`---
+name: read
+description: Read the granted catalog without invoking its publisher.
+language: javascript
+tools: [load]
+---
+export default (input,tools)=>tools.load({from:input})`}],'read',[],['show_ui'])
+  const readRoot=await machine.prepare(readBytes,['show_ui'])
+  const previousReader=machine.installations.find(item=>item.root===readRoot)!.installation
+  assert.ok(!previousReader.bindings.some(item=>item.id==='show_ui'))
   const input={format:'json-render',title:'Original',fallback:'Original',document:{catalogId:catalog.descriptor.id,catalogVersion:catalog.descriptor.version,
     spec:{root:'root',state:{},elements:{root:{type:'Card',props:{title:'Original catalog'}}}}}}
   const limits=()=>({calls:12,steps:40,concurrency:2,deadline:Date.now()+30000})
@@ -156,6 +169,13 @@ export default (input,tools)=>tools.show_ui(input)`}],'publish',[],['show_ui'])
   upgraded=true;store=new MemoryStore(records)
   machine=(await openAssembly(store,assembly,host,{},async()=>{throw Error('No network in this witness')},runtime)).machine
   assert.equal(machine.installations.find(item=>item.root===root)!.available,true)
+  assert.equal(machine.installations.find(item=>item.root===readRoot)!.available,true)
+  assert.deepEqual(machine.installations.find(item=>item.root===readRoot)!.installation,previousReader)
+  const reading=await machine.invoke(readRoot,'read',originalDocumentation,limits())
+  const readOutcome=await machine.run(reading)
+  assert.equal(readOutcome.status,'completed',JSON.stringify(readOutcome))
+  assert.equal((readOutcome.content as {address:string}).address,originalDocumentation)
+  assert.equal(address((readOutcome.content as {value:Json}).value),originalDocumentation)
   assert.deepEqual(machine.installations.find(item=>item.root===root)!.installation,previous)
   assert.deepEqual(machine.inspect(id),observed)
   assert.ok(machine.hasTarget(original))

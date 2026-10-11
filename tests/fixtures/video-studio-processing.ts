@@ -51,6 +51,8 @@ export async function videoStudioProcessing(directory: string, ffmpeg: string, f
       tool: {definition: {name: id, description: 'Controlled paid boundary'}, execute: async input => {calls.push(id); return {isError: false, content: await execute(input)}}}})
     const bound = await contribution.bind!(new ComponentAccess(machine, clock, 'video'))
     const bindings = [...bound.value.bindings, ...instanceTools(machine), ...retainedFileTools(workspace, machine.retain.bind(machine)),
+      tool('higgsfield_clip', () => {throw Error('Unexpected provider change')}),
+      tool('higgsfield_preflight', () => {throw Error('Unexpected provider preflight')}),
       tool('video.music', () => ({assets: [{file: music}]})), tool('video.clip', () => ({assets: [{file: clip}]})),
       tool('prepare_image', () => {throw Error('Unexpected image selection')}), tool('generate_image', () => {throw Error('Unexpected image generation')}), tool('video.collect', () => {throw Error('Unexpected collection')}),
       tool('design_film', input => {

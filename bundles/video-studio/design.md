@@ -45,8 +45,8 @@ contains durationSeconds, the shot durations must sum to exactly that number.
 Otherwise follow the duration requested in the brief; when none is specified,
 choose a duration appropriate to the story. There is no fixed film length or
 shot count. Each seconds field is an integer from 1 to 8: it is the selected
-edit duration, not the duration charged by a provider. The selected generator
-produces 4-, 6- or 8-second source clips, which the editor can trim. Choose shot
+edit duration, not the duration charged by a provider. The selected provider's
+supported source duration may be longer; the editor trims it to the plan. Choose shot
 count and pacing to fit the requested total, including a short final shot when
 needed. Establish a story with a beginning,
 transformation and ending. Choose an original recurring subject or visual motif

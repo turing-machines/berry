@@ -7,10 +7,11 @@ import type {ComponentHost} from '../host.ts'
 import type {ComponentRecord} from '../../machine/components.ts'
 import {isObject} from '../../utils/object.ts'
 import {downloadTool} from './download.ts'
+import {uploadTool} from './upload.ts'
 
 export class WebComponent extends Component<ComponentContribution> {
   static readonly package = {id: 'web', revision: '3',
-    presentation: {name: 'Berry Web Access', description: 'Public HTTP documents, previews and complete downloads into retained Content.', publisher: 'Berry', version: '3', family: 'web'}, dependencies: [], capabilities: ['web_fetch', 'web_preview', 'download_file']}
+    presentation: {name: 'Berry Web Access', description: 'Public HTTP documents, previews, retained downloads and explicit file uploads.', publisher: 'Berry', version: '3', family: 'web'}, dependencies: [], capabilities: ['web_fetch', 'web_preview', 'download_file', 'upload_file']}
   readonly #workspace: Workspace | undefined
   constructor(host: ComponentHost, installation: ComponentRecord) {
     super(installation.id)
@@ -20,6 +21,6 @@ export class WebComponent extends Component<ComponentContribution> {
   }
   start(): ComponentContribution {
     const http = new PublicHttp()
-    return {bindings: webTools(http, this.#workspace), bind: context => ({value: {bindings: [downloadTool(http, context)]}})}
+    return {bindings: webTools(http, this.#workspace), bind: context => ({value: {bindings: [downloadTool(http, context), uploadTool(http, context)]}})}
   }
 }

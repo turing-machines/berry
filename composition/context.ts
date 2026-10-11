@@ -78,8 +78,9 @@ export function contextTool(access: ContextAccess): Binding {
       const port = caller.ports[caller.id]
       const delivered = new Set(port?.records.filter(record => record.direction === 'input' && !port.pending.includes(record.id)).map(record => record.id))
       const turn = [context.pending, ...context.turns.toReversed()]
-        .find(turn => turn.messages?.some(message => delivered.has(message.id)))
-      const messages = (turn?.messages ?? []).filter(message => delivered.has(message.id))
+        .find(turn => turn?.messages?.some(message => delivered.has(message.id)))
+      const current = context.messages?.filter(message => delivered.has(message.id))
+      const messages = current?.length ? current : (turn?.messages ?? []).filter(message => delivered.has(message.id))
       const inputRef = caller.position ? caller.position.input : caller.input
       // A new Port input is the current request. The invocation's original
       // input remains selectable, but need not copy its old media into this view.
@@ -87,7 +88,7 @@ export function contextTool(access: ContextAccess): Binding {
       const projected = recent === undefined ? context : {
         turns: context.turns.filter((item, index) => index >= context!.turns.length - recent || item === turn)
           .map(item => ({id: item.id, messages: textEvidence(item.messages ?? []), response: {text: item.response.text}})),
-        pending: {id: context.pending.id}, projection: {recent, omitted: ['results', 'calls', 'notifications']},
+        ...(context.pending ? {pending: {id: context.pending.id}} : {}), projection: {recent, omitted: ['results', 'calls', 'notifications']},
         evidence: textEvidence({...input, messages}),
       }
       call.signal.throwIfAborted()

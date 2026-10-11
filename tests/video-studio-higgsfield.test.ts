@@ -1,0 +1,173 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {readFile, mkdtemp, rm} from 'node:fs/promises'
+import {join} from 'node:path'
+import {tmpdir} from 'node:os'
+import {compose} from '../composition/compose.ts'
+import {loadComposition} from '../composition/native.ts'
+import {instanceTools} from '../composition/instance.ts'
+import {buildComposition} from '../native/build.ts'
+import {importBundle} from '../machine/memory/bundle.ts'
+import {ModelCatalog} from '../machine/models/catalog.ts'
+import {MemoryStore} from '../adapters/stores/memory.ts'
+import {evaluator} from '../adapters/code/evaluate.ts'
+import type {Binding} from '../machine/control/step.ts'
+
+// Runs the shipped worker, its authored provider module and Native's actual
+// captured load_tool interfaces. Only external services and media encoding are
+// controlled here; real transport/media qualification is a separate journey.
+for (const scenario of ['text', 'image', 'input-preview', 'final-input-preview', 'foreign-job', 'foreign-model', 'seedance', 'invalid-bool', 'invalid-parameter', 'missing-upload', 'unknown-upload', 'unknown-submit', 'failed-job', 'collect-failure', 'credit-cap'] as const)
+test(`Higgsfield film uses captured resources and original jobs: ${scenario}`, {timeout: 60000}, async t => {
+  const names = ['main.md', 'higgsfield_clip.md', 'higgsfield_preflight.md', 'higgsfield.mjs', 'revise_shot.md']
+  const sources = await Promise.all(names.map(async path => ({path, content: await readFile(new URL('../bundles/video-studio/' + path, import.meta.url), 'utf8')})))
+  sources.push({path: 'witness.md', content: `---
+name: witness
+description: Create, inspect and continue one exact film inside its original instance.
+language: javascript
+tools: [video_studio, revise_shot, get_instance_state]
+---
+export default async (input, tools) => {
+  let first = null, error = null, continued = null, recoveryError = null, revised = null;
+  try {first = await tools.video_studio(input)} catch (failure) {error = String(failure)}
+  const held = (await tools.get_instance_state({key: 'project'})).value;
+  if (error && held) {
+    try {continued = await tools.video_studio({brief: input.brief, resume: true})} catch (failure) {recoveryError = String(failure)}
+  }
+  if (first) revised = await tools.revise_shot({index: 0, instruction: 'Keep the scene; shift to a lower camera angle'});
+  return {first, error, held, continued, recoveryError, revised};
+}`})
+  const images = ['image', 'input-preview', 'final-input-preview', 'missing-upload', 'unknown-upload'].includes(scenario)
+  const directory = scenario === 'image' ? await mkdtemp(join(tmpdir(), 'berry-higgsfield-film-')) : undefined
+  const calls: string[] = [], requests: any[] = [], renders: any[] = []
+  const jobs = new Map<string, number>()
+  let statusFailure = scenario === 'collect-failure'
+  const seedance = scenario === 'seedance' || scenario === 'invalid-bool'
+  const model = {id: seedance ? 'seedance_2_5' : 'kling3_0', output_type: 'video', parameters: seedance ? [
+    {name: 'duration', type: 'number', min: 4, max: 30}, {name: 'mode', type: 'string', options: ['t2v', 'omni_reference']},
+    {name: 'generate_audio', type: 'bool'}, {name: 'draft', type: 'bool'}] : [
+    {name: 'duration', type: 'number', min: 3, max: 15}, {name: 'mode', type: 'string', options: ['std', 'pro']},
+    {name: 'sound', type: 'string', options: ['on', 'off']}],
+  aspect_ratios: ['16:9'], medias: [{type: 'image', roles: ['start_image']}]}
+  const open = () => compose(directory ? join(directory, 'machine.sqlite') : new MemoryStore(), machine => {
+    const tool = (id: string, run: (input: any) => any): Binding => ({id, version: 'controlled', tool: {
+      definition: {name: id, description: 'Controlled external boundary'},
+      execute: async input => {calls.push(id); return {isError: false, content: await run(input)}}}})
+    const file = async (value: string) => ({$ref: await machine.retain(value)})
+    const wire = (value: any) => ({parts: [{text: JSON.stringify(value)}]})
+    const mcp = tool('studio-higgsfield.mcp', async input => {
+      assert.equal(input.server, 'higgsfield')
+      if (input.action === 'list') return wire({catalog: 'captured-catalog'})
+      assert.equal(input.catalog, 'captured-catalog')
+      if (input.action === 'describe') return wire({tool: {name: input.tool}, permitted: true})
+      assert.equal(input.action, 'call')
+      const args = JSON.parse(input.arguments); calls.push('provider:' + input.tool)
+      let output: any
+      if (input.tool === 'models_explore') output = model
+      else if (input.tool === 'media_upload') output = {uploads: [{method: 'PUT', media_id: 'uploaded-reference',
+        upload_url: 'https://upload.example.com/original', content_type: 'image/png'}]}
+      else if (input.tool === 'media_confirm') {
+        assert.equal(args.media_id, 'uploaded-reference'); output = {results: [{media_id: args.media_id, status: 'uploaded'}]}
+      } else if (input.tool === 'generate_video') {
+        assert.equal(args.params.model, model.id); assert.equal(args.params.use_unlim, false)
+        if (seedance) {assert.equal(args.params.generate_audio, false); assert.equal(args.params.draft, false)}
+        if (images) assert.deepEqual(args.params.medias, [{value: 'uploaded-reference', role: 'start_image'}])
+        if (args.params.get_cost) output = {cost: {credits: 2, credits_exact: 2}}
+        else {
+          requests.push(args)
+          if (scenario === 'unknown-submit') throw Error('Original submission reply lost')
+          const id = 'original-job-' + requests.length; jobs.set(id, 0)
+          output = {results: [{id, model: model.id, type: 'video', status: 'queued'}]}
+        }
+      } else if (input.tool === 'job_status') {
+        assert.ok(jobs.has(args.jobId), 'Only the original admitted job is observed')
+        if (statusFailure) {statusFailure = false; throw Error('Original status observation failed')}
+        const observed = jobs.get(args.jobId)!; jobs.set(args.jobId, observed + 1)
+        const preview = scenario === 'final-input-preview' || scenario === 'input-preview' && !observed
+        output = {generation: {id: scenario === 'foreign-job' ? 'different-job' : args.jobId,
+          model: scenario === 'foreign-model' ? 'different-model' : model.id, type: preview ? 'image' : 'video',
+          status: scenario === 'failed-job' ? 'failed' : observed || scenario === 'final-input-preview' ? 'completed' : 'in_progress',
+          ...(preview ? {results: {previewSource: 'input', rawUrl: 'https://image.example.com/input.png'}}
+            : observed ? {results: {rawUrl: 'https://video.example.com/' + args.jobId}} : {})}}
+      } else throw Error('Unexpected provider operation: ' + input.tool)
+      return wire({result: {structuredContent: output, isError: false}})
+    })
+    const bindings = [...instanceTools(machine), mcp,
+      ...(scenario === 'missing-upload' ? [] : [tool('upload_file', input => {
+        assert.ok(input.file.$ref)
+        if (scenario === 'unknown-upload') throw Error('Upload reply lost after original dispatch')
+        return {accepted: true, status: 200}
+      })]),
+      tool('download_file', async input => ({file: await file(input.url), mediaType: 'video/mp4'})),
+      tool('read_file', () => ({mediaType: 'image/png', filename: 'frame.png'})),
+      tool('plan_film', () => {throw Error('Supplied plan must remain exact')}),
+      tool('prepare_image', input => ({request: input})), tool('generate_image', async () => ({file: await file('generated-frame-' + calls.length)})),
+      tool('video.clip', () => {throw Error('Higgsfield selection cannot fall back to another provider')}),
+      tool('video.collect', () => {throw Error('Another provider cannot collect this job')}),
+      tool('video.music', async () => ({assets: [{file: await file('original-music')}]})),
+      tool('video.probe', () => ({streams: [{codec_type: 'audio'}], format: {duration: '30'}})),
+      tool('video.render', async input => {renders.push(input); return {file: await file('edit-' + renders.length), contact: await file('contact'), seconds: 8}}),
+      tool('inspect_edit', () => ({verdict: 'accept', replace: -1, observations: 'Controlled', instruction: ''}))]
+    const grants = bindings.map(binding => binding.id).concat('video_studio', 'revise_shot', 'higgsfield_clip', 'higgsfield_preflight')
+    const {memory, root} = importBundle(buildComposition(sources, 'witness', [], grants))
+    return loadComposition(ref => memory.get(ref), root, new ModelCatalog([]), bindings, grants, evaluator, false).bindings
+  }, 3)
+  let machine = await open()
+  t.after(async () => {await machine.close(); if (directory) await rm(directory, {recursive: true, force: true})})
+  const plan = {title: 'Film', style: 'Restrained cinematic light', character: 'Amber motif', music: 'Instrumental cue',
+    shots: [{seconds: 2, image: 'Wide city', motion: 'Slow pan', caption: 'Начало'}, {seconds: 6, image: 'Close motif', motion: 'Slow approach', caption: 'Свет'}]}
+  const id = await machine.start('witness', {brief: 'Сделай 8-секундный фильм', durationSeconds: 8, plan,
+    visualMode: images ? 'image_to_video' : 'text_to_video',
+    videoProvider: {kind: 'higgsfield', connection: 'studio-higgsfield.mcp', model: model.id, maxCredits: scenario === 'credit-cap' ? 3 : 20,
+      parameters: seedance ? {mode: 't2v', generate_audio: scenario === 'invalid-bool' ? 'false' : false, draft: false}
+        : {mode: 'pro', sound: scenario === 'invalid-parameter' ? true : 'off'}}}, machine.targets.map(target => target.id),
+  {calls: 600, steps: 1800, concurrency: 3, deadline: Date.now() + 45000})
+  const outcome = await machine.run(id)
+  assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
+  const value = outcome.content as any
+  if (scenario === 'invalid-parameter' || scenario === 'invalid-bool' || scenario === 'missing-upload') {
+    assert.ok(value.error); assert.equal(value.first, null); assert.equal(value.held, null)
+    assert.equal(calls.filter(name => name === 'video.music' || name === 'generate_image' || name === 'provider:generate_video').length, 0)
+  } else if (scenario === 'unknown-upload') {
+    assert.ok(value.error); assert.ok(value.recoveryError)
+    assert.equal(value.held.pending.higgsfield.phase, 'uploading')
+    assert.equal(calls.filter(name => name === 'upload_file').length, 1)
+    assert.equal(requests.length, 0); assert.equal(renders.length, 0)
+  } else if (['final-input-preview', 'foreign-job', 'foreign-model'].includes(scenario)) {
+    assert.ok(value.error); assert.ok(value.recoveryError)
+    assert.equal(requests.length, 1); assert.equal(value.held.pending.higgsfield.jobId, 'original-job-1')
+    assert.equal(calls.filter(name => name === 'download_file').length, 0)
+    assert.equal(renders.length, 0)
+  } else if (scenario === 'failed-job') {
+    assert.ok(value.error); assert.ok(value.recoveryError)
+    assert.equal(requests.length, 1); assert.equal(value.held.pending.higgsfield.jobId, 'original-job-1')
+    assert.equal(value.held.pending.higgsfield.status, 'failed'); assert.equal(renders.length, 0)
+  } else if (scenario === 'unknown-submit') {
+    assert.ok(value.error); assert.ok(value.recoveryError)
+    const trace = await machine.observe(id, {signal: AbortSignal.timeout(5000), limit: 128})
+    assert.match(JSON.stringify(trace), /no confirmed job ID/)
+    assert.equal(value.held.pending.higgsfield.phase, 'submitting'); assert.equal(requests.length, 1); assert.equal(renders.length, 0)
+    assert.equal(value.held.higgsfieldCredits, 2, 'An unknown charge keeps its reservation')
+  } else if (scenario === 'credit-cap') {
+    assert.ok(value.error); assert.ok(value.recoveryError)
+    const trace = await machine.observe(id, {signal: AbortSignal.timeout(5000), limit: 128})
+    assert.match(JSON.stringify(trace), /credit allowance/)
+    assert.equal(requests.length, 1); assert.equal(value.held.shots.length, 1)
+  } else {
+    const result = value.first ?? value.continued
+    assert.ok(result, JSON.stringify(value)); assert.equal(result.seconds, 8)
+    assert.deepEqual(result.project.plan, plan)
+    assert.equal(requests.length, scenario === 'collect-failure' ? 2 : 3)
+    assert.deepEqual(requests.slice(0, 2).map(input => input.params.duration), [seedance ? 4 : 3, 6])
+    assert.equal(calls.filter(name => name === 'video.music').length, 1)
+    assert.deepEqual(renders[0].shots.map((shot: any) => shot.seconds), [2, 6])
+    if (value.revised) {
+      assert.deepEqual(renders[0].music, renders[1].music)
+      assert.deepEqual(renders[0].shots[1], renders[1].shots[1])
+      assert.notDeepEqual(renders[0].shots[0].file, renders[1].shots[0].file)
+    }
+    assert.equal(calls.filter(name => name === 'upload_file').length, images ? 3 : 0)
+    const dispatched = calls.length
+    if (directory) {await machine.close(); machine = await open()}
+    assert.deepEqual(await machine.run(id), outcome); assert.equal(calls.length, dispatched)
+  }
+})

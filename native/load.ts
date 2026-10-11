@@ -161,7 +161,29 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
     // binding. No host lookup, live catalog fetch or new reader capability.
     const documented = dynamic?.permissions ?? permissions
     const documentTools = dynamic ? [...tools].sort((a, b) => compare(a.id, b.id)) : tools
-    const documents = documentTools.flatMap(binding => 'tool' in binding && documented.includes(binding.id) && binding.tool.content ? [binding.tool.content] : [])
+    let documents = documentTools.flatMap(binding => 'tool' in binding && documented.includes(binding.id) && binding.tool.content ? [binding.tool.content] : [])
+    // A granted Tool's documentation can be read without calling that Tool, so
+    // its Target need not occur in the accepted preparation's callable bindings.
+    // Reconstruct the original Content root from installed immutable snapshots;
+    // matching the whole recorded root never replaces a callable Target or grant.
+    const authored = address(source.routines)
+    const contentRoots = new Set([...captures.values()].flatMap(value => isObject(value)
+      && value.implementation === 'routine-v1' && typeof value.content === 'string' && Array.isArray(value.routines)
+      && value.routines.every(item => isObject(item) && item.source !== undefined)
+      && address(value.routines.map(item => (item as {source: Json}).source)) === authored ? [value.content] : []))
+    const rootsFor = (items: typeof documents) => [reference(ref), ...items.map(document => reference(document.root)), ...[...(dynamic?.values.keys() ?? [])].map(reference)]
+    const rootFor = (items: typeof documents) => {const roots = rootsFor(items); return roots.length > 1 ? address(roots) : ref}
+    if (contentRoots.size && !contentRoots.has(rootFor(documents))) {
+      let alternatives: (typeof documents)[] = [[]]
+      for (const document of documents) {
+        const versions = [...new Map([document, ...document.retained ?? []].map(item => [item.root, item])).values()]
+        if (alternatives.length * versions.length > 256) throw new UnavailableBinding('Retained documentation snapshot allowance exceeded')
+        alternatives = alternatives.flatMap(items => versions.map(version => [...items, version]))
+      }
+      const matching = alternatives.filter(items => contentRoots.has(rootFor(items)))
+      if (matching.length !== 1) throw new UnavailableBinding('Retained composition documentation is unavailable or ambiguous')
+      documents = matching[0]!
+    }
     const values = new Map<string, Json>()
     if (dynamic) {
       for (const [ref, value] of dynamic.values) capturedValues.set(ref, value)
@@ -176,7 +198,7 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
       if (address(value) !== id) throw new Error('Tool documentation does not match its address')
       values.set(id, value)
     }
-    const roots = [reference(ref), ...documents.map(document => reference(document.root)), ...[...(dynamic?.values.keys() ?? [])].map(reference)]
+    const roots = rootsFor(documents)
     const contentRoot = roots.length > 1 ? address(roots) : ref
     if (roots.length > 1) values.set(contentRoot, roots)
     const reader = new Content(id => values.has(id) ? values.get(id)! : read(id), contentRoot)

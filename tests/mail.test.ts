@@ -68,6 +68,7 @@ test('mail custody, exact outgoing attachments, raw incoming evidence and provid
   const requests: {url: string; headers: unknown; body?: string}[] = []
   let fail = false
   const http: WebReader = {read: async (url, _, __, options = {}) => {
+    assert.ok(options.body === undefined || typeof options.body === 'string', 'Mail requests carry JSON, not binary uploads')
     requests.push({url, headers: options.headers, ...(options.body ? {body: options.body} : {})})
     assert.equal(options.redirects, false)
     if (fail) throw new Error('Connection lost after submission')

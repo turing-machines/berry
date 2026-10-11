@@ -19,7 +19,7 @@ import {hostAgentLoader, installHostAgent} from './host-agent.ts'
 // Actual authored conversation and production/revision routines. A controlled
 // media boundary stays blocked until another conversation message releases it.
 export async function videoStudioAsyncFixture(fail = false) {
-  const sources = await Promise.all(['conversation', 'main', 'revise_shot', 'project', 'inspect_edit'].map(name =>
+  const sources = await Promise.all(['conversation', 'studio_request', 'main', 'revise_shot', 'project', 'inspect_edit'].map(name =>
     readFile(new URL('../../bundles/video-studio/' + name + '.md', import.meta.url), 'utf8')))
   sources.push(await readFile(new URL('../../bundles/environment/machine_environment.md', import.meta.url), 'utf8'))
   const requests: GenerationInput[] = [], media: string[] = [], notifications: unknown[] = []
@@ -50,6 +50,7 @@ export async function videoStudioAsyncFixture(fail = false) {
   }
   const descriptor: GenerationDescriptor = {connection: 'model', version: '1', provider: 'controlled', id: 'video-chat', operation: 'generation',
     interaction: 'stream', input_modalities: ['text', 'image'], output_modalities: ['text'], tools: true, structured_output: true,
+    tool_choice: ['auto', 'none', 'allowed_tools'],
     port: {input: false, output: true, limits: {messages: 128, bytes: 65536, pending: 1}},
     context_length: 100000, max_output_tokens: 4096, settings: {type: 'object', properties: {max_output_tokens: {type: 'integer'}}, additionalProperties: false},
     defaults: {max_output_tokens: 4096}, pricing: null, source: 'Controlled async witness', observed_at: '2026-10-09'}
@@ -62,7 +63,10 @@ export async function videoStudioAsyncFixture(fail = false) {
       components: async () => [], observations: () => [], harnesses: async () => undefined, now: () => Date.now()}),
       ...instanceTools(machine), contextTool({atCall: machine.queries.atCall.bind(machine.queries),
       value: machine.value.bind(machine), describeState: machine.describeState.bind(machine)}),
-      tool('plan_film', () => plan), tool('restore_project', () => {throw Error('Unexpected restore')}), tool('open_review', () => ({})),
+      tool('higgsfield_clip', () => {throw Error('Unexpected video provider change')}),
+      tool('higgsfield_preflight', () => {throw Error('Unexpected provider preflight')}),
+      tool('plan_film', () => plan), tool('restore_project', () => {throw Error('Unexpected restore')}),
+      tool('replace_pending_image', () => {throw Error('Unexpected replacement')}), tool('open_review', () => ({})),
       tool('inspect_file', () => {throw Error('Unexpected attachment read in production-only witness')}),
       tool('video.music', () => {media.push('music'); return asset('music')}), tool('prepare_image', () => {throw Error('Unexpected image selection')}), tool('generate_image', () => {throw Error('Unexpected image')}),
       tool('video.collect', () => {throw Error('Unexpected collection')}),
@@ -78,7 +82,7 @@ export async function videoStudioAsyncFixture(fail = false) {
       tool('video.render', async () => ({file: {$ref: await machine.retain('edit-' + ++rendering)}, contact: {$ref: await machine.retain('contact')}, seconds: 6, samples: []})),
       tool('read_file', input => input.length ? {base64: 'AQ=='} : {bytes: 1}),
       tool('review_film', () => {reviews++; return {verdict: 'accept', replace: -1, observations: 'Controlled', instruction: ''}})]
-    const grants = [...catalog.bindings, ...bindings].map(item => item.id).concat('video_studio', 'revise_shot', 'inspect_project', 'inspect_edit')
+    const grants = [...catalog.bindings, ...bindings].map(item => item.id).concat('studio_request', 'video_studio', 'revise_shot', 'inspect_project', 'inspect_edit')
     const {memory, root} = importBundle(buildComposition(sources.map((content, index) => ({path: index + '.md', content})), 'studio', [], grants))
     return loadComposition(ref => memory.get(ref), root, catalog, bindings, grants, evaluator, false).bindings
   }, 4, {load: hostAgentLoader})

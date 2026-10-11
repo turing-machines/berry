@@ -203,7 +203,8 @@ test('search providers normalize results and refuse challenges/malformed replies
   assert.deepEqual((await new DuckDuckGoSearch('search', reader(reply('<div class="no-results">Nothing</div>'))).search('test', 10, signal())).results, [])
   const http: WebReader = {async read(url, _max, _signal, options) {
     assert.equal(url, 'https://google.serper.dev/search'); assert.equal(options!.headers!['x-api-key'], 'test-key')
-    assert.equal(options!.redirects, false); assert.deepEqual(JSON.parse(options!.body!), {q: 'test', num: 1})
+    assert.equal(options!.redirects, false); assert.ok(typeof options!.body === 'string')
+    assert.deepEqual(JSON.parse(options!.body), {q: 'test', num: 1})
     return reply(JSON.stringify({organic: [{link: 'https://example.com', title: 'Example', snippet: 'Source', date: 'Today'}], answerBox: {answer: '42', link: 'https://example.com'}}), 'application/json')
   }}
   const response = await new SerperSearch('search', http, {secret: 'KEY', version: 'r1', custody: {version: 'custody', async use() {return {value: 'test-key', version: 'r1'}}}}).search('test', 1, signal())

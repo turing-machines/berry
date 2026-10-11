@@ -33,6 +33,8 @@ for (const scenario of [
     const asset = async (kind: string) => {generations.push(kind); return {assets: [{file: {$ref: await machine.retain(kind + generations.length)}}]}}
     const bindings = [
       ...instanceTools(machine),
+      tool('higgsfield_clip', () => {throw Error('Unexpected video provider change')}),
+      tool('higgsfield_preflight', () => {throw Error('Unexpected provider preflight')}),
       tool('plan_film', input => {assert.equal(input.durationSeconds, seconds); return plan}),
       tool('prepare_image', input => ({profile: 'sunburst_final', request: {prompt: input.prompt, ...(input.reference ? {reference: input.reference} : {})}})),
       tool('generate_image', async () => {const result = await asset('image'); return {file: result.assets[0]!.file}}),

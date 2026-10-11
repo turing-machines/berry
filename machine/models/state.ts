@@ -13,7 +13,10 @@ export type ModelTurn = Readonly<{
 }>
 export type ModelContext = Readonly<{
   turns: readonly (ModelTurn & Readonly<{results: GenerationTurn['results']}>)[]
-  pending: ModelTurn
+  pending?: ModelTurn
+  // Before inference, an ordinary configuration child sees the original
+  // messages being prepared, without inventing a model response or turn ID.
+  messages?: NonNullable<GenerationTurn['messages']>
 }>
 export type ModelState = Readonly<{
   context?: ModelContext
@@ -22,7 +25,7 @@ export type ModelState = Readonly<{
 
 export function readModelContext(value: Json): ModelContext {
   const context = (value as ModelState | null)?.context
-  if (!context || !Array.isArray(context.turns) || !context.pending) throw new Error('Caller has no public model context')
+  if (!context || !Array.isArray(context.turns) || !context.pending && !Array.isArray(context.messages)) throw new Error('Caller has no public model context')
   return context
 }
 
