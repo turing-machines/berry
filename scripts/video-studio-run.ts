@@ -1,3 +1,4 @@
+import {modelDefaults} from '../composition/model-defaults.ts'
 import assert from 'node:assert/strict'
 import {mkdtemp, mkdir, writeFile, readFile as readText} from 'node:fs/promises'
 import {resolve, join} from 'node:path'
@@ -38,12 +39,12 @@ assert.ok(ffmpegPackage, 'The installed FFmpeg implementation must be published 
 if (mode !== 'collect' && (!ffmpeg || !ffprobe)) throw new Error('Set VIDEO_FFMPEG and VIDEO_FFPROBE to explicit executable paths')
 const grants = mode === 'collect' ? ['gemini-media.collect'] : mode === 'render' ? ['ffmpeg.render'] : [
   'get_instance_state', 'set_instance_state', 'get_context', 'read_file', 'inspect_file', 'inspect_services', 'replace_service',
-  ...Object.values(videoStudioConnections), 'openrouter-jev', 'openrouter-grok-4.7', 'openrouter-grok-4.7-stream']
+  ...Object.values(videoStudioConnections), modelDefaults.classification, modelDefaults.generation.request, modelDefaults.generation.stream]
 await writeFile(join(directory, 'assembly.yaml'), stringify({entry: null,
   capabilities: ['get_instance_state', 'set_instance_state', 'get_context'], permissions: [],
   packages: {'berry/vault': {version: '1'}, 'berry/retained-files': {version: '2'},
     ...(mode === 'collect' ? {} : {'berry/local-computer': {version: '2'}, [ffmpegPackage.slice(0, ffmpegPackage.lastIndexOf('@'))]: {version: ffmpegPackage.slice(ffmpegPackage.lastIndexOf('@') + 1), dependencies: {computer: 'computer'}, config: {ffmpeg, ffprobe}}}),
-    ...(live ? {'berry/openrouter': {version: '2'}} : {})}, models: {preference: live ? ['openrouter-grok-4.7'] : []},
+    ...(live ? {'berry/openrouter': {version: '2'}} : {})}, models: {preference: live ? [modelDefaults.generation.request] : []},
   limits: {calls: 160, steps: 640, concurrency: 2, timeout: 3600000}}))
 const declaration = await buildAssembly(join(directory, 'assembly.yaml'))
 const open = async () => {

@@ -29,7 +29,8 @@ test('Cloud Chat prepares the complete tool catalog and immutable image parts wi
 test('Cloud Chat streams text, retains native function continuation and recovers through GET without another dispatch', async () => {
   let accepted: ChatSubmission | undefined, complete = true
   const methods: string[] = [], emitted: {id: string; content?: unknown}[] = []
-  const source = frame({role: 'assistant', content: 'Retained 🌍'})
+  const reasoning = {type: 'reasoning.encrypted', format: 'xai-responses-v1', id: 'original', index: 0, data: 'opaque-ciphertext'}
+  const source = frame({role: 'assistant', content: 'Retained 🌍', reasoning_details: [reasoning]})
     + frame({tool_calls: [{index: 0, type: 'function', id: 'tool-call', function: {name: 'record', arguments: '{"value":'}}]})
     + frame({tool_calls: [{index: 0, function: {arguments: '7}'}}]}, 'tool_calls') + 'data: [DONE]\n\n'
   const client = new GatewayClient('https://cloud.example', enrollmentId, async () => 'x'.repeat(43), async (_url, init) => {
@@ -62,6 +63,10 @@ test('Cloud Chat streams text, retains native function continuation and recovers
     results: [{id: 'tool-call', outcome: {status: 'completed', content: 'Recorded.'}}]}]}, descriptor.defaults) as {input: string}).input)
   assert.equal(continuation.messages[2].tool_calls[0].function.arguments, '{"value":7}')
   assert.equal(continuation.messages[3].role, 'tool')
+  assert.deepEqual(continuation.messages[2].reasoning_details, [reasoning], 'The next request preserves the exact opaque provider continuation')
+  assert.throws(() => model.prepare({...request, tools, turns: [{response: content,
+    results: [{id: 'tool-call', outcome: {status: 'completed', content: 'Recorded.'}}]}]}, descriptor.defaults, true), /reasoning|context/i,
+    'Editing retained context cannot silently replay signed or encrypted reasoning')
   complete = false
   assert.equal(await model.recover(prepared, call), undefined)
   assert.equal(methods.filter(method => method === 'POST').length, 1)

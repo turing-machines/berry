@@ -1,10 +1,10 @@
 models:
   preference:
-    - openrouter-grok-4.7-stream
+    - '@models.generation.stream'
 entry: berry/text
 permissions:
   - word-count
-  - openrouter-grok-4.7-stream
+  - '@models.generation.stream'
 limits:
   calls: 8
   steps: 16

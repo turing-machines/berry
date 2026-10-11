@@ -1,3 +1,6 @@
+import {OpenRouterComponent} from '../../components/openrouter/component.ts'
+import {AnthropicComponent} from '../../components/anthropic/component.ts'
+import {describeModels} from '../../composition/models.ts'
 import {History} from '../../machine/history/history.ts'
 import {BundleStore} from '../../adapters/stores/bundle.ts'
 import {readEvent} from '../../machine/control/events.ts'
@@ -10,7 +13,7 @@ import type {Grader, Grade} from '../scenario.ts'
 // replays a Machine nor treats a failed intermediate call as a failed task.
 export function trajectoryGrader(historyName = 'history.bundle', modelProfile?: readonly string[]): Grader {
   return {
-    id: 'trajectory', version: modelProfile ? '3-deepseek-resource-attempts' : '2-resource-attempts', required: true,
+    id: 'trajectory', version: modelProfile ? '4-configured-model-resource-attempts' : '2-resource-attempts', required: true,
     async assess(evidence, signal) {
       const entry = evidence.index.entries.find(entry => entry.name === historyName)
       if (!entry) throw new Error('History evidence is missing')
@@ -54,8 +57,9 @@ export function trajectoryGrader(historyName = 'history.bundle', modelProfile?: 
             const content = outcome?.status === 'completed' && isObject(outcome.content) ? outcome.content : undefined
             const reported = content && isObject(content.metadata) ? content.metadata.model : undefined
             if (!modelProfile.includes(call.target.id)) mismatches++
-            if (content && (typeof reported !== 'string' || !(call.target.definition.name === 'generate'
-              ? /^deepseek\/deepseek-v4\.1-flash(?:-\d{8})?$/ : /^typesafe\/jev-1\.13(?:-\d{8})?$/).test(reported))) mismatches++
+            const descriptor = describeModels([new OpenRouterComponent(), new AnthropicComponent()]).models.find(item => item.connection === call.target!.id)
+            if (content && (!descriptor || typeof reported !== 'string' || !(reported === descriptor.id
+              || reported.startsWith(descriptor.id + '-') && /^\d{8}$/.test(reported.slice(descriptor.id.length + 1))))) mismatches++
             observedModels.add(`${call.target.id}: ${typeof reported === 'string' ? reported : 'no completed provider model observation'}`)
           }
           if (outcome && outcome.status !== 'completed') {
@@ -83,7 +87,7 @@ export function trajectoryGrader(historyName = 'history.bundle', modelProfile?: 
           for (const observed of observedModels) findings.push({summary: 'Model observation: ' + observed, layer: 'provider', confidence: 'observed', evidence: [historyName]})
         }
         return {status: mismatches ? 'fail' : 'pass', explanation: 'Complete retained call history was audited. Token totals include only reported counters; reasoning is not added to output. Findings do not infer root causes or task failure.'
-          + (modelProfile ? ` The required OpenRouter DeepSeek Flash / Jev profile has ${mismatches} mismatched connection or completed model observations.` : ''),
+          + (modelProfile ? ` The configured generation / classification profile has ${mismatches} mismatched connection or completed model observations.` : ''),
           evidence: [historyName], metrics, findings}
       } finally { await history.close() }
     },

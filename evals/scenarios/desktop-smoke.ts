@@ -1,3 +1,4 @@
+import {modelDefaults} from '../../composition/model-defaults.ts'
 import {trajectoryGrader} from '../graders/trajectory.ts'
 import {randomBytes} from 'node:crypto'
 import {join} from 'node:path'
@@ -29,7 +30,7 @@ export default scenario({
     secrets.admit('vault', 'Evaluation Vault', vault)
     context.defer('account-vault', async () => {await vault.close()})
     const permissions = new MachinePermissions(fixture.machine.state!)
-    await permissions.initialize(['openrouter-grok-4.7'])
+    await permissions.initialize([modelDefaults.generation.request])
     const account = new CloudAccount({clock, machineId: fixture.machine.id, permissions,
       namespace: 'component:' + address(['cloud', 'account']).slice(7), state: new ComponentAccess(fixture.machine, clock, 'cloud').state,
       stores: () => secrets.snapshot(), credentials: secrets.manage('Desktop evaluation', [{name: 'BERRY_CLOUD', destination: 'cloud:cloud'}])},

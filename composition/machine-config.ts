@@ -1,3 +1,4 @@
+import {modelConnection, modelDefaults, readModelRoles} from './model-defaults.ts'
 import {readPackageMetadata} from '../machine/package.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
 import {immutable, type Json} from '../machine/memory/value.ts'
@@ -6,7 +7,7 @@ import {validateLimits, type Limits, type ChildLimits} from '../machine/control/
 
 export type PackageRequest = Readonly<{package: string; id?: string; config?: Json;
   enabled?: boolean; dependencies?: Readonly<Record<string, string>>; trusted?: boolean}>
-export type HostConfiguration = Readonly<{packages: readonly (PackageRequest & Readonly<{content?: Reference; component?: Reference}>)[]; capabilities?: readonly string[]; limits?: ChildLimits}>
+export type HostConfiguration = Readonly<{packages: readonly (PackageRequest & Readonly<{content?: Reference; component?: Reference}>)[]; capabilities?: readonly string[]; limits?: ChildLimits; models?: NonNullable<MachineConfig['models']>}>
 
 // Platform conditions belong to authoring configuration and are resolved once.
 // Saved selections contain concrete packages; reopening never reselects a backend.
@@ -70,7 +71,17 @@ export function readMachineConfig(value: unknown, platform: string): MachineConf
     return readPackageRequests([{package: name + '@' + version, ...settings}], platform).map(request => ({...request,
       ...(source === undefined ? {} : {source: source as string})}))
   })
-  const data = {...value, entry: value.entry ?? null, packages} as unknown as MachineConfig
+  const authoredModels = value.models
+  if (authoredModels !== undefined && (!isObject(authoredModels) || !hasKeys(authoredModels, ['preference'], ['roles']))) throw new Error('Invalid authored model policy')
+  const roles = isObject(authoredModels) && authoredModels.roles !== undefined ? readModelRoles(authoredModels.roles) : modelDefaults
+  const resolve = (items: unknown) => {
+    if (!strings(items)) throw new Error('Machine selections require unique nonempty names')
+    // A role may select a connection already present as an optional explicit
+    // choice. Resolve that overlap once, without accepting duplicate authoring.
+    return [...new Set(items.map(item => modelConnection(item, roles)))]
+  }
+  const data = {...value, entry: value.entry ?? null, packages, permissions: resolve(value.permissions),
+    ...(isObject(authoredModels) ? {models: {preference: resolve(authoredModels.preference)}} : {})} as unknown as MachineConfig
   validateMachineConfiguration(data)
   if (data.entry?.includes('#')) throw new Error('Machine entry names one package, without a separate agent id')
   if (data.models !== undefined) readModelPreference(data.models)
@@ -78,6 +89,6 @@ export function readMachineConfig(value: unknown, platform: string): MachineConf
 }
 
 export function readModelPreference(value: unknown): NonNullable<MachineConfig['models']> {
-  if (!isObject(value) || !hasKeys(value, ['preference']) || !strings(value.preference)) throw new Error('Invalid assembly model preference')
+  if (!isObject(value) || !hasKeys(value, ['preference']) || !strings(value.preference) || value.preference.some(id => id.startsWith('@'))) throw new Error('Invalid assembly model preference')
   return immutable(value) as NonNullable<MachineConfig['models']>
 }

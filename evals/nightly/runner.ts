@@ -266,7 +266,7 @@ export async function runNight(plan: NightPlan, directory: string, environment: 
         const trialController = new AbortController()
         const done = runTrial(plan.source, item.directory, {scenario: item.scenario, input: item.input ?? {},
           environment, signal: AbortSignal.any([controller.signal, trialController.signal]), timeoutMs: Math.min(available, 7200000), requireIsolation: true,
-          executionProfile: {models: 'grok-4.7', budgetUSD},
+          executionProfile: {models: 'configured', budgetUSD},
           ...(plan.docker ? {docker: plan.docker} : {}),
           ...(plan.browser ? {browserDirectory: plan.browser.directory} : {}),
           ...(item.boundary === 'desktop' && runtime ? {runtime} : {})})

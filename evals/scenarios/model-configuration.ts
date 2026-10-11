@@ -1,3 +1,4 @@
+import {modelDefaults} from '../../composition/model-defaults.ts'
 import assert from 'node:assert/strict'
 import {stringify} from 'yaml'
 import {scenario} from '../scenario.ts'
@@ -42,7 +43,7 @@ export default scenario({id: 'model-configuration', version: '1', boundary: 'api
     assert.equal(calls.calls.filter(call => call.name === 'record_marker').length, 1)
     const owners = await Promise.all(view.calls.filter(call => call.target?.definition.name === 'worker').map(call => driver.api.inspect(call.childId!, context.signal)))
     assert.deepEqual(owners.map(owner => owner.calls.filter(call => call.target?.definition.name === 'generate').at(-1)!.target!.id),
-      ['openrouter-grok-4.7', 'openrouter-grok-4.7-stream'])
+      [modelDefaults.generation.request, modelDefaults.generation.stream])
     await context.evidence.json('configuration', {view, calls, owners})
     await driver.reopen()
     assert.deepEqual((await driver.api.inspect(execution, context.signal)).outcome, view.outcome)

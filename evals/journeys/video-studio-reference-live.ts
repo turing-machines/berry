@@ -1,3 +1,4 @@
+import {modelDefaults} from '../../composition/model-defaults.ts'
 import assert from 'node:assert/strict'
 import {copyFile, constants, stat, readFile} from 'node:fs/promises'
 import {createReadStream} from 'node:fs'
@@ -111,7 +112,7 @@ export async function configureReferenceMachine(session: DesktopSession, input: 
     const authorization = await api.resource(view.resource, signal) as {connections: {status: string}[]}
     assert.equal(authorization.connections[0]?.status, 'ready')
   }
-  const permissions = [...new Set([...components.permissions.selected.permissions, 'read_file', 'openrouter-jev', ...Object.values(connections),
+  const permissions = [...new Set([...components.permissions.selected.permissions, 'read_file', modelDefaults.classification, ...Object.values(connections),
     ...(input.higgsfield ? ['higgsfield.mcp', 'upload_file', 'download_file'] : [])])]
   await api.resource('components', signal, {action: 'permissions', version: components.permissions.selected.version, permissions})
   await session.close(); await session.launch(undefined, {credentials: false}); await session.attachLocal()

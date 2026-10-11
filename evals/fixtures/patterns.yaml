@@ -1,9 +1,9 @@
 models:
   preference:
-    - openrouter-jev
+    - '@models.classification'
 entry: berry/authoring
 permissions:
-  - openrouter-jev
+  - '@models.classification'
 limits:
   calls: 16
   steps: 32

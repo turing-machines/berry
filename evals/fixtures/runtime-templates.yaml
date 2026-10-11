@@ -1,14 +1,14 @@
 models:
   preference:
-    - openrouter-grok-4.7
-    - openrouter-jev
+    - '@models.generation.request'
+    - '@models.classification'
 entry: eval/runtime-templates
 permissions:
   - get_context
   - get_instance_state
   - set_instance_state
-  - openrouter-grok-4.7
-  - openrouter-jev
+  - '@models.generation.request'
+  - '@models.classification'
 limits:
   calls: 32
   steps: 64

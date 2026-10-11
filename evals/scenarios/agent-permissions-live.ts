@@ -1,8 +1,12 @@
+import {OpenRouterComponent} from '../../components/openrouter/component.ts'
+import {modelDefaults} from '../../composition/model-defaults.ts'
 import assert from 'node:assert/strict'
 import {scenario} from '../scenario.ts'
 import {DesktopDriver} from '../drivers/desktop.ts'
 import {trajectoryGrader} from '../graders/trajectory.ts'
 import {permissionSubjects, permissionModels} from '../fixtures/permission-conversation.ts'
+
+const generationModel = new OpenRouterComponent().describe().models.find(model => model.connection === modelDefaults.generation.request)!.id
 
 export default scenario({id: 'agent-permissions-live', version: '1', boundary: 'desktop', modelMode: 'live',
   timeoutMs: 900000, evidenceBytes: 134217728,
@@ -19,7 +23,7 @@ export default scenario({id: 'agent-permissions-live', version: '1', boundary: '
   graders: [trajectoryGrader('desktop/permission-history.bundle'), {id: 'live-permission-journey', version: '1', required: true,
     async assess(evidence) {
       const result = await evidence.json<any>('desktop/result'), usage = await evidence.json<any>('desktop/usage')
-      const chatModel = result.model === 'grok' ? 'x-ai/grok-4.7' : result.model === 'opus' ? 'anthropic/claude-opus-5.5'
+      const chatModel = result.model === 'configured' ? generationModel : result.model === 'opus' ? 'anthropic/claude-opus-5.5'
         : result.model === 'haiku' ? 'anthropic/claude-haiku-4.5' : 'openai/gpt-6-luna'
       return {status: result.provider === 'live' && result.cases.length === (result.journey === 'duplex' ? 5 : 7) && result.cases.every((item: any) => item.passed)
         && result.effects.length === 0 && result.instances === 1 && result.errors.length === 0

@@ -1,11 +1,11 @@
 models:
   preference:
-    - openrouter-grok-4.7
-    - openrouter-jev
+    - '@models.generation.request'
+    - '@models.classification'
 entry: berry/support
 permissions:
-  - openrouter-grok-4.7
-  - openrouter-jev
+  - '@models.generation.request'
+  - '@models.classification'
 limits:
   calls: 16
   steps: 48

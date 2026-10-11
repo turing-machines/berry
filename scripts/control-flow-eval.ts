@@ -1,9 +1,10 @@
+import {modelDefaults} from '../composition/model-defaults.ts'
 import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import {AnthropicComponent} from '../components/anthropic/component.ts'
 import assert from 'node:assert/strict'
 import {readFileSync,readdirSync,writeFileSync,mkdirSync} from 'node:fs'
 import {join,resolve} from 'node:path'
-import {models} from '../composition/models.ts'
+import {models, describeModels} from '../composition/models.ts'
 import {compose} from '../composition/compose.ts'
 import {buildComposition} from '../native/build.ts'
 import {compositionLoader} from '../composition/native.ts'
@@ -21,12 +22,13 @@ const bytes=buildComposition(sources,'pipeline_start',['route_request','for_cond
 const bundle=join(directory,'composition.bundle.json');writeFileSync(bundle,bytes)
 const root=importBundle(bytes).root
 assert.ok(process.env.OPENROUTER_API_KEY,'OPENROUTER_API_KEY is required')
-const connections=['openrouter-deepseek-v4.1-flash','openrouter-jev']
+const descriptors=describeModels([new OpenRouterComponent()]).models
+const connections=[modelDefaults.generation.request,modelDefaults.classification]
 type Request={model:string;operation:string;status?:number;started:number;headersAt?:number;bodyBytes?:number;bodyFinished?:number;bodyError?:boolean}
 let requests:Request[]=[]
 const catalog=models([new OpenRouterComponent(), new AnthropicComponent()],{openrouter:process.env.OPENROUTER_API_KEY},async(url,init)=>{
   const body=JSON.parse(String(init?.body)),classification=body.questions!==undefined
-  assert.equal(body.model,classification?'typesafe/jev-1.13':'deepseek/deepseek-v4.1-flash')
+  assert.equal(body.model,descriptors.find(item=>item.connection===(classification?modelDefaults.classification:modelDefaults.generation.request))!.id)
   assert.ok(requests.length<32,'Provider call bound exceeded')
   const entry:Request={model:body.model,operation:classification?'classification':'generation',started:Date.now()};requests.push(entry)
   const response=await fetch(url,init);entry.status=response.status;entry.headersAt=Date.now()

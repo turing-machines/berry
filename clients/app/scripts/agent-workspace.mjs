@@ -20,6 +20,7 @@ try {
     name => page.screenshot({path: join(config.artifacts, name), fullPage: true}))
   expect(errors).toEqual([])
 } catch (error) {
+  writeFileSync(join(config.artifacts, 'feed.json'), JSON.stringify(await page.getByTestId('conversation-message').evaluateAll(rows => rows.map(row => ({id: row.dataset.messageId, position: row.dataset.position, text: row.textContent}))), null, 2))
   await page.screenshot({path: join(config.artifacts, 'failure.png'), fullPage: true}).catch(() => {})
   throw error
 } finally {writeFileSync(join(config.artifacts, 'page-errors.json'), JSON.stringify(errors, null, 2)); await browser.close()}

@@ -1,3 +1,4 @@
+import {modelDefaults} from '../composition/model-defaults.ts'
 import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import {AnthropicComponent} from '../components/anthropic/component.ts'
 import { developmentAccess } from '../composition/development.ts'
@@ -27,7 +28,7 @@ try {
     requests.push(JSON.parse(init!.body as string))
     return fetch(url, init)
   }
-  const grants = [process.env.BERRY_GENERATION_CONNECTION ?? 'openrouter-grok-4.7']
+  const grants = [process.env.BERRY_GENERATION_CONNECTION ?? modelDefaults.generation.request]
   const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], { openrouter: process.env.OPENROUTER_API_KEY }, send, grants)
   const directory = mkdtempSync(join(tmpdir(), 'berry-content-live-'))
   const path = join(directory, 'machine.sqlite'), options = { load: compositionLoader(catalog, grants, javascript) }

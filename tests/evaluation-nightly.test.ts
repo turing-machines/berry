@@ -59,15 +59,15 @@ test('capturing a prepared source excludes its predecessor receipt and verifies 
 test('evaluation selection pins generation and classification before compilation without changing shipped defaults', async () => {
   const directory = join(root, 'profile'); await mkdir(directory)
   const original = await readFile('assemblies/assistant/machine.yaml', 'utf8')
-  const output = await profileAssembly('assemblies/assistant/machine.yaml', directory, {models: 'grok-4.7', budgetUSD: '300'})
+  const output = await profileAssembly('assemblies/assistant/machine.yaml', directory, {models: 'configured', budgetUSD: '300'})
   const selected = parse(await readFile(output, 'utf8'))
   assert.deepEqual(selected.models.preference, [...nightlyConnections])
-  assert.ok(!selected.permissions.some((name: string) => name.includes('gpt-') || name.includes('claude')))
+  assert.ok(selected.permissions.filter((name: string) => name.startsWith('openrouter-') || name.startsWith('anthropic-')).every((name: string) => nightlyConnections.includes(name)))
   assert.deepEqual(selected.limits, parse(original).limits)
   assert.equal(await readFile('assemblies/assistant/machine.yaml', 'utf8'), original)
   assert.equal(await profileAssembly('assemblies/assistant/machine.yaml', directory, {budgetUSD: '5'}), 'assemblies/assistant/machine.yaml',
     'A spending limit alone must preserve the shipped models and assembly')
-  const builder = await profileAssembly('examples/machines/agent-builder/machine.yaml', directory, {models: 'grok-4.7', budgetUSD: '5'})
+  const builder = await profileAssembly('examples/machines/agent-builder/machine.yaml', directory, {models: 'configured', budgetUSD: '5'})
   assert.equal(parse(await readFile(builder, 'utf8')).packages['berry/agent-builder'].source,
     resolve('bundles/agent-builder/package.yaml'), 'Moving the evaluation configuration preserves the original explicit source')
 })
@@ -116,9 +116,9 @@ test('a captured Cloud client resolves its own immutable bytes instead of the li
 
 test('profile grading rejects another connection or another reported model even when the task completed', async () => {
   for (const [index, connection, model, expected] of [
-    [0, 'openrouter-deepseek-v4.1-flash', 'deepseek/deepseek-v4.1-flash', 'pass'],
-    [1, 'another-connection', 'deepseek/deepseek-v4.1-flash', 'fail'],
-    [2, 'openrouter-deepseek-v4.1-flash', 'another/model', 'fail'],
+    [0, 'openrouter-grok-4.7', 'x-ai/grok-4.7', 'pass'],
+    [1, 'another-connection', 'x-ai/grok-4.7', 'fail'],
+    [2, 'openrouter-grok-4.7', 'another/model', 'fail'],
   ] as const) {
     const fixture = await setup([program(({state, results}) => state === null
       ? {state: true, consume: [], calls: [{target: connection}]}
@@ -170,7 +170,7 @@ test('the actual worker keeps budget-only grading independent of an explicitly s
     for (const name of ['requests/audit', 'responses/audit', 'requests/correction', 'responses/correction']) await evidence.json(name, [])
     await evidence.seal()
   } finally {await fixture.control.close()}
-  for (const models of [undefined, 'grok-4.7'] as const) {
+  for (const models of [undefined, 'configured'] as const) {
     const report = await runTrial(source, join(root, 'worker-profile-' + (models ?? 'budget-only')),
       {scenario: 'evals/scenarios/assistant-work.ts', executionProfile: {budgetUSD: '1', ...(models ? {models} : {})}}, original)
     assert.deepEqual(report.errors, [])

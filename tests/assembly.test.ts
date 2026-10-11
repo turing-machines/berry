@@ -183,7 +183,7 @@ test('assembly paths remain relative; model preference retains ports without exp
   assert.ok(mixed.entry!.permissions.includes('text-report'))
   assert.ok(mixedMachine.targets.some(target => target.definition.name === 'language-report'))
   f.write({ ...data, models: { preference: ['missing', 'missing'] } })
-  await assert.rejects(() => f.load(), /Invalid assembly model preference/)
+  await assert.rejects(() => f.load(), /Invalid assembly model preference|unique nonempty names/)
   f.write({ ...data, permissions: ['openrouter-haiku-stream'] })
   await assert.rejects(() => f.open(installedBase.bindings, {openrouter: 'fixture'}), /not granted/)
   f.write({ ...data, entry: 'missing' })

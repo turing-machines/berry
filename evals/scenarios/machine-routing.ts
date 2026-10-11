@@ -1,3 +1,4 @@
+import {modelDefaults} from '../../composition/model-defaults.ts'
 import assert from 'node:assert/strict'
 import {readFile, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
@@ -64,7 +65,7 @@ export default scenario({id: 'machine-routing', version: '2', boundary: 'api', m
           temperature: request.temperature ?? null, maxOutputTokens: request.max_tokens ?? request.max_output_tokens ?? null,
           effort: request.reasoning_effort ?? request.reasoning?.effort ?? null})
         return response
-      }, [descriptor.connection, 'openrouter-jev'], undefined, [descriptor.connection, 'openrouter-jev'])
+      }, [descriptor.connection, modelDefaults.classification], undefined, [descriptor.connection, modelDefaults.classification])
       const peer = (id: string, description: string): Extract<Binding, {step: unknown}> => ({id, version: '1', definition: {name: id, description},
         port: {input: true, output: true, limits: {messages: 128, bytes: 1048576, pending: 16}},
         step: ({input, state, messages}) => {
@@ -79,7 +80,7 @@ export default scenario({id: 'machine-routing', version: '2', boundary: 'api', m
             updates: [{kind: 'message', content: {type: 'response.completed', response: {content: plan}}}], wait: true}
         }})
       const peers = [peer('atlas', 'Plan application projects and revise their plans'), peer('lyra', 'Translate text into other languages'), peer('iris', 'Create and revise original visual music films')]
-      const grants = [...communicationNames, 'get_context', 'get_machine', descriptor.connection, 'openrouter-jev', ...peers.map(p => p.id), 'route_request', 'route_choice']
+      const grants = [...communicationNames, 'get_context', 'get_machine', descriptor.connection, modelDefaults.classification, ...peers.map(p => p.id), 'route_request', 'route_choice']
       const policy = parse(front!)
       policy.model = {select: {operation: 'generation', interaction: descriptor.interaction}, max_output_tokens: 8192,
         ...(descriptor.settings.properties?.effort?.enum?.includes('low') ? {effort: 'low'} : {})}

@@ -1,8 +1,9 @@
 import type {Page, expect as Expect} from '../../clients/app/node_modules/@playwright/test/index.js'
 import {options, switchTo, startupView} from './client-navigation.ts'
+import {readFileSync} from 'node:fs'
 
 // One behavioral journey for Chromium and the packaged Windows renderer.
-export async function agentWorkspaceUI(page: Page, expect: typeof Expect, finishWork: () => Promise<void>, screenshot: (name: string) => Promise<unknown>) {
+export async function agentWorkspaceUI(page: Page, expect: typeof Expect, finishWork: () => Promise<void>, screenshot: (name: string) => Promise<unknown>, verifyExternal?: () => Promise<void>) {
   const main = page.locator('#workspace-main:visible').first(), dock = page.locator('#workspace-dock:visible').first()
   const composer = main.getByRole('textbox', {name: 'Message', exact: true})
   await composer.fill('Delegate website')
@@ -94,6 +95,63 @@ export async function agentWorkspaceUI(page: Page, expect: typeof Expect, finish
   await main.getByTestId('file-attachment').click()
   await expect(page.getByRole('button', {name: 'Download file', exact: true})).toBeVisible()
   await page.getByRole('button', {name: 'Close viewer', exact: true}).click()
+  let mediaRequests = 0, unavailable = false
+  const video = readFileSync(new URL('./attachment.mp4', import.meta.url))
+  await page.route('https://media.example.test/original.mp4', async route => {
+    mediaRequests++
+    await route.fulfill({status: 200, contentType: 'video/mp4', body: unavailable ? Buffer.from('Unavailable media') : video,
+      headers: {'cache-control': 'no-store', 'access-control-allow-origin': '*'}})
+  })
+  await composer.fill('Show media'); await composer.press('Enter')
+  const mediaChip = feed.frameLocator('iframe[title="original.mp4"]').getByTestId('catalog-reference')
+  await expect(mediaChip).toBeVisible()
+  expect(mediaRequests).toBe(0)
+  await verifyExternal?.()
+  await mediaChip.click()
+  const closeViewer = page.getByRole('button', {name: 'Close viewer', exact: true})
+  await expect(closeViewer).toBeVisible()
+  if (await page.evaluate(() => !!(window as unknown as {berry?: {chrome?: unknown}}).berry?.chrome)) {
+    const closeBounds = (await closeViewer.boundingBox())!, bar = (await page.locator('#window-bar').boundingBox())!
+    expect(closeBounds.y).toBeGreaterThanOrEqual(bar.y + bar.height)
+  }
+  await page.keyboard.press('Escape')
+  await expect(closeViewer).toHaveCount(0)
+  await mediaChip.click()
+  await page.getByTestId('viewer-background').click({position: {x: 3, y: 3}})
+  await expect(closeViewer).toHaveCount(0)
+  await mediaChip.click()
+  const modal = page.getByRole('dialog', {name: 'File viewer', exact: true})
+  const bounds = (await modal.boundingBox())!
+  await page.mouse.click(Math.max(1, bounds.x - 3), bounds.y + bounds.height / 2)
+  await expect(closeViewer).toHaveCount(0)
+  await mediaChip.click()
+  const player = page.locator('video[aria-label="original.mp4"]')
+  await expect.poll(() => player.evaluate((node: HTMLVideoElement) => node.readyState)).toBeGreaterThanOrEqual(2)
+  expect(await player.evaluate((node: HTMLVideoElement) => node.videoWidth)).toBe(128)
+  await player.evaluate((node: HTMLVideoElement) => {node.muted = true})
+  await player.click({position: {x: 22, y: (await player.boundingBox())!.height - 48}})
+  await expect(closeViewer).toBeVisible()
+  await expect.poll(() => player.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeGreaterThan(0)
+  await page.getByRole('button', {name: 'Open in side dock', exact: true}).click()
+  await expect(page.getByRole('button', {name: 'Expand viewer', exact: true})).toBeVisible()
+  await screenshot('attachment-video.png')
+  await page.keyboard.press('Escape')
+  await expect(closeViewer).toHaveCount(0)
+  const beforeReload = mediaRequests
+  await page.reload()
+  await expect(mediaChip).toBeVisible()
+  await expect(feed.getByTestId('conversation-message').filter({hasText: /^Show media/})).toHaveCount(1)
+  expect(mediaRequests).toBe(beforeReload)
+  await mediaChip.click()
+  await expect.poll(() => player.evaluate((node: HTMLVideoElement) => node.readyState)).toBeGreaterThanOrEqual(2)
+  await page.getByRole('button', {name: 'Close viewer', exact: true}).click()
+  unavailable = true
+  await mediaChip.click()
+  await expect(page.getByRole('alert').filter({hasText: 'This media could not be loaded'})).toBeVisible()
+  await page.getByRole('button', {name: 'Close viewer', exact: true}).click()
+  await feed.hover(); await page.mouse.wheel(0, -10000)
+  await expect.poll(async () => await chip.count() + await openSaved.count()).toBeGreaterThan(0)
+  if (await openSaved.count()) await openSaved.click()
   await chip.click()
   await finishWork()
   await expect(dock.getByText('Website ready and checked.', {exact: true})).toBeVisible()
@@ -106,5 +164,8 @@ export async function agentWorkspaceUI(page: Page, expect: typeof Expect, finish
   await page.getByRole('menuitem', {name: 'Close agent', exact: true}).click()
   await page.reload()
   await expect(dock).toHaveCount(0)
+  await feed.hover(); await page.mouse.wheel(0, -10000)
+  await expect.poll(async () => await chip.count() + await openSaved.count()).toBeGreaterThan(0)
+  if (await openSaved.count()) await openSaved.click()
   await expect(chip).toBeVisible()
 }

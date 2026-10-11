@@ -1,3 +1,4 @@
+import {modelDefaults} from '../../composition/model-defaults.ts'
 import {writeFile} from 'node:fs/promises'
 import {join, resolve} from 'node:path'
 import {stringify} from 'yaml'
@@ -9,7 +10,7 @@ import type {Execution} from '../../clients/shared/api.ts'
 import {classifiers, labelNames, sources, tasks, type LabelName} from '../fixtures/task-labels.ts'
 import {isObject} from '../../utils/object.ts'
 
-const classifier = 'openrouter-jev'
+const classifier = modelDefaults.classification
 const root = resolve(import.meta.dirname, '../..')
 type Run = Readonly<{task: string; label: LabelName; execution: string; evidence: string}>
 type Plan = Readonly<{tasks: readonly string[]; runs: readonly Run[]}>

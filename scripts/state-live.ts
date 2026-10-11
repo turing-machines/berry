@@ -1,3 +1,4 @@
+import {modelDefaults} from '../composition/model-defaults.ts'
 import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import {AnthropicComponent} from '../components/anthropic/component.ts'
 import assert from 'node:assert/strict'
@@ -10,16 +11,18 @@ import { stateTools } from '../machine/state.ts'
 import { buildComposition } from '../native/build.ts'
 import { compositionLoader } from '../composition/native.ts'
 
+const generationModel = new OpenRouterComponent().describe().models.find(model => model.connection === modelDefaults.generation.request)!.id
+
 if (!process.env.OPENROUTER_API_KEY) throw new Error('OPENROUTER_API_KEY is required')
 const directory = mkdtempSync(join(tmpdir(), 'berry-state-live-'))
 console.log(directory)
 let requests = 0
 const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {openrouter: process.env.OPENROUTER_API_KEY}, (url, init) => {
-  assert.equal(JSON.parse(String(init?.body)).model, 'x-ai/grok-4.7')
+  assert.equal(JSON.parse(String(init?.body)).model, generationModel)
   assert.ok(++requests <= 10, 'State acceptance request allowance exceeded')
   return fetch(url, init)
-}, ['openrouter-grok-4.7'])
-const grants = ['openrouter-grok-4.7', 'get_state', 'set_state']
+}, [modelDefaults.generation.request])
+const grants = [modelDefaults.generation.request, 'get_state', 'set_state']
 const open = () => compose(join(directory, 'machine.sqlite'), machine => [...catalog.bindings, ...stateTools(machine.state!, 'shared')], 2,
   {load: compositionLoader(catalog, grants)})
 let machine = await open()
@@ -53,7 +56,7 @@ ${writer ? 'Read key counter with get_state. It must be absent. Create its value
   await machine.close(); machine = await open()
   assert.deepEqual(await machine.state!.get('shared', 'counter'), value)
   assert.equal(requests, before)
-  const report = {status: 'passed', model: 'x-ai/grok-4.7', requests, results, reopening: 'same version and value; no inference'}
+  const report = {status: 'passed', model: generationModel, requests, results, reopening: 'same version and value; no inference'}
   writeFileSync(join(directory, 'report.json'), JSON.stringify(report, null, 2))
   console.log(JSON.stringify(report))
 } finally { await machine.close() }

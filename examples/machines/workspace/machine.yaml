@@ -1,9 +1,9 @@
 models:
   preference:
-    - openrouter-grok-4.7
+    - '@models.generation.request'
 entry: berry/workspace
 permissions:
-  - openrouter-grok-4.7
+  - '@models.generation.request'
   - create_directory
   - delete_path
   - list_directory

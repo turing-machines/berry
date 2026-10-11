@@ -1,11 +1,11 @@
 models:
   preference:
-    - openrouter-jev
+    - '@models.classification'
 entry: eval/model-feedback
 permissions:
   - get_context
   - install_agent
-  - openrouter-jev
+  - '@models.classification'
 limits:
   calls: 16
   steps: 48

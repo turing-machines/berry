@@ -46,7 +46,10 @@ finite profile's bounds and validates each complete snapshot using `readDocument
 Ordinary JSON prose and quoted examples are not a second document language.
 
 `ReferenceChip` is an installed catalog component. Its `reference` names an
-existing public instance or carries an ordinary retained file part. It uses the
+existing public instance or carries a standard non-text Part (retained file,
+HTTPS URL or inline base64). The ordinary `readContent` codec validates media
+metadata, canonical bytes and credential-free HTTPS URLs before publication
+and at the client opening boundary. Remote URLs are not retained files. It uses the
 same visual leaf as attachment chips, and the enclosing Surface handles opening
 through the shared workspace/viewer. There is no delegation strip, call poller,
 agent-name branch or separate chip protocol in message content. A chip occupies

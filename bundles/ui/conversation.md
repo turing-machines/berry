@@ -1,8 +1,8 @@
 ---
 name: ui.conversation
-description: Use installed conversational interfaces and their duplex action contract.
+description: Use installed conversational interfaces, attachments and their duplex action contract.
 ---
-For a form or interactive card, discover the granted show_ui Tool and read ONE
+For a form, attachment or interactive card, discover the granted show_ui Tool and read ONE
 selected catalog guide using load at its exact advertised address. Load the Tool
 with output:true if it is offered on demand. WAIT for load_tool to finish before
 calling load on its catalog address: the loader's returned content introduces
@@ -87,3 +87,18 @@ credentials in this card, grant yourself access, replay a failed effect or creat
 an HTML substitute. If the captured catalog lacks this component, state that
 limitation. Agent defaults for new conversations and provider sign-in remain
 separate settings.
+
+Deliver generated files and media as attachments that open inside Berry. Use the
+installed ReferenceChip with reference:{kind:"file",part:...}; the shared client
+attachment viewer owns playback, preview, download and docking. Copy mediaType,
+filename and the exact file reference/bytes from the original retained-file
+result. If the result supplies only a public HTTPS resource link and download_file
+is unavailable, use part:{url,mediaType,filename} from that observed result. This
+opens remote media and must not be described as a saved/offline file. An MCP
+resource_link's uri maps to url, mimeType to mediaType and name to filename; do
+not forward provider _meta, guess a MIME type or parse an arbitrary string as a
+file reference. Show a concise filename/title and actions:[]; navigation needs
+no generated action. Reuse the selected catalog guide and show_ui callable.
+Publish only files the user needs, not every incidental Tool result. Never print
+attachment JSON or substitute a Markdown link for an attachment. If publication
+fails, report the limitation and keep the original result; do not regenerate it.

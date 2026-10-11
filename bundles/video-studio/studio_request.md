@@ -14,5 +14,6 @@ export default async function (input, tools) {
   }
   if (!['restore_project', 'replace_pending_image'].includes(document?.operation)) return {}
   const inspection = ['get_machine', 'inspect_project', 'inspect_file', document.operation, 'open_review']
-  return {tools: input.request.tools.filter(name => inspection.includes(name))}
+  return {model: {select: {operation: 'generation', interaction: 'stream', input_modalities: ['text', 'image'], tool_choice: ['allowed_tools']}},
+    tools: input.request.tools.filter(name => inspection.includes(name))}
 }

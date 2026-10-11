@@ -1,3 +1,4 @@
+import {modelDefaults} from '../../composition/model-defaults.ts'
 import assert from 'node:assert/strict'
 import {join} from 'node:path'
 import {randomBytes} from 'node:crypto'
@@ -30,7 +31,7 @@ export default scenario({id:'interaction-interruption',version:'1',boundary:'api
     const budget=String(context.input.budgetUSD)
     assert.ok(Number(budget)>0&&Number(budget)<=1)
     const clock=new SystemClock(),code=new JavaScript(),work=Promise.withResolvers<void>(),status=Promise.withResolvers<void>()
-    const connections=['openrouter-grok-4.7-stream','openrouter-grok-4.7']
+    const connections=[modelDefaults.generation.stream,modelDefaults.generation.request]
     const grants=[...connections,'render_clip','inspect_progress','get_context']
     let native!:CompositionLoader,usage!:Usage,communication!:Communication,rendering=false,reading=false,dispatches=0,count=0
     const requests:{model:string;status:number}[]=[]

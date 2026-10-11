@@ -1,3 +1,4 @@
+import {modelDefaults} from '../../composition/model-defaults.ts'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
@@ -53,9 +54,9 @@ export default scenario({id:'routing-team',version:'5',boundary:'api',modelMode:
     const budget=String(context.input.budgetUSD);assert.ok(Number(budget)>0&&Number(budget)<=.1)
     const clock=new SystemClock(),code=new JavaScript(),requests:any[]=[],cases:any[]=[],timeline:any[]=[]
     const gates=new Map(team.map(item=>[item.name,Promise.withResolvers<void>()])),busy=new Map<string,string>()
-    const grants=[...communicationNames,'get_context','get_machine','show_ui','team-hold','team-driver','openrouter-jev','route_request','route_choice']
+    const grants=[...communicationNames,'get_context','get_machine','show_ui','team-hold','team-driver',modelDefaults.classification,'route_request','route_choice']
     let communication!:Communication,ui!:UIHost,usage!:Usage,mainPermissions:readonly string[]=[],routingArgs:any={}
-    const provider=new OpenRouterComponent(),capacity=finiteReserve(describeModels([provider],['openrouter-jev']).models[0]!)!
+    const provider=new OpenRouterComponent(),capacity=finiteReserve(describeModels([provider],[modelDefaults.classification]).models[0]!)!
     assert.ok(capacity&&Number(capacity.usd)<=Number(budget),'Worst-case classifier exposure must fit the explicit allowance')
     let monetaryRequests=0
     const driver=new ControlledGeneration(descriptor,{definition:{name:'generate',description:'Controlled full-message caller'},prepare:input=>input,
@@ -83,7 +84,7 @@ export default scenario({id:'routing-team',version:'5',boundary:'api',modelMode:
         const body=JSON.parse(String(init?.body)),at=Date.now(),response=await fetch(url,init)
         requests.push({at,elapsedMs:Date.now()-at,status:response.status,model:body.model,temperature:body.temperature??null})
         return response
-      },['openrouter-jev','team-driver'],usage,['openrouter-jev','team-driver'],[driver])
+      },[modelDefaults.classification,'team-driver'],usage,[modelDefaults.classification,'team-driver'],[driver])
       communication=new Communication(machine,clock,grants)
       ui=new UIHost(machine,clock,[jsonRenderer])
       const tools=[...communication.bindings,contextTool({atCall:id=>machine.queries.atCall(id),value:ref=>machine.value(ref),describeState:view=>machine.describeState(view)}),

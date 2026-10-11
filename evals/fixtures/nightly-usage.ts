@@ -1,3 +1,4 @@
+import {modelDefaults} from '../../composition/model-defaults.ts'
 import {OpenRouterComponent} from '../../components/openrouter/component.ts'
 import {AnthropicComponent} from '../../components/anthropic/component.ts'
 import {join} from 'node:path'
@@ -20,7 +21,7 @@ export default scenario({
     const observe = async (finalized: boolean) => writeJson(join(context.directory, 'usage.json'), {at: new Date().toISOString(), finalized, usage: await owner.read()})
     context.defer('usage', () => observe(true))
     const catalog = describeModels([new OpenRouterComponent(), new AnthropicComponent()])
-    const original = catalog.models.find(item => item.connection === 'openrouter-grok-4.7')!
+    const original = catalog.models.find(item => item.connection === modelDefaults.generation.request)!
     const descriptor = {...original, pricing: [{quantity: 'input_tokens', unit: 'million_tokens', currency: 'USD', amount: '1'},
       {quantity: 'output_tokens', unit: 'million_tokens', currency: 'USD', amount: '1'}]}
     let dispatched = 0

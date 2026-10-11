@@ -28,6 +28,9 @@ assert.ok(original, 'The original preparation must remain retained')
 const instance = before['/instances?limit=128'].items.find(item => item.id === candidate.instanceId)
 assert.ok(instance, 'The explicitly selected conversation must still exist')
 const settings = await request('/instances/' + encodeURIComponent(instance.id) + '/settings')
+const instanceOriginal = before['/preparations'].items.find(item => item.root === settings.preparation)
+assert.ok(instanceOriginal, 'The conversation preparation must remain retained')
+assert.deepEqual(instanceOriginal.installation.permissions, settings.permissions)
 receipt = {at: new Date().toISOString(), candidate, before, settings, stage: 'reviewed-input'}
 await writeFile(output, JSON.stringify(receipt, null, 2), {flag: 'wx', mode: 0o600})
 const save = async (stage, values) => {
@@ -42,6 +45,15 @@ const prepared = await request('/preparations', {root: admitted.root, permission
 assert.equal(prepared.available, true)
 assert.deepEqual(prepared.installation.permissions, original.installation.permissions)
 await save('prepared', {prepared})
+// Conversation permission changes are independent of installation defaults.
+// Recompile each accepted selection with its own grants and model connections.
+const instancePrepared = instanceOriginal.root === original.root ? prepared : await request('/preparations', {
+  root: admitted.root, permissions: instanceOriginal.installation.permissions,
+  ...(instanceOriginal.installation.connections ? {connections: instanceOriginal.installation.connections} : {}),
+})
+assert.equal(instancePrepared.available, true)
+assert.deepEqual(instancePrepared.installation.permissions, settings.permissions)
+await save('conversation-prepared', {instancePrepared})
 const selectionPath = '/installations/' + encodeURIComponent(previous.id)
 const selectionInput = {version: previous.version, root: prepared.root}
 const selectionReview = await request(selectionPath, {...selectionInput, dryRun: true})
@@ -49,13 +61,13 @@ await save('selection-reviewed', {selectionReview})
 const selected = await request(selectionPath, {...selectionInput, review: selectionReview.review})
 await save('selected', {selected})
 const updatePath = '/instances/' + encodeURIComponent(instance.id) + '/update'
-const updateInput = {executionId: instance.executionId, preparation: prepared.root}
+const updateInput = {executionId: instance.executionId, preparation: instancePrepared.root}
 const updateReview = await request(updatePath, {...updateInput, dryRun: true})
 await save('conversation-reviewed', {updateReview})
 const updated = await request(updatePath, {...updateInput, review: updateReview.review})
 await save('conversation-updated', {updated})
 }
-const {candidate, before, settings, prepared, selected, updated} = receipt
+const {candidate, before, settings, prepared, instancePrepared, selected, updated} = receipt
 const previous = candidate.previous, instance = {id: candidate.instanceId}
 const after = await snapshot()
 requireQuiescent(after)
@@ -73,10 +85,10 @@ assert.deepEqual(after['/resources/configuration'], configuration)
 assert.deepEqual(after['/installations'].selections.find(item => item.id === previous.id), selected)
 assert.equal(after['/instances?limit=128'].items.find(item => item.id === instance.id)?.executionId, updated.executionId)
 const nextSettings = await request('/instances/' + encodeURIComponent(instance.id) + '/settings')
-assert.equal(nextSettings.preparation, prepared.root)
+assert.equal(nextSettings.preparation, instancePrepared.root)
 assert.deepEqual(nextSettings.permissions, settings.permissions)
 assert.deepEqual(after['/resources/usage'], before['/resources/usage'], 'Source activation cannot dispatch paid work')
 Object.assign(receipt, {stage: 'verified', after, nextSettings})
 await writeFile(output, JSON.stringify(receipt, null, 2), {flag: candidatePath === '--verify' ? 'wx' : 'w', mode: 0o600})
-console.log(JSON.stringify({stage: receipt.stage, artifact: after.artifact, preparation: prepared.root,
+console.log(JSON.stringify({stage: receipt.stage, artifact: after.artifact, preparation: instancePrepared.root, defaultPreparation: prepared.root,
   instance: instance.id, execution: updated.executionId, permissions: nextSettings.permissions.length}))

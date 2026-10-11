@@ -16,7 +16,7 @@ import {descriptor} from '../../adapters/json-render/catalog.ts'
 import {retainFile} from '../../machine/files.ts'
 
 const port = {input: true, output: true, limits: {messages: 256, bytes: 1048576, pending: 8}}
-const response = (id: string, content: Json) => ({kind: 'message' as const, content: {type: 'response.completed', response: {id, content}}})
+const response = (id: string, content: Json) => ({kind: 'message' as const, content: {type: 'response.completed', response: {id: `response:${id}`, content}}})
 
 // Actual public package admission and Communication. Only the slow work is
 // controlled, so opening/reloading a workspace can be proved to do no inference.
@@ -58,6 +58,10 @@ export async function agentWorkspaceFixture() {
         calls: [{target: again ? 'send_message' : 'start_execution', args: again
           ? {execution: saved.peer!, instance: true, content: 'Revise the website'}
           : {target: agentId('maker', 'maker'), input: 'Create the cinematic website'}}]}
+      if (message.content === 'Show media') return {state: saved, consume: [], consumeMessages: [message.id],
+        calls: [{target: 'show_ui', output: true, args: chip('original.mp4', 'Completed video', {kind: 'file',
+          part: {url: 'https://media.example.test/original.mp4', mediaType: 'video/mp4', filename: 'original.mp4'}})}],
+        updates: [response(message.id, '[Provider page](https://example.test/original-job)')]}
       return {state: saved, consume: [], consumeMessages: [message.id],
         calls: [{target: 'show_ui', output: true, args: chip('workspace.txt', 'Retained file', {kind: 'file', part})}],
         updates: [response(message.id, {parts: [{text: 'Here is the retained file.'},

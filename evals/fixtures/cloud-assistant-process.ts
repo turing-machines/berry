@@ -1,3 +1,4 @@
+import {modelConnection} from '../../composition/model-defaults.ts'
 import assert from 'node:assert/strict'
 import {readFile, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
@@ -39,7 +40,7 @@ const inventory = readModelInventory({models: resources.map(resource => resource
 const provider: ModelProvider = {id: 'cloud', describe: () => inventory, connect: described => resources.find(resource => resource.descriptor.connection === described.connection)}
 const declaration = parse(await readFile(new URL('../../assemblies/assistant/machine.yaml', import.meta.url), 'utf8'))
 declaration.models = {preference: inventory.preference}
-declaration.permissions = [...declaration.permissions.filter((id: string) => !/^(openrouter-|anthropic-|windows-audio\.|alsa-audio\.)/.test(id)), ...inventory.preference]
+declaration.permissions = [...declaration.permissions.map((id: string) => modelConnection(id)).filter((id: string) => !/^(openrouter-|anthropic-|windows-audio\.|alsa-audio\.)/.test(id)), ...inventory.preference]
 declaration.packages = Object.fromEntries(Object.entries(declaration.packages).filter(([name]) => !/^berry\/(openrouter|anthropic|windows-audio|alsa-audio|agent-builder)$/.test(name)))
 declaration.limits = {calls: 32, steps: 96, concurrency: 2, timeout: live ? 180000 : 90000}
 const assemblyFile = join(workspace!, 'machine.yaml')

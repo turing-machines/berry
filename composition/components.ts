@@ -538,7 +538,7 @@ export class HostComponents implements MachineComponents {
           .filter((value): value is ResourceObservation => !!value)
       }
       const held: Attachment = {secrets, manager, authority, scope, retainedBindings: new Map(),
-        channels: [new MachineConfiguration(machine, manager, this.#clock, configuration.limits)], views: [], providers: contributions.flatMap(({value}) => value.providers ?? []),
+        channels: [new MachineConfiguration(machine, manager, this.#clock, configuration.limits, configuration.models)], views: [], providers: contributions.flatMap(({value}) => value.providers ?? []),
         unavailable: [], environment: new Map(contributions.flatMap(({value}) => Object.entries(value.environment ?? {}))),
         activate: async (ids, signal) => {
           signal.throwIfAborted()

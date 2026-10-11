@@ -1,9 +1,9 @@
 models:
   preference:
-    - openrouter-jev
+    - '@models.classification'
 entry: berry/classify
 permissions:
-  - openrouter-jev
+  - '@models.classification'
 limits:
   calls: 2
   steps: 4

@@ -247,16 +247,14 @@ test('the personal assistant continues after SIGKILL with retained context, medi
       assert.equal(body.stream, true)
       const count = requests.length
       assert.ok(count <= 3, 'No repeated inference')
-      assert.match(body.messages[0].content, /machine-description-v4/, 'The authored assistant receives the recorded machine summary')
+      assert.match(body.messages[0].content, /Use get_machine when the request needs facts about this machine/, 'The authored assistant reads current machine facts through its granted Tool')
       assert.doesNotMatch(body.messages[0].content, /"rowBytesLimit"|"projectionComplete"/, 'The full machine catalog is not inserted into the assistant prompt')
-      if (count === 1) t.diagnostic('Assistant instruction bytes including the compact machine summary: ' + Buffer.byteLength(body.messages[0].content))
+      if (count === 1) t.diagnostic('Assistant instruction bytes with on-demand machine discovery: ' + Buffer.byteLength(body.messages[0].content))
       let delta: object, reason = 'stop'
       if (count === 1) delta = { role: 'assistant', content: 'I will remember Project Cedar.' }
       else if (count === 2) {
-        const exchange = body.messages.filter((message: any) => message.role === 'user' && typeof message.content === 'string')
-          .map((message: any) => {try {return JSON.parse(message.content)} catch {return null}})
-          .find((value: any) => value?.type === 'recorded_exchange')
-        assert.equal(exchange?.response.text, 'I will remember Project Cedar.', 'Changed runtime instructions retain the complete public earlier answer')
+        assert.ok(body.messages.some((message: any) => message.role === 'assistant' && message.content === 'I will remember Project Cedar.'),
+          'Stable instructions retain the exact native earlier answer across reopening')
         assert.equal(body.messages.at(-2).content[1].image_url.url, 'data:image/png;base64,YWJj')
         delta = { role: 'assistant', content: 'Reading the note.', tool_calls: [{ index: 0, id: 'read-note', type: 'function',
           function: { name: 'read_text_file', arguments: JSON.stringify({ path: 'note.txt' }) } }] }
@@ -330,7 +328,7 @@ test('the personal assistant continues after SIGKILL with retained context, medi
   assert.equal(view.outcome, null)
   assert.deepEqual(view.limits, initialView.limits)
   assert.equal(view.calls.filter((call: any) => call.target.id === 'read_text_file').length, 1)
-  assert.equal(view.calls.filter((call: any) => call.target.id === 'get_machine').length, 3, 'One recorded overview precedes each new model decision')
+  assert.equal(view.calls.filter((call: any) => call.target.id === 'get_machine').length, 0, 'Machine discovery is on demand; this exchange needs only the file reader')
   assert.equal(requests.length, 3)
   assert.deepEqual(failures, [])
   await second.request(`/executions/${encoded}/cancel`, {})
@@ -339,5 +337,5 @@ test('the personal assistant continues after SIGKILL with retained context, medi
   const events = w.recorded()
   assert.equal(events.filter(event => event.type === 'execution.started').length, 1)
   assert.equal(events.filter(event => event.type === 'execution.stepped' && event.consumeMessages?.includes('follow-up')).length, 1)
-  assert.equal(events.filter(event => event.type === 'call.dispatched').length, 7)
+  assert.equal(events.filter(event => event.type === 'call.dispatched').length, 4)
 })

@@ -17,6 +17,7 @@ test('UI catalog bytes depend on declared renderer sources rather than unrelated
       await copyFile(resolve('clients/ui-kit', name), join(kit, name))
     await symlink(await realpath('clients/ui-kit/node_modules'), join(kit, 'node_modules'), 'junction')
     for (const source of ['clients/app/src/ui/reference-chip.tsx', 'clients/shared/conversation-access.ts',
+      'scripts/build-cache.ts', 'scripts/workload.ts', 'evals/lease.ts', 'evals/evidence.ts',
       'clients/shared/state.ts', 'server/protocol.ts', 'machine/memory/json.ts', 'machine/agent-welcome.ts', 'utils/object.ts']) {
       await mkdir(dirname(join(root, source)), {recursive: true})
       await copyFile(resolve(source), join(root, source))

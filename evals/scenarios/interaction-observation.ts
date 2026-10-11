@@ -1,3 +1,4 @@
+import {modelDefaults, modelConnection} from '../../composition/model-defaults.ts'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
@@ -30,16 +31,16 @@ export default scenario({id: 'interaction-observation', version: '1', boundary: 
   timeoutMs: 600000, evidenceBytes: 134217728,
   description: 'Unmodified shipped Assistant with real inference observes another public agent whose resource grants exceed its own, then observes completion. Worker IO is controlled; private task content is never disclosed.',
   async run(context) {
-    const preflight = context.input.preflight === true, model = context.input.model ?? 'grok'
-    assert.ok(model === 'grok' || model === 'luna' || model === 'opus')
+    const preflight = context.input.preflight === true, model = context.input.model ?? 'configured'
+    assert.ok(model === 'configured' || model === 'luna' || model === 'opus')
     assert.ok(preflight || process.env.OPENROUTER_API_KEY, 'Explicit provider credential required')
     const budget = String(context.input.budgetUSD)
     assert.ok(Number(budget) > 0 && Number(budget) <= 1, 'Finite live allowance up to USD 1')
-    const connections = model === 'grok' ? ['openrouter-grok-4.7-stream', 'openrouter-grok-4.7', 'openrouter-jev']
-      : model === 'opus' ? ['openrouter-opus-5.5-stream', 'openrouter-opus-5.5', 'openrouter-jev']
-      : ['openrouter-gpt-6-luna-routed-stream', 'openrouter-gpt-6-luna-routed', 'openrouter-gpt-6-luna-stream', 'openrouter-jev']
+    const connections = model === 'configured' ? [modelDefaults.generation.stream, modelDefaults.generation.request, modelDefaults.classification]
+      : model === 'opus' ? ['openrouter-opus-5.5-stream', 'openrouter-opus-5.5', modelDefaults.classification]
+      : ['openrouter-gpt-6-luna-routed-stream', 'openrouter-gpt-6-luna-routed', 'openrouter-gpt-6-luna-stream', modelDefaults.classification]
     const configured = parse(readFileSync('assemblies/assistant/machine.yaml', 'utf8'))
-    const external = [...new Set<string>([...configured.permissions.filter((id: string) => !id.startsWith('openrouter-')), ...communicationNames])]
+    const external = [...new Set<string>([...configured.permissions.map((id: string) => modelConnection(id)).filter((id: string) => !id.startsWith('openrouter-')), ...communicationNames])]
     const permissions = [...external, ...connections], ceiling = [...permissions, 'render_clip']
     const clock = new SystemClock(), code = new JavaScript(), gate = Promise.withResolvers<void>()
     const requests: {model: string; status: number; at: string}[] = [], cases: unknown[] = [], effects: string[] = []

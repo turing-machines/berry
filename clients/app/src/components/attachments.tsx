@@ -1,11 +1,12 @@
 import { memo, useEffect, useState } from 'react'
-import {ActivityIndicator, Image, Modal, Pressable, ScrollView, Text, View } from 'react-native'
+import {ActivityIndicator, Image, Pressable, ScrollView, Text, View } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { MediaType } from '../../../../utils/media-type.ts'
 import type { Part } from '../../../../machine/ports/content.ts'
 import type {Environment, MediaSource} from '../platform/contracts.ts'
 import type {Api} from '../../../shared/api.ts'
 import { Media } from '../platform/media'
+import {Modal, useDismiss} from '../platform/modal'
 import { useTheme } from '../ui/theme.tsx'
 import { Button } from '../ui/button.tsx'
 import {attachmentInfo} from '../attachment.ts'
@@ -102,9 +103,7 @@ function AttachmentPreview({part, api, environment}: {part: MediaPart; api: Api;
   if (error) return <Text style={{color: color.danger}}>{error}</Text>
   const shown = 'file' in part ? resolved?.original === part ? resolved.source.part : undefined : part
   if (!shown) return <ActivityIndicator accessibilityLabel="Loading attachment" color={color.secondary} />
-  return new MediaType(shown.mediaType).type === 'image'
-    ? <Image accessibilityLabel={name(part)} source={{uri: mediaUri(shown)}} resizeMode="contain" style={{width: '100%', height: '100%'}} />
-    : <Media part={shown} />
+  return <Media part={shown} />
 }
 
 export function AttachmentViewer({ parts, index, onIndex, close, dock, onDock, environment, api }: {
@@ -113,7 +112,8 @@ export function AttachmentViewer({ parts, index, onIndex, close, dock, onDock, e
   const { color } = useTheme()
   const [error, setError] = useState('')
   const part = parts[index]!
-  const content = <View style={{ flex: 1, backgroundColor: color.surface }} accessibilityViewIsModal={!dock}>
+  const dismiss = useDismiss(close, dock)
+  const content = <View ref={dismiss} tabIndex={-1} style={{ flex: 1, backgroundColor: color.surface }} accessibilityViewIsModal={!dock} onAccessibilityEscape={close}>
     <View style={{ minHeight: 60, padding: 10, gap: 8, flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderColor: color.border }}>
       <FileIcon part={part} compact />
       <View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} ellipsizeMode="middle" style={{ color: color.ink, fontSize: 14, fontWeight: '600' }}>{name(part)}</Text><Text style={{ color: color.secondary, fontSize: 12 }}>{bytes(part)}</Text></View>
@@ -122,7 +122,10 @@ export function AttachmentViewer({ parts, index, onIndex, close, dock, onDock, e
       <Button label="Close viewer" icon="close" compact onPress={close} />
     </View>
     <View style={{ flex: 1, minHeight: 0, padding: 12, justifyContent: 'center', alignItems: 'center' }}>
-      <AttachmentPreview key={index} part={part} api={api} environment={environment} />
+      <Pressable accessible={false} tabIndex={-1} testID="viewer-background" onPress={close} style={{position: 'absolute', inset: 0}} />
+      <View pointerEvents="box-none" style={{width: '100%', height: '100%', minHeight: 0, alignItems: 'center', justifyContent: 'center'}}>
+        <AttachmentPreview key={index} part={part} api={api} environment={environment} />
+      </View>
     </View>
     {!!error && <Text accessibilityRole="alert" style={{ color: color.danger, padding: 12 }}>{error}</Text>}
     {parts.length > 1 && <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', padding: 10, gap: 14 }}>
@@ -131,5 +134,5 @@ export function AttachmentViewer({ parts, index, onIndex, close, dock, onDock, e
       <Button label="Next attachment" icon="chevron-forward" compact disabled={index === parts.length - 1} onPress={() => onIndex(index + 1)} />
     </View>}
   </View>
-  return dock ? content : <Modal visible animationType="fade" onRequestClose={close}>{content}</Modal>
+  return dock ? content : <Modal title="File viewer" close={close} fullscreen>{content}</Modal>
 }

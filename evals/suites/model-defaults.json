@@ -1,0 +1,9 @@
+{
+  "description": "Configured model release: finite engine, full controlled Cloud Assistant recovery, and isolated packaged Windows smoke. Live supplier acceptance is separate and explicitly bounded.",
+  "cases": [
+    {"scenario": "evals/scenarios/finite.ts"},
+    {"scenario": "evals/scenarios/cloud-assistant.ts"},
+    {"scenario": "evals/scenarios/desktop-close-windows.ts"},
+    {"scenario": "evals/scenarios/desktop-smoke.ts"}
+  ]
+}

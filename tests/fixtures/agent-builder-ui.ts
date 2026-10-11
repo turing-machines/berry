@@ -1,3 +1,5 @@
+import {modelDefaults} from '../../composition/model-defaults.ts'
+import {OpenRouterComponent} from '../../components/openrouter/component.ts'
 import {modelCalls} from './model-calls.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -43,7 +45,7 @@ export async function agentBuilderFixture(path: string, bytes?: Uint8Array) {
       const call = (name: string, args: unknown, content: string | null = null) => completion({ role: 'assistant', content,
         tool_calls: [{ id: 'tool-call', type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, 'tool_calls')
       const answer = (text: string) => completion({ role: 'assistant', content: text }, 'stop')
-      assert.equal(request.model, 'openai/gpt-6-luna')
+      assert.equal(request.model, new OpenRouterComponent().describe().models.find(model => model.connection === modelDefaults.generation.request)!.id)
       requests.push(request)
       assert.ok(requests.length <= 100, 'Controlled journey exceeded its inference allowance')
       const {messages, pending} = modelCalls(request.messages.filter(message => !(typeof message.content === 'string' && message.content.startsWith('Execution budget'))))

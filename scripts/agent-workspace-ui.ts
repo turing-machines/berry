@@ -47,4 +47,7 @@ try {
   writeFileSync(join(directory, 'verified.json'), JSON.stringify({at: new Date().toISOString(), ...('counts' in f?f.counts():{starts:f.starts()}),
     instances: (await f.agents.instances()).items, modelCalls: 0}, null, 2))
   console.log('PASS: admitted work chips, main/dock parity, independent drafts, reload, narrow layout, files and one settled reply')
-} finally {f.release(); await host.close(); await f.close(); await assets.close(); await account.close(); vault.close(); await peer.close()}
+} finally {
+  writeFileSync(join(directory, 'history.bundle'), await f.machine.export())
+  f.release(); await host.close(); await f.close(); await assets.close(); await account.close(); vault.close(); await peer.close()
+}

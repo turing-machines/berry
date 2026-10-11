@@ -66,7 +66,7 @@ test('provider descriptions own settings and prices while the common catalog sel
   data.preference = ['openrouter-sonnet', 'anthropic-haiku']
   data.models = data.models.map(d => d.connection === 'openrouter-sonnet'
     ? { ...d, defaults: { max_output_tokens: 777 }, pricing: null } : d)
-  const catalog = models(describedProviders(data), { openrouter: 'fixture-key' }, send)
+  const catalog = models(describedProviders(data), { openrouter: 'fixture-key' }, send, undefined, undefined, data.preference)
   const selected = catalog.resolve(select, needs)
   assert.equal(selected.descriptor.connection, 'openrouter-sonnet')
   assert.equal(selected.settings.max_output_tokens, 777)

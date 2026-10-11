@@ -60,7 +60,7 @@ test('every builder author receives the language reference before making a model
     const source = composition.routines.find(item => item.definition.name === name)!
     assert.ok('instructions' in source)
     assert.ok(source.instructions.includes('{{env.native.format}}'), name)
-    assert.match(source.instructions, /\{\{\s*\$\.machine\.summary\s*\}\}/, name)
+    assert.match(source.instructions, /Use get_machine when the request needs facts about this machine/, name)
     assert.ok(source.instructions.includes('{{env.machine.models}}'), name)
   }
 })

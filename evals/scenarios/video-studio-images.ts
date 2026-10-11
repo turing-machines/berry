@@ -1,3 +1,4 @@
+import {modelDefaults} from '../../composition/model-defaults.ts'
 import assert from 'node:assert/strict'
 import {readFile, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
@@ -24,7 +25,7 @@ export default scenario({id: 'video-studio-images', version: '3', boundary: 'con
   async run(context) {
     if (!process.env.OPENROUTER_API_KEY) throw Error('This live witness requires an explicit OpenRouter credential')
     const connections = Object.fromEntries(Object.entries(videoStudioConnections).filter(([name]) => name.startsWith('image.')))
-    const permissions = ['openrouter-jev', ...Object.values(connections)]
+    const permissions = [modelDefaults.classification, ...Object.values(connections)]
     const assembly = join(context.workspace, 'assembly.yaml')
     await writeFile(assembly, JSON.stringify({entry: null, packages: {"berry/openrouter": {version: "2"}}, capabilities: [], permissions,
       limits: {calls: 64, steps: 192, concurrency: 2, timeout: 600000}}))

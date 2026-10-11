@@ -1,3 +1,4 @@
+import {modelDefaults} from '../composition/model-defaults.ts'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
@@ -33,9 +34,9 @@ try {
   })}---\nIdentify the tallest bar from the supplied image. Before calling a tool, briefly describe what you will check. Call word-count exactly once with the text "one two three". Report the observed color and the returned count in one sentence.\n`)
   writeFileSync(join(directory, 'package.yaml'), stringify({kind: 'agent', name: 'test/server-check', version: '1', title: 'Server check', description: 'Check HTTP media, tools and streaming.', entry: 'server-check'}))
   writeFileSync(join(directory, 'assembly.yaml'), stringify({
-    models: { preference: ['openrouter-grok-4.7-stream'] },
+    models: { preference: [modelDefaults.generation.stream] },
     capabilities: ['word-count'], packages: {"berry/openrouter": {version: "2"}, "test/server-check": {version: "1", source: './package.yaml'}}, entry: "test/server-check",
-    permissions: ['openrouter-grok-4.7-stream', 'word-count'], limits: { calls: 6, steps: 16, concurrency: 2, timeout: 60000 },
+    permissions: [modelDefaults.generation.stream, 'word-count'], limits: { calls: 6, steps: 16, concurrency: 2, timeout: 60000 },
   }))
   const bytes = await buildAssembly(join(directory, 'assembly.yaml'))
   const open = () => openAssembly(state, bytes, installed, { openrouter: process.env.OPENROUTER_API_KEY! }, async (url, init) => {

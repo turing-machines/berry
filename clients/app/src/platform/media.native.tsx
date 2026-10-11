@@ -1,4 +1,4 @@
-import { Pressable, Text, View } from 'react-native'
+import { Image, Pressable, Text, View } from 'react-native'
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio'
 import { useVideoPlayer, VideoView } from 'expo-video'
 import { MediaType } from '../../../../utils/media-type.ts'
@@ -21,6 +21,7 @@ export function Media({ part, thumbnail = false }: { part: MediaSource['part']; 
   const mime = new MediaType(part.mediaType)
   const uri = 'raw' in part ? mime.dataURL(part.raw) : part.url
   const { color } = useTheme()
+  if (mime.type === 'image') return <Image accessibilityLabel={part.filename ?? 'Image'} source={{uri}} resizeMode="contain" style={{width: '100%', height: '100%'}} />
   if (mime.type === 'video') return <Video uri={uri} thumbnail={thumbnail} />
   if (mime.type === 'audio') return <Audio uri={uri} />
   return <View style={{ padding: 24 }}><Text style={{ color: color.ink }}>Use Download file to open this document with another application.</Text></View>

@@ -205,7 +205,7 @@ test('router fallback evidence survives a metadata-only final SSE chunk', async 
 test('ordinary Luna permits compatible fallback while tool subsets resolve to the preserved pinned connection', () => {
   const catalog = models(source, {openrouter: 'fixture'}, async () => {throw new Error('No dispatch during selection')})
   for (const interaction of ['request', 'stream'] as const) {
-    const selected = catalog.resolve({select: {operation: 'generation', interaction}}, needs)
+    const selected = catalog.resolve({select: {operation: 'generation', interaction}}, needs, new Set(['openrouter-gpt-6-luna-routed', 'openrouter-gpt-6-luna-routed-stream']))
     assert.equal(selected.descriptor.connection, 'openrouter-gpt-6-luna-routed' + (interaction === 'stream' ? '-stream' : ''))
     const prepared = selected.generation.prepare(input, selected.settings) as any
     assert.equal(prepared.body.provider.allow_fallbacks, true)

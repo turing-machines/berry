@@ -1,9 +1,9 @@
 models:
   preference:
-    - openrouter-grok-4.7
+    - '@models.generation.request'
 entry: berry/loading
 permissions:
-  - openrouter-grok-4.7
+  - '@models.generation.request'
 limits:
   calls: 12
   steps: 24

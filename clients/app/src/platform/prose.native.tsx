@@ -1,11 +1,12 @@
 import {metrics} from '../ui/tokens.ts'
 import {memo, useMemo, useState, type ReactNode} from 'react'
-import {Linking, ScrollView, Text, View} from 'react-native'
+import {ScrollView, Text, View} from 'react-native'
 import {parseProse, proseLink, type ProseNode} from '../markdown.ts'
 import {useTheme} from '../ui/theme.tsx'
 import {Button} from '../ui/button.tsx'
 import {setStringAsync} from './clipboard.ts'
 import {Diagram} from './diagram'
+import {openExternalLink} from './external-link'
 
 function Code({node}: {node: ProseNode}) {
   const {color} = useTheme(), [message, setMessage] = useState('')
@@ -20,6 +21,7 @@ function Code({node}: {node: ProseNode}) {
 
 export const Prose = memo(function Prose({text}: {text: string}) {
   const {color} = useTheme(), tree = useMemo(() => parseProse(text), [text])
+  const [linkError, setLinkError] = useState('')
   const style = {fontSize: metrics.textSize, lineHeight: metrics.textLine, color: color.ink}
   const render = (items: readonly ProseNode[]): ReactNode => items.map((node, index) => {
     const children = render(node.children), key = index
@@ -39,7 +41,7 @@ export const Prose = memo(function Prose({text}: {text: string}) {
       case 'blockquote': return <View key={key} style={{paddingLeft: 12, borderLeftWidth: 3, borderColor: color.border, marginVertical: 8}}>{children}</View>
       case 'hr': return <View key={key} style={{borderTopWidth: 1, borderColor: color.border, marginVertical: 12}} />
       case 'link': case 'image': {const href = proseLink(node.attrs.href ?? node.attrs.src ?? ''); return <Text key={key} accessibilityRole={href ? 'link' : 'text'} style={{color: href ? color.accent : color.ink}}
-        {...(href ? {onPress: () => {void Linking.openURL(href).catch(() => {})}} : {})}>{node.type === 'image' ? node.content || 'Open image' : children}</Text>}
+        {...(href ? {onPress: () => {setLinkError(''); void Promise.resolve(openExternalLink(href)).catch(() => setLinkError('The link could not be opened. Copy its address and try again.'))}} : {})}>{node.type === 'image' ? node.content || 'Open image' : children}</Text>}
       case 'table': return <ScrollView key={key} horizontal accessibilityLabel="Table" style={{marginVertical: 10}}><View>{children}</View></ScrollView>
       case 'thead': case 'tbody': return <View key={key}>{children}</View>
       case 'tr': return <View key={key} style={{flexDirection: 'row'}}>{children}</View>
@@ -47,5 +49,5 @@ export const Prose = memo(function Prose({text}: {text: string}) {
       default: return <Text key={key} selectable style={style}>{node.children.length ? children : node.content}</Text>
     }
   })
-  return <View style={{minWidth: 0}}>{render(tree)}</View>
+  return <View style={{minWidth: 0}}>{render(tree)}{!!linkError && <Text accessibilityRole="alert" style={{color: color.danger}}>{linkError}</Text>}</View>
 })

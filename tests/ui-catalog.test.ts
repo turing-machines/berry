@@ -28,7 +28,9 @@ test('installed catalog admits typed components and refuses missing, stale, unsa
 
 test('catalog reference chips accept existing work and files without action bindings or executable destinations', () => {
   const references = [{kind: 'instance', id: 'machine/execution/42'},
-    {kind: 'file', part: {file: {$ref: 'sha256:' + 'a'.repeat(64)}, mediaType: 'text/plain', filename: 'notes.txt', bytes: 14}}]
+    {kind: 'file', part: {file: {$ref: 'sha256:' + 'a'.repeat(64)}, mediaType: 'text/plain', filename: 'notes.txt', bytes: 14}},
+    {kind: 'file', part: {url: 'https://example.com/original.mp4', mediaType: 'video/mp4', filename: 'original.mp4'}},
+    {kind: 'file', part: {raw: 'aGVsbG8=', mediaType: 'text/plain', filename: 'hello.txt'}}]
   const publication = (reference: unknown) => ({catalogId: descriptor.id, catalogVersion: descriptor.version,
     spec: {root: 'ref', state: {}, elements: {ref: {type: 'ReferenceChip', props: {title: 'Observed work', detail: 'Open retained data', reference}}}}})
   for (const reference of references) {
@@ -36,7 +38,11 @@ test('catalog reference chips accept existing work and files without action bind
     assert.deepEqual(readUIReference(reference), reference)
   }
   for (const reference of [{kind: 'agent', id: 'create-new'}, {kind: 'instance', id: 'javascript:alert(1)'},
-    {...references[0], tool: 'start_execution'}, {kind: 'file', part: {url: 'https://example.com/run', mediaType: 'text/plain'}},
+    {...references[0], tool: 'start_execution'},
+    ...['http://example.com/video.mp4', 'https://name:secret@example.com/video.mp4', 'javascript:alert(1)'].map(url => ({kind: 'file', part: {url, mediaType: 'video/mp4'}})),
+    {kind: 'file', part: {raw: 'not base64', mediaType: 'text/plain'}},
+    {kind: 'file', part: {url: 'https://example.com/video.mp4', mediaType: 'video'}},
+    {kind: 'file', part: {raw: 'aGVsbG8=', url: 'https://example.com/video.mp4', mediaType: 'text/plain'}},
     {kind: 'file', part: {...references[1]!.part, file: {$ref: 'not-content'}}}]) {
     assert.throws(() => readDocument(bytes(publication(reference))), /JSON-render/)
     assert.throws(() => readUIReference(reference))

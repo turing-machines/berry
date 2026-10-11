@@ -1,3 +1,4 @@
+import {modelDefaults} from '../../composition/model-defaults.ts'
 import assert from 'node:assert/strict'
 import {scenario} from '../scenario.ts'
 import {History} from '../../machine/history/history.ts'
@@ -13,7 +14,7 @@ export default scenario({id: 'usage-accounting', version: '1', boundary: 'contra
     const history = await History.open(new MemoryStore(), () => 'usage-evaluation')
     context.defer('history', () => history.close())
     context.collect('history', async () => context.evidence.save('history.bundle', await history.export(), 'application/json'))
-    const descriptor = {...describeModels([new OpenRouterComponent()]).models.find(model => model.connection === 'openrouter-grok-4.7')!,
+    const descriptor = {...describeModels([new OpenRouterComponent()]).models.find(model => model.connection === modelDefaults.generation.request)!,
       pricing: [{quantity: 'input_tokens', unit: 'million_tokens', currency: 'USD', amount: '1'}, {quantity: 'output_tokens', unit: 'million_tokens', currency: 'USD', amount: '1'}]}
     const usage = new Usage(new State(history), history.revision, '3')
     let dispatches = 0

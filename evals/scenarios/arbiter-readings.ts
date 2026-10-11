@@ -1,3 +1,4 @@
+import {modelDefaults} from '../../composition/model-defaults.ts'
 import {writeFile} from 'node:fs/promises'
 import {join, resolve} from 'node:path'
 import {stringify} from 'yaml'
@@ -9,7 +10,7 @@ import type {Execution} from '../../clients/shared/api.ts'
 import {cases, routines, sources, type Verdict} from '../fixtures/arbiter-readings.ts'
 import {isObject} from '../../utils/object.ts'
 
-const model = 'openrouter-grok-4.7'
+const model = modelDefaults.generation.request
 const root = resolve(import.meta.dirname, '../..')
 type Texts = Readonly<{task: string; report: string; requirement: string; check: string; evidence: string}>
 type Run = Readonly<{id: string; decisions: string; verdict: string}>

@@ -13,7 +13,7 @@ import {InteractionView} from './interaction.tsx'
 import {readResolvedSurface, type ResolvedSurface} from '../../../../server/observations.ts'
 import {publicationUnavailable, siteUnavailable} from '../presentation.ts'
 import {formats} from '../platform/site-support'
-import type {RetainedPart} from '../../../../machine/ports/content.ts'
+import type {Part} from '../../../../machine/ports/content.ts'
 import {catalogAction} from '../ui-catalog-actions.ts'
 export type {SurfaceView} from '../../../../server/observations.ts'
 export type {InterfaceOffer} from '../../../../server/presentation.ts'
@@ -21,7 +21,7 @@ export type {InterfaceOffer} from '../../../../server/presentation.ts'
 // History is inert. A captured catalog document without callable actions may
 // render on replay; arbitrary documents still require an explicit opening.
 // This component has no conversation dependency and owns no application state.
-export function Surface({api, source, identity, onInstance, onFile, autoOpen, conversation=false, viewport=false}: {api: Api; source: SurfaceReference; identity(): string; onInstance?: ((id: string, kind?: 'instance' | 'execution') => void) | undefined; onFile?: (part: RetainedPart) => void; autoOpen?: () => boolean; conversation?:boolean; viewport?:boolean}) {
+export function Surface({api, source, identity, onInstance, onFile, autoOpen, conversation=false, viewport=false}: {api: Api; source: SurfaceReference; identity(): string; onInstance?: ((id: string, kind?: 'instance' | 'execution') => void) | undefined; onFile?: (part: Exclude<Part, {text: string}>) => void; autoOpen?: () => boolean; conversation?:boolean; viewport?:boolean}) {
   const {color} = useTheme()
   const [opened, setOpened] = useState(false)
   const [height, setHeight] = useState(180)

@@ -21,7 +21,7 @@ const oldLimits = {calls: 1024, steps: 3072, concurrency: 2, timeout: 3600000}
 const reviewedLimits = {calls: 8192, steps: 24576, concurrency: 6, timeout: 3600000}
 const signal = () => AbortSignal.timeout(10000)
 
-test('retained machine limits precede scheduler construction and explicit review applies only on reopening', {timeout: 30000}, async t => {
+test('retained limits and model preference change only through explicit review and reopening', {timeout: 30000}, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-machine-limits-')), declaration = join(directory, 'machine.yaml')
   const initial = {models: {preference: []}, packages: {"held": {version: "1"}, "berry/web": {version: "4"}, "test/limits": {version: "1", source: './package.yaml'}},
     capabilities: ['begin-held', 'hold', ...developmentNames], entry: "test/limits", permissions: ['hold', 'inspect_agent'], limits: oldLimits}
@@ -78,6 +78,7 @@ test('retained machine limits precede scheduler construction and explicit review
   const work = await machine!.invoke(accepted.preparation!, 'agent', undefined, {calls: 4, steps: 12, concurrency: 1, deadline: Date.now() + 10000})
   assert.deepEqual(await machine!.run(work), {status: 'completed', content: 'retained'})
   const originalWork = machine!.inspect(work)
+  const selectedModels = {preference: ['openrouter-grok-4.7-stream', 'openrouter-grok-4.7', 'openrouter-jev']}
   let current = await view()
   await configuration().send({id: 'web', version: current.versions.web, selection: null}, signal())
   const permissions = await new MachinePermissions(machine!.state!).read(), selections = machine!.selections
@@ -111,12 +112,27 @@ test('retained machine limits precede scheduler construction and explicit review
   assert.equal(reviewed.limits.reopenRequired, true)
   assert.notEqual(reviewed.limits.version, current.limits.version)
   assert.deepEqual((await view()).limits, reviewed.limits, 'Obtaining channels again cannot relabel pending limits as applied')
-  const changedSource = await selectedSource()
+  let changedSource = await selectedSource()
   assert.deepEqual(await machine!.value((changedSource.value as {$ref: string}).$ref), {...originalDeclaration as object, limits: reviewedLimits})
   assert.deepEqual(await machine!.value((originalSource.value as {$ref: string}).$ref), originalDeclaration)
   await assert.rejects(configuration().send({action: 'limits', version: current.limits.version, limits: reviewedLimits}, signal()), /version conflict/)
   assert.deepEqual(held.ids.map(id => machine!.inspect(id).limits), beforeCalls)
   assert.deepEqual(assembly!.limits, oldLimits)
+  const modelsBefore = (await view()).models
+  assert.deepEqual(modelsBefore.selected, {preference: []})
+  for (const request of [
+    {action: 'models', version: modelsBefore.version - 1, models: selectedModels},
+    {action: 'models', version: modelsBefore.version, models: {preference: ['@models.generation.request']}},
+    {action: 'models', version: modelsBefore.version, models: selectedModels, permissions: ['unexpected']},
+  ]) await assert.rejects(configuration().send(request as Json, signal()))
+  const selected = await configuration().send({action: 'models', version: modelsBefore.version, models: selectedModels}, signal()) as any
+  assert.deepEqual(selected.models.selected, selectedModels)
+  assert.deepEqual(selected.models.applied, {preference: []})
+  assert.equal(selected.models.reopenRequired, true)
+  assert.deepEqual(selected.limits.selected, reviewedLimits, 'Independent selection preserves pending limits')
+  await assert.rejects(configuration().send({action: 'models', version: modelsBefore.version, models: selectedModels}, signal()), /version conflict/)
+  changedSource = await selectedSource()
+  assert.deepEqual(held.ids.map(id => machine!.inspect(id).limits), beforeCalls)
   await delay(50); assert.equal(active.size, 2)
   await held.close()
   const stillOriginal = await occupy(2); await stillOriginal.close()
@@ -125,6 +141,7 @@ test('retained machine limits precede scheduler construction and explicit review
   assert.equal(machine!.id, identity)
   assert.deepEqual(assembly!.limits, reviewedLimits)
   assert.deepEqual((await view()).limits, {version: changedSource.version, selected: reviewedLimits, applied: reviewedLimits, reopenRequired: false})
+  assert.deepEqual((await view()).models, {version: changedSource.version, selected: selectedModels, applied: selectedModels, reopenRequired: false})
   const expanded = await occupy(6); await expanded.close()
   assert.deepEqual(machine!.selections, selections)
   assert.deepEqual(await new ComponentManager(machine!.state!, []).list(), componentSelections)

@@ -7,11 +7,10 @@ model:
     operation: generation
     interaction: stream
     input_modalities: [text, image]
-    tool_choice: [allowed_tools]
   max_output_tokens: 4096
 configure:
   routine: studio_request
-  fields: [tools]
+  fields: [model, tools]
 tools:
   - get_machine
   - load_tool

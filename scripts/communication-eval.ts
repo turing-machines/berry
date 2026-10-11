@@ -1,3 +1,4 @@
+import {modelDefaults} from '../composition/model-defaults.ts'
 import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import {AnthropicComponent} from '../components/anthropic/component.ts'
 import assert from 'node:assert/strict'
@@ -29,7 +30,7 @@ if (!process.env.OPENROUTER_API_KEY) throw new Error('OPENROUTER_API_KEY is requ
 const directory = mkdtempSync(join(tmpdir(), 'berry-communication-eval-'))
 console.log(`Communication evaluation artifacts: ${directory}`)
 const clock = new SystemClock(), code = new JavaScript(), token = randomBytes(32).toString('hex')
-const selected = ['openrouter-deepseek-v4.1-flash', 'openrouter-deepseek-v4.1-flash-stream', 'openrouter-jev']
+const selected = [modelDefaults.generation.request, modelDefaults.generation.stream, modelDefaults.classification]
 const requests: {model: string; status: number | null; elapsedMs: number}[] = []
 let attempts = 0
 const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {openrouter: process.env.OPENROUTER_API_KEY}, async (url, init) => {

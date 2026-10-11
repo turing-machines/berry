@@ -22,7 +22,7 @@ test(`Video Studio separates exact restoration from generation: ${mode}`, {timeo
     content: await readFile(new URL('../bundles/video-studio/' + name + '.md', import.meta.url), 'utf8')})))
   sources.push({path: 'environment.md', content: await readFile(new URL('../bundles/environment/machine_environment.md', import.meta.url), 'utf8')})
   sources.push({path: 'ui-conversation.md', content: await readFile(new URL('../bundles/ui/conversation.md', import.meta.url), 'utf8')})
-  const requests: GenerationInput[] = [], effects: string[] = []
+  const selected: string[] = [], requests: GenerationInput[] = [], effects: string[] = []
   const reply = (text = 'Done'): GenerationResult => ({status: 'completed', text, calls: [], continuation: null, usage: null, metadata: null})
   const invoke = (name: string): GenerationResult => ({...reply(''), status: 'tool_calls', calls: [{id: 'wire-' + requests.length, name, args: {}}]})
   const descriptor: GenerationDescriptor = {connection: 'model', version: '1', provider: 'controlled', id: 'restoration', operation: 'generation',
@@ -31,16 +31,17 @@ test(`Video Studio separates exact restoration from generation: ${mode}`, {timeo
     port: {input: false, output: true, limits: {messages: 128, bytes: 65536, pending: 1}},
     settings: {type: 'object', properties: {max_output_tokens: {type: 'integer'}}, additionalProperties: false},
     defaults: {max_output_tokens: 4096}, pricing: null, source: 'Controlled original-message witness', observed_at: '2026-10-11'}
-  const catalog = new ModelCatalog([new ControlledGeneration(descriptor, {
+  const catalog = new ModelCatalog(['primary', 'restricted'].map(id => new ControlledGeneration({...descriptor, connection: id, id,
+    tool_choice: id === 'primary' ? ['auto', 'none'] : ['auto', 'none', 'allowed_tools']}, {
     definition: {name: 'generate', description: 'Controlled response including an unauthorized proposal'}, prepare: input => input,
     async execute(value) {
-      const input = value as GenerationInput; requests.push(input)
+      const input = value as GenerationInput; requests.push(input); selected.push(id)
       const result = requests.length === 1 ? invoke('restore_project')
         : requests.length === 2 && mode !== 'continue' ? invoke(mode === 'denied-loading' ? 'load_tool' : 'video_studio')
         : input.messages?.at(-1)?.content === 'Now continue my saved film.' ? invoke('video_studio') : reply()
       return {isError: false, content: result}
     },
-  })])
+  })), ['primary', 'restricted'])
   const machine = await compose(new MemoryStore(), machine => {
     const bindings: Binding[] = [...instanceTools(machine), contextTool({atCall: id => machine.queries.atCall(id),
       value: ref => machine.value(ref), describeState: view => machine.describeState(view)}),
@@ -77,6 +78,7 @@ test(`Video Studio separates exact restoration from generation: ${mode}`, {timeo
   const calls = machine.inspect(id).calls
   assert.deepEqual((calls.find(call => call.target?.definition.name === 'restore_project')!.outcome!.content as any).project, project)
   assert.deepEqual(effects, [])
+  assert.ok(selected.every(id => id === 'restricted'), 'Restoration selects the mask-capable role before generation')
   for (const request of requests) {
     assert.deepEqual(request.toolChoice, {type: 'allowed_tools', tools: ['get_machine', 'inspect_project', 'inspect_file', 'restore_project', 'open_review']})
     assert.ok(request.tools.some(tool => tool.name === 'video_studio'), 'The original definitions remain present')
@@ -89,5 +91,6 @@ test(`Video Studio separates exact restoration from generation: ${mode}`, {timeo
   await machine.send(id, {id: 'create-input', content: 'Now continue my saved film.'})
   await until(() => effects.length === 1 && machine.inspect(id).waitingInput)
   assert.deepEqual(effects, ['video_studio'])
+  assert.equal(selected[2], 'primary', 'A new creative request returns to the primary model')
   assert.equal(requests[2]!.toolChoice, undefined, 'A new creative request starts from the declared defaults')
 })

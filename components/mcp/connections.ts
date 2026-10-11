@@ -66,7 +66,7 @@ export class MCPConnections {
       return connection.configuration
     })
     const definition = {...this.tool.definition, name: id,
-      description: 'Use only these host-granted MCP connections: ' + held.join(', ') + '. Start with servers, then list a server and copy its exact catalog into call. Discovery preserves original schemas; arguments is complete JSON text. A changed catalog requires new discovery. Connection management is reserved to the host. A lost reply leaves uncertain effects; do not repeat the call merely to obtain a result.'
+      description: 'Use only these host-granted MCP connections: ' + held.join(', ') + '. These are the exact server IDs: list the selected server with text matching the requested operation, then copy its exact catalog into describe and call. Use servers only when you need connection policy or state. Discovery preserves original schemas; arguments is complete JSON text. A changed catalog requires new discovery. Connection management is reserved to the host. A lost reply leaves uncertain effects; do not repeat the call merely to obtain a result.'
         + ' list returns bounded Tool summaries; search with text and continue with after plus the original catalog. describe with the exact catalog and tool returns its complete original schema before call.',
       input: {...this.tool.definition.input!, properties: {...Object.fromEntries(Object.entries(this.tool.definition.input!.properties!).filter(([name]) => name !== 'configuration')),
         action: {type: 'string' as const, enum: ['servers', 'list', 'describe', 'call']}}}}

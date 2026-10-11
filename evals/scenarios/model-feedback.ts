@@ -1,3 +1,4 @@
+import {modelDefaults} from '../../composition/model-defaults.ts'
 import {isDeepStrictEqual} from 'node:util'
 import {scenario} from '../scenario.ts'
 import {MachineDriver} from '../drivers/machine.ts'
@@ -184,7 +185,7 @@ export default scenario({
       `---\nname: ${name}\ndescription: Fixture terminal reached when the classifier routes to ${name}.\nmodel:\n  select:\n    operation: classification\noutput:\n  const: reached ${name}\n---\nFixture terminal. It performs no work.\n`)
     await writeFile(join(gateDirectory, 'package.yaml'), "kind: library\nname: test/library\nversion: \"1\"\nexports:\n  - evaluate\n")
     const gate = await driver.api.prepare(await driver.api.admit(await buildFile(join(gateDirectory, 'package.yaml'), ['install_agent']), context.signal),
-      ['install_agent', 'openrouter-jev'], context.signal)
+      ['install_agent', modelDefaults.classification], context.signal)
     await context.evidence.json('delivery-gate', gate)
     for (const item of cases) {
       const input = supplied(item.value)

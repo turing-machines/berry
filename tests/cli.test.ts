@@ -1,3 +1,4 @@
+import {modelDefaults} from '../composition/model-defaults.ts'
 import {modelCalls} from './fixtures/model-calls.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -36,7 +37,7 @@ test('CLI loads a directory composition, calls both child routines and reopens w
       let call: { id: string; name: string; arguments: string } | undefined
       if (decisions === 1) {
         assert.deepEqual(body.tools.map((t: { function: { name: string } }) => t.function.name), ['classify', 'answer'])
-        call = { id: 'classify-call', name: 'classify', arguments: JSON.stringify({input: JSON.stringify('My payment failed.')}) }
+        call = { id: 'classify-call', name: 'classify', arguments: JSON.stringify({input: 'My payment failed.'}) }
       } else if (decisions === 2) {
         assert.deepEqual(JSON.parse(body.messages.at(-2).content), { topic: 'billing' })
         call = { id: 'answer-call', name: 'answer', arguments: '{"message":"My payment failed.","topic":"billing"}' }
@@ -59,10 +60,11 @@ test('CLI loads a directory composition, calls both child routines and reopens w
   const host = await machineClient(t, path, 'examples/machines/support/machine.yaml', (url, init) => fetch(new URL(new URL(String(url)).pathname, endpoint), init), {openrouter: 'fixture-key'})
   const receipt = await host.run('start', '--request-id', 'support', '--input', JSON.stringify('My payment failed.'))
   const first = await host.run('wait', receipt.executionId)
+  assert.deepEqual(failures, [], 'The controlled supplier must accept the configured model dialect')
   assert.deepEqual(first.outcome, { status: 'completed', content: 'Topic: billing' })
   assert.equal(host.machine.executions.length, 3)
-  assert.deepEqual(host.machine.executions.find(e => e.target.definition.name === 'classify')!.permissions, ['openrouter-jev'])
-  assert.deepEqual(host.machine.executions.find(e => e.target.definition.name === 'answer')!.permissions, ['openrouter-haiku'])
+  assert.deepEqual(host.machine.executions.find(e => e.target.definition.name === 'classify')!.permissions, [modelDefaults.classification])
+  assert.deepEqual(host.machine.executions.find(e => e.target.definition.name === 'answer')!.permissions, [modelDefaults.generation.request])
   assert.deepEqual(await host.run('start', '--request-id', 'support', '--input', JSON.stringify('My payment failed.')), receipt)
   await host.close()
   const reopened = await machineClient(t, path, 'examples/machines/support/machine.yaml', async () => { throw new Error('Completed work must not repeat inference') }, {openrouter: 'fixture-key'})

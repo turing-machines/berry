@@ -1,11 +1,21 @@
 models:
+  # Single authored policy for the product, application evaluations and Cloud release.
+  roles:
+    generation:
+      request: openrouter-grok-4.7
+      stream: openrouter-grok-4.7-stream
+    # Restricted response masks are currently supported only by this pinned route.
+    toolSelection:
+      request: openrouter-gpt-6-luna
+      stream: openrouter-gpt-6-luna-stream
+    classification: openrouter-jev
   preference:
-    - openrouter-grok-4.7-stream
-    - openrouter-grok-4.7
+    - '@models.generation.stream'
+    - '@models.generation.request'
+    - '@models.toolSelection.stream'
+    - '@models.toolSelection.request'
     - openrouter-gpt-6-luna-routed-stream
     - openrouter-gpt-6-luna-routed
-    - openrouter-gpt-6-luna-stream
-    - openrouter-gpt-6-luna
     - openrouter-gpt-6-sol-stream
     - openrouter-gpt-6-sol
     - openrouter-opus-5.5-stream
@@ -18,12 +28,14 @@ models:
     - openrouter-deepseek-flash-stream
     - openrouter-deepseek-flash-non-thinking
     - openrouter-haiku-stream
-    - openrouter-jev
+    - '@models.classification'
 entry: berry/assistant
 startup: true
 permissions:
-  - openrouter-grok-4.7
-  - openrouter-grok-4.7-stream
+  - '@models.toolSelection.request'
+  - '@models.toolSelection.stream'
+  - '@models.generation.request'
+  - '@models.generation.stream'
   - inspect_file
   - windows-audio.devices
   - windows-audio.capture
@@ -78,7 +90,7 @@ permissions:
   - openrouter-deepseek-flash
   - openrouter-deepseek-flash-stream
   - openrouter-deepseek-flash-non-thinking
-  - openrouter-jev
+  - '@models.classification'
   - openrouter-gpt-6-luna-routed
   - openrouter-gpt-6-luna-routed-stream
   - openrouter-gpt-6-luna

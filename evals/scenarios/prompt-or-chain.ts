@@ -1,3 +1,4 @@
+import {modelDefaults} from '../../composition/model-defaults.ts'
 import {writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {stringify} from 'yaml'
@@ -13,7 +14,7 @@ import {isObject} from '../../utils/object.ts'
 import type {Execution} from '../../clients/shared/api.ts'
 import {arms, cases, mark, sources, type Arm} from '../fixtures/prompt-or-chain.ts'
 
-const classifier = 'openrouter-jev'
+const classifier = modelDefaults.classification
 type Run = Readonly<{arm: Arm; case: string; repeat: number; execution: string; status: string; elapsedMs: number; evidence: string}>
 type Plan = Readonly<{generation: string; model: string; repeats: number; cases: readonly string[]; runs: readonly Run[]}>
 
@@ -30,7 +31,7 @@ export default scenario({
   description: 'One generation routine, a chain of generation positions and the same chain with classification at its decisions answer identical support tickets from identical instructions; code grades each result against rule-derived truth.',
   timeoutMs: 10_800_000, assessmentTimeoutMs: 120_000, evidenceBytes: 268_435_456,
   async run(context) {
-    const {generation = 'openrouter-grok-4.7', repeats = 1, limit = cases.length} = context.input
+    const {generation = modelDefaults.generation.request, repeats = 1, limit = cases.length} = context.input
     if (typeof generation !== 'string' || typeof repeats !== 'number' || !Number.isSafeInteger(repeats) || repeats < 1 || repeats > 5
       || typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > cases.length) {
       throw new Error(`Input accepts generation (a request generation connection), repeats (1 to 5) and limit (1 to ${cases.length} cases)`)

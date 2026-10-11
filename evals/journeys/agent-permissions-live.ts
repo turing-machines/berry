@@ -173,7 +173,7 @@ export default async function run(session: DesktopSession, input: {subject: Perm
     }
   } finally {
     try {
-      await session.evidence.json('result', {subject: input.subject, model: input.model ?? 'grok', journey: input.journey ?? 'permissions', provider: 'live', cases, errors,
+      await session.evidence.json('result', {subject: input.subject, model: input.model ?? 'configured', journey: input.journey ?? 'permissions', provider: 'live', cases, errors,
         effects: f.effects, requests: f.requests, instances: (await f.agents.instances()).items.length, preparation: f.root})
       await session.evidence.json('usage', await f.usage.read())
       await session.evidence.save('permission-history.bundle', await f.machine.export(), 'application/json')

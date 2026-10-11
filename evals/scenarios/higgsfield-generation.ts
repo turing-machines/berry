@@ -1,3 +1,4 @@
+import {modelDefaults} from '../../composition/model-defaults.ts'
 import assert from 'node:assert/strict'
 import {createHash, randomUUID} from 'node:crypto'
 import {readFile, writeFile} from 'node:fs/promises'
@@ -21,7 +22,7 @@ export default scenario({id: 'higgsfield-generation', version: '2', boundary: 'a
   timeoutMs: 1800000, evidenceBytes: 536870912,
   async run(context) {
     await delay(20000, undefined, {signal: context.signal})
-    const grants = ['openrouter-grok-4.7', 'get_machine', 'higgsfield.mcp', 'download_file']
+    const grants = [modelDefaults.generation.request, 'get_machine', 'higgsfield.mcp', 'download_file']
     const authentication = context.input.authentication === 'cli' ? 'cli' : 'browser'
     const authorization = authentication === 'cli' ? 'trial-higgsfield-cli' : 'trial-higgsfield'
     const assembly = join(context.directory, 'assembly.yaml')

@@ -1,3 +1,4 @@
+import {defaultModelConnections} from './model-defaults.ts'
 import type {ModelOperationResource} from '../machine/models/resource.ts'
 import {ModelCatalog, type ModelAccounting} from '../machine/models/catalog.ts'
 import {readModelInventory, type ModelProvider, type ModelInventory} from '../machine/models/provider.ts'
@@ -42,5 +43,5 @@ export function models(providers: readonly ModelProvider[], keys: ModelKeys, sen
     } else if (selected) throw new Error('Selected model connection is unavailable: ' + descriptor.connection)
   }
   const available = new Set(connections.map(connection => connection.descriptor.connection))
-  return new ModelCatalog(connections, [...new Set([...preference, ...data.preference])].filter(id => available.has(id)), accounting, attachments)
+  return new ModelCatalog(connections, [...new Set([...preference, ...defaultModelConnections, ...data.preference])].filter(id => available.has(id)), accounting, attachments)
 }

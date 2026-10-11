@@ -29,7 +29,7 @@ process.once('disconnect', () => process.exit(125))
 let report: TrialReport, timer: ReturnType<typeof setTimeout> | undefined
 try {
   const definition = scenario((await import(pathToFileURL(join(manifest.source.directory, manifest.scenario)).href)).default)
-  const graders = manifest.executionProfile?.models === 'grok-4.7' && definition.modelMode === 'live' ? definition.graders.map(grader => grader.id === 'trajectory'
+  const graders = manifest.executionProfile?.models === 'configured' && definition.modelMode === 'live' ? definition.graders.map(grader => grader.id === 'trajectory'
     ? trajectoryGrader(definition.boundary === 'desktop' ? 'desktop/history.bundle' : 'history.bundle', nightlyConnections) : grader) : definition.graders
   const timeoutMs = Math.min(manifest.timeoutMs, definition.timeoutMs)
   const assessmentTimeoutMs = definition.assessmentTimeoutMs ?? 30000

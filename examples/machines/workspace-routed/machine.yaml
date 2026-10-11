@@ -1,11 +1,11 @@
 models:
   preference:
-    - openrouter-grok-4.7
-    - openrouter-jev
+    - '@models.generation.request'
+    - '@models.classification'
 entry: berry/workspace-routed
 permissions:
-  - openrouter-grok-4.7
-  - openrouter-jev
+  - '@models.generation.request'
+  - '@models.classification'
   - create_directory
   - delete_path
   - list_directory

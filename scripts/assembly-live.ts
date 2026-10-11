@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { stringify } from 'yaml'
 import { buildAssembly, openAssembly, checkAssembly } from '../composition/assembly.ts'
 import { HostComponents } from '../composition/components.ts'
+import { modelDefaults } from '../composition/model-defaults.ts'
 import type { Json } from '../machine/memory/value.ts'
 import type { Outcome } from '../machine/control/call.ts'
 
@@ -103,7 +104,7 @@ for (const name of cases.filter(name => !selected.length || selected.includes(na
         model: { select: { operation: 'generation', input_modalities: [modality] }, max_output_tokens: 512 },
         port: { input: true, output: true, limits: { messages: 64, bytes: 4_194_304, pending: 8 } } })}---\nAnswer the user's question from the supplied content. Do not invent missing information.\n`
     }
-    const connection = name === 'workspace' ? 'openrouter-haiku-stream' : name === 'image' || name === 'pdf' ? 'openrouter-haiku' : 'openrouter-gemini'
+    const connection = name === 'workspace' ? modelDefaults.generation.stream : name === 'image' || name === 'pdf' ? modelDefaults.generation.request : 'openrouter-gemini'
     writeFileSync(join(path, 'main.md'), prompt)
     const tools = name === 'workspace' ? ['create_directory', 'list_directory', 'read_text_file', 'read_media_file', 'write_file', 'edit_file', 'exec', 'write_stdin'] : []
     const entry = name === 'workspace' ? 'workspace-task' : 'media-task'

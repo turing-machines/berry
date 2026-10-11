@@ -2,11 +2,11 @@ models:
   preference:
     - openrouter-gpt-6-sol-stream
     - openrouter-gpt-6-sol
-    - openrouter-grok-4.7-stream
-    - openrouter-grok-4.7
+    - '@models.generation.stream'
+    - '@models.generation.request'
 permissions:
-  - openrouter-grok-4.7
-  - openrouter-grok-4.7-stream
+  - '@models.generation.request'
+  - '@models.generation.stream'
   - openrouter-gpt-6-sol
   - openrouter-gpt-6-sol-stream
 limits:

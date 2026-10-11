@@ -1,3 +1,4 @@
+import {modelDefaults} from '../../composition/model-defaults.ts'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {setTimeout as delay} from 'node:timers/promises'
@@ -43,7 +44,7 @@ export default async function run(session: DesktopSession, input: {job: string; 
   assert.equal(authorization.connections[0]?.status, 'ready')
   await session.evidence.json('authorization', authorization)
   const grants = [...new Set([...components.permissions.selected.permissions, 'get_machine', 'read_file', 'inspect_file', 'get_context',
-    'get_instance_state', 'set_instance_state', 'openrouter-jev', 'higgsfield.mcp', 'download_file', ...Object.values(videoStudioConnections)])]
+    'get_instance_state', 'set_instance_state', modelDefaults.classification, 'higgsfield.mcp', 'download_file', ...Object.values(videoStudioConnections)])]
   await api.resource('components', signal, {action: 'permissions', version: components.permissions.selected.version, permissions: grants})
   await session.close(); await session.launch(); await session.attachLocal(); api = session.api
   components = await api.resource('components', signal) as ComponentSnapshot

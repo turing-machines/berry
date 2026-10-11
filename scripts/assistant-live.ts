@@ -1,3 +1,5 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {modelDefaults} from '../composition/model-defaults.ts'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -9,6 +11,8 @@ import { Host } from '../composition/host.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { HostComponents } from '../composition/components.ts'
 import { buildAssembly, openAssembly, startAssembly } from '../composition/assembly.ts'
+
+const generationModel = new OpenRouterComponent().describe().models.find(model => model.connection === modelDefaults.generation.request)!.id
 
 // Two paid conversation turns, one reopen, at most eight provider requests.
 // Failures remain artifacts; there is no retry-until-pass behavior.
@@ -33,7 +37,7 @@ try {
   const open = () => openAssembly(state, bytes, installed, { openrouter: process.env.OPENROUTER_API_KEY! }, async (url, init) => {
     if (++attempts > 8) throw new Error('Provider request allowance exceeded')
     const body = JSON.parse(String(init?.body))
-    assert.equal(body.model, body.questions ? 'typesafe/jev-1.13' : 'x-ai/grok-4.7')
+    assert.equal(body.model, body.questions ? 'typesafe/jev-1.13' : generationModel)
     const response = await fetch(url, init)
     requests.push({ status: response.status, model: body.model })
     return response

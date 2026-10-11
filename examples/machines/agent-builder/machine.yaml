@@ -1,8 +1,8 @@
 models:
   preference:
-    - openrouter-grok-4.7-stream
-    - openrouter-grok-4.7
-    - openrouter-jev
+    - '@models.generation.stream'
+    - '@models.generation.request'
+    - '@models.classification'
 entry: berry/agent-builder
 permissions:
   - inspect_file
@@ -55,9 +55,9 @@ permissions:
   - browser_network_request
   - get_context
   - get_machine
-  - openrouter-grok-4.7
-  - openrouter-grok-4.7-stream
-  - openrouter-jev
+  - '@models.generation.request'
+  - '@models.generation.stream'
+  - '@models.classification'
   - word-count
   - build_agent
   - import_package

@@ -5,6 +5,7 @@ import {parseProse, proseLink, type ProseNode} from '../markdown.ts'
 import {useTheme} from '../ui/theme.tsx'
 import {setStringAsync} from './clipboard.ts'
 import {Diagram} from './diagram'
+import {openExternalLink} from './external-link'
 
 function Code({node}: {node: ProseNode}) {
   const {color, scheme} = useTheme(), [message, setMessage] = useState('')
@@ -29,6 +30,12 @@ function Code({node}: {node: ProseNode}) {
 
 export const Prose = memo(function Prose({text}: {text: string}) {
   const {color, scheme} = useTheme(), tree = useMemo(() => parseProse(text), [text])
+  const [linkError, setLinkError] = useState('')
+  const openLink = (url: string) => {
+    setLinkError('')
+    const failed = () => setLinkError('The link could not be opened. Copy its address and try again.')
+    try {void Promise.resolve(openExternalLink(url)).catch(failed)} catch {failed()}
+  }
   const render = (items: readonly ProseNode[]): ReactNode => items.map((node, index) => {
     const children = render(node.children), key = index
     switch (node.type) {
@@ -48,8 +55,8 @@ export const Prose = memo(function Prose({text}: {text: string}) {
       case 'list_item': return <li key={key}>{children}</li>
       case 'blockquote': return <blockquote key={key} style={{margin: '12px 0', paddingLeft: 14, borderLeft: `3px solid ${color.border}`, color: color.secondary}}>{children}</blockquote>
       case 'hr': return <hr key={key} style={{border: 0, borderTop: `1px solid ${color.border}`, margin: '18px 0'}} />
-      case 'link': {const href = proseLink(node.attrs.href ?? ''); return href ? <a key={key} href={href} target="_blank" rel="noopener noreferrer" style={{color: color.accent}}>{children}</a> : <span key={key}>{children}</span>}
-      case 'image': {const href = proseLink(node.attrs.src ?? ''); return href ? <a key={key} href={href} target="_blank" rel="noopener noreferrer" style={{color: color.accent}}>{node.content || 'Open image'}</a> : <span key={key}>{node.content}</span>}
+      case 'link': case 'image': {const href = proseLink(node.attrs.href ?? node.attrs.src ?? ''); return href ? <a key={key} href={href} target="_blank" rel="noopener noreferrer"
+        onClick={event => {event.preventDefault(); openLink(href)}} style={{color: color.accent}}>{node.type === 'image' ? node.content || 'Open image' : children}</a> : <span key={key}>{node.type === 'image' ? node.content : children}</span>}
       case 'table': return <div key={key} tabIndex={0} role="region" aria-label="Table" style={{overflowX: 'auto', margin: '12px 0'}}><table style={{borderCollapse: 'collapse', minWidth: '100%'}}>{children}</table></div>
       case 'thead': return <thead key={key}>{children}</thead>
       case 'tbody': return <tbody key={key}>{children}</tbody>
@@ -59,5 +66,7 @@ export const Prose = memo(function Prose({text}: {text: string}) {
       default: return <span key={key} style={{whiteSpace: 'pre-wrap'}}>{node.children.length ? children : node.content}</span>
     }
   })
-  return <div className="berry-prose" data-prose-theme={scheme} style={{fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif', fontSize: metrics.textSize, lineHeight: `${metrics.textLine}px`, color: color.ink, minWidth: 0, overflowWrap: 'anywhere', userSelect: 'text'}}>{render(tree)}</div>
+  return <div className="berry-prose" data-prose-theme={scheme} style={{fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif', fontSize: metrics.textSize, lineHeight: `${metrics.textLine}px`, color: color.ink, minWidth: 0, overflowWrap: 'anywhere', userSelect: 'text'}}>{render(tree)}
+    {!!linkError && <p role="alert" style={{color: color.danger}}>{linkError}</p>}
+  </div>
 })

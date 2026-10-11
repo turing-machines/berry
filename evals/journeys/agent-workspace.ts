@@ -40,8 +40,20 @@ export async function runWorkspace(session: DesktopSession, children: boolean) {
     const errors: string[] = []
     session.page.on('pageerror', error => errors.push(error.message))
     await session.page.setViewportSize({width: 1180, height: 900})
+    if (!children) await session.app.evaluate(({shell}) => {
+      const opened: string[] = []
+      Object.assign(globalThis, {workspaceExternalLinks: opened})
+      shell.openExternal = async (url: string) => {opened.push(url)}
+    })
     await (children ? genUIWorkUI : agentWorkspaceUI)(session.page, session.expect, async () => f.release(), async (name: string) => {
       await session.evidence.save(name, await session.page.screenshot({fullPage: true}), 'image/png')
+    }, async () => {
+      const opened = () => session.app.evaluate(() => (globalThis as unknown as {workspaceExternalLinks: string[]}).workspaceExternalLinks)
+      assert.deepEqual(await opened(), [])
+      const windows = session.app.windows().length
+      await session.page.getByRole('link', {name: 'Provider page', exact: true}).click()
+      await session.expect.poll(opened).toEqual(['https://example.test/original-job'])
+      assert.equal(session.app.windows().length, windows)
     })
     const instances = (await f.agents.instances()).items.length
     const counts = 'counts' in f ? f.counts() : {starts: f.starts(), notices: 0}

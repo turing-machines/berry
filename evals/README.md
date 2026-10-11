@@ -94,7 +94,7 @@ limits still apply.
 `interaction-observation.ts` runs the shipped Assistant with live Grok 4.7 (default), Luna or Opus
 against a public worker whose grants exceed the reader's. It checks active and
 completed status without exposing the worker's private input. Input requires
-`model` (`grok`, `luna` or `opus`; default `grok`) and `budgetUSD` up to one dollar; `preflight:true`
+`model` (`configured`, `luna` or `opus`; default `configured`) and `budgetUSD` up to one dollar; `preflight:true`
 constructs the same owners without inference.
 
 `interaction-interruption.ts` uses real parent and worker models with controlled
@@ -172,7 +172,7 @@ Set `journey:"duplex"` for the five-step form → agent → same-surface update
 scenario. The real model must bind input delivery, receive an unpredictable
 submitted value, replace the original surface, preserve that result on reload,
 and read the accepted action through `inspect_ui`. Local-only confirmation is a
-failure. `model:"grok"` (default), `model:"luna"`, `model:"haiku"` and `model:"opus"` select explicit chat models;
+failure. `model:"configured"` (default), `model:"luna"`, `model:"haiku"` and `model:"opus"` select explicit chat models;
 the public package's classification dependencies remain available. The grader
 also checks that the requested chat model actually ran. Each trial has its own
 finite budget and retains failed model behavior rather than retrying it invisibly.
@@ -1487,7 +1487,7 @@ npm run eval:prompt-or-chain -- --input /tmp/input.json --resource eval-laptop
 ```
 
 The optional JSON input selects `generation` (a request generation connection,
-default `openrouter-grok-4.7`), `repeats` (1 to 5) and `limit` (the
+default `models.roles.generation.request` from `assemblies/assistant/machine.yaml`), `repeats` (1 to 5) and `limit` (the
 first N of 24 cases, for a smoke run). All three arms are rendered from one
 instruction table in `evals/fixtures/prompt-or-chain.ts`, so they differ in
 structure, not in supplied knowledge. Expected decisions come from the same rule

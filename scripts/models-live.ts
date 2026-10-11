@@ -1,3 +1,4 @@
+import {modelDefaults} from '../composition/model-defaults.ts'
 import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import {AnthropicComponent} from '../components/anthropic/component.ts'
 import assert from 'node:assert/strict'
@@ -62,11 +63,11 @@ if (caseIndex !== -1) {
   filter.splice(caseIndex, 2)
 }
 if (filter.some(id => !descriptors.some(d => d.connection === id))) throw new Error('Arguments must be catalog connection IDs')
-const selected = descriptors.filter(d => (filter.length ? filter : ['openrouter-grok-4.7', 'openrouter-grok-4.7-stream', 'openrouter-jev']).includes(d.connection))
+const selected = descriptors.filter(d => (filter.length ? filter : [modelDefaults.generation.request, modelDefaults.generation.stream, modelDefaults.classification]).includes(d.connection))
 const available = new Set(catalog.bindings.map(b => b.id))
 const blocked = new Set<string>()
 const childSource = readFileSync('bundles/classify/classify.md', 'utf8')
-const child = available.has('openrouter-jev') ? parseRoutine(childSource) : undefined
+const child = available.has(modelDefaults.classification) ? parseRoutine(childSource) : undefined
 const text = 'My payment failed today. Customers cannot complete checkout and need help immediately.'
 const wordCount: Binding = { id: 'word-count', version: '1', tool: new WordCount() }
 
@@ -83,7 +84,7 @@ function routine(descriptor: GenerationDescriptor, instructions: string, extra: 
       ...(descriptor.settings.properties?.effort ? { effort: 'low' } : {}) }, ...extra }
   const source = parseRoutine(`---\n${stringify(frontmatter)}---\n${instructions}\n`)
   return assemble([source, ...(child && source.tools.includes(child.definition.name) ? [child] : [])], source.definition.name,
-    context ? new Map([[source.definition.name, context]]) : undefined, [descriptor.connection, ...catalog.bindings.filter(b => b.id === 'openrouter-jev').map(b => b.id)])
+    context ? new Map([[source.definition.name, context]]) : undefined, [descriptor.connection, ...catalog.bindings.filter(b => b.id === modelDefaults.classification).map(b => b.id)])
 }
 
 async function open(path: string, composition: ReturnType<typeof assemble>): Promise<Control> {
@@ -341,7 +342,7 @@ for (const descriptor of selected) {
       { tools: ['classify-text'] }), text, true)
     assert.deepEqual(result.outcome, { status: 'completed', content: 'Topic: billing' }, 'Composition must return the recorded classification')
     assert.equal(result.executions.length, 2, 'A routine call must create exactly one child')
-    assert.deepEqual(result.executions.find(e => e.parentCallId)!.permissions, ['openrouter-jev'], 'Classifier must not inherit generator permissions')
+    assert.deepEqual(result.executions.find(e => e.parentCallId)!.permissions, [modelDefaults.classification], 'Classifier must not inherit generator permissions')
     assert.equal(requests.length, 3, 'Reopening must not repeat committed inference')
     assert.equal(requests.filter(r => r.path.endsWith('/systemone')).length, 1, 'Jev must run once across reopening')
     return { outcome: result.outcome, usage: result.usage, path: result.path }
@@ -355,7 +356,7 @@ for (const descriptor of selected) {
     assert.equal(result.outcome.status, 'completed', 'Directory composition must complete')
     assert.ok(String(result.outcome.content).startsWith('Topic: billing'), 'Answer must use the classifier topic')
     assert.equal(result.executions.length, 3, 'Directory composition must call both routines')
-    assert.deepEqual(result.executions.find(e => e.target.id === 'classify')!.permissions, ['openrouter-jev'])
+    assert.deepEqual(result.executions.find(e => e.target.id === 'classify')!.permissions, [modelDefaults.classification])
     assert.deepEqual(result.executions.find(e => e.target.id === 'answer')!.permissions, [descriptor.connection])
     assert.equal(requests.length, 5, 'Support composition must use exactly five provider requests')
     return { outcome: result.outcome, usage: result.usage, path: result.path }

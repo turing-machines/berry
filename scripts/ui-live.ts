@@ -1,3 +1,5 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {modelDefaults} from '../composition/model-defaults.ts'
 import assert from 'node:assert/strict'
 import {mkdtempSync,mkdirSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
@@ -9,6 +11,8 @@ import {buildAssembly,openAssembly,startAssembly} from '../composition/assembly.
 import {Host} from '../composition/host.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {address,type Json} from '../machine/memory/value.ts'
+
+const generationModel = new OpenRouterComponent().describe().models.find(model => model.connection === modelDefaults.generation.request)!.id
 
 // The shipped assistant authors the component. The evaluator only uses it.
 if(!process.env.OPENROUTER_API_KEY)throw new Error('OPENROUTER_API_KEY is required')
@@ -23,7 +27,7 @@ const opened=await openAssembly(state,await buildAssembly('assemblies/assistant/
   {openrouter:process.env.OPENROUTER_API_KEY},async(url,init)=>{
     if(++dispatched>16)throw new Error('UI evaluation inference budget exhausted')
     const body=JSON.parse(String(init?.body))
-    assert.ok(['x-ai/grok-4.7','typesafe/jev-1.13'].includes(body.model),'Use the configured generation or classification model')
+    assert.ok([generationModel,'typesafe/jev-1.13'].includes(body.model),'Use the configured generation or classification model')
     const response=await fetch(url,init)
     requests.push({model:body.model,status:response.status})
     return response

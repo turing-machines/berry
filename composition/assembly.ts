@@ -133,8 +133,8 @@ function readModelPolicy(value: unknown, retained = false): NonNullable<MachineC
 // Host construction uses the retained declaration before activating facilities.
 // These names select contributions; they do not grant execution authority.
 export function assemblyConfiguration(bytes: Uint8Array): HostConfiguration {
-  const {data} = readAssembly(bytes)
-  return {capabilities: data.capabilities, packages: data.packages, limits: data.limits}
+  const {data, modelPolicy} = readAssembly(bytes)
+  return {capabilities: data.capabilities, packages: data.packages, limits: data.limits, models: modelPolicy}
 }
 
 function applicationEntry(data: AssemblyDefinition): Assembly['entrySelection'] {

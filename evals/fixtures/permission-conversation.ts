@@ -1,3 +1,4 @@
+import {modelDefaults, modelConnection} from '../../composition/model-defaults.ts'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
@@ -24,28 +25,28 @@ import type {CompositionLoader} from '../../machine/installations.ts'
 
 export const permissionSubjects = ['assistant', 'agent-builder', 'video-studio'] as const
 export type PermissionSubject = typeof permissionSubjects[number]
-export const permissionModels = ['grok', 'luna', 'haiku', 'opus'] as const
+export const permissionModels = ['configured', 'luna', 'haiku', 'opus'] as const
 export type PermissionModel = typeof permissionModels[number]
 
 // Unmodified public packages and real provider requests. Only the unrelated
 // external operations and provider connection observation are controlled. The
 // conversation must discover access and author its own UI; no reply is injected.
 export async function permissionConversation(subject: PermissionSubject, credential: string, budgetUSD: string,
-  code: CodeRuntime & {close(): Promise<void>}, send: typeof fetch = fetch, model: PermissionModel = 'grok') {
+  code: CodeRuntime & {close(): Promise<void>}, send: typeof fetch = fetch, model: PermissionModel = 'configured') {
   assert.ok(permissionSubjects.includes(subject))
   assert.ok(permissionModels.includes(model))
   const clock = new SystemClock(), effects: string[] = [], requests: {model: string; at: string; status: number}[] = []
   const assembly = parse(readFileSync(new URL('../../assemblies/assistant/machine.yaml', import.meta.url), 'utf8'))
   const manifestPath = fileURLToPath(new URL(`../../bundles/${subject}/package.yaml`, import.meta.url))
   const manifest = parse(readFileSync(manifestPath, 'utf8'))
-  const external: string[] = [...new Set<string>([...assembly.permissions, ...manifest.requires ?? []])]
+  const external: string[] = [...new Set<string>([...assembly.permissions.map((id: string) => modelConnection(id)), ...manifest.requires ?? []])]
     .filter(id => !id.startsWith('openrouter-'))
   // Public packages also contain constrained classification routines. Preserve
   // their declared capability requirements when selecting another chat model.
-  const connections = model === 'grok' ? ['openrouter-grok-4.7-stream', 'openrouter-grok-4.7', 'openrouter-jev']
-    : model === 'opus' ? ['openrouter-opus-5.5-stream', 'openrouter-opus-5.5', 'openrouter-jev']
-    : model === 'haiku' ? ['openrouter-haiku-stream', 'openrouter-haiku', 'openrouter-jev']
-    : ['openrouter-gpt-6-luna-routed-stream', 'openrouter-gpt-6-luna-routed', 'openrouter-gpt-6-luna-stream', 'openrouter-jev']
+  const connections = model === 'configured' ? [modelDefaults.generation.stream, modelDefaults.generation.request, modelDefaults.classification]
+    : model === 'opus' ? ['openrouter-opus-5.5-stream', 'openrouter-opus-5.5', modelDefaults.classification]
+    : model === 'haiku' ? ['openrouter-haiku-stream', 'openrouter-haiku', modelDefaults.classification]
+    : ['openrouter-gpt-6-luna-routed-stream', 'openrouter-gpt-6-luna-routed', 'openrouter-gpt-6-luna-stream', modelDefaults.classification]
   const permissions = [...external, ...connections], ceiling = [...permissions, 'higgsfield.mcp']
   let ui!: UIHost, catalog!: ModelCatalog, usage!: Usage, native!: CompositionLoader, count = 0
   const load: CompositionLoader = (...args) => native(...args)

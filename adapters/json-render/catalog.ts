@@ -5,6 +5,7 @@ import {fullFormats} from 'ajv-formats/dist/formats.js'
 import {immutable, type Json} from '../../machine/memory/value.ts'
 import {isReference} from '../../machine/memory/memory.ts'
 import {isObject, hasKeys} from '../../utils/object.ts'
+import {readContent} from '../../machine/ports/content.ts'
 
 type Component = {description:string;slots:string[];events:string[];schema:Record<string,Json>}
 export type CatalogSpec = {root:string;elements:Record<string,{type:string;props:Record<string,Json>;children?:string[];on?:Record<string,Json>;visible?:Json}>;state:Record<string,Json>}
@@ -123,6 +124,12 @@ function readDocument(bytes:Uint8Array):{spec:CatalogSpec;actions:string[]} {
     for(const [name,prop] of Object.entries(element.props))if(isObject(prop) && ('$state' in prop || '$bindState' in prop)){
       const current=lookup(spec.state,prop.$state ?? prop.$bindState)
       if(!ajv.validate(properties[name]!.anyOf[0] as object,current))fail('incompatible binding for '+id+'.'+name+': state path '+String(prop.$state ?? prop.$bindState)+'. Initialize the path with the value type required by this component prop.')
+    }
+    if(element.type==='ReferenceChip'){
+      const prop=element.props.reference
+      const reference=isObject(prop) && ('$state' in prop || '$bindState' in prop) ? lookup(spec.state,prop.$state ?? prop.$bindState) : prop
+      if(isObject(reference) && reference.kind==='file')try {readContent({parts:[reference.part!]})}
+      catch(error){fail('invalid attachment at '+id+': '+(error instanceof Error ? error.message : String(error)))}
     }
     if(element.visible!==undefined && typeof element.visible!=='boolean'){
       if(!isObject(element.visible) || !hasKeys(element.visible,['$state','eq']))fail('unsupported visibility')
