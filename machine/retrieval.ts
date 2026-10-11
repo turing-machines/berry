@@ -93,12 +93,10 @@ export function validateCorpusUpdate(input: unknown): asserts input is CorpusUpd
 // Identified finite access to one explicit corpus. Ingestion policy and model
 // dispatch stay in compositions; the supplier owns storage and atomic selection.
 export abstract class RetrievalResource extends Resource {
-  readonly component: string
-  readonly id = 'corpus'
   readonly interfaces: readonly ResourceInterface[] = Object.freeze([Object.freeze({name: 'berry.retrieval', version: 2})])
   readonly bindings: readonly Binding[]
   protected constructor(component: string, identity: string) {
-    super(identity); this.component = component
+    super(component, 'corpus', identity)
     const definitions = [
       {name: component + '.inspect', description: 'Inspect the explicitly populated corpus: exact comparison version, snapshot, passage/indexed/missing counts, selected space and finite limits. This is not a scan of machine History. Discovery grants no source or model access.', input: {type: 'object' as const, properties: {}, additionalProperties: false}},
       {name: component + '.update', description: 'Atomically merge at most 64 explicit passage upserts/removals under the observed corpus version. Other passages remain. Publishing copies text into this corpus read scope; external source revocation does not remove the copy. Omitted vectors are reused only for unchanged text and the exact same space; changed text becomes unindexed. A deliberate space reset discards incompatible vectors; semantic search refuses an incomplete corpus. No model is called. An uncertain result must be inspected, never blindly repeated. Current removal preserves original History.', input: corpusUpdateSchema},

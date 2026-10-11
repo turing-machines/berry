@@ -20,8 +20,6 @@ const useSchema = {type: 'object' as const, properties: {seconds: {type: 'intege
   description: 'Wall-time limit from native allocation, including negotiation. Expiry closes this use; it does not measure received PCM duration.'}},
   required: ['seconds'], additionalProperties: false}
 export class WebRTCAudioResource extends RealtimeAudioResource {
-  readonly id = 'audio'
-  readonly component: string
   readonly name: string
   readonly version: string
   readonly #host: ComponentHost
@@ -34,8 +32,8 @@ export class WebRTCAudioResource extends RealtimeAudioResource {
   constructor(host: ComponentHost, component: string, configuration: Configuration, managed?: ManagedRelay) {
     const identity = address({component, profile: 'webrtc-audio-v1', configuration,
       ...(managed ? {account: managed.identity, relayPolicy: managed.profile} : {})})
-    super(identity)
-    this.component = component; this.name = 'webrtc_' + address(component).slice(7, 31)
+    super(component, 'audio', identity)
+    this.name = 'webrtc_' + address(component).slice(7, 31)
     this.version = address({implementation: 'berry-webrtc-audio-4', native: nativeImplementation, identity})
     this.#host = host; this.#configuration = immutable(configuration); this.#managed = managed
   }

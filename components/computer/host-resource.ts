@@ -32,7 +32,6 @@ function ownerRoute(value: unknown): OwnerRoute {
 // The bridge owns transport, while the native owner's original journal and
 // deadline survive it. It is not a second supervisor or process inventory.
 export class HostComputerResource extends ProcessResource {
-  readonly version: string
   readonly platform: string
   readonly runtime: string
   readonly durable = true
@@ -43,16 +42,16 @@ export class HostComputerResource extends ProcessResource {
   get location() {return this.#endpoint}
   readonly #handles = new Set<HostProcess>()
   override get interfaces() {return Object.freeze([
-    {name: 'berry.process', version: 1}, {name: 'berry.process.environment', version: 1},
+    {name: 'berry.process.environment', version: 1},
     {name: 'berry.durable-host-process', version: 1}, {name: 'berry.workspace', version: 1},
     {name: 'berry.host-filesystem', version: 1},
     {name: 'berry.workspace.text', version: 1},
     {name: 'berry.process.ordered-output', version: 1},
   ])}
   private constructor(component: string, endpoint: HostEndpoint, bridge: HostBridge, configuration: Readonly<{version: string; platform: string}>, runtime: string) {
-    super(component, 'host-computer', address({endpoint, version: configuration.version}))
+    super(component, 'host-computer', address({endpoint, version: configuration.version}),
+      address({implementation: 'host-computer-v1', endpoint, native: configuration.version}))
     this.#bridge = bridge
-    this.version = address({implementation: 'host-computer-v1', endpoint, native: configuration.version})
     this.platform = configuration.platform; this.runtime = runtime; this.#endpoint = endpoint
   }
   static async open(component: string, endpoint: HostEndpoint, directory: string, workspace: string, signal: AbortSignal) {
@@ -110,7 +109,6 @@ export class HostComputerResource extends ProcessResource {
     if('refused' in value)throw new Refusal('Native workspace write was refused; read its current version before replacing an existing file')
     return value
   }
-  start(): Promise<ProcessHandle> {return Promise.reject(new Error('This host scope requires an admitted durable call identity'))}
   async own(id: string, launch: Launch, environment: Environment = [], signal = AbortSignal.timeout(35000)): Promise<ProcessHandle> {
     const captured = immutable(launch), selected = immutable(environment)
     signal.throwIfAborted()

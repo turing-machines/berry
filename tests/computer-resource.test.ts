@@ -16,6 +16,14 @@ import {Workspace} from '../adapters/workspace/workspace.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 
 const clock = new SystemClock()
+
+test('process execution identity remains captured when a borrower tries to replace its version', async () => {
+  const computer = new LocalComputerResource('computer', {}, clock)
+  const version = computer.version
+  assert.equal(Reflect.set(computer, 'version', 'replacement'), false)
+  assert.equal(computer.version, version)
+  await computer.close()
+})
 const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP'].flatMap(name => process.env[name] ? [[name, process.env[name]!]] : []))
 
 test('Windows host cleanup survives an empty or replaced child environment without lending private host variables', {skip: process.platform !== 'win32'}, async t => {

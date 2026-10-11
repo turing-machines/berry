@@ -7,16 +7,7 @@ const interfaces = Object.freeze([Object.freeze({name: 'berry.search', version: 
 // An identified search connection. Provider observations are evidence, not a
 // replacement for opening the returned sources or an authority grant.
 export abstract class SearchResource extends Resource {
-  readonly #component: string
-  readonly #id: string
   protected readonly lifetime = new AbortController()
-  protected constructor(component: string, id: string, identity: string) {
-    super(identity)
-    if (!component.trim() || !id.trim()) throw new Error('Search requires a supplying component and local resource ID')
-    this.#component = component; this.#id = id
-  }
-  get component(): string {return this.#component}
-  get id(): string {return this.#id}
   get interfaces(): readonly ResourceInterface[] {return interfaces}
   abstract readonly provider: string
   abstract search(query: string, limit: number, signal: AbortSignal): Promise<SearchResponse>

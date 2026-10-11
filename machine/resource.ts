@@ -13,17 +13,23 @@ export type ResourceDescription = Readonly<{component: string; id: string; ident
 export type ResourceObservation = Readonly<{at: number | null; complete: boolean; scope: string; status: 'unobserved' | 'observed' | 'failed'}>
 
 export abstract class Resource {
+  readonly #component: string
+  readonly #id: string
   readonly #identity: string
 
-  protected constructor(identity: string) {
+  protected constructor(component: string, id: string, identity: string) {
     if (typeof identity !== 'string' || !identity.trim() || identity.length > 512) {
       throw new Error('Resource requires its implementation-owned identity')
     }
+    if (typeof component !== 'string' || !component.trim() || typeof id !== 'string' || !id.trim())
+      throw new Error('Resource requires its supplying component and local ID')
+    this.#component = component
+    this.#id = id
     this.#identity = identity
   }
 
+  get component(): string {return this.#component}
+  get id(): string {return this.#id}
   get identity(): string {return this.#identity}
-  abstract get id(): string
-  abstract get component(): string
   abstract get interfaces(): readonly ResourceInterface[]
 }

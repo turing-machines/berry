@@ -414,8 +414,8 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
   }
 
   async prepare(bytes: Uint8Array, permissions: readonly string[], connections?: InstallationConnections): Promise<string> {
-    const held = bytes.slice(), grants = immutable(permissions), selected = readInstallationConnections(connections)
-    const {memory, root} = importBundle(held)
+    const grants = immutable(permissions), selected = readInstallationConnections(connections)
+    const {memory, root} = importBundle(bytes)
     return this.#history.transaction(transaction => this.#accept(transaction, this.#candidate(memory, root, grants, selected)))
   }
 

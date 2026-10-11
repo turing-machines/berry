@@ -18,9 +18,6 @@ const interfaces = Object.freeze([Object.freeze({name: 'berry.local-process-sand
 // A configured Linux-container boundary. The one Workspace is bind mounted;
 // no copied workspace, secondary file API, daemon socket or host home is exposed.
 export class DockerSandboxResource extends Resource {
-  readonly #component: string
-  get component(): string {return this.#component}
-  get id(): string {return 'sandbox'}
   get interfaces(): readonly ResourceInterface[] {return interfaces}
 
   readonly version: string
@@ -37,9 +34,7 @@ export class DockerSandboxResource extends Resource {
     if (configuration.workspaceMB !== undefined && configuration.workspaceMB !== scope.workspaceMB)
       throw new Error('Sandbox workspace limit must match the host filesystem boundary')
     const workspace = realpathSync(scope.workspace), environment = Object.freeze({...scope.environment})
-    super(address({component, configuration, workspace, environment}))
-    if (!component.trim()) throw new Error('Sandbox resource requires its supplying component')
-    this.#component = component
+    super(component, 'sandbox', address({component, configuration, workspace, environment}))
     this.configuration = configuration
     this.#workspace = workspace
     this.#environment = environment

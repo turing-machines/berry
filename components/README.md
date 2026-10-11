@@ -48,6 +48,8 @@ configuration and cleanup. Family bases own real shared behavior or operations:
 - `computer/contract.ts`: consumers borrow one ProcessResource from their
   activated Component dependency through ComponentContext, without a separate
   ComputerComponent inheritance family.
+  Consumers require their actual role: `processExecutor(resource)` checks direct
+  launch, while durable `own`/`attach` access does not promise `start`.
   `machine/computer.ts` owns the process-only family and handle contract; it
   promises no local filesystem, GUI or isolation. LocalComputerResource in
   `computer/resource.ts` owns local execution, command sessions and durable-owner
@@ -656,6 +658,13 @@ removal and historical outcome preservation through the normal administration AP
 
 The public SDK exports Resource and specialized ProcessResource, MailResource,
 SearchResource, SecretStore, BrowserResource and model operation families.
+Resource captures `(component, id, identity)` in its constructor. Implementations
+inherit those getters instead of assigning public identity fields. Specialized
+constructors may derive the values from their validated descriptor or reference;
+they retain their operation and lifecycle contracts independently.
+ProcessResource additionally captures its execution version as the fourth
+constructor argument. Direct launch belongs to ProcessExecutor; a durable-only
+implementation supplies its own/attach role without a rejecting start stub.
 A model provider's connect returns the concrete resource,
 whose implementation owns the SDK client, immutable descriptor and captured
 access identity. The catalog derives selection and authorized, metered bindings

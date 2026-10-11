@@ -25,7 +25,7 @@ export class CloudMailResource extends MailResource implements MailSender, MailI
   readonly #profile: MailProfile | undefined
   readonly #stop = new AbortController()
   constructor(component: string, connection: string, box: Mailbox, access: MailboxAccess, profile: MailProfile | undefined, receiving: boolean, client: GatewayClient) {
-    super(component, address({implementation: 'cloud-mail-v1', connection, mailboxId: box.id}))
+    super(component, box.id, address({implementation: 'cloud-mail-v1', connection, mailboxId: box.id}))
     this.configuration = Object.freeze({id: box.id, provider: 'berry-cloud', address: box.address})
     this.version = address({implementation: 'cloud-mail-v2', identity: this.identity, address: box.address, mode: access.mode, profile: profile ?? null, receiving})
     this.cursorScope = address({implementation: 'cloud-mail-v1', connection, mailboxId: box.id})

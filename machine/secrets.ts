@@ -41,16 +41,12 @@ export interface SecretStore {
 // Resource identity additionally pins the supplying component and local ID.
 // Read-only stores omit write; closing provider access must not delete custody.
 export abstract class SecretStore extends Resource {
-  readonly #component: string
-  readonly #id: string
   readonly #storeIdentity: string
   protected constructor(component: string, id: string, storeIdentity: string) {
-    super(address({component, id, store: storeIdentity}))
-    if (!component.trim() || !id.trim() || !storeIdentity.trim() || storeIdentity.length > 512) throw new Error('Secret store requires its supplying component, local ID and custody namespace')
-    this.#component = component; this.#id = id; this.#storeIdentity = storeIdentity
+    super(component, id, address({component, id, store: storeIdentity}))
+    if (!storeIdentity.trim() || storeIdentity.length > 512) throw new Error('Secret store requires its custody namespace')
+    this.#storeIdentity = storeIdentity
   }
-  get component(): string {return this.#component}
-  get id(): string {return this.#id}
   get storeIdentity(): string {return this.#storeIdentity}
   get interfaces(): readonly ResourceInterface[] {return storeInterfaces}
   abstract inspect(): Promise<SecretStoreSnapshot>

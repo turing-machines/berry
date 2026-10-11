@@ -60,7 +60,13 @@ export class Subscription<T extends Readonly<{
     }, { highWaterMark: 0 })
     if (signal.aborted) { aborted(); return }
     signal.addEventListener('abort', aborted, { once: true })
-    this.#unwatch = watch(error => { if (error) fail(error); else this.#wake?.() })
+    try {
+      const unwatch = watch(error => { if (error) fail(error); else this.#wake?.() })
+      // Registration may synchronously report closure or cancel this use.
+      // Join that original registration instead of retaining it after stop.
+      if (this.#closed) {unwatch(); return}
+      this.#unwatch = unwatch
+    } catch (error) {stop(); throw error}
     void deadline(this.#lifetime.signal).then(() => { this.#wake?.() }).catch(error => {
       if (!this.#closed) fail(error)
     })

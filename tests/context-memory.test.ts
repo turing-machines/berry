@@ -2,6 +2,19 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {Context, type ContextTurn} from '../machine/context/context.ts'
 import {boundedProjection, contextPage, jsonBytes} from '../machine/context/projection.ts'
+
+test('context pages preserve a text BOM at a page boundary', () => {
+  const source = 'abc\uFEFFretained', pages: string[] = []
+  let offset = 0
+  for (;;) {
+    const page = contextPage(source, offset, 4)
+    pages.push(page.text)
+    if (page.next === null) break
+    offset = page.next
+  }
+  assert.equal(JSON.parse(pages.join('')), source)
+  assert.equal(Buffer.byteLength(pages.join('')), jsonBytes(source))
+})
 import {configurationInput} from '../machine/context/configuration.ts'
 import {prepareFragment} from '../machine/context/compaction.ts'
 import {contextManagement} from '../machine/context/policy.ts'

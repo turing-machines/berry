@@ -1,5 +1,5 @@
 import type {Component, ComponentContext} from '../../machine/component.ts'
-import {ProcessResource, type ProcessExecutor, type ProcessHandle, type Launch} from '../../machine/computer.ts'
+import {ProcessResource, type ProcessHandle, type Launch} from '../../machine/computer.ts'
 import type {Environment} from '../../machine/secrets.ts'
 import type {ComponentContribution} from '../contracts.ts'
 import type {RuntimeCandidate, RuntimeProfile} from '../../adapters/discovery/executables.ts'
@@ -18,7 +18,8 @@ export function computerResource(context: ComponentContext, supplier: Component<
 
 // The local command session owner uses this richer contract. Third-party process
 // resources are not required to implement authenticated local owner journals.
-export interface CommandComputer extends ProcessExecutor {
+export interface CommandComputer {
+  readonly version: string
   readonly platform: string
   readonly runtime: string
   readonly description: string

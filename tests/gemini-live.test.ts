@@ -635,9 +635,9 @@ test('a native live prompt borrows only parent audio and cancels its own tool wh
   const server = await peer(t, 'live'), runtime = new JavaScript(), store = new MemoryStore()
   let usage: Usage, frames = 0, released = 0, writes = 0, toolStarted = 0, toolAborted = 0
   class Audio extends RealtimeAudioResource {
-    readonly id = 'audio'; readonly component = 'rtc'; readonly name = 'rtc'; readonly version = '1'
+    readonly name = 'rtc'; readonly version = '1'
     active = new Map<string, RealtimeAudioConnection>()
-    constructor() {super('controlled-audio')}
+    constructor() {super('rtc', 'audio', 'controlled-audio')}
     async validate() {}
     connection(id: string) {return this.active.get(id)}
     async start(id: string, _args: Json, signal: AbortSignal): Promise<RealtimeAudioConnection> {

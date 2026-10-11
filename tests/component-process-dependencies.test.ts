@@ -10,8 +10,9 @@ import {LocalComputerResource} from '../components/computer/resource.ts'
 import {ACPComponent} from '../components/acp/component.ts'
 import {ACPResource} from '../components/acp/resource.ts'
 import {MCPComponent} from '../components/mcp/component.ts'
+import type {MCPOptions} from '../components/mcp/connections.ts'
 import {FFmpegComponent} from '../components/ffmpeg/component.ts'
-import {ProcessResource} from '../machine/computer.ts'
+import {ProcessResource, processExecutor} from '../machine/computer.ts'
 import {Workspace} from '../adapters/workspace/workspace.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {SecretVault} from './fixtures/secrets.ts'
@@ -97,8 +98,8 @@ test('current FFmpeg borrows an independent activated process scope without star
 test('a dependency cannot choose an ambiguous process scope or lend another supplier identity', async t => {
   const f = await fixture(t)
   class Process extends ProcessResource {
-    readonly version = 'controlled-process-v1'
-    constructor(component: string, id: string) {super(component, id, component + '/' + id)}
+    readonly interfaces = [{name: 'berry.process', version: 1}]
+    constructor(component: string, id: string) {super(component, id, component + '/' + id, 'controlled-process-v1')}
     async start(): Promise<never> {throw new Error('No process may start during dependency admission')}
   }
   for (const resources of [[], [new Process('different-owner', 'one')], [new Process('supplier', 'one'), new Process('supplier', 'two')]]) {
@@ -112,4 +113,50 @@ test('a dependency cannot choose an ambiguous process scope or lend another supp
     await assert.rejects(scope.open(), /exactly one owned process resource/)
     await scope.close()
   }
+})
+
+test('FFmpeg refuses a durable-only process supplier before publishing direct launch tools', async t => {
+  const f = await fixture(t)
+  let launched = 0
+  class DurableProcess extends ProcessResource {
+    override get interfaces() {return [{name: 'berry.durable-host-process', version: 1}, {name: 'berry.process.environment', version: 1}]}
+    constructor() {super('durable-supplier', 'process', 'durable-only', 'durable-only')}
+    directory(path: string) {return f.host.workspace.directory(path)}
+    async start(): Promise<never> {launched++; throw new Error('Direct launch is unsupported')}
+  }
+  class Supplier extends Component<ComponentContribution> {
+    constructor() {super('durable-supplier')}
+    start() {return {resources: [new DurableProcess()]}}
+  }
+  const supplier = new Supplier(), component = new FFmpegComponent(f.host, {id: 'editor', version: 1,
+    selection: {package: FFmpegComponent.package, enabled: true, dependencies: {computer: supplier.id},
+      configuration: {ffmpeg: process.execPath, ffprobe: process.execPath}}}, new Map([['computer', supplier]]))
+  f.scope.add([component])
+  await assert.rejects(f.scope.open(), /direct process execution/)
+  assert.equal(launched, 0)
+})
+
+test('MCP borrows only direct process execution and keeps HTTP independent of that role', async t => {
+  const f = await fixture(t)
+  class DurableProcess extends ProcessResource {
+    readonly interfaces = [{name: 'berry.durable-host-process', version: 1}]
+    constructor() {super('durable-supplier', 'process', 'durable-only', 'durable-only')}
+  }
+  const resource = new DurableProcess()
+  assert.equal(processExecutor(resource), undefined)
+  class Supplier extends Component<ComponentContribution> {
+    constructor() {super('durable-supplier')}
+    start() {return {resources: [resource]}}
+  }
+  const supplier = new Supplier(), dependencies = new Map([['computer', supplier]])
+  const component = (servers: NonNullable<MCPOptions['servers']>) => new MCPComponent({...f.host, access: f.binding}, {id: 'mcp', version: 1,
+    selection: {package: MCPComponent.package, enabled: true, dependencies: {computer: supplier.id}, configuration: {servers}}}, dependencies)
+  f.scope.add([component([{id: 'stdio', transport: 'stdio', command: process.execPath, tools: ['echo']}])])
+  await assert.rejects(f.scope.open(), /direct process execution/)
+  const http = component([{id: 'remote', transport: 'http', url: 'https://example.invalid/mcp', tools: ['echo']}])
+  const scope = new ComponentScope([http])
+  t.after(() => scope.close())
+  await scope.open()
+  assert.equal(scope.get(http).bindings?.length, 1)
+  assert.equal(scope.get(http).resources?.length, 0, 'Observation does not connect to the remote endpoint')
 })

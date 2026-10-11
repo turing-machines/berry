@@ -16,9 +16,7 @@ export interface ProcessHandle {
   readonly finished: boolean
   readonly cleanupFailure: Error | undefined
   readonly cursor: number
-  // `until` ends the page at that cursor, so a retained record can keep a page
-  // boundary at every cursor a reader was given.
-  read(after?: number, until?: number): ProcessObservation | Promise<ProcessObservation>
+  read(after?: number): ProcessObservation | Promise<ProcessObservation>
   observe(after: number, milliseconds: number, signal: AbortSignal): Promise<ProcessObservation>
   discard(after: number): void | Promise<void>
   write(chars: string, end: boolean, signal: AbortSignal): Promise<void>
@@ -36,21 +34,23 @@ export interface ProcessExecutor {
   start(launch: Launch, added?: Environment, emit?: (fragment: Readonly<{stream: 'stdout' | 'stderr'; text: string}>) => Promise<void>, signal?: AbortSignal): Promise<ProcessHandle>
 }
 
-const interfaces = Object.freeze([Object.freeze({name: 'berry.process', version: 1})])
-
-// A supplied process execution scope. Durable owners, workspace access and OS
-// isolation are independent capabilities of a concrete implementation.
-export abstract class ProcessResource extends Resource implements ProcessExecutor {
-  readonly #component: string
-  readonly #id: string
-  protected constructor(component: string, id: string, identity: string) {
-    super(identity)
-    if (!component.trim() || !id.trim()) throw new Error('Process resource requires its supplying component and local ID')
-    this.#component = component; this.#id = id
+// A supplied process scope. Direct execution and durable ownership are separate
+// roles: an owner requiring an admitted ID need not implement start().
+export abstract class ProcessResource extends Resource {
+  readonly #version: string
+  protected constructor(component: string, id: string, identity: string, version: string) {
+    super(component, id, identity)
+    if (typeof version !== 'string' || !version.trim()) throw new Error('Process resource requires its execution version')
+    this.#version = version
   }
-  get component(): string {return this.#component}
-  get id(): string {return this.#id}
-  get interfaces(): readonly ResourceInterface[] {return interfaces}
-  abstract readonly version: string
-  abstract start(...args: Parameters<ProcessExecutor['start']>): ReturnType<ProcessExecutor['start']>
+  get version(): string {return this.#version}
+  abstract get interfaces(): readonly ResourceInterface[]
+}
+
+// Declaring a process scope does not promise direct launch. Check both the
+// advertised operation and its implementation before lending that role.
+export function processExecutor(resource: ProcessResource): (ProcessResource & ProcessExecutor) | undefined {
+  return resource.interfaces.some(item => item.name === 'berry.process' && item.version === 1)
+    && 'start' in resource && typeof resource.start === 'function'
+    ? resource as ProcessResource & ProcessExecutor : undefined
 }

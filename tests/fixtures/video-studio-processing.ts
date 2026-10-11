@@ -15,6 +15,7 @@ import {ModelCatalog} from '../../machine/models/catalog.ts'
 import {retainFile, fileBytes, readFile as manifest} from '../../machine/files.ts'
 import {LocalComputerComponent} from '../../components/computer/component.ts'
 import {computerResource} from '../../components/computer/contract.ts'
+import {processExecutor} from '../../machine/computer.ts'
 import {FFmpegComponent} from '../../components/ffmpeg/component.ts'
 import {ComponentScope} from '../../machine/component.ts'
 import type {Binding} from '../../machine/control/step.ts'
@@ -33,7 +34,8 @@ export async function videoStudioProcessing(directory: string, ffmpeg: string, f
   const scope = new ComponentScope([processing])
   await scope.open()
   const contribution = scope.get(processing)
-  const executor = computerResource(scope, computer)
+  const executor = processExecutor(computerResource(scope, computer))
+  assert.ok(executor)
   const commands = async (args: string[]) => {
     const child = await executor.start({command: ffmpeg, args: ['-hide_banner', '-loglevel', 'error', '-nostdin', '-n', ...args],
       cwd: directory, timeout: 90000, bytes: 65536, inheritEnvironment: []})

@@ -1,4 +1,4 @@
-import {utf8Length} from '../../utils/utf8.ts'
+import {decodeUtf8, utf8Length} from '../../utils/utf8.ts'
 import {address, encode, immutable, type Json} from '../memory/value.ts'
 import {ModelConstraintError} from '../models/constraints.ts'
 
@@ -47,5 +47,5 @@ export function contextPage(value: Json, offset: number, limit: number) {
   let end = Math.min(bytes.length, offset + limit)
   while (end < bytes.length && (bytes[end]! & 0xc0) === 0x80) end--
   return {digest: address(value), encoding: 'json-utf8', bytes: bytes.length, offset,
-    next: end === bytes.length ? null : end, text: new TextDecoder('utf-8', {fatal: true}).decode(bytes.slice(offset, end))}
+    next: end === bytes.length ? null : end, text: decodeUtf8(bytes.subarray(offset, end))}
 }

@@ -3,7 +3,7 @@ import {delimiter, join, resolve} from 'node:path'
 import type {Clock} from '../../machine/control/clock.ts'
 import {address, immutable} from '../../machine/memory/value.ts'
 import {Process} from './process.ts'
-import {ProcessResource, type Launch, type ProcessHandle} from '../../machine/computer.ts'
+import {ProcessResource, type ProcessExecutor, type Launch, type ProcessHandle} from '../../machine/computer.ts'
 import {Pty} from './pty.ts'
 import type {SecretResolver} from '../../machine/secrets.ts'
 import {resolveEnvironment, SecretGuard} from '../../adapters/secrets/environment.ts'
@@ -52,12 +52,11 @@ function environmentLaunch(launch: Launch): Launch {
 
 // One host launch boundary shared by finite commands and owned services.
 // Resource custody is configured by the host, never inferred from a caller ID.
-export class LocalComputerResource extends ProcessResource {
+export class LocalComputerResource extends ProcessResource implements ProcessExecutor {
   readonly commands: Processes | undefined
   readonly #workspace: Workspace | undefined
   readonly #interfaces: readonly ResourceInterface[]
   #closed = false
-  readonly version: string
   readonly #environment: Readonly<Record<string, string>>
   readonly #clock: Clock
   readonly #secrets: SecretResolver | undefined
@@ -67,18 +66,18 @@ export class LocalComputerResource extends ProcessResource {
   readonly #reservations = new Map<string, () => void>()
   readonly #runtime: string
   constructor(component: string, environment: Readonly<Record<string, string>>, clock: Clock, secrets?: SecretResolver, sandbox?: DockerSandboxResource, directory?: string, workspace?: Workspace) {
-    super(component, 'computer', resourceIdentity(component, environment, secrets?.version, sandbox?.version, directory, workspace?.version))
+    super(component, 'computer', resourceIdentity(component, environment, secrets?.version, sandbox?.version, directory, workspace?.version),
+      LocalComputerResource.bindingVersion(component, environment, secrets?.version, sandbox?.version, directory, workspace?.version))
     this.#environment = Object.freeze({...environment})
     this.#clock = clock
     this.#secrets = secrets
     this.#sandbox = sandbox
     this.#runtime = sandbox ? 'node' : runtimeName(environment)
-    this.version = LocalComputerResource.bindingVersion(component, environment, secrets?.version, sandbox?.version, directory, workspace?.version)
     /* binding identity is shared with the authenticated durable owner */
     if (directory) this.#owners = new ProcessOwners(directory, {version: this.version, component, directory: resolve(directory), environment: this.#environment, ...(workspace ? {workspace: workspace.version} : {}),
       ...(secrets ? {secretNamespace: secrets.version} : {})}, clock)
     this.#workspace = workspace
-    this.#interfaces = Object.freeze([...super.interfaces, Object.freeze({name: 'berry.process.environment', version: 1}),Object.freeze({name:'berry.process.ordered-output',version:1}), ...(directory ? [Object.freeze({name: 'berry.durable-local-process', version: 1})] : []),
+    this.#interfaces = Object.freeze([Object.freeze({name: 'berry.process', version: 1}), Object.freeze({name: 'berry.process.environment', version: 1}),Object.freeze({name:'berry.process.ordered-output',version:1}), ...(directory ? [Object.freeze({name: 'berry.durable-local-process', version: 1})] : []),
       ...(workspace ? [Object.freeze({name: 'berry.workspace', version: 1}),Object.freeze({name:'berry.workspace.text',version:1})] : [])])
     this.commands = workspace ? new Processes(workspace, clock, this) : undefined
   }
@@ -175,7 +174,7 @@ export class LocalComputerResource extends ProcessResource {
     const active = await this.#owners.active()
     this.#sandbox.inherit([...active.keys()].filter(key => key !== adopting && !this.#reservations.has(key)).length)
   }
-  async start(launch: Launch, added: Environment = [], emit?: ConstructorParameters<typeof Process>[3], signal?: AbortSignal, redactions: readonly string[] = []): Promise<ProcessHandle> {
+  async start(launch: Launch, added: Environment = [], emit?: ConstructorParameters<typeof Process>[3], signal?: AbortSignal, redactions: readonly string[] = []): Promise<Process | Pty> {
     this.#available()
     signal?.throwIfAborted()
     launch = environmentLaunch(launch)

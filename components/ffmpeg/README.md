@@ -13,7 +13,9 @@ The distribution advertises the package without installing or downloading binari
 The Computer is borrowed from its activated Component contribution, through
 `ComponentContext`. An independent supplier needs no Computer-specific superclass.
 The dependency must supply exactly one ProcessResource in its own component scope;
-the additional local workspace requirements above still apply.
+FFmpeg requires its direct ProcessExecutor role through `processExecutor`.
+A durable-only `own`/`attach` supplier is refused before publishing processing Tools.
+The additional local workspace requirements above still apply.
 
 The executable hashes, configured process/output allowances, supplied Computer,
 workspace and implementation enter exact binding identity. Each launch rechecks

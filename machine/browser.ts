@@ -8,18 +8,6 @@ const interfaces = Object.freeze([Object.freeze({name: 'berry.browser', version:
 // serialized operations and cleanup. A new context is not a resumed old session.
 // Tools declare supported operations; a view is an optional host projection.
 export abstract class BrowserResource extends Resource {
-  readonly #id: string
-  readonly #component: string
-
-  protected constructor(component: string, id: string, identity: string) {
-    super(identity)
-    if (!component.trim() || !id.trim()) throw new Error('Browser resource requires its supplying component and local ID')
-    this.#id = id
-    this.#component = component
-  }
-
-  get id(): string {return this.#id}
-  get component(): string {return this.#component}
   get interfaces(): readonly ResourceInterface[] {return interfaces}
   abstract get tools(): readonly Tool[]
   abstract get version(): string

@@ -36,7 +36,7 @@ const reply = (url: string, value: unknown, status = 200) => ({url, status, head
 test('a send-only provider shares Mail admission without implementing a Resend inbox', async t => {
   let sent = 0
   class OutgoingResource extends MailResource {
-    constructor() {super('mail', 'outgoing-fixture-v1')}
+    constructor() {super('mail', 'outgoing', 'outgoing-fixture-v1')}
     async close(): Promise<void> {}
     readonly version = this.identity
     readonly configuration = {id: 'outgoing', provider: 'outgoing-fixture', address: 'outgoing@example.com'}

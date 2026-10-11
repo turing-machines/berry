@@ -39,6 +39,18 @@ test('grading has a declared bounded allowance independent of subject execution'
   for (const assessmentTimeoutMs of [0, -1, 600001, Infinity, 1.5]) assert.throws(() => scenario({...definition, assessmentTimeoutMs}), /Invalid evaluation scenario/)
 })
 
+test('queued evidence owns the original bytes before the producer reuses its buffer', async () => {
+  const directory = join(root, 'evidence-byte-ownership'), evidence = new Evidence(directory, 1000)
+  const original = Buffer.from('original evidence'), supplied = Buffer.from(original)
+  const pending = evidence.save('original.bin', supplied, 'application/octet-stream')
+  supplied.fill(0)
+  await pending
+  await evidence.seal()
+  const reader = await EvidenceReader.open(directory)
+  assert.deepEqual(Buffer.from(await reader.bytes('original.bin')), original)
+  await reader.verify()
+})
+
 test('evaluation evidence is immutable, bounded, verified and redacted', async () => {
   const directory = join(root, 'evidence-test'), evidence = new Evidence(directory, 1000, new Redactor(['private-value']))
   assert.equal(evidence.remainingBytes, 1000)

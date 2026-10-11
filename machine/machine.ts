@@ -1,5 +1,5 @@
 import { Control } from './control/control.ts'
-import type { Json } from './memory/value.ts'
+import {immutable, type Json} from './memory/value.ts'
 import type { Limits } from './control/limits.ts'
 import type {Target} from './control/call.ts'
 import type {Binding} from './control/step.ts'
@@ -50,9 +50,11 @@ export class Machine {
   reconcile(callId: string, reason: string): Promise<void> { return this.#control.reconcile(callId, reason) }
   resume(id: string, limits: Limits, permissions?: readonly string[]): Promise<string> { return this.#control.resume(id, limits, permissions) }
   updateContinuation(id: string, target: Target, permissions: readonly string[], origin: Json, limits: Limits, conditions: readonly StateCondition[]) {
-    if (!this.state) throw new Error('Conversation updates require persistent State')
+    const state = this.state
+    if (!state) throw new Error('Conversation updates require persistent State')
+    const checked = immutable(conditions)
     return this.#control.resume(id, limits, permissions, {target, origin,
-      check: transaction => this.state!.assertConditions(transaction, conditions)})
+      check: transaction => state.assertConditions(transaction, checked)})
   }
   executionOrigin(id: string): Json | undefined {
     let current = this.inspect(id)

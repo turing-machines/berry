@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {createCatalog,readCatalogArtifacts,readCapturedCatalogs,catalog} from '../adapters/json-render/catalog.ts'
+import {jsonRenderPreviewFiles} from '../adapters/json-render/html.ts'
 import {createJsonRenderer,jsonRenderer} from '../composition/ui-renderers.ts'
 import {UIHost} from '../composition/ui-host.ts'
 import {targetOf} from '../machine/control/step.ts'
@@ -16,6 +17,17 @@ import {retainUICatalogs,verifyUICatalogs} from '../scripts/ui-catalogs.ts'
 import type {SurfaceReference} from '../machine/ui/content.ts'
 
 const artifacts=readCatalogArtifacts()
+for (const source of ['catalog', 'preview'] as const) test(`${source} byte consumers cannot change the retained catalog renderer`, () => {
+  const retained = createCatalog(artifacts)
+  const expected = Buffer.from(retained.clientBytes)
+  const bytes = source === 'catalog' ? retained.clientBytes
+    : jsonRenderPreviewFiles(retained).files.find(file => file.path === '/client.js')!.bytes
+  bytes.fill(0)
+  const reopened = jsonRenderPreviewFiles(retained).files.find(file => file.path === '/client.js')!.bytes
+  const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+  assert.equal(digest(reopened), digest(expected))
+  assert.equal(retained.descriptor.version, catalog.descriptor.version)
+})
 function changed() {
   const {version:_,...descriptor}=JSON.parse(artifacts.descriptor)
   delete descriptor.components.Card

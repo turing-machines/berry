@@ -24,12 +24,10 @@ import type {ComponentContribution} from '../components/contracts.ts'
 import type {HostChannel} from '../server/channel.ts'
 
 class SuppliedResource extends Resource {
-  readonly component: string
-  readonly id: string
   readonly interfaces: readonly ResourceInterface[]
   constructor(component: string, id: string, identity: string, interfaces = [{name: 'example.read', version: 1}]) {
-    super(identity)
-    this.component = component; this.id = id; this.interfaces = interfaces
+    super(component, id, identity)
+    this.interfaces = interfaces
   }
 }
 

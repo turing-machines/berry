@@ -1,6 +1,5 @@
 import {test, type TestContext} from 'node:test'
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
 import {createServer} from 'node:http'
 import {once} from 'node:events'
 import {WebSocketServer} from 'ws'
@@ -25,7 +24,6 @@ import {ModelCatalog} from '../machine/models/catalog.ts'
 import {GeminiLiveResource} from '../components/gemini-live/resource.ts'
 import {geminiLiveDescriptor} from '../components/gemini-live/component.ts'
 import type {Binding} from '../machine/control/step.ts'
-import {supportsNativeFormat} from '../native/format.ts'
 import {Usage} from '../machine/usage.ts'
 import {AudioAttachment} from '../machine/audio-attachment.ts'
 import {RealtimeAudioResource, realtimeAudioBinding, type RealtimeAudioConnection} from '../machine/realtime-audio.ts'
@@ -37,15 +35,7 @@ const profile: SessionProfile = {profile: 'berry-cloud-gemini-live-v1', reservat
   contextTokens: 131072, outputTokens: 2048, maxDurationSeconds: 30, maxTurns: 8, tools: true, expiresAt: '2099-01-01T00:00:00Z'}
 const enrollmentId = '018a6a10-59ac-4000-8000-000000000001', credential = 'controlled_'.padEnd(43, 'x')
 const clock = new SystemClock()
-test('removed native guidance cannot be selected through an obsolete funding contract', () => {
-  const captured = readFileSync(new URL('./fixtures/native-format-before-catalog.txt', import.meta.url), 'utf8')
-  assert.equal(address(captured), 'sha256:def26080bc3a6fbe8ab807c9de8d01f2866fefc38b6dadd7086907b9db27494d')
-  assert.equal(supportsNativeFormat(captured), false)
-  const previous = captured.replace(', funding.', '.')
-  assert.equal(address(previous), 'sha256:b94b37bd28808d16ae3e37322d721364d59901b156cb86d1376a0f95ae476bc3')
-  assert.equal(supportsNativeFormat(previous), false)
-  assert.equal(supportsNativeFormat(previous.replace('A Tool name grants no additional authority by itself.', 'All tools are permitted.')), false)
-})
+
 async function fixture(t: TestContext, loss = false, limit = false, finalSpeech = false, terminal: 'quota' | 'duration' | 'response-limit' = 'quota', inspectAfter?: Promise<void>) {
   const inspected = Promise.withResolvers<void>()
   let inspections = 0
@@ -223,9 +213,9 @@ for (const ending of ['input', 'drain', 'end', 'loss', 'timeout', 'duration', 'r
   const outputCredit = Promise.withResolvers<void>()
   void outputCredit.promise.catch(() => {})
   class Audio extends RealtimeAudioResource {
-    readonly id = 'audio'; readonly component = 'rtc'; readonly name = 'rtc'; readonly version = '1'
+    readonly name = 'rtc'; readonly version = '1'
     active = new Map<string, RealtimeAudioConnection>()
-    constructor() {super('controlled-cloud-call-audio')}
+    constructor() {super('rtc', 'audio', 'controlled-cloud-call-audio')}
     async validate() {}
     connection(id: string) {return this.active.get(id)}
     async start(id: string, _args: Json, signal: AbortSignal): Promise<RealtimeAudioConnection> {

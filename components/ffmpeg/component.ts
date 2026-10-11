@@ -5,7 +5,7 @@ import {computerResource} from '../computer/contract.ts'
 import type {ComponentRecord} from '../../machine/components.ts'
 import type {ComponentHost} from '../host.ts'
 import type {ComponentContribution} from '../contracts.ts'
-import type {ProcessExecutor} from '../../machine/computer.ts'
+import {processExecutor} from '../../machine/computer.ts'
 import type {Binding} from '../../machine/control/step.ts'
 import type {Tool} from '../../machine/control/tool.ts'
 import {validateValue, type Schema} from '../../machine/control/tool-definition.ts'
@@ -41,7 +41,8 @@ export class FFmpegComponent extends Component<ComponentContribution> {
   }
   async start(context: ComponentContext): Promise<ComponentContribution> {
     const workspace = this.#host.workspace
-    const computer: ProcessExecutor = computerResource(context, this.#computer)
+    const computer = processExecutor(computerResource(context, this.#computer))
+    if (!computer) throw new Error('FFmpeg requires direct process execution from its Computer dependency')
     if (!workspace || !computer?.directory || this.#host.sandbox || ('sandboxed' in computer && computer.sandboxed)
       || await computer.directory('.') !== await workspace.directory('.')) throw new Error('This FFmpeg profile requires Computer in the host workspace scope')
     const {ffmpeg, ffprobe, processTimeoutMs = 240000, outputBytes = 1024 * 1024 * 1024} = this.#configuration

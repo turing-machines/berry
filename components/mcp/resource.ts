@@ -53,8 +53,6 @@ function validator(schema: Record<string, unknown>) {
 // releases this connection, not the remote service; replacement needs discovery.
 export class MCPConnectionResource extends Resource {
   readonly configuration: MCPConfiguration
-  readonly #component: string
-  readonly #id: string
   readonly #client = new Client({name: 'berry', version: '0.1.0'}, {capabilities: {}})
   readonly #computer: ProcessExecutor | undefined
   readonly #secrets: SecretResolver
@@ -72,10 +70,7 @@ export class MCPConnectionResource extends Resource {
   #closing: Promise<void> | undefined
   readonly #lifetime = new AbortController()
   constructor(component: string, id: string, configuration: MCPConfiguration, computer: ProcessExecutor | undefined, secrets: SecretResolver, send: typeof fetch, authorization?: OAuthClient, recovery?: Readonly<{reconnect: boolean}>) {
-    super(randomUUID())
-    if (!component.trim() || !id.trim()) throw new Error('MCP resource requires its supplying component and local ID')
-    this.#component = component
-    this.#id = id
+    super(component, id, randomUUID())
     this.configuration = mcpConfiguration(configuration, true)
     this.#computer = computer; this.#secrets = secrets; this.#send = send
     this.#authorization = authorization
@@ -83,8 +78,6 @@ export class MCPConnectionResource extends Resource {
     this.#client.setNotificationHandler(ToolListChangedNotificationSchema, () => {this.#revision++})
     this.#client.onclose = () => {this.#connected = false; this.#closed = true; this.#lifetime.abort()}
   }
-  get id(): string {return this.#id}
-  get component(): string {return this.#component}
   get interfaces(): readonly ResourceInterface[] {return interfaces}
   get connected(): boolean {return this.#connected && !this.#closed}
 

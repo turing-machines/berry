@@ -24,15 +24,14 @@ export abstract class ModelResource<D extends ModelDescriptor = ModelDescriptor>
   readonly #authorize: (() => Promise<void>) | undefined
 
   protected constructor(descriptor: D, access: ModelAccess) {
-    super(access.identity)
-    this.#descriptor = readModelDescriptor(descriptor) as D
+    const captured = readModelDescriptor(descriptor) as D
+    super(captured.provider, captured.connection, access.identity)
+    this.#descriptor = captured
     if (access.authorize !== undefined && typeof access.authorize !== 'function') throw new Error('Invalid resource authorization')
     this.#authorize = access.authorize?.bind(access)
   }
 
   get descriptor(): D {return this.#descriptor}
-  get id(): string {return this.#descriptor.connection}
-  get component(): string {return this.#descriptor.provider}
   // New selection can be unavailable while the original recovery interface remains usable.
   get unavailable(): string | undefined {return undefined}
   async authorize(): Promise<void> {await this.#authorize?.()}

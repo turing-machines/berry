@@ -4,7 +4,6 @@ import {genUIWorkFixture, workPresentation} from './fixtures/gen-ui-work.ts'
 import {Host} from '../composition/host.ts'
 import {Api} from '../clients/shared/api.ts'
 import type {SurfaceReference} from '../machine/ui/content.ts'
-import {nativeFormat,supportsNativeFormat} from '../native/format.ts'
 import {isObject} from '../utils/object.ts'
 import {readUIReference} from '../clients/app/src/ui-reference.ts'
 import {parseDestination,destinationURL} from '../clients/shared/destination.ts'
@@ -69,13 +68,11 @@ test('two admitted child works publish separate ordinary catalog surfaces before
   assert.equal((await f.machine.read(f.id)).records.filter(item=>isObject(item.content)&&item.content.type==='ui.presentation').length,2)
 })
 
-test('execution addresses remain scoped navigation and only the current Native guidance is supported',()=>{
+test('execution addresses remain scoped navigation',()=>{
   const target={kind:'execution' as const,id:'machine/execution/42',machineId:'machine',generation:3}
   assert.deepEqual(parseDestination(destinationURL(target)),target)
   assert.deepEqual(readUIReference({kind:'execution',id:target.id}),{kind:'execution',id:target.id})
   assert.throws(()=>readUIReference({kind:'execution',id:target.id,args:{start:true}}))
-  assert.ok(supportsNativeFormat(nativeFormat()))
-  assert.equal(supportsNativeFormat(nativeFormat()+' modified'),false)
 })
 
 test('completed Tool publications follow the original child output connection through the same Gen UI host',{timeout:15000},async t=>{

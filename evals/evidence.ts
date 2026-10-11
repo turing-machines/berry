@@ -98,6 +98,9 @@ export class Evidence {
     await this.save(name, Buffer.from(rendered), mediaType)
   }
   save(name: string, content: Uint8Array | AsyncIterable<Uint8Array>, mediaType: string): Promise<void> {
+    // Byte-array submission transfers a snapshot into this queue. Streaming
+    // producers retain each yielded chunk until the consumer advances them.
+    if (content instanceof Uint8Array) content = new Uint8Array(content)
     return this.#serial(async () => {
       if (this.#sealed) throw new Error('Evidence is sealed')
       if (!/^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,191}$/.test(name) || name.split('/').includes('..')

@@ -131,6 +131,8 @@ export class Process {
   get cleanupFailure(): Error | undefined { return this.#cleanupFailure }
   get cursor(): number { return this.#offset }
 
+  // This pipe owner can split retained pages at previously published cursors.
+  // Screen snapshots and remote handles do not share that internal operation.
   read(after = this.#offset, until = Infinity) {
     if (!Number.isSafeInteger(after) || after < this.#offset || after > this.#offset + this.#fragments.length) throw new Refusal('Invalid process output cursor')
     if (this.#finished && this.#failure) throw this.#failure

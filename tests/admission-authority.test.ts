@@ -10,6 +10,8 @@ import {setup, limits} from './helpers.ts'
 import {History} from '../machine/history/history.ts'
 import {Bindings} from '../machine/control/bindings.ts'
 import {Installations} from '../machine/installations.ts'
+import {State} from '../machine/history/state.ts'
+import {Machine} from '../machine/machine.ts'
 
 test('initial host grants retain their submitted default while reading saved configuration', async t => {
   const machine = await compose(new MemoryStore(), [], 1)
@@ -45,4 +47,20 @@ test('continuation admission retains its original version check callback', async
   replacement.check = () => {}
   await assert.rejects(pending, /Original review is stale/)
   assert.equal(fixture.control.executions.length, 1)
+})
+
+test('machine continuation retains the reviewed State conditions before queued admission', async t => {
+  const fixture = await setup([{id: 'worker', version: '1', definition: {name: 'worker', description: 'Controlled continuation'},
+    port: {input: true, output: false, limits: {messages: 8, bytes: 1024, pending: 2}},
+    step: () => ({state: null, calls: [], consume: [], result: {status: 'completed', content: null}}), resume: ({state}) => state}])
+  t.after(() => fixture.control.close())
+  const state = new State(fixture.history), machine = new Machine(fixture.control, undefined, state)
+  const id = await machine.start('worker', null, [], limits)
+  await machine.run(id)
+  await state.set('selection', 'worker', 0, {selected: 'changed'})
+  const conditions = [{namespace: 'selection', key: 'worker', version: 0}]
+  const pending = machine.updateContinuation(id, machine.inspect(id).target, [], {review: 'original'}, limits, conditions)
+  conditions.length = 0
+  await assert.rejects(pending, /State version conflict/)
+  assert.equal(machine.executions.length, 1)
 })
