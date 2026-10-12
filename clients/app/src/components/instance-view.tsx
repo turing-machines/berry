@@ -275,7 +275,7 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
       ...(environment.presentation.shortcut ? [{label: 'Save agent shortcut', icon: 'download-outline' as const, onPress: shortcut}] : []),
     ] : [],
     [
-      ...(conversation && target?.kind === 'instance' && openAccess && !state.work ? [{label: 'Agent Tool access', icon: 'key-outline' as const,
+      ...(conversation && target?.kind === 'instance' && openAccess ? [{label: 'Agent Tool access', icon: 'key-outline' as const,
         disabled: state.status !== 'connected', onPress: () => openAccess(target)}] : []),
       ...(manage && !state.work ? [{label: 'Agent settings', icon: 'options-outline' as const, onPress: manage}] : []),
       ...(installed?.available && state.execution?.outcome ? [{label: updating ? 'Checking connections…' : 'Update conversation connections', icon: 'refresh-outline' as const,

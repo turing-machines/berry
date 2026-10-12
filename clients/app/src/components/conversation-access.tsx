@@ -23,7 +23,7 @@ export function ConversationAccessHost({api, machineId, generation, children}: {
   }, [machineId, generation])
   return <AccessDialog.Provider value={open}>
     {children}
-    {target && target.machineId === machineId && target.generation === generation && <Dialog wide title="Conversation Tool access" close={() => setTarget(undefined)}>
+    {target && target.machineId === machineId && target.generation === generation && <Dialog wide title="Agent Tool access" close={() => setTarget(undefined)}>
       <ConversationAccessView key={target.id} api={api} instanceId={target.id} machineId={target.machineId} generation={target.generation} />
     </Dialog>}
   </AccessDialog.Provider>

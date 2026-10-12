@@ -43,14 +43,10 @@ function AgentPermissions({props}){
   </div>
   const suggested=[...new Set(props.suggestedTools)].flatMap(id=>settings?.choices.filter(tool=>tool.id===id) ?? [])
   return <section aria-label="Agent Tool access" className="access-card">
-    <header className="access-heading">
-      <span className="access-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg></span>
-      <div><h2>Tools for this task</h2><p>Choose what this conversation can use</p></div>
-    </header>
     <p className="access-reason">{props.reason}</p>
-    {preview ? <p className="access-status">Choose access when this response finishes.</p> : <>
-      {!settings && !error && <p role="status" className="access-status">Loading your choices…</p>}
-          <p>Права общие для всех прошлых, текущих и будущих инстансов агента. Уже выполняющиеся вызовы сохраняют принятые права.</p>
+    <p className="access-status">Доступ агента · все инстансы</p>
+    {preview ? <p className="access-status">Готовлю выбор доступа…</p> : <>
+      {!settings && !error && <p role="status" className="access-status">Загружаю…</p>}
       {settings && <>
         <div className="access-suggestions">{suggested.map(choice)}</div>
         {props.suggestedTools.some(id=>!settings.choices.some(tool=>tool.id===id)) && <p className="access-unavailable">Часть предложенных возможностей сейчас недоступна.</p>}
@@ -60,6 +56,7 @@ function AgentPermissions({props}){
         {openError && <p role="alert" className="access-error">{openError}</p>}
         {!!suggested.length && <details className="access-details">
           <summary>Подробнее о доступе</summary>
+          <p>Права общие для всех прошлых, текущих и будущих инстансов агента. Уже выполняющиеся вызовы сохраняют принятые права.</p>
           {suggested.map(tool=><div key={tool.id} className="access-tool-description"><strong>{title(tool)}</strong><p>{tool.description}</p>
             <DelegationSummary item={tool} color={color}/><DelegationDetails item={tool} color={color}/></div>)}
         </details>}

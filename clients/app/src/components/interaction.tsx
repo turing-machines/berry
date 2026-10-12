@@ -26,13 +26,15 @@ export function InteractionView({request, answer, disabled, submit, draft, api}:
   const [reload,setReload]=useState(0)
   const saved=useRef({version:0,failed:false,next:undefined as Record<string,FormValue>|undefined,writing:undefined as Promise<void>|undefined})
   const current=useRef(values)
+  const draftRequest=useRef(draft)
+  draftRequest.current=draft
   // The existing publication draft owns persistence and cross-view CAS. Only
   // one write is outstanding; keystrokes coalesce without a second store.
   useEffect(()=>{
     if(request.kind!=='form' || answer)return
     let active=true
     const state=saved.current
-    void draft({operation:'read_draft',name:'interaction'}).then(record=>{
+    void draftRequest.current({operation:'read_draft',name:'interaction'}).then(record=>{
       if(!active)return
       if(!isObject(record) || !Number.isSafeInteger(record.version) || Number(record.version)<0)throw new Error('Saved form is unavailable')
       if(Number(record.version)>0) {
@@ -46,7 +48,10 @@ export function InteractionView({request, answer, disabled, submit, draft, api}:
       state.version=Number(record.version);state.failed=false;state.next=undefined;setReady(true)
     }).catch(()=>{if(active){state.failed=true;setError('The saved form could not be loaded. Reload it to try again.')}})
     return()=>{active=false}
-  },[draft,reload])
+  // The parent keys this view by the publication and revision. A fresh bridge
+  // callback from polling that same publication is not a request to reload its
+  // draft, especially while a local write is still in flight.
+  },[reload])
   const flush=():Promise<void>=>{
     const state=saved.current
     if(state.writing)return state.writing
@@ -75,7 +80,7 @@ export function InteractionView({request, answer, disabled, submit, draft, api}:
   }
   const send=async(action:'accept'|'decline'|'cancel')=>{
     try {
-      const converted=request.kind==='form' ? Object.fromEntries(Object.entries(values).map(([id,value])=>{
+      const converted=request.kind==='form' ? Object.fromEntries(Object.entries(current.current).map(([id,value])=>{
         const field=request.fields.find(field=>field.id===id)!
         return [id,field.type==='number' || field.type==='integer' ? typeof value==='string' && value.trim() ? Number(value) : value : value]
       })) : undefined

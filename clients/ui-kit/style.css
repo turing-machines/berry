@@ -19,7 +19,8 @@ body{display:flow-root;margin:0;padding:20px;overflow-wrap:anywhere}main,footer{
 /* Conversation placement owns its spacing. Domain components keep their own
    internal overflow; the output itself follows the conversation's scroll. */
 :root[data-inline=true]{overflow:hidden}
-:root[data-inline=true] body{padding:4px}
+:root[data-inline=true] body{padding:0}
+:root[data-inline=true] main,:root[data-inline=true] footer{margin-inline:0;max-width:none}
 :root[data-inline=true] main> [data-slot=card]{padding-block:18px;gap:16px}
 :root[data-inline=true] main> [data-slot=card]> :is([data-slot=card-header],[data-slot=card-content],[data-slot=card-footer]){padding-inline:18px}
 :root[data-inline=true] :is(#ui-save-draft,#ui-load-draft){display:none}
