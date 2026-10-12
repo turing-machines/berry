@@ -116,7 +116,9 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
   // Restoring the explicit selection reopens admission without replacing the
   // retained instance, its authored source, transcript or accepted grants.
   const removed = fixture.machine.selections.find(item => item.id === second.selection!.id)!
-  await api.selectInstallation(removed.id, removed.version, second.selection!.preparation, AbortSignal.timeout(10000))
+  const preparation = second.selection?.preparation
+  assert.ok(preparation, 'Restoration requires the reviewed package preparation')
+  await api.selectInstallation(removed.id, removed.version, preparation, AbortSignal.timeout(10000))
   await client.refreshAgents()
   await client.conversation!.send()
   await until(() => client.conversation!.snapshot().messages.some(message => message.role === 'assistant' && message.content === 'first: RETAINED REQUEST'))
