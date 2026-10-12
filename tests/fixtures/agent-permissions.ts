@@ -55,7 +55,7 @@ export async function agentPermissionsFixture(store = new MemoryStore(), timeout
       }}}} : permissionDocument
       message = call('machine.ui.publish', {format: 'json-render', title: replacing ? 'Updated Tool access' : 'Website Tool access', fallback: 'Choose access for the website conversation.',
         document: JSON.stringify(document), actions: [], ...(previous ? {previous: {surface: previous.surface, revision: previous.revision}} : {})})
-    } else if (stage === 'load') {stage = 'invoke'; message = call('load_tool', {id: 'higgsfield.mcp'})}
+    } else if (stage === 'load') {stage = 'invoke'; message = call('check_balance', {id: 'higgsfield.mcp'})}
     else if (stage === 'invoke') {
       stage = 'answer'
       const result = request.messages.findLast((item: any) => item.role === 'tool')
