@@ -1,3 +1,4 @@
+import {PanelHeader} from '../ui/panel-header.tsx'
 import {Notice} from '../ui/notice.tsx'
 import type {IconName} from '../ui/contracts.ts'
 import {useState} from 'react'
@@ -440,7 +441,7 @@ export function ComponentViewPane({api, view, environment, close, resizing = fal
   if (view.available && view.profile === 'retrieval-v2') return <RetrievalPane api={api} view={view} environment={environment} close={close} />
   if (view.available && view.profile === 'oauth-connections-v1') return <AuthorizationPane api={api} view={view} close={close} />
   return <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 24, gap: 12}}>
-    <Text style={{color: color.ink, fontSize: 20}}>{view.title}</Text><Button label="Close component view" onPress={close} />
+    <PanelHeader title={view.title} close={close} closeLabel="Close component view" />
     <Text selectable style={{color: color.secondary}}>{view.available && view.profile === 'json'
       ? observation.value === undefined ? 'Waiting for an observation…' : JSON.stringify(observation.value, null, 2)
       : view.reason ?? 'This client does not support the component view.'}</Text>

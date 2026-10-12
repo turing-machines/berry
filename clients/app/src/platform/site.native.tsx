@@ -11,7 +11,7 @@ import {formatUnavailable} from '../presentation.ts'
 
 const origin = 'https://berry-native.invalid'
 
-export function SiteView({url, name, format, inline=false, onResize, bridge}: SiteViewProps) {
+export function SiteView({url, name, format, inline=false, onResize, onReady, bridge}: SiteViewProps) {
   const nonce = useMemo(randomUUID, [url])
   const document = useMemo(() => nativeDocument(url, nonce), [url, nonce])
   const frame = useRef<WebView>(null), alive = useRef<string | undefined>(nonce)
@@ -33,13 +33,13 @@ export function SiteView({url, name, format, inline=false, onResize, bridge}: Si
       onShouldStartLoadWithRequest={request => request.isTopFrame
         ? request.url === origin + '/' || request.url === 'about:blank'
         : ['http:', 'https:', 'about:'].includes(new URL(request.url).protocol)}
-      onLoadEnd={present} onError={event => setError(event.nativeEvent.description)}
+      onLoadEnd={()=>{present();if(!onResize)onReady?.()}} onError={event => setError(event.nativeEvent.description)}
       onMessage={event => {
         if (alive.current !== nonce || ![origin + '/', 'about:blank'].includes(event.nativeEvent.url) || event.nativeEvent.data.length > 1_048_576) return
         let value: {nonce?: unknown; type?: unknown; id?: unknown; command?: unknown; height?: unknown}
         try {value = JSON.parse(event.nativeEvent.data)} catch {return}
         if (!value || value.nonce !== nonce) return
-        if (value.type === 'resize' && typeof value.height === 'number' && Number.isFinite(value.height)) {onResize?.(uiHeight(value.height)); return}
+        if (value.type === 'resize' && typeof value.height === 'number' && Number.isFinite(value.height)) {onResize?.(uiHeight(value.height));onReady?.(); return}
         if (value.type !== 'command' || !Number.isSafeInteger(value.id)) return
         const respond = (response: unknown) => {if (alive.current === nonce) dispatch({nonce, id: value.id, response})}
         if (!bridge) {respond({error: 'This interface has no action bridge'}); return}

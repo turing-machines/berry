@@ -1,9 +1,9 @@
 import {Notice} from '../ui/notice.tsx'
+import {PanelHeader} from '../ui/panel-header.tsx'
 import { useEffect, useState } from 'react'
 import { ScrollView, Text, View } from 'react-native'
 import type { Api, Observation, Page } from '../../../shared/api.ts'
 import { useTheme } from '../ui/theme.tsx'
-import { Button } from '../ui/button.tsx'
 import { activityRows, activityUsage, activityWait, outcomeText } from '../activity.ts'
 import { useAutoScroll } from '../scroll.ts'
 import type {Environment} from '../platform/contracts.ts'
@@ -73,10 +73,7 @@ export function Activity({api, executionId, instanceId, output, close}: {api: Ap
   const outcome = view?.outcome
   const failed = outcome && outcome.status !== 'completed' && outcome.status !== 'cancelled'
   return <View style={{flex: 1, backgroundColor: color.surface}}>
-    <View style={{flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 12}}>
-      <Text style={{color: color.ink, fontWeight: '600'}}>Activity</Text>
-      {close && <Button label="Close activity" icon="close" compact onPress={close} />}
-    </View>
+    <PanelHeader title="Activity" close={close} closeLabel="Close activity" />
     <ScrollView {...scroll} accessibilityLabel="Activity history" contentContainerStyle={{padding: 18, gap: 14}}>
       {!!error && <Notice>{error}</Notice>}
       {!!outputError && <Notice>{outputError}</Notice>}

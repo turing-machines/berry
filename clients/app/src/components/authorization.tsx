@@ -1,3 +1,4 @@
+import {PanelHeader} from '../ui/panel-header.tsx'
 import {Notice} from '../ui/notice.tsx'
 import {useState} from 'react'
 import {ScrollView, Text, View} from 'react-native'
@@ -60,7 +61,7 @@ export function AuthorizationPane({api, view, close}: {api: Api; view: Installed
     finally {setBusy(false)}
   }
   return <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 24, gap: 18}}>
-    <Text accessibilityRole="header" style={{color: color.ink, fontSize: 22, fontWeight: '600'}}>{view.title}</Text>
+    <PanelHeader title={view.title} close={close} closeLabel="Close resource connections" />
     <Text style={{color: color.secondary}}>Connect your provider account. Credentials stay in the machine’s selected secret storage. Provider login does not change agent permissions.</Text>
     {stores.length > 1 && <View style={{gap: 8}}>
       <Text style={{color: color.ink}}>Credential storage for new connections</Text>
@@ -89,6 +90,5 @@ export function AuthorizationPane({api, view, close}: {api: Api; view: Installed
       </View>
     </View>)}
     {!!(error || observation.error) && <Notice>{error || observation.error}</Notice>}
-    <Button label="Close resource connections" onPress={close} />
   </ScrollView>
 }

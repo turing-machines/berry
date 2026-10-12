@@ -62,7 +62,7 @@ export function WorkArea({title, status, problem = false, actions, close, auxili
         </View>
       </>}
     </View>
-    {floating && <View testID="auxiliary-toggle" style={{position: 'absolute', right: auxiliary && docked ? size + 20 : 12, top: auxiliary && !docked ? 64 : 12,
+    {!auxiliary && floating && <View testID="auxiliary-toggle" style={{position: 'absolute', right: 12, top: 12,
       zIndex: 5, borderRadius: 16, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, boxShadow: `0 2px 8px ${color.shadow}`}}>{floating}</View>}
   </View>
 }

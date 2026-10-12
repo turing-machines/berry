@@ -12,6 +12,16 @@ export function FeedContent({children, gap = 6}: {children: ReactNode; gap?: num
   return <View style={{width: '100%', minWidth: 0, alignItems, gap}}>{children}</View>
 }
 
+// Prepare a replacement in the same slot without removing its visible content.
+// Readiness comes from the renderer, not from receipt of its network metadata.
+export function PresentationSlot({previous,ready,children}:{previous:ReactNode;ready:boolean;children:ReactNode}) {
+  const hidden={position:'absolute' as const,top:0,left:0,width:'100%' as const,opacity:0,pointerEvents:'none' as const}
+  return <View style={{width:'100%',minWidth:0,position:'relative'}}>
+    {!ready && <View>{previous}</View>}
+    <View aria-hidden={!ready} pointerEvents={ready?'auto':'none'} style={ready?{width:'100%'}:hidden}>{children}</View>
+  </View>
+}
+
 function EntryMetadata({at, text, status}: {at?: number | undefined; text?: string | undefined; status?: string | undefined}) {
   const {color} = useTheme(), [result, setResult] = useState('')
   const copy = async () => {

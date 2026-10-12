@@ -1,3 +1,4 @@
+import {PanelHeader} from '../ui/panel-header.tsx'
 import {Notice} from '../ui/notice.tsx'
 import type {MenuAction} from '../ui/contracts.ts'
 import {useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react'
@@ -251,11 +252,14 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
       services={services} componentViews={componentViews} close={closePanel} openAgent={showAgent}
       active={active} focused={panelFocused} focus={() => {focus?.(); setPanelFocused(true)}} manageAgent={manageAgent} />
     : panel.type === 'component' ? component ? <ComponentViewPane api={api} view={component} environment={environment} resizing={resizing} close={closePanel} />
-      : <Text accessibilityRole="alert" style={{padding:20,color:color.secondary}}>The selected component interface is no longer available.</Text>
+      : <View style={{flex: 1}}><PanelHeader title="Component interface" close={closePanel} />
+        <Text accessibilityRole="alert" style={{padding:20,color:color.secondary}}>The selected component interface is no longer available.</Text></View>
       : panel.type === 'activity' ? <Activity api={api} executionId={state.executionId} instanceId={state.work ? undefined : instanceId} close={closePanel}
         output={!conversation && state.execution?.port?.output ? {cursor: state.execution.portCursor, environment,
           onOpen: (parts, index) => setPanel({type: 'attachment', parts, index, dock: false})} : undefined} />
-        : panel.type === 'interface' ? interfaceContent : viewer : undefined
+        : panel.type === 'interface' ? <View style={{flex: 1, minHeight: 0}}>
+          <PanelHeader title={selected?.title ?? service?.name ?? 'Interface'} close={closePanel} />{interfaceContent}
+        </View> : viewer : undefined
   const menu: MenuAction[][] = [
     [
       ...(newConversation && !state.work ? [{label: 'New conversation', icon: 'add-outline' as const,
@@ -294,8 +298,8 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
     </>}, active && focused && !(panelFocused && panel?.type === 'agent'))
   return <View testID="agent-workspace" {...{dataSet: {instanceId}}} style={{flex: 1, minWidth: 0, minHeight: 0}}>
     <WorkArea title="" header={false} storage={environment.storage} wide={panel?.type==='interface'||panel?.type==='component'} auxiliary={auxiliary}
-      floating={(!openAgent || auxiliary) && <Button label={auxiliary ? 'Hide auxiliary panel' : 'Show auxiliary panel'} icon={auxiliary ? 'close-outline' : 'reader-outline'} compact selected={!!auxiliary}
-        onPress={() => setPanel(auxiliary ? undefined : lastPanel.current ?? {type: interfaceCount || choice ? 'interface' : 'activity'})} />}>
+      floating={!openAgent && <Button label="Show auxiliary panel" icon="reader-outline" compact
+        onPress={() => setPanel(lastPanel.current ?? {type: interfaceCount || choice ? 'interface' : 'activity'})} />}>
     <FocusRegion focus={() => {focus?.(); setPanelFocused(false)}}>
     {update && <Dialog title="Update conversation connections" close={() => {if (!updating) setUpdate(undefined)}}>
       <Text style={{color: color.ink, lineHeight: 22}}>Use this agent's selected connections in the same conversation. Your messages and saved data stay. Instructions and permissions must match. Nothing runs until you send a message.</Text>
@@ -335,12 +339,13 @@ function AgentPane({api, environment, destination, services, componentViews, clo
   useEffect(() => {void client.connect(); void views.load(); return () => client.close()}, [client, views])
   const state = useSyncExternalStore(client.subscribe, client.snapshot)
   const {color} = useTheme()
-  if (!state.instanceId) return <WorkArea title="" header={false}>
+  return <View style={{flex: 1, minHeight: 0}}><PanelHeader title="Agent workspace" close={close} />
+  {!state.instanceId ? <WorkArea title="" header={false}>
     {state.error ? <View style={{padding: 16, gap: 12}}><Notice>{state.error}</Notice>
       <Button label="Reconnect agent workspace" onPress={() => {void client.connect()}} /></View>
       : <ActivityIndicator accessibilityLabel="Opening agent workspace" color={color.accent} />}
-  </WorkArea>
-  return <AgentWorkspace api={api} state={state} feed={client.conversation} environment={environment} views={views}
+  </WorkArea> : <AgentWorkspace api={api} state={state} feed={client.conversation} environment={environment} views={views}
     manage={manageAgent && state.agentId && state.agents?.some(agent => agent.id === state.agentId) ? () => manageAgent(state.agentId!) : undefined}
-    services={services} componentViews={componentViews} close={close} openAgent={openAgent} active={active} focused={focused} focus={focus} />
+    services={services} componentViews={componentViews} close={close} openAgent={openAgent} active={active} focused={focused} focus={focus} />}
+  </View>
 }

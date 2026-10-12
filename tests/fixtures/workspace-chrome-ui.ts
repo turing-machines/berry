@@ -53,8 +53,20 @@ export async function workspaceChromeUI(page: Page, expect: typeof Expect) {
     await page.keyboard.press('Escape')
     await page.setViewportSize({width: 1180, height: 900})
   }
-  await page.getByRole('button', {name: 'Show auxiliary panel', exact: true}).click()
-  await expect(page.locator('#workspace-dock:visible')).toBeVisible()
-  await page.getByRole('button', {name: 'Hide auxiliary panel', exact: true}).click()
-  await expect(page.locator('#workspace-dock:visible')).toHaveCount(0)
+  for (const width of [1180,640,390]) {
+    await page.setViewportSize({width,height:900})
+    await page.getByRole('button', {name: 'Show auxiliary panel', exact: true}).click()
+    const dock=page.locator('#workspace-dock:visible')
+    await expect(dock).toBeVisible()
+    await expect(page.getByTestId('auxiliary-toggle')).toHaveCount(0)
+    await expect(dock.getByTestId('panel-header').getByRole('button')).toHaveCount(1)
+    await dock.getByRole('button', {name: 'Close activity', exact: true}).click()
+    await expect(dock).toHaveCount(0)
+    await expect(page.getByRole('button',{name:'Show auxiliary panel',exact:true})).toBeVisible()
+  }
+  await page.setViewportSize({width:1180,height:900})
+  await menu.click()
+  await page.getByRole('menuitemcheckbox',{name:'Activity',exact:true}).click()
+  await expect(page.getByTestId('auxiliary-toggle')).toHaveCount(0)
+  await page.getByRole('button',{name:'Close activity',exact:true}).click()
 }

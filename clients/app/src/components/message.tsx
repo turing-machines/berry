@@ -13,18 +13,26 @@ import {Prose} from '../platform/prose'
 import {isObject} from '../../../../utils/object.ts'
 import {fencedCode} from '../../../../utils/markdown.ts'
 
-export function Message({ value, mine, provisional = false, onOpen, renderSurface, api, source }: { value: Json; mine: boolean; provisional?: boolean; api?:Api; source?:OutputSource|undefined; onOpen(parts: readonly MediaPart[], index: number): void; renderSurface?(source: SurfaceReference, index: number): ReactNode }) {
-  const { color } = useTheme()
+export function Message({ value, mine, provisional = false, onOpen, renderSurface, api, source }: { value: Json; mine: boolean; provisional?: boolean; api?:Api; source?:OutputSource|undefined; onOpen(parts: readonly MediaPart[], index: number): void; renderSurface?(source: SurfaceReference, index: number, onReady?:()=>void): ReactNode }) {
   if(!mine && api && source && renderSurface && isObject(value) && value.type==='ui.presentation')return <InlineUI api={api} source={source} text={JSON.stringify(value)} provisional={false} renderSurface={renderSurface}
-    renderText={text=><Message value={text} mine={false} onOpen={onOpen}/>} fallback={<Text style={{color:color.secondary}}>Work presentation unavailable.</Text>}/>
+    renderText={text=><Message value={text} mine={false} onOpen={onOpen}/>}/>
   const inline = !mine && typeof value === 'string' ? fencedCode(value, 'spec') : undefined
-  if(inline && api && source && renderSurface && typeof value==='string')return <InlineUI api={api} source={source} text={value} provisional={provisional} renderSurface={renderSurface}
-    renderText={text=><Message value={text} mine={false} onOpen={onOpen}/>}
-    fallback={<>{!!inline.before && <Message value={inline.before} mine={false} onOpen={onOpen}/>} {!!inline.after && <Message value={inline.after} mine={false} onOpen={onOpen}/>}</>}/>
-  const {text, parts, presentation} = messageContent(value, mine)
+  const {presentation} = messageContent(value, mine)
   if (presentation && !provisional && renderSurface) return <FeedContent gap={8}>{presentation.presentation.map((item, index) => 'text' in item
     ? <Message key={index} value={item.text} mine={false} onOpen={onOpen} />
     : <Fragment key={index}>{renderSurface!(item, index)}</Fragment>)}</FeedContent>
+  // These slots keep their component identity when a stream gains a card or
+  // attachments. Admitting another content kind never replaces existing prose.
+  return <FeedContent gap={8}>
+    <MessageBody value={inline ? inline.before : value} mine={mine} provisional={provisional} onOpen={onOpen}/>
+    {inline && api && source && renderSurface && typeof value==='string' && <InlineUI api={api} source={source} text={value} provisional={provisional} renderSurface={renderSurface}/>}
+    {inline && <MessageBody value={inline.after} mine={mine} provisional={provisional} onOpen={onOpen}/>}
+  </FeedContent>
+}
+
+function MessageBody({value,mine,provisional,onOpen}: {value:Json;mine:boolean;provisional:boolean;onOpen(parts:readonly MediaPart[],index:number):void}) {
+  const {color}=useTheme()
+  const {text,parts}=messageContent(value,mine)
   const media = parts.filter((part): part is MediaPart => !('text' in part))
   return <FeedContent>
     {!!text && <View testID="message-bubble" style={{ maxWidth: '100%', opacity: mine && provisional ? 0.72 : 1, borderRadius: 18, ...(mine ? { borderBottomRightRadius: 5 } : { borderBottomLeftRadius: 5 }),

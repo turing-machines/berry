@@ -24,7 +24,7 @@ export type {InterfaceOffer} from '../../../../server/presentation.ts'
 // History is inert. A captured catalog document without callable actions may
 // render on replay; arbitrary documents still require an explicit opening.
 // This component has no conversation dependency and owns no application state.
-export function Surface({api, source, identity, onInstance, onOpen, autoOpen, conversation=false, viewport=false, historical=false}: {api: Api; source: SurfaceReference; identity(): string; onInstance?: ((id: string, kind?: 'instance' | 'execution') => void) | undefined; onOpen?: (parts:readonly MediaPart[],index:number) => void; autoOpen?: () => boolean; conversation?:boolean; viewport?:boolean; historical?:boolean}) {
+export function Surface({api, source, identity, onInstance, onOpen, autoOpen, onReady, conversation=false, viewport=false, historical=false}: {api: Api; source: SurfaceReference; identity(): string; onInstance?: ((id: string, kind?: 'instance' | 'execution') => void) | undefined; onOpen?: (parts:readonly MediaPart[],index:number) => void; autoOpen?: () => boolean; onReady?:(()=>void)|undefined; conversation?:boolean; viewport?:boolean; historical?:boolean}) {
   const {color} = useTheme()
   const onConversationAccess = useConversationAccess()
   const [opened, setOpened] = useState(false)
@@ -64,9 +64,10 @@ export function Surface({api, source, identity, onInstance, onOpen, autoOpen, co
     finally { await refresh(outbox) }
   }, [outbox, refresh])
   const bridge = useCallback(async (command: unknown) => {
+    if (historical) throw new Error('This is a saved version. Use the latest card to act.')
     const catalog = catalogAction(command, {api, source, opened, value, machine: machine.current, current: () => machine.current, onInstance, onFile, onConversationAccess})
     return catalog ?? dispatch(command)
-  }, [dispatch, api, opened, value?.format, value?.current, value?.instanceId, source, onInstance, onFile, onConversationAccess])
+  }, [dispatch, api, opened, value?.format, value?.current, value?.instanceId, source, onInstance, onFile, onConversationAccess, historical])
   const recover = async (item: UIRequest) => {
     if (!outbox) return
     try {
@@ -134,7 +135,8 @@ export function Surface({api, source, identity, onInstance, onOpen, autoOpen, co
           if (!controller.signal.aborted) renew()
         }).catch(error => {
           if (!controller.signal.aborted) {
-            setValue(previous => { if (!previous) return previous; const {url: _, ...retained} = previous; return retained })
+            // Lost renewal changes connectivity, not the document already on
+            // screen. The server remains the authority for every later action.
             setError(error instanceof Error ? error.message : 'UI connection lost; reopen the interface')
           }
         })
@@ -155,7 +157,7 @@ export function Surface({api, source, identity, onInstance, onOpen, autoOpen, co
     // A late mount receipt must settle before release. Aborting observation
     // cannot cancel an uncertain admission or leak the acknowledged listener.
     return () => { forgetDocument(); controller.abort(); clearTimeout(renewal); clearTimeout(inputPoll); if (mounting) void mounting.finally(() => release()).catch(() => {}) }
-  }, [api, source.surface, source.revision, opened, attempt, identity, conversation, historical])
+  }, [api, source.surface, source.revision, opened, attempt, identity, conversation])
   if(value?.content){
     const parts=value.content.parts.filter((part):part is MediaPart=>!('text' in part))
     return <Gallery parts={parts} onOpen={index=>onOpen?.(parts,index)}/>
@@ -202,7 +204,7 @@ export function Surface({api, source, identity, onInstance, onOpen, autoOpen, co
     {!unavailable && value?.url && !outbox && !error && <Text style={{color: color.secondary}}>Preparing interface…</Text>}
     {/* A document may call its bridge immediately on load. Its scoped durable
         outbox must be ready before executing any of that document's scripts. */}
-    {!unavailable && value?.url && outbox && <View style={viewport?{flex:1,minHeight:0}:{height}}><SiteView url={value.url} name={value.title} format={value.format} initial={value.initial} bridge={bridge} onResize={viewport?undefined:setHeight} inline={inline} /></View>}
+    {!unavailable && value?.url && outbox && <View style={viewport?{flex:1,minHeight:0}:{height}}><SiteView url={value.url} name={value.title} format={value.format} initial={value.initial} bridge={bridge} onResize={viewport?undefined:setHeight} onReady={onReady} inline={inline} /></View>}
     {!unavailable && !viewport && value?.current && !inputResponse && !(inline && opened) && (!input || opened) && <Button label={input ? 'Hide answer controls'
       : opened ? 'Close interface' : `Open interface: ${value.title}`} icon={opened ? 'close-outline' : 'open-outline'} onPress={() => setOpened(!opened)} />}
   </View>
