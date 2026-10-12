@@ -10,9 +10,48 @@ import client
 import copy
 import json
 from settings import LIMITS, load, implementation
-from supervisor import Host
+from supervisor import Host, atomic
 
 docker = importlib.machinery.SourceFileLoader('workload_docker', str(Path(__file__).with_name('docker'))).load_module()
+
+
+class HeartbeatPublicationTests(unittest.TestCase):
+    def test_transient_windows_reader_keeps_previous_complete_heartbeat(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/'host.json'
+            path.write_text('{"session":"previous"}')
+            replace = os.replace
+            observations = []
+            def publish(source, destination):
+                observations.append(json.loads(path.read_text()))
+                if len(observations) < 3:
+                    raise PermissionError('Windows reader denies delete sharing')
+                replace(source, destination)
+            with patch('supervisor.os.replace', side_effect=publish), patch('supervisor.time.sleep') as wait:
+                atomic(path, {'session': 'current'})
+            self.assertEqual(observations, [{'session': 'previous'}]*3)
+            self.assertEqual(json.loads(path.read_text()), {'session': 'current'})
+            self.assertEqual(wait.call_count, 2)
+
+    def test_persistent_denial_is_bounded_and_keeps_previous_heartbeat(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/'host.json'
+            original = '{"session":"previous"}'
+            path.write_text(original)
+            with patch('supervisor.os.replace', side_effect=PermissionError('denied')) as replace, patch('supervisor.time.sleep') as wait:
+                with self.assertRaises(PermissionError):
+                    atomic(path, {'session': 'current'})
+            self.assertEqual(replace.call_count, 9)
+            self.assertEqual([call.args[0] for call in wait.call_args_list], [0.025]*8)
+            self.assertEqual(path.read_text(), original)
+
+    def test_other_io_failures_are_not_retried(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/'host.json'
+            with patch('supervisor.os.replace', side_effect=OSError('disk failure')), patch('supervisor.time.sleep') as wait:
+                with self.assertRaises(OSError):
+                    atomic(path, {'session': 'current'})
+                wait.assert_not_called()
 
 
 class PolicyTests(unittest.TestCase):

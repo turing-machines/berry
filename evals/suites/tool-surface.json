@@ -98,6 +98,7 @@
     "tests/web-upload.test.ts",
     "tests/web.test.ts",
     "tests/workflow-authority.test.ts",
+    "tests/workload-host.test.ts",
     "tests/workspace-directory.test.ts"
   ],
   "cases": [

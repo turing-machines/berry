@@ -23,7 +23,17 @@ def utc():
 def atomic(path, value):
     temporary = path.with_suffix('.tmp')
     temporary.write_text(json.dumps(value))
-    os.replace(temporary, path)
+    # Windows readers can briefly deny replacement on the shared mount. Keep
+    # the complete previous heartbeat until publication succeeds; a persistent
+    # permission failure still fails closed after a bounded 200 ms allowance.
+    for attempt in range(9):
+        try:
+            os.replace(temporary, path)
+            return
+        except PermissionError:
+            if attempt == 8:
+                raise
+            time.sleep(0.025)
 
 
 def kv(path):
