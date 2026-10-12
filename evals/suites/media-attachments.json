@@ -1,5 +1,6 @@
 {
   "description": "Shared attachment and external-link delivery: retained files, remote video playback, docking, reload, unavailable media and real desktop external-link dispatch. Controlled peers; no paid generation.",
+  "tests": ["tests/client-attachments.test.ts", "tests/audio-attachment.test.ts", "tests/retained-files.test.ts", "tests/ui-files.test.ts", "tests/agent-workspace.test.ts", "tests/ui-response.test.ts"],
   "cases": [
     {"scenario": "evals/scenarios/agent-workspace.ts"},
     {"scenario": "evals/scenarios/gen-ui-work.ts"},

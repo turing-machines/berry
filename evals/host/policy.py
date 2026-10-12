@@ -63,7 +63,10 @@ class Policy:
             if self.sensor_stamp is None or stamp > self.sensor_stamp:
                 self.sensor_stamp = stamp
                 self.sensor_deadline = now + t['recoverySeconds'] - age
-            if self.thermal.previous is None or not 0 <= stamp - self.thermal.previous <= t['freshSeconds']:
+            # Freshness is the age of this measurement, already checked above.
+            # Slow host observations can skip collector samples; treating that
+            # gap as stale resets growth forever while valid work is throttled.
+            if self.thermal.previous is None or stamp < self.thermal.previous:
                 self.cool_since = None
             reason = self.thermal.observe(stamp, temperature)
         if available < p['minimumAvailableBytes']:

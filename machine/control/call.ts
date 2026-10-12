@@ -1,6 +1,7 @@
 import type { Json } from '../memory/value.ts'
 import type { ToolDefinition } from './tool-definition.ts'
 import type { PortDefinition } from '../ports/port.ts'
+import type {ToolDelegation} from './tool.ts'
 
 export const callProtocol = Object.freeze({admission: 'receipt', completion: 'result-or-event', ownership: 'invocation', default: 'sync'})
 
@@ -14,6 +15,7 @@ export type Target = Readonly<{
   version: string
   kind: 'tool' | 'step'
   definition: ToolDefinition
+  delegation?: ToolDelegation
   port?: PortDefinition
 }>
 

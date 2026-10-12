@@ -1,10 +1,11 @@
 {
   "description": "Controlled client foundation acceptance: final packaged shell, feed, account lifetimes, forms, retained workspace, permissions and isolated interfaces. No paid inference or user profile.",
+  "tests": ["tests/client.test.ts", "tests/client-boundaries.test.ts", "tests/client-protocol.test.ts", "tests/client-storage.test.ts", "tests/client-presentation-resolution.test.ts", "tests/client-audio.test.ts", "tests/client-history.test.ts", "tests/client-inline-ui.test.ts", "tests/cloud-account.test.ts", "tests/agent-workspace.test.ts", "tests/conversation-access.test.ts"],
   "cases": [
     {"scenario": "evals/scenarios/finite.ts"},
     {"scenario": "evals/scenarios/desktop-close-windows.ts"},
     {"scenario": "evals/scenarios/desktop-smoke.ts"},
-    {"scenario": "evals/scenarios/client-audio-windows.ts", "input": {"finite": true}},
+    {"scenario": "evals/scenarios/client-audio-windows.ts","input": {"finite": true}},
     {"scenario": "evals/scenarios/conversation-feed.ts"},
     {"scenario": "evals/scenarios/client-ux.ts"},
     {"scenario": "evals/scenarios/cloud-account.ts"},

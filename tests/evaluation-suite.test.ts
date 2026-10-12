@@ -24,6 +24,11 @@ test('suite planning validates the full selection without opening a subject', as
   assert.equal(plan.providerCredentials, false)
   assert.equal(plan.retries, 0)
   assert.equal(plan.desktop, false)
+  const tests = ['tests/evaluation-suite.test.ts']
+  assert.deepEqual((await planSuite(source.directory, suite({...selected, tests}))).tests, tests)
+  for (const invalid of [[], [...tests, ...tests], ['../outside.test.ts'], ['--test'], [23]])
+    assert.throws(() => suite({...selected, tests: invalid}), /Suite tests/)
+  await assert.rejects(planSuite(source.directory, suite({...selected, tests: ['tests/absent.test.ts']})), {code: 'ENOENT'})
   await assert.rejects(planSuite(source.directory, suite({description: 'Paid task', cases: [{scenario: 'evals/scenarios/conversation.ts'}]})), /live models/)
 })
 

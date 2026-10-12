@@ -2,6 +2,23 @@ import type { Json } from '../memory/value.ts'
 import type { ToolDefinition } from './tool-definition.ts'
 import type { Port } from '../ports/port.ts'
 import type {ContentReader} from '../memory/retained.ts'
+import {hasKeys, isObject} from '../../utils/object.ts'
+
+// A privileged Tool may bind or invoke work under this explicitly supplied
+// authority. Ordinary calls still use their admitted caller's permissions.
+// This belongs to the exact Target, not arguments or a mutable discovery row.
+export type ToolDelegation = Readonly<{permissions: readonly string[]; defaults: readonly string[]}>
+
+export function validateDelegation(value: unknown): asserts value is ToolDelegation {
+  const permissions = (items: unknown): items is readonly string[] => Array.isArray(items) && items.length <= 4096
+    && items.every(id => typeof id === 'string' && id.length > 0 && id.length <= 512 && !id.includes('\0'))
+    && new Set(items).size === items.length
+  if (!isObject(value) || !hasKeys(value, ['permissions', 'defaults']))
+    throw new Error('Tool delegation requires explicit permissions and defaults within that grant')
+  const {permissions: granted, defaults} = value
+  if (!permissions(granted) || !permissions(defaults) || defaults.some(id => !granted.includes(id)))
+    throw new Error('Tool delegation requires explicit permissions and defaults within that grant')
+}
 
 // Only an integration can establish that the exact operation may be repeated.
 // Control owns the allowance, wait and durable attempts; callers do not retry it.
@@ -27,6 +44,7 @@ export type ToolContent = Readonly<{root: string; get(address: string): Json}>
 
 export interface Tool {
   readonly definition: ToolDefinition
+  readonly delegation?: ToolDelegation | undefined
   readonly unavailable?: string | undefined
   // Optional immutable documentation owned by this installed Tool. Native load
   // may read this explicit graph under the Tool grant; it confers no authority.

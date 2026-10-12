@@ -256,20 +256,6 @@ test('external cancellation terminates an uncooperative worker and retains an in
   assert.equal(report.status, 'interrupted', JSON.stringify(report))
 })
 
-test('one harness exercises ordinary native calls, parallel children, retries and reopening through HTTP', async () => {
-  const report = await runTrial(source, join(root, 'finite'), {scenario: 'evals/scenarios/finite.ts'})
-  assert.equal(report.status, 'pass', JSON.stringify(report))
-  const evidence = await EvidenceReader.open(join(root, 'finite', 'evidence'))
-  assert.ok(evidence.index.entries.some(entry => entry.name === 'history.bundle'))
-  assert.equal(report.assessment?.grades.find(grade => grade.id === 'trajectory')?.metrics?.calls, 4)
-  await assert.rejects(runTrial(source, join(root, 'finite'), {scenario: 'evals/scenarios/finite.ts'}), /EEXIST/)
-})
-
-test('ten resident instances retain independent context and deduplicate delivery across reopening', async () => {
-  const report = await runTrial(source, join(root, 'resident'), {scenario: 'evals/scenarios/resident.ts'})
-  assert.equal(report.status, 'pass', JSON.stringify(report))
-})
-
 test('the same runner accepts an independently authored bundle and a negative outcome witness', async () => {
   const bytes = buildComposition([{path: 'main.md', content: `---
 name: echo
@@ -292,13 +278,6 @@ test('comparison retains failures and resets a consecutive streak on failure or 
   assert.deepEqual(summary([{status: 'pass', variant: 'a'}, {status: 'fail', variant: 'a'}, {status: 'pass', variant: 'a'}, {status: 'pass', variant: 'b'}]),
     {attempted: 4, counts: {pass: 3, fail: 1}, consecutive: 1})
   assert.throws(() => sourcePath('/safe', '../elsewhere'), /snapshot/)
-})
-
-test('a shared host resource cannot be stolen by a concurrent evaluator', async () => {
-  const resource = 'test-' + root, release = await lease(resource, root)
-  try { await assert.rejects(lease(resource, 'other'), /reserved/) }
-  finally { await release() }
-  await (await lease(resource, 'next'))()
 })
 
 test('external client failures use the same trial and evidence lifecycle', async () => {

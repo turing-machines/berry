@@ -46,8 +46,9 @@ async function fixture(t: TestContext) {
         step: () => ({state: null, consume: [], calls: [], result: {status: 'completed', content: null}})},
       ...(['route', 'host_route'] as const).map(id => ({id, version: '1', tool: {
         definition: {name: id, description: 'Check the exact recipient authority'},
+        ...(id === 'host_route' ? {delegation: {permissions: ['audit_effect'], defaults: []}} : {}),
         execute: async (input: Json, context: {id: string}) => {
-          await new RecipientAccess(machine, clock, id === 'host_route' ? ['audit_effect'] : undefined).authorize(input as Recipient, context.id)
+          await new RecipientAccess(machine, clock).authorize(input as Recipient, {kind: id === 'host_route' ? 'delegation' : 'call', call: context.id})
           return {isError: false, content: 'authorized'}
         },
       }})),

@@ -5,22 +5,25 @@ import {mkdtemp, mkdir, writeFile, readFile, rm} from 'node:fs/promises'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {qualify} from '../evals/qualification.ts'
+import {snapshot} from '../evals/snapshot.ts'
 
 test('qualification retains an original check failure and never proceeds to a build or scenario', async t => {
   const root = await mkdtemp(join(tmpdir(), 'berry-qualification-test-'))
   t.after(() => rm(root, {recursive: true, force: true}))
   await mkdir(join(root, 'evals/scenarios'), {recursive: true})
   await mkdir(join(root, 'clients/desktop/node_modules'), {recursive: true})
+  await mkdir(join(root, 'tests')); await writeFile(join(root, 'tests/selected.test.ts'), '// Captured selection\n')
   await writeFile(join(root, '.gitignore'), 'node_modules/\nclients/desktop/.downloads/\n')
   await writeFile(join(root, 'package.json'), JSON.stringify({name: 'berry-qualification-fixture', type: 'module', scripts: {check: 'node check.mjs'}}))
   await writeFile(join(root, 'check.mjs'), `import assert from 'node:assert/strict'
     import {execFileSync} from 'node:child_process'
     const files = execFileSync('git', ['ls-files', '--others', '--exclude-standard'], {encoding: 'utf8'})
     assert.ok(!files.includes('.downloads'), 'Build cache must not enter another source capture')
+    assert.deepEqual(process.argv.slice(2), ['tests/selected.test.ts'], 'Only the declared check scope is dispatched')
     console.log('CACHE_EXCLUDED')
     process.exit(17)
   `)
-  await writeFile(join(root, 'selection.json'), JSON.stringify({description: 'Check failure', cases: [{scenario: 'evals/scenarios/fixture.ts'}]}))
+  await writeFile(join(root, 'selection.json'), JSON.stringify({description: 'Check failure', tests: ['tests/selected.test.ts'], cases: [{scenario: 'evals/scenarios/fixture.ts'}]}))
   await writeFile(join(root, 'evals/scenarios/fixture.ts'), `export default {
     id: 'fixture', version: '1', description: 'The failed check must prevent this subject from starting.',
     boundary: 'desktop', modelMode: 'none', timeoutMs: 1000, evidenceBytes: 1000,
@@ -33,6 +36,7 @@ test('qualification retains an original check failure and never proceeds to a bu
   const result = await qualify({root, suite: 'selection.json', signal: new AbortController().signal})
   t.after(() => rm(result.directory, {recursive: true, force: true}))
   assert.equal(result.report.status, 'error')
+  assert.deepEqual(result.report.check, {scope: 'suite', tests: ['tests/selected.test.ts']})
   const check = result.report.steps.at(-1)!
   assert.equal(check.name, 'check', result.report.error)
   assert.equal(check.code, 17)
@@ -79,4 +83,28 @@ test('continuation reuses an exact successful check and preserves failed build a
   t.after(() => rm(third.directory, {recursive: true, force: true}))
   assert.match(third.report.error!, /Prepared source changed/)
   assert.equal(await readFile(counter, 'utf8'), 'check\n', 'Changed captures cannot reuse or restart qualification')
+})
+
+test('full regression follows passing journeys and a failed journey never starts it', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-qualification-order-'))
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const {directory: root} = await snapshot(process.cwd(), join(directory, 'input'))
+  const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
+  manifest.scripts = {check: 'node -e "process.exit(0)"', test: 'node -e "console.log(\'FULL_REGRESSION\')"'}
+  await writeFile(join(root, 'package.json'), JSON.stringify(manifest))
+  const git = (...args: string[]) => execFileSync('git', args, {cwd: root, stdio: 'pipe'})
+  git('init', '-q'); git('add', '.')
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture')
+  for (const mode of ['fail', 'pass']) {
+    await writeFile(join(root, 'selection.json'), JSON.stringify({description: 'Ordered checks',
+      tests: ['tests/evaluation-suite.test.ts'], cases: [{scenario: 'evals/fixtures/lifecycle.ts', input: {mode}}]}))
+    const {report} = await qualify({root, suite: 'selection.json', check: 'full', directory: join(directory, mode), signal: new AbortController().signal})
+    assert.equal(report.status, mode === 'pass' ? 'pass' : 'error', report.error)
+    const names = report.steps.map(step => step.name)
+    if (mode === 'fail') assert.equal(names.includes('full-check'), false)
+    else {
+      assert.ok(names.indexOf('full-check') > names.indexOf('scenarios'))
+      assert.match(await readFile(report.steps.find(step => step.name === 'full-check')!.log!, 'utf8'), /FULL_REGRESSION/)
+    }
+  }
 })

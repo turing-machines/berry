@@ -14,7 +14,7 @@ const operation = args.shift(), selected = args.shift()
 const options: Record<string, string> = {}
 while (args.length) {
   const key = args.shift()!, value = args.shift()
-  if (!['--input', '--repetitions', '--timeout-ms', '--scenario', '--resource', '--desktop', '--windows-node', '--resource-wait-ms', '--browser-directory', '--output', '--native-source'].includes(key) || !value || key in options) throw new Error('Invalid evaluation option: ' + key)
+  if (!['--input', '--repetitions', '--timeout-ms', '--scenario', '--resource', '--desktop', '--windows-node', '--resource-wait-ms', '--browser-directory', '--output', '--native-source', '--check'].includes(key) || !value || key in options) throw new Error('Invalid evaluation option: ' + key)
   options[key] = value
 }
 if (!['run', 'assess', 'plan', 'suite', 'qualify', 'resume', 'status'].includes(operation ?? '') || !selected) throw new Error('Usage: npm run eval -- run <scenario.ts> | assess <trial-directory> | plan <suite.json> | suite <suite.json> [--desktop distribution] | qualify <suite.json> [--native-source distribution] [--output new-directory] | resume <qualification-directory> | status <directory>. See evals/README.md.')
@@ -22,12 +22,13 @@ if (options['--windows-node'] && !options['--desktop'] && !['qualify', 'resume']
 const allowed: Record<string, readonly string[]> = {
   plan: [], status: [],
   suite: ['--desktop', '--windows-node', '--resource', '--resource-wait-ms', '--browser-directory', '--output'],
-  qualify: ['--native-source', '--windows-node', '--browser-directory', '--output'],
+  qualify: ['--native-source', '--windows-node', '--browser-directory', '--output', '--check'],
   resume: ['--native-source', '--windows-node', '--browser-directory', '--output'],
   assess: ['--scenario'],
   run: ['--input', '--repetitions', '--timeout-ms', '--resource', '--desktop', '--windows-node', '--resource-wait-ms', '--browser-directory', '--output'],
 }
 for (const name of Object.keys(options)) if (!allowed[operation!]!.includes(name)) throw new Error('Option is not valid for ' + operation + ': ' + name)
+if (options['--check'] && !['suite', 'full'].includes(options['--check'])) throw new Error('--check requires suite or full')
 if (!['status', 'plan'].includes(operation!)) await guardWorkload()
 const environment = Object.fromEntries(['OPENROUTER_API_KEY', 'ANTHROPIC_API_KEY', 'SERPER_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'BERRY_CLOUD_ENROLLMENT_KEY', 'BERRY_CLOUD_ACCEPTANCE_PASSWORD',
   ...(['evals/scenarios/client-audio.ts', 'evals/scenarios/gemini-conversation.ts', 'evals/scenarios/gemini-conversation-live.ts', 'evals/scenarios/webrtc-native-tls.ts', 'evals/scenarios/webrtc-native-tls-windows.ts', 'evals/scenarios/client-audio-windows.ts', 'evals/scenarios/webrtc-playout-windows.ts'].includes(selected ?? '') ? ['BERRY_TURN_TEST_ISSUER'] : []),
@@ -50,6 +51,7 @@ if (operation === 'status') {
 } else if (operation === 'qualify' || operation === 'resume') {
   const previous = operation === 'resume' ? JSON.parse(await readFile(join(resolve(selected), 'qualification.json'), 'utf8')) : undefined
   const result = await qualify({root: process.cwd(), suite: previous?.suite ?? selected, signal: controller.signal, hostSecrets: credentials(process.env),
+    ...(options['--check'] ? {check: options['--check'] as 'suite' | 'full'} : {}),
     ...(previous ? {resume: resolve(selected)} : {}),
     ...(options['--output'] ? {directory: options['--output']} : {}),
     ...(options['--native-source'] ? {nativeSource: options['--native-source']} : {}),

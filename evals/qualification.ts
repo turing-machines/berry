@@ -19,12 +19,14 @@ export type Qualification = {status: 'running' | 'pass' | 'fail' | 'error' | 'in
   resumedFrom?: string; toolchain?: string;
   completed?: {index: number; directory: string; reportHash: string}[];
   source?: Pick<Snapshot, 'directory' | 'hash' | 'commit'>; suite: string; steps: Step[];
+  check?: {scope: 'suite' | 'full'; tests: readonly string[]};
   artifact?: {directory: string; identity: string; packagedFiles: number}; experiment?: string; error?: string}
 
 // This is a finite local build/check pipeline, not another trial executor.
 // Scenario execution, isolation, leases and collection remain in runExperiment.
 export async function qualify(options: {root: string; suite: string; directory?: string; signal: AbortSignal;
   hostSecrets?: readonly string[]; nativeSource?: string; browserDirectory?: string; windowsNode?: string; resume?: string;
+  check?: 'suite' | 'full';
   onProgress?: (directory: string, report: Qualification) => void}) {
   const root = resolve(options.root)
   const directory = options.directory ? resolve(options.directory) : await mkdtemp(join(tmpdir(), 'berry-qualification-'))
@@ -97,6 +99,11 @@ export async function qualify(options: {root: string; suite: string; directory?:
       await writeJson(join(directory, 'plan.json'), plan)
       return plan
     })
+    const scope = options.check ?? previous?.check?.scope ?? (selection.tests ? 'suite' : 'full')
+    if (scope === 'suite' && !selection.tests) throw new Error('The selected suite has no declared tests')
+    report.check = {scope, tests: selection.tests ?? []}
+    if (previous && previous.check && JSON.stringify(previous.check) !== JSON.stringify(report.check))
+      throw new Error('Continuation check scope changed; start a new qualification')
     const npm = process.env.npm_execpath
     if (!npm) throw new Error('Use npm run eval -- qualify <suite.json>')
     await step('prepare', async () => {
@@ -132,7 +139,7 @@ export async function qualify(options: {root: string; suite: string; directory?:
       if (previous && previous.toolchain === report.toolchain && previous.steps.some(step => step.name === 'check' && step.status === 'pass')) {
         entry.reusedFrom = report.resumedFrom!; return
       }
-      await command(entry, source.directory, [npm, 'run', 'check'])
+      await command(entry, source.directory, [npm, 'run', 'check', ...(report.check!.tests.length ? ['--', ...report.check!.tests] : [])])
     })
     if (selection.desktop) {
       const buildEnvironment = {...environment}
@@ -193,6 +200,14 @@ export async function qualify(options: {root: string; suite: string; directory?:
         report.completed.push({index: remaining[index]!.index, directory: trial.directory,
           reportHash: digest(await readFile(join(trial.directory, 'report.json')))})
       if (result.status !== 'pass') throw new Error('Scenario qualification failed; inspect ' + experiment)
+    })
+    // A release-wide regression run comes after the selected real journeys.
+    // Broken fixtures/cache/setup fail before paying for every platform test.
+    if (report.check.scope === 'full' && report.check.tests.length) await step('full-check', async entry => {
+      if (previous?.toolchain === report.toolchain && previous?.steps.some(step => step.name === 'full-check' && step.status === 'pass')) {
+        entry.reusedFrom = report.resumedFrom!; return
+      }
+      await command(entry, source.directory, [npm, 'test'])
     })
     await step('final-integrity', async () => {
       await verifySource(source)

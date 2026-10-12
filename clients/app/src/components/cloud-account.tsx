@@ -1,8 +1,8 @@
 import {Notice} from '../ui/notice.tsx'
 import type {PaymentDetails} from '../platform/contracts.ts'
 import {useEffect, useRef, useState} from 'react'
-import {ScrollView, Text, View} from 'react-native'
-import {TextField} from '../ui/text-field.tsx'
+import {Text, View} from 'react-native'
+import {SettingsPage, SettingsSection, SettingRow, SettingsField, SettingsActions} from '../ui/settings.tsx'
 import type {Environment} from '../platform/contracts.ts'
 import type {AccountController, Offer} from '../account.ts'
 import {useTheme} from '../ui/theme.tsx'
@@ -44,10 +44,7 @@ export function CloudAccount({account, environment, apply, openHosted, connect}:
   useEffect(() => {if (!connected || !account.connected) {setPayment(undefined); setConfirmation(undefined); setPortal(undefined)}}, [connected, account.connected])
   useEffect(() => {setPayment(undefined); setConfirmation(undefined); setPortal(undefined)}, [value?.origin, value?.accountId])
   return <AccountSettings account={account} apply={apply} connect={connect}
-    advanced={connected ? <AccountMachines account={account} identity={environment.identity} {...(openHosted ? {openHosted} : {})} /> : undefined}><ScrollView style={{flex: 1}} keyboardShouldPersistTaps="handled" contentContainerStyle={{padding: 24, paddingTop: 56, alignItems: 'center'}}>
-    <View style={{gap: 20, maxWidth: 680, width: '100%'}}>
-    <Text accessibilityRole="header" style={{color: color.ink, fontSize: 24, fontWeight: '600'}}>Berry Account</Text>
-    <Text style={{color: color.secondary}}>Your profile, plan and usage, in one place.</Text>
+    advanced={connected ? <AccountMachines account={account} identity={environment.identity} {...(openHosted ? {openHosted} : {})} /> : undefined}><SettingsPage title="Berry Account" description="Your profile, plan and usage, in one place.">
     {!value ? <Text style={{color: color.secondary}}>Loading account…</Text> : <>
       {(!connected || value.feedback === 'error') && <View style={{padding: 16, borderRadius: 14, gap: 12, backgroundColor: color.fill}}>
         <Text accessibilityLiveRegion="polite" style={{color: value.feedback === 'error' ? color.danger : color.ink}}>{value.message}</Text>
@@ -57,18 +54,24 @@ export function CloudAccount({account, environment, apply, openHosted, connect}:
       </View>}
       {!account.connected && <Notice>Connection lost. These are the last received account details.</Notice>}
       {connected && <>
-        <Text selectable style={{color: color.secondary}}>{value.profile?.email ?? value.email}</Text>
-        <TextField label="Profile name" accessibilityLabel="Profile name" value={name} onChangeText={setName}
+        <SettingsSection title="Profile" description="Your identity across Berry and your connected machines.">
+        <SettingRow label="Email"><Text selectable style={{color: color.ink, fontSize: 14, lineHeight: 22}}>{value.profile?.email ?? value.email}</Text></SettingRow>
+        <SettingsField label="Profile name" accessibilityLabel="Profile name" value={name} onChangeText={setName}
           autoCapitalize="none" autoCorrect={false} autoComplete="name" editable={!disabled} maxLength={128} />
-        <Button label="Save profile" disabled={disabled || name === value.profile?.name} onPress={() => {void act({action: 'profile', name})}} />
+        <SettingsActions><Button label="Save profile" primary disabled={disabled || name === value.profile?.name} onPress={() => {void act({action: 'profile', name})}} /></SettingsActions>
+        </SettingsSection>
         {account.scope === 'machine' && <AccountMail account={account} identity={environment.identity} />}
-        <Text accessibilityRole="header" style={{color: color.ink, fontSize: 20, fontWeight: '600'}}>Usage</Text>
+        <SettingsSection title="Usage" description="Your available allowance and current consumption.">
         {!value.quotas?.length && <Text style={{color: color.secondary}}>No active allowance yet. Refresh or check your plan below.</Text>}
-        {value.quotas?.map((item, index) => <Text key={index} style={{color: color.ink}}>{BigInt(item.available).toLocaleString()} {item.unit} available · {BigInt(item.charged).toLocaleString()} used · {BigInt(item.reserved).toLocaleString()} reserved</Text>)}
-        <Button label="Refresh account" disabled={disabled} onPress={() => {void act({action: 'refresh'})}} />
-        <Text accessibilityRole="header" style={{color: color.ink, fontSize: 20}}>Plans and add-ons</Text>
+        {value.quotas?.map((item, index) => <SettingRow key={index} label={item.unit}>
+          <Text style={{color: color.ink, fontSize: 20, fontWeight: '600'}}>{BigInt(item.available).toLocaleString()} {item.unit} available</Text>
+          <Text style={{color: color.secondary, fontSize: 13}}>{BigInt(item.charged).toLocaleString()} used · {BigInt(item.reserved).toLocaleString()} reserved</Text>
+        </SettingRow>)}
+        <SettingsActions><Button label="Refresh account" disabled={disabled} onPress={() => {void act({action: 'refresh'})}} /></SettingsActions>
+        </SettingsSection>
+        <SettingsSection title="Plans and add-ons" description="Manage your plan, billing and additional allowances.">
         {value.billing?.mode === 'test' && <Text style={{color: color.secondary}}>Test payments. No real payment is collected.</Text>}
-        <Button label="Refresh billing" disabled={disabled} onPress={() => {void act({action: 'billing-refresh'})}} />
+        <SettingsActions><Button label="Refresh billing" disabled={disabled} onPress={() => {void act({action: 'billing-refresh'})}} /></SettingsActions>
         {!!value.pendingSubscription && <Button label="Resume saved subscription change" disabled={disabled} onPress={() => {void act({action: 'subscription', ...value.pendingSubscription!})}} />}
         {value.billing?.subscriptions?.filter(sub => !['canceled', 'incomplete_expired'].includes(sub.status)).map(sub => {
           const next = value.catalog?.offers.find(offer => offer.revision === sub.offerRevision)
@@ -125,6 +128,7 @@ export function CloudAccount({account, environment, apply, openHosted, connect}:
           }).catch(() => setError('Payment management could not be opened. Refresh billing before trying again.'))
         }} />}
         {!!portal && <Button label="Open secure payment management" disabled={disabled} onPress={() => {void (async () => {await openExternalLink(portal)})().catch(() => setError('Payment management could not be opened.'))}} />}
+        </SettingsSection>
         <AccountData account={account} identity={environment.identity} />
         {account.scope === 'machine' && <Details label="Connection details">
         {!!value.verifiedAt && <Text style={{color: color.secondary}}>Last verified: {new Date(value.verifiedAt).toLocaleString()}</Text>}
@@ -142,9 +146,8 @@ export function CloudAccount({account, environment, apply, openHosted, connect}:
         <Button label="Renew machine access" disabled={disabled} onPress={() => {void act({action: 'rotate'})}} />
         </Details>}
       </>}
-      {value.phase !== 'signed-out' && <Button label="Sign out" disabled={disabled} onPress={() => {setPayment(undefined); void act({action: 'disconnect'})}} />}
+      {value.phase !== 'signed-out' && <SettingsActions><Button label="Sign out" disabled={disabled} onPress={() => {setPayment(undefined); void act({action: 'disconnect'})}} /></SettingsActions>}
     </>}
     {!!(error || account.error) && <Notice>{error || account.error}</Notice>}
-    </View>
-  </ScrollView></AccountSettings>
+  </SettingsPage></AccountSettings>
 }

@@ -29,7 +29,7 @@ description: Remember the user's site and use explicitly granted connections.
 model: {select: {operation: generation}}
 conversation: true
 port: {input: true, output: true, limits: {messages: 128, bytes: 262144, pending: 8}}
-tools: [load_tool]
+tools: [{load_tool: {allow: granted}}]
 ---
 Remember the site. Load Higgsfield only when the user asks.`}], 'main'),
 {name: 'test/live-permissions', version: '1'}, {builder: {title: 'Builder', description: 'Live permissions witness.', entry: 'main'}})
@@ -101,7 +101,7 @@ test('reviewed permission changes apply at an idle conversation boundary without
   await api.sendInput(instance, {id: 'after-revoke', content: 'Can you still check Higgsfield?'}, signal)
   await waitIdle(6)
   assert.deepEqual(effects, ['balance'], 'Revoked loaded schemas cannot dispatch from the following turn')
-  assert.ok(requests.at(-1).messages.some((message: any) => String(message.content).includes('outside this preparation')))
+  assert.ok(requests.at(-1).messages.some((message: any) => String(message.content).includes('outside captured permissions')))
 })
 
 test('a user selection survives closing its UI, waits for the accepted response and applies without changing agent defaults', async t => {

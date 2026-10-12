@@ -17,9 +17,10 @@ import type {HostedServiceDriver} from '../machine/service-driver.ts'
 import type {DelegatedBindings} from './delegated-bindings.ts'
 
 function captureDriver(driver: HostedServiceDriver): HostedServiceDriver {
-  const {definition, restoreDefault, connect, prepare, observe, delegated} = driver
+  const {definition, delegation, restoreDefault, connect, prepare, observe, delegated} = driver
   const captured: HostedServiceDriver = Object.freeze({...captureServiceDriver(driver),
     ...(definition ? {definition: immutable(definition)} : {}),
+    ...(delegation ? {delegation: immutable(delegation)} : {}),
     ...(restoreDefault === undefined ? {} : {restoreDefault}),
     ...(connect ? {connect: connect.bind(driver)} : {}),
     ...(prepare ? {prepare: prepare.bind(driver)} : {}),
@@ -67,7 +68,7 @@ export class Hosting {
     drivers = drivers.map(captureDriver)
     this.services = new Services(machine.state, drivers, selected)
     const connectName = 'connect_service'
-    this.connections = new ServiceConnections(machine, this.services, connectName, clock, grants)
+    this.connections = new ServiceConnections(machine, this.services, connectName, clock)
     for (const driver of drivers) driver.connect?.(this.connections)
     this.schedules = new Schedules(machine, clock)
     const launch = async (definition: ToolDefinition, driver: HostedServiceDriver, input: unknown, call: {id: string; signal: AbortSignal}, previous?: Service) => {
@@ -99,14 +100,15 @@ export class Hosting {
     const startConfiguration = (definition: ToolDefinition, driver: HostedServiceDriver) => ({implementation: 'hosting-v1', definition, driver: driver.version, ...(instanceScope ? {instanceScope: instanceScope.version} : {})})
     const start = (definition: ToolDefinition, driver: HostedServiceDriver): Binding => ({id: definition.name,
       version: address(startConfiguration(definition, driver)),
-      tool: {definition, observe: callId => {
+      tool: {definition, ...(driver.delegation ? {delegation: driver.delegation} : {}), observe: callId => {
         const service = this.services.observe(callId)
         return driver.observe ? driver.observe(service) : service
       }, execute: (input, call) => launch(definition, driver, input, call)},
     })
     const control = (name: string, description: string, properties: Record<string, Schema>, required: string[], operation: (input: Record<string, Json>, call: {id: string; signal: AbortSignal}) => Promise<Json>, ceiling = grants) => {
       const definition: ToolDefinition = {name, description, input: {type: 'object', properties, required, additionalProperties: false}, output: {type: 'object'}}
-      return {id: name, version: address({implementation: 'hosting-v1', definition, ...(name === connectName ? {grants: ceiling ?? null} : {})}), tool: {definition, execute: async (input: Json | undefined, call: {id: string; signal: AbortSignal}) => {
+      return {id: name, version: address({implementation: 'hosting-v1', definition, ...(name === connectName ? {grants: ceiling ?? null} : {})}), tool: {definition,
+        ...(name === connectName && ceiling !== undefined ? {delegation: immutable({permissions: ceiling, defaults: []})} : {}), execute: async (input: Json | undefined, call: {id: string; signal: AbortSignal}) => {
         validateInput(definition, input); call.signal.throwIfAborted()
         try { return {isError: false, content: await operation(input as Record<string, Json>, call)} }
         catch (error) {
@@ -121,11 +123,13 @@ export class Hosting {
       input: {type: 'object', properties: {id: {type: 'string'}, configuration: {type: 'object', description: 'Complete original start arguments including name; roots are ordinary strings, not retained $ref objects. Obtain the original configuration through inspect_services and deliberately apply the intended changes.'}}, required: ['id', 'configuration'], additionalProperties: false}, output: {type: 'object'}}
     const connect = (ceiling = grants) => control(connectName, `Connect a live service to machine IO. One consumer per service. With recipient, ${processProtocol} A resident execution retains its own state, while a prepared export starts fresh bounded work per message. This channel outlives the creating call/execution but ends at its original deadline, service stop or host shutdown; its request count is capped by the creating execution call allowance. Without recipient, deliver {service,connection,output} pages and {service,connection,closed:true,error?} to the caller input port for an authored protocol, ending with that execution. Returns a connection for explicitly recorded write_service calls. Listening holds no Tool slot and performs no inference. Frames and writes are limited to ${processIOBytes} UTF-8 bytes including the newline. Read pages are independent of message size. Connections are never silently restored.`,
       {id: {type: 'string'}, recipient: recipientSchema}, ['id'],
-      (input, call) => this.connections.connect(input.id as string, call.id, call.signal, input.recipient as Recipient | undefined, ceiling), ceiling)
+      (input, call) => this.connections.connect(input.id as string, call.id, call.signal, input.recipient as Recipient | undefined, ceiling === undefined ? 'call' : 'delegation'), ceiling)
     const replacementConfiguration = (drivers: readonly HostedServiceDriver[]) => ({implementation: 'service-replacement-v1', definition: replacement, drivers: drivers.map(driver => ({name: driver.name, version: driver.version})), ...(instanceScope ? {instanceScope: instanceScope.version} : {})})
     const replace = (drivers: readonly HostedServiceDriver[]): Binding =>
       ({id: replacement.name, version: address(replacementConfiguration(drivers)),
-        tool: {definition: replacement, observe: callId => this.services.observe(callId), execute: async (input, call) => {
+        tool: {definition: replacement,
+          ...(drivers.some(driver => driver.delegation) ? {delegation: immutable({permissions: [...new Set(drivers.flatMap(driver => driver.delegation?.permissions ?? []))].sort(), defaults: []})} : {}),
+          observe: callId => this.services.observe(callId), execute: async (input, call) => {
           validateInput(replacement, input)
           const args = input as {id: string; configuration: Json}
           const previous = (await this.services.list()).find(value => (value as Service).id === args.id) as Service | undefined

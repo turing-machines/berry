@@ -6,6 +6,7 @@ import type {AccountController} from '../account.ts'
 import {useTheme} from '../ui/theme.tsx'
 import {AccountMenu} from './account-menu.tsx'
 import {Button} from '../ui/button.tsx'
+import {SettingRow, SettingsSection} from '../ui/settings.tsx'
 import {Navigation, type OpenView, type TaskbarPosition, type useTaskbarPosition} from './navigation.tsx'
 
 /** Shared application chrome. Machine-backed views and account settings occupy
@@ -32,17 +33,17 @@ export function ApplicationShell({account, position, place, items, dedicated = f
 
 export function AppearanceSettings({taskbar}: {taskbar: ReturnType<typeof useTaskbarPosition>}) {
   const {color, mode, setMode, error} = useTheme()
-  return <View style={{gap: 24}}>
-    <View style={{gap: 12}}><Text style={{color: color.secondary, fontSize: 13}}>Appearance</Text>
+  return <SettingsSection title="Appearance" description="Personalize this client. Your agents and conversations keep their settings.">
+    <SettingRow label="Color theme" description="Follow your device, or choose a look for Berry.">
       <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>{(['system', 'light', 'dark'] as ThemeMode[]).map(value =>
         <Button key={value} label={value[0]!.toUpperCase() + value.slice(1)} selected={mode === value} onPress={() => setMode(value)} />)}</View>
       {!!error && <Text style={{color: color.danger}}>{error}</Text>}
-    </View>
-    <View style={{gap: 12}}><Text style={{color: color.secondary, fontSize: 13}}>Taskbar position</Text>
+    </SettingRow>
+    <SettingRow label="Taskbar position" description="Choose the edge used for your open agents and navigation.">
       <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>{(['left', 'bottom', 'top', 'right'] as TaskbarPosition[]).map(position =>
         <Button key={position} label={position[0]!.toUpperCase() + position.slice(1)} accessibilityLabel={`Taskbar on the ${position}`}
           selected={taskbar.position === position} disabled={!taskbar.ready} onPress={() => taskbar.setPosition(position)} />)}</View>
       {!!taskbar.error && <Notice>{taskbar.error}</Notice>}
-    </View>
-  </View>
+    </SettingRow>
+  </SettingsSection>
 }

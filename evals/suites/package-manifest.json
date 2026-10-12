@@ -1,5 +1,6 @@
 {
   "description": "Flat package.yaml and map-based machine.yaml: source-built portable component transfer and trust, user configuration and removal across packaged reopening, plus desktop message/window/download smoke. No paid inference or user runtime changes.",
+  "tests": ["tests/package-manifest.test.ts", "tests/agent-manifests.test.ts", "tests/manifest.test.ts", "tests/assembly.test.ts", "tests/components.test.ts", "tests/component-installations.test.ts"],
   "cases": [
     {"scenario": "evals/scenarios/package-manifest.ts"},
     {"scenario": "evals/scenarios/machine-configuration.ts"},

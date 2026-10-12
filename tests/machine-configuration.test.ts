@@ -192,7 +192,7 @@ test('retained hosting capabilities allow explicit adoption of a new operation w
   assert.ok(!assembly.permissions.includes('replace_service'))
   const admin = host.channels(machine).find(item => item.name === 'components')!
   const before = await admin.read(signal()) as any
-  const program = packageBundle(buildComposition([{path: 'main.md', content: '---\nname: main\ndescription: Keep an inert prepared program.\nlanguage: javascript\ntools: [load_tool]\n---\nexport default () => "retained"\n'}], 'main'),
+  const program = packageBundle(buildComposition([{path: 'main.md', content: '---\nname: main\ndescription: Keep an inert prepared program.\nlanguage: javascript\ntools: [{load_tool: {allow: granted}}]\n---\nexport default () => "retained"\n'}], 'main'),
     {name: 'test/live-machine-grants', version: '1'}, {main: {title: 'Grant witness', description: 'No external effects', entry: 'main'}})
   const grants = [...before.permissions.selected.permissions, 'replace_service']
   await assert.rejects(machine.prepare(program, grants), /exceeds the machine grant/)

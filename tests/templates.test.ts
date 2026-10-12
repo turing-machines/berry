@@ -1,3 +1,4 @@
+import {UnavailableBinding} from '../machine/control/bindings.ts'
 import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import {AnthropicComponent} from '../components/anthropic/component.ts'
 import { test } from 'node:test'
@@ -91,7 +92,7 @@ test('changing model preference refuses an old preparation without crashing host
   const initial = loadComposition(ref => memory.get(ref), root, catalog(connections), [], connections)
   const captures = new Map(initial.captures!.map(value => [address(value), value]))
   assert.throws(() => loadComposition(ref => memory.get(ref), root, catalog([...connections].reverse()), [], connections,
-    undefined, true, new Map(), captures), {name: 'UnavailableBinding', message: 'Installed resource is unavailable or changed: openrouter-gpt-6-luna'})
+    undefined, true, new Map(), captures), error => error instanceof UnavailableBinding && error.message === 'Installed resource is unavailable or changed: openrouter-gpt-6-luna')
   assert.deepEqual(loadComposition(ref => memory.get(ref), root, catalog(connections), [], connections,
     undefined, true, new Map(), captures).captures, initial.captures)
 })

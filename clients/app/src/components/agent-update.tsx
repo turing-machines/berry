@@ -1,7 +1,7 @@
 import {useEffect, useRef, useState} from 'react'
 import {Text, View} from 'react-native'
 import type {Agent, Api, Preparation} from '../../../shared/api.ts'
-import {Checkbox} from '../platform/checkbox'
+import {PermissionList} from './permission-list.tsx'
 import {useTheme} from '../ui/theme.tsx'
 import {Button} from '../ui/button.tsx'
 import {Details} from '../ui/collection.tsx'
@@ -66,11 +66,9 @@ export function AgentUpdate({api, agent, connected, updated, launch}: {
     {access ? <>
       <Text style={{color: color.ink, fontWeight: '600'}}>Permissions for new conversations</Text>
       <Text style={{color: color.secondary}}>Choose which tools and models this agent may use. Existing conversations keep their accepted permissions. Provider usage may incur charges.</Text>
-      {access.inspection.permissions.map(item => <View key={item.id} style={{gap: 3}}>
-        <Checkbox label={item.title} accessibilityLabel={`Allow ${item.title}`} checked={access.permissions.includes(item.id)} disabled={busy || !item.available}
-          change={() => setAccess({...access, permissions: access.permissions.includes(item.id) ? access.permissions.filter(id => id !== item.id) : [...access.permissions, item.id]})} />
-        <Details label={`About ${item.title}`}><Text selectable style={{color: color.secondary}}>{item.description}</Text></Details>
-      </View>)}
+      <PermissionList items={access.inspection.permissions} selected={access.permissions} disabled={busy}
+        disabledFor={item => !item.available} labelFor={item => `Allow ${item.title}`}
+        change={id => setAccess({...access, permissions: access.permissions.includes(id) ? access.permissions.filter(held => held !== id) : [...access.permissions, id]})} />
       <View style={{flexDirection:'row',gap:8}}><Button label="Review permission changes" disabled={busy || !connected} onPress={() => {void reviewAccess()}} />
         <Button label="Cancel permission changes" disabled={busy} onPress={() => setAccess(undefined)} /></View>
     </> : proposal ? <>

@@ -6,21 +6,20 @@ import {validateInput, type ToolDefinition} from '../machine/control/tool-defini
 import {isObject} from '../utils/object.ts'
 import {compare} from '../utils/string.ts'
 import {contentToolName, type Dependency} from './content.ts'
-import {reference, type Reference} from '../machine/memory/memory.ts'
+import {reference} from '../machine/memory/memory.ts'
 
 // The accepted preparation supplies authority and exact implementations. This
 // reader only exposes their interfaces through Native's existing content path;
 // it never discovers a live binding, executes another Tool or grants access.
-export function toolReader(composition: string, tools: readonly Binding[], permissions: readonly string[], captures: ReadonlyMap<string, Json>) {
+export function toolReader(composition: string, scope: string, tools: readonly Binding[], permissions: readonly string[], captures: ReadonlyMap<string, Json>) {
   const retained = [...captures.values()].filter(value => isObject(value)
-    && value.implementation === 'tool-reader-v1' && value.composition === composition)
+    && value.implementation === 'tool-reader-v1' && value.composition === composition && value.scope === scope)
   if (retained.length > 1 || captures.size && !retained.length) throw new UnavailableBinding('Missing or ambiguous retained Tool reader construction')
   const available = new Map(tools.filter(binding => permissions.includes(binding.id)).map(binding => [binding.id, targetOf(binding)]))
   const targets = retained.length ? (retained[0] as {targets: readonly Target[]}).targets : [...available.values()].sort((a, b) => compare(a.id, b.id))
   if (!Array.isArray(targets) || new Set(targets.map(target => target?.id)).size !== targets.length
     || targets.some(target => !target || target.kind !== 'tool' || !available.has(target.id) || address(available.get(target.id)) !== address(target)))
     throw new UnavailableBinding('Retained Tool reader requires its exact granted implementations')
-  const original = retained[0] as {definition: ToolDefinition; documents: readonly Reference[]} | undefined
   const values = new Map<string, Json>(), interfaces = new Map<string, readonly Dependency[]>(), selections = new Map<string, string>()
   for (const target of targets) for (const asynchronous of [false, true]) for (const output of [false, true]) {
     if (output && !target.port?.output) continue
@@ -28,15 +27,14 @@ export function toolReader(composition: string, tools: readonly Binding[], permi
     const value = immutable({tool: target.id, version: target.version, name: contentToolName(target, asynchronous, output),
       async: asynchronous, ...(output ? {output: true} : {}), definition: encode(target.definition)})
     const ref = address(value)
-    if (original && !original.documents.some(document => document.$ref === ref)) continue
     values.set(ref, value)
     interfaces.set(ref, [{target, permissions: [], ...(asynchronous ? {async: true} : {}), ...(output ? {output: true} : {})}])
     selections.set(JSON.stringify([target.id, asynchronous, output]), ref)
   }
-  const definition = immutable(original?.definition ?? {name: 'load_tool', description: 'Load the callable schema of one Tool already granted to this preparation. Use an exact Tool id from get_machine. Loading does not call the resource, connect an account or grant permission. The returned name becomes callable on the next model decision. Set output:true to explicitly forward a publishing Tool’s output into this conversation (required for show_ui calls). Set async:true for slow work; its call then returns an ordinary receipt and completion notification instead of blocking the conversation. The captured Tool remains exact until an explicit preparation update.',
+  const definition: ToolDefinition = immutable({name: 'load_tool', description: 'Load the callable schema of one Tool within this source’s explicit allow selection and the preparation’s captured grants. Use an exact Tool id from get_machine. Loading does not call the resource, connect an account or grant permission. The returned name becomes callable on the next model decision. Set output:true to explicitly forward a publishing Tool’s output into this conversation (required for show_ui calls). Set async:true for slow work; its call then returns an ordinary receipt and completion notification instead of blocking the conversation. The captured Tool remains exact until an explicit preparation update.',
     input: {type: 'object' as const, properties: {id: {type: 'string' as const}, async: {type: 'boolean' as const}, output: {type: 'boolean' as const}}, required: ['id'], additionalProperties: false},
     output: {type: 'object' as const}})
-  const capture = immutable({implementation: 'tool-reader-v1', composition, targets, definition, documents: [...values.keys()].map(reference)})
+  const capture = immutable({implementation: 'tool-reader-v1', composition, scope, targets, definition, documents: [...values.keys()].map(reference)})
   if (retained.length && address(retained[0]) !== address(capture)) throw new UnavailableBinding('Retained Tool reader construction changed')
   const version = address(capture), binding: Binding = {id: `${version}/load_tool`, version, tool: {definition,
     execute: async (args, call) => {
@@ -45,7 +43,7 @@ export function toolReader(composition: string, tools: readonly Binding[], permi
       const {id, async: asynchronous = false, output = false} = args as {id: string; async?: boolean; output?: boolean}
       const ref = selections.get(JSON.stringify([id, asynchronous, output]))
       return ref ? {isError: false, content: {address: ref, value: values.get(ref)!, retain: true}}
-        : {isError: true, content: {error: 'Tool is outside this preparation’s captured permissions or unavailable. Loading cannot grant access.'}}
+        : {isError: true, content: {error: 'Tool is outside this source’s allowed selection, outside captured permissions, or unavailable. Loading cannot grant access.'}}
     }}}
   return {binding, capture, values, interfaces, permissions: targets.map(target => target.id)}
 }

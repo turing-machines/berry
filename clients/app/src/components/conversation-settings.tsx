@@ -5,6 +5,7 @@ import type {Conversation, Snapshot} from '../conversation.ts'
 import {Dialog} from '../platform/dialog.tsx'
 import {useTheme} from '../ui/theme.tsx'
 import {Button} from '../ui/button.tsx'
+import {SettingRow} from '../ui/settings.tsx'
 
 export function SessionSettings({conversation, state}: {conversation: Conversation; state: Snapshot}) {
   const {color} = useTheme(), [open, setOpen] = useState(false), settings = state.settings
@@ -16,9 +17,7 @@ export function SessionSettings({conversation, state}: {conversation: Conversati
       <Text style={{color: color.secondary, fontSize: 13}}>Provided by this agent. Changes apply to this conversation.</Text>
       {!!settings?.notice && <Text accessibilityRole="alert" style={{color: color.danger, fontSize: 13}}>{settings.notice}</Text>}
       {!settings?.revision && !settings?.notice && <Text style={{color: color.muted}}>Waiting for current settings…</Text>}
-      {settings?.options.map(option => <View key={option.id} style={{gap: 8, paddingVertical: 10}}>
-        <Text accessibilityRole="header" style={{color: color.ink, fontWeight: '600', fontSize: 15}}>{option.name}</Text>
-        {!!option.description && <Text style={{color: color.secondary, fontSize: 13}}>{option.description}</Text>}
+      {settings?.options.map(option => <SettingRow key={option.id} label={option.name} description={option.description}>
         {option.type === 'boolean' ? <View style={{alignItems: 'flex-start'}}>
           <Button label={option.value ? 'On' : 'Off'} accessibilityLabel={`${option.name}: ${option.value ? 'On' : 'Off'}`}
             selected={option.value} disabled={disabled} onPress={() => {void conversation.configure(option.id, !option.value)}} />
@@ -31,7 +30,7 @@ export function SessionSettings({conversation, state}: {conversation: Conversati
             disabled={disabled || option.value === choice.value} onPress={() => {void conversation.configure(option.id, choice.value)}} />
           {!!choice.description && <Text style={{color: color.secondary, fontSize: 13}}>{choice.description}</Text>}
         </View>)}</View>}
-      </View>)}
+      </SettingRow>)}
       {!!state.error && <Notice>{state.error}</Notice>}
     </Dialog>}
   </>

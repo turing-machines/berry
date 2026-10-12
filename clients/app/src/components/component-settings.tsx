@@ -1,8 +1,9 @@
 import {Notice} from '../ui/notice.tsx'
 import type {IconName} from '../ui/contracts.ts'
-import {useState, type ReactNode} from 'react'
+import {useState} from 'react'
 import {ActivityIndicator, Pressable, ScrollView, Text, TextInput, View} from 'react-native'
-import {TextField} from '../ui/text-field.tsx'
+import {SettingsField as TextField, SettingsSection as Section, SettingsActions} from '../ui/settings.tsx'
+import {PermissionList} from './permission-list.tsx'
 import {Ionicons} from '@expo/vector-icons'
 import type {Api} from '../../../shared/api.ts'
 import type {ComponentPackage, ComponentRecord, ComponentRequest, ComponentSnapshot, ComponentReview} from '../../../../machine/components.ts'
@@ -202,17 +203,6 @@ function NavigationRow({title, description, icon, onPress}: {title: string; desc
     <View style={{flex: 1, gap: 4}}><Text style={{color: color.ink, fontWeight: '500'}}>{title}</Text><Text style={{color: color.secondary, fontSize: 12}}>{description}</Text></View>
     <Ionicons name="chevron-forward" color={color.muted} size={16} />
   </Pressable>
-}
-
-function Section({title, description, children, collapsible = false}: {title: string; description?: string; children: ReactNode; collapsible?: boolean}) {
-  const {color} = useTheme(), [open, setOpen] = useState(false)
-  return <View style={{padding: 20, gap: 16, borderRadius: 16, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
-    {collapsible ? <Pressable accessibilityRole="button" accessibilityLabel={title} accessibilityState={{expanded: open}} onPress={() => setOpen(!open)}
-      style={{flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 30, gap: 12}}>
-      <Text style={{color: color.ink, fontSize: 15, fontWeight: '600'}}>{title}</Text><Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={18} color={color.muted} />
-    </Pressable> : <Text style={{color: color.ink, fontSize: 15, fontWeight: '600'}}>{title}</Text>}
-    {(!collapsible || open) && <>{description && <Text style={{color: color.secondary, lineHeight: 21}}>{description}</Text>}{children}</>}
-  </View>
 }
 
 function ComponentCatalog({api, snapshot, connected, installed, onNavigate, acknowledge}: {api: Api; snapshot: ComponentSnapshot; connected: boolean; installed(id: string): void; onNavigate(): void; acknowledge(record: ComponentRecord): void}) {
@@ -426,11 +416,11 @@ function ComponentPermissions({api, snapshot, connected}: {api: Api; snapshot: C
     <Text accessibilityRole="header" style={{color: color.ink, fontSize: 24, fontWeight: '600'}}>Agent access</Text>
     <Text style={{color: color.secondary, lineHeight: 21}}>Choose the tools available to newly prepared agents. Installing a component does not grant access. Changes apply immediately to new preparations; existing work keeps its original access.</Text>
     {selected.version !== snapshot.permissions.applied.version && <Text style={{color: color.secondary}}>Permission changes pending</Text>}
-    <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>{candidates.map(id => <Button key={id}
-      label={`${current.permissions.includes(id) ? 'Allowed' : 'Blocked'}: ${id}`} selected={current.permissions.includes(id)} disabled={busy || !connected}
-      onPress={() => setDraft({version: current.version, permissions: current.permissions.includes(id)
-        ? current.permissions.filter(item => item !== id) : [...current.permissions, id]})} />)}</View>
-    {draft && <>
+    <PermissionList items={candidates.map(id => ({id, title: id}))} selected={current.permissions} disabled={busy || !connected}
+      labelFor={item => `${current.permissions.includes(item.id) ? 'Allowed' : 'Blocked'}: ${item.id}`}
+      change={id => setDraft({version: current.version, permissions: current.permissions.includes(id)
+        ? current.permissions.filter(item => item !== id) : [...current.permissions, id]})} />
+    {draft && <SettingsActions>
       {draft.version !== selected.version && <Text style={{color: color.danger}}>Permissions changed while you were editing. Cancel to reload; your draft has not been saved.</Text>}
       <Button label="Save agent access" disabled={busy || !connected || draft.version !== selected.version} onPress={() => {
         setBusy(true); setError('')
@@ -439,7 +429,7 @@ function ComponentPermissions({api, snapshot, connected}: {api: Api; snapshot: C
           .finally(() => setBusy(false))
       }} />
       <Button label="Cancel access changes" disabled={busy} onPress={() => {setDraft(undefined); setError('')}} />
-    </>}
+    </SettingsActions>}
     {!!error && <Notice>{error}</Notice>}
   </View>
 }

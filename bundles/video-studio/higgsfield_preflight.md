@@ -13,7 +13,8 @@ input:
   required: [profile, shots, images]
   additionalProperties: false
 tools:
-  - load_tool
+  - load_tool:
+      allow: granted
 ---
 import {higgsfieldPreflight} from './higgsfield.mjs';
 

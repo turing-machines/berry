@@ -37,7 +37,11 @@ async function fixture(t: TestContext, store = new MemoryStore(), native = false
   let hosting!: Hosting
   const machine = await compose(store, machine => {
     hosting = new Hosting(machine, clock, [new HttpServiceDriver(machine, clock), ...(workspace ? [new ProcessServiceDriver(machine, clock, workspace, new LocalComputerResource('computer', {PATH: process.env.PATH ?? ''}, clock))] : [])])
-    return [...hosting.bindings, ...stateTools(machine.state!, 'user'), program(() => ({state: null, consume: [], calls: [], result: {status: 'completed', content: []}}))]
+    return [...hosting.bindings, ...stateTools(machine.state!, 'user'), program(() => ({state: null, consume: [], calls: [], result: {status: 'completed', content: []}})),
+      {id: 'publish', version: '1', definition: {name: 'publish', description: 'Explicitly publish a site under reviewed permissions'},
+        step: ({input, calls, results}) => calls.length
+          ? {state: null, consume: results.map(item => item.id), calls: [], result: results[0]!.outcome}
+          : {state: null, consume: [], calls: [{target: 'serve', args: input!}]}}]
   }, 2, {load: compositionLoader(new ModelCatalog([]), ['get_state', 'set_state'], code)})
   const host = new Host(machine, {token: 'x'.repeat(32), entry: {target: 'main', permissions: []}, limits: {calls: 64, steps: 192, concurrency: 2, timeout: 300000}}, clock, [hosting.resource, hosting.scheduleResource])
   await host.listen()
@@ -49,8 +53,10 @@ async function fixture(t: TestContext, store = new MemoryStore(), native = false
     return binding.tool.execute(input, {id: `call-${++sequence}`, signal: new AbortController().signal})
   }
   const serve = async (root: string) => {
-    const result = await call('serve', {name: 'Tracker', root, index: 'file:///index.html'})
-    assert.equal(result.isError, false, JSON.stringify(result))
+    const id = await machine.start('publish', {name: 'Tracker', root, index: 'file:///index.html'}, ['serve', 'get_state', 'set_state'],
+      {calls: 4, steps: 8, concurrency: 2, deadline: clock.now() + 10000})
+    const result = await machine.run(id)
+    assert.equal(result.status, 'completed', JSON.stringify(result))
     const record = result.content as {id: string}
     const item = (await hosting.services.list()).find(item => (item as {id: string}).id === record.id) as {observation: {url: string}}
     return {id: record.id, url: item.observation.url}
@@ -111,7 +117,7 @@ test('static resource-only installations serve normal HTTP with isolated origins
   assert.equal((await fetch(first.url, {headers: {Origin: new URL(second.url).origin}})).status, 403)
   assert.equal((await fetch(first.url + '%2e%2e%2fsecret')).status, 400)
   assert.equal((await fetch(first.url + 'api/calls/absent', {method: 'POST', headers: {'content-type': 'application/json'}, body: '{"requestId":"test"}'})).status, 409)
-  assert.equal(f.machine.executions.length, 0, 'Serving and viewing are not synthetic agent executions')
+  assert.equal(f.machine.executions.length, 2, 'Only the two explicit publication calls ran; serving and viewing start no program')
   await f.hosting.services.stop(first.id)
   await assert.rejects(fetch(first.url))
   assert.equal((await fetch(second.url)).status, 200, 'Stopping one site leaves another available')
@@ -172,7 +178,7 @@ export default async function(input, tools) { return tools['set_state']({key:'tr
   assert.equal(status.status, 200); assert.equal((await status.json() as any).outcome.status, 'completed')
   assert.equal((await fetch(second.url + 'api/executions/' + encodeURIComponent(receipt.executionId))).status, 409)
   assert.equal((await f.machine.state!.get('user', 'tracker')).value, 'READY')
-  assert.equal(f.machine.executions.length, 1)
+  assert.equal(f.machine.executions.length, 3, 'Two explicit publications and one HTTP invocation')
   const inspect = (grants: string[]) => {
     const binding = new Development(developmentAccess(f.machine), grants, {calls: 10, steps: 20, concurrency: 2, timeout: 20000}, clock).bindings
       .find(binding => binding.id === 'inspect_agent')!
@@ -190,7 +196,7 @@ export default async function(input, tools) { return tools['set_state']({key:'tr
   const sites = await reopened.hosting.services.list() as any[]
   assert.equal(sites.length, 2)
   assert.equal((await fetch(sites[0].observation.url)).status, 200)
-  assert.equal(reopened.machine.executions.length, 1, 'Restoration does not issue native or model calls')
+  assert.equal(reopened.machine.executions.length, 3, 'Restoration does not issue native or model calls')
 })
 
 test('a native service owns a real process beyond its initiating call and joins explicit stop', async t => {
@@ -289,7 +295,7 @@ export default async function(input, tools, context) { return (await context.rec
   for (let i = 0; i < 7; i++) assert.equal((await post(String(i))).status, 202)
   const batch = await Promise.all(Array.from({length: 4}, (_, i) => post(`race-${i}`)))
   assert.equal(batch.filter(response => response.status === 202).length, 1)
-  assert.equal(f.machine.executions.length, 8)
+  assert.equal(f.machine.executions.filter(execution => execution.requestId?.startsWith('site:')).length, 8)
   assert.equal((await post('0')).status, 202, 'A full site can still return an accepted receipt')
 })
 

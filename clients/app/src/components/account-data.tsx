@@ -1,10 +1,11 @@
 import {Notice} from '../ui/notice.tsx'
 import {useEffect, useRef, useState} from 'react'
-import {Text, View} from 'react-native'
+import {Text} from 'react-native'
 import {TextField} from '../ui/text-field.tsx'
 import type {AccountController} from '../account.ts'
 import {useTheme} from '../ui/theme.tsx'
 import {readAccountClosure, type AccountClosure} from '../../../../server/account.ts'
+import {SettingsSection, SettingRow, SettingsActions} from '../ui/settings.tsx'
 import {Button} from '../ui/button.tsx'
 import {Dialog} from '../platform/dialog'
 import {saveAccountExport} from '../platform/account-export'
@@ -50,10 +51,10 @@ export function AccountData({account, identity}: {account: AccountController; id
     await saveAccountExport(JSON.stringify({format: 'berry-account-export-v1', pages}, null, 2))
   }
   const disabled = account.disabled || working
-  return <View style={{gap: 12}}>
-    <Text accessibilityRole="header" style={{color: color.ink, fontSize: 20}}>Account data</Text>
-    <Text style={{color: color.secondary}}>Export your profile, connected machines, plans and usage. Conversations and files stay on your machines.</Text>
-    <Button label="Export account records" disabled={disabled} onPress={() => {void run(exported)}} />
+  return <SettingsSection title="Account data" description="Conversations and files stay on your machines.">
+    <SettingRow label="Export account records" description="Download your profile, connected machines, plans and usage.">
+      <SettingsActions><Button label="Export account records" disabled={disabled} onPress={() => {void run(exported)}} /></SettingsActions>
+    </SettingRow>
     {closure ? <>
       <Text style={{color: color.ink}}>Account closes on {new Date(closure.effectiveAt).toLocaleString()}. Your paid access continues until then.</Text>
       {closure.phase === 'review' && <Notice>Subscription cancellation needs review. Contact support.</Notice>}
@@ -65,7 +66,9 @@ export function AccountData({account, identity}: {account: AccountController; id
         if (current.current === scope) setAccepted(null)
         await account.act({action: 'refresh'})
       })}} />
-    </> : <Button label="Close account" disabled={disabled} onPress={() => {setPassword(''); setRequest(identity())}} />}
+    </> : <SettingRow label="Close account" description="Cancel renewals and close your Berry account when paid access ends.">
+      <SettingsActions><Button label="Close account" disabled={disabled} onPress={() => {setPassword(''); setRequest(identity())}} /></SettingsActions>
+    </SettingRow>}
     {!!request && <Dialog title="Close your account" close={() => {if (!working) {setRequest(undefined); setPassword('')}}}>
       <Text style={{color: color.ink}}>Renewals for your plan and add-ons will be cancelled. Your account closes when your paid access ends; a Free account closes immediately. Your local conversations and files are kept.</Text>
       <Text style={{color: color.secondary}}>Export your account records before closing. Financial records are retained.</Text>
@@ -81,5 +84,5 @@ export function AccountData({account, identity}: {account: AccountController; id
       })}} />
     </Dialog>}
     {!!error && <Notice>{error}</Notice>}
-  </View>
+  </SettingsSection>
 }

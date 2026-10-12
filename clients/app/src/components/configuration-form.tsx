@@ -1,5 +1,6 @@
 import {useState, type ReactNode} from 'react'
 import {Text, View} from 'react-native'
+import {SettingRow} from '../ui/settings.tsx'
 import {TextField} from '../ui/text-field.tsx'
 import type {Schema} from '../../../../machine/control/tool-definition.ts'
 import type {Json} from '../../../../machine/memory/value.ts'
@@ -76,18 +77,20 @@ export function ConfigurationForm({schema, value, onChange, label, disabled = fa
     const object: Readonly<Record<string, Json>> = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, Json> : {}
     const inherited = defaults && typeof defaults === 'object' && !Array.isArray(defaults) ? defaults as Record<string, Json> : {}
     const names = [...new Set([...Object.keys(schema.properties ?? {}), ...Object.keys(inherited), ...Object.keys(object)])]
-    return <View style={{gap: 18, paddingLeft: depth ? 12 : 0, borderLeftColor: color.border, borderLeftWidth: depth ? 1 : 0}}>
+    return <View style={{minWidth: 0}}>
       {!!schema.description && <Text style={{color: color.secondary}}>{schema.description}</Text>}
       {names.map(name => {
         const required = schema.required?.includes(name) === true, present = Object.hasOwn(object, name), field = Object.hasOwn(schema.properties ?? {}, name) ? schema.properties![name]! : {}
         const title = name.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]/g, ' ').replace(/^./, letter => letter.toUpperCase())
-        return <View key={name} style={{gap: 6}}><Text style={{color: color.ink, fontSize: 14, fontWeight: '500'}}>{title}{!required ? ' · Optional' : ''}</Text>
+        return <SettingRow key={name} label={`${title}${!required ? ' · Optional' : ''}`}
+          description={!present && !Object.hasOwn(inherited, name) ? field.description : undefined}
+          stacked={field.type === 'object' || field.type === 'array' || !!field.oneOf}>
           {(present || Object.hasOwn(inherited, name)) ? <><ConfigurationForm schema={field} value={object[name]} defaults={inherited[name]} path={[...path, name]} credential={credential} label={`${label} ${name}`} disabled={disabled} depth={depth + 1}
             onChange={next => onChange({...object, [name]: next})} />
             {!present && <Text style={{color: color.muted, fontSize: 12}}>Inherited from package defaults</Text>}
-            {present && (!required || Object.hasOwn(inherited, name)) && <Button label="Remove value" accessibilityLabel={`Unset ${name}`} disabled={disabled} onPress={() => {const next = {...object}; delete next[name]; onChange(next)}} />}</>
+            {present && (!required || Object.hasOwn(inherited, name)) && <View style={{alignItems: 'flex-start'}}><Button label="Remove value" accessibilityLabel={`Unset ${name}`} disabled={disabled} onPress={() => {const next = {...object}; delete next[name]; onChange(next)}} /></View>}</>
             : <View style={{alignItems: 'flex-start'}}><Button label={`Set ${title.toLowerCase()}`} accessibilityLabel={`Set ${name}`} icon="add-outline" disabled={disabled} onPress={() => onChange({...object, [name]: initialConfiguration(field)})} /></View>}
-        </View>
+        </SettingRow>
       })}
       {schema.additionalProperties !== false && <View style={{gap: 6}}>
         <TextField accessibilityLabel={`${label} new field name`} placeholder="Field name" value={property} onChangeText={setProperty} editable={!disabled} />

@@ -30,7 +30,7 @@ export function buildComposition(sources: readonly Source[], entry: string | nul
   requirements: readonly string[] = [], imports: readonly BuildImport[] = [], resources: readonly ContentResourceData[] = [], interfaces: readonly InterfaceOffer[] = []): Uint8Array {
   if (!Array.isArray(interfaces)) throw new Error('Interfaces must be an array')
   const memory = new Memory()
-  if (requirements.includes('load') || imports.some(item => item.name === 'load')) throw new Error('Content load identity is reserved')
+  if (['load', 'load_tool'].some(name => requirements.includes(name) || imports.some(item => item.name === name))) throw new Error('Native content Tool identity is reserved')
   const importedSources = new Map<string, { ref: string; source?: SourceDefinition }>()
   const retained = buildContentResources(memory, resources)
   if (retained.length && (requirements.includes('read_resource') || imports.some(item => item.name === 'read_resource'))) throw new Error('Conflicting resource tool identity')
@@ -52,12 +52,10 @@ export function buildComposition(sources: readonly Source[], entry: string | nul
   if (new Set(dependencies.map(item => item.name)).size !== dependencies.length) throw new Error('Duplicate import name')
   const names = new Set(dependencies.map(item => item.name))
   names.add('load')
-  // Older compositions may explicitly require/import this name. Their captured
-  // external dependency remains exact; the implicit reader is opt-in source.
-  if (!requirements.includes('load_tool') && !names.has('load_tool')) names.add('load_tool')
+  names.add('load_tool')
   if (retained.length) names.add('read_resource')
   const compiled = new Compiler(sources).compile(entry, exports, [...requirements, ...names], importedSources)
-  if ([...compiled.routines, ...compiled.exports].some(name => name === 'load' || name === 'load_tool' && names.has(name) || retained.length && name === 'read_resource')) throw new Error('Source and native content Tool identities collide')
+  if ([...compiled.routines, ...compiled.exports].some(name => name === 'load' || name === 'load_tool' || retained.length && name === 'read_resource')) throw new Error('Source and native content Tool identities collide')
   const addresses = link(memory, compiled.values, [...compiled.routines, ...compiled.exports])
   const root = memory.put({ implementation: 'composition-v1',
     entry: compiled.entry !== null && compiled.routines.includes(compiled.entry) ? compiled.entry : null,
@@ -109,8 +107,8 @@ export function readComposition(read: (ref: string) => Json, root: string): Comp
   const names = new Set(routines.map(source => source.definition.name))
   if (names.size !== routines.length || definition.entry !== null && !names.has(definition.entry)
     || definition.requirements.some(id => names.has(id))) throw new Error('Invalid composition identities or entry')
-  const imported = new Set(['load', ...(definition.imports ?? []).map(item => item.name)])
-  if (definition.imports?.some(item => item.name === 'load')) throw new Error('Content load identity is reserved')
+  const imported = new Set(['load', 'load_tool', ...(definition.imports ?? []).map(item => item.name)])
+  if (['load', 'load_tool'].some(name => definition.requirements.includes(name) || definition.imports?.some(item => item.name === name))) throw new Error('Native content Tool identity is reserved')
   const foreign = new Set((definition.imports ?? []).map(item => {
     if ('content' in item) { read(item.content.$ref); return item.content.$ref }
     const root = read(item.composition.$ref) as CompositionDefinition
@@ -147,10 +145,6 @@ export function readComposition(read: (ref: string) => Json, root: string): Comp
     pending.push(...compiled.references)
   }
   const guidance = new Set([...sources.values()].filter(value => !isRoutine(value.source)).map(value => value.source.definition.name))
-  if (required.has('load_tool') && !definition.requirements.includes('load_tool') && !guidance.has('load_tool')) {
-    imported.add('load_tool')
-    required.delete('load_tool')
-  }
   if ([...guidance].some(name => imported.has(name) || definition.requirements.includes(name))) throw new Error('Conflicting instruction identity')
   if (required.size !== definition.requirements.length || definition.requirements.some(id => !required.has(id))) throw new Error('Composition requirements do not match dependencies')
   if (definition.interfaces !== undefined) {

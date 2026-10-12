@@ -6,7 +6,7 @@ import type {Environment} from '../platform/contracts.ts'
 import {BundleInstaller} from '../bundle-installer.ts'
 import {useTheme} from '../ui/theme.tsx'
 import {Dialog} from '../platform/dialog'
-import {Checkbox} from '../platform/checkbox'
+import {PermissionList} from './permission-list.tsx'
 import {Button} from '../ui/button.tsx'
 import {Details, StatusLabel} from '../ui/collection.tsx'
 import {useResource} from '../resource.ts'
@@ -59,13 +59,9 @@ export function BundleInstall({api, state, environment, refresh, open, configure
           {inspection?.requirements?.map(item => <BundleConnection key={item.name} name={item.name} binding={item.binding} targets={form.targets ?? []}
             disabled={busy || !connected || !!proposal.uncertain} select={binding => {void installer.connection(item.name, binding)}} />)}
           {!!inspection?.permissions.length && <Text style={{color: color.ink, fontWeight: '600', marginTop: 8}}>Required access</Text>}
-          {inspection?.permissions.map(item => <View key={item.id} style={{gap: 3, marginBottom: 8}}>
-            <Checkbox label={item.title} accessibilityLabel={`Allow ${item.title}`} checked={proposal.permissions.includes(item.id)}
-              disabled={busy || !connected || !!proposal.review || !!proposal.uncertain} change={() => {void installer.permission(item.id)}} />
-            <Text style={{color: color.secondary, fontSize: 13, lineHeight: 20, paddingHorizontal: 12}}>{item.description}</Text>
-            {!item.available && <StatusLabel label="Needs setup" attention />}
-            <Details><Text selectable style={{color: color.secondary, fontSize: 12}}>{item.id}{item.reason ? `\n${item.reason}` : ''}</Text></Details>
-          </View>)}
+          {!!inspection?.permissions.length && <PermissionList items={inspection.permissions} selected={proposal.permissions}
+            disabled={busy || !connected || !!proposal.review || !!proposal.uncertain} labelFor={item => `Allow ${item.title}`}
+            change={id => {void installer.permission(id)}} />}
           {needsSetup && <>
             <StatusLabel label="Needs setup" attention />
             <Text style={{color: color.secondary, lineHeight: 22}}>{inspection.problems.length

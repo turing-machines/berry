@@ -20,6 +20,7 @@ import {decodeUtf8} from '../utils/utf8.ts'
 import type {Target} from '../machine/control/call.ts'
 import { readDirectory, type Directory } from '../adapters/workspace/directory.ts'
 import {retainedExports} from '../machine/installations.ts'
+import {InvocationAccess} from '../machine/invocation-authority.ts'
 
 export const developmentNames = Object.freeze(['build_agent', 'import_package', 'prepare_agent', 'start_agent', 'inspect_agent', 'check_installation', 'install_agent'])
 
@@ -45,7 +46,7 @@ export type BuildFiles = BuildInput & Readonly<{
 
 export type DevelopmentAccess = Readonly<Pick<Machine, 'installations' | 'selections' | 'selectInstallation' | 'checkInstallation' | 'admit' | 'prepare' | 'export' | 'invoke' | 'inspect' | 'executionOrigin'> & {
   observe: Machine['queries']['observe']
-  atCall: Machine['queries']['atCall']
+  queries: Pick<Machine['queries'], 'atCall'>
 }>
 
 // Starting an agent creates separate bounded work and returns its receipt. It
@@ -67,6 +68,8 @@ export class Development {
     if (new Set(grants).size !== grants.length || defaultGrants.some(id => !grants.includes(id))) throw new Error('Invalid development grants')
     this.configuration = immutable({ implementation: 'development-v1', grants, limits, defaults: defaultGrants })
     const version = address(this.configuration)
+    const access = new InvocationAccess(machine)
+    const delegation = immutable({permissions: grants, defaults: defaultGrants})
     const strings: Schema = { type: 'array', items: { type: 'string' } }
     const authorized = (root: string) => {
       const installed = machine.installations.find(item => item.root === root)?.installation
@@ -119,7 +122,9 @@ export class Development {
       // Reads/content admission are repeatable. start_agent also reuses its
       // original call-derived start receipt, including the accepted deadline.
       return {id: name, version: ['build_agent', 'import_package'].includes(name) && files ? address({version, files: files.version}) : version,
-        tool: {definition, execute: invoke, ...(name !== 'install_agent' ? {recover: invoke} : {})}}
+        tool: {definition, execute: invoke,
+          ...(['prepare_agent', 'start_agent', 'install_agent'].includes(name) ? {delegation} : {}),
+          ...(name !== 'install_agent' ? {recover: invoke} : {})}}
     }
     this.bindings = Object.freeze([
       binding('build_agent', 'Compile and retain a native bundle from its workspace manifest. The manifest owns public agent IDs, titles and descriptions, independently of technical routine names; it may supply agents and reusable exports together. Imports capture exact dependencies, resources capture files, and interfaces use the shared interface contract. External Tool names are resolved against the granted build catalog; requirements are derived. Returns a content root without preparation, installation or execution. Reuse unchanged successful artifacts.'
@@ -201,9 +206,11 @@ export class Development {
         if (args.agent !== undefined && matches.length !== 1 || matches.length > 1) throw new Error('Choose the public manifest agent ID whose declared entry matches this invocation')
         const origin = matches.length ? {preparation: reference(root), agent: matches[0]![0]} : undefined
         const { timeout, ...budget } = limits
+        const authority = await access.authorize(root, args.entry as string, {kind: 'delegation', call: call.id})
         const executionId = await machine.invoke(root, args.entry as string, args.input,
           { ...budget, deadline: clock.now() + timeout }, `${args.open === true ? 'instance' : 'agent'}:${address(call.id).slice(7)}`, origin)
-        return { root, compositionRoot: authorized(root).composition.$ref, ...packageInfo(root), executionId, ...(args.open === true ? {instanceId: executionId} : {}) }
+        return { root, compositionRoot: authorized(root).composition.$ref, ...packageInfo(root), executionId, authority,
+          ...(args.open === true ? {instanceId: executionId} : {}) }
       }),
       binding('inspect_agent', 'Inspect an installation for retained sources/resources, a started execution for recorded tests, or your own child execution for its recorded work. Execution inspection waits up to 30 seconds for active IO and releases its slot for queued work. Reading never restarts work. Preserve the inspected identity across pages and follow cursor while more is true. A receipt, partial evidence page or implementation summary alone cannot certify the candidate; compare actual outcomes against the specific requirement.', {
         target: { type: 'string', description: 'Copy an exact prepared root, executionId from start_agent/endpoint receipt, or calls[].childId from an inspection. A content/build/package root lists its already accepted preparations, or shows its retained sources when none exists, without preparing or starting anything. IDs are opaque: never reconstruct them. Descendants of an authorized invocation and your own direct children are inspectable. Your current routine, its parent and sibling workers are not child-inspection targets; their IDs in execution feedback identify provenance, not inspection grants. Use supplied reports and your own Tool results. Prepared artifact grants must remain within the development grant. A retained directory root, as import_directory returns and a service program names, lists its files with sizes and SHA-256 digests.' },
@@ -220,6 +227,8 @@ export class Development {
           const source = readComposition(ref => graph.memory.get(ref), graph.root)
           return { root: installation.root, compositionRoot: installation.installation.composition.$ref, ...packageInfo(installation.root),
             permissions: installation.installation.permissions, available: installation.available,
+            bindings: installation.installation.bindings.map(({id, version, kind, delegation}) => ({id, version, kind,
+              ...(delegation === undefined ? {} : {delegation})})),
             selections: machine.selections.filter(item => item.preparation === installation.root),
             ...(installation.available ? {} : { reason: installation.reason }),
             ...compositionEvidence(source, ref => graph.memory.get(ref)) }
@@ -291,8 +300,8 @@ export class Development {
         // The exact prepared export and grants establish inspection scope. The
         // request's transport prefix is an opaque deduplication identity, not
         // authority: site, process and direct starts have the same evidence.
-        let caller: Awaited<ReturnType<DevelopmentAccess['atCall']>> | undefined
-        try { caller = await machine.atCall(call.id) } catch { /* A direct host invocation may have no recorded caller. */ }
+        let caller: Awaited<ReturnType<DevelopmentAccess['queries']['atCall']>> | undefined
+        try { caller = await machine.queries.atCall(call.id) } catch { /* A direct host invocation may have no recorded caller. */ }
         if (caller?.calls.some(item => item.childId === execution.id)) {
           // Ownership permits the same complete Tool evidence as an authorized
           // invocation. A file read or nested inspection can be the observation
@@ -371,7 +380,8 @@ export function developmentAccess(machine: Machine): DevelopmentAccess {
     checkInstallation: machine.checkInstallation.bind(machine),
     admit: machine.admit.bind(machine), prepare: machine.prepare.bind(machine),
     export: machine.export.bind(machine), invoke: machine.invoke.bind(machine),
-    inspect: machine.inspect.bind(machine), observe: machine.queries.observe, atCall: machine.queries.atCall,
+    inspect: machine.inspect.bind(machine), observe: machine.queries.observe,
+    queries: Object.freeze({atCall: machine.queries.atCall}),
     executionOrigin: machine.executionOrigin.bind(machine),
   })
 }

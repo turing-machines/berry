@@ -25,6 +25,7 @@ async function fixture(t: TestContext, platform = 'linux', mode: 'local' | 'host
     components: async () => {reads++; if (fault) throw new Error('private-source-secret'); return selections},
     observations: (_signal, details) => {detailReads.push(details === true); return observations}, harnesses: async () => undefined, now: () => 1000,
   }), {id: 'dangerous', version: '1', tool: {definition: {name: 'dangerous', description: 'Does work'},
+    delegation: {permissions: ['read', 'write'], defaults: ['read']},
     execute: async () => {throw new Error('Metadata must not execute capabilities')}}}], 2, {...(load ? {load} : {}), ...(bundle ? {bundle} : {})})
   t.after(() => machine.close())
   return {machine, environment, detailReads, get reads() {return reads}, set observations(value: ComponentObservation[]) {observations = value},
@@ -44,6 +45,8 @@ test('one recorded projection serves all selected paths and never lends host gra
   assert.match(result.unavailable['$.machine.missing'], /unavailable/)
   assert.equal(f.reads, 1)
   assert.equal(snapshot.tools.items.find((item: any) => item.id === 'dangerous').permission, 'not-granted')
+  assert.deepEqual(snapshot.tools.items.find((item: any) => item.id === 'dangerous').delegation,
+    {permissions: ['read', 'write'], defaults: ['read']}, 'Broker scope is observed independently of permission to invoke it')
   assert.equal(snapshot.tools.items.find((item: any) => item.id === 'get_machine').permission, 'granted-name', 'Read uses the owning execution, not empty child permissions')
   assert.equal(snapshot.software.harnesses.source.status, 'unavailable')
   assert.equal(snapshot.software.harnesses.source.complete, false)

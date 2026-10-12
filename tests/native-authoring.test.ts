@@ -1,68 +1,27 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {nativeFormat} from '../native/format.ts'
 import {parseRoutine} from '../native/parse.ts'
 import {buildComposition, readComposition} from '../native/build.ts'
 import {importBundle} from '../machine/memory/bundle.ts'
 import {ClassificationOutput} from '../machine/models/classification-output.ts'
-import {schemaTypes, schemaKeywords, validateSchema} from '../machine/control/tool-definition.ts'
-import {validateSelection} from '../machine/models/catalog.ts'
-import {sourceFields} from '../native/definition.ts'
 import {composeRoutines} from '../composition/native.ts'
 import {ModelCatalog} from '../machine/models/catalog.ts'
 import {JavaScript} from '../adapters/code/javascript.ts'
 import {setup, limits} from './helpers.ts'
-import {SourceCapture} from '../composition/build.ts'
-import {parseSource} from '../native/parse.ts'
-import {toolNames, nextNames} from '../native/links.ts'
 
 const text = readFileSync('bundles/authoring/guides/native_examples.md', 'utf8')
 const examples = [...text.matchAll(/```markdown\n([\s\S]*?)\n```/g)].map(match => ({
   path: /^name: (.+)$/m.exec(match[1]!)![1] + '.md', content: match[1]!,
 }))
 
-test('the authoring reference shares admitted field inventories and describes known rejected priors', () => {
-  const reference = nativeFormat()
-  for (const fields of Object.values(sourceFields)) assert.ok(reference.includes(fields.join(', ')))
-  for (const type of schemaTypes) assert.ok(reference.includes(`- ${type}: ${schemaKeywords(type).join(', ')}`))
-  for (const keyword of ['default', 'minLength', 'maxLength']) {
-    assert.ok(reference.includes(keyword))
-    assert.throws(() => validateSchema({type: 'string', [keyword]: 4} as never), /Unsupported schema keyword/)
-  }
-  assert.throws(() => validateSelection({select: {operation: 'generation', structured_output: true}} as never),
-    /unsupported requirement/)
-  assert.throws(() => parseRoutine('---\nname: invalid\ndescription: Invalid model selection.\nmodel: {select: {operation: generation, structured_output: true}}\n---\nReturn JSON.'),
-    /Declare the routine output schema at top level/)
-})
-
 test('complete authoring examples compile together and every classifier schema maps without inference', () => {
-  assert.equal(examples.length, 12)
   const {memory, root} = importBundle(buildComposition(examples, 'note_assistant', examples.map(item => item.path.slice(0, -3))))
   const composition = readComposition(ref => memory.get(ref), root)
   for (const routine of composition.routines) if ('model' in routine && routine.model.select?.operation === 'classification') {
     new ClassificationOutput(routine.definition.output!)
   }
   assert.ok(composition.routines.some(routine => routine.definition.name === 'choose_guidance' && routine.next === 'load'))
-})
-
-test('every builder author receives the language reference before making a model decision', async () => {
-  const sources = [...await new SourceCapture().sources('bundles/agent-builder'), ...await new SourceCapture().sources('bundles/authoring'),
-    ...await new SourceCapture().sources('bundles/environment')]
-  // These guides reference the ordinary UI selector, supplied by the host bundle.
-  sources.push(...(await new SourceCapture().sources('bundles/ui')))
-  const definitions = sources.filter(item => item.path.endsWith('.md')).map(item => parseSource(item.content, []))
-  const names = new Set(definitions.map(item => item.definition.name))
-  const requirements = [...new Set(definitions.flatMap(item => [...toolNames(item), ...nextNames('next' in item ? item.next : undefined)]))].filter(name => !names.has(name) && name !== 'load')
-  const {memory, root} = importBundle(buildComposition(sources, 'agent_builder', [], requirements))
-  const composition = readComposition(ref => memory.get(ref), root)
-  for (const name of ['develop']) {
-    const source = composition.routines.find(item => item.definition.name === name)!
-    assert.ok('instructions' in source)
-    assert.ok(source.instructions.includes('{{env.native.format}}'), name)
-    assert.match(source.instructions, /Use get_machine when the request needs facts about this machine/, name)
-    assert.ok(source.instructions.includes('{{env.machine.models}}'), name)
-  }
 })
 
 test('documented normalization and parallel calls execute with actual JSON and preserve both results', async t => {

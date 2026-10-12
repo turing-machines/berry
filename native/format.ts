@@ -212,10 +212,15 @@ authored runtime file. Requirements are derived from source, never a second list
 Imports select an exact source manifest, bundle or retained root, with an optional
 public export. Loading never downloads or executes dependencies.
 
-On-demand Tool schemas in a request/stream model routine: declare load_tool in
-tools. This native reader accepts {id: exact_tool_id, async?: boolean, output?: boolean}, using only
-the external Tools already included in this preparation's explicit permission
-ceiling. It returns immutable content whose callable interface is offered on the
+On-demand Tool schemas: declare load_tool: {allow: [exact_tool_id, ...]} in tools.
+Use allow: granted only when this source intentionally needs the whole preparation's
+granted external Tool pool. Bare load_tool is invalid. An allow list contains exact
+binding IDs, not source names or wildcard patterns, and never grants missing access.
+Each source, including an imported routine or instruction, retains its own reader;
+a worker cannot load a sibling's capabilities merely because their caller has both.
+This native reader accepts {id: exact_tool_id, async?: boolean, output?: boolean},
+using the intersection of its authored selection and the captured preparation grant.
+It returns immutable content whose callable interface is offered on the
 next model decision. Use get_machine for current discovery; discovery grants no
 access, and loading never invokes the Tool. async:true uses ordinary Control
 receipts and completion notifications. output:true explicitly connects a publishing
@@ -226,8 +231,8 @@ resource implementation requires ordinary preparation review. A newly prepared
 JavaScript routine declaring the native load_tool can call tools[result.value.name]
 with the input specified by JSON.parse(result.value.definition). Only its exact
 captured interfaces are callable; context.catalog() still lists declared Tools.
-Retained code without this capability keeps its original construction. Native
-model sessions do not support this reader.
+Predecessor constructions without an explicit source scope refuse instead of
+adopting current authority. Native model sessions do not support this reader.
 
 Build returns retained content without preparation or installation. prepare_agent binds
 exact resources and grants; start_agent invokes a prepared export and returns its

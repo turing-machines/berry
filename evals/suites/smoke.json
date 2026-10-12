@@ -1,5 +1,6 @@
 {
   "description": "Controlled machine smoke: finite recovery and independent resident conversations. No live model quality claim.",
+  "tests": ["tests/control.test.ts", "tests/control-recovery.test.ts", "tests/routines.test.ts", "tests/conversation.test.ts", "tests/communication.test.ts", "tests/evaluation-suite.test.ts"],
   "cases": [
     {"scenario": "evals/scenarios/finite.ts"},
     {"scenario": "evals/scenarios/resident.ts"}

@@ -11,6 +11,8 @@ import type {HostedServiceDriver} from '../machine/service-driver.ts'
 import type {HostChannel} from '../server/channel.ts'
 import type {ComponentView} from '../machine/ui/components.ts'
 import type {Resource, ResourceObservation} from '../machine/resource.ts'
+import type {CallAuthority} from '../machine/invocation-authority.ts'
+import type {ToolDelegation} from '../machine/control/tool.ts'
 
 export interface ComponentContent {
   admit(bytes: Uint8Array): Promise<string>
@@ -24,8 +26,9 @@ export interface ComponentState {
   keys(collection: string, prefix?: string, after?: string, limit?: number): readonly string[]
 }
 export interface ComponentInputs {
-  authorize(recipient: Recipient, callId: string, scope?: 'caller'): Promise<void>
-  accept(scope: string, recipient: Recipient, message: Message, callId: string): Promise<Readonly<{executionId: string; sequence?: number}>>
+  readonly delegation?: ToolDelegation
+  authorize(recipient: Recipient, callId: string, authority?: CallAuthority['kind']): Promise<void>
+  accept(scope: string, recipient: Recipient, message: Message, callId: string, authority?: CallAuthority['kind']): Promise<Readonly<{executionId: string; sequence?: number}>>
 }
 
 // Host implementations receive the operations they use, never the Machine

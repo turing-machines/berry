@@ -17,22 +17,15 @@ import {contextManagement, type ContextManagement} from '../machine/context/poli
 import {isObject} from '../utils/object.ts'
 import {sessionConnections} from './session.ts'
 import {toolReader} from './tool-reader.ts'
-import {toolNames} from './links.ts'
+import {toolSelection} from './links.ts'
 import {compare} from '../utils/string.ts'
-
-function requestsToolReader(source: ReturnType<typeof readComposition>): boolean {
-  return !source.definition.requirements.includes('load_tool')
-    && !source.definition.imports?.some(item => item.name === 'load_tool')
-    && ![...source.sources.values()].some(item => item.source.definition.name === 'load_tool')
-    && [...source.sources.values()].some(item => toolNames(item.source).includes('load_tool'))
-}
 
 // One preparation selects external dependencies across its complete import
 // closure. Names remain authored names; authority always names actual bindings.
 function selectedConnections(read: (ref: string) => Json, root: string, input?: InstallationConnections): InstallationConnections | undefined {
   const selected = readInstallationConnections(input)
   if (!selected) return undefined
-  const required = new Set<string>(), local = new Set(['load', 'read_resource']), visited = new Set<string>()
+  const required = new Set<string>(), local = new Set(['load', 'load_tool', 'read_resource']), visited = new Set<string>()
   const visit = (ref: string, depth: number) => {
     if (depth > 128) throw new UnavailableBinding('Composition import depth exceeds 128 levels')
     if (visited.has(ref)) return
@@ -96,15 +89,21 @@ export function compositionLoader(management: ContextManagement, catalog: ModelC
         const reason = !allowed.has(id) ? `Outside the machine’s installation permissions: ${id}`
           : !binding ? `Required capability is unavailable: ${id}` : 'tool' in binding ? binding.tool.unavailable : undefined
         permissions.set(id, {id, title: target?.definition.title ?? target?.definition.name ?? id,
-          description: target?.definition.description ?? 'Required by this bundle.', available: reason === undefined, ...(reason ? {reason} : {})})
+          description: target?.definition.description ?? 'Required by this bundle.', available: reason === undefined, ...(reason ? {reason} : {}),
+          ...(target?.delegation === undefined ? {} : {delegation: target.delegation})})
       }
-      if (requestsToolReader(source)) {
+      const selections = [...source.sources.values()].flatMap(item => {
+        const selection = toolSelection(item.source)
+        return selection === undefined ? [] : [selection]
+      })
+      if (selections.length) {
         const modelIds = new Set(catalog.bindings.map(binding => binding.id))
-        for (const binding of resources) if ('tool' in binding && allowed.has(binding.id) && !modelIds.has(binding.id) && !permissions.has(binding.id)) {
-          const {definition, unavailable} = binding.tool
+        for (const binding of resources) if ('tool' in binding && allowed.has(binding.id) && !modelIds.has(binding.id) && !permissions.has(binding.id)
+          && selections.some(selection => selection === 'granted' || selection.includes(binding.id))) {
+          const {definition, unavailable, delegation} = binding.tool
           permissions.set(binding.id, {id: binding.id, title: definition.title ?? definition.name,
             description: 'Eligible for on-demand selection only when included in this preparation’s permissions. ' + definition.description,
-            available: unavailable === undefined, ...(unavailable ? {reason: unavailable} : {})})
+            available: unavailable === undefined, ...(unavailable ? {reason: unavailable} : {}), ...(delegation === undefined ? {} : {delegation})})
         }
       }
       for (const routine of source.routines) if ('model' in routine) {
@@ -140,9 +139,9 @@ export function compositionLoader(management: ContextManagement, catalog: ModelC
 export function loadComposition(management: ContextManagement, read: (ref: string) => Json, root: string, catalog: ModelCatalog,
   tools: readonly Binding[], permissions: readonly string[], code?: CodeRuntime, scoped = true,
   environment: ReadonlyMap<string, string> = new Map(), captures: ReadonlyMap<string, Json> = new Map(), connections?: InstallationConnections): BoundComposition {
-  type Loaded = BoundComposition & Readonly<{ interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string> }>
+  type Loaded = BoundComposition & Readonly<{ interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string>; content: Content }>
   const loaded = new Map<string, Loaded>(), active = new Set<string>()
-  const capturedValues = new Map<string, Json>()
+  const capturedValues = new Map<string, Json>(), values = new Map<string, Json>()
   const selected = selectedConnections(read, root, connections)
   function load(ref: string, scoped: boolean): Loaded {
     const known = loaded.get(ref)
@@ -156,11 +155,17 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
     }
     const imports = new Map<string, ImportedBinding>(), dependencies = new Map<string, Binding>()
     const interfaces = new Map<string, readonly Dependency[]>()
-    const dynamic = requestsToolReader(source) ? toolReader(ref, tools, permissions, captures) : undefined
+    const dynamic = new Map([...source.sources.values()].flatMap(item => {
+      const selection = toolSelection(item.source)
+      return selection === undefined ? [] : [[item.source.definition.name,
+        toolReader(ref, item.source.definition.name, tools, permissions.filter(id => selection === 'granted' || selection.includes(id)), captures)] as const]
+    }))
+    const libraries = new Map((source.definition.imports ?? []).flatMap(item => 'composition' in item
+      ? [[item.composition.$ref, load(item.composition.$ref, true)] as const] : []))
     // Installed Tool documentation is explicit immutable content, captured at
     // binding. No host lookup, live catalog fetch or new reader capability.
-    const documented = dynamic?.permissions ?? permissions
-    const documentTools = dynamic ? [...tools].sort((a, b) => compare(a.id, b.id)) : tools
+    const documented = dynamic.size ? [...new Set([...dynamic.values()].flatMap(reader => reader.permissions))] : permissions
+    const documentTools = dynamic.size ? [...tools].sort((a, b) => compare(a.id, b.id)) : tools
     let documents = documentTools.flatMap(binding => 'tool' in binding && documented.includes(binding.id) && binding.tool.content ? [binding.tool.content] : [])
     // A granted Tool's documentation can be read without calling that Tool, so
     // its Target need not occur in the accepted preparation's callable bindings.
@@ -171,7 +176,9 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
       && value.implementation === 'routine-v1' && typeof value.content === 'string' && Array.isArray(value.routines)
       && value.routines.every(item => isObject(item) && item.source !== undefined)
       && address(value.routines.map(item => (item as {source: Json}).source)) === authored ? [value.content] : []))
-    const rootsFor = (items: typeof documents) => [reference(ref), ...items.map(document => reference(document.root)), ...[...(dynamic?.values.keys() ?? [])].map(reference)]
+    const rootsFor = (items: typeof documents) => [reference(ref), ...items.map(document => reference(document.root)),
+      ...[...new Set([...dynamic.values()].flatMap(reader => [...reader.values.keys()]))].sort(compare).map(reference),
+      ...[...libraries.values()].map(library => reference(library.content.root))]
     const rootFor = (items: typeof documents) => {const roots = rootsFor(items); return roots.length > 1 ? address(roots) : ref}
     if (contentRoots.size && !contentRoots.has(rootFor(documents))) {
       let alternatives: (typeof documents)[] = [[]]
@@ -184,14 +191,13 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
       if (matching.length !== 1) throw new UnavailableBinding('Retained composition documentation is unavailable or ambiguous')
       documents = matching[0]!
     }
-    const values = new Map<string, Json>()
-    if (dynamic) {
-      for (const [ref, value] of dynamic.values) capturedValues.set(ref, value)
-      capturedValues.set(address(dynamic.capture), dynamic.capture)
-      imports.set('load_tool', {binding: dynamic.binding, permissions: dynamic.permissions})
-      dependencies.set(dynamic.binding.id, dynamic.binding)
-      for (const [ref, value] of dynamic.values) values.set(ref, value)
-      for (const [ref, tools] of dynamic.interfaces) interfaces.set(ref, tools)
+    for (const reader of dynamic.values()) {
+      for (const [ref, value] of reader.values) capturedValues.set(ref, value)
+      capturedValues.set(address(reader.capture), reader.capture)
+      imports.set(reader.binding.id, {binding: reader.binding, permissions: reader.permissions})
+      dependencies.set(reader.binding.id, reader.binding)
+      for (const [ref, value] of reader.values) values.set(ref, value)
+      for (const [ref, tools] of reader.interfaces) interfaces.set(ref, tools)
     }
     for (const document of documents) for (const id of closure(document.root, id => references(document.get(id)), bundleLimits.values)) {
       const value = document.get(id)
@@ -203,7 +209,7 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
     if (roots.length > 1) values.set(contentRoot, roots)
     const reader = new Content(id => values.has(id) ? values.get(id)! : read(id), contentRoot)
     const readers = new Set([reader.binding.id])
-    if (dynamic) readers.add(dynamic.binding.id)
+    for (const reader of dynamic.values()) readers.add(reader.binding.id)
     imports.set('load', { binding: reader.binding, permissions: [] })
     if (source.definition.resources) {
       const binding = new ContentResourceReader(read, source.definition.resources).binding()
@@ -215,7 +221,7 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
       const library = readComposition(read, item.composition.$ref), exported = exportedReference(library, item.export)
       if (!exported) throw new Error(`Import is not a public export: ${item.export}`)
       const definition = library.sources.get(exported)!.source
-      const dependency = load(item.composition.$ref, true)
+      const dependency = libraries.get(item.composition.$ref)!
       for (const id of dependency.readers) readers.add(id)
       if (isRoutine(definition)) {
         const entry = dependency.exports.find(entry => entry.name === item.export)!
@@ -241,7 +247,8 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
     if (retained.length > 1) throw new UnavailableBinding('Ambiguous retained native construction')
     const ownConnections = selected && Object.fromEntries(source.definition.requirements.filter(name => Object.hasOwn(selected, name)).map(name => [name, selected[name]!]))
     const { routines, bindings: nativeBindings, interfaces: boundInterfaces, readers: boundReaders, capture } = composeRoutines(management, source.routines, catalog, tools,
-      granted, new Map(), scoped, imports, code, { reader, sources: source.sources, interfaces, readers }, environment, retained[0],
+      granted, new Map(), scoped, imports, code, {reader, sources: source.sources, interfaces, readers,
+        toolReaders: new Map([...dynamic].map(([name, reader]) => [name, reader.binding.id]))}, environment, retained[0],
       ownConnections && Object.keys(ownConnections).length ? ownConnections : undefined)
     const used = new Set(routines.flatMap(routine => routine.permissions))
     const bindings = [...tools, ...catalog.bindings].filter(binding => used.has(binding.id))
@@ -255,7 +262,7 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
     }
     const exposed = new Set([source.definition.entry, ...source.exports.map(definition => definition.definition.name)])
     capturedValues.set(address(capture), capture)
-    const result = { interfaces: boundInterfaces, readers: boundReaders, bindings: [...new Map(bindings.map(binding => [binding.id, binding])).values()], exports: routines.filter(routine => exposed.has(targetOf(routine.binding).definition.name)).map(routine => ({
+    const result = {content: reader, interfaces: boundInterfaces, readers: boundReaders, bindings: [...new Map(bindings.map(binding => [binding.id, binding])).values()], exports: routines.filter(routine => exposed.has(targetOf(routine.binding).definition.name)).map(routine => ({
       name: targetOf(routine.binding).definition.name, target: routine.binding.id, permissions: routine.permissions,
       ...(source.routines.some(item => item.definition.name === targetOf(routine.binding).definition.name && 'conversation' in item && item.conversation)
         ? { conversation: true as const } : {}),
@@ -264,6 +271,6 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
     loaded.set(ref, result)
     return result
   }
-  const result = load(root, scoped)
+  const {content: _content, ...result} = load(root, scoped)
   return {...result, captures: [...capturedValues.values()]}
 }

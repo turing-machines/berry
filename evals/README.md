@@ -13,15 +13,16 @@ changes and their limits. Historical evidence is preserved.
 | Fast feedback on a changed mechanism | `npm test -- tests/<feature>.test.ts` |
 | Controlled API smoke | `npm run eval -- suite evals/suites/smoke.json` |
 | Several journeys against an existing exact distribution | `npm run eval -- suite evals/suites/desktop.json --desktop /absolute/distribution` |
-| Final source/check/build/packaged qualification | `npm run eval -- qualify evals/suites/desktop.json --output /absolute/new-directory` |
+| Source/selected checks/build/packaged qualification | `npm run eval -- qualify evals/suites/desktop.json --output /absolute/new-directory` |
+| Release-wide regression after selected journeys pass | `npm run eval -- qualify evals/suites/desktop.json --check full --output /absolute/new-directory` |
 | Continue an unchanged interrupted qualification | `npm run eval -- resume /absolute/result-directory` |
 | Inspect progress or failure without taking a workload slot | `node scripts/eval.ts status /absolute/result-directory` |
 | Correct grading without executing the subject again | `npm run eval -- assess /absolute/trial-directory --scenario evals/scenarios/example.ts` |
 | Explicitly budgeted live quality campaign | See [nightly commands and accounting](nightly/README.md). |
 
 `qualify` runs locally on Linux/WSL through the existing workload guard. It captures
-dirty source once, generates UI outputs, seals that final source, runs the required
-full `check`, and builds Windows x64 once if any
+dirty source once, generates UI outputs, seals that final source, checks both type
+boundaries and architecture plus the suite's declared `tests`, and builds Windows x64 once if any
 case uses desktop, verifies the distribution and captured host files, then runs
 the selection through the existing trial runner. Optional `--native-source`
 names a verified previous distribution for native build inputs and retained UI
@@ -30,6 +31,14 @@ test dependencies. Source/build/trial identities and every stage's elapsed time
 are retained in `qualification.json`, `plan.json` and `experiment/`. The command
 does not install or quit the user's app. Test applications close through their
 owned `DesktopSession`, without tray searching.
+
+Maintained suites declare explicit test files. This selection is reviewed scope,
+not automatic change-impact analysis or a full-platform pass. Use the suite that
+covers the changed behavior; add missing witnesses there. `--check full` adds the
+complete regression run **after** the journeys, so broken fixtures and cache setup
+fail first. `npm run check` still means all platform tests. A suite without a test
+selection retains that full-check meaning; the plan/report exposes the selection.
+Do not expand an unrelated model/configuration change into hosted-state migration.
 
 `resume` creates a new attempt and retains the original report. It verifies the
 frozen source, toolchain/dependency locks, packaged artifact and completed trial
@@ -49,6 +58,10 @@ Local `ui:build`, `client:build` and `desktop:build` share bounded stage receipt
 in `.build-cache` (one small file per stage; `BERRY_BUILD_CACHE` may select a shared
 receipt directory). Content hashes include source closures, target, dependency
 locks and build implementation; outputs are read and verified before reuse.
+Writer exclusion belongs to each output checkout's `.build-cache`, independently
+of the receipt directory. Separate captures do not lock each other; each publishes
+its receipt by a unique temporary file. The UI compiler test uses the normal source
+capture and its own receipt cache, without a second hand-maintained dependency list.
 Timestamps are never an identity. Missing or modified output rebuilds its owner.
 Dependencies are the existing lockfile-installed closure: direct edits inside
 `node_modules` are unsupported; reinstall through its package manager. Receipts
@@ -57,13 +70,19 @@ Deleting receipts forces fresh work without touching any profile. Final checks
 are run once after source/fixture stabilization. Inspect the compact `status`
 command and the failing stage's log instead of re-reading entire trial bundles.
 
+The Windows evaluation cache hashes donor files before linking them. Missing or
+changed bytes are cache misses and are copied from the verified source artifact.
+A damaged exact cache is replaced under the existing preparation lock only when
+no evaluation lease owns it; active trials and user profiles are never stopped.
+
 Native retention verifies only the named WASAPI source/executable bytes from the
 previous manifest; it does not scan the Windows installation or certify its other
 files. Finished candidate verification still checks the complete artifact. Node
 archives use the reviewed upstream checksum file under `components/computer`;
 cached archives require no network and are verified before extraction.
 
-Suites are JSON objects with `description` and `cases`; each case contains
+Suites are JSON objects with `description`, optional nonempty `tests` (distinct
+repository `.test.ts` paths), and `cases`; each case contains
 `scenario` and optional `input`. All cases are validated before the first trial.
 Every case gets separate state. Controlled suites reject live model scenarios,
 pass no provider credentials, run serially and stop on the first non-pass without

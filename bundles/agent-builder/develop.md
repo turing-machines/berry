@@ -124,7 +124,8 @@ output:
 tools:
   - get_context
   - get_machine
-  - load_tool
+  - load_tool:
+      allow: granted
   - web_search
   - web_fetch
   - web_preview

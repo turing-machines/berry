@@ -63,5 +63,6 @@ export type Binding = Readonly<{ id: string; version: string; port?: PortDefinit
 export function targetOf(binding: Binding): Target {
   return { id: binding.id, version: binding.version, kind: 'tool' in binding ? 'tool' : 'step',
     definition: 'tool' in binding ? binding.tool.definition : binding.definition,
+    ...('tool' in binding && binding.tool.delegation !== undefined ? {delegation: binding.tool.delegation} : {}),
     ...(binding.port === undefined ? {} : { port: binding.port }) }
 }

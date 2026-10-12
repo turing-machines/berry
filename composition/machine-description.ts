@@ -169,6 +169,7 @@ async function describe(machine: Machine, sources: Sources, scope: WorkScope, si
   const tools: Json[] = [...machine.targets].sort((a, b) => compare(a.id, b.id)).map(target => ({id: target.id,
     name: target.definition.name, description: target.definition.description, target: address(target),
     permission: granted.has(target.id) ? 'granted-name' : 'not-granted',
+    ...(target.delegation === undefined ? {} : {delegation: target.delegation}),
     components: observations.filter(owner => owner.capabilities?.includes(target.id)).map(owner => owner.id).sort(compare)}))
   const candidates: Json[] = [...harnesses?.candidates ?? []].sort((a, b) => compare(a.id, b.id)).map(candidate => ({
     id: candidate.id, title: candidate.title, location: candidate.location, path: candidate.path,

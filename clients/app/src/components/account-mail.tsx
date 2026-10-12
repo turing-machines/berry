@@ -1,7 +1,7 @@
 import {Notice} from '../ui/notice.tsx'
 import {useEffect, useState} from 'react'
 import {Text, View} from 'react-native'
-import {TextField} from '../ui/text-field.tsx'
+import {SettingsField as TextField, SettingsSection, SettingRow, SettingsActions} from '../ui/settings.tsx'
 import {setStringAsync} from '../platform/clipboard.ts'
 import type {Mailbox, MailboxAccess} from '@berry/cloud-client/mailboxes'
 import type {AccountController} from '../account.ts'
@@ -11,7 +11,7 @@ import {Checkbox} from '../platform/checkbox'
 
 function Permission({mailbox, machine, permission, label, account, disabled}: {mailbox: string; machine: string;
   permission: MailboxAccess | undefined; label: string; account: AccountController; disabled: boolean}) {
-  const {color} = useTheme(), current = permission?.mode ?? 'none', revision = permission?.revision ?? '0'
+  const current = permission?.mode ?? 'none', revision = permission?.revision ?? '0'
   const [draft, setDraft] = useState<{mode: MailboxAccess['mode']; revision: string} | null>(null)
   const mode = draft?.mode ?? current
   useEffect(() => {
@@ -22,9 +22,7 @@ function Permission({mailbox, machine, permission, label, account, disabled}: {m
   const change = (read: boolean, send: boolean) => setDraft({revision: draft?.revision ?? revision,
     mode: read ? send ? 'read-send' : 'read' : send ? 'send' : 'none'})
   const saved = current === 'none' ? 'No access' : current === 'read-send' ? 'Read and send' : current === 'read' ? 'Read only' : 'Send only'
-  return <View style={{gap: 6, borderTopWidth: 1, borderColor: color.border, paddingTop: 12}}>
-    <Text style={{color: color.ink, fontWeight: '600'}}>{label}</Text>
-    <Text style={{color: color.secondary}}>Saved: {saved}</Text>
+  return <SettingRow label={label} description={`Saved: ${saved}`}>
     <View style={{flexDirection: 'row', flexWrap: 'wrap'}}>
       <Checkbox label="Read" accessibilityLabel={`Read: ${label}`} checked={read} disabled={disabled} change={() => change(!read, send)} />
       <Checkbox label="Send" accessibilityLabel={`Send: ${label}`} checked={send} disabled={disabled} change={() => change(read, !send)} />
@@ -33,7 +31,7 @@ function Permission({mailbox, machine, permission, label, account, disabled}: {m
       <Button label={`Use saved access: ${label}`} disabled={disabled} onPress={() => setDraft(null)} /></>}
     <Button label="Save access" accessibilityLabel={`Save access: ${label}`} disabled={disabled || stale || mode === current}
       onPress={() => {void account.act({action: 'mail-access', id: mailbox, machineId: machine, expectedRevision: draft?.revision ?? revision, mode})}} />
-  </View>
+  </SettingRow>
 }
 
 function MailboxCard({box, account}: {box: Mailbox; account: AccountController}) {
@@ -98,12 +96,10 @@ export function AccountMail({account, identity}: {account: AccountController; id
   const {color} = useTheme(), [open, setOpen] = useState(false), mail = account.value?.mail
   const pending = mail?.pending, data = mail?.data
   const disabled = account.disabled || !mail?.fresh || !!pending
-  return <View style={{gap: 12}}>
-    <Text accessibilityRole="header" style={{color: color.ink, fontSize: 20, fontWeight: '600'}}>Email</Text>
-    <Text style={{color: color.secondary}}>Addresses belong to your account and can be shared with your machines.</Text>
-    <Button label={open ? 'Hide email settings' : 'Manage email'} disabled={account.disabled} onPress={() => {
+  return <SettingsSection title="Email" description="Addresses belong to your account and can be shared with your machines.">
+    <SettingsActions><Button label={open ? 'Hide email settings' : 'Manage email'} disabled={account.disabled} onPress={() => {
       setOpen(!open); if (!open) void account.act({action: 'mail-refresh'})
-    }} />
+    }} /></SettingsActions>
     <View style={{gap: 12, display: open ? 'flex' : 'none'}}>
       <Text style={{color: color.secondary}}>{data?.directory.delivery === 'connected'
         ? 'Receiving is connected. Sending also requires an available mail allowance. Install Berry Account Mail, save this machine’s access, then reopen the machine to apply it. Agents use their own machine permissions.'
@@ -129,5 +125,5 @@ export function AccountMail({account, identity}: {account: AccountController; id
         onPress={() => {void account.act({action: 'mail-create', id: identity()})}} />}
       <Button label="Refresh email" disabled={account.disabled} onPress={() => {void account.act({action: 'mail-refresh'})}} />
     </View>
-  </View>
+  </SettingsSection>
 }

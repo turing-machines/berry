@@ -3,6 +3,7 @@ import { targetOf, type Binding } from './step.ts'
 import { validateDefinition } from './tool-definition.ts'
 import { validatePort } from '../ports/port.ts'
 import type { Target } from './call.ts'
+import {validateDelegation} from './tool.ts'
 
 type Configured = Readonly<{ target: Target; implementation: Binding }>
 
@@ -38,6 +39,7 @@ export class Bindings {
       const target = immutable(targetOf(binding))
       const key = address(target)
       validateDefinition(target.definition)
+      if (target.delegation !== undefined) validateDelegation(target.delegation)
       if (target.port) validatePort(target.port)
       const previous = this.#bindings.get(key)
       if (!retained && this.#selected.has(binding.id) && this.#selected.get(binding.id) !== key) throw new Error('Configured binding identity cannot change')
@@ -45,6 +47,7 @@ export class Bindings {
       // Pin the callable surface without freezing a stateful host adapter.
       const implementation: Binding = 'tool' in binding
         ? Object.freeze({ ...common, tool: Object.freeze({ definition: target.definition, execute: binding.tool.execute.bind(binding.tool),
+          ...(target.delegation === undefined ? {} : {delegation: target.delegation}),
           ...(binding.tool.unavailable === undefined ? {} : {unavailable: binding.tool.unavailable}),
           ...(binding.tool.content ? {content:Object.freeze({root:binding.tool.content.root,get:binding.tool.content.get.bind(binding.tool.content),
             ...(binding.tool.content.retained ? {retained:Object.freeze(binding.tool.content.retained.map(content=>Object.freeze({root:content.root,get:content.get.bind(content)})))} : {})})} : {}),

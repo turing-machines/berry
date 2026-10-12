@@ -83,7 +83,7 @@ test('a prepared agent loads a component connection, uses its MCP catalog and re
   }}, new ComponentAccess(machine, clock, 'web'))]}, 4, {load: compositionLoader(catalog, grants)})
   let machine = await open()
   t.after(async () => {await mcp.close(); await machine.close(); await rm(directory, {recursive: true, force: true})})
-  const source = {path: 'create.md', content: '---\nname: create\ndescription: Use a configured resource.\nmodel:\n  select:\n    operation: generation\ntools: [load_tool]\n---\nCreate media from the user request through a permitted component.'}
+  const source = {path: 'create.md', content: '---\nname: create\ndescription: Use a configured resource.\nmodel:\n  select:\n    operation: generation\ntools: [{load_tool: {allow: granted}}]\n---\nCreate media from the user request through a permitted component.'}
   const root = await machine.prepare(buildComposition([source], 'create'), grants)
   assert.equal(connections, 0, 'Preparing/disclosing the resource does not connect or generate')
   const id = await machine.invoke(root, 'create', 'Original user request', {calls: 32, steps: 120, concurrency: 4, deadline: Date.now() + 30000})

@@ -2,17 +2,19 @@ import type {ServiceDriver, ServiceIO} from './services.ts'
 import type {Recipient} from './endpoint.ts'
 import type {ToolDefinition, Schema} from './control/tool-definition.ts'
 import type {Json} from './memory/value.ts'
-import type {Tool} from './control/tool.ts'
+import type {Tool, ToolDelegation} from './control/tool.ts'
+import type {CallAuthority, InvocationAuthority} from './invocation-authority.ts'
 
 export interface ServiceConnectionAccess {
-  authorize(recipient: Recipient, callId: string, grants?: readonly string[]): Promise<void>
-  validate(recipient: Recipient, grants?: readonly string[]): void
-  attach(service: string, io: ServiceIO, signal: AbortSignal, recipient: Recipient, grants?: readonly string[]): void
+  authorize(recipient: Recipient, source: CallAuthority): Promise<InvocationAuthority | undefined>
+  verify(recipient: Recipient, authority: InvocationAuthority | undefined): Promise<void>
+  attach(service: string, io: ServiceIO, signal: AbortSignal, recipient: Recipient, authority: InvocationAuthority): Promise<void>
   observe(service: string): Json
 }
 
 export interface HostedServiceDriver extends ServiceDriver {
   readonly definition?: ToolDefinition
+  readonly delegation?: ToolDelegation
   readonly restoreDefault?: boolean
   connect?(connections: ServiceConnectionAccess): void
   prepare?(input: Json, call: Parameters<Tool['execute']>[1]): Promise<Json>

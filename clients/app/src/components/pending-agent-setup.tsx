@@ -5,6 +5,7 @@ import {pendingAgentSetupStatus, reviewPendingAgent, type PendingSetup} from '..
 import {useTheme} from '../ui/theme.tsx'
 import {Button} from '../ui/button.tsx'
 import {Details, StatusLabel} from '../ui/collection.tsx'
+import {SettingRow} from '../ui/settings.tsx'
 
 export function PendingAgentSetup({api, pending, connected, updated}: {
   api: Api; pending: PendingAgent; connected: boolean; updated(): Promise<void>
@@ -63,12 +64,11 @@ export function PendingAgentSetup({api, pending, connected, updated}: {
       <Text style={{color: color.ink, fontWeight: '600'}}>Review required access</Text>
       <Text style={{color: color.secondary, lineHeight: 22}}>Allow {titles.length ? titles.join(', ') : pending.title} to use the connections below? Confirming makes {titles.length > 1 ? 'these configured agents' : 'this configured agent'} available. It does not start an agent.</Text>
       {titles.length > 1 && <Text style={{color: color.secondary, lineHeight: 22}}>These agents are installed together. This access review applies to the whole bundle.</Text>}
-      {proposal.inspection.permissions.map(item => <View key={item.id} style={{gap: 4}}>
-        <Text style={{color: color.ink, fontWeight: '600'}}>{item.title === item.id
-          ? item.id.split('.').at(-1)!.replaceAll('_', ' ').replace(/^./, letter => letter.toUpperCase()) : item.title}</Text>
+      {proposal.inspection.permissions.map(item => <SettingRow key={item.id} label={item.title === item.id
+          ? item.id.split('.').at(-1)!.replaceAll('_', ' ').replace(/^./, letter => letter.toUpperCase()) : item.title} description={item.description}>
         {!item.available && <StatusLabel label="Needs setup" attention />}
-        <Details><Text selectable style={{color: color.secondary, fontSize: 12}}>{item.id}{'\n'}{item.description}{item.reason ? `\n${item.reason}` : ''}</Text></Details>
-      </View>)}
+        <Details><Text selectable style={{color: color.secondary, fontSize: 12}}>{item.id}{item.reason ? `\n${item.reason}` : ''}</Text></Details>
+      </SettingRow>)}
       {proposal.inspection.problems.map((problem, index) => <Text key={index} selectable style={{color: color.danger, lineHeight: 21}}>{problem}</Text>)}
       {!!proposal.prepared?.reason && <Text selectable style={{color: color.danger}}>{proposal.prepared.reason}</Text>}
       {!proposal.review && <Text style={{color: color.secondary, lineHeight: 22}}>Finish the required connection setup before confirming this agent.</Text>}

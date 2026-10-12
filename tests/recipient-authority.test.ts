@@ -30,7 +30,7 @@ for (const narrowFirst of [true, false]) test(`recipient authority follows the e
         : {state: null, consume: results.map(item => item.id), calls: [], result: results[0]!.outcome}},
     {id: 'route', version: '1', tool: {definition: {name: 'route', description: 'Deliver through caller authority'}, execute: async (args, call) => {
       const recipient = args as {execution: string}
-      try {await new RecipientAccess(machine, clock).authorize(recipient, call.id)}
+      try {await new RecipientAccess(machine, clock).authorize(recipient, {kind: 'call', call: call.id})}
       catch (error) {
         if (!(error instanceof ServiceRefusal)) throw error
         return {isError: true, content: error.message}

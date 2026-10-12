@@ -23,9 +23,9 @@ test('service connection keeps its submitted recipient through asynchronous auth
       {id: 'caller', version: '1', definition: {name: 'caller', description: 'Admit one connection'},
         step: ({calls, results}) => calls.length ? {state: null, consume: results.map(item => item.id), calls: [], result: results[0]!.outcome}
           : {state: null, consume: [], calls: [{target: 'connect'}]}},
-      {id: 'connect', version: '1', tool: {definition: {name: 'connect', description: 'Connect the captured recipient'}, execute: async (_input, call) => {
+      {id: 'connect', version: '1', tool: {definition: {name: 'connect', description: 'Connect the captured recipient'}, delegation: {permissions: ['worker'], defaults: []}, execute: async (_input, call) => {
         const recipient = {execution: original}
-        const pending = connections.connect(service, call.id, call.signal, recipient, ['worker'])
+        const pending = connections.connect(service, call.id, call.signal, recipient, 'delegation')
         recipient.execution = replacement
         return {isError: false, content: await pending}
       }}},

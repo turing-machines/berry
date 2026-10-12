@@ -2,7 +2,9 @@
 name: call_tool
 description: Discover and call an explicitly granted Berry resource, including already connected services. Use the exact Tool id from get_machine. First omit arguments to read its interface; then pass arguments as a complete JSON value string matching that interface. Reading a description grants no permission. Service credentials remain with Berry; do not request or copy tokens, or configure a second native connection. Calls use the original saved grant and ordinary execution limits. Never repeat a request whose outcome is unknown.
 language: javascript
-tools: [load_tool]
+tools:
+  - load_tool:
+      allow: granted
 input:
   type: object
   properties:

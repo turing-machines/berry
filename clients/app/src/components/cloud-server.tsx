@@ -1,7 +1,7 @@
 import {Notice} from '../ui/notice.tsx'
 import {useEffect, useState, type ReactNode} from 'react'
 import {Text, View} from 'react-native'
-import {TextField} from '../ui/text-field.tsx'
+import {SettingsField, SettingsSection, SettingsActions} from '../ui/settings.tsx'
 import type {Account, AccountController} from '../account.ts'
 import {useTheme} from '../ui/theme.tsx'
 import {Button} from '../ui/button.tsx'
@@ -43,9 +43,7 @@ export function CloudServer({account, apply}: {account: AccountController; apply
     const result = await account.act({action: 'select-server', origin: origin.trim(), version: server.version}) as Account | undefined
     if (result?.server?.reopenRequired && apply) await reopen()
   }
-  return <View testID="cloud-server" style={{gap: 4}}>
-    <Text accessibilityRole="header" style={{color: color.ink, fontSize: 18, fontWeight: '600'}}>Cloud server</Text>
-    <Text style={{color: color.secondary, fontSize: 13}}>{selected?.label ?? server.origin}</Text>
+  return <View testID="cloud-server"><SettingsSection title="Cloud server" description={selected?.label ?? server.origin}>
     {server.reopenRequired ? <>
       <Text style={{color: color.secondary, lineHeight: 21}}>Selected server: {server.origin}</Text>
       {apply ? <Button label={reopening ? 'Reopening…' : 'Reopen to connect'} primary disabled={disabled} onPress={() => {void reopen()}} />
@@ -54,14 +52,14 @@ export function CloudServer({account, apply}: {account: AccountController; apply
       <Text selectable style={{color: color.secondary, fontSize: 13}}>{server.origin}</Text>
       <Text style={{color: color.secondary, lineHeight: 21}}>{account.scope === 'browser' ? 'Choose the account service for this browser. Each server keeps its own sign-in and allowance.' : 'Choose the account service for this machine. Each server keeps its own sign-in and allowance. Your conversations and installed agents stay here.'}</Text>
       {!signedOut && <Text style={{color: color.secondary, lineHeight: 21}}>Sign out before changing servers.</Text>}
-      {server.choices.map(choice => <Button key={choice.origin} label={choice.label} disabled={disabled || !signedOut}
-        primary={origin === choice.origin} onPress={() => setOrigin(choice.origin)} />)}
-      <TextField accessibilityLabel="Cloud server address" value={origin} onChangeText={setOrigin} editable={!disabled && signedOut}
+      <SettingsActions>{server.choices.map(choice => <Button key={choice.origin} label={choice.label} disabled={disabled || !signedOut}
+        selected={origin === choice.origin} onPress={() => setOrigin(choice.origin)} />)}</SettingsActions>
+      <SettingsField label="Server address" accessibilityLabel="Cloud server address" value={origin} onChangeText={setOrigin} editable={!disabled && signedOut}
         autoCapitalize="none" autoCorrect={false} keyboardType="url" maxLength={256}
         description={account.scope === 'browser' ? 'Use an HTTPS address. The server must allow this web application. Loopback development addresses refer to this device.' : "Use an HTTPS address. Dev Cloud at 127.0.0.1 runs on the machine's host."} />
       <Button label={apply ? 'Save and reconnect' : 'Save server'} primary disabled={disabled || !signedOut || !origin.trim() || origin.trim() === server.origin}
         onPress={() => {void select()}} />
     </>}
     {!!error && <Notice>{error}</Notice>}
-  </View>
+  </SettingsSection></View>
 }

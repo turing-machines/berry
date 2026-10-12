@@ -74,6 +74,10 @@ slots. Every valid, fresh CPU reading up to and including **105 C** has identica
 admission, capacity and growth behavior. There are no hidden 80/95/98/100 C
 thresholds or recovery timers. Independent resource pressure can still close
 admission and reduce capacity.
+Growth measures elapsed time between accepted observations. A supervisor loop
+slower than the six-second sensor freshness allowance does not make a newly
+sampled reading stale: freshness uses that reading's age. Repeated timestamps
+cannot advance growth; an observed stale reading or backwards clock resets it.
 
 Strictly above 105 C, Linux execution time is temporarily capped at 0.25 CPU
 and Windows' private job at 25% of its separate shared one-CPU budget. Work

@@ -1,5 +1,14 @@
 # AGENTS.md
 
+Verification scope (2026-10-12): maintained `eval qualify` suites declare their
+test files and run those with both typechecks, architecture and packaged journeys.
+Read `eval plan` before qualification. A suite pass is scoped, never a full-platform
+pass. Use `--check full` for release-wide regression; that additional run follows
+the journeys so broken setup fails early. `npm run check` remains the full suite.
+Do not start repeated full checks while fixing fixtures. Keep unrelated hosted
+migrations outside a model/configuration task. Resume only unchanged captured
+sources; original failures and native crashes remain evidence, not passing retries.
+
 Gen UI trace repair (2026-10-12): the Builder response patched catalogId and
 catalogVersion into an inline spec; the parser correctly refused those two paths,
 but the client displayed its raw JSON fallback. Shared authored UI instructions

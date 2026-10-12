@@ -13,6 +13,7 @@ import type { Target } from './control/call.ts'
 import type {ExecutionView} from './control/execution.ts'
 import { validateDefinition } from './control/tool-definition.ts'
 import { validatePort } from './ports/port.ts'
+import {validateDelegation, type ToolDelegation} from './control/tool.ts'
 import {packageContent, readPackage, type AgentDeclaration, type AgentDeclarations, type PackageDefinition} from './package.ts'
 import type {ContentResource} from './content-resources.ts'
 import type {InterfaceOffer} from './interfaces.ts'
@@ -21,7 +22,7 @@ export type Entry = Readonly<{ name: string; target: string; permissions: readon
 export type BoundComposition = Readonly<{ bindings: readonly Binding[]; exports: readonly Entry[]; captures?: readonly Json[] }>
 export type CompositionDescription = Readonly<{entry?: string; resources?: readonly ContentResource[]; interfaces?: readonly InterfaceOffer[]}>
 export type CompositionRequirements = Readonly<{
-  permissions: readonly Readonly<{id: string; title: string; description: string; available: boolean; reason?: string}>[]
+  permissions: readonly Readonly<{id: string; title: string; description: string; available: boolean; reason?: string; delegation?: ToolDelegation}>[]
   problems: readonly string[]
   exports: readonly string[]
   requirements?: readonly Readonly<{name: string; binding: string}>[]
@@ -119,9 +120,13 @@ function readInstallation(value: Json): Installation {
   for (const target of data.bindings) {
     if (!target || typeof target.id !== 'string' || !target.id || typeof target.version !== 'string' || !target.version
       || !['tool', 'step'].includes(target.kind) || targets.has(target.id)
-      || !hasKeys(target, ['definition', 'id', 'kind', 'version', ...('port' in target ? ['port'] : [])])) throw new Error('Invalid installed target')
+      || !hasKeys(target, ['definition', 'id', 'kind', 'version'], ['port', 'delegation'])) throw new Error('Invalid installed target')
     targets.set(target.id, target)
     validateDefinition(target.definition)
+    if (target.delegation !== undefined) {
+      if (target.kind !== 'tool') throw new Error('Only a Tool can hold independent delegation authority')
+      validateDelegation(target.delegation)
+    }
     if (target.port) validatePort(target.port)
   }
   if (new Set(data.exports.map(entry => entry.name)).size !== data.exports.length) throw new Error('Duplicate installation export')

@@ -1,4 +1,4 @@
-import {createHash} from 'node:crypto'
+import {createHash, randomUUID} from 'node:crypto'
 import {closeSync, lstatSync, openSync, readFileSync, readlinkSync, readSync, readdirSync, realpathSync, statSync, existsSync} from 'node:fs'
 import {mkdir, readFile, rename, writeFile} from 'node:fs/promises'
 import {join, resolve} from 'node:path'
@@ -55,7 +55,9 @@ export async function cachedBuild(options: {name: string; root?: string; inputs:
   const root = resolve(options.root ?? process.cwd()), cache = resolve(process.env.BERRY_BUILD_CACHE ?? join(root, '.build-cache'))
   if (!/^[a-z0-9-]+$/.test(options.name)) throw new Error('Invalid build stage')
   await mkdir(cache, {recursive: true})
-  const started = Date.now(), release = await lease('build:' + options.name, root, cache, AbortSignal.timeout(600000))
+  // Writers share an output tree, not the receipt cache. An isolated test or
+  // capture must never reserve every other checkout's build of the same stage.
+  const started = Date.now(), release = await lease('build:' + options.name, root, join(root, '.build-cache'), AbortSignal.timeout(600000))
   const receipt = join(cache, options.name + '.json')
   try {
     const identity = () => hash(JSON.stringify([process.version, process.platform, process.arch, hash(readFileSync(ownSource)), options.inputs()]))
@@ -76,8 +78,9 @@ export async function cachedBuild(options: {name: string; root?: string; inputs:
     const completed = options.outputs()
     if (!completed.length || completed.some(path => !existsSync(resolve(root, path)))) throw new Error('Build outputs missing: ' + options.name)
     const output = fingerprint(root, completed), result = {reused: false, elapsedMs: Date.now() - started, input, output}
-    await writeFile(receipt + '.tmp', JSON.stringify({...result, paths: completed}) + '\n')
-    await rename(receipt + '.tmp', receipt)
+    const temporary = receipt + '.' + randomUUID() + '.tmp'
+    await writeFile(temporary, JSON.stringify({...result, paths: completed}) + '\n')
+    await rename(temporary, receipt)
     console.log(JSON.stringify({build: options.name, ...result})); return result
   } finally {await release()}
 }

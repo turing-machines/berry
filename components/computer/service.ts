@@ -20,6 +20,8 @@ import {terminalView} from './terminal.ts'
 import {OwnerUnavailable} from './owner.ts'
 import {SandboxUncertain} from '../sandbox/contract.ts'
 import {dirname} from 'node:path'
+import {readInvocationAuthority, type InvocationAuthority} from '../../machine/invocation-authority.ts'
+import type {ToolDelegation} from '../../machine/control/tool.ts'
 
 import {instancePresentation, type HostedServiceDriver} from '../../machine/service-driver.ts'
 export const processIOBytes = 1048576
@@ -40,6 +42,7 @@ export const native: ToolDefinition = { name: 'start_service', description: 'Sta
 export class ProcessServiceDriver implements HostedServiceDriver {
   readonly name = 'process'
   readonly definition: ToolDefinition
+  readonly delegation?: ToolDelegation
   readonly version: string
   readonly recoverable = false
   readonly recover?: NonNullable<ServiceDriver['recover']>
@@ -54,8 +57,9 @@ export class ProcessServiceDriver implements HostedServiceDriver {
   constructor(content: Pick<ComponentContent, 'export'>, clock: Clock, workspace: Workspace, computer: LocalComputerResource, grants?: readonly string[]) {
     this.#content = content; this.#clock = clock; this.#workspace = workspace; this.#computer = computer
     this.#grants = grants && immutable(grants)
+    if (grants !== undefined) this.delegation = immutable({permissions: grants, defaults: []})
     this.definition = {...native, description: native.description.replace('This is trusted host code, not a sandbox.', computer.description)}
-    this.#descriptor = immutable({implementation: 'process-service-v2', workspace: workspace.version, computer: computer.version, durable: computer.durable, grants: grants ?? null, bytes: processIOBytes, inputBytes: processIOBytes, diagnostics: 1024, io: true, definition: native})
+    this.#descriptor = immutable({implementation: 'process-service-v2', workspace: workspace.version, computer: computer.version, durable: computer.durable, grants: grants ?? null, authority: 'admitted-recipient', bytes: processIOBytes, inputBytes: processIOBytes, diagnostics: 1024, io: true, definition: native})
     this.version = address(this.#descriptor)
     if (computer.durable) {
       this.recover = async (id, configuration, signal, desired) => this.#handle(id, configuration, signal, await computer.attach(id), undefined, desired === 'running')
@@ -77,12 +81,16 @@ export class ProcessServiceDriver implements HostedServiceDriver {
   }
   #configuration(configuration: Json) {
     if (!isObject(configuration)) throw new Error('Invalid process configuration')
-    const recipient = configuration.recipient
+    const {authority, ...input} = configuration
+    const recipient = input.recipient
     const program = configuration.program
-    const decoded = {...configuration, ...(isObject(recipient) && isReference(recipient.root!) ? {recipient: {...recipient, root: recipient.root.$ref}} : {}),
+    const decoded = {...input, ...(isObject(recipient) && isReference(recipient.root!) ? {recipient: {...recipient, root: recipient.root.$ref}} : {}),
       ...(isObject(program) && isReference(program.root!) ? {program: {...program, root: program.root.$ref}} : {})}
     validateInput(native, decoded)
-    return decoded as {command?: string; args?: string[]; cwd?: string; environment?: Environment; url?: string; recipient?: Recipient; program?: {root: string; entry: string}; terminal?: {cols: number; rows: number}}
+    if (recipient === undefined && authority !== undefined) throw new Error('Process authority requires a recipient')
+    return {...decoded, ...(recipient === undefined ? {} : {authority: readInvocationAuthority(authority)})} as {
+      command?: string; args?: string[]; cwd?: string; environment?: Environment; url?: string; recipient?: Recipient;
+      authority?: InvocationAuthority; program?: {root: string; entry: string}; terminal?: {cols: number; rows: number}}
   }
   async #handle(id: string, configuration: Json, signal: AbortSignal, process: ProcessHandle, cleanup?: () => Promise<void>, accepting = true): Promise<ServiceHandle> {
     const args = this.#configuration(configuration)
@@ -124,7 +132,7 @@ export class ProcessServiceDriver implements HostedServiceDriver {
         if (result.reason || result.exitCode !== 0 || result.truncated) throw new Error(result.reason ?? (result.truncated ? 'Service output limit reached' : `Service exited with ${result.signal ?? result.exitCode}`))
       }).catch(error => {if (error instanceof OwnerUnavailable || error instanceof SandboxUncertain) throw new ServiceUncertain(error.message); throw error}).finally(cleanup),
         close: async () => {try {await terminal?.close(); await process.stop(); await process.done} finally {await cleanup?.()}}}
-      if (accepting && args.recipient && !process.finished) this.#connection().attach(id, handle.io!, signal, args.recipient, this.#grants)
+      if (accepting && args.recipient && !process.finished) await this.#connection().attach(id, handle.io!, signal, args.recipient, args.authority!)
       return handle
     } catch (error) {await terminal?.close(); await process.stop(); await process.done.catch(() => {}); await cleanup?.(); throw error}
   }
@@ -132,15 +140,23 @@ export class ProcessServiceDriver implements HostedServiceDriver {
     return isObject(record) && typeof record.id === 'string' ? {...record, io: this.#connection().observe(record.id)} : record
   }
   async prepare(input: Json, call: {id: string; signal: AbortSignal}): Promise<Json> {
+    input = immutable(input)
+    validateInput(native, input)
     let retained = input
     if (isObject(input) && input.recipient !== undefined) {
       const recipient = input.recipient as Recipient
-      await this.#connection().authorize(recipient, call.id, this.#grants)
       if ('execution' in recipient) throw new Error('A service-owned recipient must be a finite installed export')
-      retained = {...input, recipient: {...recipient, root: reference(recipient.root)}} as Json
+      const authority = await this.#connection().authorize(recipient, {kind: this.delegation ? 'delegation' : 'call', call: call.id})
+      this.#requireGrant(authority)
+      retained = {...input, recipient: {...recipient, root: reference(recipient.root)}, authority: authority!} as Json
     }
     if (isObject(input) && isObject(input.program)) retained = {...retained as Record<string, Json>, program: {...input.program, root: reference(input.program.root as string)}}
+    call.signal.throwIfAborted()
     return retained
+  }
+  #requireGrant(authority: InvocationAuthority | undefined): void {
+    if (!authority) throw new Error('Process recipient requires captured invocation authority')
+    if (this.#grants && authority.permissions.some(id => !this.#grants!.includes(id))) throw new Error('Recipient exceeds this process driver delegation grant')
   }
   async #inspect(id: string): Promise<Json | undefined> {
     try {
@@ -162,7 +178,8 @@ export class ProcessServiceDriver implements HostedServiceDriver {
     }
     if (args.url && this.#computer.sandboxed) throw new Refusal('This sandbox publishes no HTTP ports. Use a stdio service or the retained-content serve Tool; no process was started.')
     if (args.recipient) {
-      this.#connection().validate(args.recipient, this.#grants)
+      this.#requireGrant(args.authority)
+      await this.#connection().verify(args.recipient, args.authority)
     }
     if ((!args.command && !args.program) || args.command !== undefined && (!args.command || args.command.includes('\0')) || args.args?.some(arg => arg.includes('\0'))) throw new Error('Supply a command or a captured program; process arguments must not contain NUL bytes')
     if (args.program) {
@@ -181,6 +198,7 @@ export class ProcessServiceDriver implements HostedServiceDriver {
   }
   async start(id: string, configuration: Json, signal: AbortSignal): Promise<ServiceHandle> {
     const args = this.#configuration(configuration)
+    if (args.recipient) {this.#requireGrant(args.authority); await this.#connection().verify(args.recipient, args.authority)}
     const cwd = await this.#workspace.directory(args.cwd ?? '.')
     const program = args.program ? await materializeProgram(await this.#content.export(args.program.root, directoryBundleLimits), args.program.entry, args.command === undefined, signal) : undefined
     let process: ProcessHandle

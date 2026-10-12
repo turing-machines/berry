@@ -97,7 +97,22 @@ class PolicyTests(unittest.TestCase):
         policy = Policy()
         for now in range(100):
             self.assertEqual(self.sample(policy, now, 105, sample_time=0)['cpus'], 2)
-        self.assertEqual(self.sample(policy, 100, 105, sample_time=20)['cpus'], 2)
+        self.assertEqual(self.sample(policy, 100, 105, sample_time=20)['cpus'], 2.5)
+
+    def test_slow_host_observation_does_not_starve_fresh_recovery(self):
+        policy = Policy()
+        # A real resource shortage reduced capacity before this observation.
+        policy.cpus = .25
+        for now in [0, 6.1, 12.2, 18.3, 24.4]:
+            decision = self.sample(policy, now, 88, age=1, sample_time=1000+now,
+                                   pressure={'cpu':70,'memory':0,'io':0}, cpu_busy=.04)
+            self.assertTrue(decision['admit']); self.assertIsNone(decision['reason'])
+        self.assertEqual(decision['cpus'], 1.5)
+        missing = self.sample(policy, 31, 88, age=7, sample_time=1024.4)
+        self.assertEqual(missing['cpus'], .25)
+        self.assertFalse(missing['admit'])
+        self.assertEqual(self.sample(policy, 32, 88, age=0, sample_time=1032)['cpus'], 1.5)
+        self.assertEqual(self.sample(policy, 33, 88, age=0, sample_time=1033)['cpus'], 1.5)
 
     def test_missing_stale_future_zero_and_nan_sensor_stop(self):
         for temp, age in [(None,1),(0,1),(float('nan'),1),(float('inf'),1),(126,1),(105,7),(105,-1)]:

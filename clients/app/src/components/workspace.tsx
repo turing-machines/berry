@@ -1,3 +1,4 @@
+import {SettingsPage} from '../ui/settings.tsx'
 import {Notice} from '../ui/notice.tsx'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { BackHandler, ScrollView, Text, View } from 'react-native'
@@ -204,8 +205,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
           if (!state.machineId || state.generation === undefined) throw new Error('Machine identity is unavailable')
           await reopen(id === undefined ? undefined : {kind: 'agent', id, machineId: state.machineId, generation: state.generation})
         }} : {})}
-        configure={configure} /> : place === 'settings' ? <ScrollView ref={settingsScroll} style={{ flex: 1 }} contentContainerStyle={{ padding: 24, gap: 24, width: '100%', maxWidth: 880, alignSelf: 'center' }}>
-      <Text style={{ color: color.ink, fontSize: 24, fontWeight: '600' }}>Settings</Text>
+        configure={configure} /> : place === 'settings' ? <SettingsPage ref={settingsScroll} title="Settings" description="Make Berry work the way you do.">
       <View testID="settings-tabs" style={{flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingBottom: 14, borderBottomColor: color.border, borderBottomWidth: 1}}>
         <Button label="General" icon="options-outline" selected={settingsTab === 'general'} onPress={() => {setSettingsTab('general'); settingsScroll.current?.scrollTo({y: 0, animated: false})}} />
         {state.resources?.includes('components') && <Button label="Components" icon="cube-outline" selected={settingsTab === 'components'} onPress={() => {setSettingsTab('components'); settingsScroll.current?.scrollTo({y: 0, animated: false})}} />}
@@ -239,7 +239,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
       </View>}
       </Details>
       </>}
-    </ScrollView> : null}
+    </SettingsPage> : null}
     <RetainedWork key={`${state.machineId}/${state.generation}`} selected={selectedWork} opened={[...opened.map(item => item.id), ...(homeId ? [homeId] : [])]} />
     </ApplicationShell>
   </View>

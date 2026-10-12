@@ -1,7 +1,7 @@
 import type {Machine} from '../machine/machine.ts'
 import type {Clock} from '../machine/control/clock.ts'
 import {Endpoint} from '../machine/endpoint.ts'
-import {address} from '../machine/memory/value.ts'
+import {address, immutable} from '../machine/memory/value.ts'
 import type {BindingContext, ComponentContent, ComponentState, ComponentInputs} from '../components/contracts.ts'
 import {RecipientAccess} from './recipient.ts'
 
@@ -27,11 +27,13 @@ export class ComponentAccess implements BindingContext {
       set: (collection, key, version, value, signal) => machine.state!.set(namespace(collection), key, version, value, signal),
       keys: (collection, filter, after, limit) => machine.state!.keys(namespace(collection), filter, after, limit),
     } satisfies ComponentState)
-    const host = new RecipientAccess(machine, clock, grants), caller = new RecipientAccess(machine, clock)
+    const recipients = new RecipientAccess(machine, clock)
     this.inputs = Object.freeze({
-      authorize: (recipient, callId, scope) => (scope === 'caller' ? caller : host).authorize(recipient, callId),
-      accept: async (scope, recipient, message, callId) => {
-        await host.authorize(recipient, callId)
+      ...(grants === undefined ? {} : {delegation: immutable({permissions: grants, defaults: []})}),
+      authorize: async (recipient, callId, authority = 'call') => {await recipients.authorize(recipient, {kind: authority, call: callId})},
+      accept: async (scope, recipient, message, callId, authority = 'call') => {
+        recipient = immutable(recipient); message = immutable(message)
+        await recipients.authorize(recipient, {kind: authority, call: callId})
         return new Endpoint(machine, clock, id === 'mail' ? 'mail:' + scope : address([id, scope]), recipient).accept(message)
       },
     } satisfies ComponentInputs)

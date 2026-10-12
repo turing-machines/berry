@@ -468,3 +468,31 @@ record the separate source/build/install/run identities and closed release gates
 Main contains the integrated working-tree changes; unrelated work and the index
 remain preserved, and no formal merge commit is claimed. Physical Android/iOS,
 WAN behavior, paid-model quality and hardware safety remain outside this audit.
+
+## Settings composition (2026-10-12)
+
+The settings redesign uses one left-aligned page, titled sections, responsive
+label/value rows and shared permission lists. Rows wrap using their containing
+pane's available width; window width does not determine dock layout. Settings
+owners retain their drafts, revision checks, admission and acknowledgement rules.
+Filtering permissions never changes selection. Explanations remain visible;
+long Tool descriptions expand in place. Unavailable access keeps its reason.
+
+Primary design references reviewed:
+- [Apple HIG: Settings](https://developer.apple.com/design/human-interface-guidelines/settings): group related settings and keep the settings surface approachable.
+- [Carbon: Form](https://carbondesignsystem.com/components/form/usage/): persistent labels, aligned controls, visible assistance and adjacent validation.
+- [shadcn/ui: Field](https://ui.shadcn.com/docs/components/base/field): compose labels, descriptions, controls and groups; use responsive horizontal/vertical layouts.
+
+The existing React Native primitives cover shared web/native rendering. Adding
+a DOM-only form library would not replace those responsibilities. SettingsPage,
+SettingsSection, SettingRow and SettingsField compose existing controls instead.
+PermissionList owns only filtering and description disclosure. Profile, account,
+appearance, component and credential configuration, session settings, installation
+reviews and conversation access use these shared patterns. The schema renderer
+continues to use the original schema and distinguishes explicit, inherited and
+unset values. Shared controls keep native keyboard and accessible names.
+
+`node scripts/settings-ui.ts` exercises container resizing, editable drafts,
+inherited/unset values, invalid numbers, permission filtering and keyboard
+selection, profile saving, and light/dark/narrow layouts. The packaged acceptance
+selection is `evals/suites/settings-ui.json`.

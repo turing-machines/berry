@@ -67,7 +67,7 @@ description: Keep the website context and use explicitly granted Tools.
 model: {select: {operation: generation}}
 conversation: true
 port: {input: true, output: true, limits: {messages: 256, bytes: 1048576, pending: 8}}
-tools: [load_tool, show_ui: {output: true}]
+tools: [load_tool: {allow: granted}, show_ui: {output: true}]
 ---
 Remember the NOCTURNE website. Offer Tool access only through the installed component.`}], 'main', [], ['show_ui']),
   {name: 'test/agent-permissions', version: '1'}, {builder: {title: 'Website builder', description: 'Website conversation', entry: 'main'}})

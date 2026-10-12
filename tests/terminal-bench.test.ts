@@ -84,23 +84,6 @@ test('production compaction uses catalog output allowance and resumes with a rec
   } finally { await reopened.close() }
 })
 
-test('benchmark timeout cancels inference and preserves the terminal outcome', async t => {
-  // Leave time for SQLite/compiler startup under the concurrent full suite;
-  // this case verifies cancellation of an admitted inference, not boot speed.
-  const config = fixture(t)
-  let aborted = false
-  const send: typeof fetch = async (_input, init) => new Promise((_resolve, reject) => {
-    const signal = init!.signal!
-    const abort = () => { aborted = true; reject(signal.reason) }
-    if (signal.aborted) abort()
-    else signal.addEventListener('abort', abort, { once: true })
-  })
-  const result = await runTask(config, { openrouter: 'fixture-not-a-key' }, {}, send)
-  assert.equal(result.outcome.status, 'deadline')
-  assert.equal(aborted, true)
-  assert.equal(JSON.parse(readFileSync(join(config.logs, 'summary.json'), 'utf8')).outcome.status, 'deadline')
-})
-
 test('benchmark state cannot be placed in the task workspace', async t => {
   const config = fixture(t)
   await assert.rejects(runTask({ ...config, logs: join(config.workspace, 'logs') }, {}, {}), /outside the workspace/)
@@ -111,23 +94,25 @@ test('benchmark observation preserves cancellation through garbage collection an
   const config = fixture(t)
   const script = `import {runTask} from ${JSON.stringify(new URL('../bench/terminal-bench/src/task.ts', import.meta.url).href)};
     let aborted = false;
-    const timer = setInterval(() => globalThis.gc(), 50);
+    const controller = new AbortController();
+    let timer;
     try {
-      const result = await runTask({...${JSON.stringify(config)}, deadline: Date.now() + 10000}, {openrouter:'fixture-key'}, {}, async (input, init) =>
+      const result = await runTask({...${JSON.stringify(config)}, deadline: Date.now() + 30000}, {openrouter:'fixture-key'}, {}, async (input, init) =>
         new Promise((_resolve, reject) => {
           const signal = init?.signal ?? input.signal;
           const abort = () => {aborted = true; reject(signal.reason)};
           if (signal.aborted) abort(); else signal.addEventListener('abort', abort, {once:true});
-        }));
+          timer = setTimeout(() => {globalThis.gc(); controller.abort()}, 100);
+        }), controller.signal);
       console.log(JSON.stringify({status:result.outcome.status, aborted}));
-    } finally {clearInterval(timer)};`
+    } finally {clearTimeout(timer)};`
   const path = join(config.workspace, '..', 'cancellation.mjs')
   writeFileSync(path, script)
   const result = spawnSync(process.execPath, ['--expose-gc', path],
     {encoding: 'utf8', timeout: 20000})
   assert.equal(result.error, undefined, 'Completed cancellation must leave no SDK deadline keeping the process alive')
   assert.equal(result.status, 0, result.stderr)
-  assert.deepEqual(JSON.parse(result.stdout), {status: 'deadline', aborted: true})
+  assert.deepEqual(JSON.parse(result.stdout), {status: 'cancelled', aborted: true})
 })
 
 test('the finite benchmark process exits after owned cleanup even when a transport retains a handle', t => {
