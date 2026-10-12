@@ -102,6 +102,7 @@ export class CloudGeneration extends GenerationResource {
     }) : messages
     const body = {...(responses ? {input: nativeInput, max_output_tokens: max} : {messages, max_tokens: max}), stream: this.#stream,
       ...(settings.temperature === undefined ? {} : {temperature: settings.temperature}),
+      ...(settings.effort === undefined ? {} : {reasoning: {effort: settings.effort}}),
       ...(input.tools.length ? {tools: input.tools.map(tool => {
         if (!/^[a-zA-Z0-9_-]{1,64}$/.test(tool.name)) throw new Error('Tool name is not supported by this Cloud profile')
         const schema = toolSchema(tool)
@@ -114,7 +115,7 @@ export class CloudGeneration extends GenerationResource {
       ? 'Cloud generation requests allow at most 512 input items and 768 KiB of complete input, including images and tools; reduce the input before preparing another request'
       : 'Cloud text requests allow at most 128 input items and 24 KiB of complete input; select a smaller context before preparing another request')
     if (this.#expanded && !responses) readChatInput(source, {stream: this.#stream, outputTokens: this.#profile.outputTokens,
-      tools: this.#profile.tools, structuredOutput: this.#profile.structuredOutput})
+      tools: this.#profile.tools, structuredOutput: this.#profile.structuredOutput, reasoningEfforts: this.#profile.reasoningEfforts})
     return immutable({serviceRevision: this.#profile.revision, input: source, tools: input.tools,
       ...(this.#expanded && !responses ? {toolCodec: 'object-root-v1'} : {}), ...(input.output === undefined ? {} : {output: input.output})})
   }

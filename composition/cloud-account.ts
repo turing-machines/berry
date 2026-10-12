@@ -254,7 +254,8 @@ export class CloudAccount implements HostChannel, ModelProvider {
       context_length: profile.contextTokens, max_output_tokens: profile.outputTokens, tools: profile.tools,
       tool_choice: profile.tools ? ['auto', 'none'] : [], structured_output: profile.structuredOutput,
       settings: {type: 'object', properties: {max_output_tokens: {type: 'integer', minimum: 1, maximum: profile.outputTokens},
-        temperature: {type: 'number', minimum: 0, maximum: 2}}, required: ['max_output_tokens'], additionalProperties: false},
+        temperature: {type: 'number', minimum: 0, maximum: 2},
+        ...(profile.reasoningEfforts ? {effort: {enum: profile.reasoningEfforts}} : {})}, required: ['max_output_tokens'], additionalProperties: false},
       defaults: {max_output_tokens: Math.min(4096, profile.outputTokens)}}), pricing: null,
       source: this.#origin + '/api/device/models', observed_at: this.#models!.observedAt!,
     })), preference: this.#models.active.map(revision => `${this.id}-${revision.slice(7)}`)}, this.id)
@@ -334,10 +335,11 @@ export class CloudAccount implements HostChannel, ModelProvider {
       enrollmentId: identity.enrollmentId, observedAt: observed.observedAt, profiles: [...profiles.values()], active: observed.models.map(profile => profile.revision)})
     this.#message = observed.models.length ? 'Cloud models saved. Reopen the machine to apply changed model availability; existing work keeps its original connections.'
       : 'No Cloud models are currently available for this account. Existing model requests retain their original recovery access.'
-    // An initial host may now finish its previously configured setup. Discovery
-    // never grants use: every offered connection must already be in its ceiling.
-    if (this.#host.modelsAvailable && !this.#inventory.models.length && observed.models.length
-      && (await this.#modelReview(identity))?.required === false) this.#host.modelsAvailable()
+    // Finish the already-authorized initial setup when a usable model appears.
+    // Other catalog offers must neither block those grants nor acquire authority.
+    const review = await this.#modelReview(identity)
+    if (this.#host.modelsAvailable && !this.#inventory.models.length
+      && review?.connections.some(id => review.permissions.permissions.includes(id))) this.#host.modelsAvailable()
   }
   async #modelReview(identity: Identity) {
     if (!this.#host.permissions || !this.#host.namespace) return undefined
