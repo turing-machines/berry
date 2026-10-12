@@ -31,7 +31,7 @@ const card = async title => {
 }
 const screenshot = name => page.screenshot({path: join(output, name + '.png')})
 await top()
-if (mode === 'geometry' || mode === 'geometry-fix') {
+if (mode === 'geometry' || mode === 'geometry-fix' || mode === 'image') {
   const image = await card('02 · Изображение, профиль, метки')
   if (mode === 'geometry-fix') {await image.frame.evaluate(() => {document.documentElement.style.overflow='hidden'}); await delay(700)}
   evidence.image = []
@@ -44,6 +44,10 @@ if (mode === 'geometry' || mode === 'geometry-fix') {
     await delay(100)
   }
   await screenshot('image-card')
+  if (mode === 'image') {
+    await writeFile(join(output, 'geometry.json'), JSON.stringify(evidence, null, 2))
+    await page.bringToFront(); process.exit(0)
+  }
   const overlays = await card('08 · Подсказки и всплывающие окна')
   await overlays.frame.getByRole('button', {name: 'Открыть Drawer', exact: true}).click()
   await delay(1200)
