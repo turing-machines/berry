@@ -985,8 +985,13 @@ export class CloudAccount implements HostChannel, ModelProvider {
     // workspace merely because an ordinary account action is in flight. Custody
     // is rechecked before dispatch and publication, including concurrent logout.
     if (input.action === 'machine-access') return this.#machineAccess(input, signal)
+    // Public provider discovery has no session or mutation ownership. Opening
+    // the sign-in form cannot conflict with a sign-in already being accepted.
+    if (input.action === 'providers') {
+      if (!hasKeys(input, ['action'])) throw new ConnectionRefusal('Unsupported provider discovery fields')
+      return this.#providers()
+    }
     if (this.#busy) throw new ConnectionRefusal('Wait for the current account action')
-    if (input.action === 'providers') return this.#providers()
     if (!['session', 'refresh'].includes(input.action)) {
       const pending = this.#nativeLogin; this.#nativeLogin = undefined; pending?.close()
     }

@@ -820,6 +820,11 @@ test('account forms validate before dispatch, trim email and retain their observ
     await started
     const observed = await f.read()
     assert.equal(observed.phase, 'signed-out'); assert.equal(observed.busy, true)
+    const mutations = f.state.requests.filter(request => request.method !== 'GET').length
+    assert.deepEqual(await f.channel().send({action: 'providers'}, signal()),
+      {providers: ['google'], applicationOrigin: 'https://app.example.test'})
+    assert.equal(f.state.requests.filter(request => request.method !== 'GET').length, mutations)
+    assert.equal((await f.read()).busy, true, 'Provider discovery does not finish or replace the original sign-in')
     await assert.rejects(f.login(), /Wait for the current account action/)
   } finally {release()}
   const signedIn = await pending

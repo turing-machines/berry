@@ -16,7 +16,9 @@ permissions:
   contents: read
 concurrency:
   group: berry-desktop-${{ github.ref }}-${{ inputs.checks || 'all' }}
-  cancel-in-progress: true
+  # Keep an admitted main qualification running while the newest pending
+  # source waits. Continuous commits must not starve the release channel.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   verify:
     if: github.event_name != 'workflow_dispatch' || inputs.checks != 'windows'
@@ -177,17 +179,16 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with: {persist-credentials: true}
+        with: {persist-credentials: true, fetch-depth: 0}
       - name: Advance qualified machine source without rewriting history
         env:
           BERRY_QUALIFIED_SOURCE: ${{ github.sha }}
         run: |
           [[ "$BERRY_QUALIFIED_SOURCE" =~ ^[a-f0-9]{40}$ ]]
-          current=$(git ls-remote --exit-code origin refs/heads/main | cut -f 1)
-          if [[ "$current" != "$BERRY_QUALIFIED_SOURCE" ]]; then
-            echo 'A newer main revision exists; this candidate is superseded.'
-            exit 0
-          fi
+          git fetch --no-tags origin refs/heads/main
+          # New unqualified commits do not invalidate an already tested ancestor.
+          # A rewritten/divergent main does; never publish an orphaned candidate.
+          git merge-base --is-ancestor "$BERRY_QUALIFIED_SOURCE" FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$BERRY_QUALIFIED_SOURCE"
           # A concurrent newer publisher makes this a non-fast-forward refusal.
           # Never force the channel backwards and never repeat an uncertain push.
