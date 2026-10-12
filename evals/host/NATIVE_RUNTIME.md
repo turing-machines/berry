@@ -6,6 +6,14 @@ replace these failures. Evidence is in `artifacts/native-runtime-2026-10-11/`.
 The user subsequently required continuation **without reboot**; offline checks
 and activation of a different WSL kernel remain deferred.
 
+Disk-pressure cleanup on 2026-10-12 losslessly compressed five large Windows
+`Temp/wsl-crashes/*.dmp` files to adjacent `.dmp.gz` archives. Each archive was
+fully decompressed and SHA-256 compared before retiring the raw file. Original
+paths, sizes and digests are retained in
+`artifacts/storage-pressure-2026-10-12/compressed-dumps.jsonl`. Decompress the
+named archive when raw dump access is needed. Linux cores and original failure
+reports were not removed; compression is not a native crash repair.
+
 ## Confirmed observations
 
 The original `tests/packages.test.ts` process failed during the frozen full

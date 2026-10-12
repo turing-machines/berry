@@ -314,10 +314,20 @@ at most 8 MiB total and 1 MiB per report. Preview performs no cache deletion.
 - When installed, uv prunes its own unused download cache using `cache prune --ci`
   and its own in-use checks, without `--force`.
 
-Source snapshots, original test reports, native core dumps, machine History,
+Registered projects also expire generated desktop packages, staged runtimes and
+renderer exports inside old source captures. `snapshot.json` must identify the
+exact directory, and none of its captured input paths may fall under an output
+being removed. The existing minimum-age and per-pass time budgets apply. Live
+process paths, qualification leases and build-stage leases protect current work.
+The timer registers its source project; `npm run workload:cleanup` discovers the
+current Berry project, and `--project <path>` adds an explicit project when run
+elsewhere. Reports list every retired output. Missing builds must be rebuilt;
+their old passing receipts do not certify an artifact that was removed.
+
+Captured inputs, original test reports, native core dumps, machine History,
 profiles, model stores, installed dependencies, `C:\Berry` and Docker volumes
-are outside automatic cleanup. This is bounded disposable-cache retention, not
-an age-based deletion policy for the whole `artifacts/` tree.
+remain outside automatic cleanup. Output retention is not deletion of an entire
+source capture or an age-based sweep of the `artifacts/` tree.
 
 Linux free space and Windows free space are different measurements. This host's
 non-sparse ext4.vhdx retains its allocation after deletion and online TRIM.

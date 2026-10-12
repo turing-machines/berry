@@ -12,6 +12,7 @@ import subprocess
 import time
 
 from settings import load
+from snapshot_cache import maintain_snapshots
 
 
 def image_candidates(images, used, limits, now):
@@ -49,7 +50,7 @@ def retain_reports(directory, limits, now):
             total += size
 
 
-def maintain(apply=False):
+def maintain(apply=False, projects=()):
     policy, identity = load()
     limits = policy['storage']
     config = json.loads((Path.home()/'.config/berry/workloads.json').read_text())
@@ -74,6 +75,15 @@ def maintain(apply=False):
             if result.returncode:
                 raise RuntimeError(result.stderr[-int(limits['reportFileBytes']):])
             return result.stdout
+
+        try:
+            roots = [Path(project).resolve()/suffix for project in projects
+                     for suffix in ('artifacts', 'node_modules/.cache')]
+            report['snapshotBuilds'] = maintain_snapshots(roots, limits, apply)
+            report['errors'].extend({'owner': 'snapshot-builds', 'message': str(error)}
+                                   for error in report['snapshotBuilds']['errors'])
+        except Exception as error:
+            report['errors'].append({'owner': 'snapshot-builds', 'message': str(error)})
 
         try:
             script = Path(__file__).with_name('windows-cache.ps1')
@@ -141,8 +151,13 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--apply', action='store_true', help='delete eligible derived caches; default is preview')
     parser.add_argument('--brief', action='store_true', help='avoid duplicating the retained report in systemd journal')
+    parser.add_argument('--project', action='append', default=[], help='project whose captured build outputs may expire')
     args = parser.parse_args()
-    result = maintain(args.apply)
+    projects = args.project
+    manifest = Path.cwd()/'package.json'
+    if not projects and manifest.is_file() and json.loads(manifest.read_text()).get('name') == 'berry-language-machine':
+        projects = [str(Path.cwd())]
+    result = maintain(args.apply, projects)
     shown = {key: result[key] for key in ('at','apply','before','after','errors','skipped') if key in result} if args.brief else result
     print(json.dumps(shown, indent=2))
     raise SystemExit(1 if result.get('errors') else 0)

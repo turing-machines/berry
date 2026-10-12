@@ -13,11 +13,11 @@ def install():
     source = Path(__file__).resolve().parent
     username = pwd.getpwuid(__import__('os').getuid()).pw_name
     root_code = r"""
-import json,sys,subprocess
+import json,sys,subprocess,shlex
 from pathlib import Path
 source=Path(sys.argv[1]);user=sys.argv[2];target=Path('/usr/local/lib/berry-workloads')
 policy=json.loads((source/'limits.json').read_text());limits=policy['storage']
-for name in ['settings.py','storage.py','windows-cache.ps1','limits.json']:
+for name in ['settings.py','storage.py','snapshot_cache.py','windows-cache.ps1','limits.json']:
     temporary=target/(name+'.storage-new')
     temporary.write_bytes((source/name).read_bytes());temporary.chmod(0o644);temporary.replace(target/name)
 Path('/etc/systemd/system/berry-storage.service').write_text(f'''[Unit]
@@ -27,7 +27,7 @@ After=network.target
 Type=oneshot
 User={user}
 Slice=berry-workloads.slice
-ExecStart=/usr/bin/python3 /usr/local/lib/berry-workloads/storage.py --apply --brief
+ExecStart=/usr/bin/python3 /usr/local/lib/berry-workloads/storage.py --apply --brief --project {shlex.quote(str(source.parent.parent))}
 Nice=19
 IOSchedulingClass=idle
 CPUQuota={limits['cpuPercent']}%

@@ -4,12 +4,86 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+import json
+import shutil
+import time
 
 from settings import LIMITS
 from storage import image_candidates, retain_reports
+from snapshot_cache import maintain_snapshots, fences
 
 
 class StorageTests(unittest.TestCase):
+    def captured(self, root, declared=()):
+        source = root/'qualification/source'
+        source.mkdir(parents=True)
+        inputs = {'original.ts': 'captured'}
+        inputs.update({name: 'captured' for name in declared})
+        (source/'original.ts').write_text('original source')
+        (source/'snapshot.json').write_text(json.dumps({'directory':str(source), 'files':inputs}))
+        (source.parent/'failure.log').write_text('original failure')
+        for name in ['clients/desktop/release', 'clients/desktop/runtime', 'clients/app/dist']:
+            output = source/name; output.mkdir(parents=True)
+            (output/'built.bin').write_text('reproducible output')
+        for directory, children, files in os.walk(root):
+            for name in [*children, *files]:
+                os.utime(Path(directory)/name, (time.time()-86400,)*2)
+        return source
+
+    def test_snapshot_cleanup_preserves_inputs_failures_and_external_symlink_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory); source=self.captured(root)
+            external=root/'user-data'; external.mkdir(); (external/'history').write_text('keep')
+            (source/'clients/desktop/release/link').symlink_to(external, target_is_directory=True)
+            os.utime(source/'clients/desktop/release',(time.time()-86400,)*2)
+            preview=maintain_snapshots([root], LIMITS['storage'], processes=[])
+            self.assertEqual(len(preview['eligible']),3)
+            self.assertTrue((source/'clients/desktop/release').exists())
+            result=maintain_snapshots([root], LIMITS['storage'], True, processes=[])
+            self.assertEqual(len(result['deleted']),3); self.assertFalse(result['errors'])
+            self.assertEqual((source/'original.ts').read_text(),'original source')
+            self.assertEqual((source.parent/'failure.log').read_text(),'original failure')
+            self.assertEqual((external/'history').read_text(),'keep')
+            self.assertTrue((source/'snapshot.json').exists())
+
+    def test_authored_outputs_recent_builds_and_top_level_links_are_not_disposable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory); source=self.captured(root, ['clients/desktop/runtime/built.bin'])
+            os.utime(source/'clients/app/dist',None)
+            shutil.rmtree(source/'clients/desktop/release')
+            (source/'clients/desktop/release').symlink_to(root, target_is_directory=True)
+            self.assertEqual(maintain_snapshots([root], LIMITS['storage'], True, processes=[])['deleted'],[])
+
+    def test_active_capture_and_qualification_lease_win_over_retention(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory); source=self.captured(root)
+            for process in [(source,False),(source.parent,True)]:
+                result=maintain_snapshots([root],LIMITS['storage'],True,processes=[process])
+                self.assertEqual(result['deleted'],[]); self.assertEqual(result['skippedActive'],1)
+            with fences(source):
+                result=maintain_snapshots([root],LIMITS['storage'],True,processes=[])
+                self.assertEqual(result['deleted'],[]); self.assertEqual(result['skippedActive'],1)
+            self.assertFalse(list((source/'.build-cache').glob('berry-eval-lease-*')))
+
+    def test_unknown_or_moved_capture_is_not_deleted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory); source=self.captured(root)
+            (source/'snapshot.json').write_text(json.dumps({'directory':'/somewhere/else','files':{'a':'b'}}))
+            self.assertEqual(maintain_snapshots([root],LIMITS['storage'],True,processes=[])['deleted'],[])
+
+    def test_maintenance_project_argument_does_not_reserve_every_old_capture(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory); self.captured(root)
+            result=maintain_snapshots([root],LIMITS['storage'],True,processes=[(root,True)])
+            self.assertEqual(len(result['deleted']),3)
+
+    def test_linked_cache_root_does_not_enroll_an_external_capture(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory); source=self.captured(root/'external')
+            link=root/'cache'; link.symlink_to(root/'external',target_is_directory=True)
+            self.assertEqual(maintain_snapshots([link],LIMITS['storage'],True,processes=[])['deleted'],[])
+            self.assertTrue((source/'clients/desktop/release').exists())
+
     def test_only_unreferenced_old_immutable_berry_generations_are_selected(self):
         limits = copy.deepcopy(LIMITS['storage'])
         def entry(day, repository='berry-example', tag=None):
