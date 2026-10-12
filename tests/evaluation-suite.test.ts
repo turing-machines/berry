@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict'
 import {test, before, after} from 'node:test'
-import {mkdtemp, rm, readFile, writeFile} from 'node:fs/promises'
+import {mkdtemp, rm, readFile, writeFile, readdir} from 'node:fs/promises'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {suite, planSuite} from '../evals/suite.ts'
 import {snapshot, type Snapshot} from '../evals/snapshot.ts'
 import {runExperiment} from '../evals/runner.ts'
 import {EvidenceReader} from '../evals/evidence.ts'
+import {lease} from '../evals/lease.ts'
+import {setTimeout as delay} from 'node:timers/promises'
 
 const root = await mkdtemp(join(tmpdir(), 'berry-suite-test-'))
 const witness = 'evals/fixtures/lifecycle.ts'
@@ -86,5 +88,36 @@ test('an evaluator error stops ordinary repetitions while a quality failure rema
     assert.equal(result.trials.length, attempted)
     assert.equal(await readFile(join(result.trials[0]!.directory, 'cleaned'), 'utf8'), 'yes')
     if (mode === 'exercise-error') assert.match(result.trials[0]!.errors[0]!.message, /Injected exercise failure/)
+  }
+})
+
+test('independent experiments retain the shared desktop cache concurrently and cancellation releases only their own use', async () => {
+  const cache = join(root, 'desktop-cache'), release = await lease('windows-desktop', 'unrelated-delivery', cache)
+  const legacy = await readdir(cache), controllers = [new AbortController(), new AbortController()]
+  // Exercise experiment ownership without dispatching a native application in a unit test.
+  const runtime = {root: cache, identity: 'a'.repeat(64), executable: 'unused', node: 'unused', job: 'unused',
+    playwright: 'unused', playwrightVersion: 'unused', dependencies: 'unused'}
+  const directories = [join(root, 'concurrent-a'), join(root, 'concurrent-b')]
+  const active = directories.map((directory, i) => runExperiment({root: process.cwd(), source, directory, scenario: witness,
+    runtime, input: {delayMs: 4000}, signal: controllers[i]!.signal}))
+  const uses = async () => (await readdir(cache)).filter(name => !legacy.includes(name))
+  try {
+    const deadline = Date.now() + 15000
+    for (;;) {
+      const entered = await Promise.all(directories.map(directory => readFile(join(directory, 'trials/001/workspace/owned.txt')).then(() => true, () => false)))
+      if (entered.every(Boolean)) break
+      assert.ok(Date.now() < deadline, 'Both independent subjects must enter while the legacy desktop mutex is held')
+      await delay(25)
+    }
+    assert.equal((await uses()).length, 2, 'Both owners protect cached artifacts between launches')
+    controllers[0]!.abort()
+    assert.equal((await active[0]!).status, 'interrupted')
+    assert.equal((await uses()).length, 1, 'Stopping one owner preserves its peer and the unrelated delivery')
+    assert.equal((await active[1]!).status, 'pass')
+    assert.deepEqual(await readdir(cache), legacy)
+  } finally {
+    controllers.forEach(controller => controller.abort())
+    await Promise.allSettled(active)
+    await release()
   }
 })

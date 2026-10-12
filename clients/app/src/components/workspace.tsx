@@ -34,6 +34,7 @@ import {instanceStatus, componentViewReference, offerReference, offerUnavailable
 import {formats} from '../platform/site-support'
 import {componentCapabilities} from '../../../../machine/component-capabilities.ts'
 import type {Destination} from '../../../shared/destination.ts'
+import {ConversationAccessHost} from './conversation-access.tsx'
 
 /** One workspace for every client and every machine location. Entry resolves a
  * real connection before mounting Home, agents or retained work. */
@@ -176,7 +177,8 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
           {...(attachedInstance ? {onInstance: () => {void showInstance(client.selectInstance(attachedInstance.id))}} : {})} />
       </ScrollView>}
     </WorkArea>} : undefined
-  return <View style={{ flex: 1, minHeight: 0, backgroundColor: color.ground }}>
+  return <ConversationAccessHost key={`${state.machineId}/${state.generation}`} api={api} machineId={state.machineId} generation={state.generation}>
+  <View style={{ flex: 1, minHeight: 0, backgroundColor: color.ground }}>
     {!!viewState.error && <View accessibilityRole="alert" style={{padding: 12, gap: 4, backgroundColor: color.notice}}>
       <Text style={{color: color.noticeInk}}>Your view preferences could not be saved or restored.</Text>
       <Details><Text selectable style={{color: color.noticeInk}}>{viewState.error}</Text></Details>
@@ -243,4 +245,5 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
     <RetainedWork key={`${state.machineId}/${state.generation}`} selected={selectedWork} opened={[...opened.map(item => item.id), ...(homeId ? [homeId] : [])]} />
     </ApplicationShell>
   </View>
+  </ConversationAccessHost>
 }

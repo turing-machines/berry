@@ -1,3 +1,61 @@
+Responsive Tool grants delivery (2026-10-12): the shared conversation chooser
+uses the existing wide Dialog; canonical PermissionList lays out one, two or
+three columns from its actual containing width. Narrow panes retain one column.
+Search, selection, details and scrolling still have one shared implementation.
+Captured source b20f02bc passes both typechecks, 566-file architecture, fourteen
+focused tests and all three packaged chat-layout journeys, including measured
+1180/820/390 px layouts and persistent choices through both entry points.
+Actual desktop 40e77b471893bec5cb0cf39fa6ba5c9a8a1a2be4b58fc9872d3205d371e64493
+is rebuilt, installed and verified running. The intervening Cloud delivery
+3e82b561 and previous logging are retained byte-for-byte; only shell/app.asar
+and npm's regenerated hidden Cloud-client lock receipt differ. All thirteen
+preparations, configuration, secret observations and Usage remain; History is
+25475 before and after delivery. Original npm-ci SIGSEGV evidence is retained;
+canonical resume reused passed checks. The first UI-only candidate also passed,
+then was superseded to include the delivered Cloud changes. No full-platform,
+paid-model or hardware-repair claim. Evidence:
+artifacts/tool-grants-layout-2026-10-12/verified.json.
+
+Desktop evaluation concurrency (2026-10-12): independent desktop experiments,
+qualifications and development checks no longer reserve windows-desktop or
+eval-laptop implicitly. Nightly admission reserves its prepared campaign alone.
+Each desktop experiment holds a unique cache-use lease, preserving cache retention
+without excluding other applications. Keep explicit resource leases for genuinely
+shared devices/accounts, cache writer exclusion and the existing CPU workload
+guard; do not restore blanket desktop/laptop queues for isolated tests.
+Frozen source a0c76fae passes both typechecks, the 566-file architecture check and
+sixty selected tests, including overlapping ownership and independent cancellation.
+Two actual Windows experiments on f44d22d5 pass with 43.397 seconds of overlap
+while another owner holds the legacy desktop mutex. Final rebuilt 62029863 passes
+two packaged journeys; it is a verified evaluation artifact, not a user install.
+The independently delivered shared chooser f44d22d5 is still installed and verified
+running. The original Enter-input fixture failure and initial snapshot failure
+remain evidence. Concurrent diagnostics/product drafts are preserved outside this
+capture; no full-platform pass is claimed. See
+artifacts/desktop-concurrency-2026-10-12/verified.json and
+scripts/evaluation-concurrency.ts for the maintained native witness.
+
+Shared Tool chooser delivery (2026-10-12): cards show only contextual suggested
+Tools; All tools and the agent menu open one workspace-owned
+ConversationAccessHost, reusing ConversationAccessView and PermissionList.
+No second full list, search or permission owner lives in a card. Navigation
+revalidates the original publication and machine generation and grants nothing.
+Final desktop f44d22d59c8cf4ce91cfb63382e749b8fd45fe33aed7c27c6f0b3f7108abb516
+is rebuilt, installed and verified running, preserving logging release 2326964d.
+Captured source 85df38cb passes both typechecks, 566-file architecture, fourteen
+focused checks and three packaged permissions/feed/client UX journeys. A final
+fixture-only capture ce303d5b passes the permissions journey with visible light
+and dark cards, shared search, scroll and retained choices. The original blank
+theme snapshot and parallel Enter-input failure remain evidence; the fixture
+now waits for visible controls and clicks the enabled Send button once.
+The user's no-queue instruction authorized an isolated parallel Windows trial;
+the peer lease and workload guard remained intact. Actual delivery preserved all
+thirteen preparations, configuration, secret observations and Usage; History
+advanced from 25474 to 25475. The original Higgsfield document is unchanged and
+uses the new card/chooser bridge. Completion observation at 04:03 UTC confirms
+the same installed artifact and running shell/backend. No full-suite or live
+model quality claim. Evidence: artifacts/shared-tool-chooser-2026-10-12/verified.json.
+
 Platform logging delivery (2026-10-12): portable structured metadata logging now
 covers Control, History, models/Usage, components/services/schedules, HTTP,
 renderer and desktop lifecycle. Bounded queues/rotation, loss counters, monotonic
@@ -23,6 +81,73 @@ UI candidate. Cloud 1ff70010 is integrated after 482 passes/two skips; local dev
 profile retained. Docker image build was guard-refused, not bypassed or qualified;
 no remote Cloud rollout. Evidence: artifacts/platform-logging-2026-10-12/verified.json,
 delivery-binding-incident.json and docs/LOGGING.md / LOGGING_RESEARCH_2026_10_12.md.
+
+Chat layout and compact access delivery (2026-10-12): final artifact
+8bf21a82e047aa049e6b8f65cd35ec8d73c4c01ac0e79ba5cff8b5733f01f8c1
+is rebuilt, installed and verified running, retaining the intervening dd8ed18c
+authority release. This corrects the earlier b8167f52 width decision: the feed
+again has a centered 760 px column; assistant bubbles fit content up to 80% of
+its usable width, and conversation cards share their left edge. Tool dialogs and
+expanded choices scroll. Access cards show a short reason and independent explicit
+allow/revoke controls for suggested Tools; other Tools and details stay collapsed.
+The existing Higgsfield card measures 520 by 146 px. A standalone AgentPermissions
+publication with no authored state/events/visibility/children and an identical
+component descriptor uses the installed access presentation after its original
+catalog validates it. Authored apps and inert previews remain captured; missing
+catalogs still refuse. The installed original card was checked: its document is
+unchanged and its presentation uses the new client. Source capture 8f58b0a09419
+passes both typechecks, the 561-file architecture check, 20 focused tests and all
+three packaged permissions/feed/client UX journeys. All ten preparations,
+configuration and secret observations are retained; History advances normally
+from 25459 to 25460. Original fixture/setup failures remain evidence, not passes.
+See artifacts/chat-layout-correction-2026-10-12/verified.json. No full-suite pass
+or isolated thermal qualification is claimed by this UI correction.
+
+Composition authority refactor completion (2026-10-12): explicit native Tool
+pools and admitted caller/broker authority now share their existing owners.
+HTTP/process recipient admission captures authority before effects; exact Mail
+variants share one owner; selected/applied/current permission scope uses one
+presenter. Removed bare load_tool programs are explicitly unavailable rather than
+crashing profile restoration. No legacy compiler, Target alias, grant widening or
+History rewrite was introduced. The real predecessor fixture and original user
+History restoration pass. Final capture d9078e14 (isolated commit be810aec)
+passes both typechecks, 561-file architecture, 267 selected checks, seven Windows
+desktop journeys and full check: 2,295 passes, twelve skips, zero failures or
+cancellations. Final desktop dd8ed18c2c65fac0aefc48fdaa9e1d132b732dc8658aba9d91d61e430f021dd8
+is built, installed and verified running. It preserves installed settings/feed
+b8167f52; later unfinished logging/UI drafts remain in main, outside this capture.
+Five explicit source updates retain all original package metadata, permissions
+and connections; two existing conversations keep their instance IDs. All 2,077
+original values and five preparations remain; History records updates from 25440
+to 25459. Sealed-key/vault digests and exact Usage observations are unchanged.
+An initial WSL component activation failure required a successful isolated probe
+and explicit reopen before Claude/Codex updates; original failed/interrupted
+checks remain evidence, not passing retries. No paid inference, private Cloud,
+protected legacy tree or workload-policy change. See
+artifacts/composition-authority-refactor-2026-10-12/qualification.json and
+completion-audit.json, plus docs/COMPOSITION_AUTHORITY_REFACTOR_2026_10_12.md.
+
+Settings and feed delivery (2026-10-12): final artifact
+b8167f52caef1527f5e389f3c1c67d07e21dc3f644348114825987d0e6278302
+is rebuilt, installed and verified running. Assistant bubbles fit content up to
+80% of the feed content width, without the former 640 px / 760 px column caps.
+The final packaged feed and client UX journeys and client typecheck pass. The
+preceding four packaged settings/permissions journeys cover the unchanged UI.
+Only Berry.exe and app.asar differ from the stable 05b2d9da artifact; its compatible
+runtime, captured catalogs and original user preparations are retained. Concurrent
+core work remains in main. Evidence: artifacts/settings-redesign-2026-10-12/verified.json.
+
+Desktop live-profile compatibility finding (2026-10-12): the settings redesign
+combined artifact 98cb9c4bd819e09229262173a0c6ee504588e16625d222d5122ce568c08e9b6e
+passed its controlled desktop scenarios and runtime-inspection-v1, but the actual
+saved profile failed startup: `load_tool requires an explicit allow list or
+allow: granted`. This comes from the concurrent authority change, not the UI.
+The previous runtime with the final redesigned UI is artifact
+05b2d9da272172b5638f21de9e4fc01d0c54c9691baaaa9fdc59e1bf9e52172d.
+Original preparations and program bytes must remain intact; source core changes
+remain in main. Live-profile restoration needs qualification before that core
+can be delivered again. See artifacts/settings-redesign-2026-10-12/
+combined-runtime-incident.json. Running-app replacement remains authorized.
 
 Desktop replacement authorization (user, 2026-10-12): the user explicitly permits
 stopping and replacing their running Berry application for an authorized update,

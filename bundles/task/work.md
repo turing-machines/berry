@@ -40,8 +40,6 @@ output:
   additionalProperties: false
 tools:
   - get_machine
-  - load_tool:
-      allow: granted
   - web_search
   - web_fetch
   - web_preview

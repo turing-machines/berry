@@ -21,8 +21,6 @@ tools:
   - get_instance_state
   - set_instance_state
   - read_file
-  - load_tool:
-      allow: granted
 ---
 import {higgsfieldClip} from './higgsfield.mjs';
 

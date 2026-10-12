@@ -176,6 +176,15 @@ Removing its artifacts refuses that renderer; it does not substitute the current
 catalog or rewrite a preparation. Changed stream implementations are unsupported
 unless their protocol is separately qualified.
 
+A standalone `AgentPermissions` publication is the narrow presentation exception:
+after validation against its intact original catalog, it uses the installed access
+card's client and styles when its component descriptor matches exactly. It must
+contain only that component, with no state, event bindings, visibility condition
+or children. This keeps existing conversation access controls visually current.
+The original document, publication, Tool identities and explicit grant operations
+are unchanged. Authored applications, stateful cards and inert previews retain
+their captured renderer; missing or altered captured catalogs still refuse.
+
 `npm run desktop` carries the installed catalog resources during its build and
 refuses a prebuilt candidate that omits one. For a separate distribution build,
 set `BERRY_UI_CATALOG_SOURCE` to the verified prior

@@ -29,7 +29,7 @@ description: Remember the user's site and use explicitly granted connections.
 model: {select: {operation: generation}}
 conversation: true
 port: {input: true, output: true, limits: {messages: 128, bytes: 262144, pending: 8}}
-tools: [{load_tool: {allow: granted}}]
+tools: []
 ---
 Remember the site. Load Higgsfield only when the user asks.`}], 'main'),
 {name: 'test/live-permissions', version: '1'}, {builder: {title: 'Builder', description: 'Live permissions witness.', entry: 'main'}})
@@ -101,7 +101,7 @@ test('reviewed permission changes apply at an idle conversation boundary without
   await api.sendInput(instance, {id: 'after-revoke', content: 'Can you still check Higgsfield?'}, signal)
   await waitIdle(6)
   assert.deepEqual(effects, ['balance'], 'Revoked loaded schemas cannot dispatch from the following turn')
-  assert.ok(requests.at(-1).messages.some((message: any) => String(message.content).includes('outside captured permissions')))
+  assert.deepEqual(requests.at(-1).tools ?? [], [], 'Revocation removes the previously loaded provider schema from subsequent model requests')
 })
 
 test('a user selection survives closing its UI, waits for the accepted response and applies without changing agent defaults', async t => {
@@ -139,14 +139,19 @@ test('a user selection survives closing its UI, waits for the accepted response 
   assert.equal(f.machine.inspect(f.id).permissions.includes('higgsfield.mcp'), false)
   f.stage('load')
   await api.sendInput(f.id, {id: 'use', content: 'Check Higgsfield for NOCTURNE'}, signal)
-  await until(() => f.effects.length === 1 && f.machine.inspect(f.machine.queries.latest(f.id)).status === 'idle')
+  await until(() => f.effects.length === 1 && f.machine.inspect(f.machine.queries.latest(f.id)).status === 'idle').catch(error => {
+    assert.fail(JSON.stringify({error: String(error), effects: f.effects, executions: f.machine.executions.map(execution => ({
+      name: execution.target.definition.name, outcome: execution.outcome, calls: execution.calls.map(call => ({name: call.target?.definition.name, outcome: call.outcome})),
+    }))}))
+  })
   assert.match(JSON.stringify(f.requests[1].messages), /Remember my NOCTURNE website/)
   const originalCalls = address(f.machine.inspect(f.id).calls)
   const denied = await api.configureConversation(f.id, applied.version, initialPermissions, signal)
   assert.equal(denied.status, 'applied')
   f.stage('load')
+  const beforeDenied = f.requests.length
   await api.sendInput(f.id, {id: 'denied', content: 'Check again after revocation'}, signal)
-  await until(() => f.requests.length >= 6 && f.machine.inspect(f.machine.queries.latest(f.id)).status === 'idle')
+  await until(() => f.requests.length >= beforeDenied + 2 && f.machine.inspect(f.machine.queries.latest(f.id)).status === 'idle')
   assert.deepEqual(f.effects, ['balance'])
   assert.equal(address(f.machine.inspect(f.id).calls), originalCalls)
   const version = (await api.conversationSettings(f.id, signal)).version

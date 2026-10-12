@@ -114,7 +114,7 @@ export default scenario({id: 'higgsfield-generation', version: '2', boundary: 'a
     await driver.api.resource('components', signal, {id: selected.id, version: selected.version,
       selection: {package: 'higgsfield', revision: '2', enabled: true, configuration: {authorization, authentication, tools: task.tools}}})
     await driver.reopen()
-    const source = {path: 'generate.md', content: '---\nname: generate\ndescription: Fulfil the original finite media request using permitted machine resources.\nmodel:\n  select:\n    operation: generation\n  max_output_tokens: 2048\ntools: [get_machine, load_tool]\n---\nUse the original provider catalog and exact input schemas. Complete only the requested media operation and retain its result. An error or uncertain acceptance never authorizes replacement generation.\n\n{{machine_environment}}'}
+    const source = {path: 'generate.md', content: '---\nname: generate\ndescription: Fulfil the original finite media request using permitted machine resources.\nmodel:\n  select:\n    operation: generation\n  max_output_tokens: 2048\ntools: [get_machine]\n---\nUse the original provider catalog and exact input schemas. Complete only the requested media operation and retain its result. An error or uncertain acceptance never authorizes replacement generation.\n\n{{machine_environment}}'}
     const environment = {path: 'machine_environment.md', content: await readFile('bundles/environment/machine_environment.md', 'utf8')}
     const root = await driver.api.admit(buildComposition([source, environment], 'generate', [], ['get_machine']), signal)
     const prepared = await driver.api.prepare(root, grants, signal)

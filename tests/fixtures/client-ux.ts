@@ -57,7 +57,7 @@ export async function clientUXFixture(account: HostChannel | ((machine: Machine)
         updates: messages.map(message => ({kind: 'message' as const, content: typeof message.content === 'string' && /^Feed fragment \d+$/.test(message.content)
           ? `${message.content}\n\n` + 'A streaming paragraph changes the height of the same preview.\n'.repeat(8)
           : {type: 'response.completed', response: {id: `answer-${message.id}`, content: message.content === 'Show diagrams' ? diagramAnswer
-            : message.content === 'An external answer while reading' ? readableAnswer + '\n\n' + 'A long retained paragraph keeps the next execution scrollable.\n\n'.repeat(25)
+            : message.content === 'An external answer while reading' ? readableAnswer + '\n\n' + 'A wide retained paragraph uses the available feed width and wraps naturally as the window resizes. '.repeat(8) + '\n\n' + 'A long retained paragraph keeps the next execution scrollable.\n\n'.repeat(25)
               : readableAnswer}}}))}
     }}
   const native = compositionLoader(catalog, ['model'], code)

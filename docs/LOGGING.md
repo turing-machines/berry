@@ -24,6 +24,13 @@ loggers. Physical output belongs to host adapters. There is no global mutable
 logger, log database, second execution event bus, or automatic remote upload.
 The naming and design evidence is in [the research](LOGGING_RESEARCH_2026_10_12.md).
 
+A refused Control step emits `step.admission` at `warn`, including its execution,
+root, Target, revision and phase (`proposal` or `output`). An unresolved content
+reference adds `reason: unresolved-content-reference` and the exact `valueId`.
+This distinguishes a successful model/Tool batch followed by a storage-admission
+refusal from a provider failure at the ordinary `info` threshold. The referenced
+value and exception message remain outside diagnostic logs.
+
 ## Contract
 
 - Records contain a schema version, UTC timestamp, severity text and number,

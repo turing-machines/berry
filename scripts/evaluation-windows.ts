@@ -17,7 +17,7 @@ const associationBefore = association()
 const runtime = await prepareDesktop(process.cwd(), directory, node, resolve('clients/app/node_modules'))
 const work = hostPath(win32.join(runtime.root, 'job-witness-' + randomUUID()))
 await mkdir(work)
-const release = await lease('windows-desktop', work, hostPath(runtime.root))
+const release = await lease('desktop-cache-use:' + randomUUID(), work, hostPath(runtime.root))
 try {
   const childCode = join(work, 'child.cjs')
   await writeFile(childCode, `const {spawn}=require('node:child_process'); const {writeFileSync}=require('node:fs');

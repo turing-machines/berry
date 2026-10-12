@@ -30,17 +30,17 @@ import {toolReader} from '../native/tool-reader.ts'
 const javascript = new JavaScript()
 after(() => javascript.close())
 
-test('a predecessor Tool reader without an authored scope refuses without changing its captured evidence', () => {
+test('a predecessor Tool reader refuses without changing its captured evidence', () => {
   const captured = JSON.parse(readFileSync(new URL('./fixtures/tool-reader.capture.json', import.meta.url), 'utf8'))
   const target = captured.targets[0]
   const binding = {id: target.id, version: target.version, port: target.port,
     tool: {definition: target.definition, execute: async () => ({isError: false, content: null})}}
   const before = address(captured)
-  assert.throws(() => toolReader(captured.composition, 'main', [binding], [target.id], new Map([[before, captured]])), /Missing or ambiguous retained Tool reader construction/)
+  assert.throws(() => toolReader([binding], [target.id], new Map([[before, captured]])), /Missing or ambiguous retained Tool reader construction/)
   assert.equal(address(captured), before)
-  const current = toolReader(captured.composition, 'main', [binding], [target.id], new Map())
-  assert.deepEqual(toolReader(captured.composition, 'main', [binding], [target.id], new Map([[address(current.capture), current.capture]])).capture, current.capture)
-  assert.throws(() => toolReader(captured.composition, 'main', [{...binding, version: 'changed'}], [target.id], new Map([[address(current.capture), current.capture]])), /exact granted implementations/)
+  const current = toolReader([binding], [target.id], new Map())
+  assert.deepEqual(toolReader([binding], [target.id], new Map([[address(current.capture), current.capture]])).capture, current.capture)
+  assert.throws(() => toolReader([{...binding, version: 'changed'}], [target.id], new Map([[address(current.capture), current.capture]])), /exact granted implementations/)
 })
 const descriptor: GenerationDescriptor = {
   connection: 'model', version: '1', provider: 'controlled', id: 'content', operation: 'generation',
@@ -87,7 +87,7 @@ function bound(bytes: Uint8Array, catalog: ModelCatalog, scoped = true) {
 
 test('retained content readers keep exact documentation when the documented Tool was never callable', async () => {
   const f = fixture(() => answer('unused'))
-  const bytes = buildComposition([main({}, 'Read the granted documentation.')], 'main')
+  const bytes = buildComposition([main({tools: ['load', {load_tool: {allow: []}}]}, 'Read the granted documentation.')], 'main')
   const decoded = importBundle(bytes), read = (ref: string) => decoded.memory.get(ref)
   const previous = new Memory(), next = new Memory()
   const oldRoot = previous.put({guide: 'original documented contract'})
@@ -100,19 +100,19 @@ test('retained content readers keep exact documentation when the documented Tool
   }}
   const permissions = ['model', document.id]
   const first = loadComposition(read, decoded.root, f.catalog, [document], permissions, javascript)
-  assert.ok(!first.bindings.some(binding => binding.id === document.id), 'Documentation alone does not install callable authority')
+  assert.ok(!first.exports[0]!.permissions.includes(document.id), 'The explicit restriction prevents calls while documentation stays readable')
   const captures = new Map(first.captures!.map(value => [address(value), value]))
-  const changed = {...document, version: '2', tool: {...document.tool, content: current}}
+  const changed = {...document, tool: {...document.tool, content: current}}
   assert.throws(() => loadComposition(read, decoded.root, f.catalog, [changed], permissions, javascript, true, new Map(), captures), /documentation.*unavailable/)
   const restored = loadComposition(read, decoded.root, f.catalog,
     [{...changed, tool: {...changed.tool, content: {root: current.root, get: current.get.bind(current), retained: [original]}}}],
     permissions, javascript, true, new Map(), captures)
   assert.deepEqual(restored.bindings.map(targetOf), first.bindings.map(targetOf))
   assert.deepEqual(restored.exports, first.exports)
-  assert.throws(() => loadComposition(read, decoded.root, f.catalog, [changed], ['model'], javascript, true, new Map(), captures), /documentation.*unavailable/)
+  assert.throws(() => loadComposition(read, decoded.root, f.catalog, [changed], ['model'], javascript, true, new Map(), captures), /exact granted implementations/)
   const unrelated = importBundle(buildComposition([main({}, 'A separately authored routine.')], 'main'))
   assert.doesNotThrow(() => loadComposition(ref => unrelated.memory.get(ref), unrelated.root, f.catalog, [changed], permissions,
-    javascript, true, new Map(), captures), 'Another composition constructor cannot select or refuse this documentation')
+    javascript, true, new Map(), captures), 'An identical granted Tool pool shares an immutable reader without borrowing another routine')
 })
 async function until(control: Awaited<ReturnType<typeof setup>>['control'], condition: () => boolean) {
   for (let i = 0; i < 100; i++) {
@@ -177,7 +177,7 @@ test('on-demand Tool interfaces execute through Control under captured grants an
     assert.deepEqual(names, ['load_tool', name])
     return index === 2 ? call({name, args: {text: 'Original request'}}) : answer('Done')
   })
-  const bytes = buildComposition([main({tools: [{load_tool: {allow: 'granted'}}]}, 'Use the granted resource.')], 'main')
+  const bytes = buildComposition([main({tools: []}, 'Use the granted resource.')], 'main')
   const decoded = importBundle(bytes), read = (ref: string) => decoded.memory.get(ref)
   const review = compositionLoader(f.catalog, ['model', local.id]).inspect!(read, decoded.root, [local, remote])!
   assert.deepEqual(review.permissions.map(item => item.id).sort(), [local.id, 'model'], 'Ordinary review discloses eligible permissions without proposing an ungranted resource')
@@ -201,13 +201,13 @@ test('on-demand Tool interfaces execute through Control under captured grants an
   } finally {await control.close()}
 })
 
-for (const imported of [false, true]) test(`loaded instruction content retains its own Tool selection: imported=${imported}`, async () => {
+for (const imported of [false, true]) test(`loading instruction content cannot widen the current workflow branch: imported=${imported}`, async () => {
   let reads = 0, writes = 0
   const readTool = tool(async () => ({isError: false, content: ++reads}), 'files.read')
   const writeTool = tool(async () => ({isError: false, content: ++writes}), 'files.publish')
-  const guidance = source('guide', 'Read using the captured reader.', {tools: [{load_tool: {allow: ['files.read']}}]})
+  const guidance = source('guide', 'Read using the workflow reader.')
   const publisher = source('publisher', 'export default () => null', {language: 'javascript', tools: [{load_tool: {allow: ['files.publish']}}]})
-  const root = main({tools: ['load', 'publisher']}, 'Read [[guide]].')
+  const root = main({tools: ['load', 'publisher', {load_tool: {allow: ['files.read']}}]}, 'Read [[guide]].')
   const library = buildComposition([guidance], null, ['guide'])
   const bytes = imported ? buildComposition([root, publisher], 'main', [], [], [{name: 'guide', export: 'guide', bundle: library}])
     : buildComposition([root, publisher, guidance], 'main')
@@ -215,8 +215,8 @@ for (const imported of [false, true]) test(`loaded instruction content retains i
     const names = input.tools.map(tool => tool.name)
     assert.equal(names.includes(contentToolName(targetOf(writeTool))), false, 'A publisher schema is not ambient to the reader')
     if (index === 0) return call({name: 'load', args: {from: refIn(input)}})
-    const reader = input.tools.find(tool => tool.name.startsWith('tool_') && tool.description.startsWith('Load the callable schema'))!
-    assert.ok(reader, 'The instruction contributes its own callable Tool reader')
+    const reader = input.tools.find(tool => tool.name === 'load_tool')!
+    assert.ok(reader, 'Instruction content shares the workflow Tool reader')
     if (index === 1) return call({name: reader.name, args: {id: 'files.publish'}})
     if (index === 2) return call({name: reader.name, args: {id: 'files.read'}})
     if (index === 3) return call({name: contentToolName(targetOf(readTool))})
@@ -245,7 +245,7 @@ test('code loads exact granted interfaces on demand without advertising the reso
     if (catalog.length !== 1 || catalog[0].name !== 'load_tool') throw new Error('Ambient schema disclosure');
     const loaded = await tools.load_tool({id: input.id});
     return await tools[loaded.value.name](input.args);
-  }`, {language: 'javascript', tools: [{load_tool: {allow: 'granted'}}], catalog: true})], 'main')
+  }`, {language: 'javascript', tools: [], catalog: true})], 'main')
   const {root, memory} = importBundle(bytes), read = (ref: string) => memory.get(ref), catalog = new ModelCatalog([])
   const b = loadComposition(read, root, catalog, [local, foreign], [local.id], javascript)
   const captures = new Map(b.captures!.map(value => [address(value), value]))
@@ -272,7 +272,7 @@ test('code loads exact granted interfaces on demand without advertising the reso
 test('retained code without the current callable-content contract refuses without changing its evidence', () => {
   const local = tool(async () => ({isError: false, content: 'Retained'}), 'service.mcp')
   const bytes = buildComposition([source('main', `export default async function(input, tools) { return await tools.load_tool({id: input}); }`,
-    {language: 'javascript', tools: [{load_tool: {allow: 'granted'}}]})], 'main')
+    {language: 'javascript', tools: []})], 'main')
   const {root, memory} = importBundle(bytes), read = (ref: string) => memory.get(ref), catalog = new ModelCatalog([])
   const b = loadComposition(read, root, catalog, [local], [local.id], javascript)
   const captures = b.captures!.map(value => {
@@ -291,7 +291,7 @@ test('a loaded code interface cannot shadow an explicitly declared Tool with the
   const resource = tool(async () => ({isError: false, content: 'Resource'}), 'service.run')
   const colliding = tool(async () => ({isError: false, content: 'Declared'}), contentToolName(targetOf(resource)))
   const bytes = buildComposition([source('main', `export default function() {return 'No effect';}`,
-    {language: 'javascript', tools: [{load_tool: {allow: 'granted'}}, colliding.id]})], 'main', [], [colliding.id])
+    {language: 'javascript', tools: [colliding.id]})], 'main', [], [colliding.id])
   const {root, memory} = importBundle(bytes)
   assert.throws(() => loadComposition(ref => memory.get(ref), root, new ModelCatalog([]), [resource, colliding], [resource.id, colliding.id], javascript), /conflicts with a declared code Tool/)
 })
@@ -307,7 +307,7 @@ test('an asynchronously loaded Tool keeps the conversation responsive and retain
     if (index === 1) return call({name})
     return answer(index === 2 ? 'Accepted in background' : 'Original result received')
   })
-  const bytes = buildComposition([main({tools: [{load_tool: {allow: 'granted'}}], conversation: true,
+  const bytes = buildComposition([main({tools: [], conversation: true,
     port: {input: true, output: true, limits: {messages: 32, bytes: 16384, pending: 4}}}, 'Use the resource asynchronously.')], 'main')
   const decoded = importBundle(bytes), b = loadComposition(ref => decoded.memory.get(ref), decoded.root, f.catalog, [resource], ['model', resource.id])
   const {control, history} = await setup(b.bindings)
@@ -328,9 +328,10 @@ test('an asynchronously loaded Tool keeps the conversation responsive and retain
   } finally {finish(); await control.close()}
 })
 
-test('load_tool has one native identity and requires an explicit source selection', () => {
-  assert.throws(() => buildComposition([main({tools: ['load_tool']}, 'Select explicitly.')], 'main'), /explicit allow/)
-  assert.throws(() => buildComposition([main({tools: [{load_tool: {allow: 'granted'}}]}, 'Native reader.')], 'main', [], ['load_tool']), /identity is reserved/)
+test('load_tool has one implicit workflow identity and rejects superseded declarations', () => {
+  assert.throws(() => buildComposition([main({tools: ['load_tool']}, 'Select explicitly.')], 'main'), /supplied by the workflow/)
+  assert.throws(() => buildComposition([main({tools: [{load_tool: {allow: 'granted'}}]}, 'No opt-in is required.')], 'main'), /supplied by the workflow/)
+  assert.throws(() => buildComposition([main({tools: []}, 'Native reader.')], 'main', [], ['load_tool']), /identity is reserved/)
   assert.throws(() => buildComposition([main({tools: [{other: {allow: 'granted'}}]}, 'Not a reader.')], 'main', [], ['other']), /allow belongs/)
 })
 
@@ -347,7 +348,7 @@ test('on-demand access cannot execute a resource outside the caller’s remainin
   const resource = tool(async () => {effects++; return {isError: false, content: 'Forbidden effect'}}, 'resource.run')
   const f = fixture((_input, index) => index === 0 ? call({name: 'load_tool', args: {id: resource.id}})
     : call({name: contentToolName(targetOf(resource))}))
-  const bytes = buildComposition([main({tools: [{load_tool: {allow: 'granted'}}]}, 'Use the resource.')], 'main')
+  const bytes = buildComposition([main({tools: []}, 'Use the resource.')], 'main')
   const decoded = importBundle(bytes), b = loadComposition(ref => decoded.memory.get(ref), decoded.root, f.catalog, [resource], ['model', resource.id])
   const {control, history} = await setup(b.bindings)
   try {
@@ -414,7 +415,7 @@ test('shared Gen UI instructions load on demand in independent consumers without
     if(!loaded(input).length)return call({name:'load',args:{from:refIn(input)}})
     assert.deepEqual(loaded(input)[0].value.source,expected)
     assert.ok(!loaded(input)[0].value.source.instructions.includes('createSurface'),'Protocol recipes remain behind additional references')
-    assert.deepEqual(input.tools.map(tool=>tool.name),['load'],'Reading common instructions adds no ambient capabilities')
+    assert.deepEqual(input.tools.map(tool=>tool.name),['load'],'Reading common instructions adds no capabilities')
     return answer('Read shared UI instructions')
   })
   const bytes=buildComposition([main({},'[[ui.guide]]'),source('second','[[ui.guide]]',
@@ -456,7 +457,7 @@ test('installed Tool documentation uses ordinary load with exact scoped content 
     if(index===0)return call({name:'load',args:{from:root}})
     if(index===1)return call({name:'load',args:{from:schema}})
     assert.deepEqual(loaded(input).map(item=>item.value),[content.get(root),content.get(schema)])
-    assert.deepEqual(input.tools.map(tool=>tool.name).sort(),['load','show'])
+    assert.deepEqual(input.tools.map(tool=>tool.name).sort(),['load','load_tool','show'])
     return answer('Catalog read')
   })
   const bytes=buildComposition([main({tools:['load','show']},'Read the Tool documentation')],'main',[],['show'])

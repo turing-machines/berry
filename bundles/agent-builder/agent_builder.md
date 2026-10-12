@@ -9,8 +9,6 @@ model:
   max_output_tokens: 8192
 tools:
   - get_machine
-  - load_tool:
-      allow: granted
   - choose_pattern
   - load
   - inspect_file

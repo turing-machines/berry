@@ -17,10 +17,10 @@ export const contentToolName = (target: Target, asynchronous = false, output = f
 export function contentTools(refs: readonly Reference[], bindings: ContentBindings, permissions: readonly string[]): readonly Dependency[] {
   const tools = new Map<string, Dependency>()
   for (const ref of refs) for (const dependency of bindings.interfaces.get(ref.$ref) ?? []) {
-    if (!permissions.includes(dependency.target.id) || dependency.permissions.some(id => !permissions.includes(id))) continue
+    if (!permissions.includes(dependency.target.id)) continue
     const name = contentToolName(dependency.target, dependency.async, dependency.output)
     if (tools.has(name) && address(tools.get(name)!.target) !== address(dependency.target)) throw new Error('Loaded interface name collision')
-    tools.set(name, { ...dependency, name })
+    tools.set(name, { ...dependency, permissions: dependency.permissions.filter(id => permissions.includes(id)), name })
   }
   return [...tools.values()]
 }

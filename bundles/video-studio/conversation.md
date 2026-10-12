@@ -13,8 +13,6 @@ configure:
   fields: [model, tools]
 tools:
   - get_machine
-  - load_tool:
-      allow: granted
   - load
   - plan_film:
       async: true

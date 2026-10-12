@@ -9,6 +9,9 @@ import type {ContentReader, ContentWriter} from '../memory/retained.ts'
 
 export type CallRequest = Readonly<{ target: string | Target; args?: Json; permissions?: readonly string[]; output?: boolean; async?: boolean; limits?: ChildLimits }>
 export type StepInput = Readonly<{
+  // Control supplies this position's admitted authority. Direct hosts may omit
+  // it only when the Step's explicitly bound authority is the whole context.
+  permissions?: readonly string[]
   memory?: ContentWriter
   state: Json
   input: Json | undefined

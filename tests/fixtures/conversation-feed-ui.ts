@@ -65,7 +65,7 @@ export async function conversationFeedJourney(page: Page, expect: typeof Expect,
   await composer.fill('Home retained answer'); await composer.press('Enter')
   await expect(page.getByRole('heading', {name: 'A readable answer'})).toBeVisible()
   const answerBubble = feed.getByTestId('message-bubble').filter({has: page.getByRole('heading', {name: 'A readable answer'})})
-  expect((await answerBubble.boundingBox())!.width).toBeLessThanOrEqual(640)
+  expect((await answerBubble.boundingBox())!.width).toBeLessThanOrEqual((await feed.boundingBox())!.width * .8)
   await history(page); await trace()
   await page.getByTestId('instance-' + fixture.long).getByRole('button', {name: /^Open instance of /}).click()
   await expect(page.getByText('Saved answer 899', {exact: false})).toBeVisible()
@@ -117,6 +117,20 @@ export async function conversationFeedJourney(page: Page, expect: typeof Expect,
   await expect.poll(async () => (await api.history(fixture.long, AbortSignal.timeout(15000))).total).toBeGreaterThan(tail.total + 1)
   assert.ok(Math.abs(await feed.evaluate(node => node.scrollTop) - before) <= 3, 'Incoming output does not steal reading position')
   await latest.click(); await bottom()
+  const wideBubble = feed.getByTestId('message-bubble').filter({hasText: 'A wide retained paragraph'})
+  const bubbleWidths: {viewport: number; feed: number; bubble: number}[] = []
+  for (const width of [1180, 640, 1180]) {
+    await page.setViewportSize({width, height: 900}); await bottom()
+    const column=await wideBubble.locator('xpath=ancestor::*[@data-testid="conversation-message"]').boundingBox()
+    const feedBox=(await feed.boundingBox())!
+    const measured = {viewport: width, feed: feedBox.width, bubble: (await wideBubble.boundingBox())!.width}
+    expect(column!.width).toBeLessThanOrEqual(724)
+    expect(Math.abs(column!.x+column!.width/2-feedBox.x-feedBox.width/2)).toBeLessThanOrEqual(8)
+    expect(measured.bubble).toBeLessThanOrEqual(column!.width * .8 + 1)
+    expect(measured.bubble).toBeGreaterThan(column!.width * .8 - 1)
+    bubbleWidths.push(measured)
+  }
+  await save('bubble-widths', bubbleWidths)
   await feed.hover({position: {x: 10, y: 250}}); await page.mouse.wheel(0, -700)
   await expect(latest).toBeVisible()
   await composer.fill('Explicit send resumes follow'); await composer.press('Enter'); await bottom()

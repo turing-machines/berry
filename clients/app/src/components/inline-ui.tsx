@@ -47,7 +47,7 @@ export function InlineUI({api,source,text,provisional,renderSurface,renderText,f
     {!!value?.before && renderText(value.before)}
     {value?.unavailable ? <Text accessibilityLiveRegion="polite" style={{color:color.secondary}}>{value.unavailable}</Text> : value?.source ? renderSurface(value.source,0) : <>
       <Text style={{color:color.secondary}}>{provisional || !value ? 'Preparing interface… Controls become available when the response is complete.' : 'Incomplete interface. Controls are unavailable.'}</Text>
-      {value?.spec && <Preview api={api} spec={value.spec} {...(value.renderer?{renderer:value.renderer}:{})}/>}
+      {value?.spec && <View style={{width:'80%',alignSelf:'flex-start'}}><Preview api={api} spec={value.spec} {...(value.renderer?{renderer:value.renderer}:{})}/></View>}
     </>}
     {!!value?.after && renderText(value.after)}
   </View>

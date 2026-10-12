@@ -28,53 +28,40 @@ function AgentPermissions({props}){
   }),[])
   const {settings,pending:pendingPermissions,busy,error}=React.useSyncExternalStore(access.subscribe,access.snapshot)
   React.useEffect(()=>preview?undefined:access.open(),[access,preview])
-  const [search,setSearch]=React.useState('')
+  const [openError,setOpenError]=React.useState('')
   const selected=pendingPermissions ?? settings?.permissions ?? []
+  const title=tool=>tool.title && tool.title!==tool.id ? tool.title
+    : tool.id.replace(/\.mcp$/,'').replace(/[_.-]+/g,' ').replace(/^./,letter=>letter.toLocaleUpperCase())
   const choice=tool=><div key={tool.id} className="access-choice" data-selected={selected.includes(tool.id)}>
-    <label className="access-choice-label">
-      <input type="checkbox" aria-label={tool.title || tool.id} checked={selected.includes(tool.id)}
-        disabled={!!error || !tool.available && !settings.permissions.includes(tool.id)} onChange={event=>void access.choose(tool.id,event.target.checked)}/>
-      <span className="access-choice-title">{tool.title || tool.id}</span>
-      <span className="access-choice-state">{selected.includes(tool.id) ? 'Allowed' : 'Not allowed'}</span>
-    </label>
-    {!tool.available && <p className="access-unavailable">{tool.reason || 'Unavailable on this machine'}</p>}
-    <details className="access-tool-details"><summary>About this tool</summary>
-      <div className="access-tool-description"><p>{tool.description}</p>
-        <DelegationSummary item={tool} color={color}/><DelegationDetails item={tool} color={color}/></div>
-    </details>
+    <span className="access-choice-title">{title(tool)}</span>
+    <button type="button" role="checkbox" aria-label={title(tool)} aria-checked={selected.includes(tool.id)}
+      className="access-toggle" disabled={busy || !!error || !tool.available && !settings.permissions.includes(tool.id)}
+      onClick={()=>void access.choose(tool.id,!selected.includes(tool.id))}>
+      {selected.includes(tool.id) ? '✓ Разрешено' : 'Разрешить'}
+    </button>
+    {!tool.available && <p className="access-unavailable">{tool.reason || 'Сейчас недоступно'}</p>}
   </div>
   const suggested=[...new Set(props.suggestedTools)].flatMap(id=>settings?.choices.filter(tool=>tool.id===id) ?? [])
-  const other=settings?.choices.filter(tool=>!props.suggestedTools.includes(tool.id)) ?? []
-  const query=search.trim().toLocaleLowerCase()
-  const matching=other.filter(tool=>[tool.title,tool.description,tool.id].some(text=>text?.toLocaleLowerCase().includes(query)))
   return <section aria-label="Conversation Tool access" className="access-card">
-    <header className="access-heading">
-      <span className="access-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg></span>
-      <div><h2>Tools for this task</h2><p>Choose what this conversation can use</p></div>
-    </header>
     <p className="access-reason">{props.reason}</p>
-    {preview ? <p className="access-status">Choose access when this response finishes.</p> : <>
-      {!settings && !error && <p role="status" className="access-status">Loading your choices…</p>}
+    {preview ? <p className="access-status">Готовлю выбор доступа…</p> : <>
+      {!settings && !error && <p role="status" className="access-status">Загружаю…</p>}
       {settings && <>
-        <fieldset disabled={busy} className="access-suggestions">
-          <legend>Suggested for this task</legend>
-          {suggested.map(choice)}
-          {!suggested.length && <p className="access-empty">No specific tools suggested. You can choose from other tools below.</p>}
-        </fieldset>
-        {props.suggestedTools.some(id=>!settings.choices.some(tool=>tool.id===id)) && <p className="access-unavailable">Some suggested tools are no longer available.</p>}
-        {!!other.length && <details className="access-other">
-          <summary>Other tools <span>{other.length}</span></summary>
-          {other.length>6 && <input className="access-search" type="search" aria-label="Search other tools" placeholder="Search tools" value={search} onChange={event=>setSearch(event.target.value)}/>}
-          <fieldset disabled={busy} className="access-other-list" aria-label="Other tools">
-            {matching.map(choice)}{!matching.length && <p className="access-empty">No matching tools</p>}
-          </fieldset>
+        <div className="access-suggestions">{suggested.map(choice)}</div>
+        {props.suggestedTools.some(id=>!settings.choices.some(tool=>tool.id===id)) && <p className="access-unavailable">Часть предложенных возможностей сейчас недоступна.</p>}
+        <button type="button" className="access-more" onClick={()=>{
+          setOpenError('');void berryUI.openConversationAccess().catch(error=>setOpenError(error.message))
+        }}>Все инструменты <span aria-hidden="true">↗</span></button>
+        {openError && <p role="alert" className="access-error">{openError}</p>}
+        {!!suggested.length && <details className="access-details">
+          <summary>Подробнее о доступе</summary>
+          {suggested.map(tool=><div key={tool.id} className="access-tool-description"><strong>{title(tool)}</strong><p>{tool.description}</p>
+            <DelegationSummary item={tool} color={color}/><DelegationDetails item={tool} color={color}/></div>)}
         </details>}
-        <div className="access-footer"><span>Only for this conversation</span>
-          <span role="status">{busy ? 'Saving…' : settings.status==='pending' ? 'Saved · applies after this response'
-            : settings.status==='unavailable' ? settings.reason || 'Some access is unavailable' : 'Saved'}</span>
-        </div>
+        <p role="status" className="access-status">{busy ? 'Сохраняю…' : settings.status==='pending' ? 'Применится после текущего ответа'
+          : settings.status==='unavailable' ? settings.reason || 'Доступ пока недоступен' : ''}</p>
       </>}
-      {error && <div role="alert" className="access-error"><p>{error}</p><button type="button" disabled={busy} onClick={()=>void access.refresh()}>Refresh access</button></div>}
+      {error && <div role="alert" className="access-error"><p>{error}</p><button type="button" disabled={busy} onClick={()=>void access.refresh()}>Обновить</button></div>}
     </>}
   </section>
 }

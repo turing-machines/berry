@@ -11,7 +11,7 @@ description: Explicit presentation connection.
 language: javascript
 input: {}
 output: {}
-tools: ${JSON.stringify(tools.map(name=>name==='load_tool'?{load_tool:{allow:'granted'}}:forward.includes(name)?{[name]:{output:true}}:name))}
+tools: ${JSON.stringify(tools.filter(name=>name!=='load_tool').map(name=>forward.includes(name)?{[name]:{output:true}}:name))}
 port: {input: false, output: true, limits: {messages: 32, bytes: 65536, pending: 1}}
 ---
 ${body}`})

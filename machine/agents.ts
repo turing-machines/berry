@@ -14,6 +14,7 @@ import {reviewUpdate, requireUpdateReview} from './updates.ts'
 import {validateInput} from './control/tool-definition.ts'
 import type {Message} from './ports/port.ts'
 import {ConversationPermissions} from './conversation-permissions.ts'
+import {UnavailableBinding} from './control/bindings.ts'
 
 type PublicEntry = Readonly<{ target: string; permissions: readonly string[]; conversation?: true; origin?: Json }>
 const settingsNamespace = ConversationPermissions.namespace
@@ -489,8 +490,13 @@ export class Agents {
   async settings(instanceId: string): Promise<ConversationSettings> {
     const {previous, applied, desired, selection} = await this.#settings(instanceId)
     const installed = desired.installation
-    const inspection = await this.#machine.inspectBundle(installed.package?.$ref ?? installed.composition.$ref, installed.connections)
     let reason = desired.available ? undefined : desired.reason
+    let permissions: CompositionRequirements['permissions'] = []
+    try {permissions = (await this.#machine.inspectBundle(installed.package?.$ref ?? installed.composition.$ref, installed.connections)).permissions}
+    catch (error) {
+      if (!(error instanceof UnavailableBinding)) throw error
+      reason ??= error.message
+    }
     if (!reason && desired.root !== applied.root && previous.status !== 'running') {
       try {this.#continuation(instanceId, previous.id, desired.root)}
       catch (error) {reason = error instanceof Error ? error.message : 'Conversation configuration is unavailable'}
@@ -498,7 +504,7 @@ export class Agents {
     const instance = this.instance(instanceId)
     // Discovery lists currently eligible additions. A retained grant which is
     // no longer eligible must still be visible and removable by its owner.
-    const choices = [...inspection.permissions]
+    const choices = [...permissions]
     for (const id of installed.permissions) if (!choices.some(choice => choice.id === id)) {
       const target = installed.bindings.find(target => target.id === id)
       choices.push({id, title: target?.definition.title ?? target?.definition.name ?? id,

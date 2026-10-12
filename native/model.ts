@@ -184,7 +184,7 @@ export class ModelRoutine {
       ...(saved.phase === 'configuration' ? {messages: saved.messages} : {pending: visible(saved.pending!)})}}
   }
 
-  #resume({ state, input, calls, messages, outcome, background = [] }: StepInput & { outcome: Outcome }, interruptedResponse = false): State {
+  #resume({ state, input, calls, messages, outcome, background = [], permissions = this.permissions }: StepInput & { outcome: Outcome }, interruptedResponse = false): State {
     const saved = state as State | null
     const changed = saved && address(saved.composition) !== address(this.#composition)
     if (changed) {
@@ -201,7 +201,7 @@ export class ModelRoutine {
     if (saved?.pending) {
       const turn = admittedTurn(saved.pending, calls)
       context = context.append(turn)
-      if (!changed && this.#content) context = retainContent(context, turn, this.#content, this.#offered(context))
+      if (!changed && this.#content) context = retainContent(context, turn, this.#content, this.#offered(context, permissions))
     }
     const interrupted = [...(saved?.messages ?? []), ...messages]
     if (interrupted.length || saved && saved.phase !== 'waiting') {
@@ -223,8 +223,8 @@ export class ModelRoutine {
         if (!this.#template) {
         this.#model.generation.prepare(context.compile({ instructions: this.#source.instructions,
           ...(input === undefined ? {} : { input }), messages: interrupted,
-          callModes: Object.fromEntries([...this.#offered(context)].map(([name, dependency]) => [name, dependency.async ? 'async' as const : 'sync' as const])),
-          tools: [...this.#offered(context)].map(([name, dependency]) => ({ ...dependency.target.definition, name })),
+          callModes: Object.fromEntries([...this.#offered(context, permissions)].map(([name, dependency]) => [name, dependency.async ? 'async' as const : 'sync' as const])),
+          tools: [...this.#offered(context, permissions)].map(([name, dependency]) => ({ ...dependency.target.definition, name })),
         }), this.#model.settings, true)
         }
       } catch (error) {
@@ -243,9 +243,10 @@ export class ModelRoutine {
       ...(saved?.contextChanged || changed || address(context.references) !== address(saved?.context.references ?? []) ? { contextChanged: true } : {}) }
   }
 
-  #offered(context: Context): ReadonlyMap<string, Dependency> {
-    const offered = new Map(this.#tools)
-    for (const dependency of this.#content ? contentTools(context.references, this.#content, this.permissions) : []) {
+  #offered(context: Context, permissions: readonly string[] = this.permissions): ReadonlyMap<string, Dependency> {
+    const offered = new Map<string, Dependency>([...this.#tools].filter(([, dependency]) => permissions.includes(dependency.target.id))
+      .map(([name, dependency]) => [name, {...dependency, permissions: dependency.permissions.filter(id => permissions.includes(id))}]))
+    for (const dependency of this.#content ? contentTools(context.references, this.#content, permissions) : []) {
       const name = dependency.name!
       if (offered.has(name) && address(offered.get(name)) !== address(dependency)) throw new Error('Loaded tool name conflicts with an offered interface')
       offered.set(name, dependency)
@@ -253,11 +254,11 @@ export class ModelRoutine {
     return offered
   }
 
-  #selection(state: State) {
+  #selection(state: State, permissions: readonly string[] = this.permissions) {
     if (!('generation' in this.#model)) throw new Error('Model routine does not use generation')
     if (this.#configuration && state.configuration !== undefined) return this.#configuration.policy.choose(state.configuration,
       state.configurationTools!, this.#source.definition.output !== undefined)
-    return {model: this.#model, tools: [...this.#offered(new Context(state.context)).keys()], identity: undefined}
+    return {model: this.#model, tools: [...this.#offered(new Context(state.context), permissions).keys()], identity: undefined}
   }
 
   #capacity(state: State): Compaction {
@@ -269,7 +270,7 @@ export class ModelRoutine {
     return (this.#template?.definition.dynamic ? this.#template.readers.length : 0) + (this.#configuration ? 1 : 0)
   }
 
-  #request(state: State, consume: readonly string[], input: Json | undefined, messages: readonly Message[], runtime: Pick<StepInput, 'budget' | 'observation'>): Step {
+  #request(state: State, consume: readonly string[], input: Json | undefined, messages: readonly Message[], runtime: Pick<StepInput, 'budget' | 'observation' | 'permissions'>): Step {
     if (!('generation' in this.#model)) throw new Error('Model routine does not use generation')
     if (state.pending !== null) throw new Error('Cannot compile context with pending tools')
     const {configuration, configurationTools, toolChoice, repairs, ...next} = state
@@ -324,9 +325,10 @@ export class ModelRoutine {
       calls: [{target: model.descriptor.connection, permissions: [], args}]}
   }
 
-  #generate(state: State, consume: readonly string[], input: Json | undefined, context: Context, messages: readonly Message[], runtime: Pick<StepInput, 'budget' | 'observation'>): Step {
-    const selected = this.#selection(state), model = selected.model
-    const offered = this.#offered(context)
+  #generate(state: State, consume: readonly string[], input: Json | undefined, context: Context, messages: readonly Message[], runtime: Pick<StepInput, 'budget' | 'observation' | 'permissions'>): Step {
+    const permissions = runtime.permissions ?? this.permissions
+    const selected = this.#selection(state, permissions), model = selected.model
+    const offered = this.#offered(context, permissions)
     const tools = [...offered].map(([name, dependency]) => ({...dependency.target.definition, name}))
     // Final inference and its mandatory preparation must still fit: a dynamic
     // system variable or configured request is another ordinary call. A
@@ -384,7 +386,7 @@ export class ModelRoutine {
     // compaction as a claim about what the model can still see.
     const present = (view: typeof prepared) => {
       if (!this.#content || !context.references.length) return view
-      const presented = contentMessages(context.references, view, this.#content, this.permissions, context.offset + context.turns.length)
+      const presented = contentMessages(context.references, view, this.#content, permissions, context.offset + context.turns.length)
       return presented.length ? {...view, messages: [...presented, ...retained]} : view
     }
     if (this.#configuration && state.configuration === undefined) {
@@ -458,9 +460,9 @@ export class ModelRoutine {
       position: this.#source.definition.name, ...(input === undefined ? {} : {input})}}
   }
 
-  #step({ state, input, calls, results: localResults, messages, budget, observation, background = [], notifications = [] }: StepInput, rendered?: string): Step {
+  #step({ state, input, calls, results: localResults, messages, budget, observation, background = [], notifications = [], permissions = this.permissions }: StepInput, rendered?: string): Step {
     const results = [...localResults, ...notifications]
-    const runtime = {budget, ...(observation === undefined ? {} : {observation})}
+    const runtime = {budget, permissions, ...(observation === undefined ? {} : {observation})}
     if ('classification' in this.#model) {
       if ((state as State | null)?.phase === 'template') {
         const reads = calls.slice(-this.#template!.readers.length)
@@ -468,7 +470,7 @@ export class ModelRoutine {
         const failed = reads.find(call => call.outcome!.status !== 'completed')
         if (failed) return {state, consume: results.map(item => item.id), calls: [], result: failed.outcome!}
         const prepared = this.#renderTemplate(state as State, input, reads.map(call => call.outcome!.content))
-        return this.#step({state: null, input, calls, results: localResults, messages, budget, background, notifications,
+        return this.#step({state: null, input, calls, results: localResults, messages, budget, background, notifications, permissions,
           ...(observation === undefined ? {} : {observation})}, prepared.instructions!)
       }
       const source = this.#source
@@ -528,7 +530,7 @@ export class ModelRoutine {
       // by an admission receipt. Do not rewrite the earlier accepted exchange.
       if (this.#content) for (const result of delivered) {
         const target = [...calls, ...background].find(call => call.id === result.id)?.target?.id
-        if (target && [...this.#offered(context).values()].some(dependency => dependency.target.id === target))
+        if (target && [...this.#offered(context, permissions).values()].some(dependency => dependency.target.id === target))
           context = retainContentResult(context, target, result.outcome, this.#content)
       }
       saved = {...saved, context: context.state, outstanding: saved.outstanding!.filter(id => !delivered.some(item => item.id === id)),
@@ -553,7 +555,7 @@ export class ModelRoutine {
       const turn = admittedTurn(saved.pending!, calls)
       const before = new Context(saved.context)
       let context = before.append(turn)
-      if (this.#content) context = retainContent(context, turn, this.#content, this.#offered(before))
+      if (this.#content) context = retainContent(context, turn, this.#content, this.#offered(before, permissions))
       const outstanding = [...(saved.outstanding ?? []), ...turn.results.flatMap(result => result.outcome.status === 'accepted' ? [result.outcome.content.callId] : [])]
       return this.#request({ ...saved, pending: null, notifications: [], outstanding, context: context.state,
         ...(address(context.references) !== address(before.references) ? { contextChanged: true } : {}) }, consume, input, messages, runtime)
@@ -689,7 +691,7 @@ export class ModelRoutine {
         }
         return finish({ status: 'completed', content: value })
       }
-      const offered = this.#offered(new Context(saved.context))
+      const offered = this.#offered(new Context(saved.context), permissions)
       // A batch larger than the allowance would be refused whole by Control and
       // end the position without a checkpoint. The calls that fit run; the rest
       // are refused like unoffered tools, with the last call kept for the final

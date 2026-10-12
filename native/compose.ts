@@ -1,11 +1,11 @@
 import {invoke} from '../machine/control/invoke.ts'
-import {toolNames, nextNames, connection, connectionPresentation, continuation} from './links.ts'
+import {toolNames, toolSelection, nextNames, connection, connectionPresentation, continuation, type ToolLink} from './links.ts'
 import {presentCalls} from './presentation.ts'
 import {CodeRoutine} from './code.ts'
 import {callProtocol} from '../machine/control/call.ts'
 import { compare } from '../utils/string.ts'
 import { address, encode, immutable, type Json } from '../machine/memory/value.ts'
-import { targetOf, type Binding, type Step } from '../machine/control/step.ts'
+import { targetOf, type Binding, type Step, type StepInput } from '../machine/control/step.ts'
 import type { CodeRuntime } from '../machine/code.ts'
 import type { Target } from '../machine/control/call.ts'
 import {ModelCatalog} from '../machine/models/catalog.ts'
@@ -36,7 +36,7 @@ export type ImportedBinding = BoundRoutine & Readonly<{ source?: RoutineDefiniti
 export function composeRoutines(management: ContextManagement, definitions: readonly RoutineDefinition[], catalog: ModelCatalog,
   bindings: readonly Binding[], permissions: readonly string[], context: ReadonlyMap<string, ContextPolicy> = new Map(), scoped = false,
   imports: ReadonlyMap<string, ImportedBinding> = new Map(), code?: CodeRuntime,
-  content?: Readonly<{ reader: Content; sources: ReadonlyMap<string, CompiledSource>; interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string>; toolReaders?: ReadonlyMap<string, string> }>,
+  content?: Readonly<{ reader: Content; sources: ReadonlyMap<string, CompiledSource>; interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string> }>,
   environment: ReadonlyMap<string, string> = new Map(), captured?: Json, connections?: InstallationConnections): Readonly<{
     routines: readonly BoundRoutine[]; bindings: readonly Binding[]; interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string>; capture: Json
   }> {
@@ -56,10 +56,26 @@ export function composeRoutines(management: ContextManagement, definitions: read
   for (const [name, imported] of imports) {
     targets.set(name, immutable(targetOf(imported.binding)))
   }
-  const dependencyName = (source: {definition: {name: string}}, name: string) => name === 'load_tool'
-    ? content?.toolReaders?.get(source.definition.name) ?? name : name
-  const targetFor = (source: {definition: {name: string}}, name: string) => targets.get(dependencyName(source, name))
   const sources = [...definitions].map(immutable).sort((a, b) => compare(a.definition.name, b.definition.name))
+  const grants = new Set(permissions)
+  if (grants.size !== permissions.length) throw new Error('Duplicate composition permissions')
+  const models = new Map(sources.flatMap(source => {
+    if (!('model' in source)) return []
+    const needs = {tools: source.tools.length > 0, structured_output: source.definition.output !== undefined}
+    const model = source.model.select?.interaction === 'session'
+      ? catalog.resolve(source.model, {...needs, operation: 'generation', interaction: 'session'}, grants)
+      : source.model.provider ? catalog.resolve(source.model, {...needs, interaction: 'any'}, grants)
+      : catalog.resolve(source.model, needs, grants)
+    return [[source.definition.name, model] as const]
+  }))
+  // Authority belongs to the prepared workflow. Schemas remain lazy. A
+  // classification or fixed-session protocol cannot acquire new callable schemas.
+  const offeredNames = (source: {definition: {name: string}; tools?: readonly ToolLink[]}) => {
+    const names = toolNames(source), model = models.get(source.definition.name)
+    const reader = imports.get('load_tool')
+    return reader && (!model || 'generation' in model && model.descriptor.tools && reader.permissions.length > 0) && !names.includes('load_tool')
+      ? [...names, 'load_tool'] : names
+  }
   const templates = new Map(sources.flatMap(source => 'model' in source ? [[source.definition.name, new InstructionTemplate(source.instructions)] as const] : []))
   const names = new Set(sources.map(source => source.definition.name))
   if (names.size !== sources.length || [...names].some(name => targets.has(name))) throw new Error('Duplicate routine or external binding ID')
@@ -74,7 +90,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
       visited.add(ref)
       const value = content.sources.get(ref)
       if (value) {
-        for (const id of toolNames(value.source)) dependencies.add(dependencyName(value.source, id))
+        for (const id of toolNames(value.source)) if (id !== 'load_tool') dependencies.add(id)
         pending.push(...value.references.map(ref => ref.$ref))
       } else if (content.interfaces.has(ref)) {
         for (const dependency of content.interfaces.get(ref)!) {
@@ -88,7 +104,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
     }
     return [...dependencies]
   }
-  const dependencies = (source: RoutineDefinition) => [...new Set([...toolNames(source).map(id => dependencyName(source, id)), ...nextNames(source.next), ...readable(source),
+  const dependencies = (source: RoutineDefinition) => [...new Set([...offeredNames(source), ...nextNames(source.next), ...readable(source),
     ...(templates.get(source.definition.name)?.dependencies ?? []),
     ...('configure' in source && source.configure ? [source.configure.routine] : []),
     ...('compaction' in source && source.compaction?.summary ? [source.compaction.summary] : [])])]
@@ -97,8 +113,6 @@ export function composeRoutines(management: ContextManagement, definitions: read
       throw new Error('Invalid routine context policy')
     }
   }
-  const grants = new Set(permissions)
-  if (grants.size !== permissions.length) throw new Error('Duplicate composition permissions')
   if (environment.has('machine.models')) throw new Error('env.machine.models is supplied by the model catalog, not an environment override')
   if (environment.has('native.format')) throw new Error('env.native.format is supplied by the native implementation, not an environment override')
   if (environment.has('machine.tools')) throw new Error('env.machine.tools is supplied by accepted Tool definitions, not an environment override')
@@ -109,21 +123,20 @@ export function composeRoutines(management: ContextManagement, definitions: read
     if (captured !== undefined && !isObject(retained)) throw new UnavailableBinding('Retained native source does not match its construction')
     const held = isObject(retained) ? retained.environment ?? {} : undefined
     if (held !== undefined && (!isObject(held) || Object.values(held).some(value => typeof value !== 'string'))) throw new UnavailableBinding('Invalid retained native environment')
-    for (const id of [...toolNames(source), ...nextNames(source.next), ...readable(source)]) if (!names.has(id) && !targetFor(source, id)) throw new UnavailableResource(`ModelRoutine tool is unavailable: ${id}`)
+    for (const id of [...offeredNames(source), ...nextNames(source.next), ...readable(source)]) if (!names.has(id) && !targets.has(id)) throw new UnavailableResource(`ModelRoutine tool is unavailable: ${id}`)
     if ('code' in source) {
       if (!code) throw new UnavailableResource('JavaScript runtime is unavailable')
       if (policies.has(source.definition.name)) throw new Error('Generation context policy cannot be used for code')
-      const tools = new Set(toolNames(source))
-      // Code may use the exact interfaces supplied by its native Tool reader.
-      // Keep schemas out of catalog(); this source's reader supplies only the
-      // interfaces inside its authored selection and captured preparation grant.
-      const reader = imports.get(dependencyName(source, 'load_tool'))
+      const tools = new Set(offeredNames(source))
+      // The workflow reader supplies exact captured interfaces. Actual call
+      // authority is checked again when code proposes a call or loads a schema.
+      const reader = imports.get('load_tool')
       const codeInterfaces = tools.has('load_tool') && reader && content?.readers.has(reader.binding.id)
         ? [...contentTools([...content.interfaces.keys()].map(reference), {content: content.reader, interfaces: content.interfaces, readers: content.readers}, reader.permissions)]
           .sort((a, b) => compare(a.name!, b.name!)) : undefined
-      for (const id of toolNames(source)) {
+      for (const id of offeredNames(source)) {
         const short = id.split('.').at(-1)!
-        try { if (resolveName(short, new Set(toolNames(source)), source.definition.name) === id) tools.add(short) } catch { /* Ambiguous names stay qualified. */ }
+        try { if (resolveName(short, new Set(offeredNames(source)), source.definition.name) === id) tools.add(short) } catch { /* Ambiguous names stay qualified. */ }
       }
       for (const dependency of codeInterfaces ?? []) {
         if (tools.has(dependency.name!)) throw new UnavailableBinding('Loaded interface conflicts with a declared code Tool: ' + dependency.name)
@@ -132,8 +145,8 @@ export function composeRoutines(management: ContextManagement, definitions: read
       return { source, model: undefined, configuration: undefined, environment: undefined, codeInterfaces,
         instructions: undefined, template: undefined, templateParts: undefined,
         compiled: code.compile(source.code, {tools: [...tools], ...(source.next ? {continuation: true} : {}), ...(source.port ? {port: source.port} : {}),
-        ...(source.catalog ? {catalog:toolNames(source).map(name=>{
-          const definition=sources.find(item=>item.definition.name===name)?.definition ?? targetFor(source, name)!.definition
+        ...(source.catalog ? {catalog:offeredNames(source).map(name=>{
+          const definition=sources.find(item=>item.definition.name===name)?.definition ?? targets.get(name)!.definition
           return {...definition,name}
         })} : {}),
         ...(source.module === undefined ? {} : {module: source.module, modules: source.modules})}) }
@@ -144,14 +157,10 @@ export function composeRoutines(management: ContextManagement, definitions: read
       if (!summary || !('model' in summary) || summary.model.select?.operation === 'classification' || summary.tools.length || summary.compaction || summary.port || summary.definition.input || summary.definition.output
         || policies.has(summary.definition.name)) throw new Error('Summary must name a plain text generation routine without tools or context policy')
     }
-    const needs = {tools: source.tools.length > 0, structured_output: source.definition.output !== undefined}
-    const model = source.model.select?.interaction === 'session'
-      ? catalog.resolve(source.model, {...needs, operation: 'generation', interaction: 'session'}, grants)
-      : source.model.provider ? catalog.resolve(source.model, {...needs, interaction: 'any'}, grants)
-      : catalog.resolve(source.model, needs, grants)
+    const model = models.get(source.definition.name)!
     if ('session' in model && (templates.get(source.definition.name)!.paths.size || policies.has(source.definition.name)))
       throw new Error('The bounded session profile requires instructions resolved at preparation and provider-owned context without compaction')
-    if ('session' in model && content?.readers.has(imports.get(dependencyName(source, 'load_tool'))?.binding.id ?? '') && toolNames(source).includes('load_tool'))
+    if ('session' in model && toolNames(source).includes('load_tool'))
       throw new UnavailableBinding('On-demand Tool interfaces require a request/stream generation routine, not a model session')
     for (const id of 'session' in model ? sessionConnections(model.descriptor) : []) if (names.has(id) || imports.has(id) || targets.get(id)?.kind !== 'tool')
       throw new UnavailableBinding('Model session requires its granted external connection: ' + id)
@@ -222,13 +231,17 @@ export function composeRoutines(management: ContextManagement, definitions: read
       }
     }
     for (const id of needed) if (!grants.has(id)) throw new UnavailableBinding(`ModelRoutine dependency is not granted: ${id}`)
-    required.set(node.source.definition.name, Object.freeze([...needed].sort()))
+    const selection = toolSelection(node.source)
+    const externalTools = new Set(bindings.map(binding => binding.id))
+    required.set(node.source.definition.name, Object.freeze([...needed].filter(id =>
+      selection === undefined || !externalTools.has(id) || selection.includes(id)).sort()))
     requiredOperations.set(node.source.definition.name, [...operations].sort())
   }
   const referenced = new Set(nodes.flatMap(node => [...(node.model ? [node.model.descriptor.connection] : []),
     ...(node.model && 'session' in node.model ? sessionConnections(node.model.descriptor) : []),
     ...(node.configuration?.connections ?? []), ...dependencies(node.source)]))
   const composition = immutable({ implementation: 'routine-v1', connections: 'values-and-calls-v1', calls: callProtocol,
+    authority: 'workflow',
     context: management,
     retry: resourceRetryPolicy,
     feedback: generationFeedbackPolicy,
@@ -251,13 +264,12 @@ export function composeRoutines(management: ContextManagement, definitions: read
   const operationId = (key: string) => `${version}/call/${key}`
   const granted = (name: string): readonly string[] => imports.get(name)?.permissions ?? [...(required.get(name) ?? []).map(identity),
     ...(requiredOperations.get(name) ?? []).map(operationId)]
-  const permissionsFor = (source: {definition: {name: string}}, name: string) => granted(dependencyName(source, name))
   for (const source of sources) targets.set(source.definition.name, immutable({ id: identity(source.definition.name),
     version, kind: 'step', definition: source.definition,
     ...(source.port === undefined ? {} : { port: source.port }) } satisfies Target))
   const operations = new Map<string, Binding>()
   for (const source of sources) {
-    for (const name of toolNames(source)) if (connection(source, name).output && !targetFor(source, name)?.port?.output) {
+    for (const name of offeredNames(source)) if (connection(source, name).output && !targets.get(name)?.port?.output) {
       throw new UnavailableBinding('Connected dependency has no output port: ' + name)
     }
     const output = typeof source.next === 'object' && source.next.output
@@ -291,10 +303,12 @@ export function composeRoutines(management: ContextManagement, definitions: read
   for (const name of candidates) readers.add(targets.get(name)!.id)
   const interfaces = new Map(content?.interfaces)
   for (const [ref, value] of content?.sources ?? []) {
-    const tools = toolNames(value.source).map(id => {
-      const target = targetFor(value.source, id)
+    if (!('code' in value.source) && !('model' in value.source) && toolSelection(value.source) !== undefined)
+      throw new UnavailableBinding('Tool restrictions belong to callable routines, not reusable instruction text')
+    const tools = toolNames(value.source).filter(id => id !== 'load_tool').map(id => {
+      const target = targets.get(id)
       if (!target) throw new UnavailableResource(`Content tool is unavailable: ${id}`)
-      return { target, permissions: permissionsFor(value.source, id), ...connection(value.source, id) }
+      return { target, permissions: granted(id), ...connection(value.source, id) }
     })
     if (interfaces.has(ref) && address(interfaces.get(ref)) !== address(tools)) throw new Error('Ambiguous content interface')
     interfaces.set(ref, tools)
@@ -318,15 +332,15 @@ export function composeRoutines(management: ContextManagement, definitions: read
           if (call.permissions !== undefined) throw new Error('Code call cannot override dependency permissions')
           const loaded = codeInterfaces?.find(dependency => dependency.name === call.target)
           if (loaded) {const {name: _name, ...dependency} = loaded; return {...call, ...dependency}}
-          const name = resolveName(call.target, new Set(toolNames(source)), source.definition.name)
-          return { ...call, target: targetFor(source, name)!, permissions: permissionsFor(source, name), ...connection(source, name) }
+          const name = resolveName(call.target, new Set(offeredNames(source)), source.definition.name)
+          return { ...call, target: targets.get(name)!, permissions: granted(name), ...connection(source, name) }
       }, source.next ? transfer(source) : undefined)
     if (!('model' in source) || !model) throw new Error('Invalid native routine implementation')
     if ('session' in model) return new SessionRoutine(immutable({...source, instructions: instructions!}), model, composition,
-      toolNames(source).map(id => ({target: targetFor(source, id)!, permissions: permissionsFor(source, id), ...connection(source, id), ...(imports.has(dependencyName(source, id)) || externalNames.has(id) ? {name: id} : {})})),
+      offeredNames(source).map(id => ({target: targets.get(id)!, permissions: granted(id), ...connection(source, id), ...(imports.has(id) || externalNames.has(id) ? {name: id} : {})})),
       granted(source.definition.name), identity(source.definition.name), targets.get(model.descriptor.connection)!, targets.get('read_call')!, targets.get('send_call')!, targets.get('cancel_call'))
     return new ModelRoutine(management, immutable({ ...source, instructions: instructions! }), model, composition,
-    toolNames(source).map(id => ({ target: targetFor(source, id)!, permissions: permissionsFor(source, id), ...connection(source, id), ...(imports.has(dependencyName(source, id)) || externalNames.has(id) ? { name: id } : {}) })),
+    offeredNames(source).map(id => ({ target: targets.get(id)!, permissions: granted(id), ...connection(source, id), ...(imports.has(id) || externalNames.has(id) ? { name: id } : {}) })),
     granted(source.definition.name), policies.get(source.definition.name), source.compaction?.summary
       ? { target: targets.get(source.compaction.summary)!, permissions: granted(source.compaction.summary) } : undefined,
     identity(source.definition.name), presentation, source.next ? transfer(source) : undefined,
@@ -340,7 +354,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
     const source = nodes[index]!.source
     const declarations = toolNames(source).flatMap(name => {
       const presentation = connectionPresentation(source, name)
-      return presentation ? [{target: targetFor(source, name)!, presentation}] : []
+      return presentation ? [{target: targets.get(name)!, presentation}] : []
     })
     if (!declarations.length) return routine
     if (!toolNames(source).includes('show_ui')) throw new Error('Connection presentation requires an explicit show_ui catalog grant')
@@ -357,6 +371,28 @@ export function composeRoutines(management: ContextManagement, definitions: read
     })
     return {permissions: routine.permissions, binding: presentCalls(routine.binding, declarations,capability,formats)}
   })
+  // One immutable preparation supplies the ceiling; Control supplies the actual
+  // invocation. Intersect at every native boundary, including transfers, so a
+  // shared or imported worker cannot recover rights removed by its caller.
+  const admitted = presented.map(routine => {
+    const binding = routine.binding
+    if ('tool' in binding) return routine
+    const inputFor = <T extends StepInput>(input: T): T => ({...input,
+      permissions: routine.permissions.filter(id => (input.permissions ?? routine.permissions).includes(id))})
+    return {...routine, binding: {...binding,
+      ...(binding.resume ? {resume: (input: Parameters<NonNullable<typeof binding.resume>>[0]) => binding.resume!(inputFor(input))} : {}),
+      ...(binding.interrupt ? {interrupt: (input: Parameters<NonNullable<typeof binding.interrupt>>[0]) => binding.interrupt!(inputFor(input))} : {}),
+      step: (input: StepInput): Step | Promise<Step> => {
+        const current = inputFor(input)
+        const restrict = (permissions: readonly string[] | undefined) =>
+          (permissions ?? current.permissions!).filter(id => current.permissions!.includes(id))
+        const finish = (step: Step): Step => ({...step, calls: step.calls.map(call => ({...call, permissions: restrict(call.permissions)})),
+          ...(step.next ? {next: {...step.next, permissions: restrict(step.next.permissions)}} : {})})
+        const step = binding.step(current)
+        return step instanceof Promise ? step.then(finish) : finish(step)
+      },
+    }}
+  })
   if (captured !== undefined && address(captured) !== version) {
     const changed = isObject(captured) && Array.isArray(captured.tools) ? captured.tools.find(item => {
       if (!isObject(item)) return false
@@ -367,5 +403,5 @@ export function composeRoutines(management: ContextManagement, definitions: read
       ? 'Installed resource is unavailable or changed: ' + changed.id
       : 'Retained native construction is unavailable or changed')
   }
-  return Object.freeze({ routines: Object.freeze(presented), bindings: Object.freeze([...presented.map(routine => routine.binding), ...operations.values()]), interfaces, readers, capture: composition })
+  return Object.freeze({ routines: Object.freeze(admitted), bindings: Object.freeze([...admitted.map(routine => routine.binding), ...operations.values()]), interfaces, readers, capture: composition })
 }

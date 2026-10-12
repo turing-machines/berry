@@ -1,3 +1,12 @@
+Shared UI ownership (user, 2026-10-12): reuse a canonical component for an
+interaction across entry points; do not add parallel lists or dialogs for the
+same choice. Full conversation Tool selection belongs to ConversationAccessHost,
+ConversationAccessView and the existing PermissionList. Agent menus and catalog
+cards open that same workspace-owned chooser through useConversationAccess.
+Cards show contextual suggestions only, with a navigation button for all Tools;
+never expand another full inventory inside a chat card. Keep conversation access
+and agent defaults explicitly scoped to their existing domain owners.
+
 Desktop replacement authorization (user, 2026-10-12): the user explicitly permits
 stopping and replacing their running Berry application for an authorized update,
 including interruption of active agent work. Do not require an idle runtime,

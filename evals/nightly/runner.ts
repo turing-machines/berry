@@ -1,4 +1,5 @@
 import {execFileSync} from 'node:child_process'
+import {randomUUID} from 'node:crypto'
 import {mkdir, readFile, realpath, statfs, writeFile} from 'node:fs/promises'
 import {join, resolve} from 'node:path'
 import {pathToFileURL} from 'node:url'
@@ -209,7 +210,7 @@ export async function runNight(plan: NightPlan, directory: string, environment: 
       const lock = JSON.parse(await readFile(join(source, 'clients/app/package-lock.json'), 'utf8'))
       if (lock.packages?.['node_modules/@playwright/test']?.version !== desktop.playwrightVersion) throw new Error('Desktop Playwright differs from the source lockfile')
       runtime = {...desktop, dependencies: windowsPath(join(await realpath(join(source, 'node_modules')), 'berry-evaluation-anchor.cjs'))}
-      releases.push(await lease('windows-desktop', directory, hostPath(desktop.root), AbortSignal.any([controller.signal, AbortSignal.timeout(60000)])))
+      releases.push(await lease('desktop-cache-use:' + randomUUID(), directory, hostPath(desktop.root)))
       await writeJson(join(directory, 'desktop.json'), runtime)
     }
     while (report.trials.some(item => item.status === 'not-run') || active.size || plan.campaign && !controller.signal.aborted) {

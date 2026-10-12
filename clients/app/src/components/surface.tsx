@@ -15,6 +15,7 @@ import {publicationUnavailable, siteUnavailable} from '../presentation.ts'
 import {formats} from '../platform/site-support'
 import type {Part} from '../../../../machine/ports/content.ts'
 import {catalogAction} from '../ui-catalog-actions.ts'
+import {useConversationAccess} from './conversation-access.tsx'
 export type {SurfaceView} from '../../../../server/observations.ts'
 export type {InterfaceOffer} from '../../../../server/presentation.ts'
 
@@ -23,6 +24,7 @@ export type {InterfaceOffer} from '../../../../server/presentation.ts'
 // This component has no conversation dependency and owns no application state.
 export function Surface({api, source, identity, onInstance, onFile, autoOpen, conversation=false, viewport=false}: {api: Api; source: SurfaceReference; identity(): string; onInstance?: ((id: string, kind?: 'instance' | 'execution') => void) | undefined; onFile?: (part: Exclude<Part, {text: string}>) => void; autoOpen?: () => boolean; conversation?:boolean; viewport?:boolean}) {
   const {color} = useTheme()
+  const onConversationAccess = useConversationAccess()
   const [opened, setOpened] = useState(false)
   const [height, setHeight] = useState(180)
   useEffect(() => {if (autoOpen?.()) setOpened(true)}, [autoOpen])
@@ -54,12 +56,12 @@ export function Surface({api, source, identity, onInstance, onFile, autoOpen, co
     catch (error) { if (current.current === box) setError(error instanceof Error ? error.message : 'UI storage unavailable') }
   }, [])
   const bridge = useCallback(async (command: unknown) => {
-    const catalog = catalogAction(command, {api, source, opened, value, machine: machine.current, current: () => machine.current, onInstance, onFile})
+    const catalog = catalogAction(command, {api, source, opened, value, machine: machine.current, current: () => machine.current, onInstance, onFile, onConversationAccess})
     if (catalog) return catalog
     if (!outbox) throw new Error('UI action storage is unavailable; nothing was sent')
     try { return await outbox.handle(command) }
     finally { await refresh(outbox) }
-  }, [outbox, refresh, api, opened, value?.format, value?.current, value?.instanceId, source, onInstance, onFile])
+  }, [outbox, refresh, api, opened, value?.format, value?.current, value?.instanceId, source, onInstance, onFile, onConversationAccess])
   const recover = async (item: UIRequest) => {
     if (!outbox) return
     try {
@@ -148,7 +150,7 @@ export function Surface({api, source, identity, onInstance, onFile, autoOpen, co
   const inline=conversation && (input || value?.format==='json-render' || value?.format==='a2ui')
   // A workspace owns its viewport and close action; documents in history retain
   // intrinsic height and explicit opening. Both use the same mount and outbox.
-  return <View style={{width: '100%', minWidth: 0, gap: 10, ...(viewport ? {flex:1,minHeight:0} : inline ? {} : {padding: 12,borderWidth: 1,borderColor: color.border,borderRadius: 12})}}>
+  return <View testID="conversation-surface" style={{width: '100%', minWidth: 0, gap: 10, ...(viewport ? {flex:1,minHeight:0} : conversation ? {maxWidth: '80%', alignSelf: 'flex-start'} : {}), ...(viewport || inline ? {} : {padding: 12,borderWidth: 1,borderColor: color.border,borderRadius: 12})}}>
     {!viewport && !inline && !input && !value?.url && <Text style={{color: color.ink, fontWeight: '600'}}>{value?.title ?? 'Published interface'}</Text>}
     {!viewport && !inline && !input && !value?.url && !!value?.fallback && <Text selectable style={{color: color.secondary}}>{value.fallback}</Text>}
     {!inline && !input && value?.instanceId && onInstance && <Button label="Open attached agent instance" icon="chatbubble-ellipses-outline" onPress={() => onInstance(value.instanceId!)} />}

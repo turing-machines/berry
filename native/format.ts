@@ -212,14 +212,16 @@ authored runtime file. Requirements are derived from source, never a second list
 Imports select an exact source manifest, bundle or retained root, with an optional
 public export. Loading never downloads or executes dependencies.
 
-On-demand Tool schemas: declare load_tool: {allow: [exact_tool_id, ...]} in tools.
-Use allow: granted only when this source intentionally needs the whole preparation's
-granted external Tool pool. Bare load_tool is invalid. An allow list contains exact
-binding IDs, not source names or wildcard patterns, and never grants missing access.
-Each source, including an imported routine or instruction, retains its own reader;
-a worker cannot load a sibling's capabilities merely because their caller has both.
-This native reader accepts {id: exact_tool_id, async?: boolean, output?: boolean},
-using the intersection of its authored selection and the captured preparation grant.
+Workflow Tool authority comes from the user's preparation grants. Code and
+tool-capable request/stream generation routines receive load_tool automatically,
+including nested routines and imported compositions. Do not declare load_tool or
+allow: granted to opt in. An optional tools connection
+load_tool: {allow: [exact_tool_id, ...]} restricts external Tool access for that
+routine and all work it delegates; [] removes external Tool access. This list
+contains exact binding IDs, not source names or wildcard patterns, and cannot
+grant missing access. Reusable instruction text has no separate authority boundary.
+One workflow reader accepts {id: exact_tool_id, async?: boolean, output?: boolean},
+using captured Targets and the actual caller's admitted permissions.
 It returns immutable content whose callable interface is offered on the
 next model decision. Use get_machine for current discovery; discovery grants no
 access, and loading never invokes the Tool. async:true uses ordinary Control
@@ -228,11 +230,12 @@ Tool's output to the caller, including show_ui; it grants no input channel.
 The complete captured Targets survive
 restart; later host permissions cannot widen an accepted preparation. A changed
 resource implementation requires ordinary preparation review. A newly prepared
-JavaScript routine declaring the native load_tool can call tools[result.value.name]
+JavaScript routine can call tools[result.value.name]
 with the input specified by JSON.parse(result.value.definition). Only its exact
-captured interfaces are callable; context.catalog() still lists declared Tools.
-Predecessor constructions without an explicit source scope refuse instead of
-adopting current authority. Native model sessions do not support this reader.
+captured interfaces are callable; context.catalog() lists static Tools and the
+workflow reader, not every external schema. Classification and fixed model
+sessions keep their protocol-specific call surfaces. Superseded preparations
+refuse instead of adopting new authority; source updates require explicit preparation.
 
 Build returns retained content without preparation or installation. prepare_agent binds
 exact resources and grants; start_agent invokes a prepared export and returns its

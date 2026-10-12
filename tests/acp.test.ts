@@ -65,6 +65,12 @@ async function fixture(t: TestContext) {
 test('file-capable ACP retains a multi-megabyte native report in Content and completes without expanding the Port',linux,async t=>{
   const f=await fixture(t),binding=f.open(undefined,{runtime:f.configuration.runtime,cwd:f.directory,home:f.home,seconds:60}).conversationBinding,
     signal=AbortSignal.timeout(90000),channel=port(signal)
+  const own=f.computer.own.bind(f.computer)
+  t.mock.method(f.computer,'own',async(...args:Parameters<typeof own>)=>{
+    const handle=await own(...args)
+    void handle.done.catch(error=>t.diagnostic(JSON.stringify({process:args[0],error:errorDiagnostic(error)})))
+    return handle
+  })
   assert.ok('tool' in binding)
   const result=await binding.tool.execute({operation:'prompt',content:'large-tool-report',tools:[]},{id:'large-report',signal,port:channel.io})
     .catch(error=>{t.diagnostic(JSON.stringify(errorDiagnostic(error)));throw error})
@@ -512,8 +518,9 @@ test('the shipped conversation delegates only its captured tools across simultan
   const offered=(await f.trace()).filter(event=>event.type==='mcp-tools').map(event=>event.names)
   assert.equal(offered.length,2,'Each opened conversation keeps its original scoped MCP connection for its next turn')
   for(const names of offered){
-    assert.deepEqual(names.filter((name:string)=>!presentation.includes(name) && name!=='load' && name!=='call_tool'),names.includes('echo') ? ['echo'] : ['beta'])
+    assert.deepEqual(names.filter((name:string)=>!presentation.includes(name) && !['load','call_tool','load_tool'].includes(name)),names.includes('echo') ? ['echo'] : ['beta'])
     assert.ok(names.includes('call_tool'))
+    assert.ok(names.includes('load_tool'))
     for(const name of [...presentation,'load'])assert.ok(names.includes(name))
   }
   const interrupted=ids[0]!

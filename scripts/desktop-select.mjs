@@ -10,7 +10,7 @@ if (!candidatePath || !bundlePath || !output || extra.length)
 let receipt
 if (candidatePath === '--verify') {
   receipt = JSON.parse(await readFile(bundlePath, 'utf8'))
-  assert.ok(receipt.updated?.executionId, 'Only an accepted update can be verified')
+  assert.ok(receipt.selected && (!receipt.candidate.instanceId || receipt.updated?.executionId), 'Only an accepted update can be verified')
 } else {
 const candidate = JSON.parse(await readFile(candidatePath, 'utf8'))
 const before = await snapshot()
@@ -26,11 +26,11 @@ const original = before['/preparations'].items.find(item => item.root === previo
 // still have to pass the platform's ordinary compatibility checks.
 assert.ok(original, 'The original preparation must remain retained')
 const instance = before['/instances?limit=128'].items.find(item => item.id === candidate.instanceId)
-assert.ok(instance, 'The explicitly selected conversation must still exist')
-const settings = await request('/instances/' + encodeURIComponent(instance.id) + '/settings')
-const instanceOriginal = before['/preparations'].items.find(item => item.root === settings.preparation)
+assert.ok(!candidate.instanceId || instance, 'The explicitly selected conversation must still exist')
+const settings = instance ? await request('/instances/' + encodeURIComponent(instance.id) + '/settings') : undefined
+const instanceOriginal = settings ? before['/preparations'].items.find(item => item.root === settings.preparation) : original
 assert.ok(instanceOriginal, 'The conversation preparation must remain retained')
-assert.deepEqual(instanceOriginal.installation.permissions, settings.permissions)
+if (settings) assert.deepEqual(instanceOriginal.installation.permissions, settings.permissions)
 receipt = {at: new Date().toISOString(), candidate, before, settings, stage: 'reviewed-input'}
 await writeFile(output, JSON.stringify(receipt, null, 2), {flag: 'wx', mode: 0o600})
 const save = async (stage, values) => {
@@ -52,7 +52,7 @@ const instancePrepared = instanceOriginal.root === original.root ? prepared : aw
   ...(instanceOriginal.installation.connections ? {connections: instanceOriginal.installation.connections} : {}),
 })
 assert.equal(instancePrepared.available, true)
-assert.deepEqual(instancePrepared.installation.permissions, settings.permissions)
+assert.deepEqual(instancePrepared.installation.permissions, settings?.permissions ?? original.installation.permissions)
 await save('conversation-prepared', {instancePrepared})
 const selectionPath = '/installations/' + encodeURIComponent(previous.id)
 const selectionInput = {version: previous.version, root: prepared.root}
@@ -60,12 +60,14 @@ const selectionReview = await request(selectionPath, {...selectionInput, dryRun:
 await save('selection-reviewed', {selectionReview})
 const selected = await request(selectionPath, {...selectionInput, review: selectionReview.review})
 await save('selected', {selected})
+if (instance) {
 const updatePath = '/instances/' + encodeURIComponent(instance.id) + '/update'
 const updateInput = {executionId: instance.executionId, preparation: instancePrepared.root}
 const updateReview = await request(updatePath, {...updateInput, dryRun: true})
 await save('conversation-reviewed', {updateReview})
 const updated = await request(updatePath, {...updateInput, review: updateReview.review})
 await save('conversation-updated', {updated})
+}
 }
 const {candidate, before, settings, prepared, instancePrepared, selected, updated} = receipt
 const previous = candidate.previous, instance = {id: candidate.instanceId}
@@ -83,12 +85,14 @@ configuration.configuration.packages = configuration.configuration.packages.map(
 configuration.versions[previous.id] = selected.version
 assert.deepEqual(after['/resources/configuration'], configuration)
 assert.deepEqual(after['/installations'].selections.find(item => item.id === previous.id), selected)
-assert.equal(after['/instances?limit=128'].items.find(item => item.id === instance.id)?.executionId, updated.executionId)
-const nextSettings = await request('/instances/' + encodeURIComponent(instance.id) + '/settings')
-assert.equal(nextSettings.preparation, instancePrepared.root)
-assert.deepEqual(nextSettings.permissions, settings.permissions)
+const nextSettings = candidate.instanceId ? await request('/instances/' + encodeURIComponent(instance.id) + '/settings') : undefined
+if (nextSettings) {
+  assert.equal(after['/instances?limit=128'].items.find(item => item.id === instance.id)?.executionId, updated.executionId)
+  assert.equal(nextSettings.preparation, instancePrepared.root)
+  assert.deepEqual(nextSettings.permissions, settings.permissions)
+} else assert.deepEqual(after['/instances?limit=128'], before['/instances?limit=128'], 'Selection alone cannot open or change conversations')
 assert.deepEqual(after['/resources/usage'], before['/resources/usage'], 'Source activation cannot dispatch paid work')
 Object.assign(receipt, {stage: 'verified', after, nextSettings})
 await writeFile(output, JSON.stringify(receipt, null, 2), {flag: candidatePath === '--verify' ? 'wx' : 'w', mode: 0o600})
 console.log(JSON.stringify({stage: receipt.stage, artifact: after.artifact, preparation: instancePrepared.root, defaultPreparation: prepared.root,
-  instance: instance.id, execution: updated.executionId, permissions: nextSettings.permissions.length}))
+  instance: instance.id, execution: updated?.executionId, permissions: (nextSettings?.permissions ?? prepared.installation.permissions).length}))

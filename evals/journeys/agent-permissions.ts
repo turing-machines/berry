@@ -15,7 +15,7 @@ import {accountService} from '../fixtures/account-service.ts'
 export default async function run(session: DesktopSession) {
   assert.equal(process.platform, 'win32')
   const packaged = await import(pathToFileURL(join(dirname(process.execPath), '../host/adapters/code/javascript.ts')).href)
-  const f = await agentPermissionsFixture(undefined, 180000, new packaged.JavaScript()), peer = await accountService()
+  const f = await agentPermissionsFixture(undefined, 180000, new packaged.JavaScript(), undefined, 120), peer = await accountService()
   Object.assign(peer.state, {registered: true, verified: true, password: 'controlled-permissions-password', name: 'Permission evaluator'})
   const vault = new SecretVault('vault', join(session.profile, 'permissions-vault')), secrets = new Secrets(f.machine.state!, vault.storeIdentity)
   secrets.admit('vault', 'Isolated permissions vault', vault)
@@ -40,8 +40,12 @@ export default async function run(session: DesktopSession) {
     }, async name => {await session.evidence.save(name, await session.page.screenshot({fullPage: true}), 'image/png')})
     const instances = (await f.agents.instances()).items.length
     assert.deepEqual({effects: f.effects, instances, errors}, {effects: ['balance'], instances: 1, errors: []})
+    const nested = f.machine.executions.filter(execution => execution.target.definition.name === 'call_provider')
+    assert.ok(nested.some(execution => execution.parentCallId && execution.calls.some(call => call.target?.id === 'higgsfield.mcp' && call.dispatched)),
+      'A user grant reaches the undeclared provider two calls inside the workflow')
     assert.match(JSON.stringify(f.requests[2].messages), /Keep my NOCTURNE website/)
     await session.evidence.json('result', {effects: f.effects, instances, errors, provider: 'controlled', requests: f.requests.length,
+      nestedCalls: nested.map(execution => ({id: execution.id, parentCallId: execution.parentCallId, permissions: execution.permissions})),
       settings: await f.agents.settings(f.id)})
   } finally {
     try {await session.evidence.save('permission-history.bundle', await f.machine.export(), 'application/json'); await session.capture()}

@@ -48,6 +48,6 @@ export function Modal({title, close, children, edge, wide, fullscreen}: DialogPr
       const rect = event.currentTarget.getBoundingClientRect()
       if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) close()
     }}}>
-    <div style={{display: 'flex', flexDirection: 'column', height: fullscreen ? '100%' : undefined, maxHeight: 'inherit'}}>{children}</div>
+    <div style={{display: 'flex', flexDirection: 'column', minHeight: 0, height: fullscreen ? '100%' : undefined, maxHeight: 'inherit'}}>{children}</div>
   </dialog>
 }

@@ -5,6 +5,11 @@ import { closure } from './closure.ts'
 export type Reference = Readonly<{ $ref: string }>
 const pattern = /^sha256:[0-9a-f]{64}$/
 
+export class UnresolvedContentReference extends Error {
+  readonly ref: string
+  constructor(ref: string) { super(`Unresolved content reference: ${ref}`); this.ref = ref }
+}
+
 export function reference(ref: string): Reference {
   if (!pattern.test(ref)) throw new Error('Invalid content reference')
   return Object.freeze({ $ref: ref })
@@ -38,7 +43,7 @@ export function prepareValues(values: readonly Json[], has: (ref: string) => boo
   })), available = new Set(refs)
   const edges = supplied.map(value => references(value))
   for (const children of edges) for (const ref of children) {
-    if (!available.has(ref) && !has(ref)) throw new Error(`Unresolved content reference: ${ref}`)
+    if (!available.has(ref) && !has(ref)) throw new UnresolvedContentReference(ref)
   }
   return Object.freeze({ refs, values: supplied, edges, sizes: Object.freeze(sizes), encodings: Object.freeze(encodings) })
 }

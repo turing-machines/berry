@@ -127,6 +127,18 @@ for read-only commands: npm's installed host hook also guards the `eval` lifecyc
 The detailed scenario recipes follow. Their specialized inputs and evidence
 limits still apply.
 
+Independent qualifications and isolated desktop experiments run concurrently under
+the shared workload host. There is no implicit `eval-laptop` or `windows-desktop`
+execution mutex. Each experiment retains the desktop cache with its own use lease;
+cleanup and repair still respect those leases, and cache preparation retains its
+writer lock. Each trial owns its profile, ports, Playwright connection and Windows
+Job. An explicit `--resource` still serializes a genuinely shared device or account.
+Installing into one destination retains the deployment owner's writer exclusion;
+installation preparation must not reserve every isolated test application.
+`waiting-for-resource` means an explicit resource was requested; `preparing-desktop`
+means the artifact cache is being verified or populated. CPU admission and thermal
+backoff remain the workload host's separate decision.
+
 ## Interaction ownership
 
 `interaction-observation.ts` runs the shipped Assistant with live Grok 4.7 (default), Luna or Opus
@@ -1383,15 +1395,14 @@ file through `exec` (`/tmp/berry-eval-uiuCVY`). Two mechanisms follow from that:
 An external desktop artifact needs its own captured build identity; a source
 digest does not identify a separately built executable.
 
-Use the same `--resource eval-laptop` in both Codex sessions to serialize heavy
-work on this computer. A second owner waits within the configured allowance,
-without stealing or terminating the first session's work. After an unclean supervisor
-exit, verify the recorded owner has stopped before removing that lease. Separate
-worktrees protect source changes; separate trials protect machine data. Neither
-alone reserves the user's desktop or bounds total provider spending.
-Named leases share the common Git directory across worktrees. Desktop leases
-share a physical Windows directory across WSL and native Windows. They are not
-a distributed lock service between remote hosts.
+The workload host bounds aggregate CPU and memory across sessions. Do not add a
+blanket `eval-laptop` lease for independent work. Use `--resource <name>` only for
+a specific shared device, account or mutable service; a second owner then waits
+without stealing the first session's work. After an unclean supervisor exit,
+verify the recorded owner has stopped before removing that lease. Separate
+worktrees protect source changes; separate trials protect machine data. Provider
+budgets remain separate. Named leases share the common Git directory across
+worktrees; they are not a distributed lock service between remote hosts.
 
 ## Test and evaluation diagnostics
 
@@ -1749,18 +1760,18 @@ unique profile, database, workspace, request namespace and output directory.
 Desktop ports are assigned dynamically. Do not share the user's machine or a
 writable client profile between sessions.
 
-Windows UI runs automatically queue on one physical Windows resource, shared by
-WSL and native Windows. Named resources such as `--resource eval-laptop` queue in
-the repository's common Git directory, shared by its worktrees. The waiting
+Windows UI runs use independent applications and do not reserve the whole desktop.
+Explicit named resources queue in the repository's common Git directory, shared
+by its worktrees. The waiting
 allowance defaults to four hours; `--resource-wait-ms 0` requests fail-fast.
 Cancellation never steals another evaluator's lease. An interrupted supervisor
 can leave a stale lease; inspect its recorded owner/trial and verify termination
 before manually removing that specific lease. There is no unsafe PID-only
 automatic reclamation across operating systems.
 
-Lightweight API scenarios can run concurrently. Serialize heavy builds/checks
-and paid workloads on this laptop. A common resource lease also avoids quota
-contention being mistaken for a model or machine regression. One session owns
+API scenarios, desktop tests and independent builds/checks can run concurrently
+under the workload host. Reserve only an actual shared service or device when
+its contention would invalidate the measurement. One session owns
 a shared harness change; commit it separately and let the other adopt that commit
 between trials. Do not edit the other worktree or hot-update its active snapshot.
 After combining fixes, rerun affected scenarios on the combined revision.

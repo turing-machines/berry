@@ -133,9 +133,9 @@ must select eligible provider Tools and grant `<installation>.mcp`; a new or
 explicitly reviewed agent preparation must capture that permission. `tools: []`
 continues to mean discovery only. Do not silently rewrite that saved policy.
 
-Native request/stream agents can declare `load_tool` with an explicit `allow`
-selection (for example `allow: [higgsfield.mcp]`, using the actual installation
-ID), discover the installed Tool
+Native tool-capable request/stream agents receive the workflow's `load_tool`
+automatically, including nested routines. Authors need no provider inventory.
+They discover the installed Tool
 through `get_machine`, and load its exact already-permitted interface. They then
 call `list`, read the provider's actual catalog and permitted names, and invoke
 the chosen operation with its exact catalog token and JSON arguments. Slow calls

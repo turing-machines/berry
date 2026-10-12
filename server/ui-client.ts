@@ -50,6 +50,7 @@ export const uiClient = uiContext + `;(() => {
     events: (options = {}) => send({...options, operation: 'ag_ui'}),
     openReference: reference => send({operation: 'open_reference', reference}),
     conversationSettings: () => send({operation: 'conversation_settings'}),
+    openConversationAccess: () => send({operation: 'open_conversation_access'}),
     configureConversation: (version, permissions) => send({operation: 'configure_conversation', version, permissions}),
     fileURL: (interactionId, root) => {
       if (!/^ui:[a-f0-9]{64}$/.test(interactionId) || !/^sha256:[a-f0-9]{64}$/.test(root)) throw Error('Invalid UI output file');

@@ -25,8 +25,8 @@ export function Message({ value, mine, provisional = false, onOpen, renderSurfac
     ? <Message key={index} value={item.text} mine={false} onOpen={onOpen} />
     : <View key={index}>{renderSurface!(item, index)}</View>)}</View>
   const media = parts.filter((part): part is MediaPart => !('text' in part))
-  return <View style={{ alignSelf: mine ? 'flex-end' : 'flex-start', maxWidth: '88%', gap: 6, minWidth: media.length ? 230 : 0, opacity: mine && provisional ? 0.72 : 1 }}>
-    {!!text && <View testID="message-bubble" style={{ maxWidth: 640, alignSelf: mine ? 'flex-end' : 'flex-start', borderRadius: 18, ...(mine ? { borderBottomRightRadius: 5 } : { borderBottomLeftRadius: 5 }),
+  return <View style={{ alignSelf: mine ? 'flex-end' : 'flex-start', maxWidth: mine ? '88%' : '80%', gap: 6, minWidth: media.length ? 230 : 0, opacity: mine && provisional ? 0.72 : 1 }}>
+    {!!text && <View testID="message-bubble" style={{ maxWidth: mine ? 640 : '100%', alignSelf: mine ? 'flex-end' : 'flex-start', borderRadius: 18, ...(mine ? { borderBottomRightRadius: 5 } : { borderBottomLeftRadius: 5 }),
       paddingHorizontal: 14, paddingVertical: 9, backgroundColor: mine ? color.bubbleOut : color.bubbleIn }}>
       {mine ? <Text selectable style={{ fontSize: 15, lineHeight: 23, color: color.bubbleOutInk }}>{text}</Text> : <Prose text={text} />}
     </View>}

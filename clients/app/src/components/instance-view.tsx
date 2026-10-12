@@ -26,7 +26,7 @@ import {Dialog} from '../platform/dialog'
 import {ActionMenu} from '../platform/action-menu'
 import {serviceHasView, Views, type InterfaceChoice, type InterfaceView} from '../views.ts'
 import {ConversationFeed} from './conversation-feed.tsx'
-import {ConversationAccessView} from './conversation-access.tsx'
+import {useConversationAccess} from './conversation-access.tsx'
 import {componentViewReference, componentViewUnavailable, offerReference, offerUnavailable, resolveComponentView, resolveOffer, serviceUnavailable,
   type ComponentViewReference} from '../presentation.ts'
 import {formats} from '../platform/site-support'
@@ -136,7 +136,7 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
   const [presentationError,setPresentationError]=useState('')
   const [update, setUpdate] = useState<ConversationUpdate>()
   const [updating, setUpdating] = useState(false)
-  const [accessOpen, setAccessOpen] = useState(false)
+  const openAccess = useConversationAccess()
   const installed = state.agents?.find(item => item.id === state.instances?.find(item => item.id === instanceId)?.agentId)
   const updateConnections = async (proposal?: ConversationUpdate) => {
     if (!instanceId || !state.executionId || !installed?.selection?.preparation || updating) return
@@ -275,8 +275,8 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
       ...(environment.presentation.shortcut ? [{label: 'Save agent shortcut', icon: 'download-outline' as const, onPress: shortcut}] : []),
     ] : [],
     [
-      ...(conversation && instanceId && !state.work ? [{label: 'Conversation Tool access', icon: 'key-outline' as const,
-        disabled: state.status !== 'connected', onPress: () => setAccessOpen(true)}] : []),
+      ...(conversation && target?.kind === 'instance' && openAccess ? [{label: 'Conversation Tool access', icon: 'key-outline' as const,
+        disabled: state.status !== 'connected', onPress: () => openAccess(target)}] : []),
       ...(manage && !state.work ? [{label: 'Agent settings', icon: 'options-outline' as const, onPress: manage}] : []),
       ...(installed?.available && state.execution?.outcome ? [{label: updating ? 'Checking connections…' : 'Update conversation connections', icon: 'refresh-outline' as const,
         disabled: updating || state.status !== 'connected', onPress: () => {void updateConnections()}}] : []),
@@ -297,10 +297,6 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
       floating={(!openAgent || auxiliary) && <Button label={auxiliary ? 'Hide auxiliary panel' : 'Show auxiliary panel'} icon={auxiliary ? 'close-outline' : 'reader-outline'} compact selected={!!auxiliary}
         onPress={() => setPanel(auxiliary ? undefined : lastPanel.current ?? {type: interfaceCount || choice ? 'interface' : 'activity'})} />}>
     <FocusRegion focus={() => {focus?.(); setPanelFocused(false)}}>
-    {accessOpen && active && instanceId && state.machineId && state.generation !== undefined && <Dialog title="Conversation Tool access" close={() => setAccessOpen(false)}>
-      <ConversationAccessView key={`${state.machineId}/${state.generation}/${instanceId}`} api={api} instanceId={instanceId}
-        machineId={state.machineId} generation={state.generation} />
-    </Dialog>}
     {update && <Dialog title="Update conversation connections" close={() => {if (!updating) setUpdate(undefined)}}>
       <Text style={{color: color.ink, lineHeight: 22}}>Use this agent's selected connections in the same conversation. Your messages and saved data stay. Instructions and permissions must match. Nothing runs until you send a message.</Text>
       <Button label={updating ? 'Updating…' : 'Use selected connections'} primary disabled={updating} onPress={() => {void updateConnections(update)}} />

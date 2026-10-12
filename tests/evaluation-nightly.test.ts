@@ -263,7 +263,8 @@ test('four concurrent trials retain independent evidence and failures while reac
   assert.equal(report.status, 'completed', report.reason)
   assert.equal(report.peakActive, 4)
   assert.deepEqual(report.active, [])
-  assert.deepEqual(report.trials.map(item => item.status), ['pass', 'fail', 'error', 'error', 'error', 'inconclusive', 'error', 'pass'])
+  assert.deepEqual(report.trials.map(item => item.status), ['pass', 'fail', 'error', 'error', 'error', 'inconclusive', 'error', 'pass'],
+    JSON.stringify(report.trials.map(item => ({id: item.id, status: item.status, reason: item.reason}))))
   const first = report.trials.slice(0, 4)
   assert.ok(Math.max(...first.map(item => Date.parse(item.started!))) < Math.min(...first.map(item => Date.parse(item.finished!))))
   for (const trial of report.trials) assert.equal(await readFile(join(trial.directory, 'workspace/owned.txt'), 'utf8'), trial.directory)
