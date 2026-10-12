@@ -185,7 +185,7 @@ tools: [load]
 export default (input,tools)=>tools.load({from:input})`}],'read',[],["machine.ui.publish"])
   const readRoot=await machine.prepare(readBytes,["machine.ui.publish"])
   const previousReader=machine.installations.find(item=>item.root===readRoot)!.installation
-  assert.ok(previousReader.exports.every(entry=>!entry.permissions.includes('machine.ui.publish')))
+  assert.ok(previousReader.exports.every(entry=>entry.permissions.includes('machine.ui.publish')), 'Nested work retains its admitted workflow authority')
   const input={format:'json-render',title:'Original',fallback:'Original',document:{catalogId:catalog.descriptor.id,catalogVersion:catalog.descriptor.version,
     spec:{root:'root',state:{},elements:{root:{type:'Card',props:{title:'Original catalog'}}}}}}
   const limits=()=>({calls:12,steps:40,concurrency:2,deadline:Date.now()+30000})
@@ -203,6 +203,7 @@ export default (input,tools)=>tools.load({from:input})`}],'read',[],["machine.ui
   const readOutcome=await machine.run(reading)
   assert.equal(readOutcome.status,'completed',JSON.stringify(readOutcome))
   assert.equal((readOutcome.content as {address:string}).address,originalDocumentation)
+  assert.equal(machine.inspect(reading).calls.some(call=>call.target?.id==='machine.ui.publish'),false, 'Reading the catalog never invokes its publisher')
   assert.equal(address((readOutcome.content as {value:Json}).value),originalDocumentation)
   assert.deepEqual(machine.installations.find(item=>item.root===root)!.installation,previous)
   assert.deepEqual(machine.inspect(id),observed)

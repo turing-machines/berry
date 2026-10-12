@@ -60,14 +60,15 @@ for (const imported of [false, true]) test(`source Tool selection bounds nested 
     assert.equal(result.outcome.status, 'completed', JSON.stringify(result.outcome))
     const value = result.outcome.content as {read: number; refused: {error: string}; forged: boolean}
     assert.equal(value.read, reads)
-    assert.match(value.refused.error, /outside this source/)
+    assert.match(value.refused.error, /outside the admitted workflow permissions/)
     assert.equal(value.forged, false, 'Knowing a sibling interface name cannot grant it')
     const child = machine.executions.filter(item => item.target.definition.name === 'reader').at(-1)!
     assert.ok(child, 'The witness must execute an ordinary nested reader')
     const view = machine.inspect(child.id)
     assert.ok(executionPermissions(view).includes('files.read'))
     assert.equal(executionPermissions(view).includes('files.publish'), false)
-    assert.equal(view.calls.some(call => call.target?.id === 'files.publish'), false)
+    assert.deepEqual(view.calls.filter(call => call.target?.id === 'files.publish').map(call => call.outcome?.status), ['failed'],
+      'Control retains the denied forged proposal without invoking the resource')
   }
   await inspectRead()
   assert.equal(reads, 1)
