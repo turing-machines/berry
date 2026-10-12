@@ -83,6 +83,19 @@ test('retained authoring guidance is exact prompt data, not a runtime dialect or
   assert.throws(() => loadComposition(ref => memory.get(ref), root, catalog, [], grants, undefined, true, new Map(), new Map([[address(capture), capture]])), /Invalid retained native environment/)
 })
 
+test('changing model preference refuses an old preparation without crashing host construction', () => {
+  const connections = ['openrouter-gpt-6-luna', 'openrouter-grok-4.7']
+  const catalog = (preference: readonly string[]) => models(catalogText, {openrouter: 'fixture'},
+    async () => {throw new Error('No inference during preference selection')}, undefined, undefined, preference)
+  const {memory, root} = importBundle(buildComposition([model('Keep the captured model exact.')], 'main'))
+  const initial = loadComposition(ref => memory.get(ref), root, catalog(connections), [], connections)
+  const captures = new Map(initial.captures!.map(value => [address(value), value]))
+  assert.throws(() => loadComposition(ref => memory.get(ref), root, catalog([...connections].reverse()), [], connections,
+    undefined, true, new Map(), captures), {name: 'UnavailableBinding', message: 'Installed resource is unavailable or changed: openrouter-gpt-6-luna'})
+  assert.deepEqual(loadComposition(ref => memory.get(ref), root, catalog(connections), [], connections,
+    undefined, true, new Map(), captures).captures, initial.captures)
+})
+
 test('native build resolves language constructs and preserves environment tags without looking up values', () => {
   const bytes = sourceBytes(), { memory, root } = importBundle(bytes)
   const built = readComposition(ref => memory.get(ref), root)
