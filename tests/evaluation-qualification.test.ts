@@ -6,6 +6,7 @@ import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {qualify} from '../evals/qualification.ts'
 import {snapshot} from '../evals/snapshot.ts'
+import {testFiles} from '../scripts/test-files.ts'
 
 test('qualification retains an original check failure and never proceeds to a build or scenario', async t => {
   const root = await mkdtemp(join(tmpdir(), 'berry-qualification-test-'))
@@ -53,6 +54,17 @@ test('qualification retains an original check failure and never proceeds to a bu
   t.after(() => rm(missing.directory, {recursive: true, force: true}))
   assert.match(missing.report.error!, /Declare the suite tests/)
   assert.equal(missing.report.steps.some(step => step.name === 'check'), false, 'Missing scope cannot silently dispatch a full check')
+  const shard = process.env.BERRY_TEST_SHARD
+  try {
+    process.env.BERRY_TEST_SHARD = '1/2'
+    const partial = await qualify({root, suite: 'selection.json', check: 'full', signal: new AbortController().signal})
+    t.after(() => rm(partial.directory, {recursive: true, force: true}))
+    assert.match(partial.report.error!, /unset BERRY_TEST_SHARD/)
+    assert.equal(partial.report.steps.length, 0, 'A shard cannot qualify incomplete coverage or incur build work')
+  } finally {
+    if (shard === undefined) delete process.env.BERRY_TEST_SHARD
+    else process.env.BERRY_TEST_SHARD = shard
+  }
 })
 
 test('continuation reuses an exact successful check and preserves failed build attempts', async t => {
@@ -91,28 +103,48 @@ test('continuation reuses an exact successful check and preserves failed build a
   assert.equal(await readFile(counter, 'utf8'), 'check\n', 'Changed captures cannot reuse or restart qualification')
 })
 
-test('full regression follows passing journeys and a failed journey never starts it', async t => {
+test('full qualification checks each file once, after passing journeys, and resumes without replay', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-qualification-order-'))
   let passed = false
   t.after(() => passed ? rm(directory, {recursive: true, force: true}) : console.error('Qualification fixture evidence: ' + directory))
   const {directory: root} = await snapshot(process.cwd(), join(directory, 'input'))
   const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
-  manifest.scripts = {check: 'node -e "process.exit(0)"', test: 'node -e "console.log(\'FULL_REGRESSION\')"'}
+  manifest.scripts = {check: 'node check.mjs', test: 'node check.mjs'}
   await writeFile(join(root, 'package.json'), JSON.stringify(manifest))
+  await writeFile(join(root, 'check.mjs'), `console.log('TEST_FILES ' + JSON.stringify(process.argv.slice(2)))`)
+  const inventory = testFiles(root)
+  const files = async (log: string) => JSON.parse((await readFile(log, 'utf8')).split('\n').find(line => line.startsWith('TEST_FILES '))!.slice(11)) as string[]
   const git = (...args: string[]) => execFileSync('git', args, {cwd: root, stdio: 'pipe'})
   git('init', '-q'); git('add', '.')
   git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture')
-  for (const mode of ['fail', 'pass']) {
+  for (const mode of ['fail', 'pass', 'all']) {
+    const selected = mode === 'all' ? inventory : ['tests/evaluation-suite.test.ts']
     await writeFile(join(root, 'selection.json'), JSON.stringify({description: 'Ordered checks',
-      tests: ['tests/evaluation-suite.test.ts'], cases: [{scenario: 'evals/fixtures/lifecycle.ts', input: {mode}}]}))
+      tests: selected, cases: [{scenario: 'evals/fixtures/lifecycle.ts', input: {mode: mode === 'fail' ? 'fail' : 'pass'}}]}))
     const {report} = await qualify({root, suite: 'selection.json', check: 'full', directory: join(directory, mode), signal: new AbortController().signal})
     const diagnostics = report.experiment ? await readFile(join(report.experiment, 'experiment.json'), 'utf8').catch(() => '') : ''
-    assert.equal(report.status, mode === 'pass' ? 'pass' : 'error', report.error + '\n' + diagnostics)
+    assert.equal(report.status, mode === 'fail' ? 'error' : 'pass', report.error + '\n' + diagnostics)
+    const checked = await files(report.steps.find(step => step.name === 'check')!.log!)
+    assert.deepEqual(checked, selected)
     const names = report.steps.map(step => step.name)
     if (mode === 'fail') assert.equal(names.includes('full-check'), false)
     else {
       assert.ok(names.indexOf('full-check') > names.indexOf('scenarios'))
-      assert.match(await readFile(report.steps.find(step => step.name === 'full-check')!.log!, 'utf8'), /FULL_REGRESSION/)
+      const full = report.steps.find(step => step.name === 'full-check')!
+      const remaining = full.log ? await files(full.log) : []
+      assert.deepEqual(remaining, full.tests)
+      assert.deepEqual([...checked, ...remaining].sort(), inventory, 'All files are executed exactly once')
+      if (mode === 'all') assert.equal(full.log, undefined, 'Empty complement cannot start bare npm test')
+      else {
+        const resumed = await qualify({root, suite: 'selection.json', resume: join(directory, mode), directory: join(directory, 'resumed'), signal: new AbortController().signal})
+        assert.equal(resumed.report.status, 'pass', resumed.report.error)
+        assert.equal(resumed.report.experiment, undefined, 'Passing journeys are reused')
+        for (const name of ['check', 'full-check']) {
+          const step = resumed.report.steps.find(step => step.name === name)!
+          assert.equal(step.reusedFrom, join(directory, mode))
+          assert.equal(step.log, undefined, 'Passing checks do not spawn again')
+        }
+      }
     }
   }
   passed = true

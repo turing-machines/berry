@@ -1,6 +1,6 @@
 {
   "description": "Verify the packaged output of the local build pipeline and the controlled response journey's independent evidence collection. No live models or user profile are used.",
-  "tests": ["tests/build-cache.test.ts", "tests/evaluation-cache.test.ts", "tests/evaluation-qualification.test.ts", "tests/evaluation-suite.test.ts", "tests/evaluation-harness.test.ts", "tests/ui-catalog-build.test.ts", "tests/desktop.test.ts", "tests/terminal-bench.test.ts", "tests/agent-builder.test.ts", "tests/agent-builder-flow.test.ts", "tests/native-authoring.test.ts", "tests/workload-host.test.ts"],
+  "tests": ["tests/build-cache.test.ts", "tests/test-runner.test.ts", "tests/evaluation-cache.test.ts", "tests/evaluation-qualification.test.ts", "tests/evaluation-suite.test.ts", "tests/evaluation-harness.test.ts", "tests/ui-catalog-build.test.ts", "tests/desktop.test.ts", "tests/terminal-bench.test.ts", "tests/agent-builder.test.ts", "tests/agent-builder-flow.test.ts", "tests/native-authoring.test.ts", "tests/workload-host.test.ts"],
   "cases": [
     {"scenario": "evals/scenarios/desktop-smoke.ts"},
     {"scenario": "evals/scenarios/response-interruption.ts"}

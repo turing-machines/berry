@@ -11,9 +11,10 @@ import {identity, type ProcessIdentity} from './nightly/process.ts'
 import {alive} from './nightly/process.ts'
 import {fingerprint, buildEnvironment} from '../scripts/build-cache.ts'
 import {lease} from './lease.ts'
+import {testFiles} from '../scripts/test-files.ts'
 
 type Step = {name: string; started: string; elapsedMs?: number; status: 'running' | 'pass' | 'error';
-  log?: string; pid?: number; code?: number | null; signal?: string | null; error?: string; reusedFrom?: string}
+  log?: string; pid?: number; code?: number | null; signal?: string | null; error?: string; reusedFrom?: string; tests?: readonly string[]}
 export type Qualification = {status: 'running' | 'pass' | 'fail' | 'error' | 'interrupted'; started: string; finished?: string;
   owner?: ProcessIdentity;
   resumedFrom?: string; toolchain?: string;
@@ -76,6 +77,7 @@ export async function qualify(options: {root: string; suite: string; directory?:
   await save()
   try {
     if (process.platform !== 'linux') throw new Error('Local qualification currently requires the guarded Linux/WSL host')
+    if (process.env.BERRY_TEST_SHARD !== undefined) throw new Error('Qualification requires its complete test selection; unset BERRY_TEST_SHARD')
     report.owner = await identity()
     const previous: Qualification | undefined = options.resume
       ? JSON.parse(await readFile(join(resolve(options.resume), 'qualification.json'), 'utf8')) : undefined
@@ -136,6 +138,7 @@ export async function qualify(options: {root: string; suite: string; directory?:
       fingerprint(source.directory, ['package-lock.json', 'clients/app/package-lock.json', 'clients/ui-kit/package-lock.json',
         ...(source.dependencies ?? []).map(path => join(path, '.package-lock.json'))].flat())]))
     await step('check', async entry => {
+      entry.tests = report.check!.tests
       if (previous && previous.toolchain === report.toolchain && previous.steps.some(step => step.name === 'check' && step.status === 'pass')) {
         entry.reusedFrom = report.resumedFrom!; return
       }
@@ -201,13 +204,14 @@ export async function qualify(options: {root: string; suite: string; directory?:
           reportHash: digest(await readFile(join(trial.directory, 'report.json')))})
       if (result.status !== 'pass') throw new Error('Scenario qualification failed; inspect ' + experiment)
     })
-    // A release-wide regression run comes after the selected real journeys.
-    // Broken fixtures/cache/setup fail before paying for every platform test.
+    // Complete coverage is the union of the selected check and its complement.
+    // An empty complement must never dispatch bare npm test (which runs all).
     if (report.check.scope === 'full' && report.check.tests.length) await step('full-check', async entry => {
+      entry.tests = testFiles(source.directory).filter(path => !report.check!.tests.includes(path))
       if (previous?.toolchain === report.toolchain && previous?.steps.some(step => step.name === 'full-check' && step.status === 'pass')) {
         entry.reusedFrom = report.resumedFrom!; return
       }
-      await command(entry, source.directory, [npm, 'test'])
+      if (entry.tests.length) await command(entry, source.directory, [npm, 'test', '--', ...entry.tests])
     })
     await step('final-integrity', async () => {
       await verifySource(source)

@@ -34,12 +34,28 @@ owned `DesktopSession`, without tray searching.
 
 Maintained suites declare explicit test files. This selection is reviewed scope,
 not automatic change-impact analysis or a full-platform pass. Use the suite that
-covers the changed behavior; add missing witnesses there. `--check full` adds the
-complete regression run **after** the journeys, so broken fixtures and cache setup
+covers the changed behavior; add missing witnesses there. `--check full` checks the
+remaining platform test files **after** the journeys, so broken fixtures and cache setup
 fail first. `npm run check` still means all platform tests. A new qualification
 without declared tests refuses before execution; use `--check full` explicitly
 when the whole platform is the intended scope. The plan/report exposes the selection.
+Packaging or delivery alone does not require `--check full`. Name the affected
+cross-platform invariant before selecting it; a scoped pass cannot be advertised
+as equivalent to running every platform test. Full mode partitions the same test
+inventory as `npm test`: selected files run before the journeys, their complement
+afterwards. The report records each step's files; no file runs twice. An empty
+complement launches no command. Qualification refuses `BERRY_TEST_SHARD`, which
+would silently omit tests from its declared coverage; sharding remains available
+for standalone `npm test` runs.
 Do not expand an unrelated model/configuration change into hosted-state migration.
+
+`npm test` shares Node's [module compilation cache](https://nodejs.org/api/module.html#module-compile-cache)
+between its workers and their CLI subprocesses. This reuses compilation, never
+test outcomes or machine state. A fresh temporary cache belongs to the invocation
+and is removed on exit; an explicit `NODE_COMPILE_CACHE` remains caller-owned.
+`NODE_DISABLE_COMPILE_CACHE=1` disables it. V8 coverage runs disable compilation
+caching automatically, preserving coverage precision. Worker and host resource
+limits are unchanged.
 
 `resume` creates a new attempt and retains the original report. It verifies the
 frozen source, toolchain/dependency locks, packaged artifact and completed trial
