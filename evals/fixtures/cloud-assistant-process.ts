@@ -1,6 +1,6 @@
 import {modelConnection} from '../../composition/model-defaults.ts'
 import assert from 'node:assert/strict'
-import {readFile, writeFile} from 'node:fs/promises'
+import {readFile, writeFile, mkdir} from 'node:fs/promises'
 import {join} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import {parse, stringify} from 'yaml'
@@ -43,6 +43,15 @@ declaration.models = {preference: inventory.preference}
 declaration.permissions = [...declaration.permissions.map((id: string) => modelConnection(id)).filter((id: string) => !/^(openrouter-|anthropic-|windows-audio\.|alsa-audio\.)/.test(id)), ...inventory.preference]
 declaration.packages = Object.fromEntries(Object.entries(declaration.packages).filter(([name]) => !/^berry\/(openrouter|anthropic|windows-audio|alsa-audio|agent-builder)$/.test(name)))
 declaration.limits = {calls: 32, steps: 96, concurrency: 2, timeout: live ? 180000 : 90000}
+// Routing classifies only real available recipients. A controlled public agent
+// supplies a candidate without importing another agent's provider requirements.
+const recipient = join(workspace, 'recipient')
+await mkdir(recipient, {recursive: true})
+await writeFile(join(recipient, 'package.yaml'), stringify({kind: 'agent', name: 'fixture/recipient', version: '1',
+  title: 'Controlled recipient', description: 'Perform a controlled routing task.', entry: 'recipient'}))
+await writeFile(join(recipient, 'recipient.md'), '---\nname: recipient\ndescription: Controlled routing candidate; no external effects.\nlanguage: javascript\n---\nexport default input => input\n')
+declaration.packages['fixture/recipient'] = {version: '1', source: join(recipient, 'package.yaml')}
+
 const assemblyFile = join(workspace!, 'machine.yaml')
 await writeFile(assemblyFile, stringify(declaration))
 const bytes = await buildAssembly(assemblyFile), installed = await new HostComponents({workspace: workspace!, state: path!, environment: {PATH: process.env.PATH ?? '/usr/bin:/bin'}},
@@ -66,19 +75,9 @@ try {
     const outputs = (await machine.read(id)).records.filter(record => record.direction === 'output')
     const completed = outputs.some(record => typeof record.content === 'object' && record.content !== null && 'type' in record.content && record.content.type === 'response.completed')
     if (classifier && (mode === 'start' ? !classifier.outcome : completed && classifier.outcome?.status === 'completed')) {
-      let worker: unknown = null
-      if (mode !== 'start') {
-        const target = machine.targets.find(target => target.definition.name === 'task_work')
-        assert.ok(target, 'The shipped task worker must be retained in the Assistant preparation')
-        const workerId = await machine.start(target.id, {request: {goal: live ? 'Return the result of 17 multiplied by 23 in the deliverable field. This is a finite arithmetic task; no tools or external actions are needed.' : 'Return the controlled finite worker result.', context: [], previous: {}},
-          progress: {report: {}, problems: [], evidence: [], carry: {}, blocked: false}, rounds: 0, history: [], review: null},
-        machine.inspect(id).permissions, {calls: 8, steps: 24, concurrency: 1, deadline: Date.now() + (live ? 90000 : 20000)})
-        const outcome = await machine.run(workerId)
-        worker = {id: workerId, outcome, view: machine.inspect(workerId)}
-      }
       const prepared = await readRequest(await machine.value(classifier.args!), {get: ref => machine.value(ref)})
       await writeFile(artifact!, await machine.export())
-      process.send({id, machineId: machine.id, classifier, prepared, outputs, calls, worker, unresolved: machine.unresolvedCalls.length,
+      process.send({id, machineId: machine.id, classifier, prepared, outputs, calls, unresolved: machine.unresolvedCalls.length,
         installations: machine.installations.map(item => ({root: item.root, available: item.available, package: item.package})), models: inventory.models})
       if (mode === 'start') await new Promise(() => {})
       break

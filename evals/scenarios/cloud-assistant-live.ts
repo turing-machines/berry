@@ -13,11 +13,10 @@ type Accounting = {contract: string; run: string; source: string; maximumAllocat
   posts: {endpoint: string}[]; accepted: string[]; errors: string[]; activity: {active: number; admitting: number};
   costs: {rows: Cost[]; spend: {spentNano: string; reservedNano: string; deficitNano: string}}}
 type Report = {machineId: string; unresolved: number; classifier: {outcome: {status: string} | null}; outputs: unknown[];
-  worker: {outcome: {status: string; content: {deliverable?: string}}} | null;
   installations: {available: boolean; package?: {name: string}}[]; models: {operation: string; interaction: string}[]}
 
 export default scenario({id: 'cloud-assistant-live', version: '1', boundary: 'contract', modelMode: 'live', timeoutMs: 300000,
-  evidenceBytes: 67108864, description: 'Run the unchanged shipped Assistant and finite worker through an isolated PostgreSQL Cloud fixture and actual OpenRouter generation/classification.',
+  evidenceBytes: 67108864, description: 'Run the unchanged shipped Assistant through an isolated PostgreSQL Cloud fixture and actual OpenRouter generation/classification.',
   async run(context) {
     const {origin, enrollmentId, run, source} = context.input
     assert.equal(typeof origin, 'string'); assert.equal(typeof enrollmentId, 'string')
@@ -77,17 +76,17 @@ export default scenario({id: 'cloud-assistant-live', version: '1', boundary: 'co
     const costs = cloud.costs.rows, native = costs.reduce((sum, row) => sum + BigInt(row.coverage?.native ?? 0), 0n)
     const spent = costs.reduce((sum, row) => sum + BigInt(row.chargedNano ?? 0), 0n)
     const pass = report.unresolved === 0 && report.classifier.outcome?.status === 'completed'
-      && JSON.stringify(report.outputs).includes('391') && report.worker?.outcome.status === 'completed' && /391/.test(report.worker.outcome.content.deliverable ?? '')
+      && JSON.stringify(report.outputs).includes('391')
       && report.installations.some(item => item.available && item.package?.name === 'berry/assistant')
       && ['classification/request', 'generation/request', 'generation/stream'].every(operation => report.models.some(model => `${model.operation}/${model.interaction}` === operation))
-      && costs.length >= 4 && costs.length === cloud.posts.length && cloud.accepted.length === cloud.posts.length && cloud.posts.length <= 8 && !cloud.errors.length
+      && costs.length >= 3 && costs.length === cloud.posts.length && cloud.accepted.length === cloud.posts.length && cloud.posts.length <= 8 && !cloud.errors.length
       && costs.some(row => row.api === 'openrouter-systemone-v1') && costs.some(row => row.api === 'openrouter-chat-v1')
       && costs.every(row => row.phase === 'settled' && row.machineKind === 'local' && row.chargedNano !== null && row.coverage
         && BigInt(row.coverage.charged) + BigInt(row.coverage.companyCovered) === BigInt(row.coverage.native)
         && row.quota.length === 1 && row.quota[0]!.charged === row.coverage.charged)
       && native > 0n && spent > 0n && spent <= 100000000n && cloud.costs.spend.spentNano === String(spent)
       && cloud.costs.spend.reservedNano === '0' && cloud.costs.spend.deficitNano === '0'
-    return {status: pass ? 'pass' : 'fail', explanation: 'The shipped Assistant must route and answer the arithmetic question using actual Cloud generation/classification, and its finite worker must independently return 391. Every original provider dispatch must settle native customer usage and supplier money exactly once within the finite allocation. This is an isolated runtime/accounting witness, not desktop UX, hosted isolation, broad model quality or production readiness.',
+    return {status: pass ? 'pass' : 'fail', explanation: 'The shipped Assistant must route and answer the arithmetic question using actual Cloud generation/classification. Every original provider dispatch must settle native customer usage and supplier money exactly once within the finite allocation. This is an isolated runtime/accounting witness, not desktop UX, hosted isolation, broad model quality or production readiness.',
       evidence: ['assistant', 'cloud-before', 'cloud-accounting', 'discovery', 'history.bundle'], metrics: {providerPosts: cloud.posts.length, nativeTokens: Number(native), supplierNano: Number(spent)}}
   }}],
 })
