@@ -19,6 +19,7 @@ assert.ok(page, 'Expected the exact synthetic showcase page')
 const feed = page.getByTestId('conversation-history')
 await expect(feed).toBeVisible()
 await mkdir(output)
+for (let n = 0; n < 4; n++) {await feed.hover(); await page.mouse.wheel(0, -100000); await delay(400)}
 const titles = new Set(), errors = [], witness = {video: false, editableForm: false}
 page.on('pageerror', error => errors.push(error.message))
 for (let step = 0; step < 100; step++) {
@@ -40,6 +41,7 @@ for (let step = 0; step < 100; step++) {
     }
   }
   if (!witness.editableForm) for (const frame of page.frames()) {
+    try {
     const input = frame.getByLabel('Название проекта', {exact: true})
     if (await input.isVisible()) {
       const original = await input.inputValue()
@@ -49,6 +51,11 @@ for (let step = 0; step < 100; step++) {
       await page.screenshot({path: join(output, 'form.png')})
       witness.editableForm = true
       break
+    }
+    } catch (error) {
+      // Scrolling deliberately releases off-screen virtual rows and their
+      // frames. Observe the next mounted frame; retain every other failure.
+      if (!frame.isDetached()) throw error
     }
   }
   if (step % 15 === 0) await page.screenshot({path: join(output, `feed-${step}.png`)})
