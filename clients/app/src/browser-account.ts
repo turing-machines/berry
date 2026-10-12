@@ -179,7 +179,6 @@ export class BrowserAccount extends ObservableState<BrowserAccountSnapshot> {
   }
   async #action(input: Record<string, Json>): Promise<unknown> {
     const action = input.action
-    if (action === 'providers') return this.#http('/api/auth/providers', 'GET', undefined, null)
     if (action === 'social') {
       if (this.#session || !['google', 'apple'].includes(String(input.provider))) throw new Error('Select an available sign-in provider')
       if (this.#social) {await this.#social(this.#origin, input.provider as 'google' | 'apple', this.#stop.signal); await this.#storage.write(this.#logoutKey(), 'null'); await this.#refresh(false); return}
@@ -375,6 +374,16 @@ export class BrowserAccount extends ObservableState<BrowserAccountSnapshot> {
     if (this.#stop.signal.aborted) return
     input = immutable(input)
     const action = input && typeof input === 'object' && 'action' in input ? input.action : undefined
+    // Public sign-in choices are an optional observation. Their delay or
+    // failure cannot occupy account mutation, hide email entry or expire a
+    // separately verified session. Never publish a result for another server.
+    if (action === 'providers') {
+      const selected = this.#origin
+      try {
+        const result = await this.#http('/api/auth/providers', 'GET', undefined, null, selected)
+        return !this.#stop.signal.aborted && this.#origin === selected ? result as Json : undefined
+      } catch {return undefined}
+    }
     if (['application-select', 'open', 'open-status', 'machine-access'].includes(String(action))) return this.#open(record(input, 'machine opening') as Record<string, Json>)
     if (this.state.working) return
     if (action === 'disconnect') this.#retireReads()

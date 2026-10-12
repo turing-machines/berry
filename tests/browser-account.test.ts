@@ -61,6 +61,39 @@ function fixture() {
 }
 const signin = (account: BrowserAccount) => account.act({action: 'signin', email: 'person@example.test', password: 'isolated-password'})
 
+test('optional sign-in discovery cannot block email sign-in or revoke the resulting session', async t => {
+  const f = fixture(), reply = Promise.withResolvers<Response>()
+  const account = new BrowserAccount(cloud, web, f.storage, (async (url, init) => {
+    if (new URL(String(url)).pathname === '/api/auth/providers') {
+      assert.equal(new Headers(init?.headers).has('x-berry-session-id'), false)
+      return reply.promise
+    }
+    return f.request(url, init)
+  }) as typeof fetch)
+  t.after(() => {reply.resolve(Response.json({}, {status: 503})); account.close(); f.account.close()})
+  await account.act({action: 'session'})
+  const before = account.snapshot(), pending = account.act({action: 'providers'})
+  assert.equal(account.snapshot(), before, 'An optional read cannot occupy account mutation or change presentation')
+  await signin(account)
+  await account.act({action: 'refresh'})
+  const signedIn = account.snapshot()
+  assert.equal(signedIn.authenticated, true)
+  reply.resolve(Response.json({}, {status: 401}))
+  assert.equal(await pending, undefined)
+  assert.equal(account.snapshot(), signedIn, 'A failed public discovery response is not evidence of revoked session authority')
+})
+
+test('unavailable sign-in discovery preserves the original signed-out entry', async t => {
+  const account = new BrowserAccount(cloud, web, {read: async () => null, write: async () => {}},
+    (async url => new URL(String(url)).pathname === '/api/auth/get-session' ? Response.json(null) : Promise.reject(new TypeError('Controlled offline provider discovery'))) as typeof fetch)
+  t.after(() => account.close())
+  await account.act({action: 'session'})
+  const entry = account.snapshot()
+  assert.equal(await account.act({action: 'providers'}), undefined)
+  assert.equal(account.snapshot(), entry)
+  assert.equal(entry.value.phase, 'signed-out')
+})
+
 test('verified account entry and sign-out finish while commercial observations remain blocked', {timeout: 15000}, async t => {
   const f = fixture(), held = Promise.withResolvers<void>(), started = new Set<string>()
   const account = new BrowserAccount(cloud, web, f.storage, (async (url, init) => {
