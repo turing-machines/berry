@@ -23,7 +23,7 @@ export function processTools(installation: string, processes: Processes): readon
       description: `Run an executable with an argument array in the workspace. Execution platform: ${processes.platform}. Node runtime: ${JSON.stringify(processes.runtime)}. Use that executable with args:["-e","JavaScript"] or a script path; the configured environment must supply it. ${processes.description} cwd defaults to the workspace root; it may be relative to that root or absolute within it. No implicit shell. Without yield_time_ms, stdin closes; commands with timeout above 30000 return a session_id after at most 1000 ms. Explicit yield_time_ms also creates a session and keeps stdin open and runs until exit, termination, its fixed timeout, output limit or host shutdown. Sessions share this computer. Inspect exitCode to judge success.`,
       input: { type: 'object', properties: {
         ...commandProperties,
-        timeout: { type: 'integer', minimum: 1, maximum: 900000, description: 'Fixed process lifetime in milliseconds. Values above 30000 return a session_id automatically; use computer.write_stdin to observe completion.' },
+        timeout: { type: 'integer', minimum: 1, maximum: 900000, description: `Fixed process lifetime in milliseconds. Values above 30000 return a session_id automatically; use ${installation}.write_stdin to observe completion.` },
         yield_time_ms: { ...waitSchema, description: `Include this field (0 is valid) to create an interactive session. ${waitSchema.description}` },
       }, required: ['command'], additionalProperties: false }, output: { type: 'object' },
     },

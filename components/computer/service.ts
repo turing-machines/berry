@@ -185,7 +185,7 @@ export class ProcessServiceDriver implements HostedServiceDriver {
     if (args.program) {
       // A root that is not a retained directory snapshot names nothing to materialize.
       const bytes = await this.#content.export(args.program.root, directoryBundleLimits).catch(error => {
-        if (error instanceof Error && error.message.startsWith('Unknown value')) throw new Error(`No retained directory at ${args.program!.root}. program.root is the root returned by computer.retain_directory for the program's files; a composition root, a prepared root or a workspace path does not identify one. Nothing was started.`)
+        if (error instanceof Error && error.message.startsWith('Unknown value')) throw new Error(`No retained directory at ${args.program!.root}. program.root is the retained directory root for the program's files; a composition root, a prepared root or a workspace path does not identify one. Nothing was started.`)
         throw error
       })
       programEntry(bytes, args.program.entry, args.command === undefined)

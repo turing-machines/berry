@@ -249,7 +249,7 @@ export class Workspace {
     while (end < Math.min(offset + limit, lines.length)) {
       const length = Buffer.byteLength(lines[end]!)
       if (size + length > this.maxTextBytes) {
-        if (end === offset) throw new Refusal(`Text line ${offset} contains ${length} bytes; the read limit is ${this.maxTextBytes}. Process large data with code and return selected fields; use computer.read_media for media. Do not repeat this unchanged text read.`)
+        if (end === offset) throw new Refusal(`Text line ${offset} contains ${length} bytes; the read limit is ${this.maxTextBytes}. Process large data with code and return selected fields; use this workspace's media reader for media. Do not repeat this unchanged text read.`)
         break
       }
       size += length
@@ -404,7 +404,7 @@ export class Workspace {
         if (error.code === 'ENOENT') return false
         throw error
       })
-      if (exists) throw new Refusal(`Destination exists: ${JSON.stringify(path)}. Pass the complete version from its last successful read, write or edit; read the current file if you no longer have it. Use computer.edit_text for a small correction. Do not delete and recreate the file to bypass version checks.`)
+      if (exists) throw new Refusal(`Destination exists: ${JSON.stringify(path)}. Pass the complete version from its last successful read, write or edit; read the current file if you no longer have it. Use this workspace's text editor for a small correction. Do not delete and recreate the file to bypass version checks.`)
       return 0o600
     }
     const mode = await check()
