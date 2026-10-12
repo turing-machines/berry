@@ -1,6 +1,7 @@
 {
   "description": "Atomic idle admission and ordered Host cleanup, with account discovery independent of sign-in. Control races, recovery, HTTP authority, retained records and actual packaged lifecycle/account journeys; no paid inference or fleet activation.",
   "tests": [
+    "tests/desktop-update.test.ts",
     "tests/host-handoff.test.ts",
     "tests/host-opening.test.ts",
     "tests/host-channel-ownership.test.ts",
