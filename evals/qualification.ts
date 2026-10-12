@@ -99,8 +99,8 @@ export async function qualify(options: {root: string; suite: string; directory?:
       await writeJson(join(directory, 'plan.json'), plan)
       return plan
     })
-    const scope = options.check ?? previous?.check?.scope ?? (selection.tests ? 'suite' : 'full')
-    if (scope === 'suite' && !selection.tests) throw new Error('The selected suite has no declared tests')
+    const scope = options.check ?? previous?.check?.scope ?? (previous ? 'full' : 'suite')
+    if (scope === 'suite' && !selection.tests) throw new Error('Declare the suite tests or explicitly select --check full')
     report.check = {scope, tests: selection.tests ?? []}
     if (previous && previous.check && JSON.stringify(previous.check) !== JSON.stringify(report.check))
       throw new Error('Continuation check scope changed; start a new qualification')

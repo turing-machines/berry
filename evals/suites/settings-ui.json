@@ -1,5 +1,6 @@
 {
   "description": "Controlled settings acceptance in the packaged desktop: client navigation and appearance, account/profile lifetime, conversation Tool permissions. No paid inference or user profile.",
+  "tests": ["tests/client.test.ts", "tests/client-boundaries.test.ts", "tests/cloud-account.test.ts", "tests/conversation-access.test.ts", "tests/assistant-permissions.test.ts"],
   "cases": [
     {"scenario": "evals/scenarios/client-ux.ts"},
     {"scenario": "evals/scenarios/cloud-account.ts"},

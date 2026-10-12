@@ -36,8 +36,9 @@ Maintained suites declare explicit test files. This selection is reviewed scope,
 not automatic change-impact analysis or a full-platform pass. Use the suite that
 covers the changed behavior; add missing witnesses there. `--check full` adds the
 complete regression run **after** the journeys, so broken fixtures and cache setup
-fail first. `npm run check` still means all platform tests. A suite without a test
-selection retains that full-check meaning; the plan/report exposes the selection.
+fail first. `npm run check` still means all platform tests. A new qualification
+without declared tests refuses before execution; use `--check full` explicitly
+when the whole platform is the intended scope. The plan/report exposes the selection.
 Do not expand an unrelated model/configuration change into hosted-state migration.
 
 `resume` creates a new attempt and retains the original report. It verifies the
@@ -47,6 +48,8 @@ only missing or unsuccessful controlled cases execute again. Changed captured
 source or an altered artifact refuses continuation. Live/paid evaluations are
 never resumed by this command. It continues the captured code, not newer edits in
 the working tree; use `qualify` for new sources.
+Nested source captures link installed dependencies directly to their real paths.
+They do not depend on intermediate overlays that are hidden inside isolation.
 
 Root `ui:build`, `client:build` and `desktop:build` are the supported build
 entrypoints. Package-local direct desktop packaging and raw web-export npm

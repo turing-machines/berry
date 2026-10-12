@@ -47,6 +47,12 @@ test('qualification retains an original check failure and never proceeds to a bu
   assert.equal(JSON.parse(await readFile(join(result.directory, 'qualification.json'), 'utf8')).status, 'error')
   assert.match(await readFile(check.log!, 'utf8'), /CACHE_EXCLUDED/)
   await assert.rejects(qualify({root, suite: 'selection.json', directory: result.directory, signal: new AbortController().signal}), {code: 'EEXIST'})
+  const selection = JSON.parse(await readFile(join(root, 'selection.json'), 'utf8')); delete selection.tests
+  await writeFile(join(root, 'selection.json'), JSON.stringify(selection))
+  const missing = await qualify({root, suite: 'selection.json', signal: new AbortController().signal})
+  t.after(() => rm(missing.directory, {recursive: true, force: true}))
+  assert.match(missing.report.error!, /Declare the suite tests/)
+  assert.equal(missing.report.steps.some(step => step.name === 'check'), false, 'Missing scope cannot silently dispatch a full check')
 })
 
 test('continuation reuses an exact successful check and preserves failed build attempts', async t => {
@@ -67,7 +73,7 @@ test('continuation reuses an exact successful check and preserves failed build a
   const git = (...args: string[]) => execFileSync('git', args, {cwd: root, stdio: 'pipe'})
   git('init', '-q'); git('add', '.')
   git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture')
-  const first = await qualify({root, suite: 'selection.json', signal: new AbortController().signal})
+  const first = await qualify({root, suite: 'selection.json', check: 'full', signal: new AbortController().signal})
   t.after(() => rm(first.directory, {recursive: true, force: true}))
   assert.equal(first.report.steps.at(-1)?.name, 'build', first.report.error)
   assert.equal(first.report.steps.at(-1)?.code, 19)
@@ -87,7 +93,8 @@ test('continuation reuses an exact successful check and preserves failed build a
 
 test('full regression follows passing journeys and a failed journey never starts it', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-qualification-order-'))
-  t.after(() => rm(directory, {recursive: true, force: true}))
+  let passed = false
+  t.after(() => passed ? rm(directory, {recursive: true, force: true}) : console.error('Qualification fixture evidence: ' + directory))
   const {directory: root} = await snapshot(process.cwd(), join(directory, 'input'))
   const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
   manifest.scripts = {check: 'node -e "process.exit(0)"', test: 'node -e "console.log(\'FULL_REGRESSION\')"'}
@@ -99,7 +106,8 @@ test('full regression follows passing journeys and a failed journey never starts
     await writeFile(join(root, 'selection.json'), JSON.stringify({description: 'Ordered checks',
       tests: ['tests/evaluation-suite.test.ts'], cases: [{scenario: 'evals/fixtures/lifecycle.ts', input: {mode}}]}))
     const {report} = await qualify({root, suite: 'selection.json', check: 'full', directory: join(directory, mode), signal: new AbortController().signal})
-    assert.equal(report.status, mode === 'pass' ? 'pass' : 'error', report.error)
+    const diagnostics = report.experiment ? await readFile(join(report.experiment, 'experiment.json'), 'utf8').catch(() => '') : ''
+    assert.equal(report.status, mode === 'pass' ? 'pass' : 'error', report.error + '\n' + diagnostics)
     const names = report.steps.map(step => step.name)
     if (mode === 'fail') assert.equal(names.includes('full-check'), false)
     else {
@@ -107,4 +115,5 @@ test('full regression follows passing journeys and a failed journey never starts
       assert.match(await readFile(report.steps.find(step => step.name === 'full-check')!.log!, 'utf8'), /FULL_REGRESSION/)
     }
   }
+  passed = true
 })

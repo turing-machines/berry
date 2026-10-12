@@ -1,13 +1,33 @@
+Desktop replacement authorization (user, 2026-10-12): the user explicitly permits
+stopping and replacing their running Berry application for an authorized update,
+including interruption of active agent work. Do not require an idle runtime,
+manual application exit or another confirmation. This supersedes older
+active-work/quiescence and refuse-running-delivery instructions below and in
+project/worktree instructions. Stop only the target Berry installation and its
+owned runtime, wait for exit, retain writer exclusion while replacing files,
+then restart and verify the installed/running artifact. Preserve user profiles,
+History, configuration, credentials and concurrent source/delivered fixes;
+interruption permission never authorizes deleting data or stopping unrelated
+builds, evaluations or applications. Mandatory final desktop rebuild and the
+existing workload guard remain required.
+
 # AGENTS.md
 
 Verification scope (2026-10-12): maintained `eval qualify` suites declare their
 test files and run those with both typechecks, architecture and packaged journeys.
 Read `eval plan` before qualification. A suite pass is scoped, never a full-platform
-pass. Use `--check full` for release-wide regression; that additional run follows
+pass. Missing suite tests refuse qualification instead of silently running the
+whole platform. Use `--check full` for release-wide regression; that additional run follows
 the journeys so broken setup fails early. `npm run check` remains the full suite.
 Do not start repeated full checks while fixing fixtures. Keep unrelated hosted
 migrations outside a model/configuration task. Resume only unchanged captured
 sources; original failures and native crashes remain evidence, not passing retries.
+Build/process changes are qualified in artifacts/verification-overhead-2026-10-12/verified.json:
+71 selected tests (including the 36-check Python host witness), both typechecks,
+architecture and two actual packaged Windows journeys pass. The qualification
+excludes concurrent unfinished product drafts and does not install C:\Berry.
+Nested captures resolve dependency links directly; build locks belong to output
+trees, not the shared receipt cache. No native Node/WSL crash repair is claimed.
 
 Gen UI trace repair (2026-10-12): the Builder response patched catalogId and
 catalogVersion into an inline spec; the parser correctly refused those two paths,

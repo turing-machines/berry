@@ -99,8 +99,11 @@ export async function snapshot(root: string, destination: string): Promise<Snaps
         // An ordinary workspace link would follow mutable source outside the
         // trial. Overlay this one package with its captured bytes instead.
         await mkdir(join(target, '@berry'), {recursive: true})
-        for (const name of await readdir(source)) if (name !== '@berry') await symlink(join(source, name), join(target, name), 'junction')
-        for (const name of await readdir(join(source, '@berry')).catch(() => [])) if (name !== 'cloud-client') await symlink(join(source, '@berry', name), join(target, '@berry', name), 'junction')
+        // A capture can itself contain an overlay. Link its real dependency
+        // targets, which the isolated worker mounts, not hidden intermediate
+        // overlays from an earlier capture.
+        for (const name of await readdir(source)) if (name !== '@berry') await symlink(await realpath(join(source, name)), join(target, name), 'junction')
+        for (const name of await readdir(join(source, '@berry')).catch(() => [])) if (name !== 'cloud-client') await symlink(await realpath(join(source, '@berry', name)), join(target, '@berry', name), 'junction')
         await symlink(join(destination, 'cloud/client'), join(target, '@berry/cloud-client'), 'junction')
       } else await symlink(source, target, 'junction')
     }

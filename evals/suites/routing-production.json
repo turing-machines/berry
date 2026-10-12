@@ -1,16 +1,15 @@
 {
   "description": "Ten live acceptance journeys. Native account paths, provider admission and per-machine spending thresholds must be supplied explicitly by the budgeted runner. Discussion cases qualify semantic IPC and retained work, not generated application or film quality.",
-  "tests": ["tests/routing-ownership-eval.test.ts", "tests/routing-attachment-eval.test.ts", "tests/communication.test.ts", "tests/context-projection.test.ts", "tests/server-process.test.ts", "tests/openrouter-routing.test.ts"],
   "cases": [
-    {"scenario": "evals/scenarios/routing-journeys.ts","input": {"journey": "contextual-confirmation","cases": ["website-context","website-confirm","website-refine"]}},
-    {"scenario": "evals/scenarios/routing-journeys.ts","input": {"journey": "same-agent-independent-projects","cases": ["ab-start","ab-second","ab-old","ab-second-followup","ab-original-restart"]}},
-    {"scenario": "evals/scenarios/routing-journeys.ts","input": {"journey": "film-versus-software-intent","cases": ["vs-start","vs-context","vs-script","ab-video-boundary"]}},
-    {"scenario": "evals/scenarios/routing-journeys.ts","input": {"journey": "two-native-recipients","cases": ["native-start","native-context","second-native-start","second-native-context","first-native-after-switch"]}},
-    {"scenario": "evals/scenarios/routing-journeys.ts","input": {"journey": "two-native-restarts","cases": ["native-start","second-native-start","native-restart","second-native-restart"]}},
-    {"scenario": "evals/scenarios/routing-journeys.ts","input": {"journey": "builder-mixed-attachments","attachments": true,"attachmentSubjects": ["agent-builder"]}},
-    {"scenario": "evals/scenarios/routing-journeys.ts","input": {"journey": "studio-mixed-attachments","attachments": true,"attachmentSubjects": ["video-studio"]}},
-    {"scenario": "evals/scenarios/routing-journeys.ts","input": {"journey": "codex-mixed-attachments","attachments": true,"attachmentSubjects": ["codex"]}},
-    {"scenario": "evals/scenarios/routing-journeys.ts","input": {"journey": "claude-mixed-attachments","attachments": true,"attachmentSubjects": ["claude"]}},
-    {"scenario": "evals/scenarios/routing-desktop.ts","input": {"journey": "packaged-routing-and-restart"}}
+    {"scenario": "evals/scenarios/routing-journeys.ts", "input": {"journey": "contextual-confirmation", "cases": ["website-context", "website-confirm", "website-refine"]}},
+    {"scenario": "evals/scenarios/routing-journeys.ts", "input": {"journey": "same-agent-independent-projects", "cases": ["ab-start", "ab-second", "ab-old", "ab-second-followup", "ab-original-restart"]}},
+    {"scenario": "evals/scenarios/routing-journeys.ts", "input": {"journey": "film-versus-software-intent", "cases": ["vs-start", "vs-context", "vs-script", "ab-video-boundary"]}},
+    {"scenario": "evals/scenarios/routing-journeys.ts", "input": {"journey": "two-native-recipients", "cases": ["native-start", "native-context", "second-native-start", "second-native-context", "first-native-after-switch"]}},
+    {"scenario": "evals/scenarios/routing-journeys.ts", "input": {"journey": "two-native-restarts", "cases": ["native-start", "second-native-start", "native-restart", "second-native-restart"]}},
+    {"scenario": "evals/scenarios/routing-journeys.ts", "input": {"journey": "builder-mixed-attachments", "attachments": true, "attachmentSubjects": ["agent-builder"]}},
+    {"scenario": "evals/scenarios/routing-journeys.ts", "input": {"journey": "studio-mixed-attachments", "attachments": true, "attachmentSubjects": ["video-studio"]}},
+    {"scenario": "evals/scenarios/routing-journeys.ts", "input": {"journey": "codex-mixed-attachments", "attachments": true, "attachmentSubjects": ["codex"]}},
+    {"scenario": "evals/scenarios/routing-journeys.ts", "input": {"journey": "claude-mixed-attachments", "attachments": true, "attachmentSubjects": ["claude"]}},
+    {"scenario": "evals/scenarios/routing-desktop.ts", "input": {"journey": "packaged-routing-and-restart"}}
   ]
 }
