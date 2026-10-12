@@ -5,7 +5,7 @@ const config = getDefaultConfig(__dirname)
 const cloudClient = dirname(require.resolve('@berry/cloud-client'))
 config.watchFolders = [resolve(__dirname, '../../machine'), resolve(__dirname, '../../utils'),
   resolve(__dirname, '../../server'), resolve(__dirname, '../../adapters/webrtc'), resolve(__dirname, '../../adapters/log'), cloudClient,
-  resolve(__dirname, '../shared'), resolve(__dirname, '../../node_modules/eventsource-parser')]
+  resolve(__dirname, '../shared'), resolve(__dirname, '../../node_modules')]
 config.resolver.extraNodeModules = {
   ...config.resolver.extraNodeModules,
   '@berry/cloud-client': cloudClient,
