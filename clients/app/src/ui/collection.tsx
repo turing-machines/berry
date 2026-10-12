@@ -1,10 +1,11 @@
 import type {IconName} from './contracts.ts'
-import {useState, type ReactNode} from 'react'
-import {Pressable, ScrollView, Text, TextInput, View, useWindowDimensions} from 'react-native'
+import type {ReactNode} from 'react'
+import {ScrollView, Text, TextInput, View, useWindowDimensions} from 'react-native'
 import {Ionicons} from '@expo/vector-icons'
 import {useTheme} from './theme.tsx'
 import {Button} from './button.tsx'
 import {useCompactControls} from './control-density.tsx'
+export {Disclosure as Details} from './disclosure.tsx'
 
 export function CollectionPage({title, description, children, actions}: {title: string; description: string; children: ReactNode; actions?: ReactNode}) {
   const {color} = useTheme(), {width} = useWindowDimensions()
@@ -49,22 +50,6 @@ export function StatusLabel({label, attention = false}: {label: string; attentio
   return <View style={{flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start'}}>
     <View style={{width: 6, height: 6, borderRadius: 3, backgroundColor: attention ? color.danger : color.muted}} />
     <Text style={{color: attention ? color.danger : color.secondary, fontSize: 13}}>{label}</Text>
-  </View>
-}
-
-// Disclosure changes presentation only. Keep the original diagnostic available
-// without making internal addresses part of the everyday navigation.
-export function Details({label = 'Technical details', children}: {label?: string; children: ReactNode}) {
-  const {color} = useTheme(), {height} = useWindowDimensions(), [open, setOpen] = useState(false)
-  return <View style={{gap: 8}}>
-    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{expanded: open}} onPress={() => setOpen(!open)}
-      style={{flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, alignSelf: 'flex-start'}}>
-      <Ionicons name={open ? 'chevron-down' : 'chevron-forward'} size={14} color={color.muted} />
-      <Text style={{color: color.secondary, fontSize: 14}}>{label}</Text>
-    </Pressable>
-    {open && <ScrollView testID="details-content" accessibilityLabel={`${label} content`} nestedScrollEnabled
-      style={{maxHeight: Math.max(160, Math.min(320, height * 0.4)), flexGrow: 0, borderRadius: 10, backgroundColor: color.fill}}
-      contentContainerStyle={{gap: 8, padding: 14}}>{children}</ScrollView>}
   </View>
 }
 

@@ -151,6 +151,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
   ])
   useEffect(() => {if (!dedicated && viewState.ready) void views.observe(JSON.parse(liveIds))}, [views, viewState.ready, liveIds, dedicated])
   const opened = viewState.ready ? entries.filter(item => viewState.opened.includes(item.id)) : []
+  if (state.resetting) return <Loading label="Resetting machine…" />
   if (selectedComponent) opened.push({id: `component:${selectedComponent.owner}/${selectedComponent.id}`, title: componentView?.title ?? 'Component interface',
     label: `Switch to ${componentView?.title ?? 'component interface'}`, icon: 'cube-outline', status: componentView?.available ? 'Open' : 'Unavailable',
     attention: !componentView?.available, selected: place === 'component', disabled: false, open: () => setPlace('component')})
@@ -211,6 +212,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
         <ComponentSettings api={api} initialComponent={configuredComponent} onNavigate={() => settingsScroll.current?.scrollTo({y: 0, animated: false})} {...(reopen ? {apply: reopen} : {})} />
       </> : api && settingsTab === 'secrets' && state.resources?.includes('secrets') ? <SecretSettings api={api} />
         : <>
+      {!!state.error && <Notice>{state.error}</Notice>}
       <AppearanceSettings taskbar={taskbar} />
       <Details label="Advanced settings">
       <Details label="Connection details"><Text selectable style={{color: color.secondary, fontSize: 13}}>Machine: {state.machineId ?? 'Not connected'}</Text></Details>
@@ -230,8 +232,8 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
       </Details>
       </>}
     </SettingsPage> : null}
-    {place !== 'account' && place !== 'settings' && (!api || !client || !state.machineId || state.resetting) ? (state.resetting ? <Loading /> : waiting?.(place, state.error)) : null}
-    {api && client && !!state.machineId && !state.resetting && <ConversationAccessHost key={`${state.machineId}/${state.generation}`} api={api} machineId={state.machineId} generation={state.generation}>
+    {place !== 'account' && place !== 'settings' && (!api || !client || !state.machineId) ? waiting?.(place, state.error) : null}
+    {api && client && !!state.machineId && <ConversationAccessHost key={`${state.machineId}/${state.generation}`} api={api} machineId={state.machineId} generation={state.generation}>
       {place === 'home' && !isHome && client ? <Home state={state} pendingAgents={pendingAgents} agents={showAgents}
       configure={configure} retry={() => {void client.connect()}} open={() => {void showInstance(client.openHome())}} />
       : place === 'resources' && api && client ? <Resources state={state} environment={environment} tab={resourceTab} navigate={showResources}

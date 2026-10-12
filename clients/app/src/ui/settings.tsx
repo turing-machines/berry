@@ -1,10 +1,11 @@
-import {forwardRef, useState, type ReactNode} from 'react'
+import {forwardRef, type ReactNode} from 'react'
 import {Platform, Pressable, ScrollView, Switch, Text, View, type ScrollViewProps} from 'react-native'
 import {Ionicons} from '@expo/vector-icons'
 import type {IconName, TextFieldProps} from './contracts.ts'
 import {TextField} from './text-field.tsx'
 import {CompactControls, useControlDescription} from './control-density.tsx'
 import {useTheme} from './theme.tsx'
+import {Disclosure} from './disclosure.tsx'
 
 /** A centered reading column; rows wrap to the pane's actual available space. */
 export const SettingsPage = forwardRef<ScrollView, ScrollViewProps & {title: string; description?: string; icon?: IconName}>(function SettingsPage({title, description, icon = 'options-outline', children, ...props}, ref) {
@@ -26,21 +27,9 @@ export const SettingsPage = forwardRef<ScrollView, ScrollViewProps & {title: str
 export function SettingsSection({title, description, children, collapsible = false, actions}: {
   title: string; description?: string; children: ReactNode; collapsible?: boolean; actions?: ReactNode
 }) {
-  const {color} = useTheme(), [open, setOpen] = useState(false)
-  return <CompactControls><View style={{minWidth: 0, gap: 12}}>
-    <View style={{flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 16, rowGap: 6}}>
-      <View style={{flex: 1, minWidth: 180, gap: 4}}>
-        {collapsible ? <Pressable accessibilityRole="button" accessibilityLabel={title} accessibilityState={{expanded: open}}
-          onPress={() => setOpen(!open)} style={{minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 8}}>
-          <Ionicons name={open ? 'chevron-down' : 'chevron-forward'} size={14} color={color.secondary} />
-          <Text style={{color: color.ink, fontSize: 15, fontWeight: '600'}}>{title}</Text>
-        </Pressable> : <Text accessibilityRole="header" style={{color: color.ink, fontSize: 15, lineHeight: 22, fontWeight: '600'}}>{title}</Text>}
-        {!!description && <Text style={{color: color.secondary, fontSize: 13, lineHeight: 19}}>{description}</Text>}
-      </View>
-      {actions}
-    </View>
-    {(!collapsible || open) && <View style={{minWidth: 0, gap: 8, paddingTop: 4, borderTopWidth: 1, borderColor: color.border}}>{children}</View>}
-  </View></CompactControls>
+  return <CompactControls><Disclosure label={title} description={description} actions={actions} collapsible={collapsible} variant="section">
+    {children}
+  </Disclosure></CompactControls>
 }
 
 /** Slots compose controls, values and actions without owning their drafts. */

@@ -21,11 +21,12 @@ export function ConnectionProgress({place, error, retry, remote}: {place: string
   </CollectionPage>
 }
 
-export function Loading() {
+export function Loading({label}: {label?: string} = {}) {
   const { color } = useTheme()
   return <View style={{flex: 1, alignItems: 'center', justifyContent: 'center', gap: 24, backgroundColor: color.ground}}>
     <Image source={icon} accessibilityLabel="Berry" style={{width: 88, height: 88, borderRadius: 22}} />
-    <ActivityIndicator accessibilityLabel="Loading" size="small" color={color.accent} />
+    {!!label && <Text accessibilityLiveRegion="polite" style={{color: color.ink, fontSize: 18, fontWeight: '500', textAlign: 'center'}}>{label}</Text>}
+    <ActivityIndicator accessibilityLabel={label ?? 'Loading'} size="small" color={color.accent} />
   </View>
 }
 
