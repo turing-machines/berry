@@ -44,6 +44,10 @@ export class UIOutbox {
   readonly #scope: UIScope
   readonly #key: string
   readonly #send: (command: Json) => Promise<unknown>
+  // The host retains queued draft writes when a virtual row's frame disappears.
+  // Versions still come from the one machine draft owner; concurrent views may
+  // conflict, and a failed write never silently rebases over another editor.
+  readonly #drafts = new Map<string, Promise<Json>>()
   constructor(storage: UIStorage, scope: UIScope, send: (command: Json) => Promise<unknown>) {
     if (!scope.machineId || !Number.isSafeInteger(scope.generation) || scope.generation < 0) throw new Error('Invalid UI machine scope')
     this.#scope = {...scope, source: Object.freeze({...readSurface(scope.source)})}
@@ -106,14 +110,31 @@ export class UIOutbox {
   // The HTML bridge has only these operations over its host-selected source.
   async handle(value: unknown): Promise<Json> {
     if (!isObject(value)) throw new Error('Invalid UI bridge request')
+    if (typeof value.name === 'string' && (
+      value.operation === 'read_draft' && hasKeys(value, ['operation', 'name'])
+      || value.operation === 'write_draft' && hasKeys(value, ['operation', 'name', 'version', 'value']) && Number.isSafeInteger(value.version)
+      || value.operation === 'save_draft' && hasKeys(value, ['operation', 'name', 'value']))) {
+      const command = input(value) as Record<string, Json>, name = value.name
+      if (!this.#drafts.has(name) && this.#drafts.size >= 32) throw new Error('UI draft key allowance exhausted')
+      const previous = this.#drafts.get(name)
+      if (value.operation === 'save_draft' && !previous) throw new Error('Read the UI draft before editing it')
+      const result = (value.operation === 'read_draft' ? previous?.catch(() => undefined) ?? Promise.resolve() : previous ?? Promise.resolve()).then(async saved => {
+        let outgoing = command
+        if (command.operation === 'save_draft') {
+          if (!isObject(saved) || typeof saved.version !== 'number' || !Number.isSafeInteger(saved.version)) throw new Error('Invalid UI draft version')
+          outgoing = {...command, operation: 'write_draft', version: saved.version}
+        }
+        return input(await this.#send({...outgoing, ...this.#scope}))
+      })
+      this.#drafts.set(name, result)
+      return result
+    }
     if (value.operation === 'ag_ui' && hasKeys(value, ['operation'], ['executionId', 'after'])
       && (value.executionId === undefined || typeof value.executionId === 'string')
       && (value.after === undefined || Number.isSafeInteger(value.after) && Number(value.after) >= 0)) {
       return input(await this.#send({...input(value) as Record<string, Json>, ...this.#scope}))
     }
-    if (value.operation === 'read_draft' && hasKeys(value, ['operation', 'name']) && typeof value.name === 'string'
-      || value.operation === 'write_draft' && hasKeys(value, ['operation', 'name', 'version', 'value']) && typeof value.name === 'string' && Number.isSafeInteger(value.version)
-      || value.operation === 'interactions' && hasKeys(value, ['operation', 'after']) && typeof value.after === 'string'
+    if (value.operation === 'interactions' && hasKeys(value, ['operation', 'after']) && typeof value.after === 'string'
       || value.operation === 'inspect_interaction' && hasKeys(value, ['operation', 'interactionId']) && typeof value.interactionId === 'string') {
       const command = {...input(value) as Record<string, Json>, ...(value.operation === 'inspect_interaction' ? {operation: 'inspect'} : {})}
       return input(await this.#send({...command, ...this.#scope}))

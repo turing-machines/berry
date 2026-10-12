@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readDocument,descriptor} from '../adapters/json-render/catalog.ts'
 import {uiCatalogFixture,document,configuration} from './fixtures/ui-catalog.ts'
-import {jsonRenderer,a2uiRenderer,createA2UIRenderer,berryForms} from '../composition/ui-renderers.ts'
+import {jsonRenderer,htmlRenderer,a2uiRenderer,createA2UIRenderer,berryForms} from '../composition/ui-renderers.ts'
 import {catalog as formsSchema} from '../adapters/a2ui/catalog.ts'
 import {validateForms} from '../adapters/a2ui/protocol.ts'
 import {a2uiSnapshotHTML} from '../adapters/a2ui/html.ts'
@@ -11,6 +11,14 @@ import {MemoryStore} from '../adapters/stores/memory.ts'
 import {readUIReference} from '../clients/app/src/ui-reference.ts'
 
 const bytes=(value:unknown)=>Buffer.from(JSON.stringify(value))
+test('authored HTML strings declare their UTF-8 encoding without relying on a meta tag',async t=>{
+  const f=await uiCatalogFixture(new MemoryStore(),[htmlRenderer]);t.after(f.close)
+  const shown=await f.publish({format:'html',title:'Кириллица',fallback:'Русский текст',actions:[],document:'<!doctype html><html><body>Авторский интерфейс</body></html>'})
+  assert.equal(shown.outcome.status,'completed',JSON.stringify(shown.outcome))
+  const response=await fetch(await f.ui.mount(shown.source,'utf8'))
+  assert.equal(response.headers.get('content-type'),'text/html; charset=utf-8')
+  assert.match(await response.text(),/Авторский интерфейс/)
+})
 test('installed catalog admits typed components and refuses missing, stale, unsafe and unbounded content',()=>{
   assert.equal(Object.keys(descriptor.components).length,38)
   assert.deepEqual(readDocument(bytes(document)).actions,['save'])

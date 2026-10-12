@@ -96,7 +96,7 @@ if(document.documentElement.dataset.preview==='true'){
 const spec=JSON.parse(document.getElementById('ui-spec').textContent)
 const store=createStateStore(spec.state)
 const status=document.getElementById('ui-status'), recover=document.getElementById('ui-recover')
-let busy=false,ready=false,pendingId,draftVersion=0,active=true
+let busy=false,ready=false,pendingId,restoring=false,active=true
 addEventListener('pagehide',()=>{active=false})
 const error=value=>{status.textContent=value instanceof Error ? value.message : String(value)}
 function validateState(value){
@@ -148,17 +148,27 @@ recover.addEventListener('click',()=>{
   void berryUI.retry(id).then(()=>observe(id)).catch(error).finally(async()=>{busy=false;await pending().catch(error)})
 })
 document.getElementById('ui-save-draft').addEventListener('click',()=>{
-  void berryUI.writeDraft('catalog-state',draftVersion,store.getSnapshot()).then(saved=>{draftVersion=saved.version;status.textContent='Draft saved'}).catch(error)
+  void berryUI.saveDraft('catalog-state',store.getSnapshot()).then(()=>{status.textContent='Draft saved'}).catch(error)
 })
-document.getElementById('ui-load-draft').addEventListener('click',()=>{
-  void berryUI.readDraft('catalog-state').then(saved=>{
-    draftVersion=saved.version
+async function loadDraft(){
+  const saved=await berryUI.readDraft('catalog-state')
+  restoring=true
+  try{
     if(saved.version){
       validateState(saved.value)
       const updates=Object.fromEntries([...new Set([...Object.keys(store.getSnapshot()),...Object.keys(saved.value)])].map(key=>['/'+key.replaceAll('~','~0').replaceAll('/','~1'),saved.value[key]]))
-      store.update(updates);status.textContent='Draft loaded'
-    }else status.textContent='No saved draft'
-  }).catch(error)
+      store.update(updates)
+    }
+  }finally{restoring=false}
+}
+document.getElementById('ui-load-draft').addEventListener('click',()=>{
+  void loadDraft().then(()=>{status.textContent='Draft loaded'}).catch(error)
 })
-void pending().then(()=>{ready=true;refresh()}).catch(error)
+// Bound form state belongs to the publication draft, not the iframe lifetime.
+// Each edit is handed to the host immediately; virtual disposal cannot discard
+// the last queued edit. Loading never invokes authored actions or inference.
+store.subscribe(()=>{
+  if(ready && !restoring)void berryUI.saveDraft('catalog-state',store.getSnapshot()).catch(error)
+})
+void Promise.all([pending(),loadDraft()]).then(()=>{ready=true;refresh()}).catch(error)
 }

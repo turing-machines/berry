@@ -34,7 +34,7 @@ export interface UIRenderer {
 }
 
 export const htmlRenderer: UIRenderer = {format:'html',version:'html-v1',prepare:htmlFiles,
-  document:{mimeType:'text/html',encode(value){
+  document:{mimeType:'text/html; charset=utf-8',encode(value){
     if(typeof value!=='string')throw new Error('HTML document must be a string')
     return value
   }}}

@@ -57,6 +57,7 @@ export const uiClient = uiContext + `;(() => {
     },
     readDraft: name => send({operation: 'read_draft', name}),
     writeDraft: (name, version, value) => send({operation: 'write_draft', name, version, value}),
+    saveDraft: (name, value) => send({operation: 'save_draft', name, value}),
     interactions: (after = '') => send({operation: 'interactions', after}),
     inspectInteraction: interactionId => send({operation: 'inspect_interaction', interactionId}),
     pending: () => send({operation: 'pending'}),

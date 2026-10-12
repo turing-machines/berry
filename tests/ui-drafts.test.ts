@@ -9,6 +9,35 @@ const storage = (): UIStorage => {
   return {change: async (key,update) => {const value = update(values.get(key)??null);values.set(key,value);return value}}
 }
 
+test('queued form edits survive their view and refuse overwriting a concurrent editor', async t => {
+  const f = await presentationFixture(); t.after(f.close)
+  const source = (await f.publish()).sources[0]!
+  const scope = {machineId:f.machine.id,generation:f.machine.generation,source}
+  const send = (command: any) => f.ui.resource.send(command,new AbortController().signal)
+  let release!: () => void
+  const barrier = new Promise<void>(resolve => {release=resolve})
+  const a = new UIOutbox(storage(),scope,async command => {
+    if ((command as any).operation==='write_draft') await barrier
+    return send(command)
+  }), b = new UIOutbox(storage(),scope,send)
+  await assert.rejects(a.handle({operation:'save_draft',name:'form',value:{note:'unread'}}),/Read/)
+  await a.handle({operation:'read_draft',name:'form'})
+  const calls = f.machine.executions.length
+  // These writes are already owned by the host. The frame need not survive or
+  // await their acknowledgements for the last keystroke to reach the same draft.
+  const first = a.handle({operation:'save_draft',name:'form',value:{note:'first'}})
+  const last = a.handle({operation:'save_draft',name:'form',value:{note:'last'}})
+  release(); await Promise.all([first,last])
+  assert.deepEqual((await b.handle({operation:'read_draft',name:'form'}) as any).value,{note:'last'})
+  await b.handle({operation:'save_draft',name:'form',value:{note:'other editor'}})
+  await assert.rejects(a.handle({operation:'save_draft',name:'form',value:{note:'stale'}}),/conflict/)
+  await assert.rejects(a.handle({operation:'save_draft',name:'form',value:{note:'still stale'}}),/conflict/)
+  assert.deepEqual((await a.handle({operation:'read_draft',name:'form'}) as any).value,{note:'other editor'})
+  await a.handle({operation:'save_draft',name:'form',value:{note:'reviewed'}})
+  assert.equal(f.machine.executions.length,calls,'Draft edits admit no domain effects or inference')
+  assert.deepEqual((await f.ui.surfaces.draft(source,'form')).value,{note:'reviewed'})
+})
+
 test('drafts and accepted action discovery cross clients without cross-source access, overwrite or implicit execution', async t => {
   const f = await presentationFixture();t.after(f.close)
   const [source,other] = (await f.publish(2)).sources
