@@ -8,6 +8,7 @@
     "tests/computer.test.ts",
     "tests/conversation-access.test.ts",
     "tests/desktop.test.ts",
+    "tests/evaluation-suite.test.ts",
     "tests/instance-ui.test.ts",
     "tests/process-ownership.test.ts",
     "tests/retained-files.test.ts",
