@@ -47,8 +47,12 @@ Verification scope (2026-10-12): maintained `eval qualify` suites declare their
 test files and run those with both typechecks, architecture and packaged journeys.
 Read `eval plan` before qualification. A suite pass is scoped, never a full-platform
 pass. Missing suite tests refuse qualification instead of silently running the
-whole platform. Use `--check full` for release-wide regression; that additional run follows
-the journeys so broken setup fails early. `npm run check` remains the full suite.
+whole platform. Use `--check full` only for a named cross-platform regression
+requirement; record that reason before dispatch. Packaging or delivery alone does
+not require it. That additional run follows the journeys so broken setup fails
+early and runs only the remaining files; selected files are not repeated. Both
+stages share npm test's inventory and report their files. Qualification refuses
+test sharding. `npm run check` remains the full suite, not the routine completion command.
 Do not start repeated full checks while fixing fixtures. Keep unrelated hosted
 migrations outside a model/configuration task. Resume only unchanged captured
 sources; original failures and native crashes remain evidence, not passing retries.
@@ -124,7 +128,9 @@ Use `npm run eval -- resume <qualification-directory>` to continue unchanged
 captured code; passing check/build/controlled-case receipts are retained, and
 original failures are not overwritten. New source requires new qualification;
 never mutate a capture to repair its identity. Stabilize code and fixtures before
-one final full check. Do not add separate full scans of C:\Berry: runtime retention
+one final qualification at the selected scope. Follow Verification scope above;
+there is no unconditional final full-platform check. Do not add separate full
+scans of C:\Berry: runtime retention
 reads only its two verified native inputs. Read `evals/README.md` for commands and
 limits; use compact status plus the relevant failing log. Existing local workload,
 actual desktop rebuild/delivery, active-work preservation and live-model acceptance
@@ -4284,8 +4290,10 @@ load: a saturated WSL VM ended in bugcheck 0x1CA (SYNTHETIC_WATCHDOG_TIMEOUT),
 and whole test files died with SIGSEGV only while the host was contended.
 
 Run new-implementation commands from `/home/costa-al/berry`, using the root
-toolchain when it exists. Run `npm run check` before finishing implementation
-work once that command is established. If the root manifest or command is
+toolchain when it exists. Follow Verification scope above for completion:
+use the relevant `eval qualify` suite, or `npm run check -- <test files>` for
+changes without an applicable journey. Both typechecks, architecture and the
+selected behavior witnesses remain required. If the root manifest or command is
 absent, report that checks are unavailable; do not run legacy scripts as a
 substitute or recreate deleted tooling merely to obtain a passing check.
 
