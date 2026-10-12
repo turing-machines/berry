@@ -188,36 +188,114 @@ bounds; actual server throughput requires its own load measurement.
 
 ## Execution evidence
 
-Client gates 1–3 are implemented in the existing shared owners. Initial entry
-publishes authenticated account identity before commercial projections, and one
-Workspace persists across connection readiness. Background machine admission and
-account actions have independent bounded lifetimes. Account/profile edits remain
-mounted when the machine catalog arrives; machine operations still require their
-real authenticated API. No new machine state owner or placeholder machine exists.
+Client gates 1–3 are implemented and delivered. BrowserAccount publishes verified
+identity before independent catalog/billing projections. Machine opening has a
+separate bounded lifetime. The existing Workspace owns navigation and account
+forms across machine readiness. No fake machine or alternate account app exists.
+The shared chooser's generation-scoped provider wraps machine views only.
 
-Feedback: 26 focused account tests and two actual shared-web export journeys pass.
-The broader seven-file selection passes 117 tests with both typechecks and the
-architecture check. Controlled delayed-response web trials observed the shell in
-256–284 ms and an editable profile in 372–412 ms; these are two local observations,
-not WAN percentile measurements. Windows qualification rebuilt artifact
-`9cc70a5f…`, but its original journey failed because the fixture assumed Home and
-the account gate were mutually exclusive. The corrected fixture observes the
-local process receipt separately. Its next run passed delayed-machine profile
-retention, then exposed another outdated assumption: social sign-in used to
-remount Home instead of retaining the selected account screen. Original results
-remain under `artifacts/async-entry-2026-10-12/`; neither failed aggregate run is
-reported as a pass. The newer installed `d94316ca…` visual/runtime release is being
-combined before final qualification; no older artifact is authorized to replace it.
+Final combined source `f37d2044…` at capture commit `cf27a898…` passed both
+typechecks, architecture, 118 selected tests and two actual packaged Windows
+journeys. Artifact `55bc95f3…` was rebuilt, installed to C:\Berry and observed
+running (shell 11324, owned runtime 23672). Its runtime is byte-identical to the
+intervening installed harness release `f8bafa53…`; only Berry.exe/app.asar differ.
+All 4,895 initially observed History values remain. Configuration, preparations,
+installations and Targets changed concurrently between observation and replacement;
+we preserved those updates and do not claim these projections were unchanged.
+Secrets and Usage remained identical. No source activation, Reset or inference
+was submitted to the user's machine by this task.
 
-Current release gap refinement: Cloud already builds the exact parent source pin
-and performs the automated canary transition. The missing gates are a qualified
-upstream-source handoff and durable progression beyond that canary. The public
-platform architecture does not imply current repository visibility: the repository
-was observed private, and this work does not change its visibility. RuntimeCompatibility
-is a read-only candidate reader, not a complete operational retained-Tool check or
-an atomic admission barrier. Full automatic running-fleet activation must retain
-those distinctions; a successful image build cannot authorize replacing all disks.
+The shared web export is deployed at `https://app.stage.strawberry.ai`, digest
+`2338ae37…`, source `8b888fe7…`. Public synthetic-account acceptance passed login,
+editable profile during held machine/catalog/billing requests, original Home,
+reload with exact machine/generation/Home and sign-out. The profile draft survived
+connection; no profile edit was saved and no model request was submitted.
+One WAN trial observed shell/profile at 1,332/1,436 ms after Sign in; machine
+completion at 6,376 ms includes intentionally held entry. These are neither
+unmodified WAN percentiles nor load/capacity guarantees. Controlled exports also
+pass delayed and failed service cases. Original failures and superseded captures
+remain under `artifacts/async-entry-2026-10-12/verified.json`.
 
-Gates 4–6 remain open until their specific implementation and delivery evidence
-are recorded. No fleet-wide update, zero-downtime or capacity claim follows from
-these client changes.
+Gate 4 now has a concrete source handoff: the platform CI publisher advances
+`releases/qualified` after successful Linux and Windows jobs for a commit still
+contained in main. New unqualified commits wait without cancelling the active
+main qualification. An already newer qualified reference cannot be overwritten.
+This avoids starving releases while source changes continuously; PR checks can
+still supersede older PR checks. GitHub keeps at most one newest pending run in
+the default concurrency group, rather than building every intermediate commit.
+[GitHub concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
+The Cloud follower accepts only a descendant of its current exact source pin,
+records the pin and dispatches its existing pipeline once. GitHub's documented
+GITHUB_TOKEN push suppression requires that explicit dispatch. No new cross-repo
+write secret is needed. Same, forward, older, divergent, unknown and malformed
+source selections were exercised against an actual isolated Git repository.
+The parent changes are on main; Cloud follower changes are published on
+`feat/qualified-source-handoff-20261012`, awaiting successful upstream publication
+before promotion/activation. Two pre-existing parent CI bootstrap failures were
+reproduced: missing locked ACP dependencies and stray JSX outside a render body.
+Minimal fixes are on main, including a missing fixture submission helper. The
+Windows package then built and exercised its conversation successfully, but its
+diagnostics gate rejected an account 409. A controlled concurrent-sign-in witness
+reproduced provider discovery's mutation-lock refusal. Public provider discovery
+now remains independent, while a second mutation still refuses; 49 account checks
+pass. This is not yet a successful end-to-end GitHub handoff.
+
+Cloud already builds the parent source pin and performs an automated synthetic
+canary transition before promoting the new-machine default. General fleet
+progression remains Gate 5. RuntimeCompatibility is a candidate data reader, not
+a complete retained-Tool operational check. The public idle-stop barrier is now
+implemented in main (`d7e3e952`, fixture follow-ups `5166c3df`); its contract is maintained in
+[Updates](UPDATES.md#machine-runtime). Eighteen Control/Host/HTTP checks pass,
+including ordered input races and cleanup writes. The first qualification retained
+an original compatibility-worker SIGSEGV; an independent unchanged-file check and
+canonical continuation subsequently passed. The packaged witness initially compared
+process-specific device observations, then an unused Usage observation's `since`
+revision. Both original failures remain. Its final assertions preserve exact
+configured selections, every original History value, account/machine identity and
+all financial totals; the unused accounting baseline is recorded separately after
+explicit zero-dispatch assertions. These are fixture corrections, not data repair.
+
+Follow-up capture `ce39a062` passed both typechecks, architecture, 121 selected
+tests and all three packaged journeys. Its artifact `f5cc42a4` was installed, but
+an intervening independently delivered frontend `e323e900` had superseded its
+predecessor. A shell precondition failed without stopping the subsequent install;
+three newer peer files were temporarily replaced. Original profile data was
+retained. This delivery error is recorded in `delivery-handoff/incident.json`.
+
+The canonical native installer now checks `--expected-installed` both before
+stopping processes and under the existing SQLite writer exclusion before copying.
+An exact predecessor mismatch refuses replacement. Its controlled witness covers
+both the initially stale candidate and a release changing during process stop.
+Combined source is rebuilt from the exact qualified peer release, retaining all
+its runtime/catalog inputs and renderer, plus the owned follow-up changes.
+
+The combined account journey exposed a separate desktop lifecycle race: reading
+an already owned live connection republished Starting, temporarily revoking the
+same window's reopen authority. The shell now returns its observed owned endpoint
+without re-entering startup. The existing child lifetime still fences actual stop,
+Reset and process exit. A regression witness asserts both stable ownership during
+another read and revoked ownership during a real reopen. Capture `7d13ca1d` passes
+both typechecks, architecture and 137 selected tests. Its rebuilt artifact
+`5ba1ae75` retains the peer renderer byte-for-byte; only `machine.mjs` differs in
+app.asar, alongside the five owned runtime files. All three native journeys pass, including account/server reconnection. The exact
+artifact is installed and running under the checked predecessor. All 3,808
+original exported History values, generation 26400, revision 26814, preparations,
+installations, Targets, configuration, secret observations and Usage are retained.
+A first post-install read reached the still-restoring process and received
+ECONNREFUSED; after observed readiness the original profile check passed. The
+original failed attempts remain evidence; there is no clean full-platform claim.
+
+The parent CI also revealed stale release witnesses: an explicitly named grant
+selection was absent; a documentation-only reader accidentally narrowed its Tool
+document scope to empty; removed-agent input ignored the current grant owner;
+and routing used an iteration count as a child-process deadline. Scoped corrections
+pass their exercised behavior, preserve removal's refusal and retry the original
+unaccepted input only after explicit selection restoration. The shipped ACP
+scenario lacked its declared resource adapter and machine catalog; the subsequent
+canonical Tool surface change supplies these on main. Original CI and local
+failures remain recorded. A complete GitHub source handoff is still unqualified.
+
+Directory/Fleet must retain their exact revision and writer fences; closed-loop
+cohort progression must be durable, paged and restartable.
+A failed candidate pauses progression; an old image alone is not safe data rollback.
+No fleet-wide update, zero-downtime or hundred-thousand-machine capacity is claimed.
