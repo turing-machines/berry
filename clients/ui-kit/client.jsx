@@ -42,9 +42,6 @@ function AgentPermissions({props}){
     {!tool.available && <p className="access-unavailable">{tool.reason || 'Сейчас недоступно'}</p>}
   </div>
   const suggested=[...new Set(props.suggestedTools)].flatMap(id=>settings?.choices.filter(tool=>tool.id===id) ?? [])
-  const other=settings?.choices.filter(tool=>!props.suggestedTools.includes(tool.id)) ?? []
-  const query=search.trim().toLocaleLowerCase()
-  const matching=other.filter(tool=>[tool.title,tool.description,tool.id].some(text=>text?.toLocaleLowerCase().includes(query)))
   return <section aria-label="Agent Tool access" className="access-card">
     <header className="access-heading">
       <span className="access-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg></span>
