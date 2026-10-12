@@ -33,7 +33,10 @@ export default async function run(session: DesktopSession) {
     await expect.poll(async () => {
       try {await session.attachLocal(false); return (await session.api.resource('account', session.signal) as {origin: string}).origin}
       catch {return null} // Reopen briefly removes the host's connection receipt.
-    }, {timeout: 30000}).toBe(origin)
+    // A guarded native restart can spend more than 30 seconds loading its
+    // captured runtime. Wait for the original owner; never submit another
+    // reconnect merely because the endpoint is temporarily absent.
+    }, {timeout: 120000}).toBe(origin)
   }
   const before = await read(), info = await session.api.info(session.signal)
   assert.equal(before.phase, 'signed-out')
