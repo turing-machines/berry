@@ -203,6 +203,9 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
       const value = document.get(id)
       if (address(value) !== id) throw new Error('Tool documentation does not match its address')
       values.set(id, value)
+      // The preparation owns these exact documents, including catalogs supplied
+      // after machine startup. A readable value is not yet a retained value.
+      capturedValues.set(id, value)
     }
     const roots = rootsFor(documents)
     const contentRoot = roots.length > 1 ? address(roots) : ref

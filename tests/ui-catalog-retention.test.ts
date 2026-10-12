@@ -164,12 +164,12 @@ export default (input,tools)=>tools.show_ui(input)`}],'publish',[],['show_ui'])
 name: read
 description: Read the granted catalog without invoking its publisher.
 language: javascript
-tools: [load]
+tools: [load, {load_tool: {allow: []}}]
 ---
 export default (input,tools)=>tools.load({from:input})`}],'read',[],['show_ui'])
   const readRoot=await machine.prepare(readBytes,['show_ui'])
   const previousReader=machine.installations.find(item=>item.root===readRoot)!.installation
-  assert.ok(!previousReader.bindings.some(item=>item.id==='show_ui'))
+  assert.ok(previousReader.exports.every(entry=>!entry.permissions.includes('show_ui')))
   const input={format:'json-render',title:'Original',fallback:'Original',document:{catalogId:catalog.descriptor.id,catalogVersion:catalog.descriptor.version,
     spec:{root:'root',state:{},elements:{root:{type:'Card',props:{title:'Original catalog'}}}}}}
   const limits=()=>({calls:12,steps:40,concurrency:2,deadline:Date.now()+30000})

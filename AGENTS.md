@@ -1,3 +1,24 @@
+User trace document retention (2026-10-12): the Higgsfield question failed after
+all four calls completed because a late-supplied UI guide was readable but absent
+from retained native captures. Preparation now retains its exact document closure.
+Control logs step.admission warnings with phase, execution/root/Target, revision
+and typed missing value identity at the ordinary info threshold, without payloads.
+The original fourteen correlated records isolated the local failure but lacked
+that cause. Final capture c6525428 passes both typechecks, 566-file architecture,
+155 tests across thirteen selected files and all three actual packaged journeys.
+Desktop e99d5d9c000ae9cebf20583ef42a43c68734f23323250386b23359d74229d35a
+is rebuilt, installed and verified running, retaining workflow 4061849d and its
+UI/Cloud/logging inputs. Only four runtime files plus shell/app.asar differ.
+All 1,832 values, ten preparations, generation 25475, History 25525, settings,
+secrets, grants and Usage are unchanged. Original instance execution/25484 keeps
+its already-updated execution/25512 and available current catalogs. The original
+failed preparation and missing old guide remain evidence; this task made no
+source selection, Reset or paid call. Original fixture failures, superseded build
+and stopped slow UNC verifier remain recorded. Canonical delivery used the same
+qualified Windows-local artifact and normal launch environment. No full-platform
+or live-provider quality claim. See artifacts/user-trace-2026-10-12/verified.json,
+preservation.json, original-attempts.json and docs/LOGGING.md.
+
 Platform logging delivery (2026-10-12): portable structured metadata logging now
 covers Control, History, models/Usage, components/services/schedules, HTTP,
 renderer and desktop lifecycle. Bounded queues/rotation, loss counters, monotonic

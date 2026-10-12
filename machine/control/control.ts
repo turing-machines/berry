@@ -4,7 +4,7 @@ import { History, contentRoot, type Transaction } from '../history/history.ts'
 import { stateChange } from '../history/state.ts'
 import { address, immutable, type Json } from '../memory/value.ts'
 import { Retained } from '../memory/retained.ts'
-import { prepareValues } from '../memory/memory.ts'
+import { prepareValues, UnresolvedContentReference } from '../memory/memory.ts'
 import type { Call, Outcome, Target } from './call.ts'
 import type { Clock } from './clock.ts'
 import { eventJson, readEvent, validateReconciliation, type Event } from './events.ts'
@@ -695,6 +695,8 @@ export class Control {
       }
     } catch (error) {
       if (expected !== this.revision) throw new Error('Stale step proposal')
+      this.#log.emit('warn', 'step.admission', {executionId: execution.id, rootId: execution.rootId,
+        targetId: address(target), revision: expected, phase: 'proposal', outcome: 'refused', ...logError(error)})
       await this.#finishTree(transaction, execution.id, failure(`Program proposed an invalid transition: ${error instanceof Error
         ? error.message.slice(0, 2048) : 'Step threw a non-Error value'}`))
       return
@@ -751,6 +753,9 @@ export class Control {
     try { await this.#commit(transaction, events, values, expected) }
     catch (error) {
       if (this.#fault !== null) throw error
+      this.#log.emit('warn', 'step.admission', {executionId: execution.id, rootId: execution.rootId,
+        targetId: address(target), revision: expected, phase: 'output', outcome: 'refused', ...logError(error),
+        ...(error instanceof UnresolvedContentReference ? {reason: 'unresolved-content-reference', valueId: error.ref} : {})})
       await this.#finishTree(transaction, execution.id, failure('Program output could not be admitted'))
     }
     for (const event of events) if (event.type === 'call.completed' && !event.observed) this.#inFlight.get(event.callId)?.abort()
