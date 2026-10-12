@@ -1,3 +1,30 @@
+MCP main integration completion (2026-10-13): owned lifecycle/authority refactor
+and shared silent-wait guidance are committed and pushed at 1dafa6fc. The model
+formatter no longer asks for waiting narration; no UI filter or second lifecycle
+owner was added. Final main capture b4bcc079 passes both typechecks, architecture,
+55 selected tests and four packaged Windows cases; desktop 8d1e1441 is built.
+Delivery preserves the independently shipped native-session/UI source lineage:
+final capture 14ea66ed at 4a37a4cd passes both typechecks, architecture, 54 selected
+tests and two packaged cases. Its actual rebuilt desktop
+82081180f41583a8d072d78d7a407994ca216af027a32480f388e05f00301be4
+is installed and verified running (desktop 35788/runtime 18960); exactly two
+shared progress files differ from predecessor 5ba1ae75. Do not replace it with
+an older main-only runtime. Three reviewed source updates preserve Assistant's
+instance execution/26411, now continuing at execution/26817, and 114/106/29 grants.
+All 3,808 original values, six original preparations, metadata, connections,
+configuration, custody bytes and exact Usage remain. History 26814 becomes 26824;
+nine preparations remain. Actual Higgsfield is ready: 156 Tools, original 39 grants.
+Final live Grok main/nested trials have six requests and one visible final reply;
+the delivery trial has three replies, including two short progress comments. All
+have one submission, no schema-wait or receipt-only inference and an attachment.
+Six trials cost USD 0.750844 estimated, no pending/unknown Usage; MCP results are
+controlled, not real media-generation quality. Original narration failures,
+fixture/cache/observer errors and native Node SIGSEGVs remain evidence; no clean
+full-platform or native-stability claim. All 208 recorded concurrent working
+files were preserved during integration. Source/build/installed/running identities:
+artifacts/mcp-main-integration-2026-10-13/verified.json and preservation.json;
+docs/MCP_LAYER_AUDIT_2026_10_12.md.
+
 Feed retention delivery (2026-10-12): the virtual feed retains up to 48 recently
 inactive rows under their original DOM parent/key, with bounded overscan and hidden
 inert rows excluded from measurements. Card 02 previously remounted and collapsed
