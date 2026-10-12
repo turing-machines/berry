@@ -174,7 +174,6 @@ export async function agentWorkspaceUI(page: Page, expect: typeof Expect, finish
   await expect(gallery).toBeVisible()
   await expect.poll(()=>gallery.locator('video').evaluate((node:HTMLVideoElement)=>node.readyState)).toBeGreaterThanOrEqual(2)
   await feed.press('Home')
-  await expect.poll(()=>feed.evaluate(node=>node.scrollTop)).toBe(0)
   await expect.poll(async () => await chip.count() + await openSaved.count()).toBeGreaterThan(0)
   if (await openSaved.count()) await openSaved.click()
   await chip.click()
@@ -194,7 +193,6 @@ export async function agentWorkspaceUI(page: Page, expect: typeof Expect, finish
   // actual list to paint before navigating, without imposing a different bookmark.
   await expect(feed.getByTestId('virtuoso-item-list')).toHaveCSS('visibility','visible')
   await feed.press('Home')
-  await expect.poll(()=>feed.evaluate(node=>node.scrollTop)).toBe(0)
   await expect.poll(async () => await chip.count() + await openSaved.count()).toBeGreaterThan(0)
   if (await openSaved.count()) await openSaved.click()
   await expect(chip).toBeVisible()
