@@ -190,6 +190,8 @@ export async function agentWorkspaceUI(page: Page, expect: typeof Expect, finish
   await page.getByRole('menuitem', {name: 'Close agent', exact: true}).click()
   await page.reload()
   await expect(dock).toHaveCount(0)
+  // Wait for the restored bookmark to become visible before sending a new gesture.
+  await expect(main.getByText('The delegated work has answered.',{exact:true})).toBeVisible()
   await feed.hover({position:{x:10,y:100}}); await page.mouse.wheel(0, -10000)
   await expect.poll(()=>feed.evaluate(node=>node.scrollTop)).toBe(0)
   await expect.poll(async () => await chip.count() + await openSaved.count()).toBeGreaterThan(0)
