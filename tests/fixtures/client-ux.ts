@@ -51,7 +51,7 @@ export async function clientUXFixture(account: HostChannel | ((machine: Machine)
     port: {input: true, output: true, limits: {messages: 20000, bytes: 20_000_000, pending: 20000}}, resume: ({state}) => state,
     step: ({input, state, messages}) => {
       if (state !== true && isObject(input) && typeof input.seed === 'number') return {state: true, consume: [], calls: [],
-        updates: Array.from({length: input.seed}, (_, i) => ({kind: 'message' as const, content: {type: 'response.completed', response: {id: `answer-${i}`, content: `Saved answer ${i}\n\nA retained paragraph for reading position acceptance.`}}})),
+        updates: Array.from({length: input.seed}, (_, i) => ({kind: 'message' as const, content: {type: 'response.completed', response: {id: `answer-${i}`, content: `Saved answer ${i}\n\n` + 'A retained paragraph for reading position acceptance.\n\n'.repeat(1 + i % 7)}}})),
         result: {status: 'completed', content: null}}
       return {state: true, consume: [], calls: [], consumeMessages: messages.map(message => message.id), wait: true,
         updates: messages.map(message => ({kind: 'message' as const, content: typeof message.content === 'string' && /^Feed fragment \d+$/.test(message.content)

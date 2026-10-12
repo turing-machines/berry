@@ -90,6 +90,37 @@ export async function conversationFeedJourney(page: Page, expect: typeof Expect,
   assert.ok(opening.filter(frame => frame.id).every(frame => frame.gap <= 3), 'Opening must never paint the wrong part of history')
   const rows = await page.locator('[data-testid="conversation-message"]:visible').count()
   assert.ok(rows < 100, `Long history stays virtualized (${rows} rows)`)
+  // Small compositor wheel events model a precision touchpad. Newly measured
+  // rows may change scrollTop, but an existing visible message must move in the
+  // requested direction, never snap back to its pre-gesture bookmark.
+  await feed.hover({position: {x: 10, y: 250}})
+  const wheelSamples: {direction: number; before: number; after: number; requested: number}[] = []
+  for (const direction of [-1, 1, -1]) {
+    for (let step = 0; step < 128; step++) {
+      const marker = await feed.evaluate(node => {
+        const view = node.getBoundingClientRect()
+        const row = [...node.querySelectorAll<HTMLElement>('[data-message-id]')].find(row => {
+          const box = row.getBoundingClientRect()
+          return box.bottom > view.top + 60 && box.top < view.bottom - 60
+        })!
+        return {id: row.dataset.messageId!, top: row.getBoundingClientRect().top}
+      })
+      const requested = direction * (step % 2 ? 7.5 : 12.5)
+      await page.mouse.wheel(0, requested)
+      await page.waitForTimeout(35)
+      const after = await feed.locator(`[data-message-id="${marker.id}"]`).evaluate(row => row.getBoundingClientRect().top)
+      wheelSamples.push({direction, before: marker.top, after, requested})
+    }
+  }
+  await save('precision-wheel', wheelSamples)
+  for (const direction of [-1, 1]) {
+    const samples = wheelSamples.filter(sample => sample.direction === direction)
+    const forward = samples.reduce((total, sample) => total + direction * (sample.before - sample.after), 0)
+    const requested = samples.reduce((total, sample) => total + Math.abs(sample.requested), 0)
+    assert.ok(Math.abs(forward - requested) <= requested * .1, `Small wheel gestures must retain their distance: ${forward}/${requested}`)
+    assert.ok(samples.every(sample => direction * (sample.before - sample.after) >= -2), 'Measured rows must not reverse the reader’s wheel direction')
+  }
+  await latest.click(); await bottom()
   await feed.hover({position: {x: 10, y: 250}}); await page.mouse.wheel(0, -700)
   await expect(latest).toBeVisible()
   await page.waitForTimeout(200)
@@ -218,5 +249,5 @@ export async function conversationFeedJourney(page: Page, expect: typeof Expect,
     && nodes.every(node => getComputedStyle(node).visibility === 'visible')), {timeout: 20000}).toBe(true)
   await bottom()
   return {opening: true, frameStableRestoration: true, reading: true, explicitSend: true, resizing: true,
-    pagination: true, streaming: true, readerReflow: true, readingIntent: true, dynamicDiagrams: true, themedFrames: true, entryLayout: true, rows}
+    pagination: true, streaming: true, readerReflow: true, readingIntent: true, precisionWheel: true, dynamicDiagrams: true, themedFrames: true, entryLayout: true, rows}
 }

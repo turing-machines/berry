@@ -35,6 +35,7 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
   })
   const following = useRef(!state.anchor && !conversation.hasNewer)
   const userScroll = useRef(false)
+  const scrolling = useRef(false)
   const resumeOnScroll = useRef(false)
   const scrollPosition = useRef(0)
   const [follow, setFollow] = useState(following.current)
@@ -105,22 +106,23 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
     defaultItemHeight={120} initialTopMostItemIndex={initial} followOutput={follow ? 'auto' : false}
     skipAnimationFrameInResizeObserver
     atBottomThreshold={3} increaseViewportBy={{top: 500, bottom: 300}}
+    isScrolling={value => {scrolling.current = value}}
     totalListHeightChanged={() => {
-      // Late images/diagrams can resize without a parent React update. Correct
-      // against the virtualizer's measured extent, including a shrinking footer.
+      // Follow only explicit end intent. Virtuoso already compensates measured
+      // rows while reading; reissuing scrollToIndex here starts a competing
+      // target/retry loop that can swallow a precision wheel's small movements.
       if (following.current && state.messages.length) virtuoso.current?.scrollToIndex({index: 'LAST', align: 'end', behavior: 'auto'})
-      else {
-        // The same measured-size notification preserves a reader's semantic
-        // bookmark when an attachment above it grows. Read the current bookmark:
-        // user scroll events can precede React's next render of these props.
+      else if (!scrolling.current && !state.loadingHistory) {
+        // An idle reader still needs late media above the viewport compensated.
+        // Apply only the measured displacement, once. Never establish a target
+        // index: that API retries after future measurements and fights gestures.
         const anchor = conversation.snapshot().anchor
         const row = anchor && [...node?.querySelectorAll<HTMLElement>('[data-message-id]') ?? []]
           .find(row => row.dataset.messageId === anchor.id)
-        if (!anchor || !row || getComputedStyle(row).visibility !== 'visible' || state.loadingHistory) return
+        if (!anchor || !row || getComputedStyle(row).visibility !== 'visible') return
         const offset = node!.getBoundingClientRect().top - row.getBoundingClientRect().top
-        const index = state.messages.findIndex(message => message.id === anchor.id)
-        if (index >= 0 && Math.abs(offset - anchor.offset) > 1)
-          virtuoso.current?.scrollToIndex({index, align: 'start', offset: anchor.offset, behavior: 'auto'})
+        const correction = anchor.offset - offset
+        if (Math.abs(correction) > 1) virtuoso.current?.scrollBy({top: correction, behavior: 'auto'})
       }
     }}
     computeItemKey={(_index, message) => message.id}
