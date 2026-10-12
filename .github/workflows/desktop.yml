@@ -23,7 +23,9 @@ jobs:
   verify:
     if: github.event_name != 'workflow_dispatch' || inputs.checks != 'windows'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # The complete source regression exceeded 25 minutes on the hosted runner.
+    # Leave room for it and the following client journey; test deadlines remain.
+    timeout-minutes: 45
     env:
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/node_modules/.cache/berry-playwright
     steps:
