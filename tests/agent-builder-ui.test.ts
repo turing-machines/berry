@@ -107,7 +107,20 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
   await client.select(developer.id)
   await client.selectInstance(firstInstance)
   assert.equal(client.conversation!.snapshot().draft.text, 'Draft after removal')
-  await send('removed still works', 'first: REMOVED STILL WORKS')
+  const retained = fixture.machine.inspect(firstInstance), inference = fixture.requests.length
+  await client.conversation!.edit({text: 'retained request', attachments: []})
+  await client.conversation!.send()
+  assert.ok(client.conversation!.snapshot().error, 'A removed grant owner refuses new work')
+  assert.deepEqual(fixture.machine.inspect(firstInstance), retained)
+  assert.equal(fixture.requests.length, inference)
+  // Restoring the explicit selection reopens admission without replacing the
+  // retained instance, its authored source, transcript or accepted grants.
+  const removed = fixture.machine.selections.find(item => item.id === second.selection!.id)!
+  await api.selectInstallation(removed.id, removed.version, second.selection!.preparation, AbortSignal.timeout(10000))
+  await client.refreshAgents()
+  await client.conversation!.send()
+  await until(() => client.conversation!.snapshot().messages.some(message => message.role === 'assistant' && message.content === 'first: RETAINED REQUEST'))
+  assert.equal((await fixture.machine.read(firstInstance)).records.filter(record => record.direction === 'input' && record.content === 'retained request').length, 1)
   await client.conversation!.cancel()
   await send('resume after removal', 'first: RESUME AFTER REMOVAL')
   await client.select(developer.id)

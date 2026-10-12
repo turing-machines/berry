@@ -180,7 +180,7 @@ export default (input,tools)=>tools["machine.ui.publish"](input)`}],'publish',[]
 name: read
 description: Read the granted catalog without invoking its publisher.
 language: javascript
-tools: [load, {load_tool: {allow: []}}]
+tools: [load]
 ---
 export default (input,tools)=>tools.load({from:input})`}],'read',[],["machine.ui.publish"])
   const readRoot=await machine.prepare(readBytes,["machine.ui.publish"])

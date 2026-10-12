@@ -175,15 +175,18 @@ Route user requests through the supplied composition.`
       ...(alongsideNotice ? [{id: `notice-${expected}`, content: {type: 'execution.output', execution: 'peer'},
         source: {execution: 'observer', instance: 'observer', call: 'observed-call'}}] : []),
     ])
-    for (let i = 0; i < 300; i++) {
+    // A finite observation deadline covers child-process work under shared CPU
+    // backoff. Pump iterations are not a latency or capacity contract.
+    const deadline = Date.now() + 30000
+    for (;;) {
       await control.pump(); await delay(2)
       const view = machine.inspect(id)
       assert.equal(view.outcome, null, JSON.stringify(view.outcome))
       if (view.status === 'idle' && view.calls.length > before) break
-      if (i === 299) assert.fail(JSON.stringify(view.calls.map(call => ({name: call.target?.id, outcome: call.outcome}))))
+      if (Date.now() >= deadline) assert.fail(JSON.stringify(view.calls.map(call => ({name: call.target?.id, outcome: call.outcome}))))
     }
     const failures = machine.executions.flatMap(view => view.calls).filter(call => call.outcome && call.outcome.status !== 'completed')
-    assert.equal(failures.length, 2, 'Only the intentionally invalid preflights are rejected')
+    assert.equal(failures.length, 2, 'Only the intentionally invalid preflights are rejected: ' + JSON.stringify(failures.map(call => ({name: call.target?.id, outcome: call.outcome}))))
     for (const failure of failures) {
       assert.equal(failure.target?.definition.name, 'route_request')
       assert.match(JSON.stringify(failure.outcome), /Delegation requires a nonempty self-contained message/)

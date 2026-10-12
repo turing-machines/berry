@@ -137,6 +137,7 @@ test('public work metadata is observable while its private context and commands 
   const memory = new Memory(), bytes = packageBundle(exportBundle(memory, memory.put({worker: true})),
     {name: 'test/worker', version: '1'}, {worker: {entry: 'worker', title: 'Worker', description: 'Controlled work'}})
   const broad = await machine.prepare(bytes, ['secret']), narrow = await machine.prepare(bytes, [])
+  await machine.selectInstallation('broad', 0, broad)
   await machine.selectInstallation('narrow', 0, narrow)
   const hidden = await machine.invoke(broad, 'worker', 'private task', limits, undefined,
     {preparation: reference(broad), agent: 'worker', selection: 'broad'})
