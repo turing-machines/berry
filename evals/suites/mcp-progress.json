@@ -1,0 +1,23 @@
+{
+  "description": "Final shared progress instructions and runtime async guidance on current main, retaining earlier 276-test integration evidence. Controlled packaged MCP, resource discovery, ACP conversation and permission acceptance.",
+  "tests": [
+    "tests/content-loading.test.ts",
+    "tests/routine-async.test.ts",
+    "tests/assistant-permissions.test.ts",
+    "tests/workflow-authority.test.ts"
+  ],
+  "cases": [
+    {
+      "scenario": "evals/scenarios/mcp-connections.ts"
+    },
+    {
+      "scenario": "evals/scenarios/resource-discovery.ts"
+    },
+    {
+      "scenario": "evals/scenarios/acp-conversation.ts"
+    },
+    {
+      "scenario": "evals/scenarios/agent-permissions.ts"
+    }
+  ]
+}
