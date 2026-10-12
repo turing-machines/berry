@@ -85,10 +85,12 @@ export function toolReader(tools: readonly Binding[], permissions: readonly stri
     const parent = targets.find(item => item.id === value.tool)!
     const target: Target = {...parent, selection: value.selection, definition: JSON.parse(value.definition)}
     if (value.version !== parent.version || value.definition !== encode(target.definition)
-      || value.name !== contentToolName(target, value.async, value.output === true)
+      || typeof value.name !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(value.name)
       || value.output && !target.port?.output) throw new Error('Selected Tool escaped its captured supplier authority')
     validateDefinition(target.definition)
-    return [{target, permissions: [], ...(value.async ? {async: true} : {}), ...(value.output ? {output: true} : {})}]
+    // Replay the name in this original completed read. Recomputing a provider
+    // label would reinterpret retained calls when presentation changes.
+    return [{target, name: value.name, permissions: [], ...(value.async ? {async: true} : {}), ...(value.output ? {output: true} : {})}]
   }
   const observe = (permissions: readonly string[]): readonly Dependency[] => catalogs.filter(id => permissions.includes(id)).flatMap(id => {
     const parent = available.get(id)!, catalog = 'tool' in parent && parent.tool.catalog

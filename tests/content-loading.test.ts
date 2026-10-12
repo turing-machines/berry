@@ -43,6 +43,9 @@ test('provider labels remain readable and distinguish names, exact Targets and c
   assert.equal(long.length, 64)
   assert.match(long, /^[a-zA-Z0-9_-]+$/)
   assert.equal(contentToolName(dotted), names[0])
+  const selected = {...make('mcp.gateway'), selection: 'exact-selected-operation', definition: {...dotted.definition, name: 'generate_image'}}
+  assert.match(contentToolName(selected), /^generate_image_[a-f0-9]{32}$/)
+  assert.notEqual(contentToolName(selected), contentToolName({...selected, selection: 'another-server-operation'}))
 })
 
 test('a predecessor Tool reader refuses without changing its captured evidence', () => {

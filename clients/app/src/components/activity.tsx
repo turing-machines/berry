@@ -96,13 +96,13 @@ export function Activity({api, executionId, instanceId, output, close}: {api: Ap
       </View>}
       {rows.map(({call, depth}) => {
         const usage = activityUsage(call, Date.now()), wait = activityWait(call, Date.now())
-        return <View key={call.id} accessibilityLabel={`${call.name ?? 'Call'}: ${call.status}`}
+        return <View key={call.id} accessibilityLabel={`${call.title ?? call.name ?? 'Call'}: ${call.status}`}
         style={{flexDirection: 'row', gap: depthWidth ? 6 : 0}}>
         <View accessibilityLabel={`Nesting level ${depth}`} style={{width: depthWidth, flexDirection: 'row', gap: 3}}>
           {Array.from({length: depth}, (_, index) => <View key={index} style={{width: 1, backgroundColor: color.muted}} />)}
         </View>
         <View style={{flex: 1, gap: 4}}>
-          <Text selectable style={{color: color.ink, fontSize: 13}}>{call.name ?? 'Call'}</Text>
+          <Text selectable style={{color: color.ink, fontSize: 13}}>{call.title ?? call.name ?? 'Call'}</Text>
           <Text style={{color: call.status === 'failed' || call.status === 'unknown' ? color.danger : color.muted, fontSize: 12}}>{call.status}</Text>
           {usage && <Text selectable style={{color: color.secondary, fontSize: 12, fontVariant: ['tabular-nums']}}>{usage.tokens}</Text>}
           {usage?.detail && <Text style={{color: color.muted, fontSize: 11}}>{usage.detail}</Text>}

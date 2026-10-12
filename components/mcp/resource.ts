@@ -17,8 +17,8 @@ import {Resource, type ResourceInterface} from '../../machine/resource.ts'
 import type {OAuthClient} from '../../adapters/oauth/client.ts'
 
 export class MCPUncertain extends Error {}
-export function mcpToolDefinition(server: string, tool: MCPTool): ToolDefinition {
-  return {name: 'mcp_' + address([server, tool.name]).slice(7, 39), title: (tool.title ?? tool.name).slice(0, 256),
+export function mcpToolDefinition(tool: MCPTool): ToolDefinition {
+  return {name: tool.name, title: (tool.title ?? tool.name).slice(0, 256),
     description: tool.description ?? tool.name, input: {type: 'object', document: encode(tool.inputSchema)}, output: {type: 'object'}}
 }
 export type MCPCatalog = {contracts: Readonly<Record<string, string>>; tools: MCPTool[]; public: Record<string, Json> & {catalog: string}}
@@ -195,7 +195,9 @@ export class MCPConnectionResource extends Resource {
     if (input.catalog !== catalog.contracts[input.tool]) return this.#refuse('MCP catalog changed; no Tool was dispatched. Select the current operation through load_tool before a new call.')
     const selected = catalog.tools.find(tool => tool.name === input.tool)
     if (!selected || !this.#allowed(selected.name)) return this.#refuse('MCP Tool is outside this server grant; no Tool was dispatched')
-    if (definition && address(definition) !== address(mcpToolDefinition(server.id, selected))) return this.#refuse('Selected MCP definition does not match its original contract; no Tool was dispatched')
+    // The exact selection above owns the upstream name and schema. A recorded
+    // callable label is presentation, never a second operation address.
+    if (definition && address(definition) !== address({...mcpToolDefinition(selected), name: definition.name})) return this.#refuse('Selected MCP definition does not match its original contract; no Tool was dispatched')
     let argument: Record<string, Json>
     try {
       const parsed = input.arguments

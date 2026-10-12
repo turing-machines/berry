@@ -1,6 +1,11 @@
 {
-  "description": "Final shared progress instructions and runtime async guidance on current main, retaining earlier 276-test integration evidence. Controlled packaged MCP, resource discovery, ACP conversation and permission acceptance.",
+  "description": "Shared MCP operation names, retained calls and model progress: original schemas, exact authority, async receipts and readable Activity. Controlled packaged MCP, resource discovery, ACP conversation and permission acceptance.",
   "tests": [
+    "tests/mcp.test.ts",
+    "tests/mcp-recovery.test.ts",
+    "tests/activity.test.ts",
+    "tests/execution-observation.test.ts",
+    "tests/client.test.ts",
     "tests/content-loading.test.ts",
     "tests/routine-async.test.ts",
     "tests/assistant-permissions.test.ts",

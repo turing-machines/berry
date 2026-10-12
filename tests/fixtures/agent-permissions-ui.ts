@@ -192,6 +192,8 @@ export async function agentPermissionsUI(page: Page, expect: typeof Expect,
   await page.getByRole('menuitemcheckbox', {name: 'Activity', exact: true}).click()
   const activity = page.getByLabel('Activity history', {exact: true})
   await expect(activity.getByText('generate', {exact: true}).first()).toBeVisible()
+  await expect(activity.getByLabel('Higgsfield: completed', {exact: true}).getByText('Higgsfield', {exact: true})).toBeVisible()
+  await screenshot('tool-titles-in-activity.png')
   const callsBefore = await activity.getByText('generate', {exact: true}).count()
   const frame = feed.locator('iframe[title="Website Tool access"]')
   await expect(frame).toBeVisible()

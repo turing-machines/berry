@@ -41,7 +41,7 @@ export type HistoryPage = Readonly<{records: readonly (MessageRecord & Readonly<
 export type Observation = Readonly<{executionId: string; entry: string; input?: Json; output?: Json;
   position?: Readonly<{target: Target; input: string | null; offset: number}>;
   status: ExecutionState; outcome: Outcome | null; waitingInput: boolean; cursor: number; more: boolean;
-  calls: readonly Readonly<{executionId: string; parentCallId: string | null; id: string; name: string | null;
+  calls: readonly Readonly<{executionId: string; parentCallId: string | null; id: string; name: string | null; title?: string;
     kind: 'tool' | 'step' | null; childId: string | null; rejected?: true; async?: true; recoveries?: number; attempts?: Call['attempts']; retry?: Call['retry'];
     status: 'running' | 'pending' | Outcome['status']; args?: Json; outcome?: Outcome;
     progress?: Readonly<{sequence: number; content: Json}>;
@@ -176,6 +176,7 @@ export function readObservation(value: unknown): Observation {
     const call = record(value, 'observed call')
     if (!id(call.id) || !id(call.executionId) || call.parentCallId !== null && !id(call.parentCallId)
       || call.childId !== null && !id(call.childId) || call.name !== null && !string(call.name)
+      || !optional(call.title, value => string(value) && value.trim().length > 0 && value.length <= 256)
       || call.kind !== null && !['tool', 'step'].includes(String(call.kind))
       || !['pending', ...states.filter(value => value !== 'idle')].includes(String(call.status))
       || !optional(call.recoveries, integer) || !optional(call.outcome, outcome)) throw new Error('Invalid observed call')

@@ -311,6 +311,7 @@ export class Executions {
         const progress = this.view(executionId).ports[call.id]?.records.findLast(record => record.direction === 'output' && record.kind === 'progress')
         return ({
         executionId, parentCallId: this.view(executionId).parentCallId, id: call.id, name: call.target?.definition.name ?? null,
+        ...(call.target?.definition.title === undefined ? {} : {title: call.target.definition.title}),
         kind: call.target?.kind ?? null, childId: call.childId,
         ...(call.rejected ? {rejected: true as const} : {}),
         ...(call.async ? {async: true as const} : {}),

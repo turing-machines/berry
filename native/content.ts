@@ -16,7 +16,7 @@ export type ContentBindings = Readonly<{ content: Content; interfaces: ReadonlyM
 
 // Names are provider-facing labels, never binding identity or authority.
 export function contentToolName(target: Target, asynchronous = false, output = false): string {
-  const logical = /^[a-zA-Z0-9_.-]{1,128}$/.test(target.id) ? target.id : target.definition.name
+  const logical = target.selection === undefined && /^[a-zA-Z0-9_.-]{1,128}$/.test(target.id) ? target.id : target.definition.name
   const prefix = logical.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 31)
   const identity = asynchronous || output
     ? {target, ...(asynchronous ? {async: true} : {}), ...(output ? {output: true} : {})} : target
@@ -43,7 +43,7 @@ export function contentTools(refs: readonly Reference[], bindings: ContentBindin
   const tools = new Map<string, Dependency>()
   for (const ref of refs) for (const dependency of bindings.interfaces.get(ref.$ref) ?? selectedRead(reads.find(read => read.address === ref.$ref), bindings)) {
     if (!permissions.includes(dependency.target.id)) continue
-    const name = contentToolName(dependency.target, dependency.async, dependency.output)
+    const name = dependency.name ?? contentToolName(dependency.target, dependency.async, dependency.output)
     if (tools.has(name) && address(tools.get(name)!.target) !== address(dependency.target)) throw new Error('Loaded interface name collision')
     tools.set(name, { ...dependency, permissions: dependency.permissions.filter(id => permissions.includes(id)), name })
   }
@@ -115,6 +115,6 @@ export function readInterfaces(calls: readonly import('../machine/control/call.t
     const receipt = call.outcome.content
     if (!isObject(receipt) || typeof receipt.address !== 'string' || !('value' in receipt)) throw new Error('Invalid recorded Tool read')
     return selectedRead({reader: call.target.id, address: receipt.address, value: receipt.value!}, {selectors})
-      .map(dependency => ({...dependency, name: contentToolName(dependency.target, dependency.async, dependency.output)}))
+      .map(dependency => ({...dependency, name: dependency.name ?? contentToolName(dependency.target, dependency.async, dependency.output)}))
   })
 }

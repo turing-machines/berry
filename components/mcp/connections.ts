@@ -120,14 +120,14 @@ export class MCPConnections {
         const connection = this.#connections.get(server)!, catalog = connection.resource?.catalog
         return catalog?.tools.filter(tool => connection.configuration.tools.includes('*') || connection.configuration.tools.includes(tool.name)).map(tool => ({
           name: server + '/' + tool.name, selection: encode({server, tool: tool.name, catalog: catalog.contracts[tool.name]!}),
-          definition: mcpToolDefinition(server, tool)})) ?? []
+          definition: mcpToolDefinition(tool)})) ?? []
       }),
       resolve: (key, selected) => {
         let value: unknown
         try {value = JSON.parse(key)} catch {return undefined}
         if (!isObject(value) || Object.keys(value).sort().join(',') !== 'catalog,server,tool' || typeof value.server !== 'string' || !includes(value.server)
           || typeof value.tool !== 'string' || !value.tool || typeof value.catalog !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(value.catalog)
-          || selected.name !== 'mcp_' + address([value.server, value.tool]).slice(7, 39) || !selected.input?.document) return undefined
+          || !selected.input?.document) return undefined
         const selection = value as Selection
         const invoke = async (args: unknown, call: Parameters<Tool['execute']>[1]) => {
           validateInput(selected, args)

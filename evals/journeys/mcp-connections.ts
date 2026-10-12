@@ -58,12 +58,20 @@ export default async function(input, tools, context) {
   const preparation = await session.api.prepare(content, ['mcp.gateway', 'mcp.manage'], session.signal)
   let sequence = 0
   const start = (input: Json) => session.api.invoke(preparation.root, 'witness', 'mcp-witness-' + ++sequence, session.signal, input)
-  const finish = async (execution: string, refused = false) => {
+  const finish = async (execution: string, refused = false, selectedOperation = false) => {
     const result = await session.wait(() => session.api.inspect(execution, session.signal), value => value.outcome !== null)
     assert.equal(result.outcome!.status, refused ? 'failed' : 'completed', JSON.stringify(result.outcome))
+    const calls = await session.api.calls(execution, session.signal)
+    assert.ok(calls.calls.every(call => !/^mcp_[a-f0-9]{32}$/.test(call.name ?? '')), 'MCP calls retain original operation names')
+    if (selectedOperation) {
+      const operation = calls.calls.find(call => call.name === 'echo')
+      assert.ok(operation, 'The selected MCP operation is visible by its original name')
+      assert.equal(operation.title, 'echo')
+    }
     return result.outcome!.content as any
   }
-  const invoke = async (input: Json, refused = false) => finish(await start(input), refused)
+  const invoke = async (input: Json, refused = false) => finish(await start(input), refused,
+    !!input && typeof input === 'object' && 'operation' in input)
   await invoke({operation: 'resident/echo', arguments: {text: 'before restart'}})
   assert.equal(await read('resident-lists'), 'once\n')
   await invoke({action: 'connect', configuration: {...configuration('dynamic'), tools: ['*']}}, true)
@@ -75,7 +83,7 @@ export default async function(input, tools, context) {
   await invoke({action: 'disconnect', server: 'dynamic'})
   await invoke({action: 'connect', configuration: configuration('dynamic')})
   await session.api.send(held, {id: 'continue', content: 'Continue the exact selected operation'}, session.signal)
-  const stale = await finish(held, true)
+  const stale = await finish(held, true, true)
   assert.match(JSON.stringify(stale), /catalog changed/)
   await session.evidence.json('catalogs', {original, stale})
   await session.close(); await session.launch(); await session.attachLocal()
