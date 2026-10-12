@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtempSync, mkdirSync, cpSync, readFileSync, writeFileSync, rmSync, existsSync} from 'node:fs'
+import {mkdtempSync, mkdirSync, cpSync, readFileSync, writeFileSync, rmSync, existsSync, realpathSync, symlinkSync} from 'node:fs'
 import {join, resolve} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {tmpdir} from 'node:os'
@@ -13,6 +13,9 @@ import {address} from '../machine/memory/value.ts'
 test('desktop update executes the staged reader, refuses a live or incompatible history, and retains data', async t => {
   const root = mkdtempSync(join(tmpdir(), 'berry-desktop-update-')), source = join(root, 'source'), target = join(root, 'installed')
   t.after(() => rmSync(root, {recursive: true, force: true}))
+  // The copied staged reader uses the test project's locked dependencies.
+  // Keep this fixture-only link outside the verified distribution manifest.
+  symlinkSync(realpathSync('node_modules'), join(root, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir')
   const host = join(source, 'resources/runtime/host'), state = join(root, 'machine.sqlite')
   mkdirSync(join(host, 'composition'), {recursive: true})
   for (const folder of ['machine', 'utils', 'adapters/stores', 'adapters/clock']) cpSync(folder, join(host, folder), {recursive: true})
