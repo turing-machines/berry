@@ -73,6 +73,11 @@ export class DesktopMachine {
 
   ensure() {
     if (this.#stopping) return Promise.reject(new Error('The local machine is stopping'))
+    // The owned child's lifetime already proves this connection. Another window
+    // reading it must not publish Starting and temporarily revoke reopen rights.
+    if (this.#status === 'Running' && this.#connection && this.#child?.pid === this.#connection.pid && this.#child.exitCode === null) {
+      return Promise.resolve({url: this.#connection.url, token: this.#connection.token, sameHost: true})
+    }
     this.#starting ??= this.#start(this.#epoch).catch(error => { this.#change('Failed'); throw error }).finally(() => { this.#starting = undefined })
     return this.#starting
   }
