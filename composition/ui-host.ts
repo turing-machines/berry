@@ -509,7 +509,9 @@ export class UIHost {
     const key = address([source, mount])
     let view = this.#mounts.get(key)
     if (!view) {
-      if (this.#mounts.size >= 16) throw new UIRefusal('UI mount capacity reached')
+      // Several retained feed windows can each own dozens of live cards.
+      // Keep a host-wide ceiling, independently of per-list row retention.
+      if (this.#mounts.size >= 128) throw new UIRefusal('UI mount capacity reached')
       const opening = (async () => {
         const files = await this.#files(publication.document)
         const site = new Site({...files,

@@ -6,6 +6,7 @@ import type { SurfaceReference } from '../../../../machine/ui/content.ts'
 import type { Api } from '../../../shared/api.ts'
 import { SiteView } from '../platform/site'
 import {Preview} from '../platform/preview'
+import {onDocumentClose} from '../platform/document-lifetime'
 import { useTheme } from '../ui/theme.tsx'
 import { Button } from '../ui/button.tsx'
 import { UIOutbox, type UIRequest } from '../ui-outbox.ts'
@@ -98,7 +99,13 @@ export function Surface({api, source, identity, onInstance, onOpen, autoOpen, co
       const {url: _, ...retained} = previous
       return retained
     }); setError('')
-    const release = () => api.resource('ui', new AbortController().signal, {operation: 'unmount', source, mount}).catch(() => {})
+    const release = (keepalive = false) => api.resource('ui', new AbortController().signal, {operation: 'unmount', source, mount}, {keepalive}).catch(() => {})
+    // React cleanup does not run on document reload. A keepalive release can
+    // outlive that document; the server lease still bounds crashes or lost IO.
+    const forgetDocument = onDocumentClose(() => {
+      controller.abort(); clearTimeout(renewal); clearTimeout(inputPoll)
+      if (mounting) void release(true)
+    })
     // Resolve inert metadata before admitting a listener. Unknown or unsupported
     // profiles keep their fallback and never mount an invisible renderer.
     const request = (async () => {
@@ -143,7 +150,7 @@ export function Surface({api, source, identity, onInstance, onOpen, autoOpen, co
     }).catch(error => { if (!controller.signal.aborted) setError(error instanceof Error ? error.message : 'UI is unavailable') })
     // A late mount receipt must settle before release. Aborting observation
     // cannot cancel an uncertain admission or leak the acknowledged listener.
-    return () => { controller.abort(); clearTimeout(renewal); clearTimeout(inputPoll); if (mounting) void mounting.finally(release).catch(() => {}) }
+    return () => { forgetDocument(); controller.abort(); clearTimeout(renewal); clearTimeout(inputPoll); if (mounting) void mounting.finally(() => release()).catch(() => {}) }
   }, [api, source.surface, source.revision, opened, attempt, identity, conversation, historical])
   if(value?.content){
     const parts=value.content.parts.filter((part):part is MediaPart=>!('text' in part))
