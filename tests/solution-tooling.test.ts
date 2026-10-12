@@ -6,6 +6,7 @@ import {join} from 'node:path'
 import {createHash} from 'node:crypto'
 import {stringify} from 'yaml'
 import {HostComponents} from '../composition/components.ts'
+import {defaultConfiguration} from '../composition/distribution.ts'
 import {buildAssembly, openAssembly, assemblyConfiguration} from '../composition/assembly.ts'
 import {FileStore} from '../adapters/stores/file.ts'
 import {buildDirectory} from '../adapters/workspace/directory.ts'
@@ -61,7 +62,10 @@ test('a solution delivers its MCP helper and dependency through exact packages, 
   const directory = await mkdtemp(join(tmpdir(), 'berry-solution-tooling-')), workspace = join(directory, 'workspace'), state = join(directory, 'state.sqlite')
   await mkdir(workspace)
   const declaration = join(directory, 'assembly.yaml')
-  await writeFile(declaration, stringify({capabilities: ['machine.state.read'], packages: {"berry/local-computer": {version: "3"}}, entry: null,
+  const computer = defaultConfiguration.packages.find(item => item.package.startsWith('berry/local-computer@'))
+  assert.ok(computer, 'The distribution selects the Computer used by this witness')
+  const version = computer.package.slice('berry/local-computer@'.length)
+  await writeFile(declaration, stringify({capabilities: ['machine.state.read'], packages: {"berry/local-computer": {version}}, entry: null,
     permissions: ['machine.state.read'], limits: {calls: 8, steps: 16, concurrency: 2, timeout: 15000}}))
   const assembly = await buildAssembly(declaration)
   const open = async () => {
