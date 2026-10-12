@@ -12,6 +12,12 @@
 !assemblies/**
 !distribution.yaml
 !clients/ui-kit/**
+!clients/app/**
+!clients/shared/**
+!scripts/build-cache.ts
+!scripts/workload.ts
+!evals/lease.ts
+!evals/evidence.ts
 !vendor/berry-cloud-client-0.1.0.tgz
 **/.git
 **/.env*
