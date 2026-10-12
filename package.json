@@ -75,6 +75,7 @@
     "eval:semantic-routing": "node --env-file-if-exists=.env scripts/semantic-routing-live.ts",
     "test:eval:windows": "node scripts/evaluation-windows.ts",
     "workload": "node scripts/workload.ts",
+    "logging:build": "node scripts/logging-package.ts",
     "workload:status": "node scripts/workload.ts --status",
     "workload:cleanup": "python3 evals/host/storage.py"
   },

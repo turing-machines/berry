@@ -2,6 +2,7 @@ import {credentialEnvironment} from './generated/credentials.mjs'
 import {requireCompleteDeployment} from './generated/deployment.mjs'
 import {app, BrowserWindow, dialog, Menu, Tray, nativeImage, ipcMain, safeStorage, powerMonitor, shell, screen, Notification, nativeTheme} from 'electron'
 import {join} from 'node:path'
+import {createHash} from 'node:crypto'
 import {readFile, writeFile, mkdir, rm} from 'node:fs/promises'
 import {serveAssets} from './assets.mjs'
 import {DesktopMachine, backendEnvironmentKeys} from './machine.mjs'
@@ -12,6 +13,8 @@ import {destination, destinationURL, parseDestination} from './generated/destina
 import {connection as readConnection} from './generated/connection.mjs'
 import {light, dark} from './generated/appearance.mjs'
 import {shortcutContent} from './shortcuts.mjs'
+import {NodeLogging} from './generated/node-logging.mjs'
+import {logError, parseLog} from './generated/log.mjs'
 
 BrowserHost.configure(app)
 const profile = app.commandLine.getSwitchValue('user-data-dir')
@@ -35,7 +38,7 @@ app.on('open-url', (event, raw) => {event.preventDefault(); receive(raw)})
 for (const raw of process.argv.filter(value => value.startsWith('berry://'))) receive(raw)
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
-  let assets, resident, machine, browser, presentations
+  let assets, resident, machine, browser, presentations, logging
   app.on('second-instance', (_event, args) => {
     const links = args.filter(value => value.startsWith('berry://'))
     if (links.length) for (const raw of links) receive(raw)
@@ -44,6 +47,10 @@ else {
   app.on('window-all-closed', () => {if (!resident) app.quit()})
   app.whenReady().then(async () => {
     if (app.isPackaged) requireCompleteDeployment(join(process.resourcesPath, '..'))
+    const artifactId = app.isPackaged && process.platform === 'win32' ? 'sha256:' + createHash('sha256')
+      .update(await readFile(join(process.resourcesPath, '..', '.berry-desktop-files.json'))).digest('hex') : undefined
+    logging = new NodeLogging({service: 'desktop', file: join(app.getPath('logs'), 'desktop.jsonl'), level: process.env.BERRY_LOG, artifactId})
+    const log = logging.log.scope('desktop')
     const clientPort = app.commandLine.getSwitchValue('client-port')
     if (clientPort && (!/^\d+$/.test(clientPort) || Number(clientPort) > 65535)) throw new Error('Invalid client port')
     assets = await serveAssets(join(app.getAppPath(), 'renderer'), clientPort ? Number(clientPort) : 17891)
@@ -58,13 +65,19 @@ else {
     }
     const createWindow = descriptor => {
       const color = nativeTheme.shouldUseDarkColors ? dark : light
-      return new BrowserWindow({...geometry(descriptor.bounds), minWidth: 390, minHeight: 320, title: 'Berry', icon,
+      const window = new BrowserWindow({...geometry(descriptor.bounds), minWidth: 390, minHeight: 320, title: 'Berry', icon,
         show: false, backgroundColor: color.ground, autoHideMenuBar: true,
         titleBarStyle: 'hidden',
         ...(process.platform === 'darwin' ? {trafficLightPosition: {x: 12, y: 16}} : {titleBarOverlay: {
           color: color.panel, symbolColor: color.ink, height: 48}}),
         webPreferences: {nodeIntegration: false, contextIsolation: true, sandbox: true, preload: join(app.getAppPath(), 'preload.cjs'),
-          additionalArguments: ['--berry-view=' + Buffer.from(JSON.stringify(descriptor)).toString('base64')]}})
+          additionalArguments: ['--berry-view=' + Buffer.from(JSON.stringify(descriptor)).toString('base64'),
+            '--berry-log-level=' + (process.env.BERRY_LOG ?? 'info')]}})
+      window.webContents.on('render-process-gone', (_event, details) => log.emit('error', 'renderer.exited', {
+        outcome: 'failed', reason: details.reason, exitCode: details.exitCode >= 0 ? details.exitCode : undefined}))
+      window.webContents.on('unresponsive', () => log.emit('warn', 'renderer.unresponsive'))
+      window.webContents.on('responsive', () => log.emit('info', 'renderer.responsive'))
+      return window
     }
     const window = createWindow({id: 'main', dedicated: false})
     // A cold destination keeps the primary shell dormant. Initialize its native
@@ -78,12 +91,31 @@ else {
         if (descriptor.bounds) window.setBounds(geometry(descriptor.bounds))
         return window
       },
-      disposed: view => browser.detach(view.window), failed: error => console.error('Presentation state:', error.message)})
+      disposed: view => browser.detach(view.window), failed: error => log.emit('error', 'presentation.failed', logError(error))})
     await presentations.restore()
+    // Only the authenticated top-level renderer may supply bounded diagnostic
+    // records. It retains its own run/sequence; no machine authority is exposed.
+    const diagnosticRates = new WeakMap()
+    ipcMain.handle('app:diagnostic', (event, line) => {
+      const view = presentations.trusted(event)
+      if (typeof line !== 'string' || line.length > 8192) return false
+      const now = performance.now(), prior = diagnosticRates.get(view)
+      const rate = prior && now - prior.started < 1000 ? prior : {started: now, count: 0}
+      diagnosticRates.set(view, rate)
+      if (++rate.count > 128) {
+        if (rate.count === 129) log.emit('warn', 'renderer.logging-limited', {capacity: 128})
+        return false
+      }
+      const record = parseLog(line)
+      if (!record || record.attributes.service !== 'client') return false
+      logging.write({...record, attributes: {...record.attributes, artifactId}})
+      return true
+    })
     const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT', 'LANG', 'LC_ALL', ...backendEnvironmentKeys]
       .flatMap(key => process.env[key] ? [[key, process.env[key]]] : []))
-    machine = new DesktopMachine({directory: join(directory, 'machine'), origin: assets.url,
+    machine = new DesktopMachine({directory: join(directory, 'machine'), origin: assets.url, artifactId,
       runtime: join(process.resourcesPath, 'runtime'), environment, browserEndpoint, changed: () => {
+        log.emit(machine.status === 'Failed' ? 'error' : 'info', 'backend.status', {phase: machine.startup.phase, outcome: machine.status})
         resident?.refresh(); presentations.broadcast('machine:status', machine.startup)
       },
       keyProtection: async (operation, value) => {
@@ -106,7 +138,7 @@ else {
     }
     ipcMain.on('machine:observe', event => {
       try {presentations.trusted(event); event.sender.send('machine:status', machine.startup)}
-      catch (error) {console.error('Rejected observation:', error.message)}
+      catch (error) {log.emit('warn', 'renderer.observation-refused', logError(error))}
     })
     ipcMain.handle('machine:connect', event => {
       const view = presentations.trusted(event)
@@ -193,8 +225,8 @@ else {
     })
     resident = new Resident({app, window, Tray, Menu, machine, icon: icon.resize({width: process.platform === 'darwin' ? 18 : 32}),
       present: () => presentations.create(undefined),
-      failed: error => console.error('Berry machine:', error.message),
-      stop: async () => {await machine.stop(); await browser.close(); await presentations.close(); await assets.close()}})
+      failed: error => log.emit('error', 'backend.failed', logError(error)),
+      stop: async () => {await machine.stop(); await browser.close(); await presentations.close(); await assets.close(); await logging.close()}})
     // An explicitly isolated profile must not replace the user's OS association.
     if (app.isPackaged && !profile) app.setAsDefaultProtocolClient('berry')
     activate = async target => {
@@ -207,5 +239,11 @@ else {
     }
     for (const target of activations.splice(0)) await activate(target)
     if (invalidActivation) dialog.showErrorBox('Could not open agent link', invalidActivation)
-  }).catch(async error => {dialog.showErrorBox('Berry could not start', error.message); await machine?.stop(); await browser?.close(); await assets?.close(); app.quit()})
+    log.emit('info', 'desktop.ready')
+  }).catch(async error => {
+    logging?.log.scope('desktop').emit('error', 'desktop.failed', logError(error))
+    dialog.showErrorBox('Berry could not start', error.message)
+    try {await machine?.stop(); await browser?.close(); await assets?.close()}
+    finally {await logging?.close(); app.quit()}
+  })
 }

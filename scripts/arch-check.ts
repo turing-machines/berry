@@ -8,7 +8,7 @@ const root = process.cwd()
 const roots = ['machine', 'server', 'adapters', 'components', 'native', 'bundles', 'composition', 'utils', 'clients/cli', 'bench/terminal-bench/src']
 const graph = new Map<string, string[]>()
 const pureUtilities = new Set(['utils/object.ts', 'utils/string.ts', 'utils/template.ts', 'utils/media-type.ts',
-  'utils/base64.ts', 'utils/error.ts', 'utils/utf8.ts', 'utils/html.ts', 'utils/markdown.ts'])
+  'utils/base64.ts', 'utils/error.ts', 'utils/utf8.ts', 'utils/html.ts', 'utils/markdown.ts', 'utils/log.ts'])
 const nativeIntegrations = new Set(['composition/build.ts',
   'composition/native.ts', 'composition/development.ts', 'composition/package.ts'])
 const languageIndependent = ['composition/context.ts', 'composition/ui-host.ts', 'composition/ui-actions.ts',
@@ -38,6 +38,7 @@ function allowed(from: string, to: string): boolean {
     || from === 'clients/app/src/ui/theme.tsx' && /^clients\/app\/src\/platform\/theme-styles(?:\.native)?\.tsx$/.test(to)
   if (from.startsWith('clients/app/src/platform/') && to.startsWith('clients/app/src/components/')) return false
   // The two concrete WebRTC owners share the same finite candidate snapshot rule.
+  if (to === 'adapters/log/queue.ts' && from === 'clients/shared/logging.ts') return true
   if (to === 'adapters/webrtc/gathering.ts') return ['components/webrtc/worker.ts', 'clients/shared/browser-audio.ts'].includes(from)
   if (['server/protocol.ts', 'server/presentation.ts', 'server/observations.ts', 'server/account.ts'].includes(from)) return to.startsWith('server/')
     || ['machine/memory/json.ts', 'machine/control/call.ts', 'machine/control/execution.ts', 'machine/control/limits.ts', 'machine/installations.ts', 'machine/package.ts',

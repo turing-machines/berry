@@ -5,6 +5,7 @@ import {openDestination} from '../../shared/opening.ts'
 import {ObservableState} from '../../shared/state.ts'
 import {Conversation} from './conversation.ts'
 import {readClientState} from './client-storage.ts'
+import {logError} from '../../../utils/log.ts'
 
 export type Snapshot = Readonly<{
   status: 'connecting' | 'connected' | 'offline' | 'closed'
@@ -93,6 +94,8 @@ export class Client extends ObservableState<Snapshot> {
   }
 
   async connect(open = false): Promise<void> {
+    const log = this.#api.log.scope('client'), started = log.time()
+    log.emit('info', 'connection.started')
     this.#lifetime.abort()
     const lifetime = this.#lifetime = new AbortController()
     this.publish({status: 'connecting', error: undefined})
@@ -134,6 +137,7 @@ export class Client extends ObservableState<Snapshot> {
           resettable: info.resettable, resources: info.resources ?? [], entry: info.entry, home: info.home,
           agents: info.agents, pending: info.pending ?? [], instances, instanceId: undefined, agentId: undefined, executionId: undefined,
           execution: undefined, selecting: false})
+        log.emit('info', 'connection.ready', {machineId: info.machineId, generation: info.generation, durationMs: log.elapsed(started)})
         void this.#observeAgents(lifetime.signal)
         return
       }
@@ -188,6 +192,8 @@ export class Client extends ObservableState<Snapshot> {
       }
       lifetime.signal.throwIfAborted()
       this.publish({status: 'connected', selecting: false})
+      log.emit('info', 'connection.ready', {machineId: info.machineId, generation: info.generation,
+        executionId: id, durationMs: log.elapsed(started)})
       void this.#observeAgents(lifetime.signal)
       return
     } catch (error) {
@@ -308,6 +314,8 @@ export class Client extends ObservableState<Snapshot> {
 
   async #retry(error: unknown, failures: number, signal: AbortSignal): Promise<boolean> {
     if (signal.aborted) return false
+    this.#api.log.scope('client').emit('warn', 'connection.lost', {...logError(error), attempt: failures,
+      machineId: this.state.machineId, outcome: retryable(error) ? 'retrying' : 'failed'})
     if (!retryable(error)) {
       this.publish({ status: 'offline', error: errorText(error) })
       return false

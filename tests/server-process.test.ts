@@ -175,7 +175,7 @@ test('server startup refuses an explicit ceiling change incompatible with an act
   writeFileSync(changed, 'capabilities: [text-report, word-count]\nentry: text-report\npermissions: []\nlimits: {calls: 8, steps: 16, concurrency: 2, timeout: 10000}\n')
   await assert.rejects(launch(t, ['composition/serve.ts', w.state, changed], {
     BERRY_SERVER_TOKEN: token, BERRY_SERVER_PORT: '0',
-  }), /permission is no longer granted/)
+  }), /"errorCode":"BERRY_PERMISSION_REVOKED"/)
   assert.deepEqual(w.recorded(), before)
 })
 

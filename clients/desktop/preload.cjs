@@ -6,6 +6,8 @@ const connect = async (channel, ...args) => {
 }
 
 contextBridge.exposeInMainWorld('berry', Object.freeze({
+  loggingLevel: process.argv.find(value => value.startsWith('--berry-log-level='))?.slice('--berry-log-level='.length) ?? 'info',
+  diagnostic: line => typeof line === 'string' && line.length <= 8192 ? ipcRenderer.invoke('app:diagnostic', line) : Promise.resolve(false),
   chrome: Object.freeze({platform: process.platform, colors: value => ipcRenderer.invoke('view:colors', value)}),
   view: JSON.parse(Buffer.from(process.argv.find(value => value.startsWith('--berry-view='))?.slice('--berry-view='.length) ?? '', 'base64').toString('utf8')),
   savedConnection: () => ipcRenderer.invoke('view:connection'),

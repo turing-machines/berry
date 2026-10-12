@@ -1,6 +1,7 @@
 import { hasKeys, isObject } from '../utils/object.ts'
 import { address, immutable, type Json } from './memory/value.ts'
 import type { State } from './history/state.ts'
+import {Logger, logError} from '../utils/log.ts'
 
 // Admission refusals precede host effects. IO/storage failures remain uncertain.
 export class ServiceRefusal extends Error {}
@@ -113,6 +114,7 @@ class ServiceUse {
 // History-backed intent and disposable host handles have distinct owners. This
 // controller never substitutes a retained PID or port for a live driver handle.
 export class Services {
+  readonly #log: Logger
   readonly #state: Store
   readonly #drivers: ReadonlyMap<string, ServiceDriver>
   readonly #implementations = new Map<string, ServiceDriver>()
@@ -129,7 +131,8 @@ export class Services {
 
   get error(): string | undefined { return this.#fault }
 
-  constructor(state: Store, drivers: readonly ServiceDriver[], selected: (owner: NonNullable<Service['component']>) => boolean = () => false) {
+  constructor(state: Store, drivers: readonly ServiceDriver[], selected: (owner: NonNullable<Service['component']>) => boolean = () => false, log = Logger.silent()) {
+    this.#log = log.scope('service')
     drivers = drivers.map(captureServiceDriver)
     if (new Set(drivers.map(driver => driver.name)).size !== drivers.length) throw new Error('Invalid service drivers')
     this.#state = state
@@ -339,6 +342,7 @@ export class Services {
   }
 
   async #start(record: Service, driver: ServiceDriver, recovery = false): Promise<Service> {
+    const started = this.#log.time()
     const { reason: _, result: __, ...definition } = record
     if (record.desired !== 'stopped') await this.#save({ ...definition, status: 'starting' })
     let dispatched = false
@@ -359,12 +363,14 @@ export class Services {
     this.#live.set(record.id, use)
     try {
       await use.open()
+      this.#log.emit('info', 'service.opened', {targetId: record.id, durationMs: this.#log.elapsed(started), recovering: recovery, outcome: 'completed'})
       if (record.desired === 'stopped') {
         await use.close(); this.#live.delete(record.id)
         return await this.#save({...definition, ...this.#result(use.handle), status: 'stopped'})
       }
       return await this.#save({ ...definition, status: 'running' })
     } catch (error) {
+      this.#log.emit('warn', 'service.opened', {...logError(error), targetId: record.id, durationMs: this.#log.elapsed(started), recovering: recovery, outcome: 'failed'})
       try {await use.close(); this.#live.delete(record.id)}
       catch (cleanup) {
         const retained = await this.#save({...definition, ...this.#result(use.handle), status: 'unknown',
@@ -385,6 +391,8 @@ export class Services {
     const receipt = await this.#state.set('machine.services', 'entries', this.#version, next)
     this.#records = next
     this.#version = receipt.version
+    this.#log.emit(record.status === 'failed' || record.status === 'unknown' ? 'warn' : 'info', 'service.updated', {
+      targetId: record.id, outcome: record.status, revision: this.#version})
     return record
   }
 

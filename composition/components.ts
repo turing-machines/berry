@@ -24,6 +24,7 @@ import {htmlRenderer, a2uiRenderer, mcpAppRenderer, jsonRenderer, createJsonRend
 import {UIHost} from './ui-host.ts'
 import {readCapturedCatalogs} from '../adapters/json-render/catalog.ts'
 import {Hosting} from './hosting.ts'
+import {Logger} from '../utils/log.ts'
 import {retainDelegatedBindings} from './delegated-bindings.ts'
 import type {Target} from '../machine/control/call.ts'
 import {Communication, communicationNames, type ConfiguredExecutions} from './communication.ts'
@@ -200,6 +201,7 @@ class ComponentAttachment {
 // Host assembly connects machine modules and installed capabilities. It never
 // turns application execution, UI or language helpers into component packages.
 export class HostComponents implements MachineComponents {
+  readonly #log: Logger
   readonly managed = true
   readonly #options: HostOptions | undefined
   readonly #renderers: readonly UIRenderer[]
@@ -221,7 +223,8 @@ export class HostComponents implements MachineComponents {
   #closing: Promise<void> | undefined
 
   constructor(options?: HostOptions, renderers: readonly UIRenderer[] = [htmlRenderer, a2uiRenderer, mcpAppRenderer, jsonRenderer],
-    configuration: HostConfiguration = {packages: defaultConfiguration.packages}, registrations: readonly ComponentRegistration[] = [], profiles: readonly ComponentProfile[] = distribution.profiles, types: readonly ComponentType[] = []) {
+    configuration: HostConfiguration = {packages: defaultConfiguration.packages}, registrations: readonly ComponentRegistration[] = [], profiles: readonly ComponentProfile[] = distribution.profiles, types: readonly ComponentType[] = [], log = Logger.silent()) {
+    this.#log = log
     this.#configuration = immutable(configuration)
     if (options) {
       const {keyProtection, hostedAccount, accountModelsAvailable, ...settings} = options
@@ -275,7 +278,7 @@ export class HostComponents implements MachineComponents {
           if (!this.#packages.some(item => item.id === scope.component)) throw new Error('Connection access names an unavailable component: ' + scope.component)
         }
         if (new Set(this.#packages.map(item => address([item.id, item.revision]))).size !== this.#packages.length) throw new Error('Duplicate component package revision')
-        this.#host = new ComponentScope(this.#registered.map(item => item.component))
+        this.#host = new ComponentScope(this.#registered.map(item => item.component), this.#log)
         return this
       } catch (error) {
         await this.#code?.close()
@@ -379,7 +382,7 @@ export class HostComponents implements MachineComponents {
     }
     const instances = new Map<string, Component<ComponentContribution>>()
     const implementations = new Map<string, ComponentConstructor>()
-    const scope = new ComponentScope([])
+    const scope = new ComponentScope([], this.#log.with({machineId: machine.id}))
     {
       for (const [id, entry] of plan) if (entry.available && entry.record.selection?.package.execution === 'host-module-v1') {
         const module = new ComponentModule(new ComponentAccess(machine, this.#clock, id, grants).content, entry.record)
@@ -688,7 +691,7 @@ export class HostComponents implements MachineComponents {
       if (wants(hostingNames) || drivers.length || [...plan.values()].some(item => item.record.selection?.package.release && !item.record.selection.package.execution)) {
         hosting = new Hosting(machine, this.#clock,
           [new HttpServiceDriver(machine, this.#clock), ...drivers], grants, ui?.instanceScope,
-          owner => available(owner.id) && plan.get(owner.id)?.record.version === owner.version)
+          owner => available(owner.id) && plan.get(owner.id)?.record.version === owner.version, this.#log)
         attachment.own(hosting)
         held.services = hosting.services
         // The installed owner publishes its current catalog. A retained initial
@@ -751,7 +754,7 @@ export class HostComponents implements MachineComponents {
         if (!entry.available || !entry.record.selection?.package.release || entry.record.selection.package.execution) continue
         packages.set(id, new PackageComponent(new ComponentAccess(machine, this.#clock, id, grants), entry.record, this.#profiles, uses => secrets.scoped(uses), this.#clock, hosting?.services))
       }
-      const packageScope = new ComponentScope([...packages.values()])
+      const packageScope = new ComponentScope([...packages.values()], this.#log.with({machineId: machine.id}))
       attachment.own(packageScope)
       for (const [id, component] of packages) {
         const entry = plan.get(id)!

@@ -4,6 +4,7 @@ import { address, immutable, type Json } from './memory/value.ts'
 import { isReference, reference, type Reference } from './memory/memory.ts'
 import { validateInput, type ToolDefinition } from './control/tool-definition.ts'
 import {InvocationAccess, readInvocationAuthority, type InvocationAuthority, type InvocationSource} from './invocation-authority.ts'
+import {Logger} from '../utils/log.ts'
 
 export const scheduleDefinition: ToolDefinition = {
   name: 'create_schedule', description: 'Schedule bounded work from an installed public export. Each occurrence has a durable receipt. Overlapping work is skipped; pause stops future occurrences without cancelling accepted work. Idle waiting uses no model. A host must be running to deliver occurrences.',
@@ -32,6 +33,7 @@ type Schedule = Readonly<{
 // Only occurrence admission lives here. Computation, permission checks, receipts,
 // outcomes and cancellation remain owned by the ordinary Machine execution path.
 export class Schedules {
+  readonly #log: Logger
   readonly #machine: Machine
   readonly #clock: Clock
   readonly #access: InvocationAccess
@@ -44,7 +46,8 @@ export class Schedules {
   #loop: Promise<void> | undefined
   #fault: string | undefined
 
-  constructor(machine: Machine, clock: Clock) {
+  constructor(machine: Machine, clock: Clock, log = Logger.silent()) {
+    this.#log = log.scope('schedule').with({machineId: machine.id})
     if (!machine.state) throw new Error('Schedules require persistent state')
     this.#machine = machine; this.#clock = clock; this.#access = new InvocationAccess(machine)
   }
@@ -188,6 +191,8 @@ export class Schedules {
     const items = [...this.#items.filter(prior => prior.id !== item.id), immutable(item)]
     const saved = await this.#machine.state!.set('machine.schedules', 'entries', this.#version, items)
     this.#version = saved.version; this.#items = items
+    this.#log.emit(item.status === 'failed' ? 'warn' : 'info', 'schedule.updated', {targetId: item.id,
+      outcome: item.status, count: item.runs, dropped: item.skipped, executionId: item.executionId, revision: this.#version})
     return item
   }
 

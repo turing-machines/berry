@@ -1,6 +1,7 @@
 import type {Storage} from '../../../shared/storage.ts'
 import type {Api, Connection} from '../../../shared/api.ts'
 import type {Destination, Placement, PresentationResult} from '../../../shared/destination.ts'
+import type {ClientLogging} from '../../../shared/logging.ts'
 
 import type {Part, RetainedPart} from '../../../../machine/ports/content.ts'
 import type {Json} from '../../../../machine/memory/value.ts'
@@ -24,6 +25,7 @@ export type Presentation = Readonly<{
 }>
 
 export interface Environment {
+  diagnostics?: ClientLogging
   browserAccount?: Readonly<{origin: string; returnOrigin: string; recovery?: {token: string | null; finished?: true}}>
   ready?(): Promise<void>
   request: typeof fetch

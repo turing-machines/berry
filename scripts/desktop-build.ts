@@ -5,6 +5,7 @@ import {mkdirSync, readFileSync, writeFileSync} from 'node:fs'
 import {cachedBuild, fingerprint, sourceOnly, buildEnvironment} from './build-cache.ts'
 import {createRequire, stripTypeScriptTypes} from 'node:module'
 import {desktopSources} from '../clients/desktop/sources.ts'
+import {dirname, relative} from 'node:path'
 
 await guardWorkload()
 
@@ -28,8 +29,15 @@ await cachedBuild({name: `package-${platform}-${arch}`,
   outputs: () => [platform === 'win32' ? `clients/desktop/release/win${arch === 'x64' ? '' : '-' + arch}-unpacked` : 'clients/desktop/release'],
   build() {
     mkdirSync('clients/desktop/generated', {recursive: true})
-    for (const [name, source] of Object.entries(desktopSources)) writeFileSync(`clients/desktop/generated/${name}`,
-      stripTypeScriptTypes(readFileSync(source, 'utf8')).replaceAll("'@berry/cloud-client/machines'", "'./cloud-machines.mjs'"))
+    for (const [name, source] of Object.entries(desktopSources)) {
+      let code = stripTypeScriptTypes(readFileSync(source, 'utf8')).replaceAll("'@berry/cloud-client/machines'", "'./cloud-machines.mjs'")
+      for (const [dependency, path] of Object.entries(desktopSources)) {
+        let specifier = relative(dirname(source), path).replaceAll('\\', '/')
+        if (!specifier.startsWith('.')) specifier = './' + specifier
+        code = code.replaceAll(`'${specifier}'`, `'./${dependency}'`)
+      }
+      writeFileSync(`clients/desktop/generated/${name}`, code)
+    }
     writeFileSync('clients/desktop/generated/cloud-machines.mjs', readFileSync(createRequire(import.meta.url).resolve('@berry/cloud-client/machines'), 'utf8'))
     run(['clients/desktop/node_modules/electron-builder/cli.js', '--projectDir', 'clients/desktop', `--${target}`, `--${arch}`, '--dir'])
     if (platform === 'win32') {

@@ -1,3 +1,6 @@
+import {Logger, logError} from '../utils/log.ts'
+import {address} from './memory/value.ts'
+
 export type ComponentInstance<T> = Readonly<{value: T; close?(): Promise<void>}>
 export interface ComponentContext {
   get<T>(component: Component<T>): T
@@ -22,6 +25,7 @@ type Status = 'configured' | 'opening' | 'ready' | 'failed' | 'closing' | 'close
 // identity and callbacks cannot change after admission; a rejected or uncertain
 // use cannot publish a late value, restart, or report a second successful close.
 class ComponentActivation {
+  readonly #log: Logger
   readonly id: string
   readonly dependencies: readonly Component<unknown>[]
   readonly #start: Component<unknown>['start']
@@ -34,7 +38,8 @@ class ComponentActivation {
   #activation: Promise<unknown> | undefined
   #closing: Promise<void> | undefined
 
-  constructor(component: Component<unknown>, id: string) {
+  constructor(component: Component<unknown>, id: string, log: Logger) {
+    this.#log = log.with({targetId: address(id)})
     this.id = id; this.dependencies = Object.freeze([...component.dependencies])
     this.#start = component.start.bind(component); this.#close = component.close.bind(component)
   }
@@ -47,6 +52,8 @@ class ComponentActivation {
     if (this.#closing) return Promise.reject(new Error('Component is unavailable: ' + this.id))
     if (this.#activation) return this.#activation
     const lifetime = AbortSignal.any([signal, this.#lifetime.signal])
+    const started = this.#log.time()
+    this.#log.emit('info', 'component.opening', {count: this.dependencies.length})
     this.#status = 'opening'
     this.#opening = Promise.resolve().then(async () => {
       lifetime.throwIfAborted()
@@ -58,8 +65,10 @@ class ComponentActivation {
     return this.#activation = this.#opening.then(value => {
       lifetime.throwIfAborted()
       this.#value = value; this.#status = 'ready'
+      this.#log.emit('info', 'component.opened', {outcome: 'completed', durationMs: this.#log.elapsed(started)})
       return value
     }).catch(async error => {
+      this.#log.emit('warn', 'component.opened', {...logError(error), outcome: lifetime.aborted ? 'cancelled' : 'failed', durationMs: this.#log.elapsed(started)})
       try {await this.close(true)}
       catch (cleanup) {throw new AggregateError([error, cleanup], 'Component initialization and cleanup failed')}
       throw error
@@ -68,6 +77,7 @@ class ComponentActivation {
   async settle(): Promise<void> {await this.#activation?.catch(() => {})}
   close(rejected = false): Promise<void> {
     if (this.#closing) return this.#closing
+    const started = this.#log.time()
     this.#status = 'closing'; this.#value = undefined
     // Publish the joined release before abort listeners can reject this use again.
     this.#closing = Promise.resolve().then(async () => {
@@ -77,7 +87,11 @@ class ComponentActivation {
       try {
         if (this.#started) await this.#close()
         this.#status = rejected ? 'failed' : 'closed'
-      } catch (error) {this.#status = 'unknown'; throw error}
+        this.#log.emit('info', 'component.closed', {outcome: 'completed', durationMs: this.#log.elapsed(started)})
+      } catch (error) {
+        this.#log.emit('error', 'component.closed', {...logError(error), outcome: 'unknown', durationMs: this.#log.elapsed(started)})
+        this.#status = 'unknown'; throw error
+      }
     })
     this.#lifetime.abort(new Error('Component is unavailable: ' + this.id))
     return this.#closing
@@ -87,12 +101,13 @@ class ComponentActivation {
 // One scope owns one dependency closure. Each captured activation owns its
 // lifetime; this graph orders construction and reverse cleanup of those uses.
 export class ComponentScope {
+  readonly #log: Logger
   readonly #entries = new Map<Component<unknown>, ComponentActivation>()
   readonly #lifetime = new AbortController()
   #opening: Promise<void> | undefined
   #closing: Promise<void> | undefined
 
-  constructor(roots: readonly Component<unknown>[]) {this.add(roots)}
+  constructor(roots: readonly Component<unknown>[], log = Logger.silent()) {this.#log = log.scope('component'); this.add(roots)}
 
   // Admit the complete extension atomically. Existing objects retain their
   // original identity, factory and dependency edges even if the source mutates.
@@ -108,7 +123,7 @@ export class ComponentScope {
         throw new Error('Invalid component declaration')
       if (names.has(id)) throw new Error('Duplicate component identity: ' + id)
       names.add(id); visiting.add(component)
-      const entry = new ComponentActivation(component, id)
+      const entry = new ComponentActivation(component, id, this.#log)
       for (const dependency of entry.dependencies) visit(dependency)
       visiting.delete(component); entries.set(component, entry)
     }

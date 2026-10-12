@@ -62,7 +62,12 @@ async function fixture(t: TestContext, initial: Store = new MemoryStore(), omitt
   return {root, command, home, get owner() {return owner}, scan, review,
     add: (review: HarnessReview) => owner.discovery.send({action: 'add', candidate: review.candidate, review: review.review}, signal()),
     reopen: async () => {await close(); store = new MemoryStore(await Array.fromAsync(store.read())); owner = await open()},
-    trace: async () => (await readFile(join(home, 'native.log'), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map(line => JSON.parse(line)),
+    trace: async () => {
+      const text = await readFile(join(home, 'native.log'), 'utf8').catch(() => '')
+      // The peer may still be appending its final record. Only a newline commits
+      // a complete trace row; malformed completed rows must still fail the test.
+      return text.slice(0, text.lastIndexOf('\n') + 1).split('\n').filter(Boolean).map(line => JSON.parse(line))
+    },
   }
 }
 

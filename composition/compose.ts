@@ -15,12 +15,14 @@ import {closure} from '../machine/memory/closure.ts'
 import {address} from '../machine/memory/value.ts'
 import type { Clock } from '../machine/control/clock.ts'
 import type { Store } from '../machine/history/store.ts'
+import {Logger} from '../utils/log.ts'
 
 type Options = Readonly<{
   bundle?: Uint8Array
   bundleLimits?: BundleLimits
   load?: CompositionLoader
   clock?: Clock
+  log?: Logger
 }>
 
 export async function compose(storage: string | Store, bindings: readonly Binding[] | ((machine: Machine) => readonly Binding[] | Promise<readonly Binding[]>),
@@ -33,12 +35,12 @@ export async function compose(storage: string | Store, bindings: readonly Bindin
     if (supplied.byteLength > allowance.bytes) throw new Error('Bundle byte limit exceeded')
   }
   const bundle = supplied && new Uint8Array(supplied)
-  const assemble = async (history: History): Promise<Machine> => {
+  const assemble = async (history: History, log = options.log): Promise<Machine> => {
     const resources = new Bindings(typeof bindings === 'function' ? [] : bindings)
     const state = new State(history)
     const installations = await Installations.open(history, resources, state)
     const slots = typeof capacity === 'function' ? await capacity(history, state) : capacity
-    const machine = new Machine(await Control.open(history, resources, options.clock ?? new SystemClock(), slots), installations, state)
+    const machine = new Machine(await Control.open(history, resources, options.clock ?? new SystemClock(), slots, log), installations, state)
     if (typeof bindings === 'function') resources.prepare(await bindings(machine))()
     // Installed documentation is ordinary retained content. Admit its complete
     // closure before load can record a value containing references to it.
@@ -58,12 +60,13 @@ export async function compose(storage: string | Store, bindings: readonly Bindin
   // Validate recorded execution semantics before admitting a restoration to disk.
   if (bundle) {
     await History.open(new MemoryStore(), randomUUID, {bundle, bundleLimits: allowance}).then(async candidate => {
-      try { await (await assemble(candidate)).close() }
+      try { await (await assemble(candidate, Logger.silent())).close() }
       finally { await candidate.close() }
     })
   }
   const history = await History.open(typeof storage === 'string' ? new FileStore(storage) : storage, randomUUID, {
     ...(bundle ? {bundle, bundleLimits: allowance} : {}),
+    ...(options.log ? {log: options.log} : {}),
   })
   try {
     return await assemble(history)

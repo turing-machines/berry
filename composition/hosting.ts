@@ -1,4 +1,5 @@
 import type {Machine} from '../machine/machine.ts'
+import {Logger} from '../utils/log.ts'
 import {Services, ServiceRefusal, captureServiceDriver, type Service} from '../machine/services.ts'
 import {ServiceConnections} from './service-connections.ts'
 import {recipientSchema, type Recipient} from '../machine/endpoint.ts'
@@ -63,14 +64,14 @@ export class Hosting {
   readonly delegated: (grants: readonly string[], captured?: Json) => DelegatedBindings
 
   constructor(machine: Machine, clock: Clock, drivers: readonly HostedServiceDriver[], grants?: readonly string[], instanceScope?: InstanceScope,
-    selected?: (owner: NonNullable<Service['component']>) => boolean) {
+    selected?: (owner: NonNullable<Service['component']>) => boolean, log = Logger.silent()) {
     if (!machine.state) throw new Error('Hosting requires persistent state')
     drivers = drivers.map(captureDriver)
-    this.services = new Services(machine.state, drivers, selected)
+    this.services = new Services(machine.state, drivers, selected, log.with({machineId: machine.id}))
     const connectName = 'connect_service'
     this.connections = new ServiceConnections(machine, this.services, connectName, clock)
     for (const driver of drivers) driver.connect?.(this.connections)
-    this.schedules = new Schedules(machine, clock)
+    this.schedules = new Schedules(machine, clock, log)
     const launch = async (definition: ToolDefinition, driver: HostedServiceDriver, input: unknown, call: {id: string; signal: AbortSignal}, previous?: Service) => {
       validateInput(definition, input)
       call.signal.throwIfAborted()

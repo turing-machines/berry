@@ -4,10 +4,12 @@ import type { Clock } from '../machine/control/clock.ts'
 import { Server, type Configuration as ServerConfiguration } from '../server/http.ts'
 import { Agents, type Configuration as AgentConfiguration } from '../machine/agents.ts'
 import type { HostChannel } from '../server/channel.ts'
+import {Logger, logError} from '../utils/log.ts'
 
 // The host owns the running machine. HTTP listeners own only their connections;
 // another transport may use the same machine without becoming its lifetime owner.
 export class Host {
+  readonly #log: Logger
   readonly server: Server
   readonly closed: Promise<void>
   readonly #machine: Machine
@@ -27,7 +29,8 @@ export class Host {
   #stopping = false
   #fault: unknown
 
-  constructor(machine: Machine, configuration: AgentConfiguration & ServerConfiguration, clock: Clock, resources: readonly HostChannel[] | (() => readonly HostChannel[]) = [], reset?: () => void, finalize?: () => Promise<void>) {
+  constructor(machine: Machine, configuration: AgentConfiguration & ServerConfiguration, clock: Clock, resources: readonly HostChannel[] | (() => readonly HostChannel[]) = [], reset?: () => void, finalize?: () => Promise<void>, log = Logger.silent()) {
+    this.#log = log.scope('host').with({machineId: machine.id})
     this.#machine = machine
     this.#finalize = finalize
     const agents = new Agents(machine, { ...(configuration.entry ? {entry: configuration.entry} : {}), limits: configuration.limits,
@@ -46,7 +49,7 @@ export class Host {
     this.server = new Server(machine, agents, { token: configuration.token, limits: configuration.limits,
       ...(configuration.bind === undefined ? {} : {bind: configuration.bind}),
       ...(configuration.clientOrigin ? { clientOrigin: configuration.clientOrigin } : {}) }, clock, this.#resources,
-      reset ? () => { reset(); setImmediate(() => { void this.close() }) } : undefined)
+      reset ? () => { reset(); setImmediate(() => { void this.close() }) } : undefined, log)
     let settle!: (error?: unknown) => void
     this.closed = new Promise<void>((resolve, reject) => { settle = error => error === undefined ? resolve() : reject(error) })
     this.#settle = settle
@@ -65,6 +68,7 @@ export class Host {
   listen(port = 0): Promise<string> {
     if (this.#opening || this.#stopping) return Promise.reject(new Error('Host is already opening or closing; cannot listen'))
     return this.#opening = Promise.resolve().then(async () => {
+      const started = this.#log.time()
       for (const resource of this.#resources()) {
         if (this.#stopping) throw new Error('Host is closing')
         await this.#channels.get(resource)!.open?.()
@@ -75,6 +79,7 @@ export class Host {
       this.#ready = true
       this.#configure()
       this.#drive()
+      this.#log.emit('info', 'host.ready', {durationMs: this.#log.elapsed(started), count: this.#channels.size})
       return url
     })
   }
@@ -111,6 +116,7 @@ export class Host {
 
   #fail(error: unknown): void {
     if (this.#stopping) return
+    this.#log.emit('error', 'host.failed', logError(error))
     this.#fault = error
     void this.close()
   }
@@ -120,6 +126,7 @@ export class Host {
     this.#stopping = true
     this.#unwatch()
     this.#closing = (async () => {
+      const started = this.#log.time()
       await this.#opening?.catch(() => {})
       const stopped = await Promise.allSettled([...this.#listeners.values()].map(close => close()))
       for (const result of stopped) if (result.status === 'rejected') this.#fault ??= result.reason
@@ -132,6 +139,8 @@ export class Host {
       }
       try { await this.#machine.close(this.#finalize) } catch (error) { this.#fault ??= error }
       await this.#running
+      this.#log.emit(this.#fault === undefined ? 'info' : 'error', 'host.closed', {durationMs: this.#log.elapsed(started),
+        outcome: this.#fault === undefined ? 'completed' : 'failed'})
       this.#settle(this.#fault)
     })()
     return this.#closing
