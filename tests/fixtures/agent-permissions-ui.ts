@@ -3,6 +3,12 @@ import type {Page, expect as Expect} from '../../clients/app/node_modules/@playw
 export async function agentPermissionsUI(page: Page, expect: typeof Expect,
   control: (operation: 'malformed' | 'publish' | 'replace' | 'load' | 'hold' | 'release') => Promise<void>, screenshot: (name: string) => Promise<unknown>) {
   const main = page.locator('#workspace-main').first(), composer = main.getByRole('textbox', {name: 'Message', exact: true})
+  const send = async (text: string) => {
+    await composer.fill(text)
+    const button = main.getByRole('button', {name: 'Send', exact: true})
+    await expect(button).toBeEnabled()
+    await button.click()
+  }
   const openAccess = async () => {
     await page.getByRole('button', {name: 'Agent menu', exact: true}).click()
     await page.getByRole('menuitem', {name: 'Conversation Tool access', exact: true}).click()
