@@ -108,15 +108,15 @@ export class Api {
     try {return await pending} finally {if (this.#renewing === pending) this.#renewing = undefined}
   }
 
-  async #request(path: string, signal: AbortSignal, body?: Json, bundle?: Uint8Array, headers: Readonly<Record<string, string>> = {}): Promise<Response> {
+  async #request(path: string, signal: AbortSignal, body?: Json, bundle?: Uint8Array, headers: Readonly<Record<string, string>> = {}, keepalive = false): Promise<Response> {
     const text = bundle === undefined ? body === undefined ? undefined : JSON.stringify(body) : new TextDecoder('utf-8', {fatal: true}).decode(bundle)
     if (bundle === undefined && text && utf8Length(text) > 8_388_608) throw new Error('Message exceeds the machine request limit')
     return this.#response(path, signal, {method: text === undefined ? 'GET' : 'POST',
       headers: {...headers, ...(text === undefined ? {} : {'content-type': 'application/json'})},
-      ...(text === undefined ? {} : {body: text})})
+      ...(text === undefined ? {} : {body: text}), ...(keepalive ? {keepalive: true} : {})})
   }
 
-  async #response(path: string, signal: AbortSignal, input: {method: string; headers: Readonly<Record<string, string>>; body?: BodyInit}): Promise<Response> {
+  async #response(path: string, signal: AbortSignal, input: {method: string; headers: Readonly<Record<string, string>>; body?: BodyInit; keepalive?: boolean}): Promise<Response> {
     signal.throwIfAborted()
     if (this.#settings.hosted && (performance.now() >= this.#deadline || Date.now() >= this.#settings.hosted.expiresAt)) {
       throw new ApiError(401, 'Hosted access expired. Reopen this machine from your account; inspect pending work before submitting it again.')
@@ -146,14 +146,14 @@ export class Api {
     return response
   }
 
-  async #json(path: string, signal: AbortSignal, body?: Json): Promise<unknown> {
+  async #json(path: string, signal: AbortSignal, body?: Json, keepalive = false): Promise<unknown> {
     // One read allowance spans attempts and body consumption. Writes retain
     // their explicit receipt/retry owners; this loop must never replay effects.
     const allowance = AbortSignal.any([signal, AbortSignal.timeout(30_000)])
     for (let attempt = 0; ; attempt++) {
       allowance.throwIfAborted()
       try {
-        const response = await this.#request(path, allowance, body)
+        const response = await this.#request(path, allowance, body, undefined, {}, keepalive)
         let text: string
         try { text = await response.text() }
         catch (error) { allowance.throwIfAborted(); throw new TransportError(body === undefined ? 'GET' : 'POST', path, error) }
@@ -329,8 +329,8 @@ export class Api {
   async reset(generation: number, signal: AbortSignal): Promise<void> {
     await this.#json('/reset', signal, { generation })
   }
-  async resource(name: string, signal: AbortSignal, command?: Json): Promise<unknown> {
-    return this.#json(`/resources/${encodeURIComponent(name)}`, signal, command)
+  async resource(name: string, signal: AbortSignal, command?: Json, options: {keepalive?: boolean} = {}): Promise<unknown> {
+    return this.#json(`/resources/${encodeURIComponent(name)}`, signal, command, options.keepalive)
   }
   async *observe(name: string, signal: AbortSignal, transient = false): AsyncGenerator<unknown> {
     if (this.#poll && !transient) {

@@ -10,7 +10,8 @@
     "tests/ui-response.test.ts",
     "tests/logging.test.ts",
     "tests/client-history.test.ts",
-    "tests/client-presentation-resolution.test.ts"
+    "tests/client-presentation-resolution.test.ts",
+    "tests/ui-lifetime.test.ts"
   ],
   "cases": [
     {

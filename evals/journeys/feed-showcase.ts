@@ -28,8 +28,9 @@ export default async function run(session: DesktopSession) {
     await account.start();await account.send({action:'signin',email:peer.email,password:peer.state.password},session.signal)
     return account
   }})
-  const errors:string[]=[],browserErrors:string[]=[]
+  const errors:string[]=[],browserErrors:string[]=[],listenerWarnings:string[]=[]
   page.on('pageerror',error=>errors.push(error.message))
+  page.on('console',message=>{if(message.text().includes('MaxListenersExceededWarning'))listenerWarnings.push(message.text())})
   await page.exposeFunction('showcaseBrowserError',(message:string)=>browserErrors.push(message))
   await page.addInitScript(()=>addEventListener('error',event=>{void (window as any).showcaseBrowserError(event.message)}))
   const feed=page.getByTestId('conversation-history')
@@ -134,14 +135,26 @@ export default async function run(session: DesktopSession) {
     await expect(feed.frameLocator('iframe[title="A2UI interface"]').getByText('A2UI · декларативная карточка',{exact:true})).toBeVisible()
     await shot('a2ui')
     const requests=f.requests(),publications=await f.ui.surfaces.list()
-    await page.reload();await startupView(page);await top()
+    const oldSites=await feed.locator('[data-testid="conversation-surface"] iframe').evaluateAll(nodes=>nodes.map(node=>(node as HTMLIFrameElement).src))
+    assert.ok(oldSites.length>8,'Reload exercises many simultaneously retained interfaces')
+    await page.reload();await startupView(page)
+    await expect.poll(async()=>Promise.all(oldSites.map(async url=>{
+      try{const response=await fetch(url,{signal:AbortSignal.timeout(1000)});await response.body?.cancel();return false}
+      catch(error){return ['ECONNREFUSED','ECONNRESET','UND_ERR_SOCKET'].includes((error as {cause?:{code?:string}}).cause?.code??'')}
+    })),{timeout:15000}).toEqual(oldSites.map(()=>true))
+    await session.evidence.json('document-release',{sites:oldSites.length,allClosed:true})
+    await top()
     const reloaded=await card('06 · Поля формы')
     await expect(reloaded.frame.getByLabel('Название проекта',{exact:true})).toHaveValue('Retained form 123')
     await expect(reloaded.frame.getByRole('combobox')).toHaveText('9:16')
+    await expect(feed.getByText('Machine rejected the operation',{exact:true})).toHaveCount(0)
+    const diagnostics=await page.evaluate(()=>document.querySelectorAll('[data-retained="true"]').length)
+    assert.ok(diagnostics<=48,'Reload retains the same bounded row allowance')
     assert.equal(f.requests(),requests,'Local state and reload must not start inference')
     assert.deepEqual(await f.ui.surfaces.list(),publications,'Presentation changes must preserve publication history')
     assert.deepEqual(errors,[])
-    await session.evidence.json('result',{svg:true,video:true,cardScroll:true,cardRevisit:true,draft:true,reload:true,overlays:true,html:true,a2ui:true,requests,geometry,errors,browserErrors})
+    assert.deepEqual(listenerWarnings,[])
+    await session.evidence.json('result',{svg:true,video:true,cardScroll:true,cardRevisit:true,draft:true,reload:true,overlays:true,html:true,a2ui:true,requests,geometry,errors,browserErrors,listenerWarnings,documentRelease:true})
   }finally{
     try{await session.evidence.save('showcase.bundle',await f.machine.export(),'application/json');await session.capture()}
     finally{await session.close();await f.close();await account.close();vault.close();await peer.close()}

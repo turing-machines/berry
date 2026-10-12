@@ -1,4 +1,10 @@
 const { contextBridge, ipcRenderer } = require('electron')
+// One native subscription per document; individual frames own disposable
+// callbacks. Retaining several cards must not multiply IPC event listeners.
+const frameFailures = new Set()
+ipcRenderer.on('view:frame-failure', (_event, failure) => {
+  for (const listener of [...frameFailures]) listener(failure)
+})
 const connect = async (channel, ...args) => {
   const result = await ipcRenderer.invoke(channel, ...args)
   if (result.error) throw new Error(result.error)
@@ -23,9 +29,8 @@ contextBridge.exposeInMainWorld('berry', Object.freeze({
     return () => ipcRenderer.removeListener('view:destination', receive)
   },
   onFrameFailure: listener => {
-    const receive = (_event, failure) => listener(failure)
-    ipcRenderer.on('view:frame-failure', receive)
-    return () => ipcRenderer.removeListener('view:frame-failure', receive)
+    frameFailures.add(listener)
+    return () => frameFailures.delete(listener)
   },
   connection: () => connect('machine:connect'),
   reopen: machineId => connect('machine:reopen', machineId),
