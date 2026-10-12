@@ -1,0 +1,40 @@
+{
+  "description": "Final MCP main integration after the broad scoped regression: qualify the selected lifecycle, authority, schema and repaired package witnesses with actual packaged desktop acceptance. Original broad failures remain separate evidence.",
+  "tests": [
+    "tests/browser-account.test.ts",
+    "tests/account-authorization.test.ts",
+    "tests/cloud-account.test.ts",
+    "tests/client.test.ts",
+    "tests/client-storage.test.ts",
+    "tests/hosted-client.test.ts",
+    "tests/client-boundaries.test.ts",
+    "tests/mcp.test.ts",
+    "tests/services-resident.test.ts",
+    "tests/evaluation-harness.test.ts",
+    "tests/ui-interaction.test.ts",
+    "tests/component-process-dependencies.test.ts",
+    "tests/solution-tooling.test.ts",
+    "tests/harness-discovery.test.ts",
+    "tests/invocation-context.test.ts",
+    "tests/content-loading.test.ts",
+    "tests/mcp-recovery.test.ts",
+    "tests/component-contracts.test.ts",
+    "tests/workflow-authority.test.ts",
+    "tests/request-configuration.test.ts",
+    "tests/schema-document.test.ts"
+  ],
+  "cases": [
+    {
+      "scenario": "evals/scenarios/mcp-connections.ts"
+    },
+    {
+      "scenario": "evals/scenarios/resource-discovery.ts"
+    },
+    {
+      "scenario": "evals/scenarios/acp-conversation.ts"
+    },
+    {
+      "scenario": "evals/scenarios/agent-permissions.ts"
+    }
+  ]
+}
