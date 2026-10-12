@@ -15,7 +15,7 @@ export function unexpectedConversationDiagnostics(diagnostics: readonly Diagnost
   const expected = diagnostics.filter(item => item.type === 'requestfailed' && item.method === 'GET'
     && (item.error === 'net::ERR_CONNECTION_REFUSED' && duringClose(item)
       || item.error === 'net::ERR_ABORTED' && (duringClose(item, 'disconnect')
-        || duringClose(item, 'selection') && new URL(item.url!).pathname === '/machine')))
+        || duringClose(item, 'selection') && ['/machine', '/instances'].includes(new URL(item.url!).pathname))))
   return diagnostics.filter(item => !expected.includes(item) && !(item.type === 'error'
     && item.message === 'Failed to load resource: net::ERR_CONNECTION_REFUSED' && duringClose(item)
     && expected.some(request => request.error === 'net::ERR_CONNECTION_REFUSED'

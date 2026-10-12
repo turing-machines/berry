@@ -62,8 +62,9 @@ test('an explicit connection switch qualifies only cancelled reads of its origin
 test('agent selection qualifies only obsolete machine reads during its recorded action', () => {
   const selection = {kind: 'selection' as const, at: 100, end: 120, machineUrl: 'http://127.0.0.1:1234'}
   const cancelled = {type: 'requestfailed', method: 'GET', url: selection.machineUrl + '/machine', at: 110, error: 'net::ERR_ABORTED'}
+  const instances = {...cancelled, url: selection.machineUrl + '/instances?after=0&limit=128'}
   const failures = [{...cancelled, method: 'POST'}, {...cancelled, at: 121}, {...cancelled, url: selection.machineUrl + '/calls'},
     {...cancelled, url: 'http://127.0.0.1:5678/machine'}, {...cancelled, error: 'net::ERR_CONNECTION_RESET'}]
-  assert.deepEqual(unexpectedConversationDiagnostics([cancelled, ...failures], [selection]), failures)
-  assert.deepEqual(unexpectedConversationDiagnostics([cancelled], []), [cancelled])
+  assert.deepEqual(unexpectedConversationDiagnostics([cancelled, instances, ...failures], [selection]), failures)
+  assert.deepEqual(unexpectedConversationDiagnostics([cancelled, instances], []), [cancelled, instances])
 })

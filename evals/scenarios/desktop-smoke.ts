@@ -45,7 +45,7 @@ export default scenario({
     await desktop.run('evals/journeys/smoke.ts', context.input, {url: await host.listen(), token})
     await context.evidence.json('provider-requests', {count: fixture.requests.length})
   },
-  graders: [trajectoryGrader('desktop/history.bundle'), {id: 'desktop-path', version: '4', required: true, async assess(evidence) {
+  graders: [trajectoryGrader('desktop/history.bundle'), {id: 'desktop-path', version: '5', required: true, async assess(evidence) {
     const result = await evidence.json<{answer: string; instances: number; isolatedDraft: boolean; httpDownload: string}>('desktop/result')
     const requests = await evidence.json<{count: number}>('provider-requests')
     const diagnostics = await evidence.json<{type: string; at?: number; url?: string; method?: string; error?: string}[]>('desktop/diagnostics')
