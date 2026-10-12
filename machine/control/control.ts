@@ -25,6 +25,10 @@ import {Logger, logError} from '../../utils/log.ts'
 
 const failure = (content: string): Outcome => ({ status: 'failed', content })
 
+export class AdmissionClosed extends Error {
+  constructor() {super('Machine admission is closed for host shutdown')}
+}
+
 export class Control {
   readonly #log: Logger
   readonly queries: Readonly<Pick<Executions, 'list' | 'request' | 'first' | 'latest' | 'observe' | 'atCall' | 'owner' | 'activity' | 'events' | 'messages' | 'recentMessages' | 'inputReceipt'>>
@@ -43,6 +47,7 @@ export class Control {
   #pumping: Promise<void> | undefined
   #closing: Promise<void> | undefined
   #closed = false
+  #quiescing = false
   #fault: unknown = null
 
   private constructor(history: History, bindings: Bindings, clock: Clock, capacity: number, log: Logger) {
@@ -100,7 +105,8 @@ export class Control {
   }
 
   get machineId(): string { return this.#history.machineId }
-  get available(): boolean { return !this.#closed && this.#fault === null && this.#history.available }
+  get available(): boolean { return !this.#closed && !this.#quiescing && this.#fault === null && this.#history.available }
+  get quiescing(): boolean {return this.#quiescing}
   get revision(): number { return this.#history.revision }
   get generation(): number { return this.#history.generation }
   get executions(): readonly ExecutionView[] { return this.#executions.all() }
@@ -560,6 +566,22 @@ export class Control {
         outcome: { status: 'unknown', content: 'Dispatch was recorded but no result was committed' } })
       events.push({ type: 'call.reconciled', executionId, callId, at, reason })
       await this.#commit(transaction, events)
+    })
+  }
+
+  // Inspection and admission exclusion share History's ordered transaction.
+  // An idle port is retained unchanged; pending input, computation, descendants
+  // or uncertain effects refuse. Only reopening the host reopens admission.
+  quiesce(generation: number): Promise<boolean> {
+    return this.#history.transaction(async () => {
+      if (!Number.isSafeInteger(generation) || generation !== this.generation)
+        throw new Error('Machine generation changed before shutdown admission')
+      if (this.#quiescing) return true
+      this.#available()
+      if (this.#inFlight.size || this.#computing.size || this.#unresolved.size) return false
+      for (const id of this.#active) if (executionStatus(this.view(id)) !== 'idle') return false
+      this.#quiescing = true
+      return true
     })
   }
 
@@ -1198,6 +1220,7 @@ export class Control {
   }
 
   #available(): void {
+    if (this.#quiescing) throw new AdmissionClosed()
     if (this.#closed) throw new Error('Control is closed')
     if (this.#fault !== null) throw new Error('Control stopped after a storage failure; reopen to reconcile', { cause: this.#fault })
     if (!this.#history.available) throw new Error('History is unavailable; reopen to reconcile')

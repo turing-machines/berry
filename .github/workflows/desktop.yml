@@ -53,6 +53,17 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Check source or prepare the isolated client journey
         run: ${{ inputs.checks == 'client' && 'npm run ui:build' || 'npm run check' }}
+      - name: Retain the platform test transcript and process outcomes
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: platform-test-evidence-${{ github.sha }}
+          path: |
+            artifacts/tests/*/run.json
+            artifacts/tests/*/tests.tap
+            artifacts/tests/*/stderr.log
+          if-no-files-found: warn
+          retention-days: 14
       - name: Exercise the protocol-driven ACP conversation client
         shell: bash
         run: |

@@ -1,6 +1,7 @@
 import {agUI} from './ag-ui.ts'
 import type { Machine } from '../machine/machine.ts'
 import type { Clock } from '../machine/control/clock.ts'
+import {AdmissionClosed} from '../machine/control/control.ts'
 import { Server, type Configuration as ServerConfiguration } from '../server/http.ts'
 import { Agents, type Configuration as AgentConfiguration } from '../machine/agents.ts'
 import type { HostChannel } from '../server/channel.ts'
@@ -49,7 +50,8 @@ export class Host {
     this.server = new Server(machine, agents, { token: configuration.token, limits: configuration.limits,
       ...(configuration.bind === undefined ? {} : {bind: configuration.bind}),
       ...(configuration.clientOrigin ? { clientOrigin: configuration.clientOrigin } : {}) }, clock, this.#resources,
-      reset ? () => { reset(); setImmediate(() => { void this.close() }) } : undefined, log)
+      reset ? () => { reset(); setImmediate(() => { void this.close() }) } : undefined, log,
+      generation => this.stopWhenIdle(generation))
     let settle!: (error?: unknown) => void
     this.closed = new Promise<void>((resolve, reject) => { settle = error => error === undefined ? resolve() : reject(error) })
     this.#settle = settle
@@ -85,7 +87,7 @@ export class Host {
   }
 
   #configure(): void {
-    if (!this.#ready || this.#stopping) return
+    if (!this.#ready || this.#stopping || this.#machine.quiescing) return
     this.#configurationChanged = true
     if (this.#configuring) return
     this.#configuring = Promise.resolve().then(async () => {
@@ -100,7 +102,7 @@ export class Host {
   }
 
   #drive(): void {
-    if (!this.#ready || this.#running || this.#stopping) return
+    if (!this.#ready || this.#running || this.#stopping || this.#machine.quiescing) return
     this.#running = Promise.resolve().then(async () => {
       while (!this.#stopping) {
         const execution = this.#machine.queries.list({ active: true, roots: true, limit: 1 }).items[0]
@@ -116,9 +118,20 @@ export class Host {
 
   #fail(error: unknown): void {
     if (this.#stopping) return
+    if (error instanceof AdmissionClosed && this.#machine.quiescing) return
     this.#log.emit('error', 'host.failed', logError(error))
     this.#fault = error
     void this.close()
+  }
+
+  async stopWhenIdle(generation: number): Promise<boolean> {
+    if (!this.#ready || this.#stopping) throw new Error('Host is not available for shutdown admission')
+    if (!await this.#machine.quiesce(generation)) return false
+    // The API may acknowledge admission first. Lost transport cannot reopen it
+    // or cancel cleanup. Host.closed, then the outer process/storage owner,
+    // establish completion; this boolean never certifies a released writer.
+    setImmediate(() => {void this.close()})
+    return true
   }
 
   close(): Promise<void> {
