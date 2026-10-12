@@ -44,7 +44,6 @@ function AgentPermissions({props}){
     </details>
   </div>
   const suggested=[...new Set(props.suggestedTools)].flatMap(id=>settings?.choices.filter(tool=>tool.id===id) ?? [])
-    <p className="access-status">Доступ агента · все инстансы</p>
   const other=settings?.choices.filter(tool=>!props.suggestedTools.includes(tool.id)) ?? []
   const query=search.trim().toLocaleLowerCase()
   const matching=other.filter(tool=>[tool.title,tool.description,tool.id].some(text=>text?.toLocaleLowerCase().includes(query)))
