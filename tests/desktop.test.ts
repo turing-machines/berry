@@ -376,6 +376,15 @@ test('desktop awaits backend readiness past the old deadline, shares startup and
   assert.equal(machine.owns(connected, 'another-machine'), false)
   assert.equal(machine.owns({...connected, token: 'another-token'}, 'fixture'), false)
   assert.equal(machine.owns({...connected, url: 'https://example.invalid'}, 'fixture'), false)
+  const observations = states.length
+  const reread = machine.ensure()
+  assert.equal(machine.owns(connected, 'fixture'), true, 'Reading an owned live endpoint cannot revoke concurrent reopen authority')
+  assert.deepEqual(await reread, connected)
+  assert.equal(states.length, observations, 'Another window does not restart readiness observation')
+  const reopening = machine.reopen('fixture')
+  assert.equal(machine.owns(connected, 'fixture'), false, 'Actual stop still fences the previous connection')
+  const reopened = await reopening
+  assert.equal(machine.owns(reopened, 'fixture'), true)
   await machine.stop()
   assert.equal(machine.owns(connected, 'fixture'), false)
 })
