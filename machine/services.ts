@@ -144,11 +144,14 @@ export class Services {
   readonly #restarting = new Map<string, {abort: AbortController; done: Promise<void>}>()
   readonly #listeners = new Set<(record: Service) => void>()
   readonly #consumers = new WeakMap<ServiceUse, AbortSignal>()
+  readonly #resolveDriver: ((name: string, version: string) => Promise<ServiceDriver | undefined>) | undefined
 
   get error(): string | undefined { return this.#fault }
 
-  constructor(state: Store, drivers: readonly ServiceDriver[], selected: (owner: NonNullable<Service['component']>) => boolean = () => false, log = Logger.silent(), clock?: Clock) {
+  constructor(state: Store, drivers: readonly ServiceDriver[], selected: (owner: NonNullable<Service['component']>) => boolean = () => false, log = Logger.silent(), clock?: Clock,
+    resolveDriver?: (name: string, version: string) => Promise<ServiceDriver | undefined>) {
     this.#clock = clock
+    this.#resolveDriver = resolveDriver
     this.#log = log.scope('service')
     drivers = drivers.map(captureServiceDriver)
     if (new Set(drivers.map(driver => driver.name)).size !== drivers.length) throw new Error('Invalid service drivers')
@@ -189,7 +192,17 @@ export class Services {
         if (record.component && !this.#selected(record.component) && record.desired !== 'stopped') {
           record = await this.#save({...record, desired: 'stopped'})
         }
-        const driver = this.#implementations.get(address([record.driver, record.binding]))
+        const key = address([record.driver, record.binding])
+        if (!this.#implementations.has(key) && this.#resolveDriver) {
+          const resolved = await this.#resolveDriver(record.driver, record.binding)
+          this.#lifetime.signal.throwIfAborted()
+          if (resolved) {
+            const exact = captureServiceDriver(resolved)
+            if (exact.name !== record.driver || exact.version !== record.binding) throw new Error('Resolved service driver differs from its original admission')
+            this.#implementations.set(key, exact)
+          }
+        }
+        const driver = this.#implementations.get(key)
         if (record.desired === 'stopped') {
           if (driver?.version === record.binding && driver.recover && ['starting', 'running', 'unknown'].includes(record.status)) {
             await this.#start(record, driver, true)

@@ -238,7 +238,7 @@ test('a program root that is no retained directory is refused with the root it n
   const f = await fixture(t, new MemoryStore(), true)
   const refused = await f.call("machine.service.start", {name: 'Wrong root', program: {root: 'sha256:' + 'a'.repeat(64), entry: 'server.mjs'}})
   assert.equal(refused.isError, true)
-  assert.match(JSON.stringify(refused.content), /No retained directory at sha256:a+\. program\.root is the root returned by computer\.retain_directory.*Nothing was started/)
+  assert.match(JSON.stringify(refused.content), /No retained directory at sha256:a+\. program\.root is the retained directory root for the program's files.*Nothing was started/)
   assert.equal((await f.hosting.services.list()).length, 0)
 })
 

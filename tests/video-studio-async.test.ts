@@ -22,12 +22,13 @@ for (const fail of [false, true]) test(`Video Studio keeps its actual conversati
   const send = async (text: string) => {await client.conversation!.edit({text, attachments: []}); await client.conversation!.send()}
   try {
     await client.connect(); await until(() => !!client.conversation)
+    let beforeStart = f.requests.length
     await send('Сделай клип')
     for (let pass = 0; pass < (fail ? 1 : 2); pass++) {
-      if (pass) await send('Измени первую сцену')
+      if (pass) {beforeStart = f.requests.length; await send('Измени первую сцену')}
       await until(() => f.gates.length === pass + 1 && f.machine.inspect(id).waitingInput)
-      await until(() => visible('Работа запущена в фоне.') === true)
-      assert.ok(visible('Работа запущена в фоне.'))
+      assert.equal(f.requests.length, beforeStart + 1, 'Admission alone must not trigger another inference')
+      assert.ok(!visible('Работа запущена в фоне.'))
       const worker = f.machine.inspect(id).calls.filter(call => call.childId && ['video_studio', 'revise_shot'].includes(call.target!.definition.name)).at(-1)!
       assert.equal(worker.outcome, null)
       const before = f.requests.length
