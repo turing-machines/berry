@@ -314,8 +314,9 @@ at most 8 MiB total and 1 MiB per report. Preview performs no cache deletion.
 - When installed, uv prunes its own unused download cache using `cache prune --ci`
   and its own in-use checks, without `--force`.
 
-Registered projects also expire generated desktop packages, staged runtimes and
-renderer exports inside old source captures. `snapshot.json` must identify the
+Registered projects also expire generated desktop packages, staged runtimes,
+renderer exports and downloaded Node/browser archives inside old source captures.
+`snapshot.json` must identify the
 exact directory, and none of its captured input paths may fall under an output
 being removed. The existing minimum-age and per-pass time budgets apply. Live
 process paths, qualification leases and build-stage leases protect current work.

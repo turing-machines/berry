@@ -71,6 +71,24 @@ class StorageTests(unittest.TestCase):
             (source/'snapshot.json').write_text(json.dumps({'directory':'/somewhere/else','files':{'a':'b'}}))
             self.assertEqual(maintain_snapshots([root],LIMITS['storage'],True,processes=[])['deleted'],[])
 
+    def test_old_downloads_expire_only_when_not_captured_or_active(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory); source=self.captured(root)
+            downloads=source/'clients/desktop/.downloads'; downloads.mkdir()
+            (downloads/'node.zip').write_text('downloaded archive')
+            os.utime(downloads,(time.time()-86400,)*2)
+            result=maintain_snapshots([root],LIMITS['storage'],True,processes=[(downloads,False)])
+            self.assertEqual(result['deleted'],[])
+            marker=source/'snapshot.json'; captured=json.loads(marker.read_text())
+            captured['files']['clients/desktop/.downloads/node.zip']='captured'
+            marker.write_text(json.dumps(captured)); os.utime(marker,(time.time()-86400,)*2)
+            result=maintain_snapshots([root],LIMITS['storage'],True,processes=[])
+            self.assertTrue(downloads.exists())
+            del captured['files']['clients/desktop/.downloads/node.zip']
+            marker.write_text(json.dumps(captured)); os.utime(marker,(time.time()-86400,)*2)
+            result=maintain_snapshots([root],LIMITS['storage'],True,processes=[])
+            self.assertEqual(result['deleted'],[str(downloads)])
+
     def test_maintenance_project_argument_does_not_reserve_every_old_capture(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory); self.captured(root)

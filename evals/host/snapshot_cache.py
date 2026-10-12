@@ -10,7 +10,8 @@ import time
 import uuid
 
 
-OUTPUTS = ('clients/desktop/release', 'clients/desktop/runtime', 'clients/app/dist')
+OUTPUTS = ('clients/desktop/release', 'clients/desktop/runtime', 'clients/app/dist',
+           'clients/desktop/.downloads')
 STAGES = ('runtime', 'renderer', *(f'package-{platform}-{arch}'
           for platform in ('win32', 'linux', 'darwin') for arch in ('x64', 'arm64')))
 
