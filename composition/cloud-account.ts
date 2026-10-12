@@ -335,10 +335,11 @@ export class CloudAccount implements HostChannel, ModelProvider {
       enrollmentId: identity.enrollmentId, observedAt: observed.observedAt, profiles: [...profiles.values()], active: observed.models.map(profile => profile.revision)})
     this.#message = observed.models.length ? 'Cloud models saved. Reopen the machine to apply changed model availability; existing work keeps its original connections.'
       : 'No Cloud models are currently available for this account. Existing model requests retain their original recovery access.'
-    // An initial host may now finish its previously configured setup. Discovery
-    // never grants use: every offered connection must already be in its ceiling.
-    if (this.#host.modelsAvailable && !this.#inventory.models.length && observed.models.length
-      && (await this.#modelReview(identity))?.required === false) this.#host.modelsAvailable()
+    // Finish the already-authorized initial setup when a usable model appears.
+    // Other catalog offers must neither block those grants nor acquire authority.
+    const review = await this.#modelReview(identity)
+    if (this.#host.modelsAvailable && !this.#inventory.models.length
+      && review?.connections.some(id => review.permissions.permissions.includes(id))) this.#host.modelsAvailable()
   }
   async #modelReview(identity: Identity) {
     if (!this.#host.permissions || !this.#host.namespace) return undefined

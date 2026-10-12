@@ -320,7 +320,10 @@ test('the ordinary hosted process makes every shipped agent available after sign
   const models: ModelProfile[] = [
     {...profile, profile: 'berry-cloud-chat-request-v1', outputTokens: 131072, contextTokens: 500000, reasoningEfforts: ['low', 'medium', 'high', 'xhigh'], revision: 'sha256:' + 'a'.repeat(64)},
     {...profile, profile: 'berry-cloud-chat-stream-v1', outputTokens: 131072, contextTokens: 500000, reasoningEfforts: ['low', 'medium', 'high', 'xhigh'], revision: 'sha256:' + 'b'.repeat(64)}, classificationProfile]
-  f.state.models = models; f.state.externalCustody = state + '.secrets'
+  // Production keeps older profiles for existing work. Their presence must not
+  // block the three granted defaults or silently enlarge machine permissions.
+  const extra = {...profile, revision: 'sha256:' + 'e'.repeat(64)}
+  f.state.models = [...models, extra]; f.state.externalCustody = state + '.secrets'
   await mkdir(workspace)
   await writeFile(join(root, 'hosted.yaml'), hostedDeclaration(await readFile(new URL('../assemblies/assistant/machine.yaml', import.meta.url), 'utf8'), models))
   await writeFile(bundle, await buildAssembly(join(root, 'hosted.yaml')))
@@ -367,7 +370,9 @@ test('the ordinary hosted process makes every shipped agent available after sign
   assert.ok(ready.executionId, 'The shared Assistant must supply editable Home: ' + JSON.stringify(info))
   assert.equal(info.machineId, initial.machineId); assert.equal(f.state.exchanges, 1); assert.equal(f.state.grants, 1)
   const connected = readAccount(await opened.resource('account', signal()))
-  assert.ok(connected.access); assert.equal(connected.models?.reopenRequired, false)
+  assert.ok(connected.access); assert.equal(connected.models?.applied, 4)
+  const authority = await opened.resource('components', signal()) as {permissions: {selected: {permissions: string[]}}}
+  assert.ok(!authority.permissions.selected.permissions.includes('berry-cloud-' + extra.revision.slice(7)))
   const retained = ready.executionId
   await first.close()
   const second = launch()
