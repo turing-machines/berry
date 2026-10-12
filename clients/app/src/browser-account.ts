@@ -1,5 +1,6 @@
 import type {Storage} from '../../shared/storage.ts'
 import {ObservableState} from '../../shared/state.ts'
+import {accountAuthorization, accountAuthorizationReturn} from '../../shared/account-authorization.ts'
 import type {Json} from '../../../machine/memory/value.ts'
 import {readAccount, type Account} from '../../../server/account.ts'
 import {immutable, record} from '../../../server/protocol.ts'
@@ -34,15 +35,20 @@ export class BrowserAccount extends ObservableState<BrowserAccountSnapshot> {
   readonly #storage: Storage
   readonly #initial: string
   readonly #returnOrigin: string
+  readonly #returnURL: string
+  readonly #social: ((origin: string, provider: 'google' | 'apple', signal: AbortSignal) => Promise<void>) | undefined
   readonly #stop = new AbortController()
   #origin: string
   #session: {id: string; subject: string; until: number} | undefined
   #version = 0
   #initialized = false
-  constructor(defaultOrigin: string, returnOrigin: string, storage: Storage, request: typeof fetch = fetch) {
+  constructor(defaultOrigin: string, returnOrigin: string, storage: Storage, request: typeof fetch = fetch,
+    authorization: {url?: string | undefined; social?: (origin: string, provider: 'google' | 'apple', signal: AbortSignal) => Promise<void>} = {}) {
     const initial = origin(defaultOrigin)
     super({value: emptyAccount(initial, initial, 0, 'saved'), connected: false, authenticated: false, working: false, signingOut: false, error: ''})
     this.#origin = this.#initial = initial; this.#returnOrigin = origin(returnOrigin)
+    this.#returnURL = authorization.url ? accountAuthorization(authorization.url, this.#returnOrigin).url : this.#returnOrigin + '/'
+    this.#social = authorization.social
     this.#storage = storage; this.#request = request
   }
   canSelectServer = (): boolean => !this.#session && !this.state.authenticated && !this.state.signingOut
@@ -126,6 +132,24 @@ export class BrowserAccount extends ObservableState<BrowserAccountSnapshot> {
   }
   async #action(input: Record<string, Json>): Promise<unknown> {
     const action = input.action
+    if (action === 'providers') return this.#http('/api/auth/providers', 'GET', undefined, null)
+    if (action === 'social') {
+      if (this.#session || !['google', 'apple'].includes(String(input.provider))) throw new Error('Select an available sign-in provider')
+      if (this.#social) {await this.#social(this.#origin, input.provider as 'google' | 'apple', this.#stop.signal); await this.#storage.write(this.#logoutKey(), 'null'); await this.#refresh(); return}
+      const result = record(await this.#http('/api/auth/sign-in/social', 'POST', {provider: input.provider!,
+        callbackURL: this.#returnURL, errorCallbackURL: this.#returnURL, disableRedirect: true}, null), 'social sign-in')
+      if (typeof result.url !== 'string' || new URL(result.url).origin !== (input.provider === 'google' ? 'https://accounts.google.com' : 'https://appleid.apple.com'))
+        throw new Error('The provider sign-in address is invalid')
+      return {url: result.url}
+    }
+    if (action === 'authorize-native') {
+      if (!this.#session) throw new Error('Sign in before connecting Berry')
+      const opening = accountAuthorization(this.#returnURL, this.#returnOrigin)
+      const query = new URLSearchParams({client_id: 'berry-desktop', state: opening.state, code_challenge: opening.challenge})
+      const result = record(await this.#http('/api/auth/electron/transfer-user?' + query, 'POST', {}), 'native sign-in')
+      if (typeof result.electron_authorization_code !== 'string') throw new Error('Sign-in could not be confirmed')
+      return {url: accountAuthorizationReturn(opening, result.electron_authorization_code)}
+    }
     if (['session', 'refresh', 'resume'].includes(String(action))) {await this.#refresh(); return}
     if (action === 'select-server') {
       if (!this.canSelectServer() || input.version !== this.#version) throw new Error('Sign out before changing servers')

@@ -1,0 +1,5 @@
+{
+  "description": "Account authorization in the shared client and actual desktop package. Provider approval is controlled; external Google/Apple registration remains a separate check.",
+  "tests": ["tests/account-authorization.test.ts", "tests/cloud-account.test.ts", "tests/browser-account.test.ts", "tests/client-boundaries.test.ts"],
+  "cases": [{"scenario": "evals/scenarios/cloud-account.ts"}, {"scenario": "evals/scenarios/desktop-smoke.ts"}]
+}

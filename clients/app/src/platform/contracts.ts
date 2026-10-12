@@ -26,7 +26,8 @@ export type Presentation = Readonly<{
 
 export interface Environment {
   diagnostics?: ClientLogging
-  browserAccount?: Readonly<{origin: string; returnOrigin: string; recovery?: {token: string | null; finished?: true}}>
+  browserAccount?: Readonly<{origin: string; returnOrigin: string; authorizationURL?: string; authorizationError?: true; recovery?: {token: string | null; finished?: true};
+    request?: typeof fetch; social?: (origin: string, provider: 'google' | 'apple', signal: AbortSignal) => Promise<void>}>
   ready?(): Promise<void>
   request: typeof fetch
   identity(): string

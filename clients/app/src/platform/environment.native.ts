@@ -1,5 +1,6 @@
 import { fetch as request } from 'expo/fetch'
-import { randomUUID } from 'expo-crypto'
+import {randomUUID, getRandomBytes, digestStringAsync, CryptoDigestAlgorithm, CryptoEncoding} from 'expo-crypto'
+import * as WebBrowser from 'expo-web-browser'
 import { getDocumentAsync } from 'expo-document-picker'
 import { File, Paths } from 'expo-file-system'
 import { shareAsync } from 'expo-sharing'
@@ -11,12 +12,35 @@ import type { Connection } from '../../../shared/api.ts'
 import {attachmentLimit, attachmentLimitMessage} from '../attachment.ts'
 import {destination, destinationURL, parseDestination, type Destination} from '../../../shared/destination.ts'
 import {ClientLogging} from '../../../shared/logging.ts'
+import {AccountSession} from '../../../shared/account-session.ts'
+import {defaultCloud} from '../../../../server/account.ts'
 
 const listeners = new Set<(target: Destination) => void>()
+const base64url = (value: string) => value.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+const accountSession = new AccountSession({request: request as typeof fetch,
+  secret: {read: key => SecureStore.getItemAsync(key), write: (key, value) => SecureStore.setItemAsync(key, value), remove: key => SecureStore.deleteItemAsync(key)},
+  random: () => base64url(btoa(String.fromCharCode(...getRandomBytes(32)))),
+  digest: async value => base64url(await digestStringAsync(CryptoDigestAlgorithm.SHA256, value, {encoding: CryptoEncoding.BASE64})),
+  authenticate: async (url, callback, signal) => {
+    signal.throwIfAborted()
+    let cancelled!: () => void
+    const stop = new Promise<never>((_resolve, reject) => {cancelled = () => {
+      try {WebBrowser.dismissAuthSession()} catch { /* Some Android browser sessions close through their own Back control. */ }
+      reject(new Error('Sign-in was cancelled or timed out'))
+    }})
+    signal.addEventListener('abort', cancelled, {once: true})
+    try {
+      const result = await Promise.race([WebBrowser.openAuthSessionAsync(url, callback), stop])
+      return result.type === 'success' ? result.url : null
+    } finally {signal.removeEventListener('abort', cancelled)}
+  },
+})
 
 export const environment: Environment = {
   diagnostics: new ClientLogging({runId: randomUUID(), write: async line => {console.info(line.trimEnd())}}),
   request: request as typeof fetch,
+  browserAccount: {origin: process.env.EXPO_PUBLIC_BERRY_CLOUD_ORIGIN ?? defaultCloud.origin, returnOrigin: process.env.EXPO_PUBLIC_BERRY_APP_ORIGIN ?? defaultCloud.applicationOrigin,
+    request: accountSession.request, social: accountSession.social},
   identity: randomUUID,
   presentation: {
     viewId: 'main', dedicated: false, initial: undefined, placements: ['main'],

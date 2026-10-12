@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {createServer} from 'node:http'
+import {createServer, get} from 'node:http'
 import {createHash, randomUUID} from 'node:crypto'
 import {mkdtemp, readFile, writeFile, mkdir, rm} from 'node:fs/promises'
 import {spawn} from 'node:child_process'
@@ -130,6 +130,7 @@ async function fixture(t: {after(fn: () => Promise<void>): void}, hosted = false
     const auth = req.headers.authorization?.slice(7)
     if (url.pathname === '/api/auth/get-session') state.sessionChecks++
     if (url.pathname === state.unavailable) {reply({}, 503); return}
+    if (url.pathname === '/api/auth/providers') {reply({providers: ['google'], applicationOrigin: 'https://app.example.test'}); return}
     if (['/api/auth/sign-up/email', '/api/auth/send-verification-email', '/api/auth/request-password-reset'].includes(url.pathname)) {
       state.forms.push(input); reply({success: true}); return
     }
@@ -266,6 +267,37 @@ async function fixture(t: {after(fn: () => Promise<void>): void}, hosted = false
   t.after(async () => {await component.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); store.close(); await machine.close(); await rm(directory, {recursive: true, force: true})})
   return {read, send, login, reopen, state, mail, hosting, store, secrets, history, host, record, machine, channel: () => component}
 }
+
+test('desktop browser sign-in retains its proof on the machine and opens the original account through ordinary custody', async t => {
+  const f = await fixture(t)
+  assert.deepEqual(await f.channel().send({action: 'providers'}, signal()), {providers: ['google'], applicationOrigin: 'https://app.example.test'})
+  const opening = await f.channel().send({action: 'social', provider: 'google'}, signal()) as {url: string}
+  const url = new URL(opening.url)
+  assert.equal(url.origin, 'https://app.example.test'); assert.equal(url.pathname, '/connect')
+  assert.equal(url.searchParams.get('provider'), 'google'); assert.equal(url.searchParams.has('code_verifier'), false)
+  f.state.proof = {state: url.searchParams.get('state')!, challenge: url.searchParams.get('code_challenge')!}
+  const callback = `http://127.0.0.1:${url.searchParams.get('port')}/account/callback?state=${f.state.proof.state}&code=${'a'.repeat(32)}`
+  const returned = await new Promise<number | undefined>((resolve, reject) => {
+    const request = get(callback, {headers: {'sec-fetch-mode': 'navigate'}}, response => {response.resume(); resolve(response.statusCode)})
+    request.on('error', reject)
+  })
+  assert.equal(returned, 200)
+  const until = Date.now() + 5000
+  while ((await f.read()).phase !== 'connected' && Date.now() < until) await delay(20)
+  assert.equal((await f.read()).phase, 'connected'); assert.equal(f.state.exchanges, 1)
+  assert.equal((await f.reopen()).phase, 'saved')
+  await f.send({action: 'refresh'}); assert.equal((await f.read()).accountId, f.state.accountId)
+  assert.equal(JSON.stringify(await f.read()).includes(f.state.active), false)
+})
+
+test('signing out while the provider browser is open retires only that pending login', async t => {
+  const f = await fixture(t)
+  const result = await f.channel().send({action: 'social', provider: 'google'}, signal()) as {url: string}, url = new URL(result.url)
+  await f.send({action: 'disconnect'})
+  await assert.rejects(fetch(`http://127.0.0.1:${url.searchParams.get('port')}/account/callback?state=${url.searchParams.get('state')}&code=${'a'.repeat(32)}`))
+  assert.equal(f.state.exchanges, 0); assert.equal(await f.store.read('BERRY_CLOUD'), null)
+  assert.equal((await f.read()).phase, 'signed-out')
+})
 
 test('hosted entry retains the machine proof privately and exchanges one code into ordinary custody', async t => {
   const f = await fixture(t, true)

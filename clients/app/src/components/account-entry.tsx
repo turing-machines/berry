@@ -5,6 +5,8 @@ import type {Account, AccountController} from '../account.ts'
 import {useTheme} from '../ui/theme.tsx'
 import {Button} from '../ui/button.tsx'
 import {TextField} from '../ui/text-field.tsx'
+import {openAccountAuthorization} from '../platform/external-link'
+import {isObject} from '../../../../utils/object.ts'
 
 type Mode = 'choose' | 'signin' | 'signup' | 'reset' | 'verify' | 'reset-sent' | 'new-password'
 const berries = [
@@ -23,7 +25,25 @@ export function AccountEntry({account, recovery}: {account: AccountController; r
   const [visible, setVisible] = useState(false), [error, setError] = useState<{field: 'Name' | 'Email' | 'Password'; message: string}>()
   const emailField = useRef<TextInput>(null), passwordField = useRef<TextInput>(null), nameField = useRef<TextInput>(null)
   const alive = useRef(true)
+  const requestedProviders = useRef('')
+  const [providers, setProviders] = useState<string[]>([]), [authorizationError, setAuthorizationError] = useState('')
   useEffect(() => {alive.current = true; return () => {alive.current = false}}, [])
+  useEffect(() => {
+    const origin = account.value?.origin
+    if (!origin || !account.connected || account.disabled || requestedProviders.current === origin) return
+    requestedProviders.current = origin; setProviders([])
+    void account.act({action: 'providers'}).then(result => {
+      if (alive.current && requestedProviders.current === origin && isObject(result) && Array.isArray(result.providers))
+        setProviders(result.providers.filter((value): value is string => typeof value === 'string' && ['google', 'apple'].includes(value)))
+    }).catch(() => {if (alive.current && requestedProviders.current === origin) setProviders([])})
+  }, [account.value?.origin, account.connected, account.disabled, account.act])
+  const social = async (provider: string) => {
+    setAuthorizationError('')
+    try {
+      const result = await account.act({action: 'social', provider})
+      if (alive.current && isObject(result) && typeof result.url === 'string') await openAccountAuthorization(result.url)
+    } catch {if (alive.current) setAuthorizationError('Sign-in could not be opened. Try again.')}
+  }
   const change = (next: Mode) => {setPassword(''); setVisible(false); setError(undefined); setMode(next)}
   const submit = async (action: 'signin' | 'signup' | 'verify' | 'reset' | 'new-password') => {
     if (account.disabled) return
@@ -43,7 +63,7 @@ export function AccountEntry({account, recovery}: {account: AccountController; r
   }
   const expanded = mode !== 'choose', form = mode === 'signin' || mode === 'signup' || mode === 'reset' || mode === 'new-password'
   const title = {choose: '', signin: 'Welcome back', signup: 'Create your account', reset: 'Reset your password', verify: 'Check your email', 'reset-sent': 'Check your email', 'new-password': 'Choose a new password'}[mode]
-  const message = account.error || (account.value?.feedback === 'error' ? account.value.message : '')
+  const message = authorizationError || account.error || (account.value?.feedback === 'error' ? account.value.message : '')
   const field = (label: 'Name' | 'Email' | 'Password') => {
     const secret = label === 'Password', current = secret ? password : label === 'Email' ? email : name
     return <TextField label={label} ref={secret ? passwordField : label === 'Email' ? emailField : nameField} accessibilityLabel={label} value={current}
@@ -70,21 +90,20 @@ export function AccountEntry({account, recovery}: {account: AccountController; r
     </View>
     <View style={{width: '100%', maxWidth: 380, alignSelf: 'center', gap: 14}}>
       {!expanded && <>
-        <Pressable accessibilityRole="button" accessibilityLabel="Continue with Apple" accessibilityState={{disabled: true}} disabled
-          accessibilityHint="Apple sign-in is not available yet. Use email." style={{minHeight: 48, borderRadius: 24, backgroundColor: '#000', alignItems: 'center', opacity: .55}}>
+        {providers.includes('apple') && <Pressable accessibilityRole="button" accessibilityLabel="Continue with Apple" accessibilityState={{disabled: account.disabled}} disabled={account.disabled}
+          onPress={() => {void social('apple')}} style={{minHeight: 48, borderRadius: 24, backgroundColor: '#000', alignItems: 'center', opacity: account.disabled ? .55 : 1}}>
           <Image source={require('../../assets/apple-continue.png')} accessible={false} resizeMode="contain" style={{width: '100%', height: 48}} />
-        </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Continue with Google" accessibilityState={{disabled: true}} disabled
-          accessibilityHint="Google sign-in is not available yet. Use email." style={{minHeight: 48, borderRadius: 24, borderWidth: 1, borderColor: '#747775', backgroundColor: '#fff',
-            flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, opacity: .55}}>
+        </Pressable>}
+        {providers.includes('google') && <Pressable accessibilityRole="button" accessibilityLabel="Continue with Google" accessibilityState={{disabled: account.disabled}} disabled={account.disabled}
+          onPress={() => {void social('google')}} style={{minHeight: 48, borderRadius: 24, borderWidth: 1, borderColor: '#747775', backgroundColor: '#fff',
+            flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, opacity: account.disabled ? .55 : 1}}>
           <Image source={require('../../assets/google.png')} accessible={false} style={{width: 20, height: 20}} />
           <Text style={{fontSize: 14, fontWeight: '500', color: '#1f1f1f'}}>Continue with Google</Text>
-        </Pressable>
+        </Pressable>}
         <Pressable accessibilityRole="button" accessibilityLabel="Continue with Email" onPress={() => change('signin')}
           style={({pressed}) => ({minHeight: 48, borderRadius: 24, backgroundColor: pressed ? color.border : color.fill, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10})}>
           <Ionicons name="mail-outline" size={20} color={color.ink} /><Text style={{color: color.ink, fontSize: 14, fontWeight: '600'}}>Continue with Email</Text>
         </Pressable>
-        <Text style={{color: color.secondary, fontSize: 12, lineHeight: 18, textAlign: 'center'}}>Google and Apple sign-in are not available yet. You can use email today.</Text>
       </>}
       {expanded && <Text accessibilityRole="header" style={{color: color.ink, fontSize: 22, fontWeight: '600'}}>{title}</Text>}
       {account.value?.phase === 'expired' && <Text style={{color: color.secondary}}>{account.scope === 'browser' ? 'Your session has ended. Sign in again to reconnect.' : 'Your session has ended. Sign in again to reconnect this machine.'}</Text>}

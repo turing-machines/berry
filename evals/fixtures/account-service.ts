@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
-import {randomUUID} from 'node:crypto'
+import {createHash, randomUUID} from 'node:crypto'
 import {MailDirectoryPeer} from '../../tests/fixtures/mail-directory.ts'
 import type {ModelProfile} from '@berry/cloud-client/gateway'
 import type {TurnDiscovery} from '@berry/cloud-client/turn'
@@ -12,7 +12,8 @@ export async function accountService(options: {models?: readonly ModelProfile[];
   const state = {name: '', password: '', registered: false, verified: false, session: '', key: '', enrollment: null as Record<string, unknown> | null,
     verification: '', reset: '', dropLogout: false, unavailable: '', refuseMachine: false, sessionExpiresAt: new Date(Date.now() + 86400000).toISOString(),
     signups: 0, signins: 0, logouts: 0, rotations: 0, hosted: 0, errors: [] as string[],
-    modelDiscoveries: 0, relayDiscoveries: 0, relayIssuances: 0}
+    modelDiscoveries: 0, relayDiscoveries: 0, relayIssuances: 0,
+    socialProof: null as {state: string; challenge: string} | null, socialExchanges: 0}
   const server = createServer((request, response) => {void (async () => {
     const url = new URL(request.url!, 'http://127.0.0.1'), chunks = await Array.fromAsync(request)
     const input = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {}
@@ -22,6 +23,15 @@ export async function accountService(options: {models?: readonly ModelProfile[];
     const user = () => ({id: subject, email, name: state.name, emailVerified: state.verified})
     const session = () => !!state.session && bearer === state.session
     const device = () => !!state.session && bearer === state.key
+    if (url.pathname === '/api/auth/providers') {reply({providers: ['google'], applicationOrigin: 'https://app.example.test'}); return}
+    if (url.pathname === '/api/auth/electron/token') {
+      assert.ok(state.registered && state.verified && state.socialProof)
+      assert.equal(input.state, state.socialProof.state)
+      assert.equal(createHash('sha256').update(input.code_verifier).digest('base64url'), state.socialProof.challenge)
+      assert.equal(input.token, 'a'.repeat(32)); assert.equal(bearer, undefined); assert.equal(request.headers.cookie, undefined)
+      state.socialProof = null; state.socialExchanges++; state.session = 'session-' + randomUUID(); state.signins++
+      response.setHeader('set-auth-token', state.session); reply({token: 'untrusted-response-body', user: user()}); return
+    }
     if (url.pathname === '/api/auth/sign-up/email') {
       assert.equal(input.email, email); assert.ok(input.password.length >= 12)
       if (state.registered) {reply({code: 'USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL'}, 422); return}

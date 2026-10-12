@@ -48,6 +48,7 @@ function allowed(from: string, to: string): boolean {
   if (from === 'clients/app/src/browser-account.ts' && to === '@berry/cloud-client/machines') return true
   if (['composition/cloud-account.ts', 'composition/hosted-assembly.ts', 'adapters/models/cloud.ts', 'adapters/models/cloud-classification.ts', 'adapters/models/cloud-operation.ts', 'components/mail/cloud.ts', 'components/mail/cloud-component.ts', 'components/gemini-live/cloud.ts'].includes(from) && to === '@berry/cloud-client/gateway') return true
   if (['composition/cloud-account.ts', 'composition/serve.ts', 'composition/components.ts'].includes(from) && to === '@berry/cloud-client/machines') return true
+  if (from === 'composition/cloud-account.ts' && to === '@berry/cloud-client') return true
   if (from === 'components/gemini-live/cloud.ts' && to === '@berry/cloud-client/live') return true
   if (from === 'components/webrtc/component.ts' && to === '@berry/cloud-client/turn') return true
   if (from === 'adapters/models/cloud.ts' && to === '@berry/cloud-client/chat') return true

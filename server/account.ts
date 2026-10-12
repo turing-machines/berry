@@ -3,6 +3,9 @@ import type {Json} from '../machine/memory/json.ts'
 import {readMailDirectory, readMailActivity, type MailDirectory, type MailActivity} from '@berry/cloud-client/mailboxes'
 import {readMachinePage, readHosting, readHostedMachine, readHostedAccount, type HostedAccount, type HostedMachine, type HostingOffer, type Machine} from '@berry/cloud-client/machines'
 
+export const defaultCloud = {origin: 'https://billing.stage.strawberry.ai', applicationOrigin: 'https://app.stage.strawberry.ai'} as const
+export const cloudServers = [{label: 'Berry Cloud', origin: defaultCloud.origin}, {label: 'Dev Cloud', origin: 'http://127.0.0.1:8788'}] as const
+
 export type MailSettings = Readonly<{
   data: {directory: MailDirectory; machines: {id: string; kind: 'local' | 'hosted'}[]; thisMachineId: string; activity?: MailActivity} | null
   fresh: boolean; message: string; pending: {requestId: string; input: Record<string, Json>} | null

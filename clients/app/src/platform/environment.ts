@@ -53,7 +53,9 @@ let ready: Promise<void> | undefined
 export const environment: Environment = {
   diagnostics,
   ...(!window.berry && process.env.EXPO_PUBLIC_BERRY_CLOUD_ORIGIN ? {browserAccount: {
-    origin: process.env.EXPO_PUBLIC_BERRY_CLOUD_ORIGIN, returnOrigin: location.origin, ...(recovery ? {recovery} : {})}} : {}),
+    origin: process.env.EXPO_PUBLIC_BERRY_CLOUD_ORIGIN, returnOrigin: location.origin,
+    ...(location.pathname === '/connect' ? {authorizationURL: location.href} : {}),
+    ...(new URL(location.href).searchParams.has('error') ? {authorizationError: true as const} : {}), ...(recovery ? {recovery} : {})}} : {}),
   ready: () => ready ??= window.berry ? Promise.resolve() : new Promise<void>((resolve, reject) => {
     if (!navigator.locks) {reject(new Error('This browser cannot safely retain independent views')); return}
     const claim = () => navigator.locks.request(`berry:view:${viewId}`, {ifAvailable: true}, lock => {

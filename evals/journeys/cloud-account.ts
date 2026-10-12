@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
+import {get} from 'node:http'
 import type {DesktopSession} from '../windows/session.ts'
 import {settings, options} from '../../tests/fixtures/client-navigation.ts'
 import type {ComponentSnapshot} from '../../machine/components.ts'
@@ -87,8 +88,8 @@ export default async function run(session: DesktopSession) {
     await page.keyboard.press('Escape'); await expect(avatar).toBeFocused()
   }
   await expect(page.getByTestId('account-entry')).toBeVisible()
-  await expect(page.getByRole('button', {name: 'Continue with Apple', exact: true})).toBeDisabled()
-  await expect(page.getByRole('button', {name: 'Continue with Google', exact: true})).toBeDisabled()
+  await expect(page.getByRole('button', {name: 'Continue with Apple', exact: true})).toHaveCount(0)
+  await expect(page.getByRole('button', {name: 'Continue with Google', exact: true})).toBeEnabled()
   await session.evidence.save('welcome.png', await page.screenshot(), 'image/png')
   await resize({width: 390, height: 760})
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth > innerWidth), {timeout: 5000}).toBe(false)
@@ -251,6 +252,33 @@ export default async function run(session: DesktopSession) {
   assert.deepEqual(service.state.errors, []); assert.equal(service.state.hosted, 0)
   const observed = JSON.stringify([reopened, await session.api.resource('secrets', session.signal)])
   for (const secret of [service.state.session, service.state.key, password, newPassword]) assert.ok(!observed.includes(secret))
+  // Only the external provider UI is controlled. The packaged renderer, IPC,
+  // runtime loopback proof, account custody and ordinary workspace are real.
+  await session.api.resource('account', session.signal, {action: 'disconnect'})
+  await expect(page.getByRole('button', {name: 'Continue with Google', exact: true})).toBeEnabled()
+  await session.app.evaluate(({shell}) => {
+    ;(globalThis as any).berrySocialOriginal = shell.openExternal
+    shell.openExternal = async (url: string) => {;(globalThis as any).berrySocialOpening = url}
+  })
+  try {
+    await page.getByRole('button', {name: 'Continue with Google', exact: true}).click()
+    await expect.poll(() => session.app.evaluate(() => typeof (globalThis as any).berrySocialOpening)).toBe('string')
+    const url = new URL(await session.app.evaluate(() => (globalThis as any).berrySocialOpening as string))
+    assert.equal(url.origin, 'https://app.example.test'); assert.equal(url.searchParams.get('provider'), 'google')
+    service.state.socialProof = {state: url.searchParams.get('state')!, challenge: url.searchParams.get('code_challenge')!}
+    const returned = await new Promise<number | undefined>((resolve, reject) => {
+      const request = get(`http://127.0.0.1:${url.searchParams.get('port')}/account/callback?state=${service.state.socialProof!.state}&code=${'a'.repeat(32)}`,
+        {headers: {'sec-fetch-mode': 'navigate'}}, response => {response.resume(); resolve(response.statusCode)})
+      request.on('error', reject)
+    })
+    assert.equal(returned, 200)
+    await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
+    assert.equal((await read()).accountId, reopened.accountId); assert.equal(service.state.socialExchanges, 1)
+    await session.evidence.save('social-signin.png', await page.screenshot(), 'image/png')
+    await manage()
+  } finally {
+    await session.app.evaluate(({shell}) => {shell.openExternal = (globalThis as any).berrySocialOriginal; delete (globalThis as any).berrySocialOriginal; delete (globalThis as any).berrySocialOpening})
+  }
   await page.getByRole('button', {name: 'Developer settings', exact: true}).click()
   await expect(page.getByRole('button', {name: 'Dev Cloud', exact: true})).toBeDisabled()
   await page.getByRole('button', {name: 'Close developer settings', exact: true}).click()
@@ -335,7 +363,7 @@ export default async function run(session: DesktopSession) {
     enrollmentId: reopened.enrollmentId, accountId: reopened.accountId, busy: reopened.busy})
   await session.evidence.json('result', {builtIn: true, nativeForms: true, avatar: true, keyboard: true, signup: true,
     verification: true, signIn: true, profile: true, uncertainLogout: true, repeatLogin: true, reset: true,
-    retained: true, noHostedAllocation: true, socialUnavailable: true, loginRequired: true, noProtectedFetch: true,
+    retained: true, noHostedAllocation: true, socialAuthorization: true, loginRequired: true, noProtectedFetch: true,
     independentWindow: true, deepLinkLocked: true, logoutHides: true, revokedSession: true, draftRetained: true,
     serverSelection: true, devCloudPreset: true, originIsolation: true, returnToServer: true, developerSettings: true, machineRefusalKeepsSignIn: true,
     machineResetKeepsAccount: true, machineResetKeepsSession: true, machineResetKeepsEnrollment: true,

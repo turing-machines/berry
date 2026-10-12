@@ -15,7 +15,7 @@ export async function serveAssets(directory, port = 17891) {
       }
       const url = new URL(request.url, 'http://127.0.0.1')
       const pathname = decodeURIComponent(url.pathname)
-      const file = resolve(root, `.${pathname === '/' || pathname === '/reset-password' || pathname.startsWith('/open/') ? '/index.html' : pathname}`)
+      const file = resolve(root, `.${pathname === '/' || pathname === '/connect' || pathname === '/reset-password' || pathname.startsWith('/open/') ? '/index.html' : pathname}`)
       if (relative(root, file).startsWith('..') || pathname.includes('\\') || pathname.includes('\0')) {
         response.writeHead(403).end(); return
       }

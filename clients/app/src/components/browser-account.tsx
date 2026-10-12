@@ -13,7 +13,9 @@ import {CloudAccount} from './cloud-account.tsx'
 import {AccountMachines} from './account-machines.tsx'
 import {Startup} from './startup.tsx'
 import {Button} from '../ui/button.tsx'
-import {View} from 'react-native'
+import {Text, View} from 'react-native'
+import {openAccountAuthorization} from '../platform/external-link'
+import {useTheme} from '../ui/theme.tsx'
 
 /** The client's human session outlives connection selection. Hosted machines
  * retain independent custody; signing out this client must not sign them out. */
@@ -27,10 +29,15 @@ export function BrowserAccountView({environment, connect, open, forget, connecti
   const [entryError, setEntryError] = useState(''), [attempt, setAttempt] = useState(0), [profile, setProfile] = useState(false)
   const entering = useRef<string | undefined>(undefined), entryGeneration = useRef(0)
   const selected = environment.browserAccount!
+  const [signInError, setSignInError] = useState(selected.authorizationError ? 'Sign-in was cancelled or could not be confirmed. Try again.' : '')
+  const {color} = useTheme()
   const [recovery, setRecovery] = useState(selected.recovery?.finished ? undefined : selected.recovery)
   const finishRecovery = () => {if (recovery) {recovery.token = null; recovery.finished = true} setRecovery(undefined)}
   useEffect(() => {
-    const account = new BrowserAccount(selected.origin, selected.returnOrigin, environment.storage, environment.request)
+    let account: BrowserAccount
+    try {account = new BrowserAccount(selected.origin, selected.returnOrigin, environment.storage, selected.request ?? environment.request,
+      {url: selected.authorizationURL, ...(selected.social ? {social: selected.social} : {})})}
+    catch {setEntryError('This sign-in connection is invalid. Start again in Berry.'); return}
     owner.current = account; setState(account.snapshot())
     const remove = account.subscribe(() => setState(account.snapshot()))
     const refresh = () => {void account.act({action: 'session'})}
@@ -39,6 +46,7 @@ export function BrowserAccountView({environment, connect, open, forget, connecti
     return () => {entryGeneration.current++; remove(); resume(); clearInterval(timer); account.close(); if (owner.current === account) owner.current = undefined}
   }, [selected, environment])
   const act = useCallback(async (input: Json) => {
+    if (isObject(input) && ['social', 'signin', 'signup'].includes(String(input.action))) setSignInError('')
     if (isObject(input) && input.action === 'billing-refresh') setBillingRefresh(value => value + 1)
     if (isObject(input) && input.action === 'disconnect') {
       entryGeneration.current++; entering.current = undefined; setAdmitted(undefined); controls.current.forget()
@@ -46,7 +54,7 @@ export function BrowserAccountView({environment, connect, open, forget, connecti
     const account = owner.current, result = await account?.act(input)
     return owner.current === account ? result : undefined
   }, [])
-  const account: AccountController = {value: state?.value, scope: 'browser', canSelectServer: owner.current?.canSelectServer() ?? false, connected: state?.connected ?? false, error: state?.error ?? '',
+  const account: AccountController = {value: state?.value, scope: 'browser', canSelectServer: owner.current?.canSelectServer() ?? false, connected: state?.connected ?? false, error: state?.error || signInError,
     working: state?.working ?? false, signingOut: state?.signingOut ?? false, authenticated: state?.authenticated ?? false,
     disabled: !state || state.working, act}
   useBillingRefresh(state?.value, !!state?.connected, act, billingRefresh)
@@ -60,7 +68,7 @@ export function BrowserAccountView({environment, connect, open, forget, connecti
     entryGeneration.current++; setAdmitted(next); await controls.current.open(next)
   }
   useEffect(() => {
-    if (!account.authenticated || recovery) {entering.current = undefined; entryGeneration.current++; setAdmitted(undefined); setProfile(false); return}
+    if (!account.authenticated || recovery || selected.authorizationURL) {entering.current = undefined; entryGeneration.current++; setAdmitted(undefined); setProfile(false); return}
     if (account.disabled || !account.value?.accountId || connection && connection === admitted) return
     if (destination && !connection) {setEntryError('This view needs its original machine. Open the conversation from Berry again.'); return}
     const scope = {origin: account.value.origin, accountId: account.value.accountId}
@@ -106,7 +114,18 @@ export function BrowserAccountView({environment, connect, open, forget, connecti
       setAdmitted(next); await controls.current.open(next)
     })().catch(() => {if (current()) setEntryError('Berry could not finish opening. Your account and saved work are retained. Try again in a moment.')})
   }, [account.authenticated, account.disabled, account.value?.origin, account.value?.accountId, recovery, connection, destination, admitted, attempt, act])
+  if (selected.authorizationURL && entryError) return <Text accessibilityRole="alert" style={{color: color.ink, padding: 32}}>{entryError}</Text>
   if (!account.authenticated || recovery) return <AccountGate account={account} disconnect={connect} recovery={recovery ? {...recovery, finish: finishRecovery} : undefined} />
+  if (selected.authorizationURL) return <View style={{flex: 1, alignItems: 'center', justifyContent: 'center', gap: 20, padding: 32}}>
+    <Text accessibilityRole="header" style={{color: color.ink, fontSize: 24}}>Continue in Berry</Text>
+    <Text style={{color: color.secondary}}>Connect the Berry app you just opened as {account.value?.email}.</Text>
+    <Button label="Continue in Berry" primary disabled={account.disabled} onPress={() => {void (async () => {
+      const result = await act({action: 'authorize-native'})
+      if (isObject(result) && typeof result.url === 'string') await openAccountAuthorization(result.url)
+    })().catch(() => setEntryError('The app could not be opened. Start sign-in again in Berry.'))}} />
+    <Button label="Use another account" disabled={account.disabled} onPress={() => {void act({action: 'disconnect'})}} />
+    {!!account.error && <Text accessibilityRole="alert" style={{color: color.ink}}>{account.error}</Text>}
+  </View>
   if (connection && admitted === connection) return render(account)
   if (profile) return <View style={{flex: 1}}>
     <Button label="Back" icon="arrow-back-outline" onPress={() => setProfile(false)} />

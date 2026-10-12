@@ -1,5 +1,7 @@
 import {createHash, randomBytes, randomUUID} from 'node:crypto'
 import {GatewayClient, readModelProfile, type ModelProfile} from '@berry/cloud-client/gateway'
+import {NativeLogin} from '@berry/cloud-client'
+import {cloudServers, defaultCloud} from '../server/account.ts'
 import {readMachine, readMachinePage, readHosting, readHostedMachine, readHostedAccount, readHostedConnection} from '@berry/cloud-client/machines'
 import type {HostedAccount, HostedMachine, HostingOffer, Machine as CloudMachine} from '@berry/cloud-client/machines'
 import {readMailDirectory, readMailbox, readMailboxAccess, readMailActivity, type MailActivity, type MailDirectory} from '@berry/cloud-client/mailboxes'
@@ -73,8 +75,6 @@ export type CloudAccountHost = Readonly<{clock: Clock; machineId: string; state:
   modelsAvailable?(): void;
   server?: {read(): Promise<{version: number; origin: string}>; select(origin: string, version: number, signal: AbortSignal): Promise<void>}}>
 export type CloudAccountConfiguration = Readonly<{id: string; origin: string; secret: string; hosted?: HostedAccount}>
-const cloudServers = [{label: 'Berry Cloud', origin: 'https://billing.stage.strawberry.ai'},
-  {label: 'Dev Cloud', origin: 'http://127.0.0.1:8788'}] as const
 
 function accountOrigin(value: unknown): string {
   if (typeof value !== 'string' || value.length > 256) throw new Error('Enter a Cloud server origin')
@@ -107,7 +107,7 @@ export async function openCloudAccount(machine: Machine, secrets: Secrets, manag
     const prior = candidates[0], configuration = prior?.selection?.configuration
     if (prior?.selection?.enabled === false) throw new Error('The saved Cloud selection is disabled. Enable or remove that selection before migrating; its credentials and model identities were retained')
     if (configuration !== undefined && !isObject(configuration)) throw new Error('Invalid retained Cloud configuration')
-    const config = {id: prior?.id ?? 'berry-cloud', origin: configuration?.origin ?? 'https://billing.stage.strawberry.ai',
+    const config = {id: prior?.id ?? 'berry-cloud', origin: configuration?.origin ?? defaultCloud.origin,
       secret: configuration?.secret ?? 'BERRY_CLOUD', namespace: prior ? 'component:' + address([prior.id, 'account']).slice(7) : namespace,
       predecessor: prior ? {id: prior.id, version: prior.version} : null}
     selected = await state.set(namespace, 'configuration', selected.version, config, undefined,
@@ -202,6 +202,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
   readonly #hosted: HostedAccount | undefined
   readonly #stop = new AbortController()
   #busy = false
+  #nativeLogin: NativeLogin | undefined
   #phase = 'saved'
   #message = 'Refresh to verify the saved connection with Cloud.'
   #connectionFailure: Json = null
@@ -734,6 +735,48 @@ export class CloudAccount implements HostChannel, ModelProvider {
       this.#message = action === 'reset' ? 'If this account exists, a password reset email is on its way.' : 'Check your email for the verification link, then sign in here.'
     }
   }
+  async #providers() {
+    const response = await fetch(this.#origin + '/api/auth/providers', {redirect: 'error',
+      signal: AbortSignal.any([this.#stop.signal, AbortSignal.timeout(15000)])})
+    const value = await responseBody(response, 4096)
+    if (!response.ok || !isObject(value) || !Array.isArray(value.providers) || value.providers.length > 2 ||
+      value.providers.some(provider => !['google', 'apple'].includes(String(provider))) ||
+      value.applicationOrigin !== null && (typeof value.applicationOrigin !== 'string' || accountOrigin(value.applicationOrigin) !== value.applicationOrigin)) throw new CloudFailure(0)
+    return value as {providers: string[]; applicationOrigin: string | null}
+  }
+  async #social(provider: Json | undefined): Promise<Json> {
+    if (typeof provider !== 'string' || !['google', 'apple'].includes(provider)) throw new ConnectionRefusal('Select an available sign-in provider')
+    const configuration = await this.#providers()
+    if (!configuration.providers.includes(provider) || !configuration.applicationOrigin) throw new ConnectionRefusal('This sign-in provider is unavailable')
+    const held = await this.#load()
+    if (held?.value.disconnecting) throw new ConnectionRefusal('Finish signing out before signing in')
+    if (held?.value.session && await this.#request('/api/auth/get-session?disableRefresh=true&disableCookieCache=true', held.value.session) !== null)
+      throw new ConnectionRefusal('Resume the saved account or sign out before signing in')
+    const selected = await this.#credentialSelection(held?.observed ?? null)
+    const login = await NativeLogin.open(this.#origin)
+    this.#nativeLogin = login
+    const opening = new URL(login.url), url = new URL(opening.pathname + opening.search, configuration.applicationOrigin)
+    url.searchParams.set('provider', provider)
+    this.#message = 'Complete sign-in in your browser, then return to Berry.'; this.#feedback = 'info'
+    void (async () => {
+      try {
+        const session = await login.authenticated
+        // Ordinary account mutations cancel this exact attempt. Reads remain
+        // available while the user completes provider interaction in a browser.
+        while (this.#busy && this.#nativeLogin === login) await this.#host.clock.wait(50, this.#stop.signal)
+        if (this.#nativeLogin !== login) return
+        await this.#assertServer()
+        this.#busy = true
+        try {await this.#accept(session, held?.observed ?? null, selected); if (this.#phase === 'connected') await this.#refreshModels(); this.#feedback = 'success'}
+        finally {this.#busy = false}
+      } catch {
+        if (this.#nativeLogin === login && !this.#stop.signal.aborted) {
+          this.#feedback = 'error'; this.#message = 'Browser sign-in was not confirmed. Start a new attempt.'
+        }
+      } finally {if (this.#nativeLogin === login) this.#nativeLogin = undefined; login.close()}
+    })()
+    return {url: url.href}
+  }
   async #accountAction(input: Record<string, Json>) {
     const held = await this.#load()
     if (!held?.value.session || held.value.disconnecting) throw new ConnectionRefusal('Sign in before changing your account')
@@ -943,6 +986,15 @@ export class CloudAccount implements HostChannel, ModelProvider {
     // is rechecked before dispatch and publication, including concurrent logout.
     if (input.action === 'machine-access') return this.#machineAccess(input, signal)
     if (this.#busy) throw new ConnectionRefusal('Wait for the current account action')
+    if (input.action === 'providers') return this.#providers()
+    if (!['session', 'refresh'].includes(input.action)) {
+      const pending = this.#nativeLogin; this.#nativeLogin = undefined; pending?.close()
+    }
+    if (input.action === 'social') {
+      if (!hasKeys(input, ['action', 'provider'])) throw new ConnectionRefusal('Select an available sign-in provider')
+      this.#busy = true
+      try {await this.#assertServer(); return await this.#social(input.provider)} finally {this.#busy = false}
+    }
     if (['account-export', 'close-account', 'withdraw-closure'].includes(input.action)) {
       const held = await this.#load()
       if (!held?.value.session || held.value.disconnecting) throw new ConnectionRefusal('Sign in before managing account data')
@@ -1045,5 +1097,5 @@ export class CloudAccount implements HostChannel, ModelProvider {
     const selected = await this.#host.server?.read()
     if (selected && selected.origin !== this.#origin) throw new ConnectionRefusal('Reopen the machine to use its selected Cloud server. The previous connection has not been redirected.')
   }
-  async close() {this.#signIn = undefined; this.#stop.abort()}
+  async close() {this.#signIn = undefined; this.#nativeLogin?.close(); this.#nativeLogin = undefined; this.#stop.abort()}
 }
