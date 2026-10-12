@@ -128,7 +128,7 @@ export default scenario({id: 'cloud-application-live', version: '2', boundary: '
     else {assert.deepEqual(after, before); assert.ok(charged(after) > 0n); checks.push('unchanged-account')}
     const calls = await api.calls(executionId, context.signal)
     assert.equal(calls.more, false)
-    const executed = calls.calls.filter(call => call.name === 'exec')
+    const executed = calls.calls.filter(call => call.name === "computer.exec")
     assert.equal(executed.length, 1); assert.equal(executed[0]!.status, 'completed')
     const generated = calls.calls.filter(call => call.name === 'generate')
     assert.equal(generated.length, 2)

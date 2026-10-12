@@ -18,7 +18,7 @@ export default scenario({
       assert.deepEqual(view.outcome, {status: 'completed', content: {text: marker, decision: 'match'}})
       const trace = await driver.api.calls(id, context.signal)
       await context.evidence.json('traces/' + index, trace)
-      const reads = trace.calls.filter(call => call.name === 'get_context')
+      const reads = trace.calls.filter(call => call.name === "machine.context.read")
       assert.equal(reads.length, 2)
       for (const read of reads) {
         assert.equal(read.status, 'completed')

@@ -18,7 +18,7 @@ test('MCP App resources bind ordinary native actions and receive a restrictive i
   assert.equal(f.machine.executions.length,1)
   const mounted=await f.ui.resource.send({operation:'mount',source,mount:'with-initial'},new AbortController().signal) as any
   assert.deepEqual(mounted.initial.toolInput,{arguments:{note:'initial data'}})
-  await assert.rejects(f.ui.surfaces.accept(source,'set_state',{key:'escape'},'deny'),/not granted/)
+  await assert.rejects(f.ui.surfaces.accept(source,"machine.state.write",{key:'escape'},'deny'),/not granted/)
   const action=await f.ui.surfaces.accept(source,'save',{note:'native MCP action'},'call')
   await f.machine.run(action.executionId!)
   assert.deepEqual((await f.machine.state!.get('user','ui-notes')).value,['native MCP action'])

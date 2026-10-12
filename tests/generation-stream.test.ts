@@ -493,14 +493,14 @@ test('stream completion distinguishes schema validation, truncation and refusal 
 
 test('output exhaustion gives bounded feedback without executing a truncated write or increasing the configured allowance', {timeout: 5000}, async t => {
   let writes = 0
-  const write: Binding = {id: 'write_file', version: '1', tool: {
-    definition: {name: 'write_file', description: 'Write a file.', input: {type: 'object'}},
+  const write: Binding = {id: "computer.write_text", version: '1', tool: {
+    definition: {name: "computer.write_text", description: 'Write a file.', input: {type: 'object'}},
     async execute() {writes++; return {isError: false, content: {}}},
   }}
   const c = await fixture(t, [write], source, undefined, outputPort)
   const {body, response} = await c.request()
   c.event(response, chunk({role: 'assistant', content: 'Writing the stylesheet.', tool_calls: [{index: 0, id: 'partial-write', type: 'function',
-    function: {name: 'write_file', arguments: '{"path":"style.css","content":"body {'}}]}, 'length'))
+    function: {name: "computer.write_text", arguments: '{"path":"style.css","content":"body {'}}]}, 'length'))
   c.end(response)
   const running = c.control.run(c.id)
   for (let attempt = 0; attempt < 2; attempt++) {

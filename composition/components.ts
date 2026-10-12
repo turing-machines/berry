@@ -56,8 +56,6 @@ import {distribution, defaultConfiguration} from './distribution.ts'
 import type {HostConfiguration} from './machine-config.ts'
 import {readConnectionAccess, type ConnectionAccess} from './connection-access.ts'
 import type {HostChannel} from '../server/channel.ts'
-import {WordCount} from '../bundles/text/word-count.ts'
-import {definition as reportDefinition, report} from '../bundles/text/report.ts'
 
 export type HostOptions = Readonly<{workspace: string; environment: Readonly<Record<string, string>>; state: string;
   workspaceIdentity?: string;
@@ -68,10 +66,10 @@ export type HostOptions = Readonly<{workspace: string; environment: Readonly<Rec
 export type ComponentRegistration = Readonly<{targets: readonly string[]; component: Component<ComponentContribution>;
   revision?: string; steps?: readonly string[]}>
 
-const uiNames = ['show_ui', 'inspect_ui', 'unpublish_ui', 'update_ui', 'send_instance_input', 'ui_action', 'request_user_input', 'submit_user_input', 'request_user_interaction', 'submit_user_interaction', 'request_user_terminal']
-const instanceNames = ['get_instance_context', 'get_instance_state', 'set_instance_state']
-const hostingNames = ['serve', 'start_service', 'replace_service', 'connect_service', 'write_service', 'inspect_services', 'stop_service', 'create_schedule', 'inspect_schedules', 'pause_schedule', 'authorize_schedule']
-const internalNames = [...uiNames, ...instanceNames, ...hostingNames, ...communicationNames, 'notify', 'get_state', 'set_state', 'get_context', 'get_machine', 'list_secrets', 'word-count', 'text-report']
+const uiNames = ["machine.ui.publish", "machine.ui.inspect", "machine.ui.unpublish", "machine.ui.update", "machine.instance.send", "machine.ui.call", "machine.user.request", "machine.user.respond", "machine.user.terminal"]
+const instanceNames = ["machine.instance.read", "machine.instance.state.read", "machine.instance.state.write"]
+const hostingNames = ["machine.service.serve", "machine.service.start", "machine.service.replace", "machine.service.connect", "machine.service.write", "machine.service.inspect", "machine.service.stop", "machine.schedule.create", "machine.schedule.inspect", "machine.schedule.pause", "machine.schedule.authorize"]
+const internalNames = [...uiNames, ...instanceNames, ...hostingNames, ...communicationNames, "machine.notification.publish", "machine.state.read", "machine.state.write", "machine.context.read", "machine.catalog.read", "machine.secret.list"]
 const suppliedObservation: ResourceObservation = Object.freeze({at: null, complete: true, scope: 'supplied objects only; external inventory is not observed', status: 'observed'})
 
 function physicalPath(path: string): string {
@@ -270,7 +268,7 @@ export class HostComponents implements MachineComponents {
           .map(pkg => ({...pkg, capabilities: [...pkg.capabilities, ...this.#scoped(pkg.id).map(([id]) => id)]}))
         const offered = new Set(internalNames)
         for (const item of this.#packages) for (const name of item.capabilities.filter(name => !this.#access[name])) {
-          if (internalNames.includes(name)) throw new Error('Reserved machine contribution: ' + name)
+          if (name.startsWith('machine.') || internalNames.includes(name)) throw new Error('Reserved machine contribution: ' + name)
           offered.add(name)
         }
         for (const [name, scope] of Object.entries(this.#access)) {
@@ -483,7 +481,7 @@ export class HostComponents implements MachineComponents {
           const modelNames = [...(value.providers ?? []).flatMap(provider => readModelInventory(provider.describe(), provider.id).models.map(model => model.connection)),
             ...models.map(resource => resource.id)]
           const names = [...declared, ...scoped].map(binding => binding.id).concat(modelNames)
-          if (new Set(names).size !== names.length || names.some(name => bindingNames.has(name))) throw new Error('Active capability name is already owned: ' + registration.component.id)
+          if (new Set(names).size !== names.length || names.some(name => name.startsWith('machine.') || bindingNames.has(name))) throw new Error('Active capability name is already owned: ' + registration.component.id)
           if (Object.keys(value.environment ?? {}).some(name => environmentNames.has(name))) throw new Error('Active environment value is already owned: ' + registration.component.id)
           const channels = [...value.channels ?? [], ...attached?.value.channels ?? []].map(resource => resource.name)
           const drivers = (value.drivers ?? []).map(driver => driver.name)
@@ -659,7 +657,6 @@ export class HostComponents implements MachineComponents {
         held.channels.push({name: 'account', read, send: async () => {throw new Error(accountFailure)}, subscribe: async function* () {yield await read()}})
       }
       const add = (items: readonly Binding[]) => bindings.push(...items.filter(item => wants([item.id])))
-      add([{id: 'word-count', version: '1', tool: new WordCount()}, {id: 'text-report', version: '1', definition: reportDefinition, step: report}])
       add(stateTools(machine.state!, 'user'))
       const contextAccess = {atCall: machine.queries.atCall.bind(machine.queries), value: machine.value.bind(machine), describeState: machine.describeState.bind(machine)}
       add([contextTool(contextAccess)])
@@ -670,7 +667,7 @@ export class HostComponents implements MachineComponents {
       // A new internal reader must be discoverable for ordinary permission
       // selection on older machines. Availability does not grant invocation.
       bindings.push(machineTool(machine, machineSources))
-      add([{id: 'list_secrets', version: secrets.version, tool: secrets.tool}])
+      add([{id: "machine.secret.list", version: secrets.version, tool: secrets.tool}])
       const captured = this.#renderers.includes(jsonRenderer) ? readCapturedCatalogs().map(catalog =>
         this.#renderers.map(renderer => renderer === jsonRenderer ? createJsonRenderer(catalog) : renderer)) : []
       const ui = new UIHost(machine, this.#clock, this.#renderers, captured)
@@ -712,7 +709,7 @@ export class HostComponents implements MachineComponents {
           held.retainedBindings.set(key, binding)
         bindings.push(...communication.bindings); held.channels.push(communication.resource)
       }
-      if (wants(['notify'])) {
+      if (wants(["machine.notification.publish"])) {
         const notifications = new Notifications(machine, this.#clock)
         add([notifications.binding]); held.channels.push(notifications.resource)
       }
@@ -766,7 +763,7 @@ export class HostComponents implements MachineComponents {
           describeResources(id, value.resources ?? [])
           const modelNames = value.models.map(resource => resource.id)
           const names = [...admitted.map(binding => binding.id), ...modelNames]
-          if (new Set(names).size !== names.length || names.some(name => bindingNames.has(name) || bindings.some(current => current.id === name))
+          if (new Set(names).size !== names.length || names.some(name => name.startsWith('machine.') || bindingNames.has(name) || bindings.some(current => current.id === name))
             || value.channels?.some(resource => channelNames.has(resource.name))) throw new Error('Packaged component conflicts with an existing contribution')
           // Installed capabilities become candidates for future preparation.
           // Installation grants nothing to an existing agent or call.
@@ -787,7 +784,7 @@ export class HostComponents implements MachineComponents {
         const declaration = pkg ?? this.#packages.find(item => item.id === id)
         if (declaration) held.unavailable.push(...componentCapabilities(declaration, id))
       }
-      if (!drivers.some(driver => driver.definition?.name === 'start_service')) held.unavailable.push('start_service')
+      if (!drivers.some(driver => driver.definition?.name === "machine.service.start")) held.unavailable.push("machine.service.start")
       attachment.signal.throwIfAborted()
       return bindings
     }
@@ -796,7 +793,7 @@ export class HostComponents implements MachineComponents {
   validate(_capabilities: readonly string[], entry: string | undefined): void {
     // Availability is checked against the restored machine's installed packages
     // in assembly preparation, never against an empty distribution catalog.
-    if (entry !== undefined && entry !== 'text-report' && !this.#registered.some(item => item.steps?.includes(entry))) throw new Error('Assembly entry must name an installation or configured step')
+    if (entry !== undefined && !this.#registered.some(item => item.steps?.includes(entry))) throw new Error('Assembly entry must name an installation or configured step')
   }
   #attached(machine: Machine): Attachment {
     const held = this.#attachments.get(machine)?.current

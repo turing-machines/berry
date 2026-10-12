@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {cp, mkdir, readFile, rm, writeFile} from 'node:fs/promises'
+import {cp, mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {createHash, randomBytes} from 'node:crypto'
 import {chromium} from 'playwright-core'
@@ -16,6 +16,7 @@ import {JavaScript} from '../../adapters/code/javascript.ts'
 import {compose} from '../../composition/compose.ts'
 import {compositionLoader} from '../../composition/native.ts'
 import {Communication} from '../../composition/communication.ts'
+import {machineTool} from '../../composition/machine-description.ts'
 import {UIHost} from '../../composition/ui-host.ts'
 import {htmlRenderer, jsonRenderer} from '../../composition/ui-renderers.ts'
 import {instanceTools} from '../../composition/instance.ts'
@@ -56,19 +57,23 @@ export default scenario({id: 'acp-client-projection', version: '14', boundary: '
     const scope = {platform: process.platform, paths: [bin], workspace: context.workspace}
     const discovery = await discoverRuntimes(profiles, scope, context.signal)
     const reviewed = await inspectRuntime(discovery.candidates[0]!, scope, profiles, context.signal)
-    const configuration = readACPConfiguration({runtime: reviewed, cwd: context.workspace, home, seconds: 60})
+    const configuration = readACPConfiguration({runtime: reviewed, cwd: context.workspace, home, seconds: 60,
+      session: {interaction: true, authentication: true, workspace: true, tools: true, attachments: true}})
     const computer = new LocalComputerResource('computer', {PATH: process.env.PATH ?? ''}, clock, undefined, undefined, join(context.directory, 'processes'), workspace)
-    const permissions = ['acp.converse', 'read_text_file', 'read_call', 'send_call', 'cancel_call', 'request_user_input', 'request_user_interaction', 'request_user_terminal', 'unpublish_ui', 'show_ui', 'send_instance_input', 'get_instance_context', 'get_instance_state', 'set_instance_state']
+    const permissions = ['acp.session', "machine.catalog.read", "computer.read_text", "machine.call.read", "machine.call.send", "machine.call.cancel", "machine.user.request", "machine.user.terminal", "machine.ui.unpublish", "machine.ui.publish", "machine.instance.send", "machine.instance.read", "machine.instance.state.read", "machine.instance.state.write"]
     let resource!: ACPResource, ui!: UIHost
     const machine = await compose(join(context.directory, 'history'), machine => {
       resource = new ACPResource('acp', computer, configuration, context.workspace, new ComponentAccess(machine, clock, 'acp').state,undefined,clock,workspace,machine.retain.bind(machine))
       ui = new UIHost(machine, clock, [htmlRenderer, jsonRenderer])
-      return [resource.conversationBinding, ...computer.bindings.filter(item=>item.id==='read_text_file'), ...new Communication(machine, clock, permissions).bindings, ...ui.bindings, ...instanceTools(machine, ui.instanceScope)]
+      return [machineTool(machine, {host: {platform: process.platform, architecture: process.arch, mode: 'local'}, environment: new Map(),
+        components: async () => [], observations: () => [], harnesses: async () => undefined, now: () => clock.now()}),
+        resource.sessionBinding, ...computer.bindings.filter(item=>item.id==="computer.read_text"), ...new Communication(machine, clock, permissions).bindings, ...ui.bindings, ...instanceTools(machine, ui.instanceScope)]
     }, 4, {log: context.log, clock, load: compositionLoader(new ModelCatalog([]), permissions, code)})
     context.defer('runtime', async () => {await resource.close(); await machine.close(); await ui.close(); await code.close(); await computer.close(); await workspace.close()})
     const root = await machine.prepare(packageBundle(buildComposition([{path: 'conversation.md',
-      content: (await readFile(new URL('../../bundles/acp/conversation.md', import.meta.url), 'utf8')).replace('tools:\n','tools:\n  - read_text_file\n')}], 'conversation', [], ['acp.session',...permissions]),
-    {name: 'test/acp-client', version: '1'}, {conversation: {title: 'Independent agent', description: 'Controlled ACP peer', entry: 'conversation'}}), permissions,{'acp.session':'acp.converse'})
+      content: (await readFile(new URL('../../bundles/acp/conversation.md', import.meta.url), 'utf8')).replace('tools:\n',"tools:\n  - computer.read_text\n")},
+      {path: 'call_tool.md', content: await readFile(new URL('../../bundles/acp/call_tool.md', import.meta.url), 'utf8')}], 'conversation', [], ['acp.session',...permissions]),
+    {name: 'test/acp-client', version: '1'}, {conversation: {title: 'Independent agent', description: 'Controlled ACP peer', entry: 'conversation'}}), permissions,{'acp.session':'acp.session'})
     await machine.selectInstallation('acp-client', 0, root)
     const entry = machine.installations.find(item => item.root === root)!.installation.exports[0]!
     const limits = {calls: 512, steps: 4096, concurrency: 4, timeout: 120000}
@@ -91,7 +96,15 @@ export default scenario({id: 'acp-client-projection', version: '14', boundary: '
     context.collect('history', async signal => {await context.evidence.save('history.bundle', api.export(undefined, signal), 'application/json')})
     const trace = async () => (await readFile(join(home, 'native.log'), 'utf8')).trim().split('\n').map(line => JSON.parse(line))
     context.collect('native', async () => {await context.evidence.json('native-trace', await trace())})
-    process.env.TMPDIR = context.directory
+    // Chromium's Unix socket path is bounded; qualification directories can be
+    // much longer. /tmp is private to this trial's existing isolation owner.
+    const browserTemporary = await mkdtemp('/tmp/berry-acp-browser-'), previousTemporary = process.env.TMPDIR
+    process.env.TMPDIR = browserTemporary
+    context.defer('browser-temporary', async () => {
+      if (previousTemporary === undefined) delete process.env.TMPDIR
+      else process.env.TMPDIR = previousTemporary
+      await rm(browserTemporary, {recursive: true, force: true})
+    })
     const executablePath = typeof context.input.chromium === 'string' ? context.input.chromium : chromium.executablePath()
     await context.evidence.json('browser-identity', {digest: createHash('sha256').update(await readFile(executablePath)).digest('hex')})
     const browser = await chromium.launch({headless: true, executablePath})
@@ -212,6 +225,7 @@ export default scenario({id: 'acp-client-projection', version: '14', boundary: '
     await page.getByLabel('Copies', {exact:true}).fill('2')
     await page.getByRole('button', {name:'Code',exact:true}).click()
     await page.getByText('Draft saved',{exact:true}).waitFor()
+    assert.equal(await page.getByLabel('Copies',{exact:true}).inputValue(),'2', 'Presentation refresh must not reload an older draft over the current edit')
     await page.reload();await input.waitFor()
     await page.getByRole('button',{name:'Answer question',exact:true}).click()
     await page.getByLabel('Task title',{exact:true}).waitFor()

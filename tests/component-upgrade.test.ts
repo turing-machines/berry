@@ -1,6 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {mkdtemp, writeFile, rm} from 'node:fs/promises'
+import {readFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {stringify} from 'yaml'
@@ -14,12 +15,12 @@ import {DuckDuckGoComponent, SerperComponent} from '../components/web/search-com
 import {targetOf} from '../machine/control/step.ts'
 import {retiredSearchBinding} from './fixtures/retired-search.ts'
 import {Component} from '../machine/component.ts'
-import type {ComponentHost} from '../components/host.ts'
 import type {ComponentContribution} from '../components/contracts.ts'
 import {WebComponent} from '../components/web/component.ts'
-import {PublicHttp} from '../adapters/http/client.ts'
-import {webTools} from '../components/web/tools.ts'
-import {downloadTool} from '../components/web/download.ts'
+import type {Target} from '../machine/control/call.ts'
+import {compose} from '../composition/compose.ts'
+import {compositionLoader} from '../composition/native.ts'
+import {ModelCatalog} from '../machine/models/catalog.ts'
 
 const legacyWeb = {id: 'web', revision: '1', dependencies: [], capabilities: ['web_search', 'web_fetch', 'web_preview']}
 const limits = {calls: 4, steps: 8, concurrency: 1, timeout: 10000}
@@ -28,11 +29,13 @@ const noNetwork: typeof fetch = async () => {throw new Error('This upgrade witne
 test('an explicit Web component update preserves prior Targets, work and grants across the disabled transition', async t => {
   class BeforeUpload extends Component<ComponentContribution> {
     static readonly package = {id:'web',revision:'3',dependencies:[],capabilities:['web_fetch','web_preview','download_file']}
-    readonly host: ComponentHost
-    constructor(host: ComponentHost) {super('web');this.host=host}
+    constructor() {super('web')}
     start(): ComponentContribution {
-      const http = new PublicHttp()
-      return {bindings:webTools(http,this.host.workspace),bind:context=>({value:{bindings:[downloadTool(http,context)]}})}
+      // Exact predecessor Targets captured from the baseline; no retired
+      // transport implementation is reconstructed by this fixture.
+      const targets = JSON.parse(readFileSync(new URL('./fixtures/web-tools-v4.json', import.meta.url), 'utf8')) as Target[]
+      return {bindings: targets.map(target => ({id: target.id, version: target.version, tool: {definition: target.definition,
+        execute: async () => {throw Error('Historical Web fixture cannot dispatch')}}}))}
     }
   }
   const directory = await mkdtemp(join(tmpdir(),'berry-web-upgrade-')), runtime = new JavaScript()
@@ -50,7 +53,7 @@ test('an explicit Web component update preserves prior Targets, work and grants 
   const execution = await opened.machine.invoke(original.root,'agent',null,{...limits,deadline:Date.now()+limits.timeout})
   const outcome = await opened.machine.run(execution)
   const current = new ComponentManager(opened.machine.state!,[WebComponent.package]);await current.open()
-  assert.equal(WebComponent.package.revision,'4')
+  assert.equal(WebComponent.package.revision,'5')
   assert.equal((await current.plan()).get('web')?.reason,'Selected package revision is unavailable','A changed capability contract must not alias the old revision')
   const administration = () => host.channels(opened.machine).find(channel=>channel.name==='components')!
   const update = async (revision:string,enabled:boolean) => {
@@ -67,24 +70,25 @@ test('an explicit Web component update preserves prior Targets, work and grants 
     const journal = await Array.fromAsync(store.read())
     await host.release(opened.machine);await opened.machine.close();await host.close()
     store = new MemoryStore(journal)
-    host = await new HostComponents(undefined,undefined,{packages:[],capabilities:['web_fetch']}).open()
+    host = await new HostComponents(undefined,undefined,{packages:[],capabilities:["web.fetch"]}).open()
     opened = await openAssembly(store,bytes,host,{},noNetwork,runtime)
     assert.deepEqual(opened.machine.installations.find(item=>item.root===original.root)?.installation,original.installation)
     assert.deepEqual(opened.machine.selections,selected)
     assert.deepEqual(opened.machine.inspect(execution).outcome,outcome)
-    for(const target of targets.filter(item=>phase==='enabled'||original.installation.bindings.some(binding=>binding.id===item.id)))
+    for(const target of targets.filter(item=>original.installation.bindings.some(binding=>binding.id===item.id)))
       assert.deepEqual(opened.machine.targets.find(item=>item.id===target.id),target)
     assert.equal(opened.machine.installations.find(item=>item.root===original.root)?.available,true)
     assert.deepEqual((await administration().read(AbortSignal.timeout(10000)) as any).permissions,permissions)
     if(phase==='disabled') {
       const independent = await opened.machine.invoke(original.root,'agent','while-disabled',{...limits,deadline:Date.now()+limits.timeout})
       assert.deepEqual(await opened.machine.run(independent),outcome)
-      assert.deepEqual(await update('4',true),permissions)
+      assert.deepEqual(await update('5',true),permissions)
     }
     else {
       const state = await administration().read(AbortSignal.timeout(10000)) as any
       assert.equal(state.activation.bindings.find((item:any)=>item.id==='web').status,'ready')
-      assert.ok(!state.permissions.selected.permissions.includes('upload_file'),'The new upload operation is not automatically granted')
+      assert.ok(!state.permissions.selected.permissions.includes("web.upload"),'The new upload operation is not automatically granted')
+      assert.ok(!state.permissions.selected.permissions.includes('web.fetch'), 'The new name is not an alias for the retained grant')
     }
   }
   await host.release(opened.machine);await opened.machine.close();await host.close()
@@ -141,24 +145,30 @@ for (const Search of [DuckDuckGoComponent, SerperComponent]) test(`removed Web o
   // the changed capability, not merely a derived agent hash, and retains work.
   const other = Search === DuckDuckGoComponent ? SerperComponent : DuckDuckGoComponent
   const changed = new other({clock: new SystemClock(), environment: {}}, {id: 'other', version: 0, selection: null})
-  const incompatible = await openAssembly(new MemoryStore(journal), bytes, (await changed.start()).bindings!, {}, noNetwork, runtime)
+  const nextBindings = (await changed.start()).bindings!, nextGrant = nextBindings[0]!.id
+  const incompatible = {machine: await compose(new MemoryStore(journal), nextBindings, 1,
+    {load: compositionLoader(new ModelCatalog([]), [...prepared.installation.permissions, nextGrant], runtime)})}
   try {
-    assert.equal(incompatible.machine.installations[0]!.available, false)
-    assert.equal(incompatible.machine.installations[0]!.reason, 'Installed resource is unavailable or changed: web_search')
+    assert.equal(incompatible.machine.installations[0]!.available, true, 'Independent retained work can still run')
+    assert.match(incompatible.machine.installations[0]!.reason!, /Unavailable resources: web_search/)
+    const unavailable = await incompatible.machine.invoke(prepared.root, 'agent', 'search', {...limits, deadline: Date.now() + limits.timeout})
+    assert.match(JSON.stringify(await incompatible.machine.run(unavailable)), /resource_unavailable/, 'A newly named supplier cannot satisfy the retained grant')
     assert.deepEqual(incompatible.machine.selections, [selected])
     assert.deepEqual(incompatible.machine.inspect(execution).outcome, outcome)
-    const revised = await incompatible.machine.prepare(await incompatible.machine.export(prepared.installation.package?.$ref ?? prepared.installation.composition.$ref), prepared.installation.permissions)
+    const revised = await incompatible.machine.prepare(await incompatible.machine.export(prepared.installation.package?.$ref ?? prepared.installation.composition.$ref),
+      [nextGrant], {web_search: nextGrant})
     assert.notEqual(revised, prepared.root, 'Changed resource contracts create another exact preparation')
     const candidate = incompatible.machine.installations.find(item => item.root === revised)!
     assert.equal(candidate.available, true)
-    assert.deepEqual(candidate.installation.permissions, prepared.installation.permissions)
+    assert.deepEqual(candidate.installation.permissions, [nextGrant], 'The replacement requires an explicit grant and connection choice')
     assert.deepEqual(candidate.installation.composition, prepared.installation.composition)
     assert.deepEqual(incompatible.machine.selections, [selected], 'Review does not select or start the proposal')
     await incompatible.machine.selectInstallation(selected.id, selected.version, revised)
     await assert.rejects(incompatible.machine.selectInstallation(selected.id, selected.version, prepared.root), /version conflict/i)
     const updated = await incompatible.machine.invoke(revised, 'agent', 'after-explicit-update', {...limits, deadline: Date.now() + limits.timeout})
     assert.deepEqual(await incompatible.machine.run(updated), outcome)
-    assert.equal(incompatible.machine.installations.find(item => item.root === prepared.root)!.available, false, 'Old preparations are never rebound to new semantics')
+    assert.match(incompatible.machine.installations.find(item => item.root === prepared.root)!.reason!, /Unavailable resources: web_search/, 'Old preparations are never rebound to new semantics')
+    assert.deepEqual(incompatible.machine.installations.find(item => item.root === prepared.root)!.installation, prepared.installation)
     assert.deepEqual(incompatible.machine.inspect(execution).outcome, outcome)
   } finally {await incompatible.machine.close(); await changed.close()}
 })

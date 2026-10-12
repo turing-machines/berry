@@ -26,7 +26,7 @@ const invoke: Binding = {id: 'invoke', version: 'witness', definition: {name: 'i
   step: ({state, input, results}) => state === null
     ? {state: 'waiting', consume: [], calls: [{target: (input as {name: string}).name, args: (input as {args: Json}).args}]}
     : {state, consume: results.map(result => result.id), calls: [], ...(results[0] ? {result: results[0].outcome} : {wait: true})}}
-const open = () => compose(state, machine => [invoke, ...computer.bindings, ...retainedFileTools(workspace, value => machine.retain(value))], 2)
+const open = () => compose(state, machine => [invoke, ...computer.bindings, ...retainedFileTools('files', workspace, value => machine.retain(value))], 2)
 let machine = await open(), server: Host | undefined
 const started = performance.now(), observations: Json[] = []
 let peakRSS = 0, peakHeap = 0
@@ -38,7 +38,7 @@ const call = async (name: string, args: Json) => {
   return result
 }
 try {
-  const generated = await call('exec', {command: process.execPath, timeout: 30000, args: ['--input-type=module', '-e',
+  const generated = await call("computer.exec", {command: process.execPath, timeout: 30000, args: ['--input-type=module', '-e',
     `import {open} from 'node:fs/promises'; import {createHash,randomFillSync} from 'node:crypto';
 const file=await open('source.bin','wx'), hash=createHash('sha256'), buffer=Buffer.alloc(1048576);
 try {for(let i=0;i<500;i++){randomFillSync(buffer);hash.update(buffer);await file.writeFile(buffer)}await file.sync()}
@@ -48,8 +48,8 @@ console.log(JSON.stringify({bytes:500*1048576,sha256:'sha256:'+hash.digest('hex'
   const processResult = generated.content as {exitCode: number; stdout: string}
   assert.equal(processResult.exitCode, 0)
   const expected = JSON.parse(processResult.stdout) as {bytes: number; sha256: string}
-  assert.equal((await call('read_media_file', {path: 'source.bin', mediaType: 'application/octet-stream'})).status, 'failed', 'Original whole-value path is the negative control')
-  const retained = await call('retain_file', {path: 'source.bin', mediaType: 'application/octet-stream', filename: 'source.bin'})
+  assert.equal((await call("computer.read_media", {path: 'source.bin', mediaType: 'application/octet-stream'})).status, 'failed', 'Original whole-value path is the negative control')
+  const retained = await call("files.retain", {path: 'source.bin', mediaType: 'application/octet-stream', filename: 'source.bin'})
   assert.equal(retained.status, 'completed', JSON.stringify(retained))
   const file = retained.content as {file: {$ref: string}; bytes: number; sha256: string}
   assert.equal(file.bytes, expected.bytes); assert.equal(file.sha256, expected.sha256)
@@ -59,9 +59,9 @@ console.log(JSON.stringify({bytes:500*1048576,sha256:'sha256:'+hash.digest('hex'
   await machine.close(); machine = await open()
   assert.equal(machine.id, machineId)
   const offset = 250 * 1048576 - 11, length = 37
-  const ranged = await call('read_file', {file: file.file, offset, length})
+  const ranged = await call('files.read', {file: file.file, encoding: 'base64', offset, length})
   assert.equal(ranged.status, 'completed', JSON.stringify(ranged))
-  const exported = await call('export_file', {file: file.file, path: 'restored.bin'})
+  const exported = await call("files.export", {file: file.file, path: 'restored.bin'})
   assert.equal(exported.status, 'completed', JSON.stringify(exported))
   const restoredHash = createHash('sha256')
   for await (const chunk of workspace.stream('restored.bin', expected.bytes, new AbortController().signal)) restoredHash.update(chunk)
@@ -71,7 +71,7 @@ console.log(JSON.stringify({bytes:500*1048576,sha256:'sha256:'+hash.digest('hex'
   const url = await server.listen(), client = new Api({url, token}, fetch), signal = AbortSignal.timeout(300000)
   assert.equal((await fetch(url + '/files/' + encodeURIComponent(file.file.$ref))).status, 401)
   const sought = Buffer.concat(await Array.fromAsync(client.file(file.file.$ref, signal, {offset, length})))
-  assert.deepEqual(sought, Buffer.from((ranged.content as {base64: string}).base64, 'base64'))
+  assert.deepEqual(sought, Buffer.from((ranged.content as {data: string}).data, 'base64'))
   const downloadHash = createHash('sha256')
   let downloaded = 0
   for await (const chunk of client.file(file.file.$ref, signal)) {downloaded += chunk.length; downloadHash.update(chunk)}

@@ -64,9 +64,9 @@ try {
           const actions = view.calls.filter(call => call.target?.definition.name !== 'generate')
           for (const call of actions) {
             const name = call.target?.definition.name
-            if (['task', 'load', 'list_directory', 'read_text_file'].includes(name ?? '')) continue
+            if (['task', 'load', "computer.list_directory", "computer.read_text"].includes(name ?? '')) continue
             const input = call.args ? await machine.value(call.args) as any : null
-            assert.ok(name === 'exec' && input?.args?.length === 1 && input.args[0] === 'validate-orders.mjs',
+            assert.ok(name === "computer.exec" && input?.args?.length === 1 && input.args[0] === 'validate-orders.mjs',
               'Multi-file implementation must be delegated before direct changes')
           }
           const task = actions.find(call => call.target?.definition.name === 'task' && call.childId)
@@ -106,7 +106,7 @@ try {
         assert.equal(readFileSync(join(workspace, 'validate-orders.mjs'), 'utf8'), validationSource)
         assert.deepEqual(JSON.parse(readFileSync(join(workspace, 'summary.json'), 'utf8')), expectedSummary)
         const commands = machine.executions.filter(execution => execution.rootId === id).flatMap(execution => execution.calls)
-          .filter(call => call.target?.definition.name === 'exec' && call.outcome?.status === 'completed')
+          .filter(call => call.target?.definition.name === "computer.exec" && call.outcome?.status === 'completed')
         assert.ok(commands.some(call => (call.outcome!.content as any).exitCode === 0 && JSON.stringify(call.outcome!.content).includes('Reconciliation assertions passed')), 'Final validation must pass')
       }
       if (!direct && name !== 'simple') {

@@ -89,7 +89,7 @@ output:
 next:
   select: $.output
   cases:
-    accepted: install_agent
+    accepted: machine.package.select
     complete: conclude
     revise: develop
     observe: verify

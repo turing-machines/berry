@@ -23,7 +23,7 @@ test('identical forms have separate identities, pinned grants and isolated mount
   assert.ok(closure.memory.has(f.root), 'UIHost retains the prepared root and asset closure')
   assert.equal(publication.actions[0]!.root.$ref, f.root)
   await assert.rejects(f.ui.surfaces.accept(a, 'save', 7, 'invalid'), /schema|input|Expected|type/i)
-  await assert.rejects(f.ui.surfaces.accept(a, 'set_state', {}, 'escape'), /not granted/)
+  await assert.rejects(f.ui.surfaces.accept(a, "machine.state.write", {}, 'escape'), /not granted/)
   await f.ui.unmount(a, 'chat')
   await assert.rejects(fetch(urls[0]!))
   assert.equal((await fetch(urls[1]!)).status, 200)
@@ -31,7 +31,7 @@ test('identical forms have separate identities, pinned grants and isolated mount
 
 test('a publisher cannot delegate prepared resource grants it does not hold', async t => {
   const f = await presentationFixture(); t.after(f.close)
-  const {sources} = await f.publish(1, ['show_ui'])
+  const {sources} = await f.publish(1, ["machine.ui.publish"])
   assert.match(JSON.stringify(sources), /exceeds caller resource grants/)
   assert.deepEqual(await f.ui.surfaces.list(), [])
 })

@@ -138,7 +138,7 @@ Low utilization alone never authorizes growth.
 
 The guarded PATH provides a Docker CLI that admits new `run`/`create` containers
 only on the configured local systemd/cgroup-v2 daemon. It adds the common slice,
-an exact invocation label and `--pull=never`. `start` and `exec` require that exact
+an exact invocation label and `--pull=never`. `start` and `computer.exec` require that exact
 owned container. The wrapper derives identity from its actual cgroup even when a
 component strips environment variables. Completion stops only labelled containers
 owned by that invocation.

@@ -23,37 +23,44 @@ const signal = new AbortController().signal
 const digest = (bytes: Uint8Array) => 'sha256:' + createHash('sha256').update(bytes).digest('hex')
 const metadata = {mediaType: 'application/octet-stream', filename: 'sample.bin'}
 
-test('file inspection reads exact bounded text and binary, preserves byte Tools and refuses unrelated operands', async t => {
+test('one retained reader handles bounded text and binary without accepting unrelated operands', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-inspection-')), workspace = new Workspace(directory)
   const history = await History.open(new MemoryStore(), () => 'inspection')
   t.after(async () => {await workspace.close(); await history.close(); await rm(directory, {recursive: true, force: true})})
   const retain = (value: Json) => history.retain(value)
-  const current = retainedFileTools(workspace, retain)
-  assert.deepEqual(current.map(tool => tool.id), FileContentComponent.package.capabilities)
-  const binding = current.find(tool => tool.id === 'inspect_file')!
+  const current = retainedFileTools('files', workspace, retain)
+  assert.deepEqual(current.map(tool => tool.id), ['files.retain', 'files.read', 'files.export'])
+  assert.deepEqual(retainedFileTools('reference', workspace, retain).map(tool => tool.id), ['reference.retain', 'reference.read', 'reference.export'])
+  const binding = current.find(tool => tool.id === "files.read")!
   assert.ok('tool' in binding)
-  const bytes = Buffer.concat([Buffer.from('первый код\n'), Buffer.alloc(4 * 1048576, 32)])
+  const bytes = Buffer.concat([Buffer.from('é sample\n'), Buffer.alloc(4 * 1048576, 32)])
   const stored = await retainFile(retain, (async function* () {yield bytes})(), {...metadata, mediaType: 'text/plain'})
   const memory = new Retained(ref => history.value(ref), ref => history.has(ref), [stored.file.$ref]).reader
   const call = {id: 'read', signal, memory}
   const text = await binding.tool.execute({file: stored.file, length: 64}, call)
   assert.equal(text.isError, false)
   const content = text.content as any
-  assert.equal(content.text, bytes.subarray(0, 64).toString('utf8'))
+  assert.equal(content.data, bytes.subarray(0, 64).toString('utf8'))
   assert.equal(content.range.next, 64); assert.equal(content.range.complete, false)
-  assert.equal(content.file.sha256, digest(bytes)); assert.equal(content.range.sha256, digest(bytes.subarray(0, 64)))
+  assert.equal(content.sha256, digest(bytes)); assert.equal(content.range.sha256, digest(bytes.subarray(0, 64)))
   assert.ok(JSON.stringify(content).length < 1500, 'A 4 MiB file stays outside the model context')
   assert.equal((await binding.tool.execute({file: stored.file, length: 1}, call)).isError, true, 'No replacement for a split UTF-8 character')
   const binary = Buffer.from([0xff, 0, 1, 0xaa])
   const saved = await retainFile(retain, (async function* () {yield binary})(), metadata)
   const access = new Retained(ref => history.value(ref), ref => history.has(ref), [saved.file.$ref]).reader
   const inspected = (await binding.tool.execute({file: saved.file, encoding: 'hex'}, {...call, memory: access})).content as any
-  assert.equal(inspected.text, 'ff0001aa'); assert.equal(inspected.range.bytes, 4)
+  assert.equal(inspected.data, 'ff0001aa'); assert.equal(inspected.range.bytes, 4)
   assert.equal(inspected.range.complete, true); assert.equal(inspected.range.next, null)
   assert.equal(inspected.range.sha256, digest(binary))
   assert.equal((await binding.tool.execute({file: saved.file}, {...call, memory: access})).isError, true)
   await assert.rejects(binding.tool.execute({file: saved.file}, call), /outside the captured/)
-  await assert.rejects(binding.tool.execute({file: stored.file, length: 65537}, call), /65536|maximum/)
+  assert.equal((await binding.tool.execute({file: stored.file, length: 65537}, call)).isError, true)
+  const base64 = (await binding.tool.execute({file: stored.file, encoding: 'base64', offset: 65530, length: 65537}, call)).content as any
+  assert.deepEqual(Buffer.from(base64.data, 'base64'), bytes.subarray(65530, 65530 + 65537))
+  assert.equal(base64.encoding, 'base64')
+  await assert.rejects(binding.tool.execute({file: stored.file, encoding: 'base64', length: fileLimits.chunkBytes + 1}, call), /maximum|1048576/)
+  const empty = (await binding.tool.execute({file: stored.file, length: 0}, call)).content as any
+  assert.equal(empty.data, ''); assert.equal(empty.range.bytes, 0); assert.equal(empty.bytes, bytes.length)
   assert.equal((await binding.tool.execute({file: stored.file, offset: bytes.length + 1}, call)).isError, true)
 })
 
@@ -65,8 +72,8 @@ test('retained files survive source removal and History reopen, with scoped rang
   const bytes = Buffer.alloc(3 * fileLimits.chunkBytes + 13)
   for (let index = 0; index < bytes.length; index++) bytes[index] = (index * 13 + Math.floor(index / 4096)) % 256
   await writeFile(join(directory, 'input'), bytes)
-  const tools = () => new Map(retainedFileTools(workspace, value => history.retain(value)).map(binding => [binding.id, (binding as {tool: Tool}).tool]))
-  const result = await tools().get('retain_file')!.execute({path: 'input', ...metadata}, {id: 'capture', signal})
+  const tools = () => new Map(retainedFileTools('files', workspace, value => history.retain(value)).map(binding => [binding.id, (binding as {tool: Tool}).tool]))
+  const result = await tools().get("files.retain")!.execute({path: 'input', ...metadata}, {id: 'capture', signal})
   assert.equal(result.isError, false)
   const data = result.content as {file: {$ref: string}; bytes: number; sha256: string}
   assert.equal(data.bytes, bytes.length); assert.equal(data.sha256, digest(bytes))
@@ -77,16 +84,45 @@ test('retained files survive source removal and History reopen, with scoped rang
   assert.equal(history.machineId, 'file-machine')
   const scoped = new Retained(ref => history.value(ref), ref => history.has(ref), [data.file.$ref]).reader
   const offset = fileLimits.chunkBytes - 10, length = 31
-  const read = await tools().get('read_file')!.execute({file: data.file, offset, length}, {id: 'range', signal, memory: scoped})
-  assert.deepEqual(Buffer.from((read.content as {base64: string}).base64, 'base64'), bytes.subarray(offset, offset + length))
+  const read = await tools().get("files.read")!.execute({file: data.file, encoding: 'base64', offset, length}, {id: 'range', signal, memory: scoped})
+  assert.deepEqual(Buffer.from((read.content as {data: string}).data, 'base64'), bytes.subarray(offset, offset + length))
   const denied = new Retained(ref => history.value(ref), ref => history.has(ref), []).reader
-  await assert.rejects(tools().get('read_file')!.execute({file: data.file}, {id: 'unrelated', signal, memory: denied}), /outside the captured/)
-  const exported = await tools().get('export_file')!.execute({file: data.file, path: 'copy'}, {id: 'export', signal, memory: scoped})
+  await assert.rejects(tools().get("files.read")!.execute({file: data.file}, {id: 'unrelated', signal, memory: denied}), /outside the captured/)
+  const exported = await tools().get("files.export")!.execute({file: data.file, path: 'copy'}, {id: 'export', signal, memory: scoped})
   assert.equal(exported.isError, false)
   assert.deepEqual(await readFile(join(directory, 'copy')), bytes)
-  assert.equal((await tools().get('export_file')!.execute({file: data.file, path: 'copy'}, {id: 'conflict', signal, memory: scoped})).isError, true)
+  assert.equal((await tools().get("files.export")!.execute({file: data.file, path: 'copy'}, {id: 'conflict', signal, memory: scoped})).isError, true)
   assert.deepEqual(await readFile(join(directory, 'copy')), bytes)
   assert.ok(!(await readdir(directory)).some(name => name.startsWith('.berry-file-')))
+})
+
+test('retained export owns checked binary replacement and refuses stale, oversized or changed destinations', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-file-replacement-')), workspace = new Workspace(directory)
+  const history = await History.open(new MemoryStore(), () => 'file-replacement')
+  t.after(async () => {await workspace.close(); await history.close(); await rm(directory, {recursive: true, force: true})})
+  const bytes = Buffer.from([0, 255, 128])
+  const stored = await retainFile(value => history.retain(value), (async function* () {yield bytes})(), metadata)
+  const memory = new Retained(ref => history.value(ref), ref => history.has(ref), [stored.file.$ref]).reader
+  const binding = retainedFileTools('files', workspace, value => history.retain(value)).find(binding => binding.id === 'files.export')!
+  assert.ok('tool' in binding)
+  const publish = (input: Json) => binding.tool.execute(input, {id: 'publish', signal, memory})
+  const first = await publish({file: stored.file, path: 'nested/data'})
+  assert.equal(first.isError, false)
+  assert.deepEqual(await readFile(join(directory, 'nested/data')), bytes)
+  assert.equal((await publish({file: stored.file, path: 'nested/data'})).isError, true)
+  await writeFile(join(directory, 'nested/data'), 'changed')
+  assert.equal((await publish({file: stored.file, path: 'nested/data', version: digest(bytes)})).isError, true)
+  assert.equal(await readFile(join(directory, 'nested/data'), 'utf8'), 'changed')
+  assert.equal((await publish({file: stored.file, path: 'nested/data', version: digest(Buffer.from('changed'))})).isError, false)
+  assert.deepEqual(await readFile(join(directory, 'nested/data')), bytes)
+  await assert.rejects(workspace.restoreFile('nested/data', (async function* () {
+    yield bytes
+    await writeFile(join(directory, 'nested/data'), 'external change')
+  })(), stored.manifest, signal, digest(bytes)), /version|changed/i)
+  assert.equal(await readFile(join(directory, 'nested/data'), 'utf8'), 'external change')
+  await assert.rejects(workspace.restoreFile('nested/data', (async function* () {throw Error('Must refuse before reading source')})(),
+    {...stored.manifest, bytes: 1048577}, signal, digest(Buffer.from('external change'))), /1 MiB/)
+  assert.equal((await publish({file: stored.file, path: '../escape'})).isError, true)
 })
 
 test('interrupted and changed captures retain no complete file manifest', async t => {
@@ -145,7 +181,7 @@ test('the optional file package composes native consumers while existing Compute
   const workspace = join(directory, 'workspace')
   await mkdir(workspace)
   const declaration = join(directory, 'assembly.yaml')
-  await writeFile(declaration, "capabilities:\n  - read_text_file\npackages:\n  berry/local-computer:\n    version: \"2\"\nentry: null\npermissions:\n  - read_text_file\nlimits:\n  calls: 8\n  steps: 16\n  concurrency: 2\n  timeout: 10000\n")
+  await writeFile(declaration, "capabilities:\n  - computer.read_text\npackages:\n  berry/local-computer:\n    version: \"2\"\nentry: null\npermissions:\n  - computer.read_text\nlimits:\n  calls: 8\n  steps: 16\n  concurrency: 2\n  timeout: 10000\n")
   const assembly = await buildAssembly(declaration)
   const open = async () => {
     const host = await new HostComponents({workspace, state, environment: {}}, undefined, assemblyConfiguration(assembly)).open()
@@ -154,17 +190,28 @@ test('the optional file package composes native consumers while existing Compute
   let owner = await open()
   t.after(async () => {await owner.host.close(); await owner.machine.close(); await rm(directory, {recursive: true, force: true})})
   const admin = () => owner.host.channels(owner.machine).find(channel => channel.name === 'components')!
-  const originalTarget = owner.machine.targets.find(target => target.id === 'read_text_file')!
-  assert.ok(!LocalComputerComponent.package.capabilities.includes('retain_file'))
-  const oldBundle = buildComposition([{path: 'old.md', content: '---\nname: old\ndescription: Existing workspace reader\nlanguage: javascript\ntools: [read_text_file]\n---\nexport default (input, tools) => tools.read_text_file(input)'}], 'old', [], ['read_text_file'])
-  const old = await owner.machine.prepare(oldBundle, ['read_text_file'])
+  const originalTarget = owner.machine.targets.find(target => target.id === "computer.read_text")!
+  assert.ok(!LocalComputerComponent.package.capabilities.includes("files.retain"))
+  const oldBundle = buildComposition([{path: 'old.md', content: "---\nname: old\ndescription: Existing workspace reader\nlanguage: javascript\ntools: [computer.read_text]\n---\nexport default (input, tools) => tools[\"computer.read_text\"](input)"}], 'old', [], ["computer.read_text"])
+  const old = await owner.machine.prepare(oldBundle, ["computer.read_text"])
   await admin().send({id: 'files', version: 0, selection: {package: 'files', revision: FileContentComponent.package.revision, enabled: true}}, signal)
   await owner.host.close(); await owner.machine.close(); owner = await open()
-  assert.deepEqual(owner.machine.targets.find(target => target.id === 'read_text_file'), originalTarget)
+  assert.deepEqual(owner.machine.targets.find(target => target.id === "computer.read_text"), originalTarget)
   assert.equal(owner.machine.installations.find(item => item.root === old)!.available, true)
-  assert.ok(owner.machine.targets.some(target => target.id === 'retain_file'))
-  const permissions = ['retain_file', 'read_file', 'export_file']
-  const source = buildComposition([{path: 'files.md', content: '---\nname: files\ndescription: Pass retained file authority between native calls\nlanguage: javascript\ntools: [retain_file, read_file, export_file]\n---\nexport default async (input, tools) => { const stored = await tools.retain_file(input); const read = await tools.read_file({file: stored.file, length: 5}); await tools.export_file({file: stored.file, path: "copy"}); return {file: stored.file, base64: read.base64}; }'}], 'files', [], permissions)
+  assert.ok(owner.machine.targets.some(target => target.id === "files.retain"))
+  const permissions = ["files.retain", "files.read", "files.export"]
+  const source = buildComposition([{path: 'files.md', content: `---
+name: files
+description: Pass retained file authority between native calls
+language: javascript
+tools: [files.retain, files.read, files.export]
+---
+export default async (input, tools) => {
+  const stored = await tools['files.retain'](input)
+  const read = await tools['files.read']({file: stored.file, encoding: 'base64', length: 5})
+  await tools['files.export']({file: stored.file, path: 'copy'})
+  return {file: stored.file, base64: read.data}
+}`}], 'files', [], permissions)
   await assert.rejects(owner.machine.prepare(source, permissions), /grant/)
   const snapshot = await admin().read(signal) as any
   await admin().send({action: 'permissions', version: snapshot.permissions.selected.version,
@@ -182,7 +229,7 @@ test('the optional file package composes native consumers while existing Compute
   const previous = owner.machine.targets.filter(target => permissions.includes(target.id))
   await owner.host.close(); await owner.machine.close(); owner = await open()
   assert.deepEqual(owner.machine.targets.filter(target => permissions.includes(target.id)), previous)
-  assert.ok(owner.machine.targets.some(target => target.id === 'inspect_file'))
+  assert.ok(owner.machine.targets.some(target => target.id === "files.read"))
   assert.equal(owner.machine.installations.find(item => item.root === root)!.available, true)
   assert.equal(owner.machine.installations.find(item => item.root === old)!.available, true)
 })

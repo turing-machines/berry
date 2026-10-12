@@ -1,17 +1,17 @@
 entry: eval/web
 permissions:
-  - web_search
-  - web_fetch
-  - web_preview
+  - serper.search
+  - web.fetch
+  - web.preview
 limits:
   calls: 16
   steps: 32
   concurrency: 2
   timeout: 120000
 capabilities:
-  - web_search
-  - web_fetch
-  - web_preview
+  - serper.search
+  - web.fetch
+  - web.preview
 packages:
   berry/web:
     version: "3"

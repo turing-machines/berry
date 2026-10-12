@@ -133,26 +133,26 @@ try{
   const calls=machine.inspect(id).calls
   const loaded=calls.findIndex(call=>call.target?.definition.name==='load'&&call.outcome?.status==='completed')
   if(scenario!=='choices') assert.ok(loaded>=0,'The assistant must load the shared UI instructions')
-  if(scenario==='choices')assert.ok(calls.some(call=>call.target?.definition.name==='request_user_input'&&call.outcome?.status==='completed'))
+  if(scenario==='choices')assert.ok(calls.some(call=>call.target?.definition.name==="machine.user.request"&&call.outcome?.status==='completed'))
   else {
     const ui=installed.channels(machine).find(resource=>resource.name==='ui')!
     const retained=await ui.read(new AbortController().signal) as {items:unknown[]}
     assert.ok(retained.items.length,'A document must be admitted by the UI owner')
   }
-  assert.equal(calls.some(call=>['build_agent','prepare_agent','install_agent','start_agent'].includes(call.target?.definition.name??'')),false)
-  if(scenario==='examples'||scenario==='choices'||scenario==='catalog')assert.equal(calls.some(call=>['write_file','import_directory','start_service','serve'].includes(call.target?.definition.name??'')),false,'Inline examples require no workspace/import/service detour')
-  if(scenario==='choices')assert.equal(calls.some(call=>call.target?.definition.name==='show_ui'),false,'Answer choices display directly without another UI call')
+  assert.equal(calls.some(call=>["machine.package.build","machine.package.prepare","machine.package.select","machine.package.start"].includes(call.target?.definition.name??'')),false)
+  if(scenario==='examples'||scenario==='choices'||scenario==='catalog')assert.equal(calls.some(call=>["computer.write_text","computer.retain_directory","machine.service.start","machine.service.serve"].includes(call.target?.definition.name??'')),false,'Inline examples require no workspace/import/service detour')
+  if(scenario==='choices')assert.equal(calls.some(call=>call.target?.definition.name==="machine.ui.publish"),false,'Answer choices display directly without another UI call')
   if(scenario==='catalog')assert.equal(calls.some(call=>call.target?.definition.name==='publish_ui'),false,'Catalog documents display in one call')
   if(scenario==='catalog'){
     const writes=machine.executions.flatMap(execution=>machine.inspect(execution.id).calls)
-      .filter(call=>['set_instance_state','set_state'].includes(call.target?.definition.name??'') && call.outcome?.status==='completed')
+      .filter(call=>["machine.instance.state.write","machine.state.write"].includes(call.target?.definition.name??'') && call.outcome?.status==='completed')
     const saved=writes.at(-1)
     assert.ok(saved,'The submitted note must have a durable machine write')
     const input=await machine.value(saved.args!) as {key:string;value:Json}
     assert.ok(JSON.stringify(input.value).includes('A note saved through installed components'))
     const ui=await installed.channels(machine).find(resource=>resource.name==='ui')!.read(new AbortController().signal) as {items:{instanceId?:string}[]}
     const instance=ui.items.find(item=>item.instanceId)?.instanceId
-    const namespace=saved.target?.definition.name==='set_instance_state'?'instance:'+address(instance!).slice(7):'user'
+    const namespace=saved.target?.definition.name==="machine.instance.state.write"?'instance:'+address(instance!).slice(7):'user'
     assert.equal(address((await machine.state!.get(namespace,input.key)).value),address(input.value),'Verify durable data independently of the UI status label')
   }
   assert.equal(machine.installations.length,baseline,'UI adds no agent composition')

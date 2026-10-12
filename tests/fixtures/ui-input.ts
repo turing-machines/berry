@@ -11,7 +11,7 @@ export const question={question:'Which answer format?',options:[{id:'short',labe
 export const limits=()=>({calls:16,steps:48,concurrency:2,deadline:Date.now()+60000})
 export async function inputFixture(store=new MemoryStore(), interaction:boolean|'terminal'=false) {
   const clock=new SystemClock();let ui!:UIHost
-  const request=interaction==='terminal' ? 'request_user_terminal' : interaction ? 'request_user_interaction' : 'request_user_input'
+  const request=interaction==='terminal' ? 'machine.user.terminal' : 'machine.user.request'
   const agent:Binding={id:'agent',version:'input-fixture-1',definition:{name:'agent',description:'Ask and continue existing work',input:{},output:{}},
     port:{input:true,output:true,limits:{messages:32,bytes:65536,pending:8}},resume:({state})=>state,
     step:({input,state,results,messages})=>{
@@ -32,6 +32,6 @@ export async function inputFixture(store=new MemoryStore(), interaction:boolean|
     return{id,source}
   }
   const act=(source:SurfaceReference,input:Json,requestId='answer')=>ui.resource.send!({operation:'act',machineId:machine.id,generation:machine.generation,source,action:'answer',input,requestId},new AbortController().signal)
-  return{machine,ui,clock,store,ask,act,entry:{target:'agent',permissions:['request_user_input'],conversation:true as const},
+  return{machine,ui,clock,store,ask,act,entry:{target:'agent',permissions:["machine.user.request"],conversation:true as const},
     close:async()=>{await ui.close();await machine.close()}}
 }

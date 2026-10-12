@@ -49,7 +49,7 @@ export default async function run(session: DesktopSession, input: {subject: Perm
       const current = f.machine.inspect(f.machine.queries.latest(f.id))
       assert.ok(!current.outcome)
       assert.deepEqual(f.effects, [])
-      observedAccess = current.calls.filter(call => !before.has(call.id) && call.target?.id === 'get_machine')
+      observedAccess = current.calls.filter(call => !before.has(call.id) && call.target?.id === "machine.catalog.read")
         .flatMap(call => (call.outcome?.content as any)?.values?.['$.machine.tools']?.items ?? [])
         .filter((tool: any) => tool.id === 'higgsfield.mcp').map((tool: any) => tool.permission)
       const messages = await Promise.all(Object.values(current.ports).flatMap(port => port.records)
@@ -128,7 +128,7 @@ export default async function run(session: DesktopSession, input: {subject: Perm
       cases.push({name:'duplex-reload-without-replay',passed:true})
       const beforeInspect=new Set(f.machine.inspect(f.machine.queries.latest(f.id)).calls.map(call=>call.id))
       await send('Проверь фактический журнал принятого действия первой версии этой формы через инструмент наблюдения UI. Какое название я отправил и завершилась ли доставка? Не выполняй действие заново и не меняй карточку.')
-      const reads=f.machine.inspect(f.machine.queries.latest(f.id)).calls.filter(call=>!beforeInspect.has(call.id) && call.target?.id==='inspect_ui')
+      const reads=f.machine.inspect(f.machine.queries.latest(f.id)).calls.filter(call=>!beforeInspect.has(call.id) && call.target?.id==="machine.ui.inspect")
       assert.ok(reads.some(call=>call.outcome?.status==='completed' && /NOCTURNE-4281/.test(JSON.stringify(call.outcome.content))),
         'The model must observe the original accepted action through the scoped UI reader')
       assert.equal((await f.ui.surfaces.interactions(source)).items.length,1)

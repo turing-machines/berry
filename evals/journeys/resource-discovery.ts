@@ -5,21 +5,21 @@ import {buildComposition} from '../../native/build.ts'
 import {packageBundle} from '../../machine/package.ts'
 import authorization from './resource-authorization.ts'
 
-// An ordinary conversation knows only get_machine. Provider login, discovery
+// An ordinary conversation knows only machine.catalog.read. Provider login, discovery
 // and invocation are not delegated to it. The existing OAuth journey owns login.
 export default async function run(session: DesktopSession) {
   let original: string | undefined
   const phases: {phase: string; execution: string; status: string; permission: string}[] = []
   await authorization(session, {observe: async phase => {
     if (phase === 'before') {
-      const source = '---\nname: resource_reader\ndescription: Read current machine resources\nlanguage: javascript\nconversation: true\ntools: [get_machine]\nport:\n  input: true\n  output: true\n  limits: {messages: 64, bytes: 1048576, pending: 4}\n---\n'
+      const source = "---\nname: resource_reader\ndescription: Read current machine resources\nlanguage: javascript\nconversation: true\ntools: [machine.catalog.read]\nport:\n  input: true\n  output: true\n  limits: {messages: 64, bytes: 1048576, pending: 4}\n---\n"
         + 'export default async function (_, tools, context) { for (;;) { const message = await context.receive(); '
-        + 'const components = await tools.get_machine({query:{path:"$.machine.software.components",id:"mcp",details:true}}); '
-        + 'const toolsView = await tools.get_machine({query:{path:"$.machine.tools",id:"mcp"}}); '
+        + "const components = await tools[\"machine.catalog.read\"]({query:{path:\"$.machine.software.components\",id:\"mcp\",details:true}}); "
+        + "const toolsView = await tools[\"machine.catalog.read\"]({query:{path:\"$.machine.tools\",id:\"mcp.gateway\"}}); "
         + 'context.emit({type:"response.completed",response:{id:message.id,content:"Observed resources: " + JSON.stringify({components,tools:toolsView})}}); }}'
-      const content = await session.api.admit(packageBundle(buildComposition([{path: 'reader.md', content: source}], 'resource_reader', [], ['get_machine']),
+      const content = await session.api.admit(packageBundle(buildComposition([{path: 'reader.md', content: source}], 'resource_reader', [], ["machine.catalog.read"]),
         {name: 'fixture/resource-reader', version: '1'}, {resource_reader: {title: 'Resource Reader', description: 'Read current machine resources', entry: 'resource_reader'}}), session.signal)
-      const prepared = await session.api.prepare(content, ['get_machine'], session.signal)
+      const prepared = await session.api.prepare(content, ["machine.catalog.read"], session.signal)
       await session.api.selectInstallation('resource-reader', 0, prepared.root, session.signal)
     }
     await allAgents(session.page)
@@ -49,7 +49,7 @@ export default async function run(session: DesktopSession) {
     const permission = result.tools.values['$.machine.tools'].items[0].permission
     assert.equal(permission, 'not-granted')
     const execution = await session.api.inspect(id, session.signal)
-    assert.ok(execution.calls.every(call => call.target?.id === 'get_machine'))
+    assert.ok(execution.calls.every(call => call.target?.id === "machine.catalog.read"))
     assert.equal(execution.outcome, null)
     await session.expect(session.page.getByText(text, {exact: true})).toBeVisible()
     // Original Tool outcomes remain in history.bundle. The explicit public

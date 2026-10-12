@@ -95,7 +95,7 @@ test('a malformed candidate report is corrected by the builder before any observ
     develop: (_round, text) => text.includes('MALFORMED-ATTEMPT')
       ? {answer: candidate({id: 'sample', version: 0, root})}
       : text.includes('"role":"tool"') ? {answer: {summary: 'MALFORMED-ATTEMPT', artifacts: [], services: [], schedules: [], plan: [], limitations: []}}
-      : {call: 'list_directory', args: {}, say: 'Checking the workspace first.'},
+      : {call: "computer.list_directory", args: {}, say: 'Checking the workspace first.'},
     verify: () => ({answer: observation('passed', 'Input abc returned abc. OBSERVED-ROW')}),
     evaluate: ['accepted'],
   })
@@ -122,7 +122,7 @@ test('a spent allowance ends at a checkpoint and the conversation continues at t
     // continuation runs verify itself, with the exact input, never the builder again.
     develop: (round, _text, request) => {
       assert.equal(round, 1, 'The builder is not run again for a checkpoint at the observer')
-      return request.tool_choice === 'none' ? {answer: candidate({id: 'sample', version: 0, root})} : {call: 'list_directory', args: {path: '.'}}
+      return request.tool_choice === 'none' ? {answer: candidate({id: 'sample', version: 0, root})} : {call: "computer.list_directory", args: {path: '.'}}
     },
     verify: () => ({answer: observation('passed', 'Started the prepared candidate with abc and read abc.')}),
     evaluate: ['accepted'],
@@ -151,7 +151,7 @@ test('a spent allowance ends at a checkpoint and the conversation continues at t
   const chain = run.machine.inspect(continued.childId!)
   assert.equal(chain.limits.calls, calls)
   assert.equal(chain.target.definition.name, 'verify', 'The continued chain starts at the observer')
-  assert.equal(chain.position?.target.definition.name, 'install_agent', 'and ends with the accepted installation')
+  assert.equal(chain.position?.target.definition.name, "machine.package.select", 'and ends with the accepted installation')
   assert.deepEqual(resumes[0]!.outcome, {status: 'completed', content: {status: 'completed', result: outcome.content}})
   assert.equal(run.installs().length, 1)
 })
@@ -161,7 +161,7 @@ test('handoff records the exact checkpoint and schedules continue_development, w
   const run = await builderMachine(t, {
     develop: (round, _text, request) => {
       assert.equal(round, 1, 'The builder is not run again for a checkpoint at the observer')
-      return request.tool_choice === 'none' ? {answer: candidate({id: 'sample', version: 0, root})} : {call: 'list_directory', args: {path: '.'}}
+      return request.tool_choice === 'none' ? {answer: candidate({id: 'sample', version: 0, root})} : {call: "computer.list_directory", args: {path: '.'}}
     },
     verify: () => ({answer: observation('passed', 'Started the prepared candidate with abc and read abc.')}),
     evaluate: ['accepted'],

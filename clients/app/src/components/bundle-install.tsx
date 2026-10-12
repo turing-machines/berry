@@ -26,8 +26,8 @@ export function BundleInstall({api, state, environment, refresh, open, configure
   const catalog = useResource(api, 'configuration', shown && !!state.resources?.includes('configuration'), publishedBundles)
   useEffect(() => {void installer.load(); return () => installer.close()}, [installer])
   const {proposal, inspection, installed, busy} = form, connected = state.status === 'connected'
-  const needsSetup = inspection && (inspection.problems.length > 0 || inspection.permissions.some(item => !item.available))
-  const allowed = inspection && !inspection.problems.length && inspection.permissions.every(item => proposal?.permissions.includes(item.id))
+  const needsSetup = inspection && (inspection.problems.length > 0 || inspection.permissions.some(item => !item.available && (!item.optional || proposal?.permissions.includes(item.id))))
+  const allowed = inspection && !inspection.problems.length && inspection.permissions.every(item => item.optional || proposal?.permissions.includes(item.id))
   const agents = Object.entries(inspection?.package.agents ?? {})
   return <View style={{gap: 8}}>
     <Button label={proposal && !installed ? 'Finish installation' : 'Install a bundle'} icon="add-outline" disabled={!form.ready || !connected}
@@ -67,7 +67,7 @@ export function BundleInstall({api, state, environment, refresh, open, configure
             <Text style={{color: color.secondary, lineHeight: 22}}>{inspection.problems.length
               ? 'Resolve the reported setup problems before installing.'
               : 'You can add this bundle now. Its agents will be available after the required connections are configured and the machine reopens. Only the access selected here will be used.'}</Text>
-            <Button label="Open component settings" icon="settings-outline" onPress={() => {setShown(false); configure(inspection.permissions.filter(item => !item.available).map(item => item.id))}} />
+            <Button label="Open component settings" icon="settings-outline" onPress={() => {setShown(false); configure(inspection.permissions.filter(item => !item.available && (!item.optional || proposal.permissions.includes(item.id))).map(item => item.id))}} />
           </>}
           {!!inspection?.problems.length && <Details>{inspection.problems.map((problem, index) => <Text key={index} selectable style={{color: color.secondary, fontSize: 12}}>{problem}</Text>)}</Details>}
           {proposal.uncertain && <Text accessibilityRole="alert" style={{color: color.noticeInk, backgroundColor: color.notice, padding: 12}}>Installation has not been confirmed. Check its status; your original proposal is saved.</Text>}

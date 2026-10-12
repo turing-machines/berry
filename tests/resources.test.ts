@@ -165,12 +165,12 @@ test('development builds, installs and runs packaged data through the public too
     assert.equal(result.isError, false, JSON.stringify(result.content))
     return result.content as Record<string, Json>
   }
-  const built = await execute('build_agent', builds.capture({ sources: [{ path: 'main.md', content: readFileSync('bundles/resources/main.md', 'utf8') }], entry: 'resource_report',
+  const built = await execute("machine.package.build", builds.capture({ sources: [{ path: 'main.md', content: readFileSync('bundles/resources/main.md', 'utf8') }], entry: 'resource_report',
     resources: [{ uri: 'file:///table.json', mimeType: 'application/json', blob: Buffer.from('[{"amount":19}]').toString('base64') }] }))
-  const textBuilt = await execute('build_agent', builds.capture({ sources: [{ path: 'main.md', content: readFileSync('bundles/resources/main.md', 'utf8') }], entry: 'resource_report',
+  const textBuilt = await execute("machine.package.build", builds.capture({ sources: [{ path: 'main.md', content: readFileSync('bundles/resources/main.md', 'utf8') }], entry: 'resource_report',
     resources: [{ uri: 'file:///table.json', mimeType: 'application/json', text: '[{"amount":19}]' }] }))
   assert.equal(textBuilt.root, built.root, 'Text and identical base64 bytes have one canonical content identity')
-  const buildTool = tools.find(binding => binding.id === 'build_agent')!
+  const buildTool = tools.find(binding => binding.id === "machine.package.build")!
   assert.ok('tool' in buildTool)
   for (const fields of [{}, {text: '', blob: ''}]) {
     const refused = await buildTool.tool.execute({sources: [], resources: [{uri: 'file:///empty.txt', mimeType: 'text/plain', ...fields}]},
@@ -178,10 +178,10 @@ test('development builds, installs and runs packaged data through the public too
     assert.equal(refused.isError, true)
     assert.match(JSON.stringify(refused.content), /manifest|Unsupported|Unexpected|unknown|required/i)
   }
-  const installed = await execute('prepare_agent', { root: built.root! })
-  const inspected = await execute('inspect_agent', {target: installed.root!})
+  const installed = await execute("machine.package.prepare", { root: built.root! })
+  const inspected = await execute("machine.preparation.inspect", {root: installed.root!})
   assert.deepEqual(inspected.resources, [{uri: 'file:///table.json', mimeType: 'application/json', text: '[{"amount":19}]'}])
-  const started = await execute('start_agent', { root: installed.root!, entry: 'resource_report' })
+  const started = await execute("machine.package.start", { root: installed.root!, entry: 'resource_report' })
   assert.deepEqual(await machine.run(started.executionId as string), { status: 'completed', content: { items: 1, total: 19 } })
 })
 

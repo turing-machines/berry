@@ -26,7 +26,7 @@ test('Higgsfield website installations coexist with ordinary MCP without grants,
   }
   const bindings = await open()
   assert.equal(new Set(bindings.map(b => b.id)).size, bindings.length)
-  assert.ok(bindings.some(b => b.id === 'mcp'))
+  assert.ok(bindings.some(b => b.id === 'mcp.gateway'))
   for (const id of ['first', 'second']) {
     const binding = bindings.find(b => b.id === id + '.mcp')!
     assert.ok(binding && 'tool' in binding)
@@ -52,7 +52,7 @@ test('Higgsfield website installations coexist with ordinary MCP without grants,
   await assert.rejects(importChannels[0]!.send!({action: 'import', connection: 'higgsfield', credential: '{"secret":"fixture-private-value"}', version: null}, signal()), /selected import format/)
   const importedBinding = bindings.find(b => b.id === 'imported.mcp')!
   assert.ok(importedBinding && 'tool' in importedBinding)
-  assert.ok(importedBinding.tool.definition.input!.properties!.action!.enum!.includes('describe'))
+  assert.ok(importedBinding.tool.definition.input!.oneOf!.some(variant => variant.properties!.action!.const === 'describe'))
   assert.equal(typeof importedBinding.tool.recover, 'function')
   const components = await channels.find(c => c.name === 'components')!.read(signal()) as any
   for (const id of ['first', 'second']) {
@@ -67,10 +67,10 @@ test('Higgsfield website installations coexist with ordinary MCP without grants,
   const secrets = await channels.find(c => c.name === 'secrets')!.read(signal()) as any
   assert.deepEqual(secrets.entries, [])
   assert.equal(machine.queries.list({limit: 1}).items.length, 0)
-  const original = bindings.filter(b => ['mcp', 'first.mcp', 'second.mcp'].includes(b.id)).map(b => ({id: b.id, version: b.version}))
+  const original = bindings.filter(b => ['mcp.gateway', 'first.mcp', 'second.mcp'].includes(b.id)).map(b => ({id: b.id, version: b.version}))
   await owner!.close()
   const reopened = await open()
-  assert.deepEqual(reopened.filter(b => ['mcp', 'first.mcp', 'second.mcp'].includes(b.id)).map(b => ({id: b.id, version: b.version})), original)
+  assert.deepEqual(reopened.filter(b => ['mcp.gateway', 'first.mcp', 'second.mcp'].includes(b.id)).map(b => ({id: b.id, version: b.version})), original)
   assert.equal((await owner!.channels(machine).find(c => c.name === 'secrets')!.read(signal()) as any).entries.length, 0)
   assert.equal(HiggsfieldComponent.package.defaults.tools.length, 0)
 })

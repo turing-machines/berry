@@ -11,8 +11,29 @@ export type Dependency = Readonly<{ target: Target; permissions: readonly string
 export type ContentBindings = Readonly<{ content: Content; interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string> }>
 
 // Names are provider-facing labels, never binding identity or authority.
-export const contentToolName = (target: Target, asynchronous = false, output = false): string => `tool_${address(asynchronous || output
-  ? {target, ...(asynchronous ? {async: true} : {}), ...(output ? {output: true} : {})} : target).slice(7, 39)}`
+export function contentToolName(target: Target, asynchronous = false, output = false): string {
+  const logical = /^[a-zA-Z0-9_.-]{1,128}$/.test(target.id) ? target.id : target.definition.name
+  const prefix = logical.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 31)
+  const identity = asynchronous || output
+    ? {target, ...(asynchronous ? {async: true} : {}), ...(output ? {output: true} : {})} : target
+  return `${prefix}_${address(identity).slice(7, 39)}`
+}
+
+// Authored names stay meaningful in code and configuration. Only the model
+// projection encodes names outside the common provider alphabet and bound.
+export function modelToolName(name: string, dependency: Dependency): string {
+  return /^[a-zA-Z0-9_-]{1,64}$/.test(name) ? name : contentToolName(dependency.target, dependency.async, dependency.output)
+}
+
+export function modelTools(tools: ReadonlyMap<string, Dependency>): ReadonlyMap<string, Dependency> {
+  const result = new Map<string, Dependency>()
+  for (const [logical, dependency] of tools) {
+    const name = modelToolName(logical, dependency)
+    if (result.has(name)) throw new Error('Offered provider Tool names are ambiguous: ' + name)
+    result.set(name, {...dependency, name})
+  }
+  return result
+}
 
 export function contentTools(refs: readonly Reference[], bindings: ContentBindings, permissions: readonly string[]): readonly Dependency[] {
   const tools = new Map<string, Dependency>()

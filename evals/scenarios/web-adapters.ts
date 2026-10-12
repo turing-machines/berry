@@ -15,11 +15,11 @@ export default scenario({
     const driver = await MachineDriver.open(context, 'evals/fixtures/web.yaml')
     const results: Json[] = []
     const inputs = [
-      {operation: 'web_search', args: {query: 'site:w3.org Tim Berners-Lee WorldWideWeb first browser', limit: 3}},
-      {operation: 'web_fetch', args: {url: 'https://example.com/'}},
-      {operation: 'web_fetch', args: {url: 'https://example.com/', method: 'HEAD'}},
-      {operation: 'web_preview', args: {url: 'https://example.com/'}},
-      {operation: 'web_fetch', args: {url: 'https://example.com/', to: 'downloads/example.html'}},
+      {operation: "serper.search", args: {query: 'site:w3.org Tim Berners-Lee WorldWideWeb first browser', limit: 3}},
+      {operation: "web.fetch", args: {url: 'https://example.com/'}},
+      {operation: "web.fetch", args: {url: 'https://example.com/', method: 'HEAD'}},
+      {operation: "web.preview", args: {url: 'https://example.com/'}},
+      {operation: "web.fetch", args: {url: 'https://example.com/', to: 'downloads/example.html'}},
     ] as Json[]
     let first = ''
     for (const [index, input] of inputs.entries()) {

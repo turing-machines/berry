@@ -1,6 +1,7 @@
 import {utf8Length} from '../../utils/utf8.ts'
 import {jsonCodec} from '../memory/json.ts'
 import {hasKeys, isObject} from '../../utils/object.ts'
+import {validateValue, type Schema} from '../control/tool-definition.ts'
 
 export type FormValue = string | number | boolean | readonly string[]
 export type FormField = Readonly<{id: string; label: string; description?: string; required: boolean; default?: FormValue} & (
@@ -14,6 +15,30 @@ export type InteractionRequest = Readonly<{title: string; message: string; detai
   | {kind: 'terminal'; channel: string; use: string}
 )>
 export type InteractionAnswer = Readonly<{action: 'accept'; values?: Readonly<Record<string, FormValue>>} | {action: 'decline' | 'cancel'}>
+
+const choices: Schema = {type:'array',minItems:1,maxItems:64,items:{type:'object',properties:{value:{type:'string'},label:{type:'string'},description:{type:'string'}},required:['value','label'],additionalProperties:false}}
+const field = (type: string, properties: Record<string,Schema>, required: string[] = []): Schema => ({type:'object',properties:{
+  id:{type:'string'},label:{type:'string'},description:{type:'string'},required:{type:'boolean'},type:{const:type},...properties},
+  required:['id','label','required','type',...required],additionalProperties:false})
+const boundSchema: Schema = {type:'integer',minimum:0,maximum:8192}
+const fieldSchema: Schema = {oneOf:[
+  field('string',{default:{type:'string'},minLength:boundSchema,maxLength:boundSchema,format:{enum:['email','uri','date','date-time']},choices}),
+  ...(['number','integer'] as const).map(type=>field(type,{default:{type},minimum:{type:'number'},maximum:{type:'number'}})),
+  field('boolean',{default:{type:'boolean'}}),
+  field('multiple',{default:{type:'array',items:{type:'string'}},choices,minItems:boundSchema,maxItems:boundSchema},['choices']),
+]}
+const requestSchema = (kind: string, properties: Record<string,Schema>): Schema => ({type:'object',properties:{
+  kind:{const:kind},title:{type:'string'},message:{type:'string'},details:{type:'string'},...properties},
+  required:['kind','title','message',...Object.keys(properties)],additionalProperties:false})
+export const interactionRequestSchema: Schema = {oneOf:[
+  requestSchema('form',{fields:{type:'array',maxItems:16,items:fieldSchema}}),
+  requestSchema('link',{url:{type:'string',description:'An HTTPS URL without credentials. Acceptance records consent, not external completion.'}}),
+]}
+export const terminalRequestSchema = requestSchema('terminal',{channel:{type:'string'},use:{type:'string'}})
+export const interactionAnswerSchema: Schema = {oneOf:[
+  {type:'object',properties:{action:{const:'accept'},values:{type:'object',description:'Only fields declared by this exact form; each value must match its field.'}},required:['action'],additionalProperties:false},
+  {type:'object',properties:{action:{enum:['decline','cancel']}},required:['action'],additionalProperties:false},
+]}
 
 const text = (value: unknown, maximum: number, empty = false): value is string => typeof value === 'string' && (empty || !!value.trim()) && value.length <= maximum
 const {immutable}=jsonCodec()
@@ -31,6 +56,7 @@ const calendarDate = (value: string) => {
 // These are host-owned controls, independent of a protocol or generated page.
 // Neither a field nor a link grants executable code or chooses the recipient.
 export function readInteractionRequest(value: unknown, terminal = false): InteractionRequest {
+  validateValue(value,terminal ? {oneOf:[interactionRequestSchema,terminalRequestSchema]} : interactionRequestSchema)
   if (!isObject(value) || !text(value.title, 256) || !text(value.message, 4000)
     || value.details!==undefined && !text(value.details,24000) || bytes(value) > 32768) return fail()
   if (terminal && value.kind==='terminal' && hasKeys(value,['kind','title','message','channel','use'],['details'])

@@ -1,5 +1,6 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -79,6 +80,35 @@ test('malformed paths, invalid graphs and repeated-edge expansion fail before di
   assert.deepEqual(await readdir(f.root), [])
 })
 
+test('directory inspection reads retained file evidence without restoring files or exposing other content', async t => {
+  const f = await fixture(t)
+  await project(f.root)
+  const machine = f.own(await compose(join(f.directory, 'machine.sqlite'), [], 1))
+  const root = await machine.admit(await f.workspace.capture('source', signal))
+  await rm(join(f.root, 'source'), {recursive: true})
+  const inspector = directoryTools('build_workspace', f.workspace, {
+    export: machine.export.bind(machine), admit: async () => {throw new Error('Inspection must not admit content')},
+  }).find(binding => binding.id === 'build_workspace.inspect_directory')!
+  assert.ok('tool' in inspector)
+  const revision = machine.revision
+  const result = await inspector.tool.execute({root}, {id: 'inspect-snapshot', signal})
+  assert.equal(result.isError, false)
+  const content = result.content as {root: string; files: {path: string; bytes: number; sha256: string; executable: boolean}[]; directories: string[]; bytes: number}
+  assert.equal(content.root, root)
+  assert.deepEqual(content.directories, ['assets', 'assets/empty'])
+  const data = Buffer.from([0, 255, 128, 10, 42])
+  assert.deepEqual(content.files.slice(0, 2), ['assets/copy.bin', 'assets/data.bin'].map(path => ({path, bytes: 5,
+    sha256: createHash('sha256').update(data).digest('hex'), executable: false})))
+  assert.equal(content.files[2]!.path, 'main.sh')
+  assert.equal(content.files[2]!.sha256, createHash('sha256').update('#!/bin/sh\nprintf exact\n').digest('hex'))
+  assert.equal(content.bytes, content.files.reduce((sum, item) => sum + item.bytes, 0))
+  assert.deepEqual(await readdir(f.root), [], 'Reading a retained snapshot cannot recreate its workspace')
+  assert.equal(machine.revision, revision)
+  const history = importBundle(await machine.export()).root
+  await assert.rejects(inspector.tool.execute({root: history}, {id: 'not-a-directory', signal}), /directory/)
+  await assert.rejects(inspector.tool.execute({root, path: 'unexpected'}, {id: 'mixed-subject', signal}), /Unexpected|Unsupported|additional/i)
+})
+
 test('capture refuses incomplete trees and cancellation without retaining partial content', async t => {
   const f = await fixture(t)
   await mkdir(join(f.root, 'source'))
@@ -138,13 +168,13 @@ description: Invoke a permitted directory operation
 language: javascript
 input: {type: object}
 output: {type: object}
-tools: [import_directory, export_directory]
+tools: [computer.retain_directory, computer.export_directory]
 ---
 export default async function(input, tools) { return tools[input.tool](input.args) }
 `)
   await writeFile(join(f.directory, 'package.yaml'), "kind: agent\nname: test/snapshot\nversion: \"1\"\ntitle: Test agent\ndescription: Controlled application fixture\nentry: snapshot\n")
   const declaration = join(f.directory, 'assembly.yaml'), state = join(f.directory, 'machine.sqlite')
-  await writeFile(declaration, 'capabilities: [import_directory, export_directory]\npackages: {berry/local-computer: {version: "2"}, test/snapshot: {version: "1", source: ./package.yaml}}\nentry: test/snapshot\npermissions: [import_directory, export_directory]\nlimits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}\n')
+  await writeFile(declaration, "capabilities: [computer.retain_directory, computer.export_directory]\npackages: {berry/local-computer: {version: \"2\"}, test/snapshot: {version: \"1\", source: ./package.yaml}}\nentry: test/snapshot\npermissions: [computer.retain_directory, computer.export_directory]\nlimits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}\n")
   const installed = f.own(await new HostComponents({ workspace: f.root, state, environment: {} }).open()), bytes = await buildAssembly(declaration)
   const open = () => openAssembly(state, bytes, installed, {}, () => { throw new Error('No network') }, installed.code)
   let { machine, assembly } = await open()
@@ -157,7 +187,7 @@ export default async function(input, tools) { return tools[input.tool](input.arg
     assert.equal(machine.inspect(id).calls[0]!.dispatched, true)
     return result.content as { root: string }
   }
-  const imported = await invoke('import_directory', { path: 'source' })
+  const imported = await invoke("computer.retain_directory", { path: 'source' })
   const retained = await machine.export(imported.root)
   await machine.close()
   await rm(join(f.root, 'source'), { recursive: true })
@@ -165,13 +195,13 @@ export default async function(input, tools) { return tools[input.tool](input.arg
   machine = f.own(reopened.machine)
   assembly = reopened.assembly
   assert.deepEqual(await machine.export(imported.root), retained)
-  await invoke('export_directory', { path: 'reopened', root: imported.root })
+  await invoke("computer.export_directory", { path: 'reopened', root: imported.root })
   assert.deepEqual(await f.workspace.capture('reopened', signal), retained)
 
   const recipient = await fixture(t), other = recipient.own(await compose(join(recipient.directory, 'machine.sqlite'), [], 1))
   await assert.rejects(other.export(imported.root))
   assert.equal(await other.admit(retained), imported.root)
-  const binding = directoryTools(recipient.workspace, { admit: other.admit.bind(other), export: other.export.bind(other) })[1]!
+  const binding = directoryTools('computer', recipient.workspace, { admit: other.admit.bind(other), export: other.export.bind(other) })[1]!
   assert.ok('tool' in binding)
   assert.equal((await binding.tool.execute({ path: 'received', root: imported.root }, { id: 'receive', signal })).isError, false)
   assert.deepEqual(await recipient.workspace.capture('received', signal), retained)
@@ -186,7 +216,7 @@ test('failed or uncertain content admission cannot return a successful import re
   await project(f.root)
   const machine = f.own(await compose(join(f.directory, 'machine.sqlite'), [], 1))
   for (const uncertain of [false, true]) {
-    const tools = directoryTools(f.workspace, { export: machine.export.bind(machine), async admit(bytes) {
+    const tools = directoryTools('computer', f.workspace, { export: machine.export.bind(machine), async admit(bytes) {
       if (uncertain) await machine.admit(bytes)
       throw new Error('Admission acknowledgement lost')
     } })
@@ -202,14 +232,14 @@ test('failed or uncertain content admission cannot return a successful import re
 test('host validation precedes storage and denied application grants publish no preparation or execution', async t => {
   const f = await fixture(t), state = join(f.directory, 'machine.sqlite'), declaration = join(f.directory, 'assembly.yaml')
   const installed = f.own(await new HostComponents({ workspace: f.root, state, environment: {} }).open())
-  for (const component of ['missing', 'import_directory']) {
+  for (const component of ['missing', "computer.retain_directory"]) {
     await writeFile(declaration, `capabilities: [${component}]\nentry: ${component}\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}\n`)
     await assert.rejects(async () => openAssembly(state, await buildAssembly(declaration), installed, {}, fetch, installed.code), /not installed|entry/)
     assert.equal(existsSync(state), false)
   }
-  await writeFile(join(f.directory, 'main.md'), '---\nname: snapshot\ndescription: Snapshot tool grant witness\nlanguage: javascript\ntools: [import_directory]\n---\nexport default function(input) { return null }\n')
+  await writeFile(join(f.directory, 'main.md'), "---\nname: snapshot\ndescription: Snapshot tool grant witness\nlanguage: javascript\ntools: [computer.retain_directory]\n---\nexport default function(input) { return null }\n")
   await writeFile(join(f.directory, 'package.yaml'), "kind: agent\nname: test/snapshot\nversion: \"1\"\ntitle: Test agent\ndescription: Controlled application fixture\nentry: snapshot\n")
-  await writeFile(declaration, 'capabilities: [import_directory]\npackages: {berry/local-computer: {version: "2"}, test/snapshot: {version: "1", source: ./package.yaml}}\nentry: test/snapshot\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}\n')
+  await writeFile(declaration, "capabilities: [computer.retain_directory]\npackages: {berry/local-computer: {version: \"2\"}, test/snapshot: {version: \"1\", source: ./package.yaml}}\nentry: test/snapshot\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}\n")
   await assert.rejects(openAssembly(state, await buildAssembly(declaration), installed, {}, fetch, installed.code), /grant|permission/)
   // Application admission must consult retained selections first. Opening
   // History is not acceptance, and a refused preparation cannot publish work.

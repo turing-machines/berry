@@ -27,7 +27,7 @@ not regenerated, and this is not a full Video Studio or entire-catalog test.
 
 The subsequent expanded live trial retained 75 completed probes across 24
 provider tools, including 19 not called in the earlier tool trial. Local
-`media_upload` → ordinary Computer `exec` PUT → `media_confirm` → `show_medias`
+`media_upload` → ordinary Computer `computer.exec` PUT → `media_confirm` → `show_medias`
 passed, and the downloaded upload matched the original bytes. URL import,
 presets/workflow readers and original-settings reads also passed. The provider
 reported the original outpaint and SAM 3 3D jobs completed after a combined
@@ -136,7 +136,7 @@ continues to mean discovery only. Do not silently rewrite that saved policy.
 Native tool-capable request/stream agents receive the workflow's `load_tool`
 automatically, including nested routines. Authors need no provider inventory.
 They discover the installed Tool
-through `get_machine`, and load its exact already-permitted interface. They then
+through `machine.catalog.read`, and load its exact already-permitted interface. They then
 call `list`, read the provider's actual catalog and permitted names, and invoke
 the chosen operation with its exact catalog token and JSON arguments. Slow calls
 can use the ordinary asynchronous receipt/notification path. MCP is still a
@@ -145,7 +145,7 @@ protocol implementation; no Higgsfield knowledge belongs in its component.
 The website catalog controls supported models, parameters, input media and result
 formats. Reference uploads are separate provider operations; a Berry attachment
 does not automatically become a provider upload. A completed result's direct
-public media URL can be retained through Web revision 3's `download_file`, then
+public media URL can be retained through Web revision 3's `web.download`, then
 used with the existing file/media Tools. An unresolved provider job or lost MCP
 effect response does not authorize a replacement generation or API-account fallback.
 Adding this connection does not replace Video Studio's authored production plan.

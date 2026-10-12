@@ -31,11 +31,11 @@ output:
     - findings
   additionalProperties: false
 tools:
-  - list_directory
-  - read_text_file
-  - read_media_file
-  - exec
-  - write_stdin
+  - computer.list_directory
+  - computer.read_text
+  - computer.read_media
+  - computer.exec
+  - computer.write_stdin
 compaction:
   max_tokens: 120000
   keep_turns: 2

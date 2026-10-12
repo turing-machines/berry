@@ -17,7 +17,7 @@ import type {Json} from '../../machine/memory/value.ts'
 // machine. Nothing is written to the user's personal diary by this witness.
 const directory=mkdtempSync(join(tmpdir(),'berry-plate-'))
 const source=fileURLToPath(new URL('./package.yaml',import.meta.url))
-const grants=['get_state','set_state','openrouter-deepseek-v4.1-flash','openrouter-deepseek-v4.1-flash-stream','openrouter-minimax-m3']
+const grants=["machine.state.read","machine.state.write",'openrouter-deepseek-v4.1-flash','openrouter-deepseek-v4.1-flash-stream','openrouter-minimax-m3']
 const assemblyPath=join(directory,'machine.yaml')
 writeFileSync(assemblyPath,stringify({models:{preference:grants.slice(2)},
   packages:{"berry/openrouter": {version: "2"}},
@@ -33,7 +33,7 @@ const signal=new AbortController().signal
 let inspectedPage: import('playwright-core').Page | undefined
 try {
   const api=new Api({url:await host.listen(),token:'p'.repeat(48)},fetch)
-  const built=await api.admit(await buildFile(source, ['get_state', 'set_state']),signal),prepared=await api.prepare(built,grants,signal)
+  const built=await api.admit(await buildFile(source, ["machine.state.read", "machine.state.write"]),signal),prepared=await api.prepare(built,grants,signal)
   await api.selectInstallation('plate',0,prepared.root,signal)
   const outer=await browser.newPage({viewport:{width:1320,height:1150}})
   inspectedPage=outer

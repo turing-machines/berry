@@ -45,15 +45,15 @@ const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {o
   return fetch(url, init)
 }, [connection])
 const cases = [
-  {name: 'calories', goal: `Build a complete photo calorie diary with a web interface. Package index.html, app.js and style.css with relative URLs. Export a finite JavaScript entry calorie_diary and a separate model routine analyze_food; generation uses MiniMax M3 with image capability. Requirements are get_state, set_state and openrouter-minimax-m3. The diary input is {action:"read"|"add",id?:string,parts?:array}. For add, forward {parts:input.parts} to analyze_food so the actual image reaches the vision model. Never stringify or discard image content. analyze_food returns {food:string,calories:number,protein:number,fat:number,carbs:number,uncertainty:string}. Estimate nutrition and communicate uncertainty rather than claiming exact measurement.
+  {name: 'calories', goal: `Build a complete photo calorie diary with a web interface. Package index.html, app.js and style.css with relative URLs. Export a finite JavaScript entry calorie_diary and a separate model routine analyze_food; generation uses MiniMax M3 with image capability. Requirements are machine.state.read, machine.state.write and openrouter-minimax-m3. The diary input is {action:"read"|"add",id?:string,parts?:array}. For add, forward {parts:input.parts} to analyze_food so the actual image reaches the vision model. Never stringify or discard image content. analyze_food returns {food:string,calories:number,protein:number,fat:number,carbs:number,uncertainty:string}. Estimate nutrition and communicate uncertainty rather than claiming exact measurement.
 Persist {entries:[{id,food,calories,protein,fat,carbs,uncertainty}],total:number} under State key calorie_diary. A missing value is an empty diary. Read does not invoke models or write. Add requires an id and an image media part; reject missing images before inference or mutation. Read State and return unchanged if that entry id already exists, before calling the model. Otherwise analyze once, then use observed State version for CAS append; on CAS conflict re-read and merge without repeating inference. Preserve failed child outcomes and never save invented success.
 The web page must have a file input with exact aria-label Food photo and an Analyze button. Read the selected file as canonical base64 and POST the image content through the scoped api/calls/calorie_diary route, then poll its outcome. Each user action has a stable requestId, and each addition a stable entry id. Show readable food, calories, protein, fat, carbs and uncertainty. Element id=entry-count contains only the entry count, initially 0; id=total contains only numeric total calories. A read on page load/reload restores the diary without inference. Disable Analyze while processing, show visible errors, and reject non-image files before calling the backend. No external CDN or owner credentials. Include a favicon without failed requests. Build a usable responsive layout. Do not hard-code food or nutritional answers; this evaluation will upload an unseen food photograph.`},
   {name: 'static', goal: 'Build an offline static counter site. Separate index.html, app.js and style.css, using relative URLs. Heading Static counter. A button with exact accessible name Increment increases an element id=count from 0 to 1,2,... . No native routines or model calls. Show the count visibly.'},
-  {name: 'tracker', goal: 'Build a calorie tracker with index.html and browser JavaScript plus one finite JavaScript routine named tracker, exported as entry. Use entry:"tracker", requirements:["get_state","set_state"]. The page has an input aria-label=Calories and a button with exact accessible name Add. Element id=total initially shows 0. Adding 300 then 100 persists a total of 400 through get_state/set_state at key calories. Reload reads and shows that same total. The stored value is {total:number}. Use the scoped HTTP API and wait for its execution outcome. Every new action gets a new requestId. The tracker input is an object {action:"read"|"add",amount?:number}; successful output is {total:number}. Implement versioned read then write with current version. Only get_state and set_state are external tools/requirements. Never assume the missing State value is an object. Frontend calls only the tracker export; get_state/set_state are backend calls and have no browser endpoints. Read actions do not write.'},
+  {name: 'tracker', goal: "Build a calorie tracker with index.html and browser JavaScript plus one finite JavaScript routine named tracker, exported as entry. Use entry:\"tracker\", requirements:[\"machine.state.read\",\"machine.state.write\"]. The page has an input aria-label=Calories and a button with exact accessible name Add. Element id=total initially shows 0. Adding 300 then 100 persists a total of 400 through machine.state.read/machine.state.write at key calories. Reload reads and shows that same total. The stored value is {total:number}. Use the scoped HTTP API and wait for its execution outcome. Every new action gets a new requestId. The tracker input is an object {action:\"read\"|\"add\",amount?:number}; successful output is {total:number}. Implement versioned read then write with current version. Only machine.state.read and machine.state.write are external tools/requirements. Never assume the missing State value is an object. Frontend calls only the tracker export; machine.state.read/machine.state.write are backend calls and have no browser endpoints. Read actions do not write."},
   {name: 'process', goal: 'Build an ordinary dependency-free Node web server as server.mjs. Listen on 127.0.0.1 at Number(process.argv[2]). Use node:http and node:fs/promises. Serve HTML with heading Process counter, button exact accessible name Increment, element id=count. GET /count returns JSON {count}. POST /increment increments and persists count in counter.json in cwd, then returns JSON {count}. GET / serves HTML whose JavaScript loads /count and invokes /increment. Restart must load the saved count. Return no Berry routines; this is an ordinary web application with its own backend.'},
 ]
 cases.push({name: 'calories-process', goal: cases[0]!.goal + `
-This variant MUST use an ordinary long-lived Node process between the browser and Berry. Include server.mjs (node:http, node:fs/promises, node:readline only), listening on 127.0.0.1 at Number(process.argv[2]) and serving the HTML/JS/CSS files from cwd. No direct Berry HTTP access or machine credentials. The evaluator connects this process's stdio to calorie_diary via connect_service.
+This variant MUST use an ordinary long-lived Node process between the browser and Berry. Include server.mjs (node:http, node:fs/promises, node:readline only), listening on 127.0.0.1 at Number(process.argv[2]) and serving the HTML/JS/CSS files from cwd. No direct Berry HTTP access or machine credentials. The evaluator connects this process's stdio to calorie_diary via machine.service.connect.
 Your server implements the same relative api/calls/calorie_diary and api/executions/<encoded ID> HTTP routes used by the frontend. POST receives {requestId,input}; write one JSONL stdout frame {id:requestId,content:input}. Read stdin JSONL: {id,accepted:{executionId}} acknowledges the request, and {id,executionId,outcome} completes it. Return {executionId} to POST only after the matching acceptance. GET returns the recorded {executionId,outcome}, with outcome:null while waiting. Keep only transient reply correlations, never implement nutrition or durable diary state in the server. Logs go to stderr. Support multiple pending request IDs, preserve original IDs and inputs for retries, and bound HTTP bodies to 1 MiB. All uploaded image bytes must travel through stdout; never replace them with a URL or textual description. If stdin closes, fail pending HTTP requests instead of hanging. Serve a favicon or use an inline one. Restart begins with empty transport state and a fresh explicit stdio attachment; the diary itself remains in Berry State.`})
 const only = process.argv[2]
 const artifact = process.argv[3]
@@ -83,7 +83,7 @@ try {
       mkdirSync(path)
       const workspace = new Workspace(path)
       let hosting!: Hosting, bindings: readonly Binding[] = []
-      const grants = ['get_state', 'set_state', connection, 'connect_service']
+      const grants = ["machine.state.read", "machine.state.write", connection, "machine.service.connect"]
       const open = () => compose(`${path}.sqlite`, machine => {
         hosting = new Hosting(machine, clock, [new HttpServiceDriver(machine, clock), new ProcessServiceDriver(machine, clock, workspace, new LocalComputerResource('computer', {PATH: process.env.PATH ?? ''}, clock))])
         bindings = [...catalog.bindings, ...stateTools(machine.state!, 'user'), ...hosting.bindings,
@@ -131,8 +131,8 @@ try {
           for (const file of authored.files) await workspace.write(file.path, file.text, undefined, new AbortController().signal)
           for (const source of authored.sources) await workspace.write('native/' + source.path, source.content, undefined, new AbortController().signal)
           await workspace.write('native/package.yaml', stringify({exports: authored.entry ? [authored.entry] : [], resources}), undefined, new AbortController().signal)
-          const built = await call('build_agent', {manifest: 'native/package.yaml'})
-          installation = (await call('prepare_agent', {root: built.root, permissions: authored.requirements})).root
+          const built = await call("machine.package.build", {manifest: 'native/package.yaml'})
+          installation = (await call("machine.package.prepare", {root: built.root, permissions: authored.requirements})).root
         }
         let port = 0
         if (item.name === 'process' || processIO) {
@@ -143,10 +143,10 @@ try {
             await workspace.createDirectory(dirname(file.path), new AbortController().signal)
             if (item.name === 'process') await workspace.write(file.path, file.text, undefined, new AbortController().signal)
           }
-          const service = await call('start_service', {name: processIO ? 'Photo diary process' : 'Process counter', command: process.execPath, args: ['server.mjs', String(port)], url: `http://127.0.0.1:${port}/`, restore: true})
+          const service = await call("machine.service.start", {name: processIO ? 'Photo diary process' : 'Process counter', command: process.execPath, args: ['server.mjs', String(port)], url: `http://127.0.0.1:${port}/`, restore: true})
           serviceId = service.id
         } else {
-          serviceId = (await call('serve', {name: item.name, root: installation, index: 'file:///index.html'})).id
+          serviceId = (await call("machine.service.serve", {name: item.name, root: installation, index: 'file:///index.html'})).id
         }
         const attach = async () => {
           if (!processIO) return
@@ -158,7 +158,7 @@ input: {type: object}
 output: {type: object}
 tools: ${JSON.stringify(grants)}
 ---
-export default async function(input, tools) { return tools['connect_service'](input) }`}], 'connect', [], grants), grants)
+export default async function(input, tools) { return tools['machine.service.connect'](input) }`}], 'connect', [], grants), grants)
           const id = await machine.invoke(wiring, 'connect', {id: serviceId, recipient: {root: installation, entry: authored.entry,
             limits: {calls: 64, steps: 192, concurrency: 2, timeout: 300000}}},
             {calls: 128, steps: 384, concurrency: 2, deadline: Date.now() + 600000})
@@ -253,7 +253,7 @@ export default async function(input, tools) { return tools['connect_service'](in
           await page.getByRole('button', {name: 'Add', exact: true}).click()
           await page.waitForFunction(() => document.querySelector('#total')?.textContent?.trim() === '400')
           assert.deepEqual((await machine.state!.get('user', 'calories')).value, {total: 400}, 'The UI must use real machine data, not only browser storage')
-          assert.ok(machine.executions.flatMap(execution => execution.calls).filter(call => call.target?.id === 'set_state' && call.outcome?.status === 'completed').length >= 2)
+          assert.ok(machine.executions.flatMap(execution => execution.calls).filter(call => call.target?.id === "machine.state.write" && call.outcome?.status === 'completed').length >= 2)
         } else {
           await page.getByRole('button', {name: 'Increment', exact: true}).click()
           await page.waitForFunction(() => document.querySelector('#count')?.textContent?.trim() === '1')

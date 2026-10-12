@@ -3,11 +3,11 @@ import type {ComponentContribution} from '../contracts.ts'
 import type {ComponentHost} from '../host.ts'
 import type {ComponentRecord} from '../../machine/components.ts'
 import {isObject} from '../../utils/object.ts'
-import {PlaywrightBrowserResource, browserNames} from './resource.ts'
+import {PlaywrightBrowserResource, browserOperations} from './resource.ts'
 
 export class PlaywrightBrowserComponent extends Component<ComponentContribution> {
-  static readonly package = {id: 'browser', revision: '1',
-    presentation: {name: 'Berry Playwright Browser', description: 'Chromium browser automation and observation through Playwright.', publisher: 'Berry', version: '1', family: 'browser'}, dependencies: [], capabilities: browserNames,
+  static readonly package = {id: 'browser', revision: '2',
+    presentation: {name: 'Berry Playwright Browser', description: 'Chromium browser automation and observation through Playwright.', publisher: 'Berry', version: '2', family: 'browser'}, dependencies: [], capabilities: browserOperations.map(operation => '{id}.' + operation),
     defaults: {headless: true}, configuration: {type: 'object' as const, description: 'Browser connection settings. Changes apply when the machine is reopened.', properties: {
       headless: {type: 'boolean' as const, description: 'Run a local browser without a separate window.'},
       executablePath: {type: 'string' as const, description: 'Optional path to an installed Chromium executable.'},

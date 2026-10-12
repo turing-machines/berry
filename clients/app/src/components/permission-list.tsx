@@ -11,6 +11,8 @@ import {DelegationDetails, DelegationSummary, type DelegationFacts} from './dele
 type Permission = Pick<ConversationSettings['choices'][number], 'id' | 'title'>
   & Partial<Omit<ConversationSettings['choices'][number], 'id' | 'title'>> & DelegationFacts
 
+const categories = {platform: 'Platform', components: 'Components', models: 'Models', compositions: 'Compositions', internal: 'Internal'}
+
 /** Filtering changes presentation only. The caller owns selection and admission. */
 export function PermissionList({items, selected, disabled = false, disabledFor, labelFor, change}: {
   items: readonly Permission[]; selected: readonly string[]; disabled?: boolean;
@@ -21,7 +23,17 @@ export function PermissionList({items, selected, disabled = false, disabledFor, 
   const columns = Math.max(1, Math.min(3, Math.floor((width + 12) / 332)))
   const choiceWidth = columns === 1 ? '100%' : Math.floor((width - (columns - 1) * 12) / columns)
   const query = search.trim().toLocaleLowerCase()
-  const visible = items.filter(item => [item.id, item.title, item.description, item.reason].some(text => text?.toLocaleLowerCase().includes(query)))
+  const visible = items.filter(item => [item.id, item.title, item.description, item.reason, item.presentation?.category,
+    item.presentation?.group].some(text => text?.toLocaleLowerCase().includes(query)))
+  const grouped = items.length > 6 && items.some(item => item.presentation)
+  const groups = new Map<string, {title: string; items: Permission[]}>()
+  for (const item of visible) {
+    const info = grouped ? item.presentation : undefined
+    const title = info ? `${categories[info.category]}${info.group ? ` · ${info.group}` : ''}` : grouped ? 'Other access' : ''
+    const key = info ? `${Object.keys(categories).indexOf(info.category)}:${info.group}` : '9:'
+    const group = groups.get(key) ?? {title, items: []}
+    group.items.push(item); groups.set(key, group)
+  }
   return <CompactControls><View style={{gap: 12, minWidth: 0, paddingTop: 12}}>
     <View style={{flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 12}}>
       {(items.length > 6 || !!search) && <View style={{flexGrow: 1, flexBasis: 220, minWidth: 0}}>
@@ -32,9 +44,14 @@ export function PermissionList({items, selected, disabled = false, disabledFor, 
       </Text>
     </View>
     <View onLayout={event => setWidth(event.nativeEvent.layout.width)}
-      style={{flexDirection: 'row', flexWrap: 'wrap', alignItems: 'stretch', gap: 12, minWidth: 0}}>
-      {visible.map(item => <PermissionRow key={item.id} item={item} width={choiceWidth} checked={selected.includes(item.id)}
-        disabled={disabled || disabledFor?.(item) === true} label={labelFor?.(item) ?? item.title} change={() => change(item.id)} />)}
+      style={{gap: 16, minWidth: 0}}>
+      {[...groups].sort(([a], [b]) => a.localeCompare(b)).map(([key, group]) => <View key={key} style={{gap: 8, minWidth: 0}}>
+        {!!group.title && <Text accessibilityRole="header" style={{color: color.secondary, fontSize: 13, fontWeight: '600'}}>{group.title}</Text>}
+        <View style={{flexDirection: 'row', flexWrap: 'wrap', alignItems: 'stretch', gap: 12, minWidth: 0}}>
+          {group.items.map(item => <PermissionRow key={item.id} item={item} width={choiceWidth} checked={selected.includes(item.id)}
+            disabled={disabled || disabledFor?.(item) === true} label={labelFor?.(item) ?? item.title} change={() => change(item.id)} />)}
+        </View>
+      </View>)}
       {!visible.length && <Text style={{color: color.secondary, fontSize: 13, lineHeight: 20, padding: 20}}>{items.length ? 'No matching permissions. Try a tool name or description.' : 'No permissions requested.'}</Text>}
     </View>
   </View></CompactControls>

@@ -70,16 +70,16 @@ test('a prepared agent loads a component connection, uses its MCP catalog and re
         result = call(name('Use only'), {action: 'call', server: 'account', catalog: listed.catalog, tool: 'create_media', arguments: JSON.stringify({prompt: 'Original user request'})})
       } else if (index === 3) {
         mediaURL = JSON.parse(JSON.parse(prior.parts[0].text).result.content[0].text).url
-        result = call('load_tool', {id: 'download_file'})
+        result = call('load_tool', {id: "web.download"})
       } else if (index === 4) result = call(prior.value.name, {url: mediaURL, filename: 'original.mp4'})
       else {assert.equal(index, 5); result = answer(JSON.stringify(prior))}
       return {isError: false, content: result}
     },
   })])
-  const grants = ['model', 'creative.mcp', 'download_file']
+  const grants = ['model', 'creative.mcp', "web.download"]
   const open = () => compose(path, machine => {
     mcp = provider(new ComponentAccess(machine, clock, 'creative'))
-    return [mcp.scope('creative.mcp', ['account']), downloadTool({read: async url => {
+    return [mcp.scope('creative.mcp', ['account']), downloadTool('web', {read: async url => {
     downloads++; assert.equal(url, 'https://assets.example.com/original.mp4')
     return {url, status: 200, headers: {'content-type': 'video/mp4'}, bytes}
   }}, new ComponentAccess(machine, clock, 'web'))]}, 4, {load: compositionLoader(catalog, grants, code)})
@@ -100,7 +100,7 @@ test('a prepared agent loads a component connection, uses its MCP catalog and re
   assert.ok(worker.permissions.includes('creative.mcp'))
   const calls = worker.calls
   assert.equal(calls.filter(call => call.target?.id === 'creative.mcp').length, 2)
-  assert.equal(calls.filter(call => call.target?.id === 'download_file').length, 1)
+  assert.equal(calls.filter(call => call.target?.id === "web.download").length, 1)
   await machine.close(); await mcp.close(); machine = await open()
   assert.deepEqual(await machine.run(id), outcome)
   assert.equal(generations, 1); assert.equal(downloads, 1); assert.equal(connections, 1)

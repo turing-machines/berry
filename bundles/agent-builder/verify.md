@@ -74,40 +74,43 @@ output:
     - limitations
   additionalProperties: false
 tools:
-  - web_search
-  - web_fetch
-  - web_preview
+  - serper.search
+  - web.fetch
+  - web.preview
   - load
-  - get_state
-  - set_state
-  - get_instance_state
-  - inspect_agent
-  - check_installation
-  - list_executions
-  - inspect_services
-  - inspect_schedules
-  - start_service
-  - replace_service
-  - stop_service
-  - list_directory
-  - delete_path
-  - read_text_file
-  - read_media_file
-  - exec
-  - write_stdin
-  - start_agent
-  - browser_navigate
-  - browser_snapshot
-  - browser_click
-  - browser_type
-  - browser_press_key
-  - browser_select_option
-  - browser_file_upload
-  - browser_handle_dialog
-  - browser_take_screenshot
-  - browser_console_messages
-  - browser_network_requests
-  - browser_network_request
+  - machine.state.read
+  - machine.state.write
+  - machine.instance.state.read
+  - machine.package.inspect
+  - machine.preparation.inspect
+  - machine.execution.observe
+  - computer.inspect_directory
+  - machine.package.check
+  - machine.execution.list
+  - machine.service.inspect
+  - machine.schedule.inspect
+  - machine.service.start
+  - machine.service.replace
+  - machine.service.stop
+  - computer.list_directory
+  - computer.delete
+  - computer.read_text
+  - computer.read_media
+  - computer.exec
+  - computer.write_stdin
+  - machine.package.start
+  - browser.navigate
+  - browser.snapshot
+  - browser.click
+  - browser.type
+  - browser.press_key
+  - browser.select_option
+  - browser.file_upload
+  - browser.handle_dialog
+  - browser.take_screenshot
+  - browser.console_messages
+  - browser.network_requests
+  - browser.network_request
 next:
   to: evaluate
   input:
@@ -136,11 +139,11 @@ candidate.selection only when the delivery decision accepts, so nothing is
 installed while you observe and no Tool of yours installs. Cover a requirement
 to install or update with one row about the proposal: passed when
 candidate.selection names a prepared root listed in candidate.artifacts,
-check_installation accepts that selection unchanged, and its agents array
+machine.package.check accepts that selection unchanged, and its agents array
 contains the public agent ID required by the goal. Inspect the retained package
 declaration for the requested title and description; these are direct fields in
 package.yaml, while entry names a callable implementation routine. It is
-failed when selection is null, when check_installation refuses it, or when the
+failed when selection is null, when machine.package.check refuses it, or when the
 public identity or display name differs from the request. A content-only root,
 an empty agents array, or a matching distribution package/selection name does
 not deliver a requested agent. A technical routine may have a different name.
@@ -181,7 +184,7 @@ none of the requested effects by itself.
   label on an element of another role does not satisfy the requirement, even
   when clicking it works.
 - For a visual requirement take a screenshot and look at the pixels; omit the
-  filename for inline pixels or read the saved image with read_media_file.
+  filename for inline pixels or read the saved image with computer.read_media.
   An accessibility snapshot establishes structure and labels, not appearance.
   Click the named controls with the mouse, not only through the keyboard: a
   control that another element covers at the embedded width is a failed row,
@@ -203,14 +206,14 @@ none of the requested effects by itself.
   the stored value character for character: a trailing period copied from the
   sentence is a failed row.
 
-Use exact identities from receipts and inspections. inspect_services shows the
-candidate's services and their configuration, inspect_schedules its schedules
+Use exact identities from receipts and inspections. machine.service.inspect shows the
+candidate's services and their configuration, machine.schedule.inspect its schedules
 and their occurrences. A candidate artifact of kind program, like a service's
-program.root, is a retained directory: inspect_agent lists its files with
+program.root, is a retained directory: computer.inspect_directory lists its files with
 SHA-256 digests, which tell you whether the files you read in the workspace are
-exactly what the service runs; list_executions and inspect_agent show the native work a
+exactly what the service runs; machine.execution.list and machine.execution.observe show the native work a
 journey or an occurrence caused. To wait for an execution you started, inspect
-it again: inspect_agent itself waits up to 30 seconds for active work. Do not
+it again: machine.execution.observe itself waits up to 30 seconds for active work. Do not
 start a sleeping process to pass time. An unfinished or uncertain effect needs
 observation, never a repeated mutation. If your own checking script is wrong,
 fix the script and keep the full original assertion.
@@ -228,13 +231,13 @@ their exact IDs, and confirm their stop before deleting their disposable data.
 
 A workflow that remembers something between runs keeps it in shared State, and
 observing it through its real path changes that memory. Before such a journey
-read every key the candidate uses with get_state and keep the returned value.
-After the journey write that value back with set_state under the current
-version and read the key once more to confirm it. set_state is offered to you
+read every key the candidate uses with machine.state.read and keep the returned value.
+After the journey write that value back with machine.state.write under the current
+version and read the key once more to confirm it. machine.state.write is offered to you
 for this restoration only; do not use it to make a requirement pass. Run the
 real candidate with its real routines: a copy of its code with substitutes for
 its model steps observes the copy, not the candidate. Delete your own disposable locations with
-delete_path. Before reporting, check with inspect_services that your disposable
+computer.delete. Before reporting, check with machine.service.inspect that your disposable
 services have stopped and the candidate's delivery services remain available.
 Other tasks and user services are not yours to stop. List the workspace root and open
 the delivery service once as a first-time user. Records that neither the user

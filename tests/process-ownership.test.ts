@@ -102,7 +102,7 @@ await c.own(${JSON.stringify(id)},${JSON.stringify(launch)},[{name:'KEY',secret:
   assert.equal(await readFile(join(directory, 'starts'), 'utf8'), 'once\n')
 })
 
-test('yielded command sessions recover their exact deadline and output cursor through ordinary write_stdin', async t => {
+test("yielded command sessions recover their exact deadline and output cursor through ordinary computer.write_stdin", async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-session-recovery-'))
   await mkdir(join(directory, 'workspace'))
   const workspace = new Workspace(join(directory, 'workspace'))

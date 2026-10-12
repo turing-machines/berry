@@ -24,10 +24,13 @@ test('client retention precedes dispatch, and failed storage acknowledgements ne
     const storage = new Storage(); storage.fault = fault
     let calls = 0
     const box = new UIOutbox(storage, scope, async () => {calls++; return receipt})
-    await assert.rejects(box.submit('save', 'original', 'one'), /Storage/)
+    await assert.rejects(box.submit('machine.instance.send', 'original', 'one'), /Storage/)
     assert.equal(calls, 0)
     storage.fault = undefined
-    const reopened = new UIOutbox(storage, scope, async () => {calls++; return receipt})
+    const reopened = new UIOutbox(storage, scope, async command => {
+      assert.equal((command as {action: string}).action, 'machine.instance.send')
+      calls++; return receipt
+    })
     assert.equal((await reopened.list()).length, fault === 'before' ? 0 : 1)
     assert.equal(calls, 0, 'Reading retained requests is inert')
     if (fault === 'after') { assert.deepEqual(await reopened.retry('one'), receipt); assert.equal(calls, 1) }

@@ -16,10 +16,10 @@ export const commandProperties: Readonly<Record<string, Schema>> = {
   cwd: {...workspacePath, description: workspacePath.description + ' Omit cwd or pass an empty string to use the root.'},
 }
 
-export function processTools(processes: Processes): readonly Tool[] {
+export function processTools(installation: string, processes: Processes): readonly Tool[] {
   const exec: Tool = {
     definition: {
-      name: 'exec',
+      name: `${installation}.exec`, title: 'Execute',
       description: `Run an executable with an argument array in the workspace. Execution platform: ${processes.platform}. Node runtime: ${JSON.stringify(processes.runtime)}. Use that executable with args:["-e","JavaScript"] or a script path; the configured environment must supply it. ${processes.description} cwd defaults to the workspace root; it may be relative to that root or absolute within it. No implicit shell. Without yield_time_ms, stdin closes; commands with timeout above 30000 return a session_id after at most 1000 ms. Explicit yield_time_ms also creates a session and keeps stdin open and runs until exit, termination, its fixed timeout, output limit or host shutdown. Sessions share this computer. Inspect exitCode to judge success.`,
       input: { type: 'object', properties: {
         ...commandProperties,
@@ -31,7 +31,7 @@ export function processTools(processes: Processes): readonly Tool[] {
   }
   const stdin: Tool = {
     definition: {
-      name: 'write_stdin',
+      name: `${installation}.write_stdin`, title: 'Process input and output',
       description: 'Write exact characters to a computer process session and read bounded output after its cursor. No newline is added. Omit chars to observe; end closes stdin; terminate stops the process tree. Pass the previous cursor as after; replaying a cursor re-reads output without consuming it. Cancelling a wait leaves the owned process running until its original deadline. Configured persistent hosts authenticate the original process owner after backend restart; they never relaunch it or replay input. A missing owner leaves retained output with uncertain state. Never infer success or repeat an uncertain command. Completed journals may eventually be evicted; History retains accepted observations.',
       input: { type: 'object', properties: {
         session_id: { type: 'string', description: 'Exact session_id from the original exec response. Keep using this session until it exits; a process ID or service ID is not a session ID.' }, chars: { type: 'string', description: 'Exact text to write once, including any required newline. Omit to poll without sending input again. Repeating a previous write can repeat application effects.' }, end: { type: 'boolean', description: 'True closes stdin after this write. Use only when the process should receive end-of-input; ordinary polling does not require it.' }, terminate: { type: 'boolean', description: 'True requests termination of the owned process tree. This stops work rather than merely ending the observation wait.' },

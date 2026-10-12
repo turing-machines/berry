@@ -19,7 +19,7 @@ for (const permitted of [false, true]) test(`HTTP publication binds every export
       {id: 'caller', version: '1', definition: {name: 'caller', description: 'Publish an existing program'},
         step: ({input, calls, results}) => calls.length
           ? {state: null, consume: results.map(item => item.id), calls: [], result: results[0]!.outcome}
-          : {state: null, consume: [], calls: [{target: 'serve', args: input!}]}},
+          : {state: null, consume: [], calls: [{target: "machine.service.serve", args: input!}]}},
       {id: 'effect', version: '1', tool: {definition: {name: 'effect', description: 'Count an external operation'},
         execute: async () => ({isError: false, content: ++effects})}},
     ]
@@ -31,7 +31,7 @@ for (const permitted of [false, true]) test(`HTTP publication binds every export
       {uri: 'file:///index.html', mimeType: 'text/html', blob: Buffer.from('<!doctype html><title>Authority</title>').toString('base64')},
     ]), ['effect'])
   const id = await machine.start('caller', {name: 'Published work', root, index: 'file:///index.html'},
-    ['serve', ...(permitted ? ['effect'] : [])], {calls: 4, steps: 8, concurrency: 2, deadline: clock.now() + 10000})
+    ["machine.service.serve", ...(permitted ? ['effect'] : [])], {calls: 4, steps: 8, concurrency: 2, deadline: clock.now() + 10000})
   const result = await machine.run(id)
   if (!permitted) {
     assert.equal(result.status, 'failed', 'Knowing an exact prepared root and having serve must not grant its exported effects')

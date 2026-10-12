@@ -56,7 +56,7 @@ input:
   additionalProperties: false
 tools:
   - plan_film
-  - read_file
+  - files.read
   - inspect_edit
   - prepare_image
   - generate_image
@@ -67,8 +67,8 @@ tools:
   - video.music
   - video.probe
   - video.render
-  - get_instance_state
-  - set_instance_state
+  - machine.instance.state.read
+  - machine.instance.state.write
 next:
   select: $.output.decision
   cases:
@@ -77,7 +77,7 @@ next:
   input: $.output.request
 ---
 export default async function (input, tools) {
-  const saved = await tools.get_instance_state({key: 'project'})
+  const saved = await tools["machine.instance.state.read"]({key: 'project'})
   if (input.resume && !saved.value) throw new Error('There is no saved project to continue')
   if (!input.resume && saved.value) throw new Error('This conversation already has a project; continue it with resume:true or start a new conversation')
   if (input.resume && saved.value.pending && (saved.value.pending.kind !== 'clip' || !saved.value.pending.job?.$ref && !saved.value.pending.higgsfield))
@@ -86,7 +86,7 @@ export default async function (input, tools) {
     music: saved.value.music ?? undefined, reference: saved.value.character ?? input.reference,
     visualMode: saved.value.visualMode, musicMode: saved.value.musicMode, shots: saved.value.shots, videoProvider: saved.value.videoProvider}
   if (input.reference && !input.resume) {
-    const metadata = await tools.read_file({file: input.reference})
+    const metadata = await tools['files.read']({file: input.reference, length: 0})
     if (!metadata.mediaType?.startsWith('image/')) throw new Error('The character reference must be an image. Pass style videos in references instead.')
   }
   const plan = input.plan && (!input.references?.length || input.resume) ? input.plan
@@ -111,7 +111,7 @@ export default async function (input, tools) {
   let version = saved.version
   project.generations ??= []
   const save = async () => {
-    const updated = await tools.set_instance_state({key: 'project', version, value: project})
+    const updated = await tools["machine.instance.state.write"]({key: 'project', version, value: project})
     version = updated.version
   }
   const checkpoint = () => ({decision: 'continue', request: {brief: project.brief, resume: true}})

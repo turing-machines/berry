@@ -24,7 +24,7 @@ test('public downloads retain complete bytes, recover lost acknowledgment and re
     return {url, status: 200, headers: {'content-type': 'video/mp4'}, bytes}
   }}
   const context = access(), originalSet = context.state.set
-  const binding = downloadTool(http, {...context, state: {...context.state, set: async (...args) => {
+  const binding = downloadTool('web', http, {...context, state: {...context.state, set: async (...args) => {
     const result = await originalSet(...args)
     if (lose) {lose = false; throw Error('Lost durable write acknowledgement')}
     return result
@@ -41,7 +41,7 @@ test('public downloads retain complete bytes, recover lost acknowledgment and re
   assert.equal(output.sha256, manifest.sha256)
   assert.ok(JSON.stringify(result).length < 512, 'Large bytes stay outside the Tool result and scoped State record')
   await machine.close(); machine = await compose(path, [], 1)
-  const reopened = downloadTool(http, access()); assert.ok('tool' in reopened)
+  const reopened = downloadTool('web', http, access()); assert.ok('tool' in reopened)
   assert.deepEqual(await reopened.tool.recover!(input, call), result)
   assert.equal(reads, 1)
   await assert.rejects(reopened.tool.recover!({...input, url: 'https://different.example.com/replacement'}, call), /retained request/)
@@ -58,7 +58,7 @@ test('download refusal, cancellation and transient recovery cannot admit partial
     received++
     return {url, status, headers: {}, bytes: Buffer.from('complete')}
   }}
-  const binding = downloadTool(http, context); assert.ok('tool' in binding)
+  const binding = downloadTool('web', http, context); assert.ok('tool' in binding)
   const call: Parameters<Tool['execute']>[1] = {id: 'read', signal: AbortSignal.timeout(10000)}
   const failure = await binding.tool.execute(input, call)
   assert.equal(failure.isError, true)
@@ -69,11 +69,11 @@ test('download refusal, cancellation and transient recovery cannot admit partial
   assert.equal(received, 2)
   await assert.rejects(binding.tool.execute(input, {id: 'cancelled', signal: AbortSignal.abort()}))
   assert.equal(received, 2)
-  const guarded = downloadTool(new PublicHttp(), context); assert.ok('tool' in guarded)
+  const guarded = downloadTool('web', new PublicHttp(), context); assert.ok('tool' in guarded)
   const denied = await guarded.tool.execute({...input, url: 'http://127.0.0.1/private'}, {...call, id: 'denied'})
   assert.equal(denied.isError, true); assert.equal(denied.retry, undefined)
   assert.match(JSON.stringify(denied), /private, local/)
-  const incomplete = downloadTool({read: async () => {throw new WebError('response_incomplete', 'Incomplete response')}}, context)
+  const incomplete = downloadTool('web', {read: async () => {throw new WebError('response_incomplete', 'Incomplete response')}}, context)
   assert.ok('tool' in incomplete)
   const failed = await incomplete.tool.execute(input, {...call, id: 'partial'})
   assert.equal(failed.isError, true)
@@ -83,7 +83,7 @@ test('download refusal, cancellation and transient recovery cannot admit partial
 test('Web publishes document and retained download operations through one component', () => {
   const host = {clock: new SystemClock(), environment: {}}, record = {id: 'web', version: 0, selection: null}
   const contribution = new WebComponent(host, record).start()
-  assert.deepEqual(contribution.bindings?.map(binding => binding.id), ['web_fetch', 'web_preview'])
+  assert.deepEqual(contribution.bindings?.map(binding => binding.id), ["web.fetch", "web.preview"])
   assert.ok(contribution.bind)
-  assert.deepEqual(WebComponent.package.capabilities, ['web_fetch', 'web_preview', 'download_file', 'upload_file'])
+  assert.deepEqual(WebComponent.package.capabilities, ['{id}.fetch', '{id}.preview', '{id}.download', '{id}.upload'])
 })

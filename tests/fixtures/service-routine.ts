@@ -11,13 +11,13 @@ input:
     count: {type: integer}
   required: [service, count]
 output: {type: array, items: {}}
-tools: [connect_service, write_service, answer]
+tools: [machine.service.connect, machine.service.write, answer]
 port:
   input: true
   output: false
   limits: {messages: 2048, bytes: 8388608, pending: 128}
 ---
-export default async function(input, tools, context) { const {connection} = await tools.connect_service({id:input.service});
+export default async function(input, tools, context) { const {connection} = await tools["machine.service.connect"]({id:input.service});
   let buffer='', closed=false; const values=[];
   while(values.length < input.count) {
     const end=buffer.indexOf('\n');
@@ -30,7 +30,7 @@ export default async function(input, tools, context) { const {connection} = awai
     }
     const request=JSON.parse(buffer.slice(0,end)); buffer=buffer.slice(end+1);
     const result=await tools.answer(request); values.push(result);
-    await tools.write_service({connection,chars:JSON.stringify({result})+'\n'});
+    await tools["machine.service.write"]({connection,chars:JSON.stringify({result})+'\n'});
   }
   return values; }`},
   {path: 'answer.md', content: `---

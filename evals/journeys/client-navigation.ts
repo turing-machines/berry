@@ -111,8 +111,8 @@ export default async function run(session: DesktopSession) {
   await page.keyboard.press('Escape')
   await expect(bell).toBeFocused()
   await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained navigation draft')
-  const source = '---\nname: reminder\ndescription: Publish one literal reminder for the notification UI witness.\nlanguage: javascript\ntools: [notify]\n---\nexport default (_, tools) => tools.notify({title: "Navigation reminder", text: "A retained notification."})'
-  const preparation = await session.api.prepare(await session.api.admit(buildComposition([{path: 'reminder.md', content: source}], 'reminder', [], ['notify']), session.signal), ['notify'], session.signal)
+  const source = "---\nname: reminder\ndescription: Publish one literal reminder for the notification UI witness.\nlanguage: javascript\ntools: [machine.notification.publish]\n---\nexport default (_, tools) => tools[\"machine.notification.publish\"]({title: \"Navigation reminder\", text: \"A retained notification.\"})"
+  const preparation = await session.api.prepare(await session.api.admit(buildComposition([{path: 'reminder.md', content: source}], 'reminder', [], ["machine.notification.publish"]), session.signal), ["machine.notification.publish"], session.signal)
   const noticeExecution = await session.api.invoke(preparation.root, 'reminder', 'navigation-reminder', session.signal)
   const noticeResult = await session.wait(() => session.api.inspect(noticeExecution, session.signal), item => !!item.outcome)
   assert.equal(noticeResult.outcome!.status, 'completed')

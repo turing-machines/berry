@@ -15,11 +15,11 @@ import type {CorpusView, CorpusPage} from '../machine/retrieval.ts'
 
 test('publication preserves original Unicode spans, updates only its source and reads an actual parent result', {timeout: 60000}, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-recall-publication-'))
-  const symbolic = ['index.inspect', 'index.page', 'index.update', 'index.search', 'get_context', 'read_text_file']
+  const symbolic = ['index.inspect', 'index.page', 'index.update', 'index.search', "machine.context.read", "computer.read_text"]
   const destination = (name: string) => name.replace(/^index\./, 'retained-index.')
   const connections = (names: string[]) => Object.fromEntries(names.filter(name => name.startsWith('index.')).map(name => [name, destination(name)]))
   const permissions = symbolic.map(destination), declaration = join(directory, 'assembly.yaml')
-  await writeFile(declaration, stringify({packages: {"berry/retained-index": {version: "2"}, "berry/local-computer": {version: "2"}}, capabilities: ['get_context'], entry: null, permissions,
+  await writeFile(declaration, stringify({packages: {"berry/retained-index": {version: "2"}, "berry/local-computer": {version: "2"}}, capabilities: ["machine.context.read"], entry: null, permissions,
     limits: {calls: 64, steps: 160, concurrency: 2, timeout: 20000}}))
   const workspace = join(directory, 'workspace'); await mkdir(workspace)
   const bytes = await buildAssembly(declaration), host = await new HostComponents({workspace, state: join(directory, 'state'), environment: {}}, undefined, assemblyConfiguration(bytes)).open()
@@ -77,7 +77,7 @@ test('publication preserves original Unicode spans, updates only its source and 
 
   const fileLibrary = await buildFile(fileURLToPath(new URL('../bundles/recall/files/package.yaml', import.meta.url)), symbolic)
   await assert.rejects(prepare(fileLibrary, ['index.inspect', 'index.page', 'index.update']), /not granted/)
-  const fileRoot = await prepare(fileLibrary, ['index.inspect', 'index.page', 'index.update', 'read_text_file'])
+  const fileRoot = await prepare(fileLibrary, ['index.inspect', 'index.page', 'index.update', "computer.read_text"])
   const fileText = 'Line🫐.\n'.repeat(1200)
   await writeFile(join(workspace, 'selected.txt'), fileText)
   const file = await run(fileRoot, 'publish_file', {document: 'workspace-file', path: 'selected.txt'})
@@ -86,7 +86,7 @@ test('publication preserves original Unicode spans, updates only its source and 
   const fileItems = filePage.items.filter(item => item.passage.provenance?.document === 'workspace-file')
   assert.equal(fileItems.map(item => item.passage.text).join(''), fileText)
   const reads = machine.executions.filter(view => view.rootId === file.id).flatMap(view => view.calls)
-    .filter(call => call.target?.id === 'read_text_file')
+    .filter(call => call.target?.id === "computer.read_text")
   assert.ok(reads.length > 1, 'An actual authorized workspace reader supplies every complete bounded page')
   for (const {passage} of fileItems) assert.equal(passage.provenance!.revision,
     (reads[0]!.outcome!.content as {version: string}).version)
@@ -101,7 +101,7 @@ test('publication preserves original Unicode spans, updates only its source and 
     {path: 'caller.md', content: `---\nname: caller\ndescription: Publish a previously completed exact child result\nlanguage: javascript\ntools: [produce, publish_result]\n---\nexport default async (input, tools) => {await tools.produce({}); return tools.publish_result(input);}`},
     {path: 'produce.md', content: `---\nname: produce\ndescription: Return an explicit original test string\nlanguage: javascript\n---\nexport default () => ({text: ${JSON.stringify(original)}});`},
   ], 'caller', [], [], [{name: 'publish_result', bundle: resultLibrary, export: 'publish_result'}])
-  const callerRoot = await prepare(caller, ['index.inspect', 'index.page', 'index.update', 'get_context'])
+  const callerRoot = await prepare(caller, ['index.inspect', 'index.page', 'index.update', "machine.context.read"])
   const actual = await run(callerRoot, 'caller', {document: 'tool-result', select: '$.parent.calls[0].output.text'})
   assert.equal(actual.outcome.status, 'completed', JSON.stringify(actual))
   selected = actual.outcome.content as CorpusView

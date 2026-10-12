@@ -148,7 +148,7 @@ test('reasoning renews idle time; a later stall retries without dispatching unfi
   await until(() => [...c.clock.pending.values()].some(wait => wait.at === c.clock.now() + 30000))
   c.clock.advance(20000)
   assert.equal(c.control.view(c.id).calls[0]!.outcome, null, 'Forty seconds of active inference is not a first-data timeout')
-  c.event(first.response, {tool_calls: [{index: 0, id: 'incomplete', type: 'function', function: {name: 'write_file', arguments: '{'}}]})
+  c.event(first.response, {tool_calls: [{index: 0, id: 'incomplete', type: 'function', function: {name: "computer.write_text", arguments: '{'}}]})
   await until(() => [...c.clock.pending.values()].some(wait => wait.at === c.clock.now() + 30000))
   c.clock.advance(30000)
   await until(() => !!c.control.view(c.id).calls[0]!.retry)

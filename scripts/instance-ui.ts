@@ -31,9 +31,9 @@ name: launch
 description: Launch an application through the ordinary development Tool.
 language: javascript
 tools:
-  - start_agent
+  - machine.package.start
 ---
-export default async function(input, tools) { return tools.start_agent(input); }`}],'launch',[],['start_agent']),['start_agent'])
+export default async function(input, tools) { return tools["machine.package.start"](input); }`}],'launch',[],["machine.package.start"]),["machine.package.start"])
 const graphical = await f.machine.prepare(buildComposition([{path:'board.md',content:`---
 name: board
 description: An application with only a graphical interface.
@@ -56,11 +56,11 @@ port: {input: true, output: true, limits: {messages: 64, bytes: 8192, pending: 8
 tools: [serve]
 ---
 ${conversation ? 'Serve an explicitly attached interface. Call serve using the exact prepared root in the input, with name service_conversation, index file:///site.html and scope instance. Then report readiness.' : `export default async (input, tools, context) => {
-  await tools.serve({root: input, name: '${name}', index: 'file:///site.html', scope: 'instance'});
+  await tools["machine.service.serve"]({root: input, name: '${name}', index: 'file:///site.html', scope: 'instance'});
   context.emit('Service interface ready.');
   await context.receive();
   return 'Finished';
-}`}`}], name, [], ['serve']), ['serve', ...(conversation ? ['openrouter-haiku'] : [])])
+}`}`}], name, [], ["machine.service.serve"]), ["machine.service.serve", ...(conversation ? ['openrouter-haiku'] : [])])
 }))
 const executable = process.env.BERRY_DESKTOP_EXECUTABLE
 const presentations = !!executable && process.env.BERRY_PRESENTATION_WINDOWS === '1'
@@ -93,5 +93,5 @@ try {
   assert.deepEqual(await Promise.all(publications.slice(0,2).map(async p => (await f.machine.state!.get('user', `notes:${p.instanceId}`)).value)),
     [['graphics A'], ['conversation B']])
   assert.equal(f.requests.length, 6, 'Two explicit chat messages and one explicit service start generate; opening interfaces performs no inference')
-  console.log('PASS: one instance presentation path for launcher, external invocation and start_agent; exact attachment, no rendering inference')
+  console.log("PASS: one instance presentation path for launcher, external invocation and machine.package.start; exact attachment, no rendering inference")
 } finally {await host.close(); await f.close(); await assets?.close(); await account.close(); vault.close(); await peer.close()}

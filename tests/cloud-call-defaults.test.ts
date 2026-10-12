@@ -97,7 +97,7 @@ test('fresh default keeps voice inert until ordinary sign-in and separate exact 
   await f.account().send({action: 'select-server', version: account.server.version, origin: peer.origin}, signal())
   await f.close(); opened = await f.open(bytes)
   const permissions = new MachinePermissions(opened.machine.state!), before = await permissions.read()
-  assert.ok(before.permissions.includes('webrtc-audio.open_audio') && before.permissions.includes('cancel_call'))
+  assert.ok(before.permissions.includes('webrtc-audio.open_audio') && before.permissions.includes("machine.call.cancel"))
   assert.ok(!before.permissions.some(id => id.includes(live.revision.slice(7))))
   const signed = await f.account().send({action: 'signin', email: peer.email, password: peer.state.password}, signal()) as any
   assert.equal(signed.phase, 'connected', JSON.stringify({message: signed.message, feedback: signed.feedback, errors: peer.state.errors,
@@ -126,7 +126,7 @@ test('fresh default keeps voice inert until ordinary sign-in and separate exact 
     const api = f.client(await server.listen(), token)
     const proposal = await reviewPendingAgent(api, {installation: pending.selection.id, version: pending.selection.version}, signal())
     assert.ok(proposal.prepared && proposal.review)
-    assert.deepEqual(proposal.prepared.installation.permissions, ['webrtc-audio.open_audio', 'read_call', 'send_call', 'cancel_call', voice.descriptor.connection].sort())
+    assert.deepEqual(proposal.prepared.installation.permissions, ['webrtc-audio.open_audio', "machine.call.read", "machine.call.send", "machine.call.cancel", voice.descriptor.connection].sort())
     assert.deepEqual(opened.machine.selections.find(item => item.id === pending.selection.id), pending.selection, 'Review prepares but does not select or launch')
     assert.equal(await pendingAgentSetupStatus(api, proposal, signal()), 'pending')
     await api.applyInstallation(proposal.selection.id, proposal.selection.version, proposal.prepared.root, proposal.review.review, signal())

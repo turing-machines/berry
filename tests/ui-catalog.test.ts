@@ -38,7 +38,7 @@ test('catalog reference chips accept existing work and files without action bind
     assert.deepEqual(readUIReference(reference), reference)
   }
   for (const reference of [{kind: 'agent', id: 'create-new'}, {kind: 'instance', id: 'javascript:alert(1)'},
-    {...references[0], tool: 'start_execution'},
+    {...references[0], tool: "machine.execution.start"},
     ...['http://example.com/video.mp4', 'https://name:secret@example.com/video.mp4', 'javascript:alert(1)'].map(url => ({kind: 'file', part: {url, mediaType: 'video/mp4'}})),
     {kind: 'file', part: {raw: 'not base64', mediaType: 'text/plain'}},
     {kind: 'file', part: {url: 'https://example.com/video.mp4', mediaType: 'video'}},
@@ -63,7 +63,7 @@ test('two existing agents reuse a catalog without building or installing; action
   const first=await uiCatalogFixture();t.after(first.close)
   const published=await first.publish()
   assert.equal(published.outcome.status,'completed',JSON.stringify(published.outcome))
-  assert.deepEqual(first.machine.inspect(published.executionId).calls.map(call=>call.target?.id),['show_ui'])
+  assert.deepEqual(first.machine.inspect(published.executionId).calls.map(call=>call.target?.id),["machine.ui.publish"])
   assert.deepEqual((await first.machine.read(published.executionId)).records.filter(item=>item.direction==='output').map(item=>item.content),[{presentation:[published.source]}])
   const second=await first.publish(configuration,'second')
   assert.equal(second.outcome.status,'completed')

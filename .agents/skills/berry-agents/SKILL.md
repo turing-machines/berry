@@ -167,7 +167,7 @@ uses the ordinary defaults with no configuration call.
 Write package.yaml beside its source tree. Its directory bounds source discovery;
 no main.md is required. External Tool requirements are derived against the build
 catalog. CLI build obtains that catalog from the connected machine or
---catalog @targets.json offline. In-machine build_agent accepts
+--catalog @targets.json offline. In-machine machine.package.build accepts
 {manifest: "app/package.yaml"} with an optional manifest file version. Both use
 the same compiler and exact closure.
 

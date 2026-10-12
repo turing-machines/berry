@@ -25,10 +25,10 @@ test('a failed acquired update leaves SQLite administration usable and an explic
   const close = async () => {await owner?.close(); await machine?.close(); owner = undefined; machine = undefined}
   t.after(async () => {await close(); delete globals[key]; await rm(directory, {recursive: true, force: true})})
   const manifest = join(directory, 'assembly.yaml')
-  await writeFile(manifest, "packages: {}\ncapabilities:\n  - word-count\nentry: null\npermissions:\n  - independent.read\nlimits:\n  calls: 8\n  steps: 16\n  concurrency: 2\n  timeout: 10000\n")
+  await writeFile(manifest, "packages: {}\ncapabilities:\n  - machine.state.read\nentry: null\npermissions:\n  - independent.read\nlimits:\n  calls: 8\n  steps: 16\n  concurrency: 2\n  timeout: 10000\n")
   const assembly = await buildAssembly(manifest)
   const open = async () => {
-    owner = await new HostComponents({workspace, state: join(directory, 'machine.sqlite'), environment: {}}, undefined, {packages: [], capabilities: ['word-count']}).open()
+    owner = await new HostComponents({workspace, state: join(directory, 'machine.sqlite'), environment: {}}, undefined, {packages: [], capabilities: ['machine.state.read']}).open()
     machine = (await openAssembly(join(directory, 'machine.sqlite'), assembly, owner, {}, async () => {throw new Error('No network is authorized')}, owner.code)).machine
   }
   const admin = () => owner!.channels(machine!).find(resource => resource.name === 'components')!

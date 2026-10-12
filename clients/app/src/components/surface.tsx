@@ -55,13 +55,17 @@ export function Surface({api, source, identity, onInstance, onFile, autoOpen, co
     try { const items = await box.list(); if (current.current === box) setPending(items) }
     catch (error) { if (current.current === box) setError(error instanceof Error ? error.message : 'UI storage unavailable') }
   }, [])
-  const bridge = useCallback(async (command: unknown) => {
-    const catalog = catalogAction(command, {api, source, opened, value, machine: machine.current, current: () => machine.current, onInstance, onFile, onConversationAccess})
-    if (catalog) return catalog
+  // Draft persistence follows the original outbox, not presentation callbacks
+  // that can change while a user edits a form.
+  const dispatch = useCallback(async (command: unknown) => {
     if (!outbox) throw new Error('UI action storage is unavailable; nothing was sent')
     try { return await outbox.handle(command) }
     finally { await refresh(outbox) }
-  }, [outbox, refresh, api, opened, value?.format, value?.current, value?.instanceId, source, onInstance, onFile, onConversationAccess])
+  }, [outbox, refresh])
+  const bridge = useCallback(async (command: unknown) => {
+    const catalog = catalogAction(command, {api, source, opened, value, machine: machine.current, current: () => machine.current, onInstance, onFile, onConversationAccess})
+    return catalog ?? dispatch(command)
+  }, [dispatch, api, opened, value?.format, value?.current, value?.instanceId, source, onInstance, onFile, onConversationAccess])
   const recover = async (item: UIRequest) => {
     if (!outbox) return
     try {
@@ -162,7 +166,7 @@ export function Surface({api, source, identity, onInstance, onFile, autoOpen, co
         catch(error){setError(error instanceof Error ? error.message : 'Answer delivery is unconfirmed')}
       }} /></View>}
     {value?.interactionRequest && outbox && <View style={inline?{paddingHorizontal:14,paddingVertical:12,borderRadius:18,borderBottomLeftRadius:5,backgroundColor:color.bubbleIn}:undefined}>
-      <InteractionView key={source.surface+':'+source.revision+':'+attempt} api={api} request={value.interactionRequest} answer={value.interactionResponse?.answer} draft={bridge}
+      <InteractionView key={source.surface+':'+source.revision+':'+attempt} api={api} request={value.interactionRequest} answer={value.interactionResponse?.answer} draft={dispatch}
         disabled={!opened || !value.current || !outbox || pending.length>0}
         submit={async answer=>{await bridge({operation:'submit',action:'answer',input:answer,requestId:identity()});setError('')}} />
     </View>}

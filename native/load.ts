@@ -18,6 +18,7 @@ import {isObject} from '../utils/object.ts'
 import {sessionConnections} from './session.ts'
 import {toolReader} from './tool-reader.ts'
 import {compare} from '../utils/string.ts'
+import {callablePresentation} from '../machine/control/callable-presentation.ts'
 
 // One preparation selects external dependencies across its complete import
 // closure. Names remain authored names; authority always names actual bindings.
@@ -88,14 +89,17 @@ export function compositionLoader(management: ContextManagement, catalog: ModelC
         const reason = !allowed.has(id) ? `Outside the machine’s installation permissions: ${id}`
           : !binding ? `Required capability is unavailable: ${id}` : 'tool' in binding ? binding.tool.unavailable : undefined
         permissions.set(id, {id, title: target?.definition.title ?? target?.definition.name ?? id,
+          ...(target ? {presentation: callablePresentation(target)} : {}),
           description: target?.definition.description ?? 'Required by this bundle.', available: reason === undefined, ...(reason ? {reason} : {}),
           ...(target?.delegation === undefined ? {} : {delegation: target.delegation})})
       }
       if (source.routines.length) {
         const modelIds = new Set(catalog.bindings.map(binding => binding.id))
-        for (const binding of resources) if ('tool' in binding && allowed.has(binding.id) && !modelIds.has(binding.id) && !permissions.has(binding.id)) {
+        for (const binding of resources) if ('tool' in binding && binding.tool.definition.visibility !== 'contextual'
+          && allowed.has(binding.id) && !modelIds.has(binding.id) && !permissions.has(binding.id)) {
           const {definition, unavailable, delegation} = binding.tool
-          permissions.set(binding.id, {id: binding.id, title: definition.title ?? definition.name,
+          permissions.set(binding.id, {id: binding.id, title: definition.title ?? definition.name, optional: true,
+            presentation: callablePresentation(targetOf(binding)),
             description: 'Eligible for on-demand selection only when included in this preparation’s permissions. ' + definition.description,
             available: unavailable === undefined, ...(unavailable ? {reason: unavailable} : {}), ...(delegation === undefined ? {} : {delegation})})
         }
@@ -109,6 +113,7 @@ export function compositionLoader(management: ContextManagement, catalog: ModelC
             : catalog.resolve(routine.model, needs, allowed)
           const d = model.descriptor
           permissions.set(d.connection, {id: d.connection, title: `Model: ${d.id}`,
+            presentation: {category: 'models', group: `${d.operation} · ${d.provider} · ${d.connection}`, kind: 'tool'},
             description: `${d.provider} · ${d.operation}. The agent can send its context to this connection. Usage may incur charges.`, available: true})
           if ('session' in model) for (const id of sessionConnections(model.descriptor)) {
             const target = resources.find(binding => binding.id === id)

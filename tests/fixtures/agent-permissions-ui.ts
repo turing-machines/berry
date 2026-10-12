@@ -17,13 +17,35 @@ export async function agentPermissionsUI(page: Page, expect: typeof Expect,
     return page.getByRole('dialog', {name: 'Conversation Tool access', exact: true})
   }
   const staticAccess = await openAccess()
+  for (const name of ['Platform · ui', 'Components · extra', 'Models · generation · openrouter · openrouter-haiku', 'Internal · machine.ui'])
+    await expect(staticAccess.getByRole('heading', {name, exact: true})).toHaveCount(1)
+  const categorySearch = staticAccess.getByRole('textbox', {name: 'Search permissions', exact: true})
+  await categorySearch.fill('internal')
+  const retainedCallback = staticAccess.getByRole('checkbox', {name: 'machine.ui.update', exact: true})
+  await expect(staticAccess.getByRole('checkbox')).toHaveCount(1)
+  await expect(retainedCallback).toBeChecked()
+  // A revoked contextual grant disappears from eligible choices immediately;
+  // checking its detached checkbox state is not the postcondition.
+  await retainedCallback.click()
+  await expect(staticAccess.getByText('Current access is applied.', {exact: true})).toBeVisible()
+  await expect(retainedCallback).toHaveCount(0)
+  await categorySearch.fill('machine.instance.send')
+  await expect(staticAccess.getByRole('checkbox')).toHaveCount(0)
+  await categorySearch.fill('platform')
+  await expect(staticAccess.getByRole('checkbox')).toHaveCount(1)
+  await expect(staticAccess.getByRole('checkbox')).toBeChecked()
+  await categorySearch.fill('')
   for (const [width, columns] of [[1180, 3], [820, 2], [390, 1]] as const) {
     await page.setViewportSize({width, height: 700})
     const choices = staticAccess.getByTestId('permission-choice')
     await expect(choices.first()).toBeVisible()
     await expect.poll(() => choices.evaluateAll(nodes => {
-      const top = nodes[0]!.getBoundingClientRect().top
-      return nodes.filter(node => Math.abs(node.getBoundingClientRect().top - top) < 1).length
+      const rows = new Map<number, number>()
+      for (const node of nodes) {
+        const top = Math.round(node.getBoundingClientRect().top)
+        rows.set(top, (rows.get(top) ?? 0) + 1)
+      }
+      return Math.max(...rows.values())
     })).toBe(columns)
     const dialogBox = (await staticAccess.boundingBox())!
     if (columns > 1) expect(dialogBox.width).toBeGreaterThan(dialogBox.height)

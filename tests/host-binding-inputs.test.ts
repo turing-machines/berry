@@ -11,7 +11,7 @@ test('machine binding captures its permission ceiling before opening the host', 
   t.after(async () => {await host.close(); await machine.close()})
   const grants: string[] = []
   const binding = host.bind(machine, grants, {version: 'test', entries: () => []})
-  grants.push('get_state')
+  grants.push("machine.state.read")
   await binding
   assert.deepEqual(await host.permissions(machine), [], 'Mutation after invocation cannot add a saved host grant')
 })

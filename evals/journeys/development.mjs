@@ -255,7 +255,7 @@ function audit(path, serviceId, uploads) {
           const encoded = images.find(image => JSON.stringify(values.get(root.input)).includes(image.raw))?.raw
           assert.ok(encoded && Buffer.from(encoded, 'base64').length > 1000, 'Native input must contain actual photo bytes')
           analyzed = true
-          const persisted = calls.filter(call => call.target?.definition.name === 'set_state' && completed(call.id)?.status === 'completed')
+          const persisted = calls.filter(call => call.target?.definition.name === "machine.state.write" && completed(call.id)?.status === 'completed')
           for (const saved of persisted) writes.push({id:saved.id, value:completed(saved.id).content.value})
           chains.push({label:upload.label, execution:root.executionId, requestId:root.requestId, imageBytes:Buffer.from(encoded,'base64').length,
             model:outcome.content.metadata.model, usage:outcome.content.usage, calls:calls.map(item => ({id:item.id,name:item.target?.definition.name,status:completed(item.id)?.status}))})
@@ -264,7 +264,7 @@ function audit(path, serviceId, uploads) {
       assert.ok(analyzed, 'No real vision inference in the requested UI → process → agent chain')
     }
     for (const event of events.filter(event => event.type === 'execution.stepped')) for (const call of event.calls) {
-      if (call.target?.definition.name !== 'get_state') continue
+      if (call.target?.definition.name !== "machine.state.read") continue
       const result = events.find(value => value.type === 'call.completed' && value.callId === call.id)
       const outcome = result && values.get(result.outcome)
       if (outcome?.status === 'completed') reads.push({at:result.at,value:outcome.content.value})

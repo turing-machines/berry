@@ -20,7 +20,7 @@ or separately funded provider access.
 The pending agent retains its own original permission set. Applying machine model
 access does not add the newly discovered model to that agent. An explicit
 installation review must grant the exact model connection together with
-`webrtc-audio.open_audio`, `read_call`, `send_call` and `cancel_call`. In **All agents**, open
+`webrtc-audio.open_audio`, `machine.call.read`, `machine.call.send` and `machine.call.cancel`. In **All agents**, open
 Voice Call's **Review setup**, review the listed access and choose **Confirm setup**.
 This prepares the original selected package under precisely that access and
 selects its exact preparation; it is ready without another reopen. Cancel leaves

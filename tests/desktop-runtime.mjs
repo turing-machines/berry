@@ -32,7 +32,7 @@ try {
   assert.ok(info.executionId)
   workspace = new Workspace(join(directory, 'workspace'))
   processes = new Processes(workspace, new SystemClock(), new LocalComputerResource('computer', environment, new SystemClock()))
-  const exec = processTools(processes)[0]
+  const exec = processTools('computer', processes)[0]
   const call = { id: 'native-test', signal: AbortSignal.timeout(10000) }
   const result = await exec.execute({ command: process.execPath, args: ['-e', 'process.stdout.write(process.platform)'] }, call)
   assert.equal(result.content.stdout, process.platform)

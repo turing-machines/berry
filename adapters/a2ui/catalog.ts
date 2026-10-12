@@ -1,4 +1,5 @@
 import {immutable, type Json} from '../../machine/memory/value.ts'
+import {actionName} from '../../machine/ui/content.ts'
 
 export const catalogId = 'urn:berry:a2ui:forms:1'
 const common = 'https://a2ui.org/specification/v0_9/common_types.json#/$defs/'
@@ -14,7 +15,7 @@ const action = {
   properties:{event:{
     type:'object', required:['name'], additionalProperties:false,
     properties:{
-      name:{type:'string',pattern:'^[a-zA-Z][a-zA-Z0-9_-]{0,63}$'},
+      name:{type:'string',pattern:actionName.source},
       context:{type:'object',maxProperties:32,additionalProperties:{oneOf:[{type:['string','number','boolean','null']},path]}},
     },
   }},

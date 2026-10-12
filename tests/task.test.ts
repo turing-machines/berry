@@ -60,7 +60,7 @@ test('general task performs real tool work, retains exact goals and observations
   const catalog = new ModelCatalog([new ControlledGeneration(descriptor, model, {identity: 'controlled-model'}), choices.resolve({select: {operation: 'classification'}}, {operation: 'classification'}).resource])
   const effects = [tool(async input => {writes++; stored = input as Json; return {isError: false, content: {saved: true}}}, 'save'),
     tool(async () => ({isError: false, content: stored}), 'read')]
-  const grants = ['model', 'task_classifier', 'save', 'read', 'inspect_agent']
+  const grants = ['model', 'task_classifier', 'save', 'read', "machine.execution.observe"]
   const machine = await compose(new MemoryStore(), machine => [...catalog.bindings, ...effects,
     ...new Development(developmentAccess(machine), grants, {calls: 100, steps: 200, concurrency: 2, timeout: 30000}, new SystemClock()).bindings], 2,
     {load: compositionLoader(catalog, grants, code)})
@@ -70,7 +70,7 @@ test('general task performs real tool work, retains exact goals and observations
   const sources = [...taskSources(), {path: 'task/execute.md', content: readFileSync('bundles/task/execute.md', 'utf8')},
     {path: 'work.md', content: readFileSync('bundles/task/work.md', 'utf8')
       .replace(/tools:\n[\s\S]*?\n---\n/, 'tools:\n  - save\n  - read\n---\n').replace('{{environment}}', '').replace('{{machine_environment}}', '')}]
-  const root = await machine.prepare(buildComposition(sources, 'task', [], ['save', 'read', 'inspect_agent']), grants)
+  const root = await machine.prepare(buildComposition(sources, 'task', [], ['save', 'read', "machine.execution.observe"]), grants)
   const id = await machine.invoke(root, 'task', {goal: 'Retain exactly 42 and verify it.'}, {calls: 100, steps: 200, concurrency: 2, deadline: Date.now() + 30000})
   const outcome = await machine.run(id)
   assert.equal(outcome.status, 'completed', JSON.stringify(outcome))

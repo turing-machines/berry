@@ -262,7 +262,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
   const version = address(composition)
   const identity = (name: string): string => imports.get(name)?.binding.id ?? (scoped && names.has(name) ? `${version}/${name}` : externalNames.get(name) ?? name)
   const operationId = (key: string) => `${version}/call/${key}`
-  const granted = (name: string): readonly string[] => imports.get(name)?.permissions ?? [...(required.get(name) ?? []).map(identity),
+  const granted = (name: string): readonly string[] => imports.get(name)?.permissions ?? [...(required.get(name) ?? []).map(id => names.has(id) ? identity(id) : id),
     ...(requiredOperations.get(name) ?? []).map(operationId)]
   for (const source of sources) targets.set(source.definition.name, immutable({ id: identity(source.definition.name),
     version, kind: 'step', definition: source.definition,
@@ -338,7 +338,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
     if (!('model' in source) || !model) throw new Error('Invalid native routine implementation')
     if ('session' in model) return new SessionRoutine(immutable({...source, instructions: instructions!}), model, composition,
       offeredNames(source).map(id => ({target: targets.get(id)!, permissions: granted(id), ...connection(source, id), ...(imports.has(id) || externalNames.has(id) ? {name: id} : {})})),
-      granted(source.definition.name), identity(source.definition.name), targets.get(model.descriptor.connection)!, targets.get('read_call')!, targets.get('send_call')!, targets.get('cancel_call'))
+      granted(source.definition.name), identity(source.definition.name), targets.get(model.descriptor.connection)!, targets.get("machine.call.read")!, targets.get("machine.call.send")!, targets.get("machine.call.cancel"))
     return new ModelRoutine(management, immutable({ ...source, instructions: instructions! }), model, composition,
     offeredNames(source).map(id => ({ target: targets.get(id)!, permissions: granted(id), ...connection(source, id), ...(imports.has(id) || externalNames.has(id) ? { name: id } : {}) })),
     granted(source.definition.name), policies.get(source.definition.name), source.compaction?.summary
@@ -357,8 +357,8 @@ export function composeRoutines(management: ContextManagement, definitions: read
       return presentation ? [{target: targets.get(name)!, presentation}] : []
     })
     if (!declarations.length) return routine
-    if (!toolNames(source).includes('show_ui')) throw new Error('Connection presentation requires an explicit show_ui catalog grant')
-    const capability=targets.get('show_ui')!,binding=external.find(binding=>address(targetOf(binding))===address(capability))
+    if (!toolNames(source).includes("machine.ui.publish")) throw new Error("Connection presentation requires an explicit machine.ui.publish catalog grant")
+    const capability=targets.get("machine.ui.publish")!,binding=external.find(binding=>address(targetOf(binding))===address(capability))
     const content=binding && 'tool' in binding ? binding.tool.content : undefined
     const catalogIndex=content?.get(content.root)
     if(!isObject(catalogIndex) || !Array.isArray(catalogIndex.formats))throw new Error('Connection presentation requires captured UI catalog documentation')

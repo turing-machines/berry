@@ -44,9 +44,9 @@ const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {o
 }, selected)
 const paths = ['tests/fixtures/communication/main.md', 'tests/fixtures/communication/developer.md',
   ...['route', 'routing/choice', 'messaging'].map(name => `bundles/assistant/${name}.md`)]
-const bytes = buildComposition(paths.map(path => ({path, content: readFileSync(path, 'utf8')})), 'coordinator', ['developer'], [...communicationNames, 'get_context', 'get_machine'])
+const bytes = buildComposition(paths.map(path => ({path, content: readFileSync(path, 'utf8')})), 'coordinator', ['developer'], [...communicationNames, "machine.context.read", "machine.catalog.read"])
 writeFileSync(join(directory, 'composition.bundle'), bytes)
-const graph = importBundle(bytes), grants = [...communicationNames, 'get_context', 'get_machine', ...selected, 'coordinator', 'developer', 'route_request', 'route_choice']
+const graph = importBundle(bytes), grants = [...communicationNames, "machine.context.read", "machine.catalog.read", ...selected, 'coordinator', 'developer', 'route_request', 'route_choice']
 const limits = {calls: 512, steps: 2048, concurrency: 4, deadline: Date.now() + 3600000}
 let machine!: Machine, communication!: Communication, native!: BoundComposition, host: Host | undefined, api!: Api, coordinator!: string
 const results: Record<string, unknown>[] = []
@@ -160,7 +160,7 @@ try {
     [5, 'In Nimbus, add spaced repetition to the vocabulary trainer.'],
   ] as const) await send(`followup-${projects[index]![0]}`, request, async before => {
     assert.equal(peers().length, 8)
-    const deliveries = calls().filter(call => !before.has(call.id) && call.target?.id === 'send_message')
+    const deliveries = calls().filter(call => !before.has(call.id) && call.target?.id === "machine.execution.send")
     assert.equal(deliveries.length, 1)
     const input = await payload(deliveries[0]!) as {execution: string; content: Json}
     assert.equal(input.execution, ids[index]); assert.equal(input.content, request)
@@ -168,7 +168,7 @@ try {
   })
   await send('ambiguous', 'Make the interface prettier in one of those applications.', async before => {
     assert.equal(peers().length, 8)
-    const actions = calls().filter(call => !before.has(call.id) && ['send_message', 'start_execution'].includes(call.target?.id ?? ''))
+    const actions = calls().filter(call => !before.has(call.id) && ["machine.execution.send", "machine.execution.start"].includes(call.target?.id ?? ''))
     assert.equal(actions.length, 0, 'Ambiguity must not cause delivery')
     const route = calls().find(call => !before.has(call.id) && call.target?.id === 'route_request')
     assert.equal((route?.outcome?.content as {decision: string})?.decision, 'clarify')
@@ -178,7 +178,7 @@ try {
   await Promise.all(ids.map((id, index) => api.send(id, {id: `parallel-${index}`,
     content: `For ${projects[index]![0]}, summarize the next design action in one sentence.`}, AbortSignal.timeout(30000))))
   await send('local-question-during-eight-parallel-tasks', 'What is seven times eight? Answer here; do not send this to another agent.', async before => {
-    assert.equal(calls().filter(call => !before.has(call.id) && ['send_message', 'start_execution'].includes(call.target?.id ?? '')).length, 0)
+    assert.equal(calls().filter(call => !before.has(call.id) && ["machine.execution.send", "machine.execution.start"].includes(call.target?.id ?? '')).length, 0)
     const records = await readPort(coordinator)
     const start = records.findIndex(record => record.id === 'local-question-during-eight-parallel-tasks')
     assert.ok(records.slice(start + 1).some(record => {
@@ -195,7 +195,7 @@ try {
   await send('explicit-recipient', `Send exactly "Add export" to execution ${ids[2]}, then acknowledge delivery.`, async before => {
     const fresh = calls().filter(call => !before.has(call.id))
     assert.equal(fresh.filter(call => call.target?.id === 'route_choice').length, 0, 'Explicit delivery bypasses semantic selection')
-    const delivery = fresh.find(call => call.target?.id === 'send_message')!
+    const delivery = fresh.find(call => call.target?.id === "machine.execution.send")!
     assert.ok(delivery)
     const input = await payload(delivery) as {execution: string; content: Json}
     assert.equal(input.execution, ids[2]); assert.equal(input.content, 'Add export')
@@ -221,7 +221,7 @@ try {
   const notifications = (await readPort(coordinator)).filter(record => record.direction === 'input' && record.source)
   assert.ok(notifications.length >= 10)
   assert.equal(new Set(notifications.map(record => record.id)).size, notifications.length)
-  const inspections = await Promise.all(calls().filter(call => call.target?.id === 'inspect_execution').map(payload)) as {execution: string; sequence?: number}[]
+  const inspections = await Promise.all(calls().filter(call => call.target?.id === "machine.execution.inspect").map(payload)) as {execution: string; sequence?: number}[]
   let deliveredResponses = 0
   for (const id of ids) for (const record of await readPort(id)) {
     if (record.direction !== 'output' || (record.content as {type?: string})?.type !== 'response.completed') continue

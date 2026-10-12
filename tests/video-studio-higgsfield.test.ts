@@ -24,12 +24,12 @@ test(`Higgsfield film uses captured resources and original jobs: ${scenario}`, {
 name: witness
 description: Create, inspect and continue one exact film inside its original instance.
 language: javascript
-tools: [video_studio, revise_shot, get_instance_state]
+tools: [video_studio, revise_shot, machine.instance.state.read]
 ---
 export default async (input, tools) => {
   let first = null, error = null, continued = null, recoveryError = null, revised = null;
   try {first = await tools.video_studio(input)} catch (failure) {error = String(failure)}
-  const held = (await tools.get_instance_state({key: 'project'})).value;
+  const held = (await tools["machine.instance.state.read"]({key: 'project'})).value;
   if (error && held) {
     try {continued = await tools.video_studio({brief: input.brief, resume: true})} catch (failure) {recoveryError = String(failure)}
   }
@@ -106,13 +106,13 @@ export default async (input, tools) => {
       return wire({result: {structuredContent: output, isError: false}})
     })
     const bindings = [...instanceTools(machine), mcp,
-      ...(scenario === 'missing-upload' ? [] : [tool('upload_file', input => {
+      ...(scenario === 'missing-upload' ? [] : [tool("web.upload", input => {
         assert.ok(input.file.$ref)
         if (['unknown-upload', 'recovered-upload', 'mismatched-upload'].includes(scenario)
-          && calls.filter(name => name === 'upload_file').length === 1) throw Error('Upload reply lost after original dispatch')
+          && calls.filter(name => name === "web.upload").length === 1) throw Error('Upload reply lost after original dispatch')
         return {accepted: true, status: 200}
       })]),
-      tool('download_file', async input => {
+      tool("web.download", async input => {
         if (input.url === 'https://media.example.com/original.png') {
           if (scenario === 'unknown-upload') throw Error('Original uploaded object is still unavailable')
           return {file: await file('observed-original-upload'), mediaType: 'image/png', bytes: 100,
@@ -120,7 +120,7 @@ export default async (input, tools) => {
         }
         return {file: await file(input.url), mediaType: 'video/mp4'}
       }),
-      tool('read_file', () => ({mediaType: 'image/png', filename: 'frame.png', bytes: 100, sha256: 'sha256:' + 'a'.repeat(64)})),
+      tool("files.read", () => ({mediaType: 'image/png', filename: 'frame.png', bytes: 100, sha256: 'sha256:' + 'a'.repeat(64)})),
       tool('plan_film', () => {throw Error('Supplied plan must remain exact')}),
       tool('prepare_image', input => ({request: input})), tool('generate_image', async () => ({file: await file('generated-frame-' + calls.length)})),
       tool('video.clip', () => {throw Error('Higgsfield selection cannot fall back to another provider')}),
@@ -152,7 +152,7 @@ export default async (input, tools) => {
   } else if (scenario === 'unknown-upload' || scenario === 'mismatched-upload') {
     assert.ok(value.error); assert.ok(value.recoveryError)
     assert.equal(value.held.pending.higgsfield.phase, 'uploading')
-    assert.equal(calls.filter(name => name === 'upload_file').length, 1)
+    assert.equal(calls.filter(name => name === "web.upload").length, 1)
     assert.equal(calls.filter(name => name === 'provider:media_confirm').length, 0)
     assert.equal(requests.length, 0); assert.equal(renders.length, 0)
   } else if (scenario === 'recovered-upload') {
@@ -161,13 +161,13 @@ export default async (input, tools) => {
     assert.ok(value.continued); assert.equal(value.continued.project.pending, null)
     assert.equal(requests.length, 2); assert.equal(renders.length, 1)
     // One uncertain PUT for the first shot, one ordinary PUT for the second.
-    assert.equal(calls.filter(name => name === 'upload_file').length, 2)
+    assert.equal(calls.filter(name => name === "web.upload").length, 2)
     assert.equal(calls.filter(name => name === 'provider:media_upload').length, 2)
     assert.equal(calls.filter(name => name === 'provider:media_confirm').length, 2)
   } else if (['final-input-preview', 'foreign-job', 'foreign-model'].includes(scenario)) {
     assert.ok(value.error); assert.ok(value.recoveryError)
     assert.equal(requests.length, 1); assert.equal(value.held.pending.higgsfield.jobId, 'original-job-1')
-    assert.equal(calls.filter(name => name === 'download_file').length, 0)
+    assert.equal(calls.filter(name => name === "web.download").length, 0)
     assert.equal(renders.length, 0)
   } else if (scenario === 'failed-job') {
     assert.ok(value.error); assert.ok(value.recoveryError)
@@ -183,7 +183,7 @@ export default async (input, tools) => {
     assert.ok(value.error); assert.ok(value.recoveryError)
     assert.equal(value.held.pending.higgsfield.phase, 'prepared')
     assert.equal(requests.length, 0); assert.equal(renders.length, 0)
-    assert.equal(calls.filter(name => name === 'upload_file').length, 1)
+    assert.equal(calls.filter(name => name === "web.upload").length, 1)
     assert.equal(quotes.length, scenario === 'preset-repeated' ? 3 : 2, 'No unbounded recommendation loop')
   } else if (scenario === 'credit-cap') {
     assert.ok(value.error); assert.ok(value.recoveryError)
@@ -203,7 +203,7 @@ export default async (input, tools) => {
       assert.deepEqual(renders[0].shots[1], renders[1].shots[1])
       assert.notDeepEqual(renders[0].shots[0].file, renders[1].shots[0].file)
     }
-    assert.equal(calls.filter(name => name === 'upload_file').length, images ? requests.length : 0)
+    assert.equal(calls.filter(name => name === "web.upload").length, images ? requests.length : 0)
     if (scenario.startsWith('preset')) {
       for (const request of requests) {
         assert.equal(request.params.declined_preset_id, 'original-preset')

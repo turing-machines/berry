@@ -1,6 +1,7 @@
 import type { StepHandler } from '../../machine/control/step.ts'
 import type { ToolDefinition } from '../../machine/control/tool-definition.ts'
 
+// Controlled host Step witness, supplied explicitly by its test.
 export const definition: ToolDefinition = {
   name: 'text-report', description: 'Report the word count of the supplied text.', input: { type: 'string' },
 }

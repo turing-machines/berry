@@ -38,8 +38,8 @@ export class UIResponses {
     if(!call?.dispatched || call.target?.kind!=='tool' || complete && caller.id!==executionId)throw new UIRefusal('UI response is outside its recorded producer')
     const permissions=executionPermissions(accepted)
     const generation=readModelGeneration(await this.machine.describeState(accepted))
-    const capability=generation.tools.find(item=>item.kind==='tool' && item.id==='show_ui')
-    if(call.target.id!==generation.connection || !capability || !permissions.includes('show_ui'))throw new UIRefusal('This response has no matching installed UI output contract')
+    const capability=generation.tools.find(item=>item.kind==='tool' && item.id==="machine.ui.publish")
+    if(call.target.id!==generation.connection || !capability || !permissions.includes("machine.ui.publish"))throw new UIRefusal('This response has no matching installed UI output contract')
     const available=this.capabilities.some(item=>address(capability)===address(item))
     if(!complete && call.outcome?.status==='completed' && caller.outcome?.status==='completed' && caller.calls.at(-1)?.id===callId){
       const response=readGeneration(call.outcome.content)
@@ -62,7 +62,7 @@ export class UIResponses {
     const state=await this.machine.describeState(accepted)
     const ui=isObject(state) && isObject(state.ui)?state.ui:undefined
     if(!ui || !Array.isArray(ui.targets) || !ui.targets.some(target=>address(target)===address(call.target))
-      || !isObject(ui.capability) || ui.capability.kind!=='tool' || ui.capability.id!=='show_ui')throw new UIRefusal('Presentation has no captured producer contract')
+      || !isObject(ui.capability) || ui.capability.kind!=='tool' || ui.capability.id!=="machine.ui.publish")throw new UIRefusal('Presentation has no captured producer contract')
     const capability=ui.capability as Target
     const permissions=executionPermissions(accepted)
     if(!capability || !permissions.includes(capability.id))throw new UIRefusal('Presentation has no captured UI grant')

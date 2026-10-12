@@ -1,0 +1,4 @@
+kind: library
+name: berry/word-count
+version: "1"
+exports: [word-count]

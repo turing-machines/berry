@@ -62,8 +62,8 @@ try {
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
     const url = `http://127.0.0.1:${(server.address() as {port: number}).port}/`
     const browser = await new PlaywrightBrowserResource('browser', {workspace: path, profile: join(path, 'profile'), headless: true, environment: {PATH: process.env.PATH ?? ''}}).open()
-    const tools = [...browser.tools, ...fileTools(workspace)].filter(tool => ['browser_navigate', 'browser_snapshot', 'browser_click',
-      'browser_console_messages', 'browser_network_requests', 'browser_network_request', 'read_text_file', 'edit_file', 'write_file', 'list_directory'].includes(tool.definition.name))
+    const tools = [...browser.tools, ...fileTools('computer', workspace)].filter(tool => ["browser.navigate", "browser.snapshot", "browser.click",
+      "browser.console_messages", "browser.network_requests", "browser.network_request", "computer.read_text", "computer.edit_text", "computer.write_text", "computer.list_directory"].includes(tool.definition.name))
     const bindings = tools.map(tool => ({id: tool.definition.name, version: tool.definition.name.startsWith('browser_') ? browser.version : workspace.version, tool}))
     const grants = [connection, ...bindings.map(binding => binding.id)]
     const machine = await compose(join(directory, item.name + '.sqlite'), [...catalog.bindings, ...bindings], 1, {load: compositionLoader(catalog, grants)})
@@ -85,10 +85,10 @@ Complete the user's requested site repair. Observe the broken behavior in the br
       outcome = await machine.run(id)
       assert.equal((outcome as {status: string}).status, 'completed', JSON.stringify(outcome))
       const calls = machine.inspect(id).calls
-      assert.ok(calls.some(call => call.target?.id === 'browser_navigate' && call.outcome?.status === 'completed'))
+      assert.ok(calls.some(call => call.target?.id === "browser.navigate" && call.outcome?.status === 'completed'))
       const observed = calls.filter(call => call.target?.id.startsWith('browser_')).map(call => JSON.stringify(call.outcome)).join('\n')
       assert.match(observed, item.name === 'exception' ? /formatLabel/ : item.name === 'network' ? /404/ : /renderSaved/)
-      if (item.name === 'network') assert.ok(calls.some(call => call.target?.id === 'browser_network_request'
+      if (item.name === 'network') assert.ok(calls.some(call => call.target?.id === "browser.network_request"
         && call.outcome?.status === 'completed' && JSON.stringify(call.outcome.content).includes('Missing resource. Available data: data.json')))
       assert.equal(writes, item.name === 'mutation' ? 1 : 0)
       await page.goto(url)

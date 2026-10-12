@@ -24,7 +24,7 @@ type RoutingCall = {id: string; childId?: string | null; target?: {definition: {
 // original route owns selection and delivery; re-entry may only read its receipt.
 export function assertRoutingOwnership(executions: readonly {id: string; calls: readonly RoutingCall[]}[], calls: readonly RoutingCall[]) {
   const owners = new Map(executions.flatMap(execution => execution.calls.map(call => [call.id, execution.id])))
-  const deliveries = calls.filter(call => ['start_execution', 'send_message'].includes(call.target?.definition.name ?? ''))
+  const deliveries = calls.filter(call => ["machine.execution.start", "machine.execution.send"].includes(call.target?.definition.name ?? ''))
   assert.equal(deliveries.length, 1, 'One original delivery, including failed attempts')
   const routes = calls.filter(call => call.target?.definition.name === 'route_request')
   const admitted = routes.filter(call => call.childId === owners.get(deliveries[0]!.id))
@@ -38,7 +38,7 @@ export function assertRoutingOwnership(executions: readonly {id: string; calls: 
     assert.deepEqual(repeated.outcome, original.outcome, 'Re-entry must retain the original exact receipt')
     const observation = executions.find(execution => execution.id === repeated.childId)
     assert.ok(observation && observation.calls.length > 0
-      && observation.calls.every(call => call.target?.definition.name === 'get_context'),
+      && observation.calls.every(call => call.target?.definition.name === "machine.context.read"),
     'Re-entry may only observe the original routing result')
   }
 }

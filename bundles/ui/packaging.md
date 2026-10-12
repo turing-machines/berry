@@ -3,7 +3,7 @@ name: ui.packaging
 description: Package preauthored interface offers in an explicitly requested agent or library.
 ---
 For a graphical interface offered by an installed composition, declare it during
-`build_agent` with `interfaces:[{name:"diary",title:"My diary",fallback:"Read and
+`machine.package.build` with `interfaces:[{name:"diary",title:"My diary",fallback:"Read and
 save entries",format:"html",index:"file:///index.html",entry:"assistant",
 actions:[{name:"save",entry:"save_entry",uses:128,
 limits:{calls:16,steps:48,concurrency:1,timeout:30000}}]}]`.

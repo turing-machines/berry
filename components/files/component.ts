@@ -8,8 +8,8 @@ import {isObject} from '../../utils/object.ts'
 // An independently selected workspace capability. It adds no process authority,
 // persistent inventory or new storage owner and preserves Computer's package.
 export class FileContentComponent extends Component<ComponentContribution> {
-  static readonly package = {id: 'files', revision: '2', dependencies: [], capabilities: ['retain_file', 'read_file', 'export_file', 'inspect_file'],
-    presentation: {name: 'Berry Retained Files', description: 'Retain, inspect, read and restore large workspace files through scoped Content references.', publisher: 'Berry', version: '2', family: 'files'}}
+  static readonly package = {id: 'files', revision: '3', dependencies: [], capabilities: ['{id}.retain', '{id}.read', '{id}.export'],
+    presentation: {name: 'Berry Retained Files', description: 'Retain, read and publish workspace files through scoped Content references.', publisher: 'Berry', version: '3', family: 'files'}}
   readonly #host: ComponentHost
   constructor(host: ComponentHost, record: ComponentRecord) {
     super(record.id)
@@ -22,7 +22,7 @@ export class FileContentComponent extends Component<ComponentContribution> {
     if (!workspace) throw new Error('Retained Files requires a workspace')
     return {bind: ({content}) => {
       if (!content.retain) throw new Error('Retained Files requires incremental Content admission')
-      return {value: {bindings: retainedFileTools(workspace, content.retain.bind(content))}}
+      return {value: {bindings: retainedFileTools(this.id, workspace, content.retain.bind(content))}}
     }}
   }
 }

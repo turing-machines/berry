@@ -1,6 +1,6 @@
 ---
 name: record_transcribe
-description: Record once through microphone.record and transcribe retained segments through the shared finite ASR library while recording continues. Supply an exact Device reference, PCM duration, bounded inference parallelism, unread-record threshold and explicit gap policy. Output contains ordered segment observations and a final bounded report, not an asserted continuous transcript. Cancellation stops attached work. A backlog or inference failure requests source stop without retrying either operation. Configure microphone and audio independently; grant read_call and send_call for this invocation's own call ports.
+description: Record once through microphone.record and transcribe retained segments through the shared finite ASR library while recording continues. Supply an exact Device reference, PCM duration, bounded inference parallelism, unread-record threshold and explicit gap policy. Output contains ordered segment observations and a final bounded report, not an asserted continuous transcript. Cancellation stops attached work. A backlog or inference failure requests source stop without retrying either operation. Configure microphone and audio independently; grant machine.call.read and machine.call.send for this invocation's own call ports.
 language: javascript
 tools:
   - microphone.record:

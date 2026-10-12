@@ -80,11 +80,11 @@ export default scenario({id: 'machine-routing', version: '2', boundary: 'api', m
             updates: [{kind: 'message', content: {type: 'response.completed', response: {content: plan}}}], wait: true}
         }})
       const peers = [peer('atlas', 'Plan application projects and revise their plans'), peer('lyra', 'Translate text into other languages'), peer('iris', 'Create and revise original visual music films')]
-      const grants = [...communicationNames, 'get_context', 'get_machine', descriptor.connection, modelDefaults.classification, ...peers.map(p => p.id), 'route_request', 'route_choice']
+      const grants = [...communicationNames, "machine.context.read", "machine.catalog.read", descriptor.connection, modelDefaults.classification, ...peers.map(p => p.id), 'route_request', 'route_choice']
       const policy = parse(front!)
       policy.model = {select: {operation: 'generation', interaction: descriptor.interaction}, max_output_tokens: 8192,
         ...(descriptor.settings.properties?.effort?.enum?.includes('low') ? {effort: 'low'} : {})}
-      policy.tools = ['get_machine', 'route_request', 'list_executions', 'inspect_execution', 'subscribe_execution', 'unsubscribe_execution']
+      policy.tools = ["machine.catalog.read", 'route_request', "machine.execution.list", "machine.execution.inspect", "machine.execution.subscribe", "machine.execution.unsubscribe"]
       const bytes = buildComposition([{path: 'main.md', content: '---\n' + stringify(policy) + '---\n' + body}, ...routing], 'assistant', [], grants)
       await context.evidence.save('subjects/' + descriptor.connection, bytes, 'application/json')
       const graph = importBundle(bytes), memory = new Memory()
@@ -117,12 +117,12 @@ export default scenario({id: 'machine-routing', version: '2', boundary: 'api', m
             assert.ok(Date.now() < limits.deadline, 'Connection deadline reached; original turn will not be replayed')
             const added = machine!.executions.flatMap(v => v.calls).filter(c => !before.has(c.id))
             if (view.waitingInput && added.some(c => c.target?.id === descriptor.connection && c.outcome)) {
-              const deliveries = added.filter(c => ['start_execution', 'send_message'].includes(c.target?.definition.name ?? '')
+              const deliveries = added.filter(c => ["machine.execution.start", "machine.execution.send"].includes(c.target?.definition.name ?? '')
                 && c.outcome?.status === 'completed')
               assert.equal(deliveries.length, expected === 'clarify' ? 0 : 1, 'Exactly the requested delivery; clarification sends no work')
               if (expected !== 'clarify') {
                 const call = deliveries[0]!, args = await machine!.value(call.args!) as {input?: Json; content?: Json}
-                assert.equal(call.target!.definition.name, expected === 'start' ? 'start_execution' : 'send_message')
+                assert.equal(call.target!.definition.name, expected === 'start' ? "machine.execution.start" : "machine.execution.send")
                 const route = added.find(c => c.target?.definition.name === 'route_request' && c.outcome?.status === 'completed')!
                 const handoff = await machine!.value(route.args!) as {message: string}
                 assertSemanticDelivery(args[expected === 'start' ? 'input' : 'content'], handoff.message, content)

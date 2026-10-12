@@ -40,9 +40,9 @@ export async function continueAt(tools, point) {
 // The exact recorded outcome of one call of the caller, found by its ID from
 // the caller's own notification; the bare list carries identities only.
 export async function callOutcome(tools, id) {
-  const list = await tools.get_context({select: ['$.parent.calls']})
+  const list = await tools["machine.context.read"]({select: ['$.parent.calls']})
   const index = list.values['$.parent.calls'].findIndex(call => call.id === id)
   if (index < 0) throw new Error(`No call ${id} in the calling conversation. Pass the callId of the develop, resume or handoff result that ended at a checkpoint.`)
   const path = `$.parent.calls[${index}].outcome`
-  return (await tools.get_context({select: [path]})).values[path]
+  return (await tools["machine.context.read"]({select: [path]})).values[path]
 }

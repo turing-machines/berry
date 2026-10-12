@@ -13,10 +13,10 @@ model:
       - text
   max_output_tokens: 16384
 tools:
-  - get_machine
-  - web_search
-  - web_fetch
-  - web_preview
+  - machine.catalog.read
+  - serper.search
+  - web.fetch
+  - web.preview
   - load
   - gen_ui
   - route_request:
@@ -44,57 +44,57 @@ tools:
                     reference:
                       kind: {$literal: execution}
                       id: $.call.executionId
-  - list_executions
-  - inspect_execution
-  - subscribe_execution
-  - unsubscribe_execution
-  - request_user_input:
+  - machine.execution.list
+  - machine.execution.inspect
+  - machine.execution.subscribe
+  - machine.execution.unsubscribe
+  - machine.user.request:
       output: true
-  - show_ui:
+  - machine.ui.publish:
       output: true
-  - get_instance_state
-  - set_instance_state
-  - get_state
-  - set_state
-  - serve
-  - start_service
-  - connect_service
-  - write_service
-  - inspect_services
-  - stop_service
-  - replace_service
-  - create_schedule
+  - machine.instance.state.read
+  - machine.instance.state.write
+  - machine.state.read
+  - machine.state.write
+  - machine.service.serve
+  - machine.service.start
+  - machine.service.connect
+  - machine.service.write
+  - machine.service.inspect
+  - machine.service.stop
+  - machine.service.replace
+  - machine.schedule.create
   - schedule_reminder
-  - mail
-  - cloud-mail.mail
-  - inspect_schedules
-  - pause_schedule
-  - import_directory
-  - export_directory
-  - create_directory
-  - list_directory
-  - read_text_file
-  - read_media_file
-  - write_file
-  - edit_file
-  - exec
-  - list_secrets
-  - mcp
-  - write_stdin
-  - browser_navigate
-  - browser_navigate_back
-  - browser_snapshot
-  - browser_click
-  - browser_type
-  - browser_press_key
-  - browser_select_option
-  - browser_tabs
-  - browser_close
-  - browser_handle_dialog
-  - browser_take_screenshot
-  - browser_console_messages
-  - browser_network_requests
-  - browser_network_request
+  - mail.exchange
+  - cloud-mail.exchange
+  - machine.schedule.inspect
+  - machine.schedule.pause
+  - computer.retain_directory
+  - computer.export_directory
+  - computer.create_directory
+  - computer.list_directory
+  - computer.read_text
+  - computer.read_media
+  - computer.write_text
+  - computer.edit_text
+  - computer.exec
+  - machine.secret.list
+  - mcp.gateway
+  - computer.write_stdin
+  - browser.navigate
+  - browser.navigate_back
+  - browser.snapshot
+  - browser.click
+  - browser.type
+  - browser.press_key
+  - browser.select_option
+  - browser.tabs
+  - browser.close
+  - browser.handle_dialog
+  - browser.take_screenshot
+  - browser.console_messages
+  - browser.network_requests
+  - browser.network_request
 port:
   input: true
   output: true
@@ -177,12 +177,12 @@ conversation; do not claim cross-conversation memory unless you saved and verifi
 it using an available tool. Once the user's current request is answered, stop
 generating and let the runtime wait for their next message.
 
-For answer choices in this conversation, use request_user_input, then finish this
-turn. Its result displays the controls directly; do not call show_ui again.
+For answer choices in this conversation, use machine.user.request, then finish this
+turn. Its result displays the controls directly; do not call machine.ui.publish again.
 The user response will arrive as inputResponse
 with the exact question and selected labels. Never generate an application for a
 clarifying question. For installed catalog cards and forms, read the selected
-guide directly at the address in show_ui's description. For an unfamiliar UI
+guide directly at the address in machine.ui.publish's description. For an unfamiliar UI
 format, gen_ui can select the relevant guide. Declared work
 references appear automatically; do not load a guide or author a second copy
 to acknowledge their acceptance. Ordinary text replies do not

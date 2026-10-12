@@ -54,7 +54,7 @@ export default scenario({id:'routing-team',version:'5',boundary:'api',modelMode:
     const budget=String(context.input.budgetUSD);assert.ok(Number(budget)>0&&Number(budget)<=.1)
     const clock=new SystemClock(),code=new JavaScript(),requests:any[]=[],cases:any[]=[],timeline:any[]=[]
     const gates=new Map(team.map(item=>[item.name,Promise.withResolvers<void>()])),busy=new Map<string,string>()
-    const grants=[...communicationNames,'get_context','get_machine','show_ui','team-hold','team-driver',modelDefaults.classification,'route_request','route_choice']
+    const grants=[...communicationNames,"machine.context.read","machine.catalog.read","machine.ui.publish",'team-hold','team-driver',modelDefaults.classification,'route_request','route_choice']
     let communication!:Communication,ui!:UIHost,usage!:Usage,mainPermissions:readonly string[]=[],routingArgs:any={}
     const provider=new OpenRouterComponent(),capacity=finiteReserve(describeModels([provider],[modelDefaults.classification]).models[0]!)!
     assert.ok(capacity&&Number(capacity.usd)<=Number(budget),'Worst-case classifier exposure must fit the explicit allowance')
@@ -151,7 +151,7 @@ export default scenario({id:'routing-team',version:'5',boundary:'api',modelMode:
         :decision?.decision==='continue'&&decision.executionId===recipient&&deliveries.length===1&&deliveries[0]!.execution===recipient
       if(starting&&correct)ids.set(item.name,decision.executionId)
       const value={id:'team-'+item.name,routeCallId:route.id,project:item.project,request:input,expectedExecution:recipient??null,expectedAgent:item.name,decision,deliveries,passed:correct,
-        elapsedMs:Date.now()-at,activeWork:busy.size,classifierCalls:classification.length,sendCalls:calls.filter(call=>call.target?.definition.name==='send_message').length}
+        elapsedMs:Date.now()-at,activeWork:busy.size,classifierCalls:classification.length,sendCalls:calls.filter(call=>call.target?.definition.name==="machine.execution.send").length}
       cases.push(value);await context.evidence.json('cases/'+item.name,value)
       if(!starting)assert.equal(new Set(busy.values()).size,10,'Routing must leave all ten original worker identities active')
     }

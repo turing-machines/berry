@@ -20,6 +20,9 @@ export type Schema = Readonly<{
 export type ToolDefinition = Readonly<{
   name: string
   title?: string
+  // Context-bound callbacks are inspectable but are not ordinary permission
+  // suggestions. Their owner still validates the accepted context on invocation.
+  visibility?: 'contextual'
   description: string
   // Omitted: absent input or any JSON value. Declared: a matching value is required.
   input?: Schema
@@ -31,7 +34,7 @@ export type ToolDefinition = Readonly<{
 // them distinguishable from storage failures with an uncertain acceptance.
 export class InvalidParams extends Error {}
 
-export const definitionFields = Object.freeze(['name', 'title', 'description', 'input', 'output'])
+export const definitionFields = Object.freeze(['name', 'title', 'visibility', 'description', 'input', 'output'])
 export const schemaTypes = Object.freeze(['string', 'number', 'integer', 'boolean', 'null', 'array', 'object'] as const)
 export function schemaKeywords(type?: Schema['type']): readonly string[] {
   return ['type', 'description', 'const', 'enum', 'oneOf', ...(type === 'object'
@@ -46,6 +49,7 @@ export function validateDefinition(definition: ToolDefinition): void {
   }
   if (typeof definition.description !== 'string') throw new Error('Tool description is required and must be a string')
   if (definition.title !== undefined && (typeof definition.title !== 'string' || !definition.title.trim() || definition.title.length > 256)) throw new Error('Tool title must contain 1–256 characters')
+  if (definition.visibility !== undefined && definition.visibility !== 'contextual') throw new Error('Tool visibility must be contextual when declared')
   if (Object.keys(definition).some(key => !definitionFields.includes(key))) {
     throw new Error(`Unsupported tool definition field: ${Object.keys(definition).filter(key => !definitionFields.includes(key)).join(', ')}. Allowed fields: ${definitionFields.join(', ')}.`)
   }

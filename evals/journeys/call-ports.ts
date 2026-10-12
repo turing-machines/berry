@@ -4,7 +4,7 @@ import {buildComposition} from '../../native/build.ts'
 
 export default async function run(session: DesktopSession) {
   await session.connectLocal()
-  const permissions = ['read_call', 'send_call']
+  const permissions = ["machine.call.read", "machine.call.send"]
   const source = `---
 name: interact
 description: Verify owned child Port IO in the isolated packaged machine.
@@ -12,16 +12,16 @@ language: javascript
 tools:
   - producer:
       async: true
-  - read_call
-  - send_call
+  - machine.call.read
+  - machine.call.send
 ---
 export default async function(input, tools, context) {
   const work = tools.producer({});
   const receipt = await context.receipt(work);
-  const first = await tools.read_call({call:receipt.callId,wait:1000});
-  const sent = await tools.send_call({call:receipt.callId,content:{finish:true}});
+  const first = await tools["machine.call.read"]({call:receipt.callId,wait:1000});
+  const sent = await tools["machine.call.send"]({call:receipt.callId,content:{finish:true}});
   const result = await work;
-  const last = await tools.read_call({call:receipt.callId,after:first.cursor});
+  const last = await tools["machine.call.read"]({call:receipt.callId,after:first.cursor});
   return {receipt,first,sent,result,last};
 }`
   const producer = `---

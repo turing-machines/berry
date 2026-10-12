@@ -68,7 +68,7 @@ export default class IndependentComponent extends Component {
     await writeFile(file, bytes)
     return {source: file, integrity: 'sha256:' + createHash('sha256').update(bytes).digest('hex')}
   }
-  let store = new MemoryStore(), host = await new HostComponents({workspace, state: join(directory, 'state'), environment: {}}, undefined, {packages: [], capabilities: ['word-count']}).open()
+  let store = new MemoryStore(), host = await new HostComponents({workspace, state: join(directory, 'state'), environment: {}}, undefined, {packages: [], capabilities: ['machine.state.read']}).open()
   let machine = await compose(store, [], 1)
   await host.bind(machine, [], {version: 'fixture', entries: () => []})
   const admin = () => host.channels(machine).find(resource => resource.name === 'components')!
@@ -80,7 +80,7 @@ export default class IndependentComponent extends Component {
     const records = await Array.fromAsync(store.read())
     await host.close(); await machine.close()
     store = new MemoryStore(records)
-    host = await new HostComponents({workspace, state: join(directory, 'state'), environment: {}}, undefined, {packages: [], capabilities: ['word-count']}).open()
+    host = await new HostComponents({workspace, state: join(directory, 'state'), environment: {}}, undefined, {packages: [], capabilities: ['machine.state.read']}).open()
     machine = await compose(store, async current => [probe, ...await host.bind(current, [], {version: 'fixture', entries: () => []})], 1)
   }
   t.after(async () => {await host.close(); await machine.close(); await rm(directory, {recursive: true, force: true})})

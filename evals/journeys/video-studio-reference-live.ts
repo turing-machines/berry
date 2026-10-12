@@ -112,8 +112,8 @@ export async function configureReferenceMachine(session: DesktopSession, input: 
     const authorization = await api.resource(view.resource, signal) as {connections: {status: string}[]}
     assert.equal(authorization.connections[0]?.status, 'ready')
   }
-  const permissions = [...new Set([...components.permissions.selected.permissions, 'read_file', modelDefaults.classification, ...Object.values(connections),
-    ...(input.higgsfield ? ['higgsfield.mcp', 'upload_file', 'download_file'] : [])])]
+  const permissions = [...new Set([...components.permissions.selected.permissions, "files.read", modelDefaults.classification, ...Object.values(connections),
+    ...(input.higgsfield ? ['higgsfield.mcp', "web.upload", "web.download"] : [])])]
   await api.resource('components', signal, {action: 'permissions', version: components.permissions.selected.version, permissions})
   await session.close(); await session.launch(undefined, {credentials: false}); await session.attachLocal()
   api = session.api
@@ -177,7 +177,7 @@ export default async function run(session: DesktopSession, input: ReferenceTrial
           for (const call of held.calls.values()) {
             if (!call.args) continue
             const args = object(await held.history.value(call.args)), outcome = held.outcomes.get(call.id)
-            if (call.target?.id === 'upload_file' && args.url === operation.upload.upload_url) {
+            if (call.target?.id === "web.upload" && args.url === operation.upload.upload_url) {
               assert.deepEqual(args.file, operation.reference); uploads.push(call.id)
             }
             if (call.target?.id !== originalProject.videoProvider.connection || args.action !== 'call') continue

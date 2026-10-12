@@ -44,7 +44,7 @@ for (const scenario of [
       tool('video.render', async input => {renders.push(input); assert.equal(input.shots.reduce((sum: number, shot: any) => sum + shot.seconds, 0), seconds);
         return {file: {$ref: await machine.retain('edit-' + renders.length)}, contact: {$ref: await machine.retain('contact')}, seconds,
           samples: [{cell: 1, seconds: 1, shot: 0}, {cell: 2, seconds: scenario.durations[0]! + scenario.durations[1]! + 1, shot: 2}]}}),
-      tool('read_file', input => input.length ? {base64: contact} : {bytes: Buffer.from(contact, 'base64').length}),
+      tool('files.read', input => input.length ? {data: contact} : {bytes: Buffer.from(contact, 'base64').length}),
       tool('review_film', input => {
         assert.equal(input.parts[1].mediaType, 'image/jpeg')
         assert.equal(input.parts[1].raw, contact, 'Review receives actual media representation, not a file name')

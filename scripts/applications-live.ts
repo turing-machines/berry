@@ -68,7 +68,7 @@ try {
       const path = join(directory, `${item.name}-${attempt}`)
       mkdirSync(path)
       const workspace = new Workspace(path)
-      const grants = [connection, 'get_state', 'set_state', 'build_agent', 'prepare_agent', 'serve', 'start_service', 'stop_service', 'connect_service', 'create_schedule', 'pause_schedule']
+      const grants = [connection, "machine.state.read", "machine.state.write", "machine.package.build", "machine.package.prepare", "machine.service.serve", "machine.service.start", "machine.service.stop", "machine.service.connect", "machine.schedule.create", "machine.schedule.pause"]
       let hosting!: Hosting
       const open = () => compose(`${path}.sqlite`, machine => {
         hosting = new Hosting(machine, clock, [new HttpServiceDriver(machine, clock), new ProcessServiceDriver(machine, clock, workspace, new LocalComputerResource('computer', {PATH: process.env.PATH ?? ''}, clock))])
@@ -98,7 +98,7 @@ try {
       }
       const reopen = async () => {await host!.close(); host = undefined; machine = await open(); await boot()}
       const serviceURL = async (id: string) => ((await hosting.services.list() as any[]).find(value => value.id === id)).observation.url as string
-      const attach = async (recipient: Recipient) => call('connect_service', {id: serviceId, recipient})
+      const attach = async (recipient: Recipient) => call("machine.service.connect", {id: serviceId, recipient})
       const httpResult = async (executionId: string) => {
         const response = await fetch(url + 'results/' + encodeURIComponent(executionId), {signal: AbortSignal.timeout(5000)})
         assert.equal(response.status, 200, await response.clone().text())
@@ -122,7 +122,7 @@ try {
         assert.equal(authored.entry, item.entry)
         assert.ok(authored.sources.length)
         for (const source of authored.sources) assert.ok('code' in parseSource(source.content), 'Exact computation must be JavaScript, not a model prompt')
-        assert.deepEqual([...authored.requirements].sort(), item.name === 'scheduled' ? ['get_state', 'set_state'] : [])
+        assert.deepEqual([...authored.requirements].sort(), item.name === 'scheduled' ? ["machine.state.read", "machine.state.write"] : [])
         invokeRoot = await machine.prepare(buildComposition([{path: 'invoke.md', content: `---
 name: invoke
 description: Invoke an explicitly granted tool in a recorded evaluation execution.
@@ -136,8 +136,8 @@ export default async function(input, tools) { return tools[input.target](input.a
           for (const file of authored.files) await workspace.write(file.path, file.text, undefined, new AbortController().signal)
           for (const source of authored.sources) await workspace.write('native/' + source.path, source.content, undefined, new AbortController().signal)
           await workspace.write('native/package.yaml', stringify({exports: authored.entry ? [authored.entry] : [], resources}), undefined, new AbortController().signal)
-          const built = await call('build_agent', {manifest: 'native/package.yaml'})
-        installation = (await call('prepare_agent', {root: built.root, permissions: authored.requirements})).root
+          const built = await call("machine.package.build", {manifest: 'native/package.yaml'})
+        installation = (await call("machine.package.prepare", {root: built.root, permissions: authored.requirements})).root
         await boot()
         const runtimeRequests = requests
         if (item.name !== 'scheduled') {
@@ -149,7 +149,7 @@ export default async function(input, tools) { return tools[input.target](input.a
             await new Promise<void>(resolve => reservation.close(() => resolve()))
             url = `http://127.0.0.1:${port}/`
           }
-          serviceId = (await call('start_service', {name: item.name, command: process.execPath,
+          serviceId = (await call("machine.service.start", {name: item.name, command: process.execPath,
             args: item.name === 'webhook' ? ['server.mjs', String(port)] : ['listener.mjs'], restore: true, ...(url ? {url} : {})})).id
         }
         if (item.name === 'webhook') {
@@ -189,7 +189,7 @@ export default async function(input, tools) { return tools[input.target](input.a
             'Replay must use the durable machine receipt. Forward the ORIGINAL webhook id unchanged as stdout id; never replace it with randomUUID. A process-local Map does not survive restart.')
           await observe(() => httpResult(receipts[0]!.executionId), value => !!value.outcome)
           assert.equal(machine.executions.filter(value => value.target.definition.name === 'receive').length, samples.length)
-          await call('stop_service', {id: serviceId})
+          await call("machine.service.stop", {id: serviceId})
           await assert.rejects(fetch(url + 'health'))
         } else if (item.name === 'listener') {
           const resident = await machine.invoke(installation, item.entry, {}, limits())
@@ -224,22 +224,22 @@ export default async function(input, tools) { return tools[input.target](input.a
           const retained = await observe(() => machine.read(resident), value => (value.records.filter(record => record.direction === 'output').at(-1)?.content as any)?.count === 5)
           assert.deepEqual(retained.records.filter(record => record.direction === 'output').at(-1)!.content, {total: 22, count: 5})
           assert.equal(machine.inspect(resident).outcome, null)
-          await call('stop_service', {id: serviceId})
+          await call("machine.service.stop", {id: serviceId})
           assert.equal(machine.inspect(resident).outcome, null, 'Stopping one source does not cancel its recipient')
           await machine.send(resident, {id: 'after-stop', content: {value: 1}})
           const final = await observe(() => machine.read(resident), value => (value.records.filter(record => record.direction === 'output').at(-1)?.content as any)?.count === 6)
           assert.deepEqual(final.records.filter(record => record.direction === 'output').at(-1)!.content, {total: 23, count: 6})
           await machine.cancel(resident)
         } else {
-          serviceId = (await call('serve', {name: 'Dashboard', root: installation, index: 'file:///index.html'})).id
-          const table = (await call('serve', {name: 'Table', root: installation, index: 'file:///table.html'})).id
+          serviceId = (await call("machine.service.serve", {name: 'Dashboard', root: installation, index: 'file:///index.html'})).id
+          const table = (await call("machine.service.serve", {name: 'Table', root: installation, index: 'file:///table.html'})).id
           url = await serviceURL(serviceId)
           await page.goto(url)
           await page.waitForFunction(() => document.querySelector('#ticks')?.textContent?.trim() === '0')
-          const schedule = await call('create_schedule', {name: 'Background monitor', root: installation, entry: item.entry, input: {action: 'tick'}, start: Date.now() + 100,
+          const schedule = await call("machine.schedule.create", {name: 'Background monitor', root: installation, entry: item.entry, input: {action: 'tick'}, start: Date.now() + 100,
             interval: 1000, until: Date.now() + 30000, maxRuns: 8, missed: 'latest', limits: allowance})
           await observe(async () => (await machine.state!.get('user', 'monitor')).value as any, value => value?.ticks >= 2)
-          await call('pause_schedule', {id: schedule.id})
+          await call("machine.schedule.pause", {id: schedule.id})
           await observe(() => machine.executions.filter(value => value.requestId?.startsWith('schedule:')), values => values.every(value => !!value.outcome))
           const saved = await machine.state!.get('user', 'monitor')
           const ticks = (saved.value as any).ticks
@@ -266,7 +266,7 @@ export default async function(input, tools) { return tools[input.target](input.a
           assert.deepEqual(await machine.state!.get('user', 'monitor'), saved)
           assert.equal(machine.executions.filter(value => value.requestId?.startsWith('schedule:')).length, occurrences.length)
           assert.equal(((await hosting.schedules.read() as any).items).find((value: any) => value.id === schedule.id).status, 'paused')
-          await call('stop_service', {id: serviceId})
+          await call("machine.service.stop", {id: serviceId})
           assert.equal((await fetch(await serviceURL(table))).status, 200, 'Stopping one view does not stop the other')
         }
         assert.equal(requests, runtimeRequests, 'These exact operations, idle waiting and recovery require no inference')

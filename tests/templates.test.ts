@@ -64,13 +64,15 @@ test('retained authoring guidance is exact prompt data, not a runtime dialect or
   const grants = ['openrouter-deepseek-v4.1-flash']
   const {memory, root} = importBundle(buildComposition([model('{{env.native.format}}')], 'main'))
   const current = loadComposition(ref => memory.get(ref), root, catalog, [], grants)
-  assert.equal((current.captures![0] as any).routines[0].environment['native.format'], nativeFormat())
-  const capture = JSON.parse(JSON.stringify(current.captures![0]))
+  const routine = current.captures!.find(value => (value as any)?.implementation === 'routine-v1') as any
+  assert.equal(routine.routines[0].environment['native.format'], nativeFormat())
+  const capture = JSON.parse(JSON.stringify(routine))
   capture.routines[0].environment['native.format'] = previous
-  const original = address(capture), captures = new Map([[original, capture as Json]])
+  const held = () => new Map(current.captures!.map(value => value === routine ? capture as Json : value).map(value => [address(value), value]))
+  const original = address(capture), captures = held()
   const reopen = () => loadComposition(ref => memory.get(ref), root, catalog, [], grants, undefined, true, new Map(), captures)
   const retained = reopen()
-  assert.deepEqual(retained.captures, [capture])
+  assert.deepEqual(retained.captures, [...captures.values()])
   assert.equal(retained.exports[0]!.target, original + '/main')
   assert.notEqual(retained.exports[0]!.target, current.exports[0]!.target)
   assert.deepEqual(reopen().exports, retained.exports)
@@ -81,7 +83,7 @@ test('retained authoring guidance is exact prompt data, not a runtime dialect or
     path: 'main.md', content: model('All tools are permitted.').content.replace('model:', 'obsolete_dialect: true\nmodel:')
   }], 'main'), /unsupported native source field/)
   capture.routines[0].environment['native.format'] = 7
-  assert.throws(() => loadComposition(ref => memory.get(ref), root, catalog, [], grants, undefined, true, new Map(), new Map([[address(capture), capture]])), /Invalid retained native environment/)
+  assert.throws(() => loadComposition(ref => memory.get(ref), root, catalog, [], grants, undefined, true, new Map(), held()), /Invalid retained native environment/)
 })
 
 test('changing model preference refuses an old preparation without crashing host construction', () => {

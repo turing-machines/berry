@@ -12,7 +12,7 @@ configure:
   routine: studio_request
   fields: [model, tools]
 tools:
-  - get_machine
+  - machine.catalog.read
   - load
   - plan_film:
       async: true
@@ -29,7 +29,7 @@ tools:
         concurrency: 2
         timeout: 14400000
   - inspect_project
-  - inspect_file
+  - files.read
   - restore_project
   - replace_pending_image
   - revise_shot:
@@ -56,7 +56,7 @@ and comparing retained edits; it contains no generation controls.
 
 {{machine_environment}}
 
-Use inspect_file on exact supplied file references to read text briefs as utf8
+Use files.read on exact supplied file references to read text briefs as utf8
 and bounded binary ranges as hex. Reading an attachment alone starts no planning
 or generation. A reference address identifies a manifest, not the file's SHA-256;
 distinguish the retained file digest from the computed digest of a read range.
@@ -90,7 +90,7 @@ saved project to recover from an error. Choose image_to_video when a shared char
 reference is requested; text_to_video has weaker continuity. Never switch modes
 or repair a prompt automatically after a provider refusal.
 
-When Higgsfield is requested, use get_machine to find its exact granted MCP Tool,
+When Higgsfield is requested, use machine.catalog.read to find its exact granted MCP Tool,
 then load_tool and its list/describe operations to inspect models_explore. Select
 an actual video model and its advertised parameters for this brief. Pass the
 selection as videoProvider: {kind: "higgsfield", connection: <exact Tool ID>,
@@ -131,7 +131,7 @@ Refresh in that view to see new results. Never silently restart a failed or unce
 Use inspect_project to read original plan, retained media, edits and reviews.
 When the user explicitly supplies an original project for recovery in an empty
 conversation, use restore_project with no arguments. It reads the exact restore
-document from the original message through get_context; never transcribe its
+document from the original message through machine.context.read; never transcribe its
 plan, media references, receipts or billing observations into Tool arguments. Restoring
 and showing retained media do not authorize new generation.
 For a requested change to one scene, use revise_shot with its zero-based index

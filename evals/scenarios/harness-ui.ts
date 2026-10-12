@@ -31,8 +31,8 @@ export default scenario({id:'harness-ui',version:'7',boundary:'api',modelMode:'l
     if(!['codex','claude'].includes(String(profile)) || typeof executable!=='string' || !isAbsolute(executable)
       || typeof nativeHome!=='string' || !isAbsolute(nativeHome))throw new Error('Select an observed executable and its authorized native home')
     const clock=new SystemClock(),declaration=join(context.workspace,'assembly.yaml')
-    const capabilities=['read_call','send_call','cancel_call','request_user_input','request_user_interaction','request_user_terminal',
-      'submit_user_input','submit_user_interaction','unpublish_ui','show_ui','send_instance_input','get_instance_context','get_instance_state','set_instance_state','ui_action']
+    const capabilities=["machine.call.read","machine.call.send","machine.call.cancel","machine.user.request","machine.user.terminal",
+      "machine.user.respond","machine.ui.unpublish","machine.ui.publish","machine.instance.send","machine.instance.read","machine.instance.state.read","machine.instance.state.write","machine.ui.call"]
     await writeFile(declaration,'packages: {berry/local-computer: {version: "2"}}\ncapabilities: '+JSON.stringify(capabilities)
       +'\nentry: null\npermissions: []\nlimits: {calls: 512, steps: 4096, concurrency: 4, timeout: 360000}\n')
     const bytes=await buildAssembly(declaration),configuration=assemblyConfiguration(bytes)
@@ -66,7 +66,7 @@ export default scenario({id:'harness-ui',version:'7',boundary:'api',modelMode:'l
     assert.ok(binding)
     const client=context.input.client===true ? await localClient(context,owner.machine,{entry,executionId:id,limits:owner.assembly.limits},
       owner.host.channels(owner.machine),clock) : undefined
-    const guidance=owner.machine.targets.find(item=>item.id==='show_ui')!.definition.description
+    const guidance=owner.machine.targets.find(item=>item.id==="machine.ui.publish")!.definition.description
     const catalogs=[...guidance.matchAll(/([a-z][\w.-]*): load\(\{from:"([^"]+)"\}\)/g)]
       .map(match=>({format:match[1]!,address:match[2]!}))
     assert.ok(catalogs.length)
@@ -83,13 +83,13 @@ export default scenario({id:'harness-ui',version:'7',boundary:'api',modelMode:'l
         const machine=owner.machine,view=machine.inspect(id)
         assert.equal(view.outcome,null,'The original conversation ended; it will not be retried')
         for(const call of view.calls){
-          if(!['request_user_input','request_user_interaction'].includes(call.target?.id ?? '') || call.outcome?.status!=='completed' || answered.has(call.id))continue
+          if(!["machine.user.request"].includes(call.target?.id ?? '') || call.outcome?.status!=='completed' || answered.has(call.id))continue
           const request=await machine.value(call.args!) as unknown as InputRequest|InteractionRequest
           const detailed=!('question' in request)
           if(detailed)assert.ok(request.kind==='form' && request.details && request.fields.length===1 && request.fields[0]!.id==='permission')
           const question='question' in request ? request.question : request.details!
           assert.ok(question.includes('load') && reads.some(address=>question.includes(address))
-            || question.includes('show_ui') && question.includes(marker),'Only the requested catalog read and publication may be approved')
+            || question.includes("machine.ui.publish") && question.includes(marker),'Only the requested catalog read and publication may be approved')
           const options='question' in request ? request.options : request.kind==='form' && request.fields[0]!.type==='string'
             ? request.fields[0]!.choices!.map(choice=>({id:choice.value,label:choice.label})) : []
           const choices=options.filter(option=>option.label.startsWith('Allow once: '))
@@ -118,20 +118,20 @@ export default scenario({id:'harness-ui',version:'7',boundary:'api',modelMode:'l
     const natural=context.input.natural===true
     const prompt=(natural
       ? `Покажи прямо в этом чате интерактивную форму с названием ${marker}: поле «Note» и кнопку «Send note». По нажатию отправь введённую заметку в этот разговор. Отдельный сайт или файлы не нужны. Когда я отправлю заметку, ответь её текстом.`
-      : `Show an interactive form here titled ${marker}. Use the installed Berry component catalog: a field labeled "Note" and a button labeled "Send note" that sends its entered text to this conversation. Read the advertised catalog with Berry load and display the form with Berry show_ui. Do not use native tools, files, network, delegation or print the document JSON in chat. Reply "Form ready: ${marker}" after displaying it. When I submit the form, reply with the submitted text without tools.`)
+      : `Show an interactive form here titled ${marker}. Use the installed Berry component catalog: a field labeled "Note" and a button labeled "Send note" that sends its entered text to this conversation. Read the advertised catalog with Berry load and display the form with Berry machine.ui.publish. Do not use native tools, files, network, delegation or print the document JSON in chat. Reply "Form ready: ${marker}" after displaying it. When I submit the form, reply with the submitted text without tools.`)
       +(context.input.catalog ? ` Use the advertised ${context.input.catalog} catalog and its exact document format.` : '')
     if(client){
       await client.page.getByRole('textbox',{name:'Message',exact:true}).fill(prompt)
       await client.page.getByRole('button',{name:'Send',exact:true}).click()
     }else await owner.machine.send(id,{id:'create-form',content:prompt})
     await wait(natural ? '' : 'Form ready: '+marker,1)
-    const calls=owner.machine.inspect(id).calls,publications=calls.filter(call=>call.target?.id==='show_ui' && call.outcome?.status==='completed')
+    const calls=owner.machine.inspect(id).calls,publications=calls.filter(call=>call.target?.id==="machine.ui.publish" && call.outcome?.status==='completed')
     assert.equal(publications.length,1);assert.equal(publications[0]!.outcome?.status,'completed')
     assert.ok(calls.some(call=>call.target?.definition.name==='load' && call.outcome?.status==='completed'))
     const document=await owner.machine.value(publications[0]!.args!) as {format:string;document:Json;actions:{name:string;tool?:string;root?:string;entry?:string;access?:{input?:string}}[]}
     assert.ok(catalogs.some(catalog=>catalog.format===document.format),'The publication must use an installed catalog')
     const action=document.actions.find(action=>action.access?.input==='instance' && (document.format==='a2ui'
-      ? action.root===preparation.root && action.entry==='a2ui_input' : action.tool==='send_instance_input'))
+      ? action.root===preparation.root && action.entry==='a2ui_input' : action.tool==="machine.instance.send"))
     assert.ok(action,'The form must address its original instance')
     const source=publications[0]!.outcome!.content as SurfaceReference
     await context.evidence.json('publication',{call:publications[0]!.id,source,document:document as unknown as Json})
@@ -166,7 +166,7 @@ export default scenario({id:'harness-ui',version:'7',boundary:'api',modelMode:'l
       await client.page.locator('[data-message-id='+JSON.stringify(response.response.id)+']').getByText(submitted,{exact:false}).waitFor()
       assert.deepEqual(client.errors,[])
     }
-    assert.equal(owner.machine.inspect(id).calls.filter(call=>call.target?.id==='show_ui' && call.outcome?.status==='completed').length,1)
+    assert.equal(owner.machine.inspect(id).calls.filter(call=>call.target?.id==="machine.ui.publish" && call.outcome?.status==='completed').length,1)
     await context.evidence.json('result',{profile,natural,marker,submitted,instance:id,source,published:true,continued:true,answered:true,
       client:!!client,reloaded:!!client,machineRestart:!client})
   },

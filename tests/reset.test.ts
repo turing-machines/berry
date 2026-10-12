@@ -45,7 +45,7 @@ test('reset keeps configured connections, exact custody, import receipts and nar
     {OPENROUTER_API_KEY: 'controlled-router', SERPER_API_KEY: 'controlled-search'}))
   await secrets.rename('OPENROUTER_API_KEY', 'My_model_connection')
   await manager.select('removed-provider', 0, null)
-  await new MachinePermissions(state).initialize(['model:openrouter', 'web_search'])
+  await new MachinePermissions(state).initialize(['model:openrouter', "serper.search"])
   const selected = await manager.list(), original = await secrets.consumer(await manager.read('openrouter')).use('OPENROUTER_API_KEY', 'model:openrouter')
   const references = (await secrets.snapshot()).entries
   await state.set('user-private', 'erase', 0, 'discarded-conversation')
@@ -67,7 +67,7 @@ test('reset keeps configured connections, exact custody, import receipts and nar
   assert.equal((await custody.consumer(await next.read('serper')).use('SERPER_API_KEY', 'search:serper')).value, 'controlled-search')
   assert.deepEqual((await custody.snapshot()).entries, references)
   assert.deepEqual(readFileSync(join(reopenedStore.directory, 'vault')), ciphertext)
-  assert.deepEqual((await new MachinePermissions(restored).initialize(['broader-default'])).permissions, ['model:openrouter', 'web_search'])
+  assert.deepEqual((await new MachinePermissions(restored).initialize(['broader-default'])).permissions, ['model:openrouter', "serper.search"])
   assert.equal((await restored.get('user-private', 'erase')).value, null)
   assert.deepEqual(readdirSync(join(directory, 'workspace')), [])
   // A consumed import stays consumed even after a reset and a subsequent delete.

@@ -80,8 +80,8 @@ test('installed account mail contributes its own declared Tool and Resource thro
   await component.start()
   const machine = await compose(new MemoryStore(), [], 1); t.after(() => machine.close())
   const bound = component.bind(new ComponentAccess(machine, new SystemClock(), component.id)); t.after(() => bound.close())
-  assert.deepEqual(componentCapabilities(CloudMailComponent.package, component.id), ['personal-account.mail'])
-  assert.equal(bound.value.bindings[0]!.id, 'personal-account.mail'); assert.equal(component.resources[0]!.component, component.id)
+  assert.deepEqual(componentCapabilities(CloudMailComponent.package, component.id), ['personal-account.exchange'])
+  assert.equal(bound.value.bindings[0]!.id, 'personal-account.exchange'); assert.equal(component.resources[0]!.component, component.id)
   assert.deepEqual(component.resources[0]!.interfaces, [{name: 'berry.mail.sender', version: 2}, {name: 'berry.mail.inbox', version: 2}])
   const sent = await f.resource.send({to: ['recipient@example.test'], subject: 'Original', text: 'Complete body'}, 'original-call', AbortSignal.timeout(5000)) as {accepted: boolean; delivery: string}
   assert.equal(sent.accepted, true, JSON.stringify(sent)); assert.equal(sent.delivery, 'unconfirmed'); assert.equal(f.counts().posts, 1)
@@ -119,16 +119,16 @@ test('mail discovery exposes per-resource capabilities through the original gran
 test('a composed agent receives original Cloud correspondence once through existing Endpoint and State; revocation blocks subsequent reads', async t => {
   const f = await fixture(t), code = new JavaScript(), clock = new SystemClock(), catalog = new ModelCatalog([])
   const driver: Binding = {id: 'driver', version: '1', definition: {name: 'driver', description: 'Controlled mail composition'},
-    step: ({input, state, results}) => state === null ? {state: true, calls: [{target: 'cloud-mail.mail', args: input!}], consume: []}
+    step: ({input, state, results}) => state === null ? {state: true, calls: [{target: 'cloud-mail.exchange', args: input!}], consume: []}
       : {state, calls: [], consume: results.map(item => item.id), result: results[0]!.outcome}}
   const machine = await compose(new MemoryStore(), machine => [driver,
-    new Mail(new ComponentAccess(machine, clock, 'cloud-mail', ['cloud-mail.mail']), [f.resource], 'cloud-mail.mail').binding], 1,
-    {load: compositionLoader(catalog, ['cloud-mail.mail'], code)})
+    new Mail(new ComponentAccess(machine, clock, 'cloud-mail', ['cloud-mail.exchange']), [f.resource], 'cloud-mail').binding], 1,
+    {load: compositionLoader(catalog, ['cloud-mail.exchange'], code)})
   t.after(async () => {await machine.close(); await code.close()})
   const root = await machine.prepare(buildComposition([{path: 'receiver.md', content: '---\nname: receiver\ndescription: Retain received evidence\nlanguage: javascript\n---\nexport default function(input) { return input }'}], 'receiver'), [])
   const recipient = {root, entry: 'receiver', limits: {calls: 0, steps: 8, concurrency: 1, timeout: 5000}}
   const input = {action: 'receive', mailbox: f.box.id, recipient}
-  const invoke = (value: Json) => machine.start('driver', value, ['cloud-mail.mail'], {calls: 8, steps: 24, concurrency: 1, deadline: Date.now()+5000}).then(id => machine.run(id))
+  const invoke = (value: Json) => machine.start('driver', value, ['cloud-mail.exchange'], {calls: 8, steps: 24, concurrency: 1, deadline: Date.now()+5000}).then(id => machine.run(id))
   assert.equal((await invoke(input)).status, 'completed'); assert.equal((await invoke(input)).status, 'completed')
   const received = machine.queries.list({roots: true, limit: 128}).items.filter(item => item.requestId?.startsWith('input:'))
   assert.equal(received.length, 1); assert.equal(f.counts().reads, 1)

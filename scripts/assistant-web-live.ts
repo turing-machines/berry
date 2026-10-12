@@ -68,9 +68,9 @@ try {
   }
   assert.ok(answer, 'Assistant must finish with an answer')
   const calls = machine.inspect(id).calls
-  assert.ok(calls.some(call => call.target?.id === 'start_service' && call.outcome?.status === 'completed'), 'The assistant must start a persistent service')
-  assert.ok(calls.some(call => call.target?.id === 'browser_click' && call.outcome?.status === 'completed'), 'The assistant must check the interaction itself')
-  assert.ok(calls.some(call => call.target?.id === 'browser_navigate' && call.outcome?.status === 'completed'))
+  assert.ok(calls.some(call => call.target?.id === "machine.service.start" && call.outcome?.status === 'completed'), 'The assistant must start a persistent service')
+  assert.ok(calls.some(call => call.target?.id === "browser.click" && call.outcome?.status === 'completed'), 'The assistant must check the interaction itself')
+  assert.ok(calls.some(call => call.target?.id === "browser.navigate" && call.outcome?.status === 'completed'))
   assert.equal(calls.some(call => (call.outcome?.content as {status?: string})?.status === 'incomplete'), false)
   const service = installed.channels(machine).find(resource => resource.name === 'services')!
   const services = await service.read(new AbortController().signal) as {items: {status: string; observation: {url?: string}}[]}

@@ -17,7 +17,7 @@ export async function machineClient(t: TestContext, state: string, source = 'ass
   const url = await host.listen()
   const close = async () => { try { await host.close() } finally { await installed.close() } }
   t.after(close)
-  return {machine, host, close, url, api: new Api({url, token}, fetch),
+  return {machine, assembly, host, close, url, api: new Api({url, token}, fetch),
     run: (...args: string[]) => cli(args, {BERRY_MACHINE_URL: url, BERRY_SERVER_TOKEN: token})}
 }
 

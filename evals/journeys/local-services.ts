@@ -25,7 +25,7 @@ export default async function run(session: DesktopSession) {
   await new Promise<void>(resolve => assets.listen(0, '127.0.0.1', resolve))
   const origin = `http://127.0.0.1:${(assets.address() as {port: number}).port}`
   try {
-    const grants = ['serve', 'replace_service', 'start_service', 'stop_service']
+    const grants = ["machine.service.serve", "machine.service.replace", "machine.service.start", "machine.service.stop"]
     const source = `---\nname: service_witness\ndescription: Exercise explicitly selected service operations.\nlanguage: javascript\ninput: {type: object}\noutput: {type: object}\ntools: [${grants.join(', ')}]\n---\nexport default (input, tools) => tools[input.operation](input.args)`
     const root = (await session.api.prepare(await session.api.admit(buildComposition([{path: 'service_witness.md', content: source}], 'service_witness', [], grants), signal), grants, signal)).root
     let sequence = 0
@@ -40,8 +40,8 @@ export default async function run(session: DesktopSession) {
     </script>`
     const siteRoot = (await session.api.prepare(await session.api.admit(buildComposition([], null, [], [], [], [{uri: 'file:///index.html', mimeType: 'text/html', blob: Buffer.from(html).toString('base64')}]), signal), [], signal)).root
     const configuration = {name: 'Local website', root: siteRoot, index: 'file:///index.html'}
-    const first = await call('serve', configuration)
-    const copy = await call('serve', {...configuration, name: 'Independent website'})
+    const first = await call("machine.service.serve", configuration)
+    const copy = await call("machine.service.serve", {...configuration, name: 'Independent website'})
     const services = async () => (await session.api.resource('services', signal) as {items: (Service & {observation?: {url?: string}})[]}).items
     const url = (await services()).find(item => item.id === first.id)!.observation!.url!
     await expect(page.getByRole('button', {name: 'Switch to Local website', exact: true})).toBeVisible()
@@ -55,7 +55,7 @@ export default async function run(session: DesktopSession) {
     await expect(frame.locator('body')).not.toHaveAttribute('data-error', /./)
     await session.evidence.json('dependencies', hits)
     await session.evidence.save('local-site.png', await page.screenshot(), 'image/png')
-    const replacement = await call('replace_service', {id: first.id, configuration})
+    const replacement = await call("machine.service.replace", {id: first.id, configuration})
     assert.equal(replacement.replaces, first.id)
     await assert.rejects(fetch(url))
     assert.equal((await services()).find(item => item.id === copy.id)!.status, 'running')
@@ -81,12 +81,12 @@ export default async function run(session: DesktopSession) {
     const port = (reservation.address() as {port: number}).port
     await new Promise<void>(resolve => reservation.close(() => resolve()))
     const processConfig = {name: 'Resident witness', command: process.execPath, args: ['-e', `require('node:http').createServer((q,r)=>r.end('original')).listen(${port},'127.0.0.1')`], url: `http://127.0.0.1:${port}/`, restore: false}
-    const resident = await call('start_service', processConfig)
+    const resident = await call("machine.service.start", processConfig)
     assert.equal(await (await fetch(processConfig.url)).text(), 'original')
-    const successor = await call('replace_service', {id: resident.id, configuration: {...processConfig, args: ['-e', processConfig.args[1]!.replace("'original'", "'replacement'")]}})
+    const successor = await call("machine.service.replace", {id: resident.id, configuration: {...processConfig, args: ['-e', processConfig.args[1]!.replace("'original'", "'replacement'")]}})
     assert.equal(successor.replaces, resident.id)
     assert.equal(await (await fetch(processConfig.url)).text(), 'replacement')
-    await call('stop_service', {id: successor.id})
+    await call("machine.service.stop", {id: successor.id})
     await assert.rejects(fetch(processConfig.url))
     await session.evidence.json('services', await services())
     await session.close(); await session.launch(); await session.attachLocal()

@@ -18,7 +18,7 @@ test('independent media components reuse machine connections, Content, Services 
   const directory = await mkdtemp(join(tmpdir(), 'berry-media-components-')), workspace = join(directory, 'workspace'), state = join(directory, 'machine.sqlite')
   await mkdir(workspace)
   const declaration = join(directory, 'assembly.yaml')
-  await writeFile(declaration, stringify({entry: null, packages: {}, capabilities: ['get_instance_state', 'set_instance_state', 'inspect_services', 'replace_service'],
+  await writeFile(declaration, stringify({entry: null, packages: {}, capabilities: ["machine.instance.state.read", "machine.instance.state.write", "machine.service.inspect", "machine.service.replace"],
     permissions: [], limits: {calls: 64, steps: 128, concurrency: 4, timeout: 30000}}))
   const assembly = await buildAssembly(declaration)
   const originalFetch = globalThis.fetch
@@ -54,15 +54,15 @@ test('independent media components reuse machine connections, Content, Services 
   const acquired = await channel('components').send({action: 'acquire', source, integrity: 'sha256:' + createHash('sha256').update(bytes).digest('hex')}, signal()) as {package: {id: string; revision: string}}
   await channel('components').send({id: 'review', version: 0, selection: {package: acquired.package.id, revision: acquired.package.revision, enabled: true, trusted: true}}, signal())
   await rm(source)
-  const reviewGrants = ['get_instance_state', 'set_instance_state', 'inspect_services', 'replace_service', 'review.open']
+  const reviewGrants = ["machine.instance.state.read", "machine.instance.state.write", "machine.service.inspect", "machine.service.replace", 'review.open']
   await grant(reviewGrants)
   await reopen()
-  assert.ok(!owner.machine.targets.some(target => target.id === 'exec' || target.id.startsWith('gemini-media.') || target.id.startsWith('ffmpeg.')))
+  assert.ok(!owner.machine.targets.some(target => target.id === "computer.exec" || target.id.startsWith('gemini-media.') || target.id.startsWith('ffmpeg.')))
   const file = (await retainFile(value => owner.machine.retain(value), (async function* () {yield Buffer.from('retained-video')})(), {mediaType: 'video/mp4', filename: 'saved.mp4'})).file
-  const reviewSource = await readFile(new URL('./fixtures/legacy-video-review.md', import.meta.url), 'utf8')
+  const reviewSource = await readFile(new URL('./fixtures/media-review.md', import.meta.url), 'utf8')
   const consumer = buildComposition([{path: 'open_review.md', content: reviewSource}, {path: 'show.md', content:
-    '---\nname: show\ndescription: Review an existing project\nlanguage: javascript\ntools: [set_instance_state, open_review]\n---\nexport default async (input, tools) => {await tools.set_instance_state({key: "project", version: 0, value: input}); return tools.open_review({})}'}],
-  'show', [], ['get_instance_state', 'set_instance_state', 'inspect_services', 'replace_service', 'video.review'])
+    "---\nname: show\ndescription: Review an existing project\nlanguage: javascript\ntools: [machine.instance.state.write, open_review]\n---\nexport default async (input, tools) => {await tools[\"machine.instance.state.write\"]({key: \"project\", version: 0, value: input}); return tools.open_review({})}"}],
+  'show', [], ["machine.instance.state.read", "machine.instance.state.write", "machine.service.inspect", "machine.service.replace", 'video.review'])
   const prepared = await owner.machine.prepare(consumer, reviewGrants, {'video.review': 'review.open'})
   const limits = () => ({calls: 32, steps: 96, concurrency: 4, deadline: Date.now() + 20000})
   const id = await owner.machine.invoke(prepared, 'show', {plan: {title: 'Saved film'}, edits: [{file, seconds: 9}], shots: [], reviews: []}, limits())
@@ -81,7 +81,7 @@ test('independent media components reuse machine connections, Content, Services 
   await channel('components').send({id: 'media', version: 0, selection: {package: 'gemini-media', revision: '2', enabled: true, configuration: {secret: 'media-key'}}}, signal())
   await grant([...reviewGrants, 'media.image'])
   await reopen()
-  assert.ok(!owner.machine.targets.some(target => target.id === 'exec' || target.id.startsWith('ffmpeg.')))
+  assert.ok(!owner.machine.targets.some(target => target.id === "computer.exec" || target.id.startsWith('ffmpeg.')))
   const mediaTarget = owner.machine.targets.find(target => target.id === 'media.image')!
   const roots = await Promise.all(['poster', 'illustrator'].map(async name => owner.machine.prepare(buildComposition([{path: name + '.md', content:
     `---\nname: ${name}\ndescription: Independent media consumer\nlanguage: javascript\ntools: [picture]\n---\nexport default (input, tools) => tools.picture(input)`}], name, [], ['picture']), ['media.image'], {picture: 'media.image'})))
@@ -94,7 +94,7 @@ test('independent media components reuse machine connections, Content, Services 
 
   // Processing appears independently; it cannot change accepted generation or
   // playback. Actual FFmpeg execution has a separate native witness.
-  await channel('components').send({id: 'computer', version: 0, selection: {package: 'computer', revision: '2', enabled: true}}, signal())
+  await channel('components').send({id: 'computer', version: 0, selection: {package: 'computer', revision: '3', enabled: true}}, signal())
   await channel('components').send({id: 'editor', version: 0, selection: {package: 'ffmpeg', revision: '2', enabled: true,
     dependencies: {computer: 'computer'}, configuration: {ffmpeg: process.execPath, ffprobe: process.execPath}}}, signal())
   await reopen()

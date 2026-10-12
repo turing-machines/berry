@@ -4,3 +4,7 @@ version: "1"
 title: Language Report
 description: Count the supplied words and report the result.
 entry: language-report
+imports:
+  - name: word-count
+    manifest: ./count/package.yaml
+    export: word-count

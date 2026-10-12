@@ -145,12 +145,12 @@ port:
     pending: 16
 ---
 Route user requests through the supplied composition.`
-  const bytes = buildComposition([{path: 'main.md', content: main}, ...['route', 'routing/choice'].map(name => ({path: `${name}.md`, content: readFileSync(`bundles/assistant/${name}.md`, 'utf8')}))], 'main', [], [...communicationNames, 'get_context', 'get_machine', 'show_ui'])
+  const bytes = buildComposition([{path: 'main.md', content: main}, ...['route', 'routing/choice'].map(name => ({path: `${name}.md`, content: readFileSync(`bundles/assistant/${name}.md`, 'utf8')}))], 'main', [], [...communicationNames, "machine.context.read", "machine.catalog.read", "machine.ui.publish"])
   const root = await machine.admit(bytes)
   const {importBundle} = await import('../machine/memory/bundle.ts')
   const graph = importBundle(bytes)
   const native = loadComposition(ref => graph.memory.get(ref), root, catalog, [...communication.bindings, context, metadata, ...ui.bindings.filter(binding=>'tool' in binding)],
-    [...communicationNames, 'get_context', 'get_machine', 'show_ui', 'generation', 'classification', 'route_request', 'route_choice'], script, false)
+    [...communicationNames, "machine.context.read", "machine.catalog.read", "machine.ui.publish", 'generation', 'classification', 'route_request', 'route_choice'], script, false)
   const supplied = [...catalog.bindings, ...communication.bindings, context, metadata, peer, translator, ...ui.bindings]
   bindings.prepare([...supplied, ...native.bindings.filter(item => !supplied.some(binding => binding.id === item.id))])()
   if (installed) {
@@ -193,7 +193,7 @@ Route user requests through the supplied composition.`
     await communication.observations.open()
     await send('Create a food diary', 1)
     if (installed) {
-      const reads = machine.executions.flatMap(view => view.calls).filter(call => call.target?.definition.name === 'get_machine')
+      const reads = machine.executions.flatMap(view => view.calls).filter(call => call.target?.definition.name === "machine.catalog.read")
       const inputs = await Promise.all(reads.map(call => machine.value(call.args!)))
       assert.ok(inputs.some(input => (input as any).query?.cursor), 'The chosen agent is beyond the first actual catalog page')
     }
@@ -262,7 +262,7 @@ Route user requests through the supplied composition.`
     const beforePaging = new Set(machine.executions.flatMap(view => view.calls.map(call => call.id)))
     await send('Continue an older project outside the page', 22)
     const pageReads = machine.executions.flatMap(view => view.calls)
-      .filter(call => !beforePaging.has(call.id) && call.target?.definition.name === 'list_executions')
+      .filter(call => !beforePaging.has(call.id) && call.target?.definition.name === "machine.execution.list")
     const pageInputs = await Promise.all(pageReads.map(call => machine.value(call.args!)))
     assert.ok(pageInputs.some(input => Object.hasOwn(input as object, 'after')), 'Discovery follows the real retained-work cursor')
     const meeting = received.find(item => JSON.stringify(item.value).includes('meeting'))!

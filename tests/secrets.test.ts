@@ -74,7 +74,7 @@ test('commands and services share credential injection and filtered output; deni
     environment: [{name: 'TOKEN', secret: 'DENIED'}]}, call)
   assert.equal(denied.isError, true)
   assert.equal(existsSync(join(workspacePath, 'marker')), false)
-  const service = hosting.bindings.find(binding => binding.id === 'start_service')!
+  const service = hosting.bindings.find(binding => binding.id === "machine.service.start")!
   assert.ok('tool' in service)
   const started = await service.tool.execute({name: 'Credential fixture', command: process.execPath, args: ['-e', 'console.log(process.env.TOKEN)'],
     environment: [{name: 'TOKEN', secret: 'CREDENTIAL'}]}, {...call, id: 'service-secret'})

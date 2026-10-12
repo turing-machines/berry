@@ -30,7 +30,7 @@ conversation: true
 port: {input: true, output: true, limits: {messages: 64, bytes: 1048576, pending: 8}}
 ---
 preview`}], 'preview'))
-const start = tools.find(binding => binding.id === 'start_agent')!
+const start = tools.find(binding => binding.id === "machine.package.start")!
 assert.ok('tool' in start)
 const preview = await start.tool.execute({root: created, entry: 'preview', open: true}, {id: 'preview-view', signal: new AbortController().signal})
 assert.equal(preview.isError, false)

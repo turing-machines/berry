@@ -10,10 +10,10 @@ model:
   effort: low
 tools:
   - route_request
-  - list_executions
-  - inspect_execution
-  - subscribe_execution
-  - unsubscribe_execution
+  - machine.execution.list
+  - machine.execution.inspect
+  - machine.execution.subscribe
+  - machine.execution.unsubscribe
 port:
   input: true
   output: true

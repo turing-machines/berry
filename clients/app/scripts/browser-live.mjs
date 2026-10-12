@@ -106,9 +106,9 @@ try {
   assert.equal(saved.trim().toLowerCase(), 'cedar: blue')
   assert.equal(writes, 1)
   const calls = view.calls.map(call => ({ target: call.target?.id, outcome: call.outcome?.status }))
-  assert.ok(calls.some(call => call.target === 'browser_take_screenshot' && call.outcome === 'completed'))
-  assert.ok(calls.some(call => call.target === 'browser_click' && call.outcome === 'completed'))
-  assert.ok(!calls.some(call => call.target === 'exec'))
+  assert.ok(calls.some(call => call.target === "browser.take_screenshot" && call.outcome === 'completed'))
+  assert.ok(calls.some(call => call.target === "browser.click" && call.outcome === 'completed'))
+  assert.ok(!calls.some(call => call.target === "computer.exec"))
   const embedded = page.getByTestId('embedded-browser')
   await expect(embedded).toBeVisible()
   await expect(page.getByRole('img', { name: 'Browser page', exact: true })).toHaveCount(0)
@@ -158,7 +158,7 @@ try {
   await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(...size), originalSize)
   await page.screenshot({ path: join(directory, 'human-input.png') })
   await composer.click()
-  await page.keyboard.type('I edited the Note field in our browser dock. Read its current value using browser_snapshot and report the exact text. Do not navigate or submit the form.')
+  await page.keyboard.type("I edited the Note field in our browser dock. Read its current value using browser.snapshot and report the exact text. Do not navigate or submit the form.")
   await composer.press('Enter')
   const reopenedDeadline = Date.now() + 90000
   let reopened

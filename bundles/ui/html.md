@@ -3,9 +3,9 @@ name: ui.html
 description: Publish a custom isolated HTML interface when ready-made controls or declarative components do not express the task.
 ---
 Use this profile only when installed declarative components cannot express the
-requested custom rendering. Ordinary choices use request_user_input; forms,
-tables and tabs use the catalog. Call show_ui once:
-show_ui({format:"html",title:"Example",fallback:"Interactive example",
+requested custom rendering. Ordinary choices use machine.user.request; forms,
+tables and tabs use the catalog. Call machine.ui.publish once:
+machine.ui.publish({format:"html",title:"Example",fallback:"Interactive example",
   document:"<html>...</html>",actions:[]})
 The host validates and retains the document, emits it through the explicitly
 connected output port, and returns its exact source. No resource files or
@@ -13,14 +13,14 @@ preliminary publication. Keep intrinsic content height, not viewport-sized CSS.
 Local UI editing, filtering and calculations can run in the isolated document.
 For an authored application with multiple files, use ordinary application
 packaging and its interface offers, described in ui.packaging.
-To replace an owned document, pass its exact source in previous; unpublish_ui
+To replace an owned document, pass its exact source in previous; machine.ui.unpublish
 refuses new actions without cancelling accepted work or deleting data.
 
 When the component needs machine capabilities, explicitly bind only the Tools
-it needs in show_ui.actions. For example:
-{name:"load",tool:"get_instance_state",access:{state:"instance"},uses:128,
+it needs in machine.ui.publish.actions. For example:
+{name:"load",tool:"machine.instance.state.read",access:{state:"instance"},uses:128,
  limits:{calls:1,steps:3,concurrency:1,timeout:30000}}
-{name:"save",tool:"set_instance_state",access:{state:"instance"},uses:128,
+{name:"save",tool:"machine.instance.state.write",access:{state:"instance"},uses:128,
  limits:{calls:1,steps:3,concurrency:1,timeout:30000}}
 These actions invoke already available machine capabilities, not new agents.
 Their input is exactly the Tool input. load takes {key}; save takes

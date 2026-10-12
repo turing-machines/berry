@@ -34,7 +34,7 @@ export default scenario({id: 'gemini-live', version: '2', boundary: 'contract', 
     context.defer('Gemini credential owner', async () => component.close())
     await component.start()
     const descriptor = component.describe().models[0]!, resource = component.connect(descriptor, key, fetch, clock)!
-    const catalog = new ModelCatalog([resource], [], usage), grants = [descriptor.connection, 'lookup', 'read_call', 'send_call']
+    const catalog = new ModelCatalog([resource], [], usage), grants = [descriptor.connection, 'lookup', "machine.call.read", "machine.call.send"]
     const toolCalls: Json[] = []
     bindings.prepare([...catalog.bindings, ...new Communication(machine, clock, grants).bindings,
       {id: 'lookup', version: '1', tool: {definition: {name: 'lookup', description: 'Read the exact current evaluation color. Call once; no input fields are needed.',

@@ -93,12 +93,12 @@ test('length-limited Chat function proposals remain incomplete and never execute
 
 test('Chat retains root schema alternatives through a reversible envelope and preserves original native continuation', async () => {
   let accepted: ChatSubmission | undefined, encoded: unknown = {input: {path: 'note.txt', replacement: 'Retained.'}}
-  const tool: ToolDefinition = {name: 'edit_file', description: 'Apply one explicitly selected edit.', input: {type: 'object', properties: {path: {type: 'string'}, replacement: {type: 'string'}, remove: {const: true}},
+  const tool: ToolDefinition = {name: "computer_edit_text", description: 'Apply one explicitly selected edit.', input: {type: 'object', properties: {path: {type: 'string'}, replacement: {type: 'string'}, remove: {const: true}},
     required: ['path'], oneOf: [{type: 'object', required: ['replacement']}, {type: 'object', required: ['remove']}], additionalProperties: false}}
   const client = new GatewayClient('https://cloud.example', enrollmentId, async () => 'x'.repeat(43), async (_url, init) => {
     if (init!.method === 'POST') {accepted = JSON.parse(String(init!.body)); return Response.json(receipt(accepted!, undefined, 'pending'))}
     return Response.json(receipt(accepted!, {id: 'gen-controlled', model: profile.model, choices: [{finish_reason: 'tool_calls', message: {role: 'assistant', content: null,
-      tool_calls: [{id: 'edit-1', type: 'function', function: {name: 'edit_file', arguments: JSON.stringify(encoded)}}]}}], usage: {prompt_tokens: 1, completion_tokens: 1}}))
+      tool_calls: [{id: 'edit-1', type: 'function', function: {name: "computer_edit_text", arguments: JSON.stringify(encoded)}}]}}], usage: {prompt_tokens: 1, completion_tokens: 1}}))
   })
   const model = new CloudGeneration(descriptor, {...selected, profile: 'berry-cloud-chat-request-v1'}, client, {identity: 'fixture'}, true)
   const prepared = model.prepare({...request, tools: [tool]}, descriptor.defaults) as {input: string; tools: ToolDefinition[]; toolCodec: string}

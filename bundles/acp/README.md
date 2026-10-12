@@ -9,9 +9,9 @@ The exact Tool targets are captured by normal preparation; no vendor names or
 ACP parsers belong in the shared client.
 
 Install the reviewed `berry/acp@1` component as `acp` and retain an explicit
-machine ceiling for `acp.converse`, `read_call`, `send_call`, `cancel_call`,
-`request_user_input`, `request_user_interaction`, `request_user_terminal`, `unpublish_ui`,
-`show_ui`, `send_instance_input`, `get_instance_context`, `get_instance_state` and `set_instance_state` before preparing
+machine ceiling for `acp.converse`, `machine.call.read`, `machine.call.send`, `machine.call.cancel`,
+`machine.user.request`, `machine.user.terminal`, `machine.ui.unpublish`,
+`machine.ui.publish`, `machine.instance.send`, `machine.instance.read`, `machine.instance.state.read` and `machine.instance.state.write` before preparing
 this bundle, connecting its abstract `acp.session` name to the exact `acp.converse`
 binding. Select the public conversation
 through Installations. Discovered installations use the existing Agents Add flow
@@ -36,26 +36,26 @@ accepted historical preparations. It does not rewrite an existing conversation.
 Version 6 retains a public invocation's initial input in the ordinary conversation
 queue. After the settings inspection it sends that input once through the same
 native prompt path as subsequent Port messages. Opening an empty conversation
-still performs no inference. This lets ordinary `start_execution` deliver the
+still performs no inference. This lets ordinary `machine.execution.start` deliver the
 first routed request without a second send or a harness-specific routing branch.
 
 The native session receives its captured `load` and UI Tool definitions over the
 same scoped MCP bridge as other Berry Tools. `load` reads the immutable installed
-catalog advertised by `show_ui`; no second catalog or Berry model is needed.
-The external composition explicitly forwards `show_ui` output into Conversation.
+catalog advertised by `machine.ui.publish`; no second catalog or Berry model is needed.
+The external composition explicitly forwards `machine.ui.publish` output into Conversation.
 Its transport guidance selects explicit publication, because the native model
 inline-spec producer does not attest arbitrary ACP text. JSON printed in a text
 response confers no rendering or action authority.
 
 Canonical Berry action names remain distinct from an MCP client's invocation
-prefix. The composition advertises both the direct `send_instance_input` shape
+prefix. The composition advertises both the direct `machine.instance.send` shape
 and its existing prepared `a2ui_input` export. The latter accepts A2UI's action
 envelope and sends only `message.action.context.content` to the original attached
 instance. It is a finite handler with explicit input access, not another agent,
 renderer, registry or implicit protocol conversion. The exact prepared root comes
-from `get_instance_context`; it is provenance, never additional authority.
+from `machine.instance.read`; it is provenance, never additional authority.
 
-Forms may bind `send_instance_input` with explicit instance input access. Their
+Forms may bind `machine.instance.send` with explicit instance input access. Their
 actions retain the original instance, exact Tool Target, allowance and request
 receipt through ordinary UIActions/Surfaces and Control. State tools retain only
 this instance's data. Neither rendering nor reopening a form invokes inference.

@@ -43,8 +43,8 @@ export default async function run(session: DesktopSession, input: {job: string; 
   const authorization = await api.resource(view.resource, signal) as {connections: {status: string}[]}
   assert.equal(authorization.connections[0]?.status, 'ready')
   await session.evidence.json('authorization', authorization)
-  const grants = [...new Set([...components.permissions.selected.permissions, 'get_machine', 'read_file', 'inspect_file', 'get_context',
-    'get_instance_state', 'set_instance_state', modelDefaults.classification, 'higgsfield.mcp', 'download_file', ...Object.values(videoStudioConnections)])]
+  const grants = [...new Set([...components.permissions.selected.permissions, "machine.catalog.read", "files.read", "files.read", "machine.context.read",
+    "machine.instance.state.read", "machine.instance.state.write", modelDefaults.classification, 'higgsfield.mcp', "web.download", ...Object.values(videoStudioConnections)])]
   await api.resource('components', signal, {action: 'permissions', version: components.permissions.selected.version, permissions: grants})
   await session.close(); await session.launch(); await session.attachLocal(); api = session.api
   components = await api.resource('components', signal) as ComponentSnapshot
@@ -94,7 +94,7 @@ export default async function run(session: DesktopSession, input: {job: string; 
     const calls = await trace()
     const state = JSON.stringify([current.waitingInput, calls.map(call => [call.id, call.outcome])])
     if (state !== previous) {previous = state; quietSince = Date.now()}
-    completed = calls.find(call => call.target?.id === 'download_file' && call.outcome?.status === 'completed')
+    completed = calls.find(call => call.target?.id === "web.download" && call.outcome?.status === 'completed')
     if (completed && current.waitingInput && calls.every(call => call.outcome)) break
     if (current.waitingInput && calls.every(call => call.outcome) && Date.now() - quietSince > 10000) {
       await retainCalls(calls)
@@ -105,7 +105,7 @@ export default async function run(session: DesktopSession, input: {job: string; 
   await expect(composer).toBeEditable()
   const calls = await trace()
   await retainCalls(calls)
-  assert.ok(calls.some(call => call.target?.id === 'get_machine' && call.outcome?.status === 'completed'))
+  assert.ok(calls.some(call => call.target?.id === "machine.catalog.read" && call.outcome?.status === 'completed'))
   assert.ok(calls.some(call => call.target?.definition.name === 'load_tool' && call.outcome?.status === 'completed'))
   const provider = calls.filter(call => call.target?.id === 'higgsfield.mcp')
   const operations = await Promise.all(provider.map(async call => ({call, args: await session.api.value(call.args!, signal) as {action: string; tool?: string; arguments?: string}})))

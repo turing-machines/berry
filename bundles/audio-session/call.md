@@ -6,8 +6,8 @@ tools:
   - rtc.open_audio: {async: true}
   - voice: {async: true, output: true}
   - dictation: {async: true, output: true}
-  - read_call
-  - send_call
+  - machine.call.read
+  - machine.call.send
 port:
   input: true
   output: true
@@ -27,7 +27,7 @@ export default async function(input, tools, context) {
   const audio = await context.receipt(opened);
   let failed = false;
   try {
-    const page = await tools.read_call({call: audio.callId, limit: 1, wait: 5000});
+    const page = await tools["machine.call.read"]({call: audio.callId, limit: 1, wait: 5000});
     const ready = page.records.find(record => record.direction === 'output' && record.content.type === 'audio.ready');
     if (!ready) throw new Error('The original audio use did not publish readiness');
     context.emit(ready.content);
@@ -43,7 +43,7 @@ export default async function(input, tools, context) {
     ]);
     if (next.message) {
       if (next.message.content.type !== 'close') throw new Error('An active audio session accepts only close');
-      await tools.send_call({call: voice.callId, content: {type: 'close'}});
+      await tools["machine.call.send"]({call: voice.callId, content: {type: 'close'}});
     }
     return await work;
   } catch (error) {
@@ -51,8 +51,8 @@ export default async function(input, tools, context) {
     throw error;
   } finally {
     try {
-      const final = await tools.read_call({call: audio.callId, limit: 1});
-      if (!final.outcome) await tools.send_call({call: audio.callId, content: {type: 'close'}});
+      const final = await tools["machine.call.read"]({call: audio.callId, limit: 1});
+      if (!final.outcome) await tools["machine.call.send"]({call: audio.callId, content: {type: 'close'}});
       await opened;
     } catch (error) {
       // Original child outcomes retain cleanup failure without replacing the

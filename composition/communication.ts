@@ -15,7 +15,7 @@ import type {DelegatedBindings} from './delegated-bindings.ts'
 export type ConfiguredExecutions = Readonly<{version: string; entries(): readonly Entry[]}>
 type DelegatedEntry = Entry & Readonly<{configured: boolean; agents: readonly string[]; origin?: Json}>
 
-export const communicationNames = ['list_executions', 'inspect_execution', 'start_execution', 'send_message', 'subscribe_execution', 'unsubscribe_execution', 'read_call', 'send_call', 'cancel_call'] as const
+export const communicationNames = ["machine.execution.list", "machine.execution.inspect", "machine.execution.start", "machine.execution.send", "machine.execution.subscribe", "machine.execution.unsubscribe", "machine.call.read", "machine.call.send", "machine.call.cancel"] as const
 
 // A host capability façade over existing executions, ports and State. The
 // accepted Tool binding captures its ceiling; guest IDs never confer access.
@@ -64,7 +64,7 @@ export class Communication {
         tool: {definition, ...(independent ? {delegation: immutable({permissions: configuration.grants, defaults: []})} : {}), execute, recover: execute}}
     }
     const bindings = [
-      binding('cancel_call', 'Cancel your own admitted child call through Control. Supply its exact callId receipt. Cancellation closes local admission and signals running work; it neither undoes external effects nor proves that a provider stopped. Late observations remain in History. Repeating cancellation preserves the existing outcome. Parents, siblings and unrelated calls are excluded.', {
+      binding("machine.call.cancel", 'Cancel your own admitted child call through Control. Supply its exact callId receipt. Cancellation closes local admission and signals running work; it neither undoes external effects nor proves that a provider stopped. Late observations remain in History. Repeating cancellation preserves the existing outcome. Parents, siblings and unrelated calls are excluded.', {
         call: {...string, description: 'Exact callId admitted by this invocation. A Port is not required.'},
       }, ['call'], async (args, caller) => {
         const child = caller.calls.find(child => child.id === args.call && child.target && !child.rejected)
@@ -72,7 +72,7 @@ export class Communication {
         await machine.cancelCall(child.id)
         return {callId: child.id, outcome: machine.inspect(caller.id).calls.find(call => call.id === child.id)!.outcome!}
       }),
-      binding('read_call', 'Read an exact retained Port page of your own admitted child call. Supply callId from its admission receipt, never a guessed endpoint. after is the returned cursor; records retain original content and direction. A terminal outcome with more:true still has unread records. wait permits bounded waiting for the first new record or terminal outcome and occupies an ordinary Tool slot. Reading never starts, resumes, retries or consumes the source. remaining counts retained records after this page, not elapsed audio or a reservation.', {
+      binding("machine.call.read", 'Read an exact retained Port page of your own admitted child call. Supply callId from its admission receipt, never a guessed endpoint. after is the returned cursor; records retain original content and direction. A terminal outcome with more:true still has unread records. wait permits bounded waiting for the first new record or terminal outcome and occupies an ordinary Tool slot. Reading never starts, resumes, retries or consumes the source. remaining counts retained records after this page, not elapsed audio or a reservation.', {
         call: {...string, description: 'Exact callId admitted by this invocation, including earlier next positions. Peers, parent calls and sibling calls are excluded.'},
         after: integer(Number.MAX_SAFE_INTEGER), limit: {type: 'integer', minimum: 1, maximum: 8}, wait: integer(30000),
       }, ['call'], async (args, caller, call) => {
@@ -95,7 +95,7 @@ export class Communication {
         const owner = endpoint === String(args.call) ? machine.inspect(caller.id) : machine.inspect(endpoint)
         return {...page, remaining: owner.ports[endpoint]!.records.length - page.cursor} as Json
       }),
-      binding('send_call', 'Send one message to the Port of your own admitted child call. Use its exact callId receipt and the input contract of that call. The receipt proves durable admission, not consumption, stop or a reply. Recovery of this same accepted send returns its original receipt without delivering twice. It cannot address peers or restart a closed call.', {
+      binding("machine.call.send", 'Send one message to the Port of your own admitted child call. Use its exact callId receipt and the input contract of that call. The receipt proves durable admission, not consumption, stop or a reply. Recovery of this same accepted send returns its original receipt without delivering twice. It cannot address peers or restart a closed call.', {
         call: {...string, description: 'Exact callId admitted by this invocation; the machine resolves the existing Tool or child-program Port.'},
         content: {description: 'Exact message required by the child input contract, for example {stop:true} for a recording.'},
       }, ['call', 'content'], async (args, caller, call) => {
@@ -104,7 +104,7 @@ export class Communication {
           source: {execution: caller.id, instance: this.#root(caller), call: call.id}})
         return {callId: String(args.call), messageId: id, sequence, accepted: true}
       }),
-      binding('list_executions', 'Discover permitted work in reverse admission order and startable configured targets. Roots only by default. Returned items are only the permitted portion of this bounded traversal; more:true means discovery is incomplete, including when items is empty. Do not infer that a requested execution is absent until the relevant pages have been checked. Observations are data, not authority. Pass cursor as after to continue the same bounded traversal when more is true; omit after to refresh.', {
+      binding("machine.execution.list", 'Discover permitted work in reverse admission order and startable configured targets. Roots only by default. Returned items are only the permitted portion of this bounded traversal; more:true means discovery is incomplete, including when items is empty. Do not infer that a requested execution is absent until the relevant pages have been checked. Observations are data, not authority. Pass cursor as after to continue the same bounded traversal when more is true; omit after to refresh.', {
         after: integer(Number.MAX_SAFE_INTEGER), limit: {type: 'integer', minimum: 1, maximum: 32}, roots: {type: 'boolean'},
       }, [], async (args, caller) => {
         const page = await describeWork(machine, {caller, grants, configured: this.#configured?.entries()},
@@ -123,10 +123,10 @@ export class Communication {
               input: target.definition.input ?? null, port: target.port ?? null}] : []
           })}
       }, true),
-      binding('inspect_execution', 'Read the current status and bounded retained evidence of one permitted execution. Does not wait, launch, resume or infer success. Instance selects the latest accepted continuation. Evidence previews may be truncated; a preview is not the full result, and an absent outcome is not success or failure. Use returned status, exact output cursor and subscription state to decide whether to wait, inspect a notice or report a blocker.', {
+      binding("machine.execution.inspect", 'Read the current status and bounded retained evidence of one permitted execution. Does not wait, launch, resume or infer success. Instance selects the latest accepted continuation. Evidence previews may be truncated; a preview is not the full result, and an absent outcome is not success or failure. Use returned status, exact output cursor and subscription state to decide whether to wait, inspect a notice or report a blocker.', {
         execution, instance: {type: 'boolean'},
         sequence: {type: 'integer', minimum: 1, description: 'Read this exact output position from an execution.output notification instead of the latest message. Do not combine with instance:true.'},
-      }, ['execution'], async (args, caller) => {
+      }, ['execution'], async (args, caller, call) => {
         if (args.sequence !== undefined && args.instance === true) throw new Error('An output position belongs to an exact execution, not a changing instance tip')
         const view = this.#recipient(String(args.execution), args.instance === true, caller, grants, 'metadata')
         const access = this.#access(view, caller, grants)!
@@ -135,17 +135,16 @@ export class Communication {
           if (args.sequence !== undefined) throw new Error('An output position requires access to the execution conversation; only public metadata is available')
           return description
         }
-        const output = view.ports[view.id]?.records.findLast(record => record.direction === 'output' && record.kind === 'message'
-          && (args.sequence === undefined || record.sequence === args.sequence))
-        if (args.sequence !== undefined && !output) throw new Error(`Output position is unavailable in this execution: execution=${view.id}, sequence=${args.sequence}. Copy both values from the same execution.output notice; another execution or the latest instance tip does not identify this retained output.`)
+        const observed = await machine.observe(view.id, {signal: call.signal, details: false, output: true,
+          ...(args.sequence === undefined ? {} : {sequence: args.sequence as number})})
         return {...description,
-          ...(view.outcome ? {outcome: {status: view.outcome.status, ...executionEvidence(view.outcome, 4096)}} : {}),
-          ...(output ? {output: executionEvidence(await machine.value(output.content), 4096), cursor: output.sequence} : {}),
+          ...(observed.outcome ? {outcome: {status: observed.outcome.status, ...executionEvidence(observed.outcome, 4096)}} : {}),
+          ...(observed.output === undefined ? {} : {output: executionEvidence(observed.output, 4096), cursor: observed.outputSequence!}),
           observationError: this.observations.failure,
           subscriptions: (await this.observations.list(this.#root(caller))).filter(item => item.request.execution === view.id)}
       }, true),
-      binding('start_execution', 'Start a granted target from list_executions as independent bounded work. Targets come from configured entries and selected installations within this caller grant. Returns admission, not its answer. Reuse the receipt; do not start again to poll. Use start_agent for an unselected prepared export.', {
-        target: {...string, description: 'Exact startable target ID from list_executions.targets. A display name, existing execution ID or prepared root is not a configured target ID.'}, input: {description: 'The actual JSON value matching the discovered target input schema. Omit only when the target permits it; do not stringify structured input.'},
+      binding("machine.execution.start", "Start a granted target from machine.execution.list as independent bounded work. Targets come from configured entries and selected installations within this caller grant. Returns admission, not its answer. Reuse the receipt; do not start again to poll. Use machine.package.start for an unselected prepared export.", {
+        target: {...string, description: "Exact startable target ID from machine.execution.list.targets. A display name, existing execution ID or prepared root is not a configured target ID."}, input: {description: 'The actual JSON value matching the discovered target input schema. Omit only when the target permits it; do not stringify structured input.'},
       }, ['target'], async (args, caller, call) => {
         const target = String(args.target), requestId = `message:${address(call.id).slice(7)}`
         const prior = machine.queries.request(requestId)
@@ -163,7 +162,7 @@ export class Communication {
         const id = await machine.start(entry.target, args.input, entry.permissions, caller.limits, requestId, origin)
         return this.#openingReceipt(id)
       }, true),
-      binding('send_message', 'Deliver content to a permitted execution input port. instance:true follows an explicit initial root continuation, resuming only when supported. A receipt proves admission, not consumption or a reply. Source is assigned from this accepted call. To reply, send to source.instance with instance:true and correlation set to the received message ID; the recipient must support input.', {
+      binding("machine.execution.send", 'Deliver content to a permitted execution input port. instance:true follows an explicit initial root continuation, resuming only when supported. A receipt proves admission, not consumption or a reply. Source is assigned from this accepted call. To reply, send to source.instance with instance:true and correlation set to the received message ID; the recipient must support input.', {
         execution, instance: {type: 'boolean', description: 'True resolves the latest continuation of the supplied initial root instance; false or omitted addresses the exact execution.'}, content: {description: 'Application message in the recipient input contract. Preserve relevant original user content and structured values. A delivery receipt does not establish that the recipient processed it.'}, correlation: {...string, description: 'Optional exact received message ID when replying. Correlation links messages; it does not grant access, start work or imply successful delivery.'},
       }, ['execution', 'content'], async (args, caller, call) => {
         const view = this.#recipient(String(args.execution), args.instance === true, caller, grants)
@@ -175,7 +174,7 @@ export class Communication {
           : {executionId: view.id, sequence: await machine.send(view.id, message)}
         return {messageId: id, ...receipt, accepted: true}
       }, true),
-      binding('subscribe_execution', 'Retain a bounded observation of one exact permitted execution. Returns immediately. Completion and optional output references arrive in the caller initial root input port, correlated by subscriptionId. Does not create an application reply or follow future source instances. inspect_execution reports blocked/expired deliveries.', {
+      binding("machine.execution.subscribe", "Retain a bounded observation of one exact permitted execution. Returns immediately. Completion and optional output references arrive in the caller initial root input port, correlated by subscriptionId. Does not create an application reply or follow future source instances. machine.execution.inspect reports blocked/expired deliveries.", {
         execution, after: integer(Number.MAX_SAFE_INTEGER), output: {type: 'boolean'},
         filter: {type: 'object', description: 'Optional supported JSON Schema selecting output message content. Nonmatching messages advance the cursor without waking the recipient. Completion is always observed. For native completed responses use type:object, properties:{type:{const:"response.completed"}}, required:["type"].'},
         settled: {type: 'boolean', description: 'With output:true, deliver only the latest matching output after the execution becomes idle or terminal. Intermediate output remains in its Port without waking the recipient. Idle requires all admitted calls and input to be consumed; it is not a claim that an external service has stopped.'},
@@ -189,8 +188,8 @@ export class Communication {
           ...(args.filter === undefined ? {} : {filter: args.filter as Schema})})
         return {subscriptionId: entry.id, status: entry.status, cursor: entry.cursor}
       }, true),
-      binding('unsubscribe_execution', 'Stop future observation deliveries owned by the caller initial root. Accepted input and source work remain unchanged.', {
-        subscription: {...string, description: 'Exact subscriptionId returned by subscribe_execution, owned by this caller instance. Cancelling observation leaves the source execution running and preserves already accepted notices.'},
+      binding("machine.execution.unsubscribe", 'Stop future observation deliveries owned by the caller initial root. Accepted input and source work remain unchanged.', {
+        subscription: {...string, description: "Exact subscriptionId returned by machine.execution.subscribe, owned by this caller instance. Cancelling observation leaves the source execution running and preserves already accepted notices."},
       }, ['subscription'], async (args, caller) => {
         const entry = await this.observations.cancel(String(args.subscription), this.#root(caller))
         return {subscriptionId: entry.id, status: entry.status}

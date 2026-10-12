@@ -5,22 +5,21 @@ language: javascript
 catalog: true
 conversation: true
 tools:
-  - get_machine
+  - machine.catalog.read
   - call_tool
   - acp.session: {async: true}
-  - read_call
-  - send_call
-  - cancel_call
-  - request_user_input: {output: true}
-  - request_user_interaction: {output: true}
-  - request_user_terminal: {output: true}
-  - unpublish_ui
-  - get_instance_context
+  - machine.call.read
+  - machine.call.send
+  - machine.call.cancel
+  - machine.user.request: {output: true}
+  - machine.user.terminal: {output: true}
+  - machine.ui.unpublish
+  - machine.instance.read
   - load
-  - show_ui: {output: true}
-  - send_instance_input
-  - get_instance_state
-  - set_instance_state
+  - machine.ui.publish: {output: true}
+  - machine.instance.send
+  - machine.instance.state.read
+  - machine.instance.state.write
 port:
   input: true
   output: true
@@ -28,11 +27,11 @@ port:
 ---
 export default async function(input, tools, context) {
   context.emit({type: 'conversation.activity', state: 'preparing'}, 'progress');
-  const instance = await tools.get_instance_context({});
-  const controls = new Set(['acp.session', 'read_call', 'send_call', 'cancel_call', 'request_user_input', 'request_user_interaction', 'request_user_terminal', 'unpublish_ui', 'get_instance_context']);
-  const a2uiReply = 'For this prepared A2UI input handler, use show_ui format:"a2ui", not a catalog or renderer version. The document is an array: {version:"v0.9.1",createSurface:{surfaceId:"form",catalogId:theLoadedCatalogId}}, {version:"v0.9.1",updateComponents:{surfaceId:"form",components:yourComponents}}, {version:"v0.9.1",updateDataModel:{surfaceId:"form",value:{note:""}}}. Define root and all children using the loaded component schemas. Set the Button action to {event:{name:yourBoundActionName,context:{content:{path:"/note"}}}}. The user click produces the original A2UI envelope; a2ui_input validates it and forwards its content text.';
-  const catalog = context.catalog().filter(item => !controls.has(item.name)).map(item => item.name === 'show_ui'
-    ? {...item, description: item.description + '\nDelivery in this conversation: use this Tool to display UI. Text from this external session is prose, not the installed inline-spec producer. Read the advertised catalog with load, then call show_ui with the structured document; do not print its JSON or spec patches in your reply. A completed publication is already displayed, so follow with a short explanation. Action tool names are the canonical names in this catalog, such as "send_instance_input"; MCP client prefixes are invocation addresses, never action tool names. To submit a json-render form to this same conversation, bind an action to tool:"send_instance_input" with access:{input:"instance"}, uses:1 and limits:{calls:1,steps:2,concurrency:1,timeout:30000}. Its input is {content:theUserResponse}. A2UI emits an action envelope instead: bind its button to the existing prepared handler with ' + JSON.stringify({root:instance.preparation,entry:'a2ui_input',access:{input:'instance'},uses:1,limits:{calls:1,steps:4,concurrency:1,timeout:30000}}) + ', adding your action name. ' + a2uiReply + ' Do not call send_instance_input yourself to simulate a click; wait for the user. Use get_instance_state/set_instance_state for retained instance data. Reading the catalog grants no other tools.'}
+  const instance = await tools["machine.instance.read"]({});
+  const controls = new Set(['acp.session', 'machine.call.read', 'machine.call.send', 'machine.call.cancel', 'machine.user.request', 'machine.user.terminal', 'machine.ui.unpublish', 'machine.instance.read']);
+  const a2uiReply = 'For this prepared A2UI input handler, use machine.ui.publish format:"a2ui", not a catalog or renderer version. The document is an array: {version:"v0.9.1",createSurface:{surfaceId:"form",catalogId:theLoadedCatalogId}}, {version:"v0.9.1",updateComponents:{surfaceId:"form",components:yourComponents}}, {version:"v0.9.1",updateDataModel:{surfaceId:"form",value:{note:""}}}. Define root and all children using the loaded component schemas. Set the Button action to {event:{name:yourBoundActionName,context:{content:{path:"/note"}}}}. The user click produces the original A2UI envelope; a2ui_input validates it and forwards its content text.';
+  const catalog = context.catalog().filter(item => !controls.has(item.name)).map(item => item.name === 'machine.ui.publish'
+    ? {...item, description: item.description + '\nDelivery in this conversation: use this Tool to display UI. Text from this external session is prose, not the installed inline-spec producer. Read the advertised catalog with load, then call machine.ui.publish with the structured document; do not print its JSON or spec patches in your reply. A completed publication is already displayed, so follow with a short explanation. Action tool names are the canonical names in this catalog, such as "machine.instance.send"; MCP client prefixes are invocation addresses, never action tool names. To submit a json-render form to this same conversation, bind an action to tool:"machine.instance.send" with access:{input:"instance"}, uses:1 and limits:{calls:1,steps:2,concurrency:1,timeout:30000}. Its input is {content:theUserResponse}. A2UI emits an action envelope instead: bind its button to the existing prepared handler with ' + JSON.stringify({root:instance.preparation,entry:'a2ui_input',access:{input:'instance'},uses:1,limits:{calls:1,steps:4,concurrency:1,timeout:30000}}) + ', adding your action name. ' + a2uiReply + ' Do not call machine.instance.send yourself to simulate a click; wait for the user. Use machine.instance.state.read/machine.instance.state.write for retained instance data. Reading the catalog grants no other tools.'}
     : item);
   const offered = new Set(catalog.map(item => item.name));
   let session, configuration, blocked = false, pending, opening = true;
@@ -75,10 +74,10 @@ export default async function(input, tools, context) {
         const called = tools[event.name](event.args);
         void called.catch(() => {});
         try {original.call = (await context.receipt(called)).callId;} catch (_) {}
-        if (original.cancel && original.call) {try {await tools.cancel_call({call: original.call});} catch (_) {}}
+        if (original.cancel && original.call) {try {await tools["machine.call.cancel"]({call: original.call});} catch (_) {}}
         let outcome;
         try {outcome = {status: 'completed', content: await called};} catch (error) {outcome = error.outcome;}
-        await tools.send_call({call: receipt.callId, content: {type: 'acp.tool_result', request: event.request, call: original.call, outcome}});
+        await tools["machine.call.send"]({call: receipt.callId, content: {type: 'acp.tool_result', request: event.request, call: original.call, outcome}});
       })().catch(() => {callbackFailure = true;}).finally(() => {original.done = true;});
     };
     let fragment = '', streamed = '', segment = 0;
@@ -138,7 +137,7 @@ export default async function(input, tools, context) {
         // A retained cancelled/unknown result is already final. Its receipt is
         // replay evidence, not authority to read or cancel an old child anew.
         if (failedWork) throw failedWork;
-        const page = await tools.read_call({call: receipt.callId, after, limit: 8,
+        const page = await tools["machine.call.read"]({call: receipt.callId, after, limit: 8,
           wait: [...delegated.values()].some(item => !item.done) ? 250 : 5000});
         after = page.cursor;
         for (const record of page.records) {
@@ -147,7 +146,7 @@ export default async function(input, tools, context) {
           if (event.type === 'acp.tool_request') delegate(event);
           if (event.type === 'acp.tool_cancel') {
             const original = delegated.get(event.request);
-            if (original) {original.cancel = true;if (original.call) {try {await tools.cancel_call({call: original.call});} catch (_) {}}}
+            if (original) {original.cancel = true;if (original.call) {try {await tools["machine.call.cancel"]({call: original.call});} catch (_) {}}}
           }
           if (event.type === 'acp.session') session = event.session;
           if (event.type === 'acp.update' && event.native.update.sessionUpdate === 'available_commands_update') {
@@ -188,19 +187,19 @@ export default async function(input, tools, context) {
           const elicitation = event.type === 'acp.interaction';
           let interaction = elicitation;
           let source, options;
-          if (interaction) source = await tools[event.presentation.kind==='terminal' ? 'request_user_terminal' : 'request_user_interaction'](event.presentation);
+          if (interaction) source = await tools[event.presentation.kind==='terminal' ? 'machine.user.terminal' : 'machine.user.request'](event.presentation);
           else {
             const question = 'Native harness permission (one operation only):\n' + JSON.stringify(event.native.toolCall, null, 2);
             if (event.options.some(option => option.name.length > 200))
               throw new Error('The native operation exceeds the supported permission presentation bounds');
             options = event.options.map((option, index) => ({id: 'choice_' + index,
               label: (option.kind === 'allow_once' ? 'Allow once: ' : 'Reject once: ') + option.name}));
-            if (question.length <= 2000) source = await tools.request_user_input({question, options, multiple: false, allowText: false});
+            if (question.length <= 2000) source = await tools["machine.user.request"]({question, options, multiple: false, allowText: false});
             else {
               // Full operation details belong to the existing retained form,
               // not a truncated question or an inferred approval.
               interaction = true;
-              source = await tools.request_user_interaction({kind:'form',title:'Review native operation',
+              source = await tools["machine.user.request"]({kind:'form',title:'Review native operation',
                 message:'Native harness permission (one operation only). Open Details to review the complete request, then choose whether to allow it.',
                 details:JSON.stringify(event.native.toolCall,null,2),fields:[{id:'permission',label:'Decision',type:'string',required:true,
                   choices:options.map(option=>({value:option.id,label:option.label}))}]});
@@ -220,17 +219,17 @@ export default async function(input, tools, context) {
             if (response.source?.surface !== source.surface || response.source?.revision !== source.revision) continue;
             if (elicitation) {
               const {source: _, ...answer} = response;
-              await tools.send_call({call: receipt.callId, content: {type: 'acp.interaction', request: event.request, answer}});
+              await tools["machine.call.send"]({call: receipt.callId, content: {type: 'acp.interaction', request: event.request, answer}});
               break;
             }
-            if (interaction ? response.action !== 'accept' : response.status === 'declined') {await tools.cancel_call({call: receipt.callId}); break;}
+            if (interaction ? response.action !== 'accept' : response.status === 'declined') {await tools["machine.call.cancel"]({call: receipt.callId}); break;}
             const selected = interaction ? [response.values?.permission] : response.selected;
             const index = options.findIndex(option => selected?.length === 1 && option.id === selected[0]);
             if (index < 0) continue;
-            await tools.send_call({call: receipt.callId, content: {type: 'acp.permission', request: event.request,
+            await tools["machine.call.send"]({call: receipt.callId, content: {type: 'acp.permission', request: event.request,
               option: event.options[index].optionId}});
             break;
-          }} finally {await tools.unpublish_ui(source);}
+          }} finally {await tools["machine.ui.unpublish"](source);}
         }
         if (page.outcome && !page.more) break;
       }
@@ -258,10 +257,10 @@ export default async function(input, tools, context) {
     } finally {
       context.emit({type: 'conversation.activity', state: 'waiting'}, 'progress');
       if (!finished) {
-        if (!ended) {try {await tools.cancel_call({call: receipt.callId});} catch (_) {}}
+        if (!ended) {try {await tools["machine.call.cancel"]({call: receipt.callId});} catch (_) {}}
         for (const original of delegated.values()) {
           original.cancel = true;
-          if (original.call && !original.done) {try {await tools.cancel_call({call: original.call});} catch (_) {}}
+          if (original.call && !original.done) {try {await tools["machine.call.cancel"]({call: original.call});} catch (_) {}}
         }
         await Promise.all([...delegated.values()].map(item => item.work));
         try {await work;} catch (_) {}

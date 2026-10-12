@@ -70,16 +70,16 @@ try {
   let round = 0
   for (const mode of ['hide', 'show', 'undock', 'dock', 'minimize', 'hide']) {
     await control(mode)
-    await call('browser_navigate', {url: `http://127.0.0.1:${site.address().port}/`})
-    await call('browser_click', {target: '#save'})
-    assert.match(await call('browser_snapshot', {}), /Saved/)
+    await call("browser.navigate", {url: `http://127.0.0.1:${site.address().port}/`})
+    await call("browser.click", {target: '#save'})
+    assert.match(await call("browser.snapshot", {}), /Saved/)
     const before = await control('state')
     const metrics = await control('metrics')
     const prefix = `${++round}-${mode}`
     for (const [kind, args] of [['viewport', {}], ['element', {target: '#save', element: 'Save button'}],
       ['full', {fullPage: true}], ['jpeg', {type: 'jpeg'}]]) {
       const filename = `${prefix}-${kind}.${kind === 'jpeg' ? 'jpeg' : 'png'}`
-      await call('browser_take_screenshot', {filename, scale: 'css', ...args})
+      await call("browser.take_screenshot", {filename, scale: 'css', ...args})
       const image = await control('image?file=' + filename)
       if (kind === 'element') {
         assert.equal(image.width, 96); assert.equal(image.height, 40)
@@ -102,10 +102,10 @@ try {
       assert.ok(image.colors.background > 100000 && image.colors.saved > 400,
         'The actual native dock must contain the live guest pixels: ' + JSON.stringify(image))
     }
-    await call('browser_click', {target: '#file'})
+    await call("browser.click", {target: '#file'})
     writeFileSync(join(directory, 'photo.txt'), 'File chooser witness')
-    assert.match(await call('browser_file_upload', {paths: [join(directory, 'photo.txt')]}), /photo.txt/)
-    await call('browser_click', {target: '#confirm'})
+    assert.match(await call("browser.file_upload", {paths: [join(directory, 'photo.txt')]}), /photo.txt/)
+    await call("browser.click", {target: '#confirm'})
     const state = await control('state')
     assert.equal(state.dialogs, 0)
     assert.equal(state.enabled, true)
@@ -114,7 +114,7 @@ try {
     assert.equal(state.hiddenOwnersVisible, 0)
     assert.equal(state.windows, 2, 'One render owner is shared by all hidden tabs')
     if (mode === 'hide') assert.equal(state.visible, false)
-    assert.match(await call('browser_handle_dialog', {accept: false}), /Declined/)
+    assert.match(await call("browser.handle_dialog", {accept: false}), /Declined/)
   }
   assert.equal(writes, 6)
   await browser.close(); browser = undefined
@@ -127,7 +127,7 @@ try {
   await retained.getByText('Saved', {exact:true}).waitFor()
   await driver.close(); driver = undefined
   browser = await new PlaywrightBrowserResource('browser', {embedded: true, headless: true, workspace:directory,profile:join(directory,'unused'),environment:{},cdpEndpoint:connection.endpoint}).open()
-  const reconnected = await browser.tools.find(tool=>tool.definition.name==='browser_click').execute({target:'#save'},
+  const reconnected = await browser.tools.find(tool=>tool.definition.name==="browser.click").execute({target:'#save'},
     {id:'reconnected',signal:AbortSignal.timeout(15000)})
   assert.equal(reconnected.isError,false,JSON.stringify(reconnected))
   assert.match(JSON.stringify(reconnected.content), /Saved/)

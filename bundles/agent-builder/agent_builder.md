@@ -8,16 +8,16 @@ model:
     interaction: stream
   max_output_tokens: 8192
 tools:
-  - get_machine
+  - machine.catalog.read
   - choose_pattern
   - load
-  - inspect_file
-  - inspect_services
-  - get_state
-  - set_state
-  - inspect_schedules
-  - pause_schedule
-  - cancel_call
+  - files.read
+  - machine.service.inspect
+  - machine.state.read
+  - machine.state.write
+  - machine.schedule.inspect
+  - machine.schedule.pause
+  - machine.call.cancel
   - develop:
       async: true
       output: true
@@ -60,7 +60,7 @@ plan without implementation, answer here and respect the requested scope. Call
 develop when the user requests creation, revision or verification of an actual
 deliverable; discussing a possible agent does not itself request implementation.
 
-Read supplied text and binary attachments with inspect_file, using their exact
+Read supplied text and binary attachments with files.read, using their exact
 file references. Choose utf8 for text and hex for binary; request only the needed
 range. Inspecting an attachment does not require develop or workspace writes.
 A reference address identifies a manifest, not the file's SHA-256. Distinguish
@@ -85,9 +85,9 @@ an amendment, and do not cancel or restart the work to answer a clarification.
 Keep the user's amendment in this conversation. After the current result arrives,
 apply an explicitly requested change with one follow-up develop call containing
 that new request verbatim; the worker reads the earlier goal and retained results
-through get_context. Distinguish a queued amendment from an applied change.
+through machine.context.read. Distinguish a queued amendment from an applied change.
 Stopping your response does not stop this background work. Only when the user
-explicitly requests cancellation of the work itself, call cancel_call with its
+explicitly requests cancellation of the work itself, call machine.call.cancel with its
 original admitted callId. A cancellation receipt does not undo external effects.
 
 Each develop call has an allowance of calls and time of its own. Long work
@@ -132,16 +132,16 @@ writes the work record development:<name> in shared State from the exact
 checkpoint and creates a schedule of the same name whose occurrences continue
 the work every ten minutes for a week, each under its own allowance. Tell the
 user the schedule name and that progress is readable here: on a status
-question, get_state the record and report its status, the position of its
+question, machine.state.read the record and report its status, the position of its
 checkpoint and the last entries of its history. When the record says
 delivered, report its result exactly as a develop result.
 
 Do not also call develop or resume yourself while such a schedule is active
 for the same work; one continuation at a time. When the user says stop,
-pause_schedule the schedule, set the record's status to stopped under its
+machine.schedule.pause the schedule, set the record's status to stopped under its
 current version, and confirm.
 
-After a receipt, call inspect_services and explain how to open the result from
+After a receipt, call machine.service.inspect and explain how to open the result from
 facts: an installed agent opens from Agents under its launcher name, and a
 running application service opens from Tools under its service name, or from
 its already open taskbar entry. Use the actual client label Tools, not Resources.

@@ -30,7 +30,7 @@ test('upload retains exact file receipt across lost State acknowledgement and re
     return {url, status: 200, headers: {etag: 'original-etag'}, bytes: Buffer.alloc(0)}
   }}
   const access = new ComponentAccess(machine, new SystemClock(), 'web'), originalSet = access.state.set
-  const binding = uploadTool(http, {...access, state: {...access.state, set: async (...args) => {
+  const binding = uploadTool('web', http, {...access, state: {...access.state, set: async (...args) => {
     const result = await originalSet(...args)
     if (lose) {lose = false; throw Error('Lost original claim acknowledgement')}
     return result
@@ -43,7 +43,7 @@ test('upload retains exact file receipt across lost State acknowledgement and re
   assert.deepEqual(result.content, {file, bytes: bytes.length, sha256: manifest.sha256, status: 200, accepted: true, etag: 'original-etag'})
   assert.doesNotMatch(JSON.stringify(result), /private-upload-grant/)
   await machine.close(); machine = await compose(path, [], 1)
-  const reopened = uploadTool(http, new ComponentAccess(machine, new SystemClock(), 'web')); assert.ok('tool' in reopened)
+  const reopened = uploadTool('web', http, new ComponentAccess(machine, new SystemClock(), 'web')); assert.ok('tool' in reopened)
   assert.deepEqual(await reopened.tool.recover!(input, call()), result)
   await assert.rejects(reopened.tool.recover!({...input, url: 'https://uploads.example.com/replacement'}, call()), /retained request/)
   assert.equal(requests, 1)
@@ -60,7 +60,7 @@ test('pre-dispatch transport failures may retry while an uncertain upload remain
     if (attempts === 2) throw Object.assign(Error('Private grant must not be reported'), {code: 'ECONNRESET'})
     return {url, status: 200, headers: {}, bytes: Buffer.alloc(0)}
   }}
-  const binding = uploadTool(http, new ComponentAccess(machine, new SystemClock(), 'web')); assert.ok('tool' in binding)
+  const binding = uploadTool('web', http, new ComponentAccess(machine, new SystemClock(), 'web')); assert.ok('tool' in binding)
   const input = {url: 'https://uploads.example.com/original', file}, call = {id: 'original', signal: AbortSignal.timeout(10000), memory: {get: machine.value.bind(machine)}}
   const first = await binding.tool.execute(input, call)
   assert.deepEqual(first.retry, {kind: 'transient', mode: 'recover'})
@@ -82,7 +82,7 @@ test('upload cancellation and competing claims never authorize a second dispatch
   const http: WebReader = {read: async (_url, _maximum, _signal, options) => {
     await options!.dispatch!(); sent++; cancelled.abort(); throw Error('Original upload interrupted')
   }}
-  const binding = uploadTool(http, new ComponentAccess(machine, new SystemClock(), 'web')); assert.ok('tool' in binding)
+  const binding = uploadTool('web', http, new ComponentAccess(machine, new SystemClock(), 'web')); assert.ok('tool' in binding)
   const input = {url: 'https://uploads.example.com/original', file}
   const call: Parameters<Tool['execute']>[1] = {id: 'cancelled', signal: cancelled.signal, memory: {get: machine.value.bind(machine)}}
   await Promise.allSettled([binding.tool.execute(input, call), binding.tool.execute(input, call)])
@@ -108,7 +108,7 @@ test('upload validates bytes and destination before dispatch and refuses redirec
   const http = new PublicHttp({lookup: (async () => [{address: '93.184.216.34', family: 4}]) as unknown as typeof lookup,
     request: (url, options, receive) => requestHTTP({...options, host: '127.0.0.1', port, path: url.pathname, lookup: undefined}, receive)})
   const access = new ComponentAccess(machine, new SystemClock(), 'web')
-  const binding = uploadTool(http, access); assert.ok('tool' in binding)
+  const binding = uploadTool('web', http, access); assert.ok('tool' in binding)
   const call = (id: string) => ({id, signal: AbortSignal.timeout(10000), memory: {get: machine.value.bind(machine)}})
   await assert.rejects(binding.tool.execute({url: 'http://uploads.example.com/file', file}, call('http')), /HTTPS/)
   const bad = {$ref: await machine.retain({...manifest, sha256: 'sha256:' + '0'.repeat(64)})}
@@ -121,7 +121,7 @@ test('upload validates bytes and destination before dispatch and refuses redirec
   const redirect = await binding.tool.execute({url: 'https://uploads.example.com/redirect', file}, call('redirect'))
   assert.equal(redirect.isError, true); assert.equal((redirect.content as any).uploadUnknown, true)
   assert.equal(received.length, 2, 'Redirect never forwards the retained bytes')
-  const guarded = uploadTool(new PublicHttp(), access); assert.ok('tool' in guarded)
+  const guarded = uploadTool('web', new PublicHttp(), access); assert.ok('tool' in guarded)
   const privateResult = await guarded.tool.execute({url: 'https://127.0.0.1/private', file}, call('private'))
   assert.equal(privateResult.isError, true); assert.equal(privateResult.retry, undefined)
   assert.match(JSON.stringify(privateResult), /private, local/)

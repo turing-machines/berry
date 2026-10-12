@@ -43,8 +43,8 @@ input:
 output:
   type: object
 tools:
-  - get_state
-  - set_state
+  - machine.state.read
+  - machine.state.write
   - estimate_food
 ---
 const keyFor = space => 'plate.diary.v1.' + (space || 'personal');
@@ -67,7 +67,7 @@ function clean(record) {
 export default async function(input, tools) {
   const key = keyFor(input.space);
   const read = async () => {
-    const stored = await tools.get_state({key});
+    const stored = await tools["machine.state.read"]({key});
     return {version: stored.version, value: stored.value || {entries: [], goal: 0}};
   };
   const present = saved => ({version: saved.version, ...saved.value});
@@ -104,7 +104,7 @@ export default async function(input, tools) {
       value = {...value, goal: input.goal};
     }
     try {
-      const saved = await tools.set_state({key, version: stored.version, value});
+      const saved = await tools["machine.state.write"]({key, version: stored.version, value});
       return {version: saved.version, ...saved.value};
     } catch (error) {
       if (input.action !== 'add_photo' || typeof error.outcome?.content !== 'string' || !error.outcome.content.startsWith('State version conflict:')) throw error;

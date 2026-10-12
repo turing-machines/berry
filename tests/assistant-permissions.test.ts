@@ -18,9 +18,9 @@ for (const subject of permissionSubjects) test(`the actual ${subject} supplies c
   })
   const host = new Host(f.machine, {limits: f.limits, entry: f.entry, executionId: f.id, token: 'controlled-authored-permission-instructions'}, f.clock)
   t.after(async () => {await host.close(); await f.close()})
-  const published = f.ui.bindings.find(item => item.id === 'show_ui')!
+  const published = f.ui.bindings.find(item => item.id === "machine.ui.publish")!
   const installed = f.machine.installations.find(item => item.root === f.root)!
-  assert.equal(address(installed.installation.bindings.find(item => item.id === 'show_ui')), address(targetOf(published)))
+  assert.equal(address(installed.installation.bindings.find(item => item.id === "machine.ui.publish")), address(targetOf(published)))
   assert.ok('tool' in published && published.tool.content)
   const content = published.tool.content, index = content.get(content.root) as any
   const json = index.formats.find((format: any) => format.format === 'json-render')
@@ -43,13 +43,13 @@ for(const action of [false,true]) test(`a captured UI grant authenticates inline
   let requests = 0
   const text = 'Choose access.\n```spec\n'+[
     {op: 'add', path: '/root', value: 'access'}, {op: 'add', path: '/state', value: {}},
-    {op: 'add', path: '/elements/access', value: action ? {type:'Button',props:{label:'Send'},on:{press:{action:'submit',params:{action:'send_instance_input',input:{content:'Chosen in UI'}}}}}
+    {op: 'add', path: '/elements/access', value: action ? {type:'Button',props:{label:'Send'},on:{press:{action:'submit',params:{action:"machine.instance.send",input:{content:'Chosen in UI'}}}}}
       : {type: 'AgentPermissions', props: {suggestedTools: ['higgsfield.mcp'], reason: 'Website imagery'}}},
   ].map(value => JSON.stringify(value)).join('\n')+'\n```'
   const f = await permissionConversation('agent-builder', 'controlled-unused', '2', new JavaScript(), async () => {
     const first = ++requests === 1
     return new Response('data: '+JSON.stringify({choices: [{index: 0,
-      delta: first ? {role: 'assistant', tool_calls: [{index: 0, id: 'load-ui', type: 'function', function: {name: 'load_tool', arguments: '{"id":"show_ui"}'}}]}
+      delta: first ? {role: 'assistant', tool_calls: [{index: 0, id: 'load-ui', type: 'function', function: {name: 'load_tool', arguments: "{\"id\":\"machine.ui.publish\"}"}}]}
         : {role: 'assistant', content: text}, finish_reason: first ? 'tool_calls' : 'stop'}],
       usage: {prompt_tokens: 100, completion_tokens: 10}})+'\n\ndata: [DONE]\n\n', {headers: {'content-type': 'text/event-stream'}})
   })
@@ -66,7 +66,7 @@ for(const action of [false,true]) test(`a captured UI grant authenticates inline
   assert.ok(isObject(result) && isObject(result.source), 'A dynamic captured UI grant must publish its valid inline response')
   const publication=await f.ui.surfaces.resolve(result.source as unknown as {surface:string;revision:number})
   assert.equal(publication.actions.length,action?1:0)
-  if(action) assert.equal(publication.actions[0]!.definition.name,'send_instance_input')
+  if(action) assert.equal(publication.actions[0]!.definition.name,"machine.instance.send")
   assert.deepEqual(f.effects, [])
   assert.equal((await f.agents.settings(f.id)).appliedPermissions.includes('higgsfield.mcp'), false)
 })

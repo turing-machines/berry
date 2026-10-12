@@ -143,14 +143,28 @@ export class Workspace {
     } finally {await handle.close()}
   }
 
-  restoreFile(path: string, source: AsyncIterable<Uint8Array>, expected: Readonly<{bytes: number; sha256: string}>, signal: AbortSignal) {
+  restoreFile(path: string, source: AsyncIterable<Uint8Array>, expected: Readonly<{bytes: number; sha256: string}>, signal: AbortSignal, version?: string) {
     return this.#serialize(async () => {
       signal.throwIfAborted()
+      if (version !== undefined) {
+        this.#validateVersion(version)
+        if (expected.bytes > this.maxBytes) throw new Refusal('Versioned file replacement is limited to 1 MiB')
+      } else {
+        const resolved = this.#resolve(path)
+        if (resolved !== this.root) await this.#createDirectory(dirname(resolved), signal)
+      }
       const target = await this.path(path, true)
+      const check = async () => {
+        if (version === undefined) return 0o600
+        const prior = await this.bytes(path, signal)
+        this.#checkVersion(version, prior.version)
+        return prior.mode
+      }
+      const mode = await check()
       const staging = await mkdtemp(join(dirname(target), '.berry-file-'))
       try {
         const staged = join(staging, 'content'), hash = createHash('sha256')
-        const handle = await open(staged, 'wx', 0o600)
+        const handle = await open(staged, 'wx', mode)
         let bytes = 0
         try {
           for await (const chunk of source) {
@@ -165,8 +179,9 @@ export class Workspace {
           await handle.sync()
         } finally {await handle.close()}
         await this.path(path, true)
+        await check()
         signal.throwIfAborted()
-        try {await link(staged, target)}
+        try {if (version === undefined) await link(staged, target); else await rename(staged, target)}
         catch (error) {
           if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Refusal('File export requires an absent destination')
           throw error
@@ -234,7 +249,7 @@ export class Workspace {
     while (end < Math.min(offset + limit, lines.length)) {
       const length = Buffer.byteLength(lines[end]!)
       if (size + length > this.maxTextBytes) {
-        if (end === offset) throw new Refusal(`Text line ${offset} contains ${length} bytes; the read limit is ${this.maxTextBytes}. Process large data with code and return selected fields; use read_media_file for media. Do not repeat this unchanged text read.`)
+        if (end === offset) throw new Refusal(`Text line ${offset} contains ${length} bytes; the read limit is ${this.maxTextBytes}. Process large data with code and return selected fields; use computer.read_media for media. Do not repeat this unchanged text read.`)
         break
       }
       size += length
@@ -246,11 +261,6 @@ export class Workspace {
 
   write(path: string, content: string, version: string | undefined, signal: AbortSignal) {
     return this.#serialize(() => this.#publish(path, content, version, signal))
-  }
-
-  writeBytes(path: string, content: Uint8Array, version: string | undefined, signal: AbortSignal) {
-    const bytes = Buffer.from(content)
-    return this.#serialize(() => this.#publish(path, bytes, version, signal))
   }
 
   edit(path: string, version: string, oldText: string, newText: string, signal: AbortSignal) {
@@ -373,12 +383,12 @@ export class Workspace {
     }
   }
 
-  async #publish(path: string, content: string | Buffer, version: string | undefined, signal: AbortSignal) {
+  async #publish(path: string, content: string, version: string | undefined, signal: AbortSignal) {
     signal.throwIfAborted()
     if (version !== undefined) this.#validateVersion(version)
-    const bytes = typeof content === 'string' ? Buffer.from(content, 'utf8') : content
-    if (bytes.length > this.maxBytes) throw new Refusal(`Expected ${typeof content === 'string' ? 'UTF-8 text' : 'file bytes'} of at most ${this.maxBytes / 1048576} MiB (${this.maxBytes} bytes); received ${bytes.length} bytes. No file was written. Use a bounded file or a granted process for larger data.`)
-    if (typeof content === 'string' && (bytes.toString('utf8') !== content || content.includes('\0'))) throw new Refusal('Expected UTF-8 text of at most 1 MiB')
+    const bytes = Buffer.from(content, 'utf8')
+    if (bytes.length > this.maxBytes) throw new Refusal(`Expected UTF-8 text of at most ${this.maxBytes / 1048576} MiB (${this.maxBytes} bytes); received ${bytes.length} bytes. No file was written. Use a bounded file or a granted process for larger data.`)
+    if (bytes.toString('utf8') !== content || content.includes('\0')) throw new Refusal('Expected UTF-8 text of at most 1 MiB')
     const resolved = this.#resolve(path)
     // One queued mutation owns parent creation and file publication. A versioned
     // replacement must still find the observed file; it cannot create a new tree.
@@ -394,7 +404,7 @@ export class Workspace {
         if (error.code === 'ENOENT') return false
         throw error
       })
-      if (exists) throw new Refusal(`Destination exists: ${JSON.stringify(path)}. Pass the complete version from its last successful read, write or edit; read the current file if you no longer have it. Use edit_file for a small correction. Do not delete and recreate the file to bypass version checks.`)
+      if (exists) throw new Refusal(`Destination exists: ${JSON.stringify(path)}. Pass the complete version from its last successful read, write or edit; read the current file if you no longer have it. Use computer.edit_text for a small correction. Do not delete and recreate the file to bypass version checks.`)
       return 0o600
     }
     const mode = await check()

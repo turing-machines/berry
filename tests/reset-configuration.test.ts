@@ -66,8 +66,8 @@ function assembly(limits = initialLimits, changed = false) {
     memory.prepare(Array.from(content.memory.closure(content.root), ref => content.memory.get(ref))).publish()
     return {id, package: content.root, content: reference(content.root)}
   })
-  return exportBundle(memory, memory.put({implementation: 'assembly-v1', capabilities: ['get_instance_state'], packages: selected,
-    entry: 'home', startup: true, permissions: changed ? ['get_instance_state', 'rtc.open_audio'] : ['get_instance_state'], limits}))
+  return exportBundle(memory, memory.put({implementation: 'assembly-v1', capabilities: ["machine.instance.state.read"], packages: selected,
+    entry: 'home', startup: true, permissions: changed ? ["machine.instance.state.read", 'rtc.open_audio'] : ["machine.instance.state.read"], limits}))
 }
 
 test('actual reset rebuilds the selected machine configuration, including agents and removals, while erasing activity', async t => {
@@ -95,7 +95,7 @@ tools: [read]
 ---
 export default async (input, tools) => tools.read({key: "project"})`}], 'entry', [], ['read']), {name: 'test/connected', version: '1'},
   {connected: {title: 'Connected', description: 'Retained connections witness.', entry: 'entry'}})
-  const connectedPreparation = await machine.prepare(connected, ['get_instance_state'], {read: 'get_instance_state'})
+  const connectedPreparation = await machine.prepare(connected, ["machine.instance.state.read"], {read: "machine.instance.state.read"})
   await machine.selectInstallation('connected', 0, connectedPreparation)
   const captured = machine.installations.find(item => item.root === connectedPreparation)!.installation.bindings
     .filter(target => target.kind === 'step')

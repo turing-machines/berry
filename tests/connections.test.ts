@@ -248,7 +248,7 @@ test('shipped Gen UI is a normal composed reader with the same mechanism as docu
   assert.deepEqual(await control.run(id),{status:'completed',content:'UI recipe ready'})
   assert.equal(f.classifications.length,1)
   assert.equal((references(f.generations.at(-1)!)[0]!.content as any).value.source.definition.name,'ui.catalogs')
-  assert.ok(!control.executions.flatMap(e=>e.calls).some(c=>c.target?.definition.name==='show_ui'))
+  assert.ok(!control.executions.flatMap(e=>e.calls).some(c=>c.target?.definition.name==="machine.ui.publish"))
 })
 
 test('every shipped composition pattern is selected and retained through the ordinary reader without execution',async t=>{

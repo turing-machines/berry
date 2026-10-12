@@ -18,6 +18,8 @@ import {buildComposition, readComposition} from '../native/build.ts'
 import {loadComposition} from '../composition/native.ts'
 import {importBundle} from '../machine/memory/bundle.ts'
 import {setup, tool} from './helpers.ts'
+import {contentToolName} from '../native/content.ts'
+import {targetOf} from '../machine/control/step.ts'
 
 type ConfigurationInput = {request: {context: {completed_turns: number}}; evidence: {input: {text: string}}}
 
@@ -75,6 +77,30 @@ function bind(sources: ReturnType<typeof source>[], catalog: ModelCatalog, tools
   const bound = loadComposition(ref => graph.memory.get(ref), graph.root, catalog, tools, ['first', 'second', 'classify', ...tools.map(tool => tool.id)])
   return {...bound, bytes, graph, entry: bound.exports.find(entry => entry.name === 'main')!}
 }
+
+test('configuration selects logical names while providers and dispatch share exact encoded names', async t => {
+  const effects: string[] = []
+  const selected = tool(async () => {effects.push('dotted'); return {isError: false, content: 'Read'}}, 'files.read')
+  const sibling = tool(async () => {effects.push('underscore'); return {isError: false, content: 'Other'}}, 'files_read')
+  const label = contentToolName(targetOf(selected))
+  const f = fixture(input => {
+    assert.deepEqual((input.state as any).input.request.tools, ['files.read', 'files_read', 'load_tool'])
+    return 0
+  }, input => {
+    assert.deepEqual(input.toolChoice, {type: 'allowed_tools', tools: [label]})
+    assert.ok(input.tools.every(tool => /^[a-zA-Z0-9_-]{1,64}$/.test(tool.name)))
+    assert.ok(input.tools.some(tool => tool.name === 'files_read'))
+    return input.turns.length ? answer() : {...answer(''), status: 'tool_calls', calls: [{id: 'read', name: label, args: {}}]}
+  })
+  const b = bind([source('main', {model, tools: ['files.read', 'files_read'], configure: configuration(['tools'])}),
+    policy([{tools: ['files.read']}])], f.catalog, [selected, sibling])
+  const host = await setup(b.bindings); t.after(() => host.control.close())
+  const id = await host.control.start(b.entry.target, 'Read', b.entry.permissions, budget())
+  const result = await host.control.run(id)
+  assert.equal(result.status, 'completed', JSON.stringify(result))
+  assert.deepEqual(effects, ['dotted'])
+  assert.equal(host.control.view(id).calls.find(call => call.target?.id === selected.id)?.target?.version, selected.version)
+})
 
 test('a small configurator receives bounded evidence while generation retains the complete large input', async t => {
   const input = {goal: 'Use the exact original input.', evidence: 'original'.repeat(20000)}

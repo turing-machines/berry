@@ -20,7 +20,7 @@ output:
             General interaction guidance and ordinary clarification. Select this when the immediate
             need is to ask the user a focused question, present answer choices in the conversation,
             or understand the available UI mechanisms before choosing a format. A simple question
-            uses request_user_input and does not require building an application. Prefer the catalog
+            uses machine.user.request and does not require building an application. Prefer the catalog
             guide for an actual form, table or card, and a named integration guide when the request
             explicitly requires its protocol.
         - const: !ref ui.catalogs

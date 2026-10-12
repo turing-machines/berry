@@ -3,14 +3,14 @@ name: inspect_project
 description: Read this conversation's original project, retained shots, edits and review observations without generation.
 language: javascript
 tools:
-  - get_instance_state
-  - get_context
+  - machine.instance.state.read
+  - machine.context.read
 ---
 export default async function (_input, tools) {
-  const observed = await tools.get_context({select: ['$.parent.calls']})
+  const observed = await tools["machine.context.read"]({select: ['$.parent.calls']})
   const work = observed.values['$.parent.calls'].filter(call => ['video_studio', 'revise_shot'].includes(call.name)
     && ['accepted', 'running'].includes(call.status))
-  const saved = await tools.get_instance_state({key: 'project'})
+  const saved = await tools["machine.instance.state.read"]({key: 'project'})
   const project = saved.value
   return {version: saved.version, project, work, status: work.length ? 'working' : !project ? 'empty' : project.pending ? 'needs_original_outcome'
     : project.edits?.length ? project.reviews?.length < project.edits.length ? 'rendered_awaiting_review' : 'rendered' : 'partial',

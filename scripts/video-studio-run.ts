@@ -38,10 +38,10 @@ const ffmpegPackage = distribution.selector(FFmpegComponent.package.id, FFmpegCo
 assert.ok(ffmpegPackage, 'The installed FFmpeg implementation must be published in the distribution')
 if (mode !== 'collect' && (!ffmpeg || !ffprobe)) throw new Error('Set VIDEO_FFMPEG and VIDEO_FFPROBE to explicit executable paths')
 const grants = mode === 'collect' ? ['gemini-media.collect'] : mode === 'render' ? ['ffmpeg.render'] : [
-  'get_instance_state', 'set_instance_state', 'get_context', 'read_file', 'inspect_file', 'inspect_services', 'replace_service',
+  "machine.instance.state.read", "machine.instance.state.write", "machine.context.read", "files.read", "files.read", "machine.service.inspect", "machine.service.replace",
   ...Object.values(videoStudioConnections), modelDefaults.classification, modelDefaults.generation.request, modelDefaults.generation.stream]
 await writeFile(join(directory, 'assembly.yaml'), stringify({entry: null,
-  capabilities: ['get_instance_state', 'set_instance_state', 'get_context'], permissions: [],
+  capabilities: ["machine.instance.state.read", "machine.instance.state.write", "machine.context.read"], permissions: [],
   packages: {'berry/vault': {version: '1'}, 'berry/retained-files': {version: '2'},
     ...(mode === 'collect' ? {} : {'berry/local-computer': {version: '2'}, [ffmpegPackage.slice(0, ffmpegPackage.lastIndexOf('@'))]: {version: ffmpegPackage.slice(ffmpegPackage.lastIndexOf('@') + 1), dependencies: {computer: 'computer'}, config: {ffmpeg, ffprobe}}}),
     ...(live ? {'berry/openrouter': {version: '2'}} : {})}, models: {preference: live ? [modelDefaults.generation.request] : []},

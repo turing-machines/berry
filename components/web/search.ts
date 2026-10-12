@@ -12,7 +12,7 @@ import {webFailure} from '../../adapters/http/client.ts'
 import {webLimits} from './tools.ts'
 
 export function searchBinding(resource: SearchResource): Binding {
-  const definition = {name: 'web_search', description: `Search the public web with ${resource.provider}; returns titles, source URLs and snippets, not full page evidence. Open relevant sources with web_fetch. Provider challenges/failures are errors, never empty results. No cookies or browser interaction. One request, no hidden retry or fallback.`,
+  const definition = {name: `${resource.component}.search`, title: 'Search', description: `Search the public web with ${resource.provider}; returns titles, source URLs and snippets, not full page evidence. Open relevant sources with an explicitly granted web fetch operation. Provider challenges/failures are errors, never empty results. No cookies or browser interaction. One request, no hidden retry or fallback.`,
     input: {type: 'object' as const, properties: {query: {type: 'string' as const, description: 'Search query, 1–4096 characters.'},
       limit: {type: 'integer' as const, minimum: 1, maximum: 20, description: 'Maximum results, defaults to 10.'}}, required: ['query'], additionalProperties: false}}
   return {id: definition.name, version: address({implementation: 'web-v1', limits: webLimits, definition, resource: resource.identity}), tool: {definition,

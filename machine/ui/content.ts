@@ -4,6 +4,7 @@ import type { Json } from '../memory/value.ts'
 export type SurfaceReference = Readonly<{surface: string; revision: number}>
 export type PresentationItem = Readonly<{text: string}> | SurfaceReference
 export type Presentation = Readonly<{presentation: readonly PresentationItem[]}>
+export const actionName = /^[a-zA-Z][a-zA-Z0-9_.-]{0,127}$/
 
 // Presentation is an explicit output profile, separate from model media content.
 // Recognition never authorizes a surface: the host must resolve its publication.

@@ -14,7 +14,7 @@ export default scenario({id: 'video-studio-catalog', version: '4', boundary: 'de
     return {status: result.before === result.after && result.reset && result.sameMachine && result.noGeneration
       && result.configurationExact && result.agentAvailable && result.conversationEditable && result.removedAgentAbsent && result.oldWorkErased
       && result.originalProcessStopped && Number.isFinite(result.resetReadyMs) && result.resetReadyMs > 0
-      && ['image.sunburst', 'image.flare', 'video.clip', 'video.music', 'video.sample', 'video.probe', 'video.render', 'read_file'].every(name => result.requirements.includes(name)) ? 'pass' : 'fail',
+      && ['image.sunburst', 'image.flare', 'video.clip', 'video.music', 'video.sample', 'video.probe', 'video.render', "files.read"].every(name => result.requirements.includes(name)) ? 'pass' : 'fail',
       explanation: 'Actual packaged Reset preserves the complete selected configuration and removed-agent tombstone, clears old instances/drafts, and opens Video Studio in an editable conversation with zero inference. Catalog capture stays independent of installation.',
       evidence: ['desktop/result', 'desktop/before-reset.png', 'desktop/after-reset.png', 'desktop/history.bundle']}
   }}],

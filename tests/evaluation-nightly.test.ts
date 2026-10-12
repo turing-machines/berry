@@ -194,7 +194,16 @@ test('the shared monetary threshold stops the next trial and dispatch refusal st
   const result = await runNight({...plan(cases), budgetUSD: '0.75'}, join(root, 'budget-night'), {}, undefined, '0.25')
   assert.equal(result.status, 'stopped')
   assert.equal(result.estimatedUSD, '1.25', 'Earlier smoke spending belongs to the same night budget')
-  assert.deepEqual(result.trials.map(item => item.status), ['pass', 'not-run'])
+  // Budget observation can win after the worker publishes its passing result
+  // but before the supervisor joins it. Both interleavings must preserve the
+  // same completed charge, refused second dispatch and unopened next trial.
+  assert.ok(['pass', 'interrupted'].includes(result.trials[0]!.status), JSON.stringify(result.trials[0]!.report))
+  assert.equal(result.trials[0]!.report?.assessment?.status, 'pass')
+  assert.equal(result.trials[0]!.usage?.finalized, true)
+  assert.equal(result.trials[0]!.usage?.usage.completed, 1)
+  assert.equal(result.trials[0]!.usage?.usage.pending, 0)
+  assert.equal(result.trials[0]!.usage?.usage.unknown, 0)
+  assert.equal(result.trials[1]!.status, 'not-run')
   assert.match(result.reason!, /budget reached/)
 })
 
@@ -296,7 +305,8 @@ test('unknown live accounting quarantines its trial, holds its allocation and le
   assert.equal(report.status, 'completed', report.reason)
   assert.equal(report.heldUSD, '150')
   assert.match(report.trials[0]!.accountingHold!, /Unknown/)
-  assert.deepEqual(report.trials.map(item => item.status), ['interrupted', 'pass', 'pass'])
+  assert.deepEqual(report.trials.map(item => item.status), ['interrupted', 'pass', 'pass'],
+    JSON.stringify(report.trials.map(item => ({id: item.id, status: item.status, reason: item.reason, report: item.report}))))
   assert.equal(report.trials[0]!.usage?.usage.unknown, 1)
   assert.equal(report.trials[0]!.usage?.usage.outstanding, 1, 'Cancellation must preserve the uncertain dispatch receipt, whether or not cleanup finished')
   assert.equal(report.trials[0]!.usage?.finalized, true)

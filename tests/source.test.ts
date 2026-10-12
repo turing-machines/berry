@@ -40,11 +40,11 @@ test('native routines admit model and code implementations while reusable instru
 
 test('missing callable dependencies explain the build catalog without inferring external authority', () => {
   for (const fields of ['language: javascript\n', 'model: {select: {operation: generation}}\n']) {
-    const sources = [source('diary_ops', fields.startsWith('language') ? 'export default function() {}' : 'Read state.', fields + 'tools: [get_state]\n')]
-    assert.throws(() => build(sources, 'diary_ops'), /Unresolved source reference: get_state in diary_ops.md.*tools\[0\].*build catalog.*never grants permissions/)
-    const result = build(sources, 'diary_ops', [], ['get_state'])
-    assert.deepEqual(result.built.requirements, ['get_state'])
-    assert.deepEqual(result.definitions[0]!.tools, ['get_state'])
+    const sources = [source('diary_ops', fields.startsWith('language') ? 'export default function() {}' : 'Read state.', fields + "tools: [machine.state.read]\n")]
+    assert.throws(() => build(sources, 'diary_ops'), /Unresolved source reference: machine\.state\.read in diary_ops.md.*tools\[0\].*build catalog.*never grants permissions/)
+    const result = build(sources, 'diary_ops', [], ["machine.state.read"])
+    assert.deepEqual(result.built.requirements, ["machine.state.read"])
+    assert.deepEqual(result.definitions[0]!.tools, ["machine.state.read"])
   }
 })
 

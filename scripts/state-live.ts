@@ -22,7 +22,7 @@ const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {o
   assert.ok(++requests <= 10, 'State acceptance request allowance exceeded')
   return fetch(url, init)
 }, [modelDefaults.generation.request])
-const grants = [modelDefaults.generation.request, 'get_state', 'set_state']
+const grants = [modelDefaults.generation.request, "machine.state.read", "machine.state.write"]
 const open = () => compose(join(directory, 'machine.sqlite'), machine => [...catalog.bindings, ...stateTools(machine.state!, 'shared')], 2,
   {load: compositionLoader(catalog, grants)})
 let machine = await open()
@@ -34,22 +34,22 @@ try {
 name: ${name}
 description: Shared state acceptance.
 model: {select: {operation: generation}}
-tools: [get_state${writer ? ', set_state' : ''}]
+tools: [machine.state.read${writer ? ", machine.state.write" : ''}]
 output:
   type: object
   properties: {count: {type: integer}}
   required: [count]
   additionalProperties: false
 ---
-${writer ? 'Read key counter with get_state. It must be absent. Create its value {"count":1} with set_state using the observed version. Return the accepted value.'
-  : 'Read key counter with get_state. Return the observed value exactly. Do not guess or write.'}` }], name, [], grants)
-    const root = await machine.prepare(bytes, writer ? grants : grants.filter(id => id !== 'set_state'))
+${writer ? "Read key counter with machine.state.read. It must be absent. Create its value {\"count\":1} with machine.state.write using the observed version. Return the accepted value."
+  : "Read key counter with machine.state.read. Return the observed value exactly. Do not guess or write."}` }], name, [], grants)
+    const root = await machine.prepare(bytes, writer ? grants : grants.filter(id => id !== "machine.state.write"))
     const id = await machine.invoke(root, name, 'Perform the shared-state task.', {calls: 8, steps: 24, concurrency: 2, deadline: Date.now() + 180000})
     const outcome = await machine.run(id)
     assert.deepEqual(outcome, {status: 'completed', content: {count: 1}})
     const calls = machine.inspect(id).calls
-    assert.ok(calls.some(call => call.target?.id === 'get_state'), 'Each agent must observe the shared value')
-    assert.equal(calls.filter(call => call.target?.id === 'set_state').length, writer ? 1 : 0)
+    assert.ok(calls.some(call => call.target?.id === "machine.state.read"), 'Each agent must observe the shared value')
+    assert.equal(calls.filter(call => call.target?.id === "machine.state.write").length, writer ? 1 : 0)
     results.push({name, root, id, outcome})
   }
   const value = await machine.state!.get('shared', 'counter'), before = requests

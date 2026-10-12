@@ -46,23 +46,23 @@ test('a reconstructed mail broker refuses newer host authority before reading th
   }
   const code = new JavaScript(), clock = new SystemClock()
   const driver: Binding = {id: 'driver', version: '1', definition: {name: 'driver', description: 'Call the accepted broker'},
-    step: ({input, state, results}) => state === null ? {state: true, calls: [{target: 'mail', args: input!}], consume: []}
+    step: ({input, state, results}) => state === null ? {state: true, calls: [{target: 'mail.exchange', args: input!}], consume: []}
       : {state, calls: [], consume: results.map(item => item.id), result: results[0]!.outcome}}
   const write: Binding = {id: 'write', version: '1', tool: {definition: {name: 'write', description: 'Not granted to the original broker'},
     execute: async () => {throw new Error('Unexpected write')}}}
   const machine = await compose(new MemoryStore(), machine => {
-    owner = new Mail(new ComponentAccess(machine, clock, 'mail', ['mail', 'write']), [new Inbox()])
-    const original = {...targetOf(owner.binding), delegation: {permissions: ['mail'], defaults: []}}
+    owner = new Mail(new ComponentAccess(machine, clock, 'mail', ['mail.exchange', 'write']), [new Inbox()])
+    const original = {...targetOf(owner.binding), delegation: {permissions: ['mail.exchange'], defaults: []}}
     const binding = owner.bindingFor(original)
     assert.ok(binding)
     assert.deepEqual(targetOf(binding), original)
     assert.equal(owner.bindingFor({...original, delegation: {permissions: ['ungranted'], defaults: []}}), undefined)
     return [driver, write, binding]
-  }, 1, {load: compositionLoader(new ModelCatalog([]), ['mail', 'write'], code)})
+  }, 1, {load: compositionLoader(new ModelCatalog([]), ['mail.exchange', 'write'], code)})
   t.after(async () => {await owner.close(); await machine.close(); await code.close()})
   const root = await machine.prepare(buildComposition([{path: 'recipient.md', content: '---\nname: recipient\ndescription: Newly privileged recipient\nlanguage: javascript\ntools: [write]\n---\nexport default () => null'}], 'recipient', [], ['write']), ['write'])
   const execution = await machine.start('driver', {action: 'receive', mailbox: 'inbox',
-    recipient: {root, entry: 'recipient', limits: {calls: 1, steps: 4, concurrency: 1, timeout: 10000}}}, ['mail'], limits())
+    recipient: {root, entry: 'recipient', limits: {calls: 1, steps: 4, concurrency: 1, timeout: 10000}}}, ['mail.exchange'], limits())
   assert.match(JSON.stringify(await machine.run(execution)), /exceeds caller resource grants: write/)
   assert.equal(scans, 0)
 })
@@ -101,8 +101,15 @@ test('a send-only provider shares Mail admission without implementing a Resend i
   const machine = await compose(new MemoryStore(), [], 1)
   t.after(() => machine.close())
   const mail = new Mail(new ComponentAccess(machine, new SystemClock(), 'mail'), [new OutgoingResource()])
-  for (const action of ['read', 'receive']) {
-    const result = await mail.binding.tool.execute({action, mailbox: 'outgoing'}, {id: action, signal: signal()})
+  for(const input of [{action:'send',mailbox:'outgoing',to:['recipient@example.com'],text:'Missing subject'},
+    {action:'send',mailbox:'outgoing',to:['recipient@example.com'],subject:'Missing text'},
+    {action:'addresses',to:['recipient@example.com']},{action:'read',mailbox:'outgoing',id:'message',text:'Mixed action'},
+    {action:'receive',mailbox:'outgoing'}]){
+    await assert.rejects(async()=>mail.binding.tool.execute(input,{id:'malformed',signal:signal()}))
+    assert.equal(sent,0,'Malformed action fields cannot reach the provider')
+  }
+  for (const input of [{action:'read',mailbox:'outgoing',id:'message'}, {action:'receive',mailbox:'outgoing',recipient:{root:'sha256:'+'1'.repeat(64),entry:'receive',limits:{calls:1,steps:4,concurrency:1,timeout:1000}}}]) {
+    const result = await mail.binding.tool.execute(input, {id: input.action, signal: signal()})
     assert.equal(result.isError, true)
     assert.match(JSON.stringify(result.content), /does not support/)
   }
@@ -283,15 +290,15 @@ test('inbox admission survives lost acknowledgement with exact retained input an
     return reply(url, {id: 'received-1', to: ['machine@example.com'], from: 'sender@example.com', subject: 'Evidence', text: body, attachments: []})
   }})
   const driver: Binding = {id: 'driver', version: '1', definition: {name: 'driver', description: 'Mail admission witness'},
-    step: ({input, state, results}) => state === null ? {state: true, calls: [{target: 'mail', args: input!}], consume: []}
+    step: ({input, state, results}) => state === null ? {state: true, calls: [{target: 'mail.exchange', args: input!}], consume: []}
       : {state, calls: [], consume: results.map(item => item.id), result: results[0]!.outcome}}
-  const machine = await compose(new MemoryStore(), machine => [driver, new Mail(new ComponentAccess(machine, clock, 'mail', ['mail']), [mail]).binding], 1,
-    {load: compositionLoader(catalog, ['mail'], code)})
+  const machine = await compose(new MemoryStore(), machine => [driver, new Mail(new ComponentAccess(machine, clock, 'mail', ['mail.exchange']), [mail]).binding], 1,
+    {load: compositionLoader(catalog, ['mail.exchange'], code)})
   t.after(async () => {await machine.close(); await code.close(); await workspace.close(); await rm(directory, {recursive: true, force: true})})
   const root = await machine.prepare(buildComposition([{path: 'receiver.md', content: '---\nname: receiver\ndescription: Receive original correspondence\nlanguage: javascript\n---\nexport default function(input) { return input }'}], 'receiver'), [])
   const recipient = {root, entry: 'receiver', limits: {calls: 0, steps: 8, concurrency: 1, timeout: 10000}}
   const request = {action: 'receive', mailbox: 'personal', recipient}
-  const invoke = async (input: Json) => machine.run(await machine.start('driver', input, ['mail'], limits()))
+  const invoke = async (input: Json) => machine.run(await machine.start('driver', input, ['mail.exchange'], limits()))
   const accept = machine.invoke.bind(machine)
   let admitted = 0, lose = true
   machine.invoke = async (...args) => {const id = await accept(...args); admitted++; if (lose) {lose = false; throw new Error('Lost input acknowledgement')} return id}

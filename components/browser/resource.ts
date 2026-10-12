@@ -14,9 +14,9 @@ import { validateDefinition, validateInput, type Schema, type ToolDefinition } f
 import type { Tool, ToolResult } from '../../machine/control/tool.ts'
 import type { Part } from '../../machine/ports/content.ts'
 
-export const browserNames = Object.freeze(['browser_navigate', 'browser_navigate_back', 'browser_snapshot', 'browser_click', 'browser_type',
-  'browser_press_key', 'browser_select_option', 'browser_file_upload', 'browser_tabs', 'browser_close', 'browser_handle_dialog', 'browser_take_screenshot',
-  'browser_console_messages', 'browser_network_requests', 'browser_network_request'])
+export const browserOperations = Object.freeze(['navigate', 'navigate_back', 'snapshot', 'click', 'type',
+  'press_key', 'select_option', 'file_upload', 'tabs', 'close', 'handle_dialog', 'take_screenshot',
+  'console_messages', 'network_requests', 'network_request'])
 
 export type BrowserConfiguration = Readonly<{ workspace: string; profile: string; headless: boolean;
   environment: Readonly<Record<string, string>>; executablePath?: string; cdpEndpoint?: string; embedded?: boolean }>
@@ -60,8 +60,8 @@ export class PlaywrightBrowserResource extends BrowserResource {
       ...(!captured.embedded && cdpEndpoint ? {cdpEndpoint} : {})}}))
     this.#configuration = captured
     this.view = new BrowserView(async (name, args, signal) => {
-      const tool = this.tools.find(tool => tool.definition.name === name)!
-      const result = await this.#execute(tool.definition, args, {id: 'browser-user', signal}, false)
+      const tool = this.tools.find(tool => tool.definition.name === `${this.component}.${name.slice('browser_'.length)}`)!
+      const result = await this.#execute({...tool.definition, name}, args, {id: 'browser-user', signal}, false)
       if (result.isError) throw new Error('Browser rejected the operation; refresh before trying again')
     }, (action, signal) => this.#operate(signal, action, false), configuration.embedded ?? false)
   }
@@ -85,7 +85,10 @@ export class PlaywrightBrowserResource extends BrowserResource {
         await server.connect(serverTransport)
         await client.connect(clientTransport)
         const listed = await client.listTools({}, {timeout: 5000})
-        const definitions = browserNames.map(name => {
+        const definitions = browserOperations.map(operation => {
+          // Upstream protocol names stay at this integration boundary. They are
+          // not callable aliases on the Berry machine.
+          const name = `browser_${operation}`
           const tool = listed.tools.find(tool => tool.name === name)
           if (!tool) throw new Error(`Required browser tool is unavailable: ${name}`)
           const definition = immutable({name, description: (tool.description ?? name)
@@ -96,8 +99,11 @@ export class PlaywrightBrowserResource extends BrowserResource {
           validateDefinition(definition)
           return definition
         })
-        this.#version = address({implementation: 'playwright-mcp-0.0.82-v1', resource: this.identity, definitions})
-        this.#tools = Object.freeze(definitions.map(definition => Object.freeze({definition,
+        this.#version = address({implementation: 'playwright-mcp-0.0.82-v2', resource: this.identity, definitions})
+        this.#tools = Object.freeze(definitions.map(definition => Object.freeze({definition: {...definition,
+          name: `${this.component}.${definition.name.slice('browser_'.length)}`, title: definition.name.slice('browser_'.length).replaceAll('_', ' '),
+          description: definition.description.replace(new RegExp(`\\bbrowser_(${browserOperations.join('|')})\\b`, 'g'),
+            (_name, operation: string) => `${this.component}.${operation}`)},
           execute: (args: unknown, call: Parameters<Tool['execute']>[1]) => this.#execute(definition, args, call)})))
         if (configuration.cdpEndpoint) await this.#open()
         if (this.#closed) throw new Error('Browser is closed')
@@ -168,7 +174,7 @@ export class PlaywrightBrowserResource extends BrowserResource {
         content.push({type: 'text', text: 'Historical console diagnostics were requested with all:true. Entries can belong to earlier navigations and earlier site revisions; compare each entry URL with the page under inspection. Use all:false or omit all for current-navigation diagnostics. Retained earlier errors are evidence of that earlier page, not proof that the current revision still fails.'})
       }
       if (definition.name === 'browser_close' && response.isError !== true && this.#configuration.cdpEndpoint) {
-        content.push({type: 'text', text: 'Connection owner observation: released the borrowed CDP connection without requesting closure of external pages or the browser service. The SDK close result does not confirm closure of an external page. Reconnect and use browser_tabs with action close and the current tab index to close a particular page.'})
+        content.push({type: 'text', text: `Connection owner observation: released the borrowed CDP connection without requesting closure of external pages or the browser service. The SDK close result does not confirm closure of an external page. Reconnect and use ${this.component}.tabs with action close and the current tab index to close a particular page.`})
       }
       if (definition.name === 'browser_take_screenshot' && response.isError !== true
         && typeof (args as {filename?: unknown}).filename === 'string' && !content.some(block => block.type === 'image')) {
@@ -188,7 +194,7 @@ export class PlaywrightBrowserResource extends BrowserResource {
         // Observation failure cannot turn an already performed action into refusal.
         const observations = [
           ...(!['browser_snapshot', 'browser_take_screenshot'].includes(definition.name)
-            ? [{name: 'browser_snapshot', arguments: {depth: 5}, label: `Page state after ${definition.name} (observed data, depth 5; request a full or targeted browser_snapshot for deeper content)`}] : []),
+            ? [{name: 'browser_snapshot', arguments: {depth: 5}, label: `Page state after ${this.component}.${definition.name.slice('browser_'.length)} (observed data, depth 5; request a full or targeted ${this.component}.snapshot for deeper content)`}] : []),
           {name: 'browser_console_messages', arguments: {level: 'error'}, label: 'Page console errors (observed data)'},
         ]
         for (const read of observations) {
@@ -198,7 +204,7 @@ export class PlaywrightBrowserResource extends BrowserResource {
             content.push(...observation.content as typeof content)
           } catch {
             signal.throwIfAborted()
-            content.push({type: 'text', text: `${read.label} unavailable after ${definition.name}, call ${call.id}. Read ${read.name} before claiming the result is verified. The observation failure does not undo the preceding action; inspect its effect before considering a repeat.`})
+            content.push({type: 'text', text: `${read.label} unavailable after ${this.component}.${definition.name.slice('browser_'.length)}, call ${call.id}. Read ${this.component}.${read.name.slice('browser_'.length)} before claiming the result is verified. The observation failure does not undo the preceding action; inspect its effect before considering a repeat.`})
           }
         }
         try {

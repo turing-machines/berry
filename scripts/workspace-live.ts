@@ -45,7 +45,7 @@ try {
   const api = new Api({url: ready.url, token}, fetch)
   const baseline = spawnSync(process.execPath, ['--test', 'sum.test.mjs'], {cwd: workspace, encoding: 'utf8', timeout: 5000})
   assert.notEqual(baseline.status, 0)
-  const input = 'Run node --test sum.test.mjs first to observe the failure. Read the implementation and fix sum.mjs using edit_file. Do not modify tests. Run the check again and report the observed result.'
+  const input = "Run node --test sum.test.mjs first to observe the failure. Read the implementation and fix sum.mjs using computer.edit_text. Do not modify tests. Run the check again and report the observed result."
   const id = await api.start('repair', signal, input)
   for (;;) {
     const execution = await api.inspect(id, signal)
@@ -59,9 +59,9 @@ try {
   writeFileSync(join(directory, 'independent-check.txt'), check.stdout + check.stderr)
   assert.equal(check.status, 0, 'Independent project check failed')
   const calls = observation.calls
-  assert.ok(calls.some(call => call.name === 'read_text_file' && call.status === 'completed'))
-  assert.ok(calls.some(call => call.name === 'edit_file' && call.status === 'completed'))
-  assert.ok(calls.filter(call => call.name === 'exec').length >= 2)
+  assert.ok(calls.some(call => call.name === "computer.read_text" && call.status === 'completed'))
+  assert.ok(calls.some(call => call.name === "computer.edit_text" && call.status === 'completed'))
+  assert.ok(calls.filter(call => call.name === "computer.exec").length >= 2)
   const before = await api.inspect(id, signal)
   assert.equal(await api.start('repair', signal, input), id)
   assert.deepEqual(await api.inspect(id, signal), before)

@@ -71,7 +71,7 @@ export default async function run(session: DesktopSession) {
       // Routed independent work need not be an explicitly opened UI instance.
       // Observe its own accepted receipt instead of treating the UI list as all work.
       const submitted = (await trace(id)).filter(call => !before.has(call.id)
-        && ['start_execution', 'send_message'].includes(call.target?.definition.name ?? '') && call.outcome?.status === 'completed')
+        && ["machine.execution.start", "machine.execution.send"].includes(call.target?.definition.name ?? '') && call.outcome?.status === 'completed')
       let replied = false, observed = false
       if (submitted.length) {
         const destination = (submitted.at(-1)!.outcome!.content as {executionId: string}).executionId
@@ -94,10 +94,10 @@ export default async function run(session: DesktopSession) {
       await delay(200, undefined, {signal})
     }
     const calls = (await trace(id)).filter(call => !before.has(call.id))
-    const deliveries = calls.filter(call => ['start_execution', 'send_message'].includes(call.target?.definition.name ?? '') && call.outcome?.status === 'completed')
+    const deliveries = calls.filter(call => ["machine.execution.start", "machine.execution.send"].includes(call.target?.definition.name ?? '') && call.outcome?.status === 'completed')
     assert.equal(deliveries.length, 1)
     const delivery = deliveries[0]!, receipt = delivery.outcome!.content as {executionId: string}
-    assert.equal(delivery.target!.definition.name, item.mode === 'start' ? 'start_execution' : 'send_message')
+    assert.equal(delivery.target!.definition.name, item.mode === 'start' ? "machine.execution.start" : "machine.execution.send")
     const args = await session.api.value(delivery.args!, signal) as {input?: string; content?: string}
     const route = calls.find(call => call.target?.definition.name === 'route_request' && call.outcome?.status === 'completed')!
     const handoff = await session.api.value(route.args!, signal) as {message: string}
@@ -109,7 +109,7 @@ export default async function run(session: DesktopSession) {
     const replies = (await page(receipt.executionId, recipientCursor)).records.filter(record => record.direction === 'output' && (record.content as any)?.type === 'response.completed')
     assert.ok(replies.length)
     const recipientCalls = await trace(receipt.executionId)
-    assert.ok(!recipientCalls.some(call => ['develop', 'build_agent', 'install_agent', 'write_file', 'edit_file', 'exec'].includes(call.target?.definition.name ?? '')))
+    assert.ok(!recipientCalls.some(call => ['develop', "machine.package.build", "machine.package.select", "computer.write_text", "computer.edit_text", "computer.exec"].includes(call.target?.definition.name ?? '')))
     const answers = (await page(id, cursor)).records.filter(record => record.direction === 'output' && (record.content as any)?.type === 'response.completed')
     const answer = (answers.at(-1)!.content as any).response.content
     assert.equal(typeof answer, 'string')
@@ -125,7 +125,7 @@ export default async function run(session: DesktopSession) {
   const held = (await session.api.preparations(signal)).find(item => item.root === assistant.selection?.preparation)!
   assert.ok(held?.available)
   const permissions = held.installation.permissions
-  const source = '---\nname: observe\ndescription: Read current machine work through its two public readers.\nlanguage: javascript\ntools: [get_machine, list_executions]\n---\nexport default async (_, tools) => ({machine:await tools.get_machine({select:["$.machine.summary","$.machine.agents","$.machine.work"]}),communication:await tools.list_executions({limit:32})})'
+  const source = "---\nname: observe\ndescription: Read current machine work through its two public readers.\nlanguage: javascript\ntools: [machine.catalog.read, machine.execution.list]\n---\nexport default async (_, tools) => ({machine:await tools[\"machine.catalog.read\"]({select:[\"$.machine.summary\",\"$.machine.agents\",\"$.machine.work\"]}),communication:await tools[\"machine.execution.list\"]({limit:32})})"
   const content = await session.api.admit(buildComposition([{path: 'observe.md', content: source}], 'observe', [], permissions), signal)
   const prepared = await session.api.prepare(content, permissions, signal)
   const observed = await session.api.invoke(prepared.root, 'observe', 'reader-agreement', signal, {})

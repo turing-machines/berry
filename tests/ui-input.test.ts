@@ -9,7 +9,7 @@ const answer={status:'answered',selected:['detailed'],text:''}
 test('structured input publishes native controls and delivers one answer to the original continuation without build or HTML',async t=>{
   const f=await inputFixture();t.after(f.close)
   const a=await f.ask(),b=await f.ask()
-  assert.deepEqual(f.machine.inspect(a.id).calls.map(call=>call.target?.id),['request_user_input'])
+  assert.deepEqual(f.machine.inspect(a.id).calls.map(call=>call.target?.id),["machine.user.request"])
   assert.deepEqual((await f.machine.read(a.id)).records.filter(item=>item.direction==='output').map(item=>item.content),[{presentation:[a.source]}])
   assert.notEqual(a.source.surface,b.source.surface)
   const publication=await f.ui.surfaces.resolve(a.source)
@@ -70,8 +70,8 @@ test('input capability requires explicit grants and the answer tool cannot selec
   const id=await f.machine.start('agent',question,[],limits())
   assert.equal((await f.machine.run(id)).status,'failed')
   assert.equal((await f.ui.surfaces.list()).length,0)
-  const target=f.machine.targets.find(item=>item.id==='submit_user_input')!
-  const forged=await f.machine.start('ui_action',{target:target as Json,value:answer},['submit_user_input'],limits())
+  const target=f.machine.targets.find(item=>item.id==="machine.user.respond")!
+  const forged=await f.machine.start("machine.ui.call",{target:target as Json,value:answer},["machine.user.respond"],limits())
   const refused=await f.machine.run(forged)
   assert.equal(refused.status,'failed')
   assert.match(JSON.stringify(refused.content),/accepted input publication/)

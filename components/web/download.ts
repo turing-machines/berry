@@ -9,13 +9,13 @@ import {webFailure, type WebReader} from '../../adapters/http/client.ts'
 
 export const downloadLimits = Object.freeze({bytes: 256 * 1024 * 1024, timeout: 120000})
 
-// Anonymous HTTP bytes use the same public-address/redirect policy as web_fetch.
+// Anonymous HTTP bytes use the same public-address/redirect policy as Web fetch.
 // Content owns files; component-scoped State retains the original successful
 // read. Recovery can repeat this GET, never the operation that produced its URL.
-export function downloadTool(http: WebReader, {content, state}: BindingContext): Binding {
+export function downloadTool(installation: string, http: WebReader, {content, state}: BindingContext): Binding {
   if (!content.retain) throw new Error('Web downloads require incremental Content admission')
   const retain = content.retain.bind(content)
-  const definition = {name: 'download_file', description: 'Download one complete public HTTP(S) file, up to 256 MiB, into retained Content. Returns a file reference and digest, never inline bytes. Accepts a direct URL from the user or an original resource result; does not run generation, discover private assets, use cookies or credentials. Private/local addresses and unsafe redirects are refused. A resumed successful call returns its retained file without downloading again. Use read_file/export_file for subsequent processing.',
+  const definition = {name: `${installation}.download`, description: 'Download one complete public HTTP(S) file, up to 256 MiB, into retained Content. Returns a file reference and digest, never inline bytes. Accepts a direct URL from the user or an original resource result; does not run generation, discover private assets, use cookies or credentials. Private/local addresses and unsafe redirects are refused. A resumed successful call returns its retained file without downloading again. Use the retained-file reader or exporter for subsequent processing.',
     input: {type: 'object' as const, properties: {url: {type: 'string' as const}, filename: {type: 'string' as const, description: 'A filename of 1–255 characters, without path separators or control characters.'}}, required: ['url', 'filename'], additionalProperties: false},
     output: {type: 'object' as const}}
   const version = address({implementation: 'web-download-v1', definition, limits: downloadLimits})

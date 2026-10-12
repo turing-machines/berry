@@ -99,7 +99,7 @@ test('catalog rejects malformed declarations even when that provider has no cred
 test('selection distinguishes unavailable capabilities from compatible models excluded by grants', () => {
   const catalog = models(source, {openrouter: 'fixture-key'}, send)
   const vision = {select: {operation: 'generation' as const, input_modalities: ['text', 'image']}}
-  assert.throws(() => catalog.resolve(vision, needs, new Set(['get_state', 'set_state'])), /outside the supplied permissions/)
+  assert.throws(() => catalog.resolve(vision, needs, new Set(["machine.state.read", "machine.state.write"])), /outside the supplied permissions/)
   assert.throws(() => catalog.resolve({select: {operation: 'generation', input_modalities: ['unsupported-fixture-modality']}}, needs,
     new Set()), /No configured model/)
   assert.equal(catalog.resolve(vision, needs, new Set(['openrouter-minimax-m3'])).descriptor.connection, 'openrouter-minimax-m3')

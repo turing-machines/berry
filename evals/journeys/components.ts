@@ -93,13 +93,13 @@ export default async function run(session: DesktopSession) {
   await settings(session.page)
   await session.page.getByRole('button', {name: 'Components', exact: true}).click()
   await session.page.getByRole('button', {name: 'Agent access', exact: true}).click()
-  await session.page.getByRole('button', {name: 'Allowed: mail', exact: true}).click()
+  await session.page.getByRole('button', {name: 'Allowed: mail.exchange', exact: true}).click()
   await session.page.getByRole('button', {name: 'Save agent access', exact: true}).click()
-  const revoked = await session.wait(read, value => !value.permissions.selected.permissions.includes('mail'))
-  assert.ok(revoked.permissions.applied.permissions.includes('mail'), 'Saving a ceiling does not rewrite already applied grants')
-  await session.page.getByRole('button', {name: 'Blocked: mail', exact: true}).click()
+  const revoked = await session.wait(read, value => !value.permissions.selected.permissions.includes('mail.exchange'))
+  assert.ok(revoked.permissions.applied.permissions.includes('mail.exchange'), 'Saving a ceiling does not rewrite already applied grants')
+  await session.page.getByRole('button', {name: 'Blocked: mail.exchange', exact: true}).click()
   await session.page.getByRole('button', {name: 'Save agent access', exact: true}).click()
-  await session.wait(read, value => value.permissions.selected.permissions.includes('mail'))
+  await session.wait(read, value => value.permissions.selected.permissions.includes('mail.exchange'))
   await session.page.getByRole('button', {name: 'Back to components', exact: true}).click()
   await session.page.getByRole('button', {name: 'Configure mail', exact: true}).click()
   const configuration = [{id: 'fixture', address: 'fixture@example.com', secret: 'UNUSED_FIXTURE_CUSTODY_NAME'}]
@@ -123,15 +123,15 @@ export default async function run(session: DesktopSession) {
   const reopened = await read()
   assert.deepEqual(reopened.permissions.applied, reopened.permissions.selected)
   assert.deepEqual(reopened.selections.find(item => item.id === 'mail')!.selection!.configuration, configuration)
-  const source = '---\nname: addresses\ndescription: Inspect configured mailbox identities without network access\nlanguage: javascript\ntools: [mail]\n---\nexport default (_, tools) => tools.mail({action: "addresses"})'
-  const content = await session.api.admit(buildComposition([{path: 'addresses.md', content: source}], 'addresses', [], ['mail']), session.signal)
-  const prepared = await session.api.prepare(content, ['mail'], session.signal)
+  const source = '---\nname: addresses\ndescription: Inspect configured mailbox identities without network access\nlanguage: javascript\ntools: [mail.exchange]\n---\nexport default (_, tools) => tools["mail.exchange"]({action: "addresses"})'
+  const content = await session.api.admit(buildComposition([{path: 'addresses.md', content: source}], 'addresses', [], ['mail.exchange']), session.signal)
+  const prepared = await session.api.prepare(content, ['mail.exchange'], session.signal)
   const execution = await session.api.invoke(prepared.root, 'addresses', 'component-mail-addresses', session.signal)
   const observed = await session.wait(() => session.api.inspect(execution, session.signal), value => value.outcome !== null)
   assert.deepEqual(observed.outcome, {status: 'completed', content: {mailboxes: [{id: 'fixture', address: 'fixture@example.com', provider: 'resend',
     sending: {maximumRecipients: 20, maximumRecipientsPerField: 10, maximumSubjectCharacters: 500, maximumTextBytes: 262144,
       attachments: {maximumCount: 10, maximumBytes: 4194304}}, receiving: null}]}})
-  assert.deepEqual(observed.calls.map(call => call.target?.definition.name), ['mail'], 'The controlled probe performs exactly its one mailbox observation')
+  assert.deepEqual(observed.calls.map(call => call.target?.definition.name), ['mail.exchange'], 'The controlled probe performs exactly its one mailbox observation')
   await settings(session.page)
   await session.page.getByRole('button', {name: 'Components', exact: true}).click()
   await session.page.getByRole('button', {name: 'Configure mail', exact: true}).click()

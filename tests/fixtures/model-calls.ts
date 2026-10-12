@@ -1,3 +1,20 @@
+// Controlled providers choose from the actual offered catalog. The readable
+// prefix locates a fixture's intended operation; a missing or ambiguous offer
+// fails the fixture instead of inventing a wire alias accepted by production.
+export function offeredTools(names: readonly string[]) {
+  const matches = (logical: string) => names.filter(name => name === logical
+    || name.startsWith(logical.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 31) + '_'))
+  return {
+    has: (logical: string) => matches(logical).length === 1,
+    name(logical: string) {
+      const found = matches(logical)
+      if (found.length !== 1) throw new Error(`Expected one offered ${logical}; found ${found.length}`)
+      return found[0]!
+    },
+    is: (actual: string | undefined, logical: string) => actual !== undefined && matches(logical).includes(actual),
+  }
+}
+
 // A scripted model's interpretation of the asynchronous wire protocol. Tests
 // keep original requests separately; this never alters production context.
 export function modelCalls(messages: readonly any[]) {

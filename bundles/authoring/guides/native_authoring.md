@@ -51,7 +51,7 @@ Optional manifest fields:
 - interfaces: existing InterfaceOffer records. Follow the application guide and
   actual interface contract; do not duplicate Conversation UI or service views.
 
-Call build_agent with `{manifest: "app/package.yaml"}` after writing the files.
+Call machine.package.build with `{manifest: "app/package.yaml"}` after writing the files.
 Optional version checks the manifest file version. There are no inline sources,
 routines, requirements, models or permissions arguments. Tool requirements are
 derived against the receiving build catalog. Unknown names fail compilation;

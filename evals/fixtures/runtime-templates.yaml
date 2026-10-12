@@ -4,9 +4,9 @@ models:
     - '@models.classification'
 entry: eval/runtime-templates
 permissions:
-  - get_context
-  - get_instance_state
-  - set_instance_state
+  - machine.context.read
+  - machine.instance.state.read
+  - machine.instance.state.write
   - '@models.generation.request'
   - '@models.classification'
 limits:
@@ -15,9 +15,9 @@ limits:
   concurrency: 2
   timeout: 180000
 capabilities:
-  - get_context
-  - get_instance_state
-  - set_instance_state
+  - machine.context.read
+  - machine.instance.state.read
+  - machine.instance.state.write
 packages:
   berry/openrouter:
     version: "2"

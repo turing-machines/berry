@@ -109,7 +109,7 @@ export default scenario({
     const model = new ModelServerTranscription('audio', 'transcribe', client, 'speech', revision)
     const runtime = new JavaScript(), path = join(context.directory, 'machine.sqlite')
     context.defer('code runtime', () => runtime.close())
-    const permissions = recording ? ['microphone.record', 'audio.transcribe', 'read_call', 'send_call'] : ['microphone.capture', 'audio.transcribe']
+    const permissions = recording ? ['microphone.record', 'audio.transcribe', "machine.call.read", "machine.call.send"] : ['microphone.capture', 'audio.transcribe']
     const open = async () => {
       const history = await History.open(new FileStore(path), randomUUID, {log: context.log}), state = new State(history), usage = new Usage(state, history.revision, undefined, context.log)
       const catalog = new ModelCatalog([model], [], usage), bindings = new Bindings([...supplier.bindings, ...catalog.bindings])

@@ -50,9 +50,9 @@ for (const broadFirst of [false, true]) test(`candidate inspection uses the admi
   const budget={calls:8,steps:16,concurrency:1,timeout:30000}
   const id=await machine.invoke(second,'worker','retained candidate evidence',{...budget,deadline:Date.now()+budget.timeout})
   await machine.run(id)
-  const inspect=new Development(developmentAccess(machine),[],budget,new SystemClock()).bindings.find(item=>item.id==='inspect_agent')!
+  const inspect=new Development(developmentAccess(machine),[],budget,new SystemClock()).bindings.find(item=>item.id==="machine.execution.observe")!
   assert.ok('tool' in inspect)
-  const result=await inspect.tool.execute({target:id},{id:'inspection',signal:new AbortController().signal})
+  const result=await inspect.tool.execute({execution:id},{id:'inspection',signal:new AbortController().signal})
   assert.equal(result.isError,!broadFirst,'A matching callable ID cannot substitute another preparation\'s authority')
   if(broadFirst){assert.equal((result.content as any).root,second);assert.notEqual((result.content as any).root,first)}
   else assert.doesNotMatch(JSON.stringify(result.content),/retained candidate evidence/)
@@ -77,18 +77,18 @@ test('an owner observes only its own child subtree, with paginated actual Tool e
       if (state === null) return {state: 'children', consume, calls: [{target: 'worker', args: 'owned'}, {target: 'worker', args: 'sibling'}]}
       if (state === 'children') {
         if (calls.some(call => !call.outcome)) return {state, consume, calls: []}
-        return {state: 'observed', consume, calls: [{target: 'inspect_agent', args: {target: calls[0]!.childId!}}]}
+        return {state: 'observed', consume, calls: [{target: "machine.execution.observe", args: {execution: calls[0]!.childId!}}]}
       }
       return {state, consume, calls: [], result: results[0]!.outcome}
     }},
     {id: 'unrelated', version: '1', definition: definition('unrelated'), step: ({state, input, results}) => state === null
-      ? {state: true, consume: [], calls: [{target: 'inspect_agent', args: {target: input!}}]}
+      ? {state: true, consume: [], calls: [{target: "machine.execution.observe", args: {execution: input!}}]}
       : {state, consume: results.map(result => result.id), calls: [], result: results[0]!.outcome}},
   ]
   const machine = await compose(join(directory, 'machine.sqlite'), machine => [...bindings,
     ...new Development(developmentAccess(machine), [], {calls: 32, steps: 64, concurrency: 4, timeout: 30000}, new SystemClock()).bindings], 4)
   t.after(async () => {await machine.close(); rmSync(directory, {recursive: true, force: true})})
-  const permissions = ['worker', 'leaf', 'echo', 'generate', 'inspect_agent'], budget = {calls: 32, steps: 64, concurrency: 4, deadline: Date.now() + 30000}
+  const permissions = ['worker', 'leaf', 'echo', 'generate', "machine.execution.observe"], budget = {calls: 32, steps: 64, concurrency: 4, deadline: Date.now() + 30000}
   const id = await machine.start('owner', null, permissions, budget)
   const result = await machine.run(id)
   assert.equal(result.status, 'completed')
@@ -127,23 +127,23 @@ test('child inspection preserves full authoring evidence and shares the invocati
   const revision = 'source revision'.repeat(30000)
   const definition = (name: string) => ({name, description: 'Media inspection witness', input: {}, output: {}})
   const bindings: Binding[] = [
-    {id: 'read_media_file', version: '1', tool: {definition: definition('read_media_file'), execute: async () => ({isError: false,
+    {id: "computer.read_media", version: '1', tool: {definition: definition("computer.read_media"), execute: async () => ({isError: false,
       content: {parts: [{text: 'Actual test photograph'}, {mediaType: 'image/jpeg', raw}]}})}},
-    {id: 'write_file', version: '1', tool: {definition: definition('write_file'), execute: async () => ({isError: false, content: 'written'})}},
-    {id: 'read_text_file', version: '1', tool: {definition: definition('read_text_file'), execute: async () => ({isError: false, content: {text: revision, version: 'exact-revision'}})}},
-    {id: 'browser_snapshot', version: '1', tool: {definition: definition('browser_snapshot'), execute: async () => ({isError: false,
+    {id: "computer.write_text", version: '1', tool: {definition: definition("computer.write_text"), execute: async () => ({isError: false, content: 'written'})}},
+    {id: "computer.read_text", version: '1', tool: {definition: definition("computer.read_text"), execute: async () => ({isError: false, content: {text: revision, version: 'exact-revision'}})}},
+    {id: "browser.snapshot", version: '1', tool: {definition: definition("browser.snapshot"), execute: async () => ({isError: false,
       content: {parts: [{text: '### Snapshot\nDiary saved; 95 kcal'}]}})}},
     {id: 'builder', version: '1', definition: definition('builder'), step: ({state, results, calls}) => state === null
-      ? {state: true, consume: [], calls: [{target: 'read_media_file', args: null}, {target: 'write_file', args: revision}, {target: 'browser_snapshot', args: null}, {target: 'read_text_file', args: {path: 'record.json'}}]}
+      ? {state: true, consume: [], calls: [{target: "computer.read_media", args: null}, {target: "computer.write_text", args: revision}, {target: "browser.snapshot", args: null}, {target: "computer.read_text", args: {path: 'record.json'}}]}
       : {state, consume: results.map(result => result.id), calls: [],
         ...(calls.every(call => call.outcome) ? {result: {status: 'completed', content: 'built'}} : {})}},
     {id: 'coordinator', version: runtime.version, definition: definition('coordinator'), step: runtime.compile(`
-      export default async function(input, tools, context) { const call = tools.builder(null); await call; return tools.inspect_agent({target: (await context.receipt(call)).executionId, evidence: input}) }`, {tools:['builder','inspect_agent']})},
+      export default async function(input, tools, context) { const call = tools.builder(null); await call; return tools["machine.execution.observe"]({execution: (await context.receipt(call)).executionId, evidence: input}) }`, {tools:['builder',"machine.execution.observe"]})},
   ]
   const machine = await compose(join(directory, 'machine.sqlite'), machine => [...bindings,
     ...new Development(developmentAccess(machine), [], {calls: 32, steps: 64, concurrency: 4, timeout: 30000}, new SystemClock()).bindings], 4)
   t.after(async () => {await machine.close(); await runtime.close(); rmSync(directory, {recursive: true, force: true})})
-  const grants = ['builder', 'read_media_file', 'read_text_file', 'write_file', 'browser_snapshot', 'inspect_agent']
+  const grants = ['builder', "computer.read_media", "computer.read_text", "computer.write_text", "browser.snapshot", "machine.execution.observe"]
   const id = await machine.start('coordinator', true, grants,
     {calls: 32, steps: 64, concurrency: 4, deadline: Date.now() + 30000})
   const result = await machine.run(id)
@@ -153,8 +153,8 @@ test('child inspection preserves full authoring evidence and shares the invocati
   assert.match(JSON.stringify(result.content), /not a recognition result/)
   assert.match(JSON.stringify(result.content), /Diary saved; 95 kcal/)
   const calls = (result.content as any).calls
-  assert.equal(calls.find((call: any) => call.name === 'write_file').args, revision)
-  const read = calls.find((call: any) => call.name === 'read_text_file')
+  assert.equal(calls.find((call: any) => call.name === "computer.write_text").args, revision)
+  const read = calls.find((call: any) => call.name === "computer.read_text")
   assert.deepEqual(read.args, {path: 'record.json'})
   assert.deepEqual(read.outcome, {status: 'completed', content: {text: revision, version: 'exact-revision'}})
   const child = machine.inspect(machine.inspect(id).calls[0]!.childId!)

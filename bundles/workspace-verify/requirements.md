@@ -44,8 +44,8 @@ output:
     - items
   additionalProperties: false
 tools:
-  - list_directory
-  - read_text_file
+  - computer.list_directory
+  - computer.read_text
 ---
 Nobody has worked on the task below yet. Do not solve it and do not change the
 workspace. Read the task and, where it names files, read them to know what exists.

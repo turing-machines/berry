@@ -43,7 +43,7 @@ export async function genUIWorkFixture(timeout=30000, completed=false, store=new
   const clock=new SystemClock(),catalog=new ModelCatalog([])
   const held=Promise.withResolvers<void>(),ready=Promise.withResolvers<void>()
   let starts=0,ui!:UIHost
-  const grants=['hold','show_ui']
+  const grants=['hold',"machine.ui.publish"]
   const machine=await compose(store,machine=>{
     ui=new UIHost(machine,clock,[jsonRenderer])
     return [...ui.bindings,{id:'hold',version:'1',tool:{definition:{name:'hold',description:'Hold original work',input:{}},
@@ -54,7 +54,7 @@ export async function genUIWorkFixture(timeout=30000, completed=false, store=new
       }}}]
   },4,{clock,load:compositionLoader(catalog,grants,code)})
   const sources=[
-    source('coordinator',{port,conversation:true,tools:[{worker:{async:true,...(completed?{output:true}:{presentation})}},'show_ui']},
+    source('coordinator',{port,conversation:true,tools:[{worker:{async:true,...(completed?{output:true}:{presentation})}},"machine.ui.publish"]},
       `export default async function(input,tools,context){
         context.emit({type:'response.completed',response:{id:'before',content:'Starting two independent tasks.'}})
         const work=input.map(goal=>tools.worker({goal}))
@@ -62,7 +62,7 @@ export async function genUIWorkFixture(timeout=30000, completed=false, store=new
         context.emit({type:'response.completed',response:{id:'after',content:'Both original tasks are admitted.'}})
         return await Promise.all(work)
       }`),
-    source('worker',completed?{port,tools:['show_ui',{hold:{presentation:completedPresentation}}]}:{port:{...port,input:false},tools:['hold']},
+    source('worker',completed?{port,tools:["machine.ui.publish",{hold:{presentation:completedPresentation}}]}:{port:{...port,input:false},tools:['hold']},
       `export default async function(input,tools,context){
         context.emit({type:'response.completed',response:{id:'started',content:'Working on '+input.goal}})
         const result=await tools.hold(input)

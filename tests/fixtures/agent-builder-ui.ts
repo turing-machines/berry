@@ -1,6 +1,6 @@
 import {modelDefaults} from '../../composition/model-defaults.ts'
 import {OpenRouterComponent} from '../../components/openrouter/component.ts'
-import {modelCalls} from './model-calls.ts'
+import {modelCalls, offeredTools} from './model-calls.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import {stringify} from 'yaml'
@@ -43,7 +43,7 @@ export async function agentBuilderFixture(path: string, bytes?: Uint8Array) {
           { headers: { 'content-type': 'text/event-stream' } })
       }
       const call = (name: string, args: unknown, content: string | null = null) => completion({ role: 'assistant', content,
-        tool_calls: [{ id: 'tool-call', type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, 'tool_calls')
+        tool_calls: [{ id: 'tool-call', type: 'function', function: { name: offered.name(name), arguments: JSON.stringify(args) } }] }, 'tool_calls')
       const answer = (text: string) => completion({ role: 'assistant', content: text }, 'stop')
       assert.equal(request.model, new OpenRouterComponent().describe().models.find(model => model.connection === modelDefaults.generation.request)!.id)
       requests.push(request)
@@ -53,8 +53,9 @@ export async function agentBuilderFixture(path: string, bytes?: Uint8Array) {
       const last = messages.at(-1)!
       const text = messages.findLast(message => message.role === 'user')!.content as string
       const names = request.tools?.map(tool => tool.function.name) ?? []
-      assert.ok(!names.includes('install_agent'), 'No model is offered installation')
-      if (names.includes('develop')) {
+      const offered = offeredTools(names)
+      assert.ok(!offered.has("machine.package.select"), 'No model is offered installation')
+      if (offered.has('develop')) {
         if (last.role !== 'tool') return call('develop', {goal: text}, 'Checking the requested agent.')
         const receipt = JSON.parse(last.content)
         assert.deepEqual(receipt.agents, ['notebook'], 'The delivered receipt names the public agents in the selected package')
@@ -66,9 +67,9 @@ export async function agentBuilderFixture(path: string, bytes?: Uint8Array) {
       const view = opened.machine.inspect(chain.id)
       const scope = await opened.machine.value(view.position ? view.position.input! : view.input!) as any
       const previousTool = messages.findLast(message => message.tool_calls)?.tool_calls[0].function.name
-      if (names.includes('browser_take_screenshot') && !names.includes('build_agent')) {
+      if (offered.has("browser.take_screenshot") && !offered.has("machine.package.build")) {
         assert.equal(view.position?.target.definition.name, 'verify')
-        if (last.role !== 'tool') return call('start_agent', {root: scope.candidate.artifacts[0].root, entry: 'notebook', input: 'trial'})
+        if (last.role !== 'tool') return call("machine.package.start", {root: scope.candidate.artifacts[0].root, entry: 'notebook', input: 'trial'})
         const observed = JSON.parse(last.content)
         assert.equal(observed.error, undefined, JSON.stringify(observed))
         if (observed.waitingInput && observed.output?.type === 'response.completed') {
@@ -78,33 +79,33 @@ export async function agentBuilderFixture(path: string, bytes?: Uint8Array) {
             coverage: [{requirement: 'The notebook returns the prefixed uppercase input.', status: 'passed',
               evidence: `Started the prepared notebook with trial; it answered ${expected}.`}], limitations: []}))
         }
-        return call('inspect_agent', {target: observed.executionId})
+        return call("machine.execution.observe", {execution: observed.executionId})
       }
-      if (!names.includes('build_agent')) {
+      if (!offered.has("machine.package.build")) {
         assert.ok(request.tools?.some(tool => tool.function.name === 'format_note'))
         return last.role === 'tool' ? answer(last.content) : call('format_note', { input: text })
       }
       assert.ok(!view.position || view.position.target.definition.name === 'develop')
       const revision = scope.goal.includes('Revise') ? 'second' : 'first'
-      if (last.role === 'user') return call('get_context', {})
-      if (previousTool === 'get_context') {
+      if (last.role === 'user') return call("machine.context.read", {})
+      if (offered.is(previousTool, "machine.context.read")) {
         assert.ok(last.content.includes('Create a notebook agent.'), 'The builder reads the original conversation')
-        assert.ok(request.tools?.some(tool => tool.function.name === 'write_stdin'), 'The builder must be able to continue its process sessions')
-        return call('exec', {command: process.execPath, args: ['-e',
+        assert.ok(offered.has("computer.write_stdin"), 'The builder must be able to continue its process sessions')
+        return call("computer.exec", {command: process.execPath, args: ['-e',
           "process.stdout.write('ready\\n');let input='';process.stdin.setEncoding('utf8');process.stdin.on('data',chunk=>input+=chunk);process.stdin.on('end',()=>process.stdout.write('done:'+input));"], yield_time_ms: 0})
       }
       assert.equal(last.role, 'tool')
       const result = JSON.parse(last.content)
       assert.equal(result.error, undefined)
-      if (previousTool === 'exec') {
+      if (offered.is(previousTool, "computer.exec")) {
         assert.equal(result.state, 'running')
-        return call('write_stdin', {session_id: result.session_id, after: result.cursor, chars: 'pipeline', end: true, yield_time_ms: 1000})
+        return call("computer.write_stdin", {session_id: result.session_id, after: result.cursor, chars: 'pipeline', end: true, yield_time_ms: 1000})
       }
-      if (previousTool === 'write_stdin') {
-        if (result.state === 'running') return call('write_stdin', {session_id: result.session_id, after: result.cursor, yield_time_ms: 1000})
+      if (offered.is(previousTool, "computer.write_stdin")) {
+        if (result.state === 'running') return call("computer.write_stdin", {session_id: result.session_id, after: result.cursor, yield_time_ms: 1000})
         assert.equal(result.exitCode, 0)
         const output = messages.filter((message, index) => message.role === 'tool'
-          && messages[index - 1]?.tool_calls?.[0]?.function.name === 'write_stdin')
+          && offered.is(messages[index - 1]?.tool_calls?.[0]?.function.name, "computer.write_stdin"))
           .map(message => JSON.parse(message.content).stdout).join('')
         assert.match(output, /done:pipeline/)
         const sources = [
@@ -131,10 +132,10 @@ export default function(input) { return '${revision}: ' + input.toUpperCase() }`
         mkdirSync(project, {recursive: true})
         for (const source of sources) writeFileSync(join(project, source.path), source.content)
         writeFileSync(join(project, 'package.yaml'), stringify({kind: 'agent', name: 'test/notebook', version: revision, title: 'Notebook', description: `Notebook ${revision} revision.`, entry: 'notebook'}))
-        return call('build_agent', {manifest: revision + '/package.yaml'})
+        return call("machine.package.build", {manifest: revision + '/package.yaml'})
       }
-      if (previousTool === 'build_agent') return call('prepare_agent', { root: result.root })
-      if (previousTool === 'prepare_agent') {
+      if (offered.is(previousTool, "machine.package.build")) return call("machine.package.prepare", { root: result.root })
+      if (offered.is(previousTool, "machine.package.prepare")) {
         // A revision keeps the existing selection: its ID and current version come from the machine.
         const selection = opened.machine.selections.find(item => item.id === 'notebook')
         return answer(JSON.stringify({summary: 'Prepared notebook ' + revision + ' revision.',

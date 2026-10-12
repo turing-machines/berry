@@ -1,6 +1,6 @@
 import {utf8Length} from '../../../utils/utf8.ts'
 import type { Json } from '../../../machine/memory/value.ts'
-import { readSurface, type SurfaceReference } from '../../../machine/ui/content.ts'
+import { actionName, readSurface, type SurfaceReference } from '../../../machine/ui/content.ts'
 import { hasKeys, isObject } from '../../../utils/object.ts'
 import {immutable} from '../../../server/protocol.ts'
 
@@ -31,7 +31,7 @@ function input(value: unknown): Json {
 }
 function request(value: unknown): UIRequest {
   if (!isObject(value) || !hasKeys(value, ['requestId', 'action', 'input', ...(value.receipt === undefined ? [] : ['receipt'])])
-    || !requestId(value.requestId) || typeof value.action !== 'string' || !/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(value.action)) throw new Error('Invalid saved UI request')
+    || !requestId(value.requestId) || typeof value.action !== 'string' || !actionName.test(value.action)) throw new Error('Invalid saved UI request')
   const held = input(value.input)
   if (utf8Length(JSON.stringify(held)) > 65536) throw new Error('UI input exceeds 64 KiB')
   return {requestId: value.requestId, action: value.action, input: held, ...(value.receipt === undefined ? {} : {receipt: receipt(value.receipt)})}

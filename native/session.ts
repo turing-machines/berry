@@ -8,13 +8,13 @@ import type {SessionDescriptor} from '../machine/models/descriptor.ts'
 import type {Outcome, Target} from '../machine/control/call.ts'
 import {validateInput} from '../machine/control/tool-definition.ts'
 import type {ModelRoutineDefinition} from './definition.ts'
-import type {Dependency} from './content.ts'
+import {modelTools, type Dependency} from './content.ts'
 
 type State = Readonly<{composition: string; phase: 'opening' | 'sending' | 'reading' | 'tools' | 'closing';
   session?: string; after: number; request?: string; pending?: GenerationResult['calls']; toolOffset?: number; final?: Outcome}>
 
 export function sessionConnections(descriptor: SessionDescriptor): readonly string[] {
-  return descriptor.session.trigger === 'voice_activity' ? ['read_call', 'send_call', 'cancel_call'] : ['read_call', 'send_call']
+  return descriptor.session.trigger === 'voice_activity' ? ["machine.call.read", "machine.call.send", "machine.call.cancel"] : ["machine.call.read", "machine.call.send"]
 }
 
 // One prompt owns one bounded model use. Calls and observations still cross
@@ -29,13 +29,13 @@ export class SessionRoutine {
     if ((!live && source.port) || source.conversation || source.compaction || source.configure || source.next || source.definition.output
       || tools.some(tool => tool.async || tool.output)) throw new Error('The bounded session routine supports finite input and synchronous tools; conversation resume, live input, configuration, compaction, transfers and async tool protocols need an explicit supported profile')
     const identity = address(composition)
-    const dependencies = new Map(tools.map(tool => [tool.name ?? tool.target.definition.name, immutable(tool)]))
+    const dependencies = modelTools(new Map(tools.map(tool => [tool.name ?? tool.target.definition.name, immutable(tool)])))
     if (dependencies.size !== tools.length) throw new Error('Offered session tool names are ambiguous')
     const prepared = model.session.prepare({instructions: source.instructions,
       tools: [...dependencies].map(([name, tool]) => ({...tool.target.definition, name}))}, model.settings)
     this.permissions = Object.freeze([...permissions])
     if (live) {
-      if (!source.port?.input || !source.port.output || !cancel) throw new Error('Continuous session prompts require both ports and granted cancel_call')
+      if (!source.port?.input || !source.port.output || !cancel) throw new Error("Continuous session prompts require both ports and granted machine.call.cancel")
       this.binding = Object.freeze({id, version: identity, definition: source.definition, port: source.port,
         step: liveSession(identity, prepared, model.descriptor, dependencies, modelTarget, read, send, cancel)})
       return

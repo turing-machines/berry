@@ -6,30 +6,30 @@ entry: berry/workspace-verify
 permissions:
   - '@models.generation.request'
   - '@models.classification'
-  - create_directory
-  - delete_path
-  - list_directory
-  - read_text_file
-  - read_media_file
-  - write_file
-  - edit_file
-  - exec
-  - write_stdin
+  - computer.create_directory
+  - computer.delete
+  - computer.list_directory
+  - computer.read_text
+  - computer.read_media
+  - computer.write_text
+  - computer.edit_text
+  - computer.exec
+  - computer.write_stdin
 limits:
   calls: 32
   steps: 64
   concurrency: 2
   timeout: 180000
 capabilities:
-  - create_directory
-  - delete_path
-  - list_directory
-  - read_text_file
-  - read_media_file
-  - write_file
-  - edit_file
-  - exec
-  - write_stdin
+  - computer.create_directory
+  - computer.delete
+  - computer.list_directory
+  - computer.read_text
+  - computer.read_media
+  - computer.write_text
+  - computer.edit_text
+  - computer.exec
+  - computer.write_stdin
 packages:
   berry/vault:
     version: "1"

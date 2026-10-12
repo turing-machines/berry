@@ -5,6 +5,8 @@ import {MemoryStore} from '../adapters/stores/memory.ts'
 import {interactionDefaults, readInteractionRequest, readInteractionAnswer} from '../machine/ui/interaction.ts'
 import {readResolvedSurface} from '../server/observations.ts'
 import type {Json} from '../machine/memory/value.ts'
+import {validateInput} from '../machine/control/tool-definition.ts'
+import {question} from './fixtures/ui-input.ts'
 
 const form=readInteractionRequest({kind:'form',title:'Independent provider',message:'Choose the operation.',details:'Exact operation: '+ '🍓'.repeat(1500),fields:[
   {id:'name',label:'Name',type:'string',required:true,minLength:2,maxLength:20},
@@ -13,6 +15,27 @@ const form=readInteractionRequest({kind:'form',title:'Independent provider',mess
   {id:'parts',label:'Parts',type:'multiple',required:true,minItems:1,choices:[{value:'code',label:'Code'},{value:'docs',label:'Documentation'}]},
 ]})
 const answer={action:'accept',values:{name:'Sample',count:0,enabled:false,parts:['code']}}
+
+test('one typed request admits questions and forms while terminal and answer authority remain separate',async t=>{
+  const f=await inputFixture();t.after(f.close)
+  const targets=f.machine.targets.filter(item=>item.id.startsWith('machine.user.'))
+  assert.deepEqual(targets.map(item=>item.id).sort(),['machine.user.request','machine.user.respond','machine.user.terminal'])
+  const request=targets.find(item=>item.id==='machine.user.request')!.definition
+  validateInput(request,question);validateInput(request,form)
+  for(const input of [
+    {kind:'terminal',title:'Sign in',message:'Existing terminal',channel:'terminal-controlled',use:'call'},
+    {...form,url:'https://example.invalid'},
+    {...question,recipient:'another-instance'},
+    {...form,fields:[{id:'secret',label:'Secret',required:true,type:'object'}]},
+  ])assert.throws(()=>validateInput(request,input))
+  assert.equal(targets.find(item=>item.id==='machine.user.respond')!.definition.visibility,'contextual')
+  const a=await f.ask(question),b=await f.ask(form as Json)
+  assert.deepEqual([a,b].map(item=>f.machine.inspect(item.id).calls[0]!.target?.id),['machine.user.request','machine.user.request'])
+  for(const [source,input] of [[a.source,answer],[b.source,{status:'answered',selected:['short'],text:''}]] as const){
+    assert.match(JSON.stringify(await f.act(source,input)),/refused/)
+    assert.equal((await f.ui.surfaces.interactions(source,'')).items.length,0)
+  }
+})
 
 test('forms preserve false/zero, validate complete values, and reject hidden fields and executable constraints',()=>{
   assert.deepEqual(interactionDefaults(form),{count:0,enabled:false})
@@ -65,8 +88,8 @@ test('host-owned forms route one validated answer to the exact publication, incl
   assert.equal(restored.machine.executions.length,before)
   const cancelled=await restored.act(b.source,{action:'cancel'}) as {executionId:string}
   assert.equal((await restored.machine.run(cancelled.executionId)).status,'completed')
-  const target=restored.machine.targets.find(item=>item.id==='submit_user_interaction')!
-  const forged=await restored.machine.start('ui_action',{target:target as Json,value:answer},['submit_user_interaction'],limits())
+  const target=restored.machine.targets.find(item=>item.id==="machine.user.respond")!
+  const forged=await restored.machine.start("machine.ui.call",{target:target as Json,value:answer},["machine.user.respond"],limits())
   assert.equal((await restored.machine.run(forged)).status,'failed')
 })
 

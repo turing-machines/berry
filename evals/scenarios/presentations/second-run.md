@@ -46,9 +46,9 @@ crashes. This run had not reached the independent Jev review.
 
 | Observation | Assessment |
 | --- | --- |
-| `edit_file` could not find an exact fragment | The file guard correctly refused a nonexistent match. A later corrected edit completed; do not weaken version/fragment checks. |
-| `start_service` received an unprepared composition root | Admission correctly required an exact prepared root. The developer subsequently prepared and started it. Build and accepted preparation must remain distinct. |
-| `browser_click` used a stale snapshot reference | The Tool refused before clicking a different element and returned the current snapshot. This is recoverable interaction evidence, not permission to guess a target. |
+| `computer.edit_text` could not find an exact fragment | The file guard correctly refused a nonexistent match. A later corrected edit completed; do not weaken version/fragment checks. |
+| `machine.service.start` received an unprepared composition root | Admission correctly required an exact prepared root. The developer subsequently prepared and started it. Build and accepted preparation must remain distinct. |
+| `browser.click` used a stale snapshot reference | The Tool refused before clicking a different element and returned the current snapshot. This is recoverable interaction evidence, not permission to guess a target. |
 | Export opened native dialogs | Product browser ownership defect, fixed at the Electron/CDP boundary above. Successful click admission never proved that bytes had downloaded. |
 
 ## Verification

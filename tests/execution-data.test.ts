@@ -10,7 +10,7 @@ import type { Json } from '../machine/memory/value.ts'
 test('selecting the input of a caller started without one names the conversation case', async () => {
   const conversation = {id: 'root/execution/1', parentCallId: null, input: null, position: undefined, calls: [], target: {id: 'conv', version: 1}} as unknown as ExecutionView
   const child = {id: 'root/call/3/0/execution', parentCallId: 'root/call/3/0', input: 'sha256:goal', position: undefined, target: {id: 'child', version: 1},
-    calls: [{id: 'root/call/4/0', args: null, outcome: undefined, dispatched: false, childId: undefined, target: {definition: {name: 'get_context'}}}]} as unknown as ExecutionView
+    calls: [{id: 'root/call/4/0', args: null, outcome: undefined, dispatched: false, childId: undefined, target: {definition: {name: "machine.context.read"}}}]} as unknown as ExecutionView
   const data = new ExecutionData({
     atCall: async id => id === 'root/call/3/0' ? conversation : id === 'root/call/4/0' ? child : (() => { throw new Error('unknown call ' + id) })(),
     value: async address => address === 'sha256:goal' ? {goal: 'Build it'} : (() => { throw new Error('unknown ' + address) })(),
@@ -39,7 +39,7 @@ test('the bare calls list selects identities, and an index selects one recorded 
     {id: 'root/call/5/0', args: null, outcome: undefined, dispatched: true, target: {definition: {name: 'resume'}}},
   ]} as unknown as ExecutionView
   const child = {id: 'root/call/5/0/execution', parentCallId: 'root/call/5/0', input: 'sha256:in', position: undefined, target: {id: 'resume', version: 1},
-    calls: [{id: 'root/call/6/0', args: null, outcome: undefined, dispatched: false, target: {definition: {name: 'get_context'}}}]} as unknown as ExecutionView
+    calls: [{id: 'root/call/6/0', args: null, outcome: undefined, dispatched: false, target: {definition: {name: "machine.context.read"}}}]} as unknown as ExecutionView
   const data = new ExecutionData({
     atCall: async id => id === 'root/call/5/0' ? conversation : id === 'root/call/6/0' ? child : (() => { throw new Error('unknown call ' + id) })(),
     value: async address => ({'sha256:in': {call: 'root/call/3/0'}, 'sha256:b': {goal: 'g'}} as Record<string, Json>)[address] ?? (() => { throw new Error('unknown ' + address) })(),

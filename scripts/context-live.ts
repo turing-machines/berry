@@ -32,7 +32,7 @@ if (mode === 'worker') {
   try {
     checkAssembly(machine, assembly)
     const id = executionId ?? (await machine.start(assembly.entry!.target,
-      'Read notes.txt and sum.mjs first. Run node --test sum.test.mjs to observe the failure. Fix sum.mjs using edit_file without modifying tests or notes. Run the test again. Report the result and preserve the exact project marker from the notes in your final answer.',
+      "Read notes.txt and sum.mjs first. Run node --test sum.test.mjs to observe the failure. Fix sum.mjs using computer.edit_text without modifying tests or notes. Run the test again. Report the result and preserve the exact project marker from the notes in your final answer.",
       assembly.entry!.permissions, { calls: 48, steps: 72, concurrency: 2, deadline: Date.now() + timeout }))
     if (!executionId) {
       const running = machine.run(id)
@@ -65,9 +65,9 @@ if (mode === 'worker') {
     .replace('max_tokens: 120000', 'max_tokens: 1000'))
   writeFileSync(join(directory, 'package.yaml'), stringify({kind: 'agent', name: 'test/workspace-context', version: '1', title: 'Workspace task', description: 'Exercise workspace work and retained context.', entry: 'workspace-task', imports: [{name: 'compaction', manifest: resolve('bundles/compaction/package.yaml'), export: 'compaction'}]}))
   writeFileSync(join(directory, 'assembly.yaml'), stringify({ models: { preference: [modelDefaults.generation.request] },
-    capabilities: ['create_directory', 'list_directory', 'read_text_file', 'read_media_file', 'write_file', 'edit_file', 'exec', 'write_stdin'],
+    capabilities: ["computer.create_directory", "computer.list_directory", "computer.read_text", "computer.read_media", "computer.write_text", "computer.edit_text", "computer.exec", "computer.write_stdin"],
     packages: {"berry/local-computer": {version: "2"}, "berry/openrouter": {version: "2"}, "test/workspace-context": {version: "1", source: './package.yaml'}}, entry: "test/workspace-context",
-    permissions: [modelDefaults.generation.request, 'create_directory', 'list_directory', 'read_text_file', 'read_media_file', 'write_file', 'edit_file', 'exec', 'write_stdin'],
+    permissions: [modelDefaults.generation.request, "computer.create_directory", "computer.list_directory", "computer.read_text", "computer.read_media", "computer.write_text", "computer.edit_text", "computer.exec", "computer.write_stdin"],
     limits: { calls: 48, steps: 72, concurrency: 2, timeout } }))
   const run = (name: string, id?: string) => {
     const result = spawnSync(process.execPath, [resolve('scripts/context-live.ts'), 'worker', directory, ...(id ? [id] : [])],

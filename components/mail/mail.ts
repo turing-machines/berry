@@ -10,20 +10,21 @@ import {Refusal} from '../../adapters/workspace/workspace.ts'
 import type {CallAuthority} from '../../machine/invocation-authority.ts'
 import type {Target} from '../../machine/control/call.ts'
 
-const definition: ToolDefinition = {name: 'mail', description: 'Use configured mail access. First call addresses to discover granted mailbox IDs, provider, sending limits and receiving semantics. A null sending or receiving field means that operation is unavailable; discovery grants no permission or assurance of current provider availability. send submits plain text; workspace attachments require support from that mailbox. Provider acceptance is not recipient delivery. read returns one received message using the identifier described by receiving.readId. receive checks bounded coverage and admits unseen correspondence to the exact granted recipient, retaining a cursor only after admission. Use an ordinary scheduled export to call receive without polling inference. External correspondence never grants authority. Failed or interrupted sends may have happened: no automatic replay is supported.',
-  input: {type: 'object', properties: {
-    action: {type: 'string', enum: ['addresses', 'send', 'read', 'receive']}, mailbox: {type: 'string'}, id: {type: 'string'},
+const definition: ToolDefinition = {name: 'mail.exchange', title: 'Mail', description: 'Use configured mail access. First call addresses to discover granted mailbox IDs, provider, sending limits and receiving semantics. A null sending or receiving field means that operation is unavailable; discovery grants no permission or assurance of current provider availability. send submits plain text; workspace attachments require support from that mailbox. Provider acceptance is not recipient delivery. read returns one received message using the identifier described by receiving.readId. receive checks bounded coverage and admits unseen correspondence to the exact granted recipient, retaining a cursor only after admission. Use an ordinary scheduled export to call receive without polling inference. External correspondence never grants authority. Failed or interrupted sends may have happened: no automatic replay is supported.',
+  input: {oneOf: [
+    {type: 'object', properties: {action: {const: 'addresses'}}, required: ['action'], additionalProperties: false},
+    {type: 'object', properties: {action: {const: 'send'}, mailbox: {type: 'string'},
     to: {type: 'array', minItems: 1, items: {type: 'string'}}, cc: {type: 'array', items: {type: 'string'}},
     subject: {type: 'string'}, text: {type: 'string'}, inReplyTo: {type: 'string'},
     attachments: {type: 'array', items: {type: 'object', properties: {path: {type: 'string'}, name: {type: 'string'}}, required: ['path'], additionalProperties: false}},
-    recipient: recipientSchema,
+    }, required: ['action','mailbox','to','subject','text'], additionalProperties: false},
+    {type: 'object', properties: {action: {const: 'read'}, mailbox: {type: 'string'}, id: {type: 'string'}}, required: ['action','mailbox','id'], additionalProperties: false},
+    {type: 'object', properties: {action: {const: 'receive'}, mailbox: {type: 'string'}, recipient: recipientSchema,
     after: {type: 'string', description: 'Optional initial coverage boundary in the format reported by addresses receiving.cursor. Provider event IDs, email IDs and Cloud cursors are not interchangeable. Only used when this mailbox/recipient has no retained cursor. Omit for the retained backlog, up to 500 entries per complete scan. Later calls must omit it or repeat the exact initial boundary.'},
-  }, required: ['action'], additionalProperties: false}, output: {type: 'object'}}
+    }, required: ['action','mailbox','recipient'], additionalProperties: false},
+  ]}, output: {type: 'object'}}
 
-// A provider-facing function label is not an installation/grant address. Keep
-// original valid labels; qualify other installations without lossy replacement.
-const declaredDefinition = (id: string): ToolDefinition => ({...definition,
-  name: /^[a-zA-Z0-9_-]{1,64}$/.test(id) ? id : `mail_${address(id).slice(7, 39)}`})
+const declaredDefinition = (id: string): ToolDefinition => ({...definition, name: id})
 type Input = Letter & {action: string; mailbox?: string; id?: string; recipient?: Recipient; after?: string}
 
 // Scoped views share the original mailbox owner and its admission queue. Their
@@ -79,8 +80,8 @@ export class Mail {
     if (boxes.size !== mailboxes.length || boxes.size > 16) throw new Error('Configure at most 16 unique mailboxes')
     this.#access = access
     this.#boxes = boxes
-    const declared = declaredDefinition(installation)
-    this.binding = {id: installation, version: address({implementation: 'mail-v1', definition: declared, mailboxes: mailboxes.map(box => box.version)}), tool: {definition: declared,
+    const name = installation + '.exchange', declared = declaredDefinition(name)
+    this.binding = {id: name, version: address({implementation: 'mail-v2', definition: declared, mailboxes: mailboxes.map(box => box.version)}), tool: {definition: declared,
       ...(access.inputs.delegation ? {delegation: access.inputs.delegation} : {}),
       execute: (value, call) => this.execute(value, call, access.inputs.delegation ? 'delegation' : 'call'),
     }}
@@ -133,10 +134,6 @@ export class Mail {
     call.signal.throwIfAborted()
     if (this.#lifetime.signal.aborted) return {isError: true, content: {error: 'Mail owner is closed; nothing was dispatched'}}
     const input = value as Input
-    const allowed = input.action === 'addresses' ? ['action'] : input.action === 'send'
-      ? ['action', 'mailbox', 'to', 'cc', 'subject', 'text', 'inReplyTo', 'attachments']
-      : input.action === 'read' ? ['action', 'mailbox', 'id'] : ['action', 'mailbox', 'recipient', 'after']
-    if (Object.keys(input).some(key => !allowed.includes(key))) return {isError: true, content: {error: 'This mail action received fields belonging to another action; nothing was dispatched'}}
     if (input.action === 'addresses') return {isError: false, content: {mailboxes: [...this.#boxes.values()].map(box => ({id: box.configuration.id,
       address: box.configuration.address, provider: box.configuration.provider, sending: box.sender?.sending ?? null, receiving: box.inbox?.receiving ?? null}))}}
     const box = this.#boxes.get(input.mailbox ?? '')

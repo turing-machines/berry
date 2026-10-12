@@ -6,7 +6,7 @@ description: Publish one selected original string from the admitted caller
 exports:
   - publish_result
 requires:
-  - get_context
+  - machine.context.read
 imports:
   - name: publish_document
     manifest: ../publication/package.yaml

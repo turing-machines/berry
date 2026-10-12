@@ -12,12 +12,13 @@ import {Agents} from '../../machine/agents.ts'
 import {buildComposition} from '../../native/build.ts'
 import {packageBundle} from '../../machine/package.ts'
 import type {CodeRuntime} from '../../machine/code.ts'
+import {offeredTools} from './model-calls.ts'
 
-export const initialPermissions = ['openrouter-haiku', 'show_ui']
+export const initialPermissions = ["machine.ui.publish", 'openrouter-haiku']
 export const permittedTools = [...initialPermissions, 'higgsfield.mcp']
 export const permissionDocument = {catalogId: descriptor.id, catalogVersion: descriptor.version,
   spec: {root: 'access', state: {}, elements: {access: {type: 'AgentPermissions', props: {
-    reason: 'Create imagery with Higgsfield and show a preview of your NOCTURNE website.', suggestedTools: ['higgsfield.mcp', 'show_ui'],
+    reason: 'Create imagery with Higgsfield and show a preview of your NOCTURNE website.', suggestedTools: ['higgsfield.mcp', "machine.ui.publish"],
   }}}}}
 
 // Shape of the observed Builder failure: catalog envelope fields were patched
@@ -32,21 +33,23 @@ export const malformedPermissionText = 'Higgsfield is connected; this conversati
 export async function agentPermissionsFixture(store = new MemoryStore(), timeout = 60000,
   code: CodeRuntime & {close(): Promise<void>} = new JavaScript(), ceiling: readonly string[] | (() => readonly string[]) = permittedTools, additionalTools = 0) {
   const clock = new SystemClock(), requests: any[] = [], effects: string[] = []
-  const extra=Array.from({length:additionalTools},(_,i)=>({id:`extra-${i}`,version:'controlled',tool:{definition:{name:`extra-${i}`,
+  const extra=Array.from({length:additionalTools},(_,i)=>({id:`extra.read_${i}`,version:'controlled',tool:{definition:{name:`extra.read_${i}`,
     title:`Extra capability ${String(i).padStart(3,'0')}`,description:'An optional capability for checking long access lists.',input:{type:'object' as const,properties:{},additionalProperties:false}},
     execute:async()=>({isError:false,content:null})}}))
   let ui!: UIHost, hold: ReturnType<typeof Promise.withResolvers<void>> | undefined
+  const contextual = additionalTools ? ['machine.ui.update', 'machine.instance.send'] : []
   let stage: 'remember' | 'malformed' | 'publish' | 'load' | 'invoke' | 'answer' = 'remember'
   const catalog = models([new OpenRouterComponent()], {openrouter: 'controlled'}, async (_url, init) => {
     const request = JSON.parse(String(init!.body)); requests.push(request)
+    const offered = offeredTools((request.tools ?? []).map((tool: any) => tool.function.name))
     if (hold) await hold.promise
     let message: any = {role: 'assistant', content: 'Remembered the NOCTURNE website.'}
     const call = (name: string, args: unknown) => ({role: 'assistant', content: null,
-      tool_calls: [{id: 'fixture-' + requests.length, type: 'function', function: {name, arguments: JSON.stringify(args)}}]})
+      tool_calls: [{id: 'fixture-' + requests.length, type: 'function', function: {name: offered.name(name), arguments: JSON.stringify(args)}}]})
     if (stage === 'malformed') {stage = 'answer'; message = {role: 'assistant', content: malformedPermissionText}}
     else if (stage === 'publish') {
       stage = 'answer'
-      message = call('show_ui', {format: 'json-render', title: 'Website Tool access', fallback: 'Choose access for the website conversation.',
+      message = call("machine.ui.publish", {format: 'json-render', title: 'Website Tool access', fallback: 'Choose access for the website conversation.',
         document: JSON.stringify(permissionDocument), actions: []})
     } else if (stage === 'load') {stage = 'invoke'; message = call('check_balance', {id: 'higgsfield.mcp'})}
     else if (stage === 'invoke') {
@@ -64,14 +67,14 @@ export async function agentPermissionsFixture(store = new MemoryStore(), timeout
       input: {type: 'object', properties: {}, additionalProperties: false}}, execute: async () => {
       effects.push('balance'); return {isError: false, content: {balance: 17}}
     }}}]
-  }, 2, {clock, load: compositionLoader(catalog,()=>[...(typeof ceiling==='function'?ceiling():ceiling),...extra.map(item=>item.id)], code)})
+  }, 2, {clock, load: compositionLoader(catalog,()=>[...(typeof ceiling==='function'?ceiling():ceiling),...extra.map(item=>item.id),...contextual], code)})
   const bytes = packageBundle(buildComposition([{path: 'main.md', content: `---
 name: main
 description: Keep the website context and use explicitly granted Tools.
 model: {select: {operation: generation}}
 conversation: true
 port: {input: true, output: true, limits: {messages: 256, bytes: 1048576, pending: 8}}
-tools: [check_balance, show_ui: {output: true}]
+tools: [check_balance, machine.ui.publish: {output: true}]
 ---
 Remember the NOCTURNE website. Offer Tool access only through the installed component.`}, {path: 'check_balance.md', content: `---
 name: check_balance
@@ -92,9 +95,9 @@ export default async (input, tools) => {
     const selected = await tools.load_tool({id: input.id});
     return await tools[selected.value.name]({});
   } catch (_) {return {permitted: false};}
-}`}], 'main', [], ['show_ui']),
+}`}], 'main', [], ["machine.ui.publish"]),
   {name: 'test/agent-permissions', version: '1'}, {builder: {title: 'Website builder', description: 'Website conversation', entry: 'main'}})
-  const root = await machine.prepare(bytes, initialPermissions)
+  const root = await machine.prepare(bytes, [...initialPermissions, ...(additionalTools ? ['machine.ui.update'] : [])])
   if (!machine.selections.some(item => item.id === 'builder')) await machine.selectInstallation('builder', 0, root)
   const entry = machine.installations.find(item => item.root === root)!.installation.exports[0]!
   const limits = {calls: 64, steps: 128, concurrency: 2, timeout}

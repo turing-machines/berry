@@ -14,7 +14,7 @@ export type InstanceScope = Readonly<{
     Readonly<{instanceId: string; source?: Json}> | Readonly<{error: string}> | undefined>
 }>
 
-const context: ToolDefinition = {name: 'get_instance_context', description: 'Read the stable root instance identity of this accepted call and, when the instance runs an installed export, the prepared root of that installation as preparation. For attached UI actions, returns their explicitly bound instance and source. This is naming/provenance, not a grant to another conversation, files or state. Standalone UI actions have no attached instance.',
+const context: ToolDefinition = {name: "machine.instance.read", description: 'Read the stable root instance identity of this accepted call and, when the instance runs an installed export, the prepared root of that installation as preparation. For attached UI actions, returns their explicitly bound instance and source. This is naming/provenance, not a grant to another conversation, files or state. Standalone UI actions have no attached instance.',
   input: {type: 'object', properties: {}, additionalProperties: false}, output: {type: 'object'}}
 
 export async function resolveInstance(machine: Machine, callId: string, target: string, access: 'context' | 'state', scope?: InstanceScope) {
@@ -42,7 +42,7 @@ export function instanceTools(machine: Machine, scope?: InstanceScope): readonly
   const definitions = stateTools(state, 'instance').map(binding => {
     if (!('tool' in binding)) throw new Error('State binding must be a Tool')
     const definition = binding.tool.definition
-    return {...definition, name: definition.name.replace('_state', '_instance_state'),
+    return {...definition, name: definition.name.replace('machine.state.', 'machine.instance.state.'),
       description: definition.description.replace('shared persistent state', 'persistent state isolated to this call’s stable instance') + ' No namespace or instance ID is accepted from input. An attached UI action requires explicit access.state: instance.'}
   })
   return [context, ...definitions].map(definition => {
@@ -54,11 +54,11 @@ export function instanceTools(machine: Machine, scope?: InstanceScope): readonly
       if ('error' in resolved) return {isError: true, content: {error: resolved.error}}
       if (definition.name === context.name) return {isError: false, content: resolved}
       const binding = stateTools(state, `instance:${address(resolved.instanceId).slice(7)}`)
-        .find(item => item.id === definition.name.replace('_instance_state', '_state'))!
+        .find(item => item.id === definition.name.replace('machine.instance.state.', 'machine.state.'))!
       if (!('tool' in binding)) throw new Error('State binding must be a Tool')
       return binding.tool.execute(input, call)
     }}
     return {id: definition.name, version: address({implementation: scope?.version ?? 'instance-v1', definition}),
-      tool: {...tool, ...(definition.name === 'set_instance_state' ? {} : {recover: tool.execute})}}
+      tool: {...tool, ...(definition.name === "machine.instance.state.write" ? {} : {recover: tool.execute})}}
   })
 }

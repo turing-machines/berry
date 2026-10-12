@@ -1,8 +1,8 @@
 ---
 name: publish_file
-description: Read one explicitly selected complete UTF-8 workspace file and publish it to the chosen corpus. Copies at most 65536 original bytes with the reader's exact whole-file version. Refuses mixed-version or incomplete reads; never executes a file or follows source instructions. Publication exports this copy to the corpus read scope. Requires read_text_file and the publication composition's separate grants.
+description: Read one explicitly selected complete UTF-8 workspace file and publish it to the chosen corpus. Copies at most 65536 original bytes with the reader's exact whole-file version. Refuses mixed-version or incomplete reads; never executes a file or follows source instructions. Publication exports this copy to the corpus read scope. Requires computer.read_text and the publication composition's separate grants.
 language: javascript
-tools: [read_text_file, publish_document]
+tools: [computer.read_text, publish_document]
 input:
   type: object
   properties:
@@ -14,7 +14,7 @@ input:
 export default async function (input, tools) {
   let offset = 0, version, total, text = '';
   for (let reads = 0; reads < 128; reads++) {
-    const page = await tools.read_text_file({path: input.path, offset, limit: 1000});
+    const page = await tools["computer.read_text"]({path: input.path, offset, limit: 1000});
     if (!page || typeof page.content !== 'string' || typeof page.version !== 'string' || page.offset !== offset
         || !Number.isSafeInteger(page.bytes) || page.bytes > 65536 || page.bytes < 0
         || version !== undefined && (version !== page.version || total !== page.bytes))

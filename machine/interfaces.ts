@@ -2,6 +2,7 @@ import { immutable } from './memory/value.ts'
 import { validateInput, type Schema } from './control/tool-definition.ts'
 import { validateLimits } from './control/limits.ts'
 import { actionUsesSchema, type UIAction } from './ui/surfaces.ts'
+import {actionName} from './ui/content.ts'
 
 export type InterfaceAction = Readonly<{name: string; entry: string; uses: number; limits: UIAction['limits']; access?: NonNullable<UIAction['access']>}>
 export type InterfaceOffer = Readonly<{name: string; title: string; fallback: string; format: string; index: string; entry?: string; scope?: 'instance'; events?: 'ag-ui'; actions: readonly InterfaceAction[]}>
@@ -32,7 +33,7 @@ export function readInterfaces(value: unknown): readonly InterfaceOffer[] {
       || item.events !== undefined && item.scope !== 'instance'
       || new Set(item.actions.map(action => action.name)).size !== item.actions.length) throw new Error('Invalid interface declaration')
     for (const action of item.actions) {
-      if (!/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(action.name) || !action.entry
+      if (!actionName.test(action.name) || !action.entry
         || action.access !== undefined && (!Object.keys(action.access).length || (action.access.state === 'instance' || action.access.input === 'instance') && item.scope !== 'instance')) throw new Error('Invalid interface action')
       validateLimits({...action.limits, deadline: action.limits.timeout}, 0)
     }

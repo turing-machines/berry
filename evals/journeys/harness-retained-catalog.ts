@@ -19,7 +19,7 @@ export default async function run(session: DesktopSession, input: Parameters<typ
   const openHistory = () => History.open(new FileStore(join(session.profile, 'machine/machine.sqlite')),
     () => {throw new Error('Expected the isolated trial history')})
   const history = await openHistory()
-  const omitted = ['request_user_interaction', 'submit_user_interaction', 'request_user_terminal']
+  const omitted = ["machine.user.request", "machine.user.respond", "machine.user.terminal"]
   let retained
   try {
     // Seed only this isolated profile with a pre-interaction catalog. The

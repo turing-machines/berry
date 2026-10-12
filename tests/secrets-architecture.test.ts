@@ -294,7 +294,7 @@ test('corrupted custody and an unfinished import leave authenticated management 
   const bytes = await readFile(join(local.directory, 'vault')); bytes[bytes.length - 1]! ^= 1
   await writeFile(join(local.directory, 'vault'), bytes)
   const host = await new HostComponents({workspace, state, environment: {}, credentials: [{component: 'openrouter', name: 'imported.openrouter', destination: 'model:openrouter', value: 'controlled-env'}]},
-    undefined, {packages: [{package: 'berry/openrouter@2'}, {package: 'berry/vault@1'}], capabilities: ['word-count']}).open()
+    undefined, {packages: [{package: 'berry/openrouter@2'}, {package: 'berry/vault@1'}], capabilities: ['machine.state.read']}).open()
   const machine = await compose(new MemoryStore(), [], 1)
   t.after(async () => {await host.close(); await machine.close()})
   await host.bind(machine, [], {version: store.storeIdentity, entries: () => []})
@@ -395,7 +395,7 @@ test('host construction admits an independent storage vendor, resolves a configu
     override async close() {closes++}
   }
   const host = await new HostComponents({workspace, state: join(directory, 'host'), environment: {}}, undefined,
-    {packages: [{package: 'external-store@one'}, {package: 'berry/openrouter@2'}], capabilities: ['word-count']}, [], [], [RemoteStore]).open()
+    {packages: [{package: 'external-store@one'}, {package: 'berry/openrouter@2'}], capabilities: ['machine.state.read']}, [], [], [RemoteStore]).open()
   t.after(() => host.close())
   await host.bind(machine, [], {version: 'fixture', entries: () => []})
   let resources = host.channels(machine)

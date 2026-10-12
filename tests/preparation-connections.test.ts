@@ -123,7 +123,7 @@ test('HTTP library inspection and preparation agree on authored names and real p
     const bytes = packageBundle(library(), {name: 'test/lookup', version: '1'})
     const root = await api.admit(bytes, signal), revision = machine.revision
     const unmapped = await api.inspectBundle(root, signal)
-    assert.deepEqual(unmapped.permissions.map(item => [item.id, item.available]), [['slot.read', false]])
+    assert.deepEqual(unmapped.permissions.filter(item => !item.optional).map(item => [item.id, item.available]), [['slot.read', false]])
     const mapped = await api.inspectBundle(root, signal, {'slot.read': 'personal.read'})
     assert.equal(mapped.package.agents, undefined)
     assert.deepEqual(mapped.exports, ['lookup'])
@@ -168,7 +168,7 @@ test('published callable-library forms retain selected connections and discard o
     reopened = new BundleInstaller(api, environment, machine.id, machine.generation)
     await reopened.load()
     assert.deepEqual(reopened.snapshot().proposal?.connections, {'slot.read': 'work.read'})
-    assert.deepEqual(reopened.snapshot().inspection?.permissions.map(item => item.id), ['work.read'])
+    assert.deepEqual(reopened.snapshot().inspection?.permissions.filter(item => !item.optional).map(item => item.id), ['work.read'])
     await reopened.permission('work.read'); await reopened.review(); await reopened.confirm()
     assert.equal(reopened.snapshot().installed, true, reopened.snapshot().error)
     assert.equal(machine.selections.length, 1); assert.equal(machine.executions.length, 0); assert.equal(captures, 1)
@@ -190,7 +190,7 @@ test('the opt-in Recall Assistant builds its imported closure and prepares only 
   })])
   const connections = Object.fromEntries(['inspect', 'page', 'update', 'search'].map(operation => ['index.' + operation, 'notes.' + operation]))
   connections['vectors-embedding'] = 'localvectors-embedding'
-  const permissions = [...Object.values(connections), 'read_text_file', 'assistant-model']
+  const permissions = [...Object.values(connections), "computer.read_text", 'assistant-model']
   const bindings = [...catalog.bindings, ...permissions.filter(id => id !== 'assistant-model')
     .map(id => tool(async () => {dispatches++; throw new Error('Preparation must not invoke a Tool')}, id))]
   const machine = await compose(new MemoryStore(), bindings, 2, {load: compositionLoader(catalog, permissions, code)})

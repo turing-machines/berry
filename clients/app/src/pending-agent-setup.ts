@@ -16,8 +16,9 @@ export async function reviewPendingAgent(api: SetupApi, pending: Pick<PendingAge
     throw new Error('This agent’s selection changed. Refresh the agent list before reviewing its setup.')
   const inspection = await api.inspectBundle(selection.root, signal, selection.connections)
   if (inspection.root !== selection.root) throw new Error('The inspected package does not match this agent’s selection.')
-  if (inspection.problems.length || inspection.permissions.some(item => !item.available)) return {selection, inspection}
-  const permissions = [...new Set(inspection.permissions.map(item => item.id))].sort()
+  const required = inspection.permissions.filter(item => !item.optional)
+  if (inspection.problems.length || required.some(item => !item.available)) return {selection, inspection}
+  const permissions = [...new Set(required.map(item => item.id))].sort()
   const prepared = await api.prepare(selection.root, permissions, signal, selection.connections)
   if (prepared.installation.package?.$ref !== selection.root
     || JSON.stringify([...prepared.installation.permissions].sort()) !== JSON.stringify(permissions))

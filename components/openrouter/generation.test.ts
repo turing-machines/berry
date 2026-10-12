@@ -135,9 +135,9 @@ test('OpenRouter explicitly preserves optional arguments and replays earlier pre
   const selected = models(declaration, {openrouter: 'fixture-key'}, async (_url, init) => {
     sent.push(JSON.parse(String(init?.body)))
     return Response.json({choices: [{finish_reason: 'tool_calls', message: {role: 'assistant', content: null,
-      tool_calls: [{id: 'create', type: 'function', function: {name: 'write_file', arguments: '{"path":"note.txt","content":"hello"}'}}]}}]})
+      tool_calls: [{id: 'create', type: 'function', function: {name: "computer_write_text", arguments: '{"path":"note.txt","content":"hello"}'}}]}}]})
   }, ['openrouter-gpt-6-luna']).resolve({select: {operation: 'generation'}}, needs)
-  const tool = {name: 'write_file', description: 'Omit version to create a new file.', input: {type: 'object' as const,
+  const tool = {name: "computer_write_text", description: 'Omit version to create a new file.', input: {type: 'object' as const,
     properties: {path: {type: 'string' as const}, content: {type: 'string' as const}, version: {type: 'string' as const}},
     required: ['path', 'content'], additionalProperties: false}}
   const prepared = selected.generation.prepare({...input, tools: [tool]}, selected.settings) as any

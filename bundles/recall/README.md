@@ -9,8 +9,8 @@ operations. Each manifest owns a separate permission closure:
 | `berry/recall-semantic@2` | `recall_semantic` | Those readers and `vectors-embedding` |
 | `berry/index-semantic@2` | `index_semantic` | `index.inspect`, `index.page`, `index.update`, `vectors-embedding` |
 | `berry/publish-recall@1` | `publish_document`, `forget_document` | `index.inspect`, `index.page`, `index.update` |
-| `berry/recall-file@1` | `publish_file` | Publication dependencies and `read_text_file` |
-| `berry/recall-result@1` | `publish_result` | Publication dependencies and `get_context` |
+| `berry/recall-file@1` | `publish_file` | Publication dependencies and `computer.read_text` |
+| `berry/recall-result@1` | `publish_result` | Publication dependencies and `machine.context.read` |
 
 Manifest `requires` declares authored names for compilation; it grants nothing.
 At preparation, map names to installed bindings, e.g. `index.search: notes.search`

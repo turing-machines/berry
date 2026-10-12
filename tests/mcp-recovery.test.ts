@@ -260,11 +260,12 @@ test('recovery cannot cross a changed catalog, credential or stateful session', 
 test('dynamic HTTP replacement keeps its own catalog and management cannot be replayed by recovery', async t => {
   const f = await fixture(t), dynamic = f.competitor(true)
   const input = {action: 'connect', configuration: {id: 'constructor', transport: 'http', url: f.url, tools: ['generate']}}
-  const first = await dynamic.tool.execute(input, {id: 'connect', signal: t.signal})
+  const first = await dynamic.management.execute(input, {id: 'connect', signal: t.signal})
   const catalog = payload(first).catalog
-  assert.equal(await dynamic.tool.recover!(input, {id: 'connect', signal: t.signal}), undefined)
-  await dynamic.tool.execute({action: 'disconnect', server: 'constructor'}, {id: 'disconnect', signal: t.signal})
-  const second = await dynamic.tool.execute(input, {id: 'replacement', signal: t.signal})
+  assert.equal(dynamic.management.recover,undefined)
+  await assert.rejects(async()=>dynamic.tool.recover!(input, {id: 'connect', signal: t.signal}))
+  await dynamic.management.execute({action: 'disconnect', server: 'constructor'}, {id: 'disconnect', signal: t.signal})
+  const second = await dynamic.management.execute(input, {id: 'replacement', signal: t.signal})
   assert.notEqual(payload(second).catalog, catalog)
   assert.equal((await dynamic.tool.execute({...invocation(catalog), server: 'constructor'}, {id: 'old-catalog', signal: t.signal})).isError, true)
   assert.equal(f.observed.effects, 0)

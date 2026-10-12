@@ -92,9 +92,9 @@ test('a non-native loader supplies static UI and HTTP hosting through the common
   assert.equal((await ui.offers()).length, 1)
   const surface = await ui.launch(prepared, 'document', 'open')
   assert.match(await (await fetch(await ui.mount(surface, 'view'))).text(), /Independent format/)
-  const serve = hosting.bindings.find(item => item.id === 'serve')!
+  const serve = hosting.bindings.find(item => item.id === "machine.service.serve")!
   assert.ok('tool' in serve)
-  const result = await serve.tool.execute({name: 'Document', root: prepared, index: 'file:///index.html'}, {id: 'serve', signal: new AbortController().signal})
+  const result = await serve.tool.execute({name: 'Document', root: prepared, index: 'file:///index.html'}, {id: "machine.service.serve", signal: new AbortController().signal})
   assert.equal(result.isError, false, JSON.stringify(result))
   const service = (await hosting.services.list())[0] as {observation: {url: string}}
   assert.match(await (await fetch(service.observation.url)).text(), /Independent format/)
@@ -155,18 +155,18 @@ export default input => input
 name: resident
 description: Own the explicitly attached process view while waiting for input.
 language: javascript
-tools: [start_service]
+tools: [machine.service.start]
 port: {input: true, output: true, limits: {messages: 16, bytes: 8192, pending: 4}}
 ---
 export default async (input, tools, context) => {
-  const service = await tools.start_service({name: 'Captured application', command: input.command,
+  const service = await tools["machine.service.start"]({name: 'Captured application', command: input.command,
     program: {root: input.program, entry: 'server.cjs'}, args: [String(input.port)],
     url: 'http://127.0.0.1:' + input.port + '/', scope: 'instance'});
   context.emit(service);
   await context.receive();
   return service;
 }
-`}], 'entry', [], ['start_service'], [{name: 'files', bundle: program}])
+`}], 'entry', [], ["machine.service.start"], [{name: 'files', bundle: program}])
   const graph = importBundle(bytes), programRoot = importBundle(program).root
   assert.ok(graph.memory.has(programRoot))
   assert.equal(readComposition(ref => graph.memory.get(ref), graph.root).routines.length, 2)
@@ -174,9 +174,9 @@ export default async (input, tools, context) => {
   const machine = await compose(new MemoryStore(), machine => {
     hosting = new Hosting(machine, clock, [new HttpServiceDriver(machine, clock), new ProcessServiceDriver(machine, clock, workspace, new LocalComputerResource('computer', process.env.SystemRoot ? {SystemRoot: process.env.SystemRoot} : {}, clock))])
     return hosting.bindings
-  }, 2, {load: compositionLoader(new ModelCatalog([]), ['start_service'], runtime)})
+  }, 2, {load: compositionLoader(new ModelCatalog([]), ["machine.service.start"], runtime)})
   t.after(async () => {await hosting.services.close(); await machine.close(); await runtime.close(); await workspace.close(); await rm(directory, {recursive: true, force: true})})
-  const prepared = await machine.prepare(bytes, ['start_service'])
+  const prepared = await machine.prepare(bytes, ["machine.service.start"])
   const execution = await machine.invoke(prepared, 'entry', {command: process.execPath, port}, {calls: 8, steps: 32, concurrency: 2, deadline: Date.now() + 15000})
   const running = machine.run(execution)
   running.catch(() => {})

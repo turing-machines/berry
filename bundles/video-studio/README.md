@@ -8,7 +8,7 @@ The agent owns the brief, timeline, creative choices, progress and revisions.
 | --- | --- | --- |
 | `image.sunburst`, `image.flare` | OpenRouter Sunburst and Flare model resources | Optional OpenRouter component, existing ModelCatalog |
 | `video.clip`, `video.music`, `video.collect` | `gemini-media.clip`, `.music`, `.collect` | Optional Gemini Media component |
-| Explicit `videoProvider` for Higgsfield clips | Captured `<component>.mcp`, `upload_file`, `download_file` | Higgsfield and Web components; authored shot policy in this bundle |
+| Explicit `videoProvider` for Higgsfield clips | Captured `<component>.mcp`, `web.upload`, `web.download` | Higgsfield and Web components; authored shot policy in this bundle |
 | `video.probe`, `video.sample`, `video.render` | `ffmpeg.probe`, `.sample`, `.render` | Optional FFmpeg component using Computer |
 | Instance State, Content readers | Existing same-named Tools | Existing machine mechanisms |
 | Declared review interface | Packaged HTML and `open_review` action | Existing UIHost, Surfaces and Content |
@@ -148,7 +148,7 @@ beat alignment, lip sync or author-level artistic quality.
 conversation through existing instance State. Call it with no arguments after a
 message containing a JSON document with `operation: restore_project`, `project`
 and `source`. The routine reads that exact message through the frozen
-`get_context` reader, so the model never transcribes large plans or hashes. It validates retained file roles
+`machine.context.read` reader, so the model never transcribes large plans or hashes. It validates retained file roles
 and exact recovery operands, and refuses overwrite. Retained jobs, original
 uploads, unsubmitted prepared requests and unresolved image intents can be
 restored without starting them or clearing uncertainty. A retained upload

@@ -17,7 +17,7 @@ async function fixture(t: TestContext) {
   t.after(() => rm(root, { force: true, recursive: true }))
   const workspace = new Workspace(root)
   t.after(() => workspace.close())
-  const tools = fileTools(workspace)
+  const tools = fileTools('computer', workspace)
   const call = (name: string, args: Json) => tools.find(tool => tool.definition.name === name)!.execute(args, { id: name, signal })
   return { root, workspace, call }
 }
@@ -26,19 +26,19 @@ test('directory root has a default spelling while relative names remain literal 
   const f = await fixture(t)
   await writeFile(join(f.root, 'photo.jpg'), 'Photo')
   for (const args of [{}, {path: ''}, {path: '.'}, {path: f.root}]) {
-    const result = await f.call('list_directory', args)
+    const result = await f.call("computer.list_directory", args)
     assert.equal(result.isError, false)
     assert.deepEqual((result.content as {entries: unknown}).entries, [{name: 'photo.jpg', type: 'file'}])
   }
-  const absent = await f.call('list_directory', {path: 'workspace'})
+  const absent = await f.call("computer.list_directory", {path: 'workspace'})
   assert.equal(absent.isError, true)
   assert.match(String(absent.content), /Path does not exist: "workspace".*use "\."/)
   await mkdir(join(f.root, 'workspace'))
   await writeFile(join(f.root, 'workspace', 'child'), 'Child')
-  const child = await f.call('list_directory', {path: 'workspace'})
+  const child = await f.call("computer.list_directory", {path: 'workspace'})
   assert.deepEqual((child.content as {entries: unknown}).entries, [{name: 'child', type: 'file'}])
   for (const path of ['', '../outside']) {
-    const refused = await f.call('write_file', {path, content: 'Do not write'})
+    const refused = await f.call("computer.write_text", {path, content: 'Do not write'})
     assert.equal(refused.isError, true)
   }
 })
@@ -47,7 +47,7 @@ test('UTF-8 file windows preserve BOM and hash all bytes; empty files and pages 
   const f = await fixture(t)
   const content = '\ufeffOne\r\n🌍 Two\nThree'
   await writeFile(join(f.root, 'sample.txt'), content)
-  const result = await f.call('read_text_file', { path: 'sample.txt', limit: 1 })
+  const result = await f.call("computer.read_text", { path: 'sample.txt', limit: 1 })
   assert.equal(result.isError, false)
   const window = result.content as Record<string, Json>
   assert.equal(window.content, '\ufeffOne\r\n')
@@ -71,23 +71,23 @@ test('create, exact edit, external change and stale writes obey optimistic versi
   assert.notEqual(created.version, edited.version)
   assert.equal(await readFile(join(f.root, 'x'), 'utf8'), 'One three')
   for (const args of [{ path: 'x', content: 'Wrong' }, { path: 'x', content: 'Wrong', version: created.version }]) {
-    assert.equal((await f.call('write_file', args)).isError, true)
+    assert.equal((await f.call("computer.write_text", args)).isError, true)
   }
   await writeFile(join(f.root, 'x'), 'External')
-  assert.equal((await f.call('edit_file', { path: 'x', version: edited.version, oldText: 'One', newText: 'Wrong' })).isError, true)
+  assert.equal((await f.call("computer.edit_text", { path: 'x', version: edited.version, oldText: 'One', newText: 'Wrong' })).isError, true)
   assert.equal(await readFile(join(f.root, 'x'), 'utf8'), 'External')
   assert.deepEqual(await readdir(f.root), ['x'])
   const current = await f.workspace.read('x', signal)
   for (const [name, args] of [
-    ['write_file', {path: 'x', content: 'Wrong', version: current.version.slice(7)}],
-    ['edit_file', {path: 'x', oldText: 'External', newText: 'Wrong', version: current.version.slice(7)}],
+    ["computer.write_text", {path: 'x', content: 'Wrong', version: current.version.slice(7)}],
+    ["computer.edit_text", {path: 'x', oldText: 'External', newText: 'Wrong', version: current.version.slice(7)}],
   ] as const) {
     const refused = await f.call(name, args)
     assert.equal(refused.isError, true)
     assert.match(String(refused.content), /Invalid file version.*sha256:/)
     assert.equal(await readFile(join(f.root, 'x'), 'utf8'), 'External')
   }
-  const recovered = await f.call('edit_file', {path: 'x', oldText: 'External', newText: 'Updated', version: current.version})
+  const recovered = await f.call("computer.edit_text", {path: 'x', oldText: 'External', newText: 'Updated', version: current.version})
   assert.equal(recovered.isError, false)
   assert.equal(await readFile(join(f.root, 'x'), 'utf8'), 'Updated')
 })
@@ -97,8 +97,8 @@ test('malformed versions are not stale versions and never authorize edits or cre
   const current = await f.workspace.write('x', 'Keep', undefined, signal)
   for (const version of ['', current.version.slice(0, -1), current.version + '0', current.version.toUpperCase()]) {
     for (const [name, args] of [
-      ['write_file', {path: 'x', content: 'Wrong', version}],
-      ['edit_file', {path: 'x', oldText: 'Keep', newText: 'Wrong', version}],
+      ["computer.write_text", {path: 'x', content: 'Wrong', version}],
+      ["computer.edit_text", {path: 'x', oldText: 'Keep', newText: 'Wrong', version}],
     ] as const) {
       const result = await f.call(name, args)
       assert.equal(result.isError, true)
@@ -117,22 +117,22 @@ test('one file edit batch publishes once and refuses every partial, ambiguous or
   const f = await fixture(t)
   const initial = await f.workspace.write('source', 'first: old\nsecond: old\n', undefined, signal)
   const changes = [{oldText: 'first: old', newText: 'first: new'}, {oldText: 'second: old', newText: 'second: new'}]
-  const accepted = await f.call('edit_file', {path: 'source', version: initial.version, edits: changes})
+  const accepted = await f.call("computer.edit_text", {path: 'source', version: initial.version, edits: changes})
   assert.equal(accepted.isError, false)
   assert.equal(await readFile(join(f.root, 'source'), 'utf8'), 'first: new\nsecond: new\n')
   const version = (accepted.content as {version: string}).version
-  const invalid = await f.call('edit_file', {path: 'source', version, edits: [
+  const invalid = await f.call("computer.edit_text", {path: 'source', version, edits: [
     {oldText: 'first: new', newText: 'not published'}, {oldText: 'missing', newText: 'not published'},
   ]})
   assert.equal(invalid.isError, true)
   assert.match(String(invalid.content), /Edit 1:.*no match.*No edits were written/)
   for (const edits of [[], Array.from({length: 65}, () => changes[0]!), [{oldText: 'new', newText: 'ambiguous'}]]) {
-    assert.equal((await f.call('edit_file', {path: 'source', version, edits})).isError, true)
+    assert.equal((await f.call("computer.edit_text", {path: 'source', version, edits})).isError, true)
   }
-  assert.equal((await f.call('edit_file', {path: 'source', version: initial.version, edits: changes})).isError, true)
-  await assert.rejects(f.call('edit_file', {path: 'source', version, oldText: 'new', newText: 'bad', edits: changes}), /oneOf/)
+  assert.equal((await f.call("computer.edit_text", {path: 'source', version: initial.version, edits: changes})).isError, true)
+  await assert.rejects(f.call("computer.edit_text", {path: 'source', version, oldText: 'new', newText: 'bad', edits: changes}), /oneOf/)
   assert.equal((await f.workspace.read('source', signal)).version, version)
-  const sequential = await f.call('edit_file', {path: 'source', version, edits: [
+  const sequential = await f.call("computer.edit_text", {path: 'source', version, edits: [
     {oldText: 'first: new', newText: 'first: intermediate'}, {oldText: 'first: intermediate', newText: 'first: final'},
   ]})
   assert.equal(sequential.isError, false)
@@ -142,21 +142,21 @@ test('one file edit batch publishes once and refuses every partial, ambiguous or
 test('small corrections reuse write and edit receipts without resending a file or bypassing conflicts', async t => {
   const f = await fixture(t)
   const content = '---\nname: example\n---\n```js\nexport default function() {}\n```\n'
-  const created = await f.call('write_file', {path: 'routine.md', content})
+  const created = await f.call("computer.write_text", {path: 'routine.md', content})
   const version = (created.content as {version: string}).version
-  const opened = await f.call('edit_file', {path: 'routine.md', version, oldText: '```js\n', newText: ''})
+  const opened = await f.call("computer.edit_text", {path: 'routine.md', version, oldText: '```js\n', newText: ''})
   assert.equal(opened.isError, false)
-  const stale = await f.call('edit_file', {path: 'routine.md', version, oldText: '\n```\n', newText: '\n'})
+  const stale = await f.call("computer.edit_text", {path: 'routine.md', version, oldText: '\n```\n', newText: '\n'})
   assert.equal(stale.isError, true)
-  const closed = await f.call('edit_file', {path: 'routine.md', version: (opened.content as {version: string}).version,
+  const closed = await f.call("computer.edit_text", {path: 'routine.md', version: (opened.content as {version: string}).version,
     oldText: '\n```\n', newText: '\n'})
   assert.equal(closed.isError, false)
   assert.equal(await readFile(join(f.root, 'routine.md'), 'utf8'), content.replace('```js\n', '').replace('\n```\n', '\n'))
 })
 
-test('write_file creates shared missing parents for a batch without weakening exclusive creation', async t => {
+test("computer.write_text creates shared missing parents for a batch without weakening exclusive creation", async t => {
   const f = await fixture(t)
-  const results = await Promise.all(Array.from({length: 6}, (_, index) => f.call('write_file', {
+  const results = await Promise.all(Array.from({length: 6}, (_, index) => f.call("computer.write_text", {
     path: index % 2 ? join(f.root, 'project/agent', index + '.md') : 'project/agent/' + index + '.md',
     content: 'Routine ' + index,
   })))
@@ -165,7 +165,7 @@ test('write_file creates shared missing parents for a batch without weakening ex
     assert.equal(await readFile(join(f.root, 'project/agent', index + '.md'), 'utf8'), 'Routine ' + index)
   }
   assert.deepEqual(await readdir(join(f.root, 'project/agent')), ['0.md', '1.md', '2.md', '3.md', '4.md', '5.md'])
-  const competing = await Promise.all(['first', 'second'].map(content => f.call('write_file', {path: 'new/nested/file', content})))
+  const competing = await Promise.all(['first', 'second'].map(content => f.call("computer.write_text", {path: 'new/nested/file', content})))
   assert.equal(competing.filter(result => !result.isError).length, 1)
   assert.equal(await readFile(join(f.root, 'new/nested/file'), 'utf8'), 'first')
   assert.deepEqual(await readdir(join(f.root, 'new/nested')), ['file'])
@@ -177,7 +177,7 @@ test('automatic parents preserve boundary, replacement and pre-mutation validati
   await mkdir(join(f.root, 'directory'))
   await symlink(join(f.root, 'directory'), join(f.root, 'alias'), 'junction')
   for (const path of ['regular/child/file', 'alias/child/file', '../outside/nested/file', join(f.root + '-outside', 'nested/file')]) {
-    const result = await f.call('write_file', {path, content: 'Refuse'})
+    const result = await f.call("computer.write_text", {path, content: 'Refuse'})
     assert.equal(result.isError, true, path)
   }
   assert.equal(await readFile(join(f.root, 'regular'), 'utf8'), 'Keep')
@@ -206,7 +206,7 @@ test('text windows bound bytes as well as lines and never silently cut a line', 
   }
   assert.equal(content, line.repeat(20))
   await writeFile(join(f.root, 'large-line.json'), 'x'.repeat(768509))
-  const refused = await f.call('read_text_file', {path: 'large-line.json', limit: 1})
+  const refused = await f.call("computer.read_text", {path: 'large-line.json', limit: 1})
   assert.equal(refused.isError, true)
   assert.match(String(refused.content), /line 0.*768509.*32768/)
   assert.ok(JSON.stringify(refused).length < 1000)
@@ -215,8 +215,8 @@ test('text windows bound bytes as well as lines and never silently cut a line', 
 
 test('absolute and relative paths address the same workspace files without widening authority', async t => {
   const f = await fixture(t)
-  assert.equal((await f.call('create_directory', { path: f.root })).isError, false)
-  assert.equal((await f.call('create_directory', { path: join(f.root, 'project/assets') })).isError, false)
+  assert.equal((await f.call("computer.create_directory", { path: f.root })).isError, false)
+  assert.equal((await f.call("computer.create_directory", { path: join(f.root, 'project/assets') })).isError, false)
   const path = join(f.root, 'project/assets/answer.txt')
   const created = await f.workspace.write(path, 'one', undefined, signal)
   assert.equal(await readFile(path, 'utf8'), 'one')
@@ -279,52 +279,52 @@ test('host composition requires workspace separation from storage and pins physi
     t.after(async () => {await host.close(); await machine.close()})
     return machine.targets
   }
-  assert.equal((await bind(await new HostComponents(undefined, undefined, {packages: [{package: 'berry/local-computer@2'}], capabilities: ['exec']}).open())).some(binding => binding.id === 'exec'), false)
+  assert.equal((await bind(await new HostComponents(undefined, undefined, {packages: [{package: 'berry/local-computer@2'}], capabilities: ["computer.exec"]}).open())).some(binding => binding.id === "computer.exec"), false)
   await assert.rejects(() => new HostComponents({ workspace: f.root, state: join(f.root, 'state.sqlite'), environment: {} }).open(), /outside/)
   await symlink(f.root, join(f.root, 'alias'), 'junction')
   await assert.rejects(() => new HostComponents({ workspace: f.root, state: join(f.root, 'alias', 'state.sqlite'), environment: {} }).open(), /outside/)
-  const first = await new HostComponents({ workspace: f.root, state: `${f.root}.sqlite`, environment: { PATH: '/bin' } }, undefined, {packages: [{package: 'berry/local-computer@2'}], capabilities: ['exec', 'read_text_file']}).open()
-  const second = await new HostComponents({ workspace: f.root, state: `${f.root}.sqlite`, environment: { PATH: '/usr/bin' } }, undefined, {packages: [{package: 'berry/local-computer@2'}], capabilities: ['exec', 'read_text_file']}).open()
+  const first = await new HostComponents({ workspace: f.root, state: `${f.root}.sqlite`, environment: { PATH: '/bin' } }, undefined, {packages: [{package: 'berry/local-computer@2'}], capabilities: ["computer.exec", "computer.read_text"]}).open()
+  const second = await new HostComponents({ workspace: f.root, state: `${f.root}.sqlite`, environment: { PATH: '/usr/bin' } }, undefined, {packages: [{package: 'berry/local-computer@2'}], capabilities: ["computer.exec", "computer.read_text"]}).open()
   t.after(async () => { await first.close(); await second.close() })
   const firstBindings = await bind(first), secondBindings = await bind(second)
-  assert.notEqual(firstBindings.find(b => b.id === 'exec')!.version, secondBindings.find(b => b.id === 'exec')!.version)
-  assert.equal(firstBindings.find(b => b.id === 'read_text_file')!.version, secondBindings.find(b => b.id === 'read_text_file')!.version)
+  assert.notEqual(firstBindings.find(b => b.id === "computer.exec")!.version, secondBindings.find(b => b.id === "computer.exec")!.version)
+  assert.equal(firstBindings.find(b => b.id === "computer.read_text")!.version, secondBindings.find(b => b.id === "computer.read_text")!.version)
 })
 
 test('deletion is a recorded workspace operation bounded like every other', async t => {
   const f = await fixture(t)
-  assert.equal((await f.call('create_directory', { path: 'probe-1/nested' })).isError, false)
+  assert.equal((await f.call("computer.create_directory", { path: 'probe-1/nested' })).isError, false)
   await writeFile(join(f.root, 'probe-1/nested/a.txt'), 'a')
   await writeFile(join(f.root, 'probe-1/b.txt'), 'b')
   await writeFile(join(f.root, 'keep.txt'), 'keep')
-  const removed = await f.call('delete_path', { path: 'probe-1' })
+  const removed = await f.call("computer.delete", { path: 'probe-1' })
   assert.deepEqual(removed, { isError: false, content: { path: 'probe-1', kind: 'directory', entries: 3 } })
-  assert.equal((await f.call('list_directory', {})).content && JSON.stringify((await f.call('list_directory', {})).content).includes('probe-1'), false)
-  assert.deepEqual(await f.call('delete_path', { path: 'keep.txt' }), { isError: false, content: { path: 'keep.txt', kind: 'file' } })
+  assert.equal((await f.call("computer.list_directory", {})).content && JSON.stringify((await f.call("computer.list_directory", {})).content).includes('probe-1'), false)
+  assert.deepEqual(await f.call("computer.delete", { path: 'keep.txt' }), { isError: false, content: { path: 'keep.txt', kind: 'file' } })
   // The root, a missing path, a path outside and a link are refused without effect.
   await symlink(join(f.root, 'elsewhere'), join(f.root, 'link'), 'junction')
-  for (const path of ['.', '', 'missing', '../escape', 'link']) assert.equal((await f.call('delete_path', { path })).isError, true, path)
-  assert.match(String((await f.call('delete_path', { path: '.' })).content), /root cannot be deleted/)
+  for (const path of ['.', '', 'missing', '../escape', 'link']) assert.equal((await f.call("computer.delete", { path })).isError, true, path)
+  assert.match(String((await f.call("computer.delete", { path: '.' })).content), /root cannot be deleted/)
 })
 
 test('directory creation and media reads share workspace boundaries and preserve exact bytes', async t => {
   const f = await fixture(t)
-  assert.equal((await f.call('create_directory', { path: 'project/assets' })).isError, false)
-  assert.equal((await f.call('create_directory', { path: 'project/assets' })).isError, false)
+  assert.equal((await f.call("computer.create_directory", { path: 'project/assets' })).isError, false)
+  assert.equal((await f.call("computer.create_directory", { path: 'project/assets' })).isError, false)
   const bytes = Buffer.from([0, 255, 128, 10, 42])
   await writeFile(join(f.root, 'project/assets/input.bin'), bytes)
-  const read = await f.call('read_media_file', { path: 'project/assets/input.bin', mediaType: 'application/octet-stream' })
+  const read = await f.call("computer.read_media", { path: 'project/assets/input.bin', mediaType: 'application/octet-stream' })
   assert.equal(read.isError, false)
   const parts = (read.content as { parts: { text?: string; raw?: string; mediaType?: string }[] }).parts
   assert.deepEqual(Buffer.from(parts[1]!.raw!, 'base64'), bytes)
   assert.equal(parts[1]!.mediaType, 'application/octet-stream')
   assert.equal(JSON.parse(parts[0]!.text!).version, `sha256:${createHash('sha256').update(bytes).digest('hex')}`)
-  assert.equal((await f.call('read_text_file', { path: 'project/assets/input.bin' })).isError, true)
+  assert.equal((await f.call("computer.read_text", { path: 'project/assets/input.bin' })).isError, true)
   await symlink(join(f.root, 'project'), join(f.root, 'alias'), 'junction')
   for (const path of ['../escape', join(f.root + '-outside', 'child'), 'alias/child', 'project/assets/input.bin/child']) {
-    assert.equal((await f.call('create_directory', { path })).isError, true)
+    assert.equal((await f.call("computer.create_directory", { path })).isError, true)
   }
-  assert.equal((await f.call('read_media_file', { path: 'alias/assets/input.bin', mediaType: 'application/octet-stream' })).isError, true)
+  assert.equal((await f.call("computer.read_media", { path: 'alias/assets/input.bin', mediaType: 'application/octet-stream' })).isError, true)
   const abort = new AbortController()
   abort.abort()
   await assert.rejects(f.workspace.createDirectory('cancelled/nested', abort.signal), /abort/i)
@@ -333,11 +333,11 @@ test('directory creation and media reads share workspace boundaries and preserve
 
 test('an empty replacement version refuses before path creation and identifies the argument error', async t => {
   const f = await fixture(t)
-  const refused = await f.call('write_file', {path: 'new/index.html', content: 'hello', version: ''})
+  const refused = await f.call("computer.write_text", {path: 'new/index.html', content: 'hello', version: ''})
   assert.equal(refused.isError, true)
   assert.match(String(refused.content), /Omit version to create a new file/)
   assert.deepEqual(await readdir(f.root), [])
-  assert.equal((await f.call('write_file', {path: 'new/index.html', content: 'hello'})).isError, false)
-  assert.equal((await f.call('write_file', {path: 'new/index.html', content: 'overwrite', version: ''})).isError, true)
+  assert.equal((await f.call("computer.write_text", {path: 'new/index.html', content: 'hello'})).isError, false)
+  assert.equal((await f.call("computer.write_text", {path: 'new/index.html', content: 'overwrite', version: ''})).isError, true)
   assert.equal(await readFile(join(f.root, 'new/index.html'), 'utf8'), 'hello')
 })

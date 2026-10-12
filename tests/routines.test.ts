@@ -728,13 +728,13 @@ test('a native Tool continuation lowers to a recorded call under the same invoca
 })
 
 
-test('get_context reads the exact calling position input after a transfer', async () => {
+test("machine.context.read reads the exact calling position input after a transfer", async () => {
   const generation = new ScriptedGeneration(), model = catalog(generation)
   let control: Control
   const reader = contextTool({atCall: id => control.queries.atCall(id), value: ref => control.value(ref), describeState: view => control.describeState(view)})
   const child = {id: 'child', version: '1', definition: {name: 'child', description: 'Read caller', input: {}, output: {}},
     step: ({state, results}: import('../machine/control/step.ts').StepInput) => state === null
-      ? {state: 1, consume: [], calls: [{target: 'get_context', args: {}}]}
+      ? {state: 1, consume: [], calls: [{target: "machine.context.read", args: {}}]}
       : {state, consume: results.map(r => r.id), calls: [], result: results[0]!.outcome}}
   generation.respond = input => {
     if (input.instructions.trim() === 'A') return answer('stage input')
@@ -745,9 +745,9 @@ test('get_context reads the exact calling position input after a transfer', asyn
     assert.equal((result.content as any).calls.length, 2, 'Only calls from F are presented')
     return answer('checked')
   }
-  const imported = new Map([['child', {binding: child, permissions: ['get_context']} ]])
+  const imported = new Map([['child', {binding: child, permissions: ["machine.context.read"]} ]])
   const routines = composeRoutines([parseRoutine(source('next: F\n', 'A', 'A')),
-    parseRoutine(source('tools: [child]\n', 'F', 'F'))], model, [reader], ['test-model', 'F', 'child', 'get_context'], new Map(), false, imported).routines
+    parseRoutine(source('tools: [child]\n', 'F', 'F'))], model, [reader], ['test-model', 'F', 'child', "machine.context.read"], new Map(), false, imported).routines
   const opened = await setup([...model.bindings, reader, child, ...routines.map(r => r.binding)])
   control = opened.control
   try {

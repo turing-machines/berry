@@ -137,7 +137,8 @@ test('a component publishes its actual computer and closing it releases commands
   await scope.open()
   const contribution = scope.get(component), resource = contribution.resources![0] as LocalComputerResource
   assert.ok(resource instanceof LocalComputerResource)
-  const binding = contribution.bindings!.find(binding => binding.id === 'exec')!
+  const binding = contribution.bindings!.find(binding => binding.id === 'local.exec')!
+  assert.ok(contribution.bindings!.every(binding => binding.id.startsWith('local.')), 'The installation owns every public name')
   assert.ok('tool' in binding)
   const tool = binding.tool
   const result = await tool.execute({command: process.execPath, args: ['-e', "process.stdout.write('OWNED'); process.stdin.on('data', () => process.exit(0))"], yield_time_ms: 100, timeout: 10000},

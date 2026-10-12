@@ -7,15 +7,15 @@ input:
   properties: {}
   additionalProperties: false
 tools:
-  - get_instance_state
-  - set_instance_state
-  - read_file
-  - get_context
+  - machine.instance.state.read
+  - machine.instance.state.write
+  - files.read
+  - machine.context.read
 ---
 export default async function (_input, tools) {
-  const saved = await tools.get_instance_state({key: 'project'})
+  const saved = await tools["machine.instance.state.read"]({key: 'project'})
   if (saved.value) throw new Error('Restore requires an empty conversation; the existing project is preserved')
-  const context = await tools.get_context({})
+  const context = await tools["machine.context.read"]({})
   const message = context.messages?.at(-1)?.content
   const input = typeof message === 'string' ? JSON.parse(message)
     : Array.isArray(message?.parts) ? JSON.parse(message.parts.map(part => part.text ?? '').join('\n')) : message
@@ -77,7 +77,7 @@ export default async function (_input, tools) {
     throw new Error('Restore requires a complete original project and an exact retained job, original upload or unsubmitted prepared request for any unresolved clip')
   const check = async (file, prefix) => {
     if (!/^sha256:[a-f0-9]{64}$/.test(file?.$ref)) throw new Error('Restore requires an exact retained file operand')
-    const metadata = await tools.read_file({file})
+    const metadata = await tools['files.read']({file, length: 0})
     if (!metadata.mediaType?.startsWith(prefix)) throw new Error('Restored media does not match its project role')
     return metadata
   }
@@ -99,6 +99,6 @@ export default async function (_input, tools) {
   if (project.revisionFrame) await check(project.revisionFrame, 'image/')
   for (const shot of project.shots) {await check(shot.file, 'video/'); if (shot.frame) await check(shot.frame, 'image/')}
   for (const edit of project.edits) {await check(edit.file, 'video/'); if (edit.contact) await check(edit.contact, 'image/')}
-  await tools.set_instance_state({key: 'project', version: saved.version, value: project})
+  await tools["machine.instance.state.write"]({key: 'project', version: saved.version, value: project})
   return {restored: true, source: input.source, project, generated: false}
 }

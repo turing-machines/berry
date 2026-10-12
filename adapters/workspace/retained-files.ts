@@ -7,67 +7,52 @@ import {Workspace, Refusal, workspacePath} from './workspace.ts'
 import {decodeUtf8} from '../../utils/utf8.ts'
 
 const file: Schema = {type: 'object', properties: {$ref: {type: 'string'}}, required: ['$ref'], additionalProperties: false,
-  description: 'Explicit retained file reference received from retain_file or from the caller. A bare address string grants no read access.'}
+  description: 'Explicit retained file reference received from its owner or the caller. A bare address string grants no read access.'}
 
-export function retainedFileTools(workspace: Workspace, retain: (value: Json) => Promise<string>): readonly Binding[] {
-  const version = address({workspace: workspace.version, files: fileLimits})
+export function retainedFileTools(installation: string, workspace: Workspace, retain: (value: Json) => Promise<string>): readonly Binding[] {
   const definitions = [
-    {name: 'retain_file', description: 'Retain a regular workspace file, up to 8 GiB, as immutable Content in bounded chunks. Returns an explicit file reference and metadata, never the file bytes. Refuses changed or incomplete capture. Pass the reference to read_file or export_file. MIME type describes bytes and does not convert them.',
+    {name: `${installation}.retain`, description: 'Retain a regular workspace file, up to 8 GiB, as immutable Content in bounded chunks. Returns an explicit file reference and metadata, never the file bytes. Refuses changed or incomplete capture. MIME type describes bytes and does not convert them.',
       input: {type: 'object', properties: {path: workspacePath, mediaType: {type: 'string'}, filename: {type: 'string'}}, required: ['path', 'mediaType', 'filename'], additionalProperties: false}, output: {type: 'object'}},
-    {name: 'read_file', description: 'Read metadata and a bounded byte range from an explicitly supplied retained file reference. Length defaults to zero (metadata only), maximum 1 MiB. Returns base64 bytes; use export_file for processing large files. Does not fetch URLs or search shared History.',
-      input: {type: 'object', properties: {file, offset: {type: 'integer', minimum: 0}, length: {type: 'integer', minimum: 0, maximum: fileLimits.chunkBytes}}, required: ['file'], additionalProperties: false}, output: {type: 'object'}},
-    {name: 'export_file', description: 'Stream an explicitly supplied retained file to an absent workspace path whose parent exists. Verify the complete size and digest before publishing. Refuses replacement, incomplete data and content outside the call operands.',
-      input: {type: 'object', properties: {file, path: workspacePath}, required: ['file', 'path'], additionalProperties: false}, output: {type: 'object'}},
+    {name: `${installation}.read`, description: 'Read an explicitly supplied retained file as UTF-8, hexadecimal or base64. Returns file metadata and a bounded range with digest, completeness and next byte offset. Defaults: encoding utf8, offset 0, length 4096, clipped at EOF. Length 0 reads metadata only. UTF-8/hex are limited to 64 KiB, base64 to 1 MiB. Invalid UTF-8 is refused; use hex or base64 for binary data. Does not parse document formats, fetch URLs, write files or search shared History.',
+      input: {type: 'object', properties: {file, encoding: {type: 'string', enum: ['utf8', 'hex', 'base64']}, offset: {type: 'integer', minimum: 0},
+        length: {type: 'integer', minimum: 0, maximum: fileLimits.chunkBytes}}, required: ['file'], additionalProperties: false}, output: {type: 'object'}},
+    {name: `${installation}.export`, description: 'Stream an explicitly supplied retained file into the workspace and verify its complete size and digest before publication. Omit version only for an absent destination; missing parent directories are created. Replacing a file requires its exact current sha256 version and is limited to 1 MiB. Refuses incomplete data, stale versions and content outside the call operands.',
+      input: {type: 'object', properties: {file, path: workspacePath, version: {type: 'string'}}, required: ['file', 'path'], additionalProperties: false}, output: {type: 'object'}},
   ] as const
-  const bindings: Binding[] = definitions.map(definition => {
+  return definitions.map(definition => {
     const execute: Tool['execute'] = async (args, call) => {
       validateInput(definition, args)
-      const input = args as {path: string; mediaType: string; filename: string; file: {$ref: string}; offset?: number; length?: number}
+      const input = args as {path: string; mediaType: string; filename: string; file: {$ref: string}; version?: string;
+        encoding?: 'utf8' | 'hex' | 'base64'; offset?: number; length?: number}
       call.signal.throwIfAborted()
       try {
-        if (definition.name === 'retain_file') {
+        if (definition.name === `${installation}.retain`) {
           const {file, manifest: {chunks: _, type: __, format: ___, ...metadata}} = await retainFile(retain,
             workspace.stream(input.path, fileLimits.bytes, call.signal), input, call.signal)
           return {isError: false, content: {file, ...metadata}}
         }
         if (!call.memory) throw new Refusal('Retained file access requires captured call operands')
         const manifest = readFile(await call.memory.get(input.file.$ref))
-        if (definition.name === 'export_file') return {isError: false,
-          content: await workspace.restoreFile(input.path, fileBytes(call.memory, manifest, 0, manifest.bytes, call.signal), manifest, call.signal)}
+        if (definition.name === `${installation}.export`) return {isError: false,
+          content: await workspace.restoreFile(input.path, fileBytes(call.memory, manifest, 0, manifest.bytes, call.signal), manifest, call.signal, input.version)}
+        const offset = input.offset ?? 0, encoding = input.encoding ?? 'utf8', requested = input.length ?? 4096
+        if (offset > manifest.bytes) throw new Refusal('Offset exceeds the retained file size')
+        if (encoding !== 'base64' && requested > 65536) throw new Refusal('UTF-8 and hexadecimal reads are limited to 65536 bytes')
+        const length = Math.min(requested, manifest.bytes - offset)
+        const bytes = Buffer.concat(await Array.fromAsync(fileBytes(call.memory, manifest, offset, length, call.signal)))
+        let data: string
+        try {data = encoding === 'utf8' ? decodeUtf8(bytes) : bytes.toString(encoding)}
+        catch {throw new Refusal('Selected bytes are not complete UTF-8. Read on character boundaries or use hex/base64; no text was substituted.')}
         const {chunks: _, type: __, format: ___, ...metadata} = manifest
-        const offset = input.offset ?? 0, length = input.length ?? 0
-        const chunks = await Array.fromAsync(fileBytes(call.memory, manifest, offset, length, call.signal))
-        return {isError: false, content: {...metadata, offset, length, base64: Buffer.concat(chunks).toString('base64')}}
+        const hash = byteDigest(); hash.update(bytes)
+        return {isError: false, content: {...metadata, range: {offset, bytes: length, sha256: hash.finish(),
+          complete: offset === 0 && length === manifest.bytes, next: offset + length < manifest.bytes ? offset + length : null}, encoding, data}}
       } catch (error) {
         if (error instanceof Refusal) return {isError: true, content: {error: error.message}}
         throw error
       }
     }
-    return {id: definition.name, version, tool: {definition, execute, ...(definition.name === 'read_file' ? {recover: execute} : {})}}
+    return {id: definition.name, version: address({workspace: workspace.version, files: fileLimits, definition}),
+      tool: {definition, execute, ...(definition.name === `${installation}.read` ? {recover: execute} : {})}}
   })
-  {
-    const definition = {name: 'inspect_file', description: 'Inspect an explicitly supplied retained file without workspace writes or process execution. Read at most 64 KiB as strict UTF-8 text or hexadecimal bytes. Offset and length are bytes; default length 4096, clipped at EOF. The file SHA-256 describes the original retained file; range.sha256 is computed from the bytes actually read. A content reference is not the file digest. Invalid UTF-8 fails explicitly; use hex for binary data. This does not parse PDF, images, video or other document formats.',
-      input: {type: 'object', properties: {file, encoding: {enum: ['utf8', 'hex']}, offset: {type: 'integer', minimum: 0},
-        length: {type: 'integer', minimum: 1, maximum: 65536}}, required: ['file'], additionalProperties: false}, output: {type: 'object'}} as const
-    const execute: Tool['execute'] = async (args, call) => {
-      validateInput(definition, args)
-      call.signal.throwIfAborted()
-      if (!call.memory) throw new Refusal('Retained file access requires captured call operands')
-      const input = args as {file: {$ref: string}; encoding?: 'utf8' | 'hex'; offset?: number; length?: number}
-      const manifest = readFile(await call.memory.get(input.file.$ref)), offset = input.offset ?? 0
-      if (offset > manifest.bytes) return {isError: true, content: {error: 'Offset exceeds the retained file size'}}
-      const length = Math.min(input.length ?? 4096, manifest.bytes - offset)
-      const bytes = Buffer.concat(await Array.fromAsync(fileBytes(call.memory, manifest, offset, length, call.signal)))
-      const encoding = input.encoding ?? 'utf8'
-      let text: string
-      try {text = encoding === 'hex' ? bytes.toString('hex') : decodeUtf8(bytes)}
-      catch {return {isError: true, content: {error: 'Selected bytes are not complete UTF-8. Read a range on UTF-8 character boundaries or use hex; no text was substituted.', offset, length}}}
-      const {chunks: _, type: __, format: ___, ...metadata} = manifest
-      const hash = byteDigest(); hash.update(bytes)
-      return {isError: false, content: {file: metadata, range: {offset, bytes: length, sha256: hash.finish(),
-        complete: offset === 0 && length === manifest.bytes, next: offset + length < manifest.bytes ? offset + length : null}, encoding, text}}
-    }
-    bindings.push({id: definition.name, version: address({workspace: workspace.version, inspection: 1, definition}), tool: {definition, execute, recover: execute}})
-  }
-  return bindings
 }

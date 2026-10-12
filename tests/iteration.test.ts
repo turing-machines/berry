@@ -22,7 +22,7 @@ test('external author iterates uninstalled revisions through one running machine
   assert.equal(conversation.snapshot().agentId, undefined)
   assert.deepEqual((await first.run('info')).agents, [])
   assert.deepEqual(first.machine.executions, [])
-  assert.equal((await first.run('targets')).some((item: {id: string}) => item.id === 'word-count'), true)
+  assert.equal((await first.run('targets')).some((item: {id: string}) => item.id === 'machine.state.read'), true)
   const manifest = join(directory, 'package.yaml'), source = join(directory, 'echo.md')
   writeFileSync(manifest, "kind: agent\nname: test/echo\nversion: \"1\"\ntitle: Echo\ndescription: Greet the supplied name\nentry: echo\n")
   const original = readFileSync('examples/echo/echo.md', 'utf8')

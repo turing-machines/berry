@@ -29,7 +29,7 @@ export default async function run(session: DesktopSession) {
   const read = () => session.api.resource('components', session.signal) as Promise<ComponentSnapshot>
   const before = await read(), outcome = (await session.api.inspect(execution, session.signal)).outcome
   await session.evidence.save('before', Buffer.from(JSON.stringify(before)), 'application/json')
-  for (const [id, revision, title] of [['mail', '3', 'Berry Resend Mail'], ['cloud-mail', '2', 'Berry Account Mail']]) {
+  for (const [id, revision, title] of [['mail', '4', 'Berry Resend Mail'], ['cloud-mail', '3', 'Berry Account Mail']]) {
     const old = before.selections.find(item => item.id === id)!
     assert.notEqual(old.selection!.package.revision, revision, 'The old release was not silently upgraded')
     await settings(session.page)
@@ -51,7 +51,7 @@ export default async function run(session: DesktopSession) {
   await session.evidence.save('selected', Buffer.from(JSON.stringify(await read())), 'application/json')
   await session.close(); await session.launch(); await session.attachLocal()
   const applied = await read()
-  for (const [id, revision] of [['mail', '3'], ['cloud-mail', '2']]) {
+  for (const [id, revision] of [['mail', '4'], ['cloud-mail', '3']]) {
     const selected = applied.selections.find(item => item.id === id)!
     assert.equal(selected.selection!.package.revision, revision)
     assert.deepEqual(selected.selection!.configuration, configurations[id as keyof typeof configurations])

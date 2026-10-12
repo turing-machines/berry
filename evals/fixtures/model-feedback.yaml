@@ -3,8 +3,8 @@ models:
     - '@models.classification'
 entry: eval/model-feedback
 permissions:
-  - get_context
-  - install_agent
+  - machine.context.read
+  - machine.package.select
   - '@models.classification'
 limits:
   calls: 16
@@ -12,15 +12,15 @@ limits:
   concurrency: 1
   timeout: 60000
 capabilities:
-  - get_context
-  - get_machine
-  - list_executions
-  - start_execution
-  - send_message
-  - subscribe_execution
-  - inspect_execution
-  - show_ui
-  - install_agent
+  - machine.context.read
+  - machine.catalog.read
+  - machine.execution.list
+  - machine.execution.start
+  - machine.execution.send
+  - machine.execution.subscribe
+  - machine.execution.inspect
+  - machine.ui.publish
+  - machine.package.select
 packages:
   berry/openrouter:
     version: "2"

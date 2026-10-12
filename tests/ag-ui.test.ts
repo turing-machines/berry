@@ -76,7 +76,7 @@ test('the owner AG-UI endpoint preserves complete large Tool arguments and resul
 test('protocol data cannot install client tools, acquire target grants or bypass HTTP authority',async t=>{
   const f=await fixture();t.after(f.close)
   assert.equal((await post(f.url,input,'wrong')).status,401)
-  for(const value of [ {...input,forwardedProps:{target:'finite'}}, {...input,forwardedProps:{target:'effect'}}, {...input,protocolVersion:'2.0'}, {...input,tools:[{name:'exec',description:'escape',parameters:{}}]}, {...input,resume:[{}]} ]){
+  for(const value of [ {...input,forwardedProps:{target:'finite'}}, {...input,forwardedProps:{target:'effect'}}, {...input,protocolVersion:'2.0'}, {...input,tools:[{name:"computer.exec",description:'escape',parameters:{}}]}, {...input,resume:[{}]} ]){
     const response=await post(f.url,value)
     assert.equal(response.status,409);await response.text()
   }

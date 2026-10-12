@@ -552,7 +552,7 @@ alias registry. The bounded migration renames only proven former auto-imports;
 existing component configuration, accepted bindings, provider items and encrypted
 values remain unchanged. Collisions refuse renaming instead of redirecting a key.
 Mutation requests and component settings use the immutable reference. The original
-`list_secrets` Tool contract still publishes that reference in its `name` field,
+`machine.secret.list` Tool contract still publishes that reference in its `name` field,
 with the display name in its hint when different. Arbitrary custom names and
 vendor item identifiers are not forced into an environment-variable grammar.
 Completed import intent belongs to component setup, so changing its proposed
@@ -684,8 +684,8 @@ construct the resource, not a component with a second execution facade.
 
 Closing the resource fences new and queued work, waits for local cleanup and
 releases its use once. Local contexts are owned. CDP connections are borrowed:
-even browser_close disconnects without requesting closure of external pages or
-the browser service. Explicit browser_tabs close targets a particular tab.
+even browser.close disconnects without requesting closure of external pages or
+the browser service. Explicit browser.tabs close targets a particular tab.
 Configured remote endpoints affect identity; a host-owned embedded profile's
 disposable bridge address does not. The old browser version omitted installation
 and endpoint scope and is not accepted as an alias of the strengthened binding.

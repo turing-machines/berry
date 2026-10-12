@@ -64,11 +64,11 @@ checkpoint. The conversation resumed the exact position and ultimately
 installed the reviewed candidate. Two failed Prism model routines were the
 observer's deliberate one-call-allowance probes of the visible error path.
 Other rejected calls were a missing source directory, a mistaken source path
-and an `exec` without its required command; their diagnostics allowed correction.
+and an `computer.exec` without its required command; their diagnostics allowed correction.
 
 The passed API builder trial `/tmp/berry-eval-oqkTBr` contained two YAML
 rejections and an inspection of a routine-graph root instead of its preparation.
-The apparent repeat of `build_agent` used the same manifest path after source
+The apparent repeat of `machine.package.build` used the same manifest path after source
 changes; its two errors refer to different files. It was not a replay of an
 uncertain effect. The workflow trial `/tmp/berry-eval-oizLCO` similarly corrected
 invalid YAML. Existing refusal and diagnostic mechanisms worked at these

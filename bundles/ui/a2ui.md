@@ -2,9 +2,9 @@
 name: ui.a2ui
 description: Author the supported declarative A2UI forms profile from the installed component catalog.
 ---
-Read the installed catalog index from show_ui's load address first. Additional
+Read the installed catalog index from machine.ui.publish's load address first. Additional
 A2UI catalogs are host-installed schema/renderer pairs; use only one listed by
-this machine. Call show_ui with format:"a2ui", title, fallback, actions and
+this machine. Call machine.ui.publish with format:"a2ui", title, fallback, actions and
 document: an array of complete protocol messages. Do not serialize JSONL or
 create resources first. The agreed catalog is exactly `urn:berry:a2ui:forms:1`,
 not the upstream Basic Catalog. Protocol messages in the document array:

@@ -67,11 +67,12 @@ test('MCP borrows its declared process contribution without requiring supplier i
   assert.deepEqual(f.events, ['supplier.start', 'supplier.close'])
 })
 
-test('ACP captures the activated process resource and retains its complete predecessor Targets', async t => {
+test('ACP captures the activated process resource and its explicitly configured session profile', async t => {
   const f = await fixture(t)
   const configuration = readACPConfiguration({runtime: {integrity: 'sha256:' + 'a'.repeat(64), candidate: {
     id: 'controlled', profile: 'controlled', title: 'Controlled peer', platform: process.platform,
-    path: process.execPath, resolved: process.execPath, args: [], observation: {}}}, cwd: f.root, home: f.root, seconds: 5})
+    path: process.execPath, resolved: process.execPath, args: [], observation: {}}}, cwd: f.root, home: f.root, seconds: 5,
+    session: {interaction: false, authentication: false, workspace: false, tools: false, attachments: false}})
   const component = new ACPComponent(f.host, {id: 'acp', version: 1, selection: {package: ACPComponent.package,
     enabled: true, dependencies: {computer: f.supplier.id}, configuration}}, f.dependencies)
   f.scope.add([component]); await f.scope.open()
@@ -79,8 +80,7 @@ test('ACP captures the activated process resource and retains its complete prede
   const expected = new ACPResource('acp', supplied, configuration, f.root, f.binding.state, undefined, clock, f.host.workspace)
   const bound = await f.scope.get(component).bind!(f.binding)
   t.after(async () => {await bound.close?.(); await expected.close()})
-  assert.deepEqual(bound.value.bindings.map(targetOf), [expected.binding, expected.sessionBinding, expected.interactiveBinding,
-    expected.connectedBinding, expected.operationalBinding, expected.delegatedBinding, expected.conversationBinding].map(targetOf))
+  assert.deepEqual(bound.value.bindings.map(targetOf), [expected.binding, expected.sessionBinding].map(targetOf))
   assert.deepEqual(f.events, ['supplier.start'])
 })
 
@@ -157,6 +157,6 @@ test('MCP borrows only direct process execution and keeps HTTP independent of th
   const scope = new ComponentScope([http])
   t.after(() => scope.close())
   await scope.open()
-  assert.equal(scope.get(http).bindings?.length, 1)
+  assert.deepEqual(scope.get(http).bindings?.map(binding => binding.id), ['mcp.gateway', 'mcp.manage'])
   assert.equal(scope.get(http).resources?.length, 0, 'Observation does not connect to the remote endpoint')
 })

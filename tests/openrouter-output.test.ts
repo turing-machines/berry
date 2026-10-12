@@ -98,7 +98,7 @@ test('model-authored JSON that repeats a member name is refused with its place i
 
 test('the per-turn budget message carries only what changes; the rules are stated once in the instructions', () => {
   const observation = {model: {connection: 'c', context_tokens: 1000, max_output_tokens: 100}, context: {completed_turns: 1, has_summary: false, omitted_turns: 0},
-    execution: {at: 10, execution: 'e', root: 'e', step: 3, resources: [{call: 'e/call/1/0', tool: 'start_service', value: {status: 'running'}}], omitted_resources: 0}}
+    execution: {at: 10, execution: 'e', root: 'e', step: 3, resources: [{call: 'e/call/1/0', tool: "machine.service.start", value: {status: 'running'}}], omitted_resources: 0}}
   const first = budgetMessage({calls: 5, steps: 9, time_ms: 1000}, observation, {write: 'sync', worker: 'async'})
   assert.match(first, /^Execution budget remaining before this model call: \{"calls":5,"steps":9,"time_ms":1000\}\. Fewer than 11 calls remain: start nothing new;[^\n]* Async connections: worker\./)
   assert.ok(first.includes('"status":"running"'), 'A first observation is complete')

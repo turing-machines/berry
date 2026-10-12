@@ -3,8 +3,8 @@ name: recording.pump
 description: Process one bounded window of the already admitted recording. Keep source positions and original ASR outcomes; next passes only counters and the cursor, never accumulated PCM. This internal position does not start a microphone.
 language: javascript
 tools:
-  - read_call
-  - send_call
+  - machine.call.read
+  - machine.call.send
   - transcribe_segments:
       async: true
 next:

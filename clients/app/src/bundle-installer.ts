@@ -153,9 +153,9 @@ export class BundleInstaller extends ObservableState<Snapshot> {
     await this.#run(async signal => {
       const proposal = this.state.proposal, inspection = this.state.inspection
       if (!proposal || !inspection || this.state.installed) return
-      if (inspection.problems.length || inspection.permissions.some(item => !proposal.permissions.includes(item.id)))
+      if (inspection.problems.length || inspection.permissions.some(item => !item.optional && !proposal.permissions.includes(item.id)))
         throw new Error('Review each required permission and resolve the reported bundle problems before continuing')
-      const deferred = !!inspection.package.agents && inspection.permissions.some(item => !item.available)
+      const deferred = !!inspection.package.agents && inspection.permissions.some(item => proposal.permissions.includes(item.id) && !item.available)
       const prepared = (inspection.package.agents || inspection.exports?.length) && !deferred ? await this.#api.prepare(proposal.root, proposal.permissions, signal, proposal.connections) : undefined
       const next = {...proposal, prepared: prepared?.root, review: undefined, uncertain: false}
       await this.#save(next)

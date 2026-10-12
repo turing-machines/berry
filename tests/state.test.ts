@@ -18,7 +18,7 @@ import { exportBundle } from '../machine/memory/bundle.ts'
 test('state advertises its configured capacity and refuses oversized values with measured evidence before mutation', async t => {
   const history = await History.open(new MemoryStore(), () => 'state-limit'), state = new State(history, 32)
   t.after(() => history.close())
-  const binding = stateTools(state, 'shared').find(binding => binding.id === 'set_state')!
+  const binding = stateTools(state, 'shared').find(binding => binding.id === "machine.state.write")!
   assert.ok('tool' in binding)
   assert.match(binding.tool.definition.description, /32 canonical UTF-8 JSON bytes/)
   assert.match(binding.tool.definition.input!.properties!.value!.description!, /32/)
@@ -121,7 +121,7 @@ test('queued cancellation and machine reset cannot publish stale state', async t
 
 test('two installed code agents share granted state across revisions and restart; denied writes never dispatch', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'berry-state-')), path = join(dir, 'machine.sqlite')
-  const code = new JavaScript(), catalog = new ModelCatalog([]), grants = ['get_state', 'set_state']
+  const code = new JavaScript(), catalog = new ModelCatalog([]), grants = ["machine.state.read", "machine.state.write"]
   const open = () => compose(path, machine => stateTools(machine.state!, 'shared'), 2, {load: compositionLoader(catalog, grants, code)})
   let machine = await open()
   t.after(async () => { await machine.close(); await code.close(); rmSync(dir, {recursive: true, force: true}) })
@@ -131,11 +131,11 @@ description: ${revision}
 language: javascript
 input: {type: object}
 output: {type: object}
-tools: [${write ? 'set_state' : 'get_state'}]
+tools: [${write ? "machine.state.write" : "machine.state.read"}]
 ---
-export default async function(input, tools) { return tools['${write ? 'set_state' : 'get_state'}'](input) }` }], name, [], grants)
+export default async function(input, tools) { return tools['${write ? "machine.state.write" : "machine.state.read"}'](input) }` }], name, [], grants)
   const writer = await machine.prepare(source('writer', 'first', true), grants)
-  const reader = await machine.prepare(source('reader', 'first', false), ['get_state'])
+  const reader = await machine.prepare(source('reader', 'first', false), ["machine.state.read"])
   const limits = () => ({calls: 8, steps: 16, concurrency: 2, deadline: Date.now() + 10000})
   const write = await machine.invoke(writer, 'writer', {key: 'meals', version: 0, value: [{calories: 250}]}, limits())
   assert.equal((await machine.run(write)).status, 'completed', JSON.stringify(machine.inspect(write)))
@@ -146,7 +146,7 @@ export default async function(input, tools) { return tools['${write ? 'set_state
   const denied = await machine.start(machine.inspect(write).target.id, {key: 'meals', version: 0, value: []}, [], limits())
   assert.equal((await machine.run(denied)).status, 'failed')
   assert.equal(machine.inspect(denied).calls[0]!.dispatched, false)
-  const newer = await machine.prepare(source('reader', 'second', false), ['get_state'])
+  const newer = await machine.prepare(source('reader', 'second', false), ["machine.state.read"])
   await machine.close(); machine = await open()
   for (const root of [reader, newer]) {
     const id = await machine.invoke(root, 'reader', {key: 'meals'}, limits())

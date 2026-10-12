@@ -221,7 +221,7 @@ errors; a corrected source requires a new retained trial and final desktop build
 Set `journey:"duplex"` for the five-step form → agent → same-surface update
 scenario. The real model must bind input delivery, receive an unpredictable
 submitted value, replace the original surface, preserve that result on reload,
-and read the accepted action through `inspect_ui`. Local-only confirmation is a
+and read the accepted action through `machine.ui.inspect`. Local-only confirmation is a
 failure. `model:"configured"` (default), `model:"luna"`, `model:"haiku"` and `model:"opus"` select explicit chat models;
 the public package's classification dependencies remain available. The grader
 also checks that the requested chat model actually ran. Each trial has its own
@@ -240,7 +240,7 @@ The scenario writes `catalog.json` and `ready.json` in its trial directory. Supp
 `policy.json` with at most 32 explicit provider Tool names. It updates only this
 isolated machine, reopens it and admits a finite code routine. Each successive
 `probes/NNN.request.json` contains `{id, tool, input}`; `tool` is `higgsfield.mcp`
-or `download_file`. Use the returned catalog token and exact described schemas.
+or `web.download`. Use the returned catalog token and exact described schemas.
 Optional `expect: "refused"` marks a deliberate negative probe. Each request has
 one retained intent and a corresponding result; a failed or uncertain effect is
 never submitted again. A terminal `{finish: true}` checks all original receipts,
@@ -417,7 +417,7 @@ journey nor qualifies native Codex/Claude, macOS or native mobile behavior.
 
 `harness-native` version 4 explicitly borrows an observed Codex or Claude Code
 executable and its own native sign-in. A normally prepared conversation grants
-only one additional Berry Tool, `read_text_file`. The native runtime must call it
+only one additional Berry Tool, `computer.read_text`. The native runtime must call it
 through the shipped `call_tool` routine and scoped MCP, loading its captured
 interface on demand to obtain a random file marker, then recall that marker after
 Berry reconstruction without another Tool call. Segmented replies remain ordered.
@@ -429,7 +429,7 @@ omitted. Use `npm run eval -- run evals/scenarios/harness-native.ts --input FILE
 `harness-resource` exercises the same on-demand interface in a completed Windows
 distribution. Its input selects `title`, `location`, and the exact `executable`;
 Windows-native CLI uses explicit `nativeHome` to borrow its existing sign-in.
-The journey grants only `read_text_file` through Add's **Berry tools** review,
+The journey grants only `computer.read_text` through Add's **Berry tools** review,
 checks two warm text turns and one independent file observation, then restarts
 the isolated desktop and verifies recall without a repeated resource call.
 It inspects every retained/virtualized message row, including permission answers.
@@ -494,7 +494,7 @@ matrix, not recipient-quality acceptance. Keep original per-connection failures.
 `routing-desktop` runs three real Agent Builder discussions through the packaged
 Assistant UI: separate projects and return to the first after desktop restart.
 It checks original delivery, fresh replies, visible output and matching permitted
-work from get_machine and Communication. Use an exact completed `--desktop`
+work from machine.catalog.read and Communication. Use an exact completed `--desktop`
 distribution. The scenario receives only the OpenRouter credential and does not
 run native accounts, implementation work or media generation.
 
@@ -1079,7 +1079,7 @@ are immutable; DesktopSession uses the existing differential deployment helper
 to update one trial-owned installation while closed. Changing the installation
 path would also change Computer's environment scope and would test relocation.
 
-`evals/scenarios/call-ports.ts` checks `read_call` and `send_call` inside the actual
+`evals/scenarios/call-ports.ts` checks `machine.call.read` and `machine.call.send` inside the actual
 packaged Windows machine. A native child publishes before completion, waits for
 one explicit input, and returns its observed value. The original execution and
 Port must remain unchanged after restarting the isolated machine. It needs no
@@ -1374,7 +1374,7 @@ keep authored files and data in its trial.
 
 A subject is not trusted the same way. It can start host processes, and on
 2026-10-02 a model that lacked a Tool read the evaluating user's environment
-file through `exec` (`/tmp/berry-eval-uiuCVY`). Two mechanisms follow from that:
+file through `computer.exec` (`/tmp/berry-eval-uiuCVY`). Two mechanisms follow from that:
 
 - **Isolation.** On Linux, when `bwrap` is installed, the worker of an API or
   contract trial and everything it starts run in their own mount and PID
@@ -2025,7 +2025,7 @@ separate boundaries. Both scenarios permit reassessment of retained evidence
 without repeating external operations.
 
 `resource-discovery` reuses that controlled authorization journey with an
-ordinary conversation granted only `get_machine`. It checks current public
+ordinary conversation granted only `machine.catalog.read`. It checks current public
 connection observations before login, after login, after restart, after Reset
 and after disconnect. The original conversation survives login/reopening;
 Reset retains its configured agent and creates fresh work. Every recorded call

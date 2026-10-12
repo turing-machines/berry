@@ -6,7 +6,7 @@ import { address, encode, immutable, type Json } from './memory/value.ts'
 import { isObject } from '../utils/object.ts'
 import { reference } from './memory/memory.ts'
 import type { AgentDeclaration } from './package.ts'
-import {retainedExports, type Entry, type CompositionRequirements} from './installations.ts'
+import {retainedExports, preparedCallablePresentation, type Entry, type CompositionRequirements} from './installations.ts'
 import type {Target} from './control/call.ts'
 import {textEvidence} from './context/evidence.ts'
 import type {ExecutionQuery} from './control/executions.ts'
@@ -508,6 +508,7 @@ export class Agents {
     for (const id of installed.permissions) if (!choices.some(choice => choice.id === id)) {
       const target = installed.bindings.find(target => target.id === id)
       choices.push({id, title: target?.definition.title ?? target?.definition.name ?? id,
+        ...(target ? {presentation: preparedCallablePresentation(target, this.#machine.installations)} : {}),
         description: target?.definition.description ?? 'Retained Tool access', available: false,
         reason: 'This retained grant is outside the currently available preparation choices. You can remove it.'})
     }

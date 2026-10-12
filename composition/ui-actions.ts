@@ -19,7 +19,7 @@ export class UIActions {
 
   constructor(machine: Machine) {
     this.#machine = machine
-    this.binding = {id:'ui_action',version:'ui-action-v1',definition:{name:'ui_action',description:'Invoke the exact capability retained by a UI publication.',input:{},output:{}},
+    this.binding = {id:"machine.ui.call",version:'ui-action-v2',definition:{name:"machine.ui.call",visibility:'contextual',description:'Invoke the exact capability retained by a UI publication.',input:{},output:{}},
       step:input=>{
         const {target,value}=input.input as {target: Target; value: Json}
         if (input.state === null) {

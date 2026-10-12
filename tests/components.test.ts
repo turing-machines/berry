@@ -5,7 +5,7 @@ import {TestComponent} from './fixtures/component.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {mkdtemp, mkdir, writeFile, rm} from 'node:fs/promises'
-import {join} from 'node:path'
+import {join,resolve} from 'node:path'
 import {tmpdir} from 'node:os'
 import {stringify} from 'yaml'
 import {ComponentScope, Component} from '../machine/component.ts'
@@ -35,7 +35,7 @@ test('component observations derive current resources without persisting an inve
   const directory = await mkdtemp(join(tmpdir(), 'berry-resource-observation-'))
   t.after(() => rm(directory, {recursive: true, force: true}))
   const declaration = join(directory, 'assembly.yaml')
-  await writeFile(declaration, stringify({capabilities: ['word-count', 'get_machine'], packages: {"dynamic": {version: "1"}}, entry: null, permissions: ['get_machine'],
+  await writeFile(declaration, stringify({capabilities: ['machine.state.read', "machine.catalog.read"], packages: {"dynamic": {version: "1"}}, entry: null, permissions: ["machine.catalog.read"],
     limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
   const bytes = await buildAssembly(declaration)
   let current: Resource[] = []
@@ -51,7 +51,7 @@ test('component observations derive current resources without persisting an inve
   current = [new SuppliedResource('dynamic', 'connection', 'first-session', [{name: 'example.read', version: 1}, {name: 'example.read', version: 2}])]
   const connected = await read(), observed = connected.activation.bindings.find(item => item.id === 'dynamic')!
   assert.deepEqual(observed.resources, [{component: 'dynamic', id: 'connection', identity: 'first-session', interfaces: current[0]!.interfaces}])
-  const root = await machine.prepare(buildComposition([{path: 'inspect.md', content: '---\nname: inspect\ndescription: Inspect supplied resources\nlanguage: javascript\ntools: [get_machine]\n---\nexport default (_, tools) => tools.get_machine({select:["$.machine.resources.other"]})'}], 'inspect', [], ['get_machine']), ['get_machine'])
+  const root = await machine.prepare(buildComposition([{path: 'inspect.md', content: "---\nname: inspect\ndescription: Inspect supplied resources\nlanguage: javascript\ntools: [machine.catalog.read]\n---\nexport default (_, tools) => tools[\"machine.catalog.read\"]({select:[\"$.machine.resources.other\"]})"}], 'inspect', [], ["machine.catalog.read"]), ["machine.catalog.read"])
   const id = await machine.invoke(root, 'inspect', {}, {calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 10000})
   const projected = await machine.run(id)
   assert.equal(projected.status, 'completed', JSON.stringify(projected))
@@ -329,7 +329,7 @@ test('a selected host omits browser activation and releases the preflight owner 
   const directory = await mkdtemp(join(tmpdir(), 'berry-components-')), workspace = join(directory, 'workspace')
   await mkdir(workspace)
   const path = join(directory, 'assembly.yaml')
-  await writeFile(path, stringify({capabilities: ['word-count', 'text-report'], entry: 'text-report', permissions: ['word-count'], limits: {calls: 4, steps: 8, concurrency: 2, timeout: 10000}}))
+  await writeFile(path, stringify({capabilities: [],packages:{'example/text-report':{version:'1',source:resolve('examples/text-report/package.yaml')}}, entry: 'example/text-report', permissions: [], limits: {calls: 4, steps: 8, concurrency: 2, timeout: 10000}}))
   const bytes = await buildAssembly(path)
   const host = await new HostComponents({workspace, state: join(directory, 'state.sqlite'), environment: {}, browserEndpoint: 'http://127.0.0.1:1'}, undefined, assemblyConfiguration(bytes)).open()
   t.after(async () => {await host.close(); await rm(directory, {recursive: true, force: true})})
@@ -338,6 +338,9 @@ test('a selected host omits browser activation and releases the preflight owner 
   t.after(() => machine.close())
   assert.equal((await host.inspect()).machines.length, 1, 'The validation owner was released')
   assert.equal((await host.inspect()).machines[0]!.machine, machine.id)
+  assert.ok(!machine.targets.some(target=>['word-count','text-report'].includes(target.id)),'No ambient host demonstration binding is installed')
+  const count=machine.targets.find(target=>target.definition.name==='word-count')!
+  assert.ok(count.id.startsWith('sha256:'));assert.equal(count.kind,'step','The example imports an ordinary authored routine')
   const id = await machine.start(assembly.entry!.target, 'One two three', assembly.entry!.permissions, {calls: 4, steps: 8, concurrency: 2, deadline: Date.now() + 10000})
   assert.deepEqual(await machine.run(id), {status: 'completed', content: 'Words: 3'})
 })
@@ -359,11 +362,11 @@ test('separately granted connection views retain identity when another account i
   const declaration = join(directory, 'assembly.yaml')
   const registration = {targets: ['probe'], component: new TestComponent('probe', [], () => ({value: {bindings: [probe]}}))}
   const open = async (extra: boolean) => {
-    await writeFile(declaration, stringify({capabilities: ['probe', 'mail.personal', 'mcp.docs', 'word-count'],
+    await writeFile(declaration, stringify({capabilities: ['probe', 'mail.personal', 'mcp.docs', 'machine.state.read'],
       packages: {"probe": {version: "1"}, "berry/resend": {version: "3", config: [{id: 'personal', address: 'personal@example.com', secret: 'PERSONAL'},
         ...(extra ? [{id: 'other', address: 'other@example.com', secret: 'OTHER'}] : [])]}, "berry/mcp": {version: "4", config: {servers: [{id: 'docs', transport: 'http', url: 'https://docs.example.com/mcp', tools: ['read']},
         ...(extra ? [{id: 'other', transport: 'http', url: 'https://other.example.com/mcp', tools: ['write']}] : [])]}}},
-      entry: null, permissions: ['mail.personal', 'mcp.docs', 'word-count'], limits: {calls: 8, steps: 16, concurrency: 2, timeout: 10000}}))
+      entry: null, permissions: ['mail.personal', 'mcp.docs', 'machine.state.read'], limits: {calls: 8, steps: 16, concurrency: 2, timeout: 10000}}))
     const bytes = await buildAssembly(declaration)
     const host = await new HostComponents({workspace, state: join(directory, 'state.sqlite'), environment: {},
       access: {'mail.personal': {component: 'mail', connections: ['personal']}, 'mcp.docs': {component: 'mcp', connections: ['docs']}},
@@ -385,14 +388,14 @@ test('separately granted connection views retain identity when another account i
   assert.equal(boxes[0]!.id, 'personal'); assert.equal(boxes[0]!.address, 'personal@example.com')
   assert.equal(boxes[0]!.receiving, null); assert.equal(boxes[0]!.sending.maximumTextBytes, 262144)
   assert.match(JSON.stringify(await run('mail.personal', {action: 'read', mailbox: 'personal', id: 'fixture'})), /does not support/)
-  assert.match(JSON.stringify(await run('mail.personal', {action: 'read', mailbox: 'other'})), /outside this mail capability/)
+  assert.match(JSON.stringify(await run('mail.personal', {action: 'read', mailbox: 'other', id:'fixture'})), /outside this mail capability/)
   const servers = await run('mcp.docs', {action: 'servers'})
   assert.ok(!JSON.stringify(servers).includes('other'))
   assert.match(JSON.stringify(await run('mcp.docs', {action: 'list', server: 'other'})), /outside this MCP capability/)
-  const receiver = await second.prepare(buildComposition([{path: 'count.md', content: '---\nname: count\ndescription: Count an admitted input\nlanguage: javascript\ntools: [word-count]\n---\nexport default (input, tools) => tools["word-count"](input)'}], 'count', [], ['word-count']), ['word-count'])
-  assert.match(JSON.stringify(await run('mail.personal', {action: 'receive', mailbox: 'personal', recipient: {root: receiver, entry: 'count',
-    limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}})), /Recipient exceeds caller resource grants: word-count/)
-  assert.ok(!second.targets.some(target => ['mail', 'mcp'].includes(target.id)), 'Aggregate administrative capabilities were not granted or selected')
+  const receiver = await second.prepare(buildComposition([{path: 'read.md', content: '---\nname: read\ndescription: Read explicitly granted state\nlanguage: javascript\ntools: [machine.state.read]\n---\nexport default (_, tools) => tools["machine.state.read"]({key:"fixture"})'}], 'read', [], ['machine.state.read']), ['machine.state.read'])
+  assert.match(JSON.stringify(await run('mail.personal', {action: 'receive', mailbox: 'personal', recipient: {root: receiver, entry: 'read',
+    limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}})), /Recipient exceeds caller resource grants: machine.state.read/)
+  assert.ok(!second.targets.some(target => ['mail.exchange', 'mcp.gateway', 'mcp.manage'].includes(target.id)), 'Aggregate administrative capabilities were not granted or selected')
   assert.deepEqual(second.targets.find(target => target.id === 'probe'), targetOf(probe))
 })
 
@@ -494,7 +497,7 @@ test('two accepted agents reuse a scoped mailbox across reopening and refuse rep
   const administration = owner.host.channels(owner.machine).find(resource => resource.name === 'components')!
   const snapshot = await administration.read(new AbortController().signal) as {selections: import('../machine/components.ts').ComponentRecord[]}
   const selected = snapshot.selections.find(item => item.id === 'mail')!
-  await administration.send({id: 'mail', version: selected.version, selection: {package: 'mail', revision: '3', enabled: true,
+  await administration.send({id: 'mail', version: selected.version, selection: {package: 'mail', revision: '4', enabled: true,
     configuration: [{id: 'personal', address: 'replacement@example.com', secret: 'PERSONAL'}]}}, new AbortController().signal)
   await close()
   owner = await open(false)
@@ -502,7 +505,7 @@ test('two accepted agents reuse a scoped mailbox across reopening and refuse rep
   assert.deepEqual(owner.machine.selections.map(item => item.preparation), roots)
   assert.match(JSON.stringify(owner.machine.inspect(completed).outcome), /personal@example.com/)
   await assert.rejects(async () => owner.machine.invoke(roots[0]!, 'inbox_assistant', {action: 'addresses'},
-    {calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 10000}), /unavailable|changed/i)
+    {calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 10000}), /Retained Tool reader requires its exact granted implementations: mail\.personal/)
 })
 
 test('a contributed model provider builds and binds without adding a branch to the assembly or catalog', async t => {

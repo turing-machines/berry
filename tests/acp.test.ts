@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import {discoverRuntimes, inspectRuntime} from '../adapters/discovery/executables.ts'
-import {readACPConfiguration, acpTimeout, type ACPConfiguration} from '../components/acp/configuration.ts'
+import {readACPConfiguration, acpTimeout, type ACPSessionCapabilities, type ACPConfiguration} from '../components/acp/configuration.ts'
 import {ACPResource} from '../components/acp/resource.ts'
 import {LocalComputerResource} from '../components/computer/resource.ts'
 import type {ComponentState} from '../components/contracts.ts'
@@ -41,7 +41,7 @@ import {retainFile, readFile as readRetainedFile, fileBytes} from '../machine/fi
 const clock = new SystemClock(), linux = {skip: process.platform !== 'linux'}
 const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP'].flatMap(name => process.env[name] ? [[name, process.env[name]!]] : []))
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, session: ACPSessionCapabilities = {interaction: false, authentication: false, workspace: false, tools: false, attachments: false}) {
   const root = await mkdtemp(join(tmpdir(), 'berry-acp-')), home = join(root, 'home'), directory = join(root, 'workspace'), bin = join(root, 'bin')
   await Promise.all([mkdir(home), mkdir(directory), mkdir(bin)])
   const command = join(bin, 'controlled-acp')
@@ -50,7 +50,7 @@ async function fixture(t: TestContext) {
   const profiles = [{id: 'controlled', title: 'Independent ACP peer', commands: {[process.platform]: ['controlled-acp']}, args: []}]
   const discovered = await discoverRuntimes(profiles, scope, signal)
   const runtime = await inspectRuntime(discovered.candidates[0]!, scope, profiles, signal)
-  const configuration = readACPConfiguration({runtime, cwd: directory, home, seconds: 15})
+  const configuration = readACPConfiguration({runtime, cwd: directory, home, seconds: 15, session})
   const workspace = new Workspace(directory), store = new MemoryStore(), history = await History.open(store, () => 'acp-controlled'), state = new State(history)
   const computer = new LocalComputerResource('computer', {...environment, ACP_TEST_SECRET: 'never-inherit', NODE_OPTIONS: '--no-warnings'}, clock, undefined, undefined, join(root, 'owners'), workspace)
   const resources: ACPResource[] = []
@@ -63,7 +63,7 @@ async function fixture(t: TestContext) {
 }
 
 test('file-capable ACP retains a multi-megabyte native report in Content and completes without expanding the Port',linux,async t=>{
-  const f=await fixture(t),binding=f.open(undefined,{runtime:f.configuration.runtime,cwd:f.directory,home:f.home,seconds:60}).conversationBinding,
+  const f=await fixture(t, {interaction: true, authentication: true, workspace: true, tools: true, attachments: true}),binding=f.open(undefined,{runtime:f.configuration.runtime,cwd:f.directory,home:f.home,session:f.configuration.session,seconds:60}).sessionBinding,
     signal=AbortSignal.timeout(90000),channel=port(signal)
   const own=f.computer.own.bind(f.computer)
   t.mock.method(f.computer,'own',async(...args:Parameters<typeof own>)=>{
@@ -89,7 +89,7 @@ test('file-capable ACP retains a multi-megabyte native report in Content and com
 })
 
 test('lost native observation retention blocks completion and continuation without replay',linux,async t=>{
-  const f=await fixture(t),resource=f.open(undefined,undefined,async()=>{throw new Error('Controlled Content failure')}),binding=resource.conversationBinding
+  const f=await fixture(t, {interaction: true, authentication: true, workspace: true, tools: true, attachments: true}),resource=f.open(undefined,undefined,async()=>{throw new Error('Controlled Content failure')}),binding=resource.sessionBinding
   assert.ok('tool' in binding)
   const signal=AbortSignal.timeout(20000),channel=port(signal)
   await assert.rejects(binding.tool.execute({operation:'prompt',content:'lost-tool-report',tools:[]},{id:'lost-report',signal,port:channel.io}),
@@ -113,24 +113,24 @@ function port(signal: AbortSignal, onEmit?: (value: Json) => void) {
 }
 
 test('the captured text Tool keeps its complete definition, version law and Port', linux, async t => {
-  const f = await fixture(t), binding = f.resource.binding
+  const f = await fixture(t, {interaction: true, authentication: false, workspace: false, tools: false, attachments: false}), binding = f.resource.binding
   assert.ok('tool' in binding)
   // Extracted independently from a3372390 before the additive session change.
   assert.equal(address(binding.tool.definition), 'sha256:8119b2a07db1cf2e39f1dc01bcd37d4abd7ffd724fd1c941de0f058b7f213b80')
   assert.equal(binding.version, address({implementation: 'acp-text-v1-sdk-1.7.0', resource: f.resource.identity, computer: f.computer.version}))
   assert.deepEqual(binding.port, {input: true, output: true, limits: {messages: 1024, bytes: 3 * 1048576, pending: 32}})
   assert.notEqual(binding.version, f.resource.sessionBinding.version)
-  // Independently extracted from 14b811b4 before adding elicitation support.
   const session=f.resource.sessionBinding
   assert.ok('tool' in session)
-  assert.equal(address(session.tool.definition),'sha256:6a38fc30a9191b7960e19cc2a6c84e26692eb05e798e7c55b7dcfe1d852a50c0')
-  assert.equal(session.version,address({implementation:'acp-session-v1-sdk-1.7.0',resource:f.resource.identity,computer:f.computer.version}))
+  assert.equal(session.tool.definition.name,'acp.session')
+  assert.equal(session.version,address({implementation:'acp-session-v2-sdk-1.7.0-mcp-1.30.1',resource:f.resource.identity,computer:f.computer.version}))
   assert.deepEqual(session.port,{input:true,output:true,limits:{messages:1024,bytes:12*1048576,pending:32}})
-  assert.notEqual(session.version,f.resource.interactiveBinding.version)
+  const changed=f.open(undefined,{...f.configuration,session:{...f.configuration.session,authentication:true}}).sessionBinding
+  assert.notEqual(session.version,changed.version,'Changing the explicit profile changes the exact binding')
 })
 
 test('one native output burst admits every original chunk before its terminal response without queue overflow',linux,async t=>{
-  const f=await fixture(t),binding=f.resource.delegatedBinding,signal=new AbortController().signal,channel=port(signal)
+  const f=await fixture(t, {interaction: true, authentication: true, workspace: true, tools: true, attachments: false}),binding=f.resource.sessionBinding,signal=new AbortController().signal,channel=port(signal)
   assert.ok('tool' in binding)
   const emit=channel.io.emit
   let active=0,maximum=0
@@ -150,7 +150,7 @@ test('one native output burst admits every original chunk before its terminal re
 })
 
 test('a stalled notification admission stops the original burst and keeps later continuation blocked',linux,async t=>{
-  const f=await fixture(t),binding=f.resource.delegatedBinding,signal=new AbortController().signal,controller=new AbortController(),channel=port(controller.signal)
+  const f=await fixture(t, {interaction: true, authentication: true, workspace: true, tools: true, attachments: false}),binding=f.resource.sessionBinding,signal=new AbortController().signal,controller=new AbortController(),channel=port(controller.signal)
   assert.ok('tool' in binding)
   const emit=channel.io.emit,gate=Promise.withResolvers<void>()
   channel.io.emit=async value=>{
@@ -169,7 +169,7 @@ test('a stalled notification admission stops the original burst and keeps later 
 })
 
 test('slow durable admission backpressures a healthy native response without truncating it',linux,async t=>{
-  const f=await fixture(t),binding=f.resource.delegatedBinding,signal=AbortSignal.timeout(12000),channel=port(signal)
+  const f=await fixture(t, {interaction: true, authentication: true, workspace: true, tools: true, attachments: false}),binding=f.resource.sessionBinding,signal=AbortSignal.timeout(12000),channel=port(signal)
   assert.ok('tool' in binding)
   const emit=channel.io.emit
   channel.io.emit=async value=>{
@@ -185,7 +185,7 @@ test('slow durable admission backpressures a healthy native response without tru
 })
 
 test('an opened native conversation reuses one process across confirmed turns and call Port closure',linux,async t=>{
-  const f=await fixture(t),binding=f.resource.delegatedBinding
+  const f=await fixture(t, {interaction: true, authentication: true, workspace: true, tools: true, attachments: false}),binding=f.resource.sessionBinding
   assert.ok('tool' in binding)
   let session:string|undefined
   for(const [index,content] of [undefined,'First ping','Second ping'].entries()) {
@@ -203,7 +203,7 @@ test('an opened native conversation reuses one process across confirmed turns an
   assert.deepEqual(trace.filter(event=>event.type==='prompt').map(event=>event.text),['First ping','Second ping'])
   assert.equal(new Set(trace.filter(event=>event.type==='prompt').map(event=>event.native)).size,1)
   await f.resource.close()
-  const reopened=f.open().delegatedBinding
+  const reopened=f.open().sessionBinding
   assert.ok('tool' in reopened)
   const signal=new AbortController().signal
   const result=await reopened.tool.execute({operation:'prompt',session,content:'After host close',tools:[]},
@@ -216,7 +216,7 @@ test('an opened native conversation reuses one process across confirmed turns an
 })
 
 test('a losing warm-session claimant cannot close or evict the CAS winner connection',linux,async t=>{
-  const f=await fixture(t),signal=new AbortController().signal
+  const f=await fixture(t, {interaction: true, authentication: true, workspace: true, tools: true, attachments: false}),signal=new AbortController().signal
   const both=Promise.withResolvers<void>(),reused=Promise.withResolvers<void>(),release=Promise.withResolvers<void>()
   let racing=false,reads=0
   const owner:ComponentState={
@@ -230,7 +230,7 @@ test('a losing warm-session claimant cannot close or evict the CAS winner connec
       return f.state.set(collection,key,version,value,signal)
     },keys:f.state.keys.bind(f.state),
   }
-  const binding=f.open(owner).delegatedBinding;assert.ok('tool' in binding)
+  const binding=f.open(owner).sessionBinding;assert.ok('tool' in binding)
   const opened=await binding.tool.execute({operation:'inspect',tools:[]},{id:'race-opening',signal,port:port(signal).io})
   const session=(opened.content as {session:string}).session,channel=port(signal),emit=channel.io.emit
   channel.io.emit=async value=>{
@@ -254,7 +254,7 @@ test('a losing warm-session claimant cannot close or evict the CAS winner connec
 })
 
 test('lost release acknowledgment and old Port closure cannot end the next admitted warm use',linux,async t=>{
-  const f=await fixture(t),first=new AbortController(),signal=new AbortController().signal
+  const f=await fixture(t, {interaction: true, authentication: true, workspace: true, tools: true, attachments: false}),first=new AbortController(),signal=new AbortController().signal
   let armed=false,next:Promise<unknown>|undefined
   const owner:ComponentState={get:f.state.get.bind(f.state),keys:f.state.keys.bind(f.state),
     set:async(collection,key,version,value,writeSignal)=>{
@@ -275,7 +275,7 @@ test('lost release acknowledgment and old Port closure cannot end the next admit
       }
       return saved
     }}
-  const binding=f.open(owner).delegatedBinding;assert.ok('tool' in binding)
+  const binding=f.open(owner).sessionBinding;assert.ok('tool' in binding)
   const opened=await binding.tool.execute({operation:'inspect',tools:[]},{id:'release-opening',signal,port:port(signal).io})
   const session=(opened.content as {session:string}).session
   armed=true
@@ -291,7 +291,7 @@ test('lost release acknowledgment and old Port closure cannot end the next admit
 })
 
 test('native sign-in uses declared methods and exact pending RPC correlation without replaying a prompt',linux,async t=>{
-  const f=await fixture(t),binding=f.resource.connectedBinding,signal=new AbortController().signal
+  const f=await fixture(t, {interaction: true, authentication: true, workspace: false, tools: false, attachments: false}),binding=f.resource.sessionBinding,signal=new AbortController().signal
   assert.ok('tool' in binding)
   await writeFile(join(f.home,'require-login'),'true')
   const channel=port(signal,event=>{
@@ -311,7 +311,7 @@ test('native sign-in uses declared methods and exact pending RPC correlation wit
 })
 
 test('declining initial native login keeps the account untouched and permits a later explicit attempt',linux,async t=>{
-  const f=await fixture(t),binding=f.resource.connectedBinding,signal=new AbortController().signal
+  const f=await fixture(t, {interaction: true, authentication: true, workspace: false, tools: false, attachments: false}),binding=f.resource.sessionBinding,signal=new AbortController().signal
   assert.ok('tool' in binding)
   await writeFile(join(f.home,'require-login'),'true')
   let session:string|undefined
@@ -328,7 +328,7 @@ test('declining initial native login keeps the account untouched and permits a l
 })
 
 test('terminal sign-in reuses the reviewed executable, obtains human input outside the Port and reinitializes before its one prompt',linux,async t=>{
-  const f=await fixture(t),binding=f.resource.connectedBinding,signal=new AbortController().signal
+  const f=await fixture(t, {interaction: true, authentication: true, workspace: false, tools: false, attachments: false}),binding=f.resource.sessionBinding,signal=new AbortController().signal
   assert.ok('tool' in binding)
   await writeFile(join(f.home,'require-login'),'true');await writeFile(join(f.home,'terminal-login'),'true')
   let human:Promise<void>|undefined
@@ -364,7 +364,7 @@ test('terminal sign-in reuses the reviewed executable, obtains human input outsi
 })
 
 test('cancelled and prematurely confirmed sign-in terminals stop their original process and leave an explicit later attempt possible',linux,async t=>{
-  const f=await fixture(t),binding=f.resource.connectedBinding,signal=new AbortController().signal
+  const f=await fixture(t, {interaction: true, authentication: true, workspace: false, tools: false, attachments: false}),binding=f.resource.sessionBinding,signal=new AbortController().signal
   assert.ok('tool' in binding)
   await writeFile(join(f.home,'require-login'),'true');await writeFile(join(f.home,'terminal-login'),'true')
   let session:string|undefined
@@ -385,7 +385,7 @@ test('cancelled and prematurely confirmed sign-in terminals stop their original 
 })
 
 test('interactive ACP validates current-session forms and explicit URL consent while retaining original answers',linux,async t=>{
-  const f=await fixture(t),binding=f.resource.interactiveBinding,signal=new AbortController().signal
+  const f=await fixture(t, {interaction: true, authentication: false, workspace: false, tools: false, attachments: false}),binding=f.resource.sessionBinding,signal=new AbortController().signal
   assert.ok('tool' in binding)
   let session:string|undefined
   for (const text of ['form','link','form-foreign','form-unsupported']) {
@@ -416,10 +416,10 @@ test('interactive ACP validates current-session forms and explicit URL consent w
 })
 
 for(const behavior of ['completed','failed','unknown'])test(`native MCP proposals preserve ${behavior} parent Tool outcomes through actual Control admission`,linux,async t=>{
-  const f=await fixture(t),code=new JavaScript(),permissions=['acp.delegate','echo','read_call','send_call','cancel_call']
+  const f=await fixture(t, {interaction: true, authentication: true, workspace: true, tools: true, attachments: false}),code=new JavaScript(),permissions=['acp.session','echo',"machine.call.read","machine.call.send","machine.call.cancel"]
   const invocations:unknown[]=[]
   const echo=testTool(async(args,call)=>{invocations.push({args,id:call.id});if(behavior==='unknown')throw new Error('Controlled loss after the original effect');return {isError:behavior==='failed',content:{echo:args as Json}}})
-  const machine=await compose(new MemoryStore(),machine=>[f.resource.delegatedBinding,echo,...new Communication(machine,clock,permissions).bindings],4,
+  const machine=await compose(new MemoryStore(),machine=>[f.resource.sessionBinding,echo,...new Communication(machine,clock,permissions).bindings],4,
     {clock,load:compositionLoader(new ModelCatalog([]),permissions,code)})
   t.after(async()=>{await machine.close();await code.close()})
   const source=`---
@@ -427,26 +427,26 @@ name: bridge
 description: Captured Tool return path
 language: javascript
 catalog: true
-tools: [acp.delegate: async, echo, read_call, send_call, cancel_call]
+tools: [acp.session: async, echo, machine.call.read, machine.call.send, machine.call.cancel]
 port:
   input: true
   output: true
   limits: {messages: 100, bytes: 1048576, pending: 16}
 ---
 export default async function(input,tools,context){
-  const work=tools['acp.delegate']({operation:'prompt',content:input,tools:context.catalog().filter(item=>item.name==='echo')});
+  const work=tools['acp.session']({operation:'prompt',content:input,tools:context.catalog().filter(item=>item.name==='echo')});
   void work.catch(()=>{});
   const receipt=await context.receipt(work);
   let after=0;
   for(;;){
-    const page=await tools.read_call({call:receipt.callId,after,limit:8,wait:1000});after=page.cursor;
+    const page=await tools["machine.call.read"]({call:receipt.callId,after,limit:8,wait:1000});after=page.cursor;
     for(const record of page.records){
       if(record.direction!=='output' || record.content.type!=='acp.tool_request')continue;
       const event=record.content;
       if(event.name!=='echo')throw new Error('Not offered');
       const called=tools[event.name](event.args),accepted=await context.receipt(called);
       let outcome;try{outcome={status:'completed',content:await called}}catch(error){outcome=error.outcome}
-      await tools.send_call({call:receipt.callId,content:{type:'acp.tool_result',request:event.request,call:accepted.callId,outcome}});
+      await tools["machine.call.send"]({call:receipt.callId,content:{type:'acp.tool_result',request:event.request,call:accepted.callId,outcome}});
     }
     if(page.outcome && !page.more)break;
   }
@@ -464,7 +464,7 @@ export default async function(input,tools,context){
   assert.equal(call.outcome?.status,behavior)
   if(behavior==='unknown'){
     assert.equal(response,undefined)
-    const original=machine.inspect(id).calls.find(call=>call.target?.id==='acp.delegate')!,binding=f.resource.delegatedBinding
+    const original=machine.inspect(id).calls.find(call=>call.target?.id==='acp.session')!,binding=f.resource.sessionBinding
     assert.ok('tool' in binding)
     const signal=new AbortController().signal
     await assert.rejects(binding.tool.execute({operation:'prompt',session:original.id,content:'Never repeat',tools:[]},{id:'blocked-after-mcp-loss',signal,port:port(signal).io}),/continuity/)
@@ -476,24 +476,24 @@ export default async function(input,tools,context){
 })
 
 test('the shipped conversation delegates only its captured tools across simultaneous native sessions in the same workspace',linux,async t=>{
-  const f=await fixture(t),code=new JavaScript(),invocations:string[]=[],runs:Promise<unknown>[]=[],controls=['read_call','send_call','cancel_call','request_user_input','request_user_interaction','request_user_terminal','unpublish_ui','get_instance_context']
-  const presentation=['show_ui','send_instance_input','get_instance_state','set_instance_state','get_machine']
-  const permissions=['acp.delegate','echo','beta',...controls,...presentation]
+  const f=await fixture(t, {interaction: true, authentication: true, workspace: true, tools: true, attachments: false}),code=new JavaScript(),invocations:string[]=[],runs:Promise<unknown>[]=[],controls=["machine.call.read","machine.call.send","machine.call.cancel","machine.user.request","machine.user.terminal","machine.ui.unpublish","machine.instance.read"]
+  const presentation=["machine.ui.publish","machine.instance.send","machine.instance.state.read","machine.instance.state.write","machine.catalog.read"]
+  const permissions=['acp.session','echo','beta',...controls,...presentation]
   let ui!:UIHost
   const machine=await compose(new MemoryStore(),machine=>{
     ui=new UIHost(machine,clock)
     return [machineTool(machine, {host: {platform: 'linux', architecture: 'x64', mode: 'local'}, environment: new Map(),
       components: async () => [], observations: () => [], harnesses: async () => undefined, now: () => clock.now()}),
-      f.resource.delegatedBinding,...['echo','beta'].map(name=>testTool(async args=>{invocations.push(name);return {isError:false,content:args as Json}},name)),
+      f.resource.sessionBinding,...['echo','beta'].map(name=>testTool(async args=>{invocations.push(name);return {isError:false,content:args as Json}},name)),
       ...new Communication(machine,clock,permissions).bindings,...ui.bindings,...instanceTools(machine,ui.instanceScope)]
   },6,{clock,load:compositionLoader(new ModelCatalog([]),permissions,code)})
   t.after(async()=>{await machine.close();await Promise.allSettled(runs);await ui.close();await code.close()})
   const base=await readFile(new URL('../bundles/acp/conversation.md',import.meta.url),'utf8')
   const resourceTool = {path: 'call_tool.md', content: await readFile(new URL('../bundles/acp/call_tool.md', import.meta.url), 'utf8')}
   for(const name of ['echo','beta']){
-    const granted=['acp.delegate',name,...controls,...presentation],source=base.replace('tools:\n','tools:\n  - '+name+'\n')
-    const root=await machine.prepare(packageBundle(buildComposition([{path:'conversation.md',content:source},resourceTool],'conversation',[],['acp.session',...granted]),
-      {name:'test/mcp-'+name,version:'1'},{conversation:{entry:'conversation',title:name,description:'Scoped native MCP'}}),granted,{'acp.session':'acp.delegate'})
+    const granted=['acp.session',name,...controls,...presentation],source=base.replace('tools:\n','tools:\n  - '+name+'\n')
+    const root=await machine.prepare(packageBundle(buildComposition([{path:'conversation.md',content:source},resourceTool],'conversation',[],granted),
+      {name:'test/mcp-'+name,version:'1'},{conversation:{entry:'conversation',title:name,description:'Scoped native MCP'}}),granted,{'acp.session':'acp.session'})
     await machine.selectInstallation(name,0,root)
   }
   const agents=new Agents(machine,{limits:{calls:128,steps:1024,concurrency:4,timeout:30000}},clock)
@@ -540,14 +540,14 @@ test('the shipped conversation delegates only its captured tools across simultan
   // A completed read can precede the terminal native result in recorded replay.
   // Its next read remains fenced by the original invocation; no new mutation
   // or cancellation may be dispatched against that old child.
-  assert.ok(refused.every(call=>call.target?.id==='read_call'
+  assert.ok(refused.every(call=>call.target?.id==="machine.call.read"
     && String((call.outcome!.content as {error:string}).error).includes('owned by this invocation')))
   assert.ok(refused.length<=1)
   assert.equal((await f.trace()).filter(event=>event.type==='prompt'&&event.text==='hanging').length,1)
 })
 
 test('ACP file callbacks use the reviewed workspace, exact line windows and observed-version replacement',linux,async t=>{
-  const f=await fixture(t),binding=f.resource.operationalBinding,signal=new AbortController().signal
+  const f=await fixture(t, {interaction: true, authentication: true, workspace: true, tools: false, attachments: false}),binding=f.resource.sessionBinding,signal=new AbortController().signal
   assert.ok('tool' in binding)
   let session:string|undefined
   for(const text of ['file-edit','file-conflict','file-unread','file-foreign','file-escape','file-window']) {
@@ -571,7 +571,7 @@ test('ACP file callbacks use the reviewed workspace, exact line windows and obse
 })
 
 test('ACP terminal loss stops its original child and keeps uncertain native continuity blocked',linux,async t=>{
-  const f=await fixture(t),binding=f.resource.operationalBinding,signal=new AbortController().signal
+  const f=await fixture(t, {interaction: true, authentication: true, workspace: true, tools: false, attachments: false}),binding=f.resource.sessionBinding,signal=new AbortController().signal
   assert.ok('tool' in binding)
   await assert.rejects(binding.tool.execute({operation:'prompt',content:'terminal-loss'},{id:'lost-command',signal,port:port(signal).io}),/continuity/)
   const original=await f.computer.attach('lost-command:terminal:1');await original.done
@@ -584,7 +584,7 @@ test('ACP terminal loss stops its original child and keeps uncertain native cont
 })
 
 test('ACP terminal completion before its creation reply retains the original output and confirmed exit',linux,async t=>{
-  const f=await fixture(t),binding=f.resource.operationalBinding,signal=new AbortController().signal
+  const f=await fixture(t, {interaction: true, authentication: true, workspace: true, tools: false, attachments: false}),binding=f.resource.sessionBinding,signal=new AbortController().signal
   assert.ok('tool' in binding)
   const own=f.computer.own.bind(f.computer)
   f.computer.own=async(...args)=>{
@@ -604,7 +604,7 @@ test('ACP terminal completion before its creation reply retains the original out
 })
 
 test('ACP refuses a lost stdin-close receipt while the original terminal is still running',linux,async t=>{
-  const f=await fixture(t),binding=f.resource.operationalBinding,signal=new AbortController().signal
+  const f=await fixture(t, {interaction: true, authentication: true, workspace: true, tools: false, attachments: false}),binding=f.resource.sessionBinding,signal=new AbortController().signal
   assert.ok('tool' in binding)
   const own=f.computer.own.bind(f.computer)
   let inputAttempts=0
@@ -624,7 +624,7 @@ test('ACP refuses a lost stdin-close receipt while the original terminal is stil
 })
 
 test('ACP terminal create, tail output, wait, kill and release share original durable processes and reject foreign or released handles',linux,async t=>{
-  const f=await fixture(t),binding=f.resource.operationalBinding,signal=new AbortController().signal
+  const f=await fixture(t, {interaction: true, authentication: true, workspace: true, tools: false, attachments: false}),binding=f.resource.sessionBinding,signal=new AbortController().signal
   assert.ok('tool' in binding)
   for(const content of ['terminal-tail','terminal-kill']) {
     const channel=port(signal)
@@ -648,7 +648,7 @@ test('ACP terminal create, tail output, wait, kill and release share original du
 })
 
 for (const content of ['form','link']) test(`interactive ${content} decline and cancellation stay distinct; late completion cannot manufacture consent`,linux,async t=>{
-  const f=await fixture(t),binding=f.resource.interactiveBinding
+  const f=await fixture(t, {interaction: true, authentication: false, workspace: false, tools: false, attachments: false}),binding=f.resource.sessionBinding
   assert.ok('tool' in binding)
   for (const action of ['decline','cancel','abort'] as const) {
     const controller=new AbortController()
@@ -658,7 +658,8 @@ for (const content of ['form','link']) test(`interactive ${content} decline and 
       if(action==='abort')controller.abort()
       else channel.send({type:'acp.interaction',request:value.request,answer:{action}})
     })
-    const pending=binding.tool.execute({operation:'prompt',content},{id:'answer-'+action,signal:controller.signal,port:channel.io})
+    const pending:Promise<ToolResult>=binding.tool.execute({operation:'prompt',content},{id:'answer-'+action,signal:controller.signal,port:channel.io})
+      .catch(error=>{t.diagnostic(JSON.stringify({content,action,error:errorDiagnostic(error)}));throw error})
     if(action==='abort')assert.equal(((await pending).content as {result:{stopReason:string}}).result.stopReason,'cancelled')
     else assert.match(JSON.stringify((await pending).content),new RegExp('Interaction: '+action))
     assert.equal(channel.events.some(item=>(item.content as {type:string}).type==='acp.interaction_completed'),false)
@@ -668,7 +669,7 @@ for (const content of ['form','link']) test(`interactive ${content} decline and 
 })
 
 test('native request cancellation fences subsequent questions during cooperative turn cleanup',linux,async t=>{
-  const f=await fixture(t),binding=f.resource.interactiveBinding,signal=new AbortController().signal,channel=port(signal)
+  const f=await fixture(t, {interaction: true, authentication: false, workspace: false, tools: false, attachments: false}),binding=f.resource.sessionBinding,signal=new AbortController().signal,channel=port(signal)
   assert.ok('tool' in binding)
   const result=await binding.tool.execute({operation:'prompt',content:'form-native-cancel'},{id:'cancel-question',signal,port:channel.io})
   assert.equal((result.content as {result:{stopReason:string}}).result.stopReason,'cancelled')
@@ -711,10 +712,12 @@ test('session inspect and select/boolean changes use native declarations without
 test('multipart dispatch preserves ordered bytes and links; unsupported input refuses the whole prompt and leaves continuity usable', linux, async t => {
   const f = await fixture(t), binding = f.resource.sessionBinding, signal = new AbortController().signal
   assert.ok('tool' in binding)
+  const run = (args: Json, id: string) => binding.tool.execute(args, {id, signal, port: port(signal).io})
+    .catch(error => {t.diagnostic(JSON.stringify({id, error: errorDiagnostic(error)})); throw error})
   const raw = Buffer.alloc(3 * 1048576 - 7, 0x5a).toString('base64')
   const content = {parts: [{text: 'Inspect all parts'}, {mediaType: 'image/png', raw}, {mediaType: 'audio/wav', raw: 'YWJj'},
     {mediaType: 'application/pdf', raw: 'ZmlsZQ==', filename: 'document.pdf'}, {mediaType: 'text/plain', url: 'https://example.test/reference', filename: 'Reference'}]}
-  const first = await binding.tool.execute({operation: 'prompt', content}, {id: 'multipart', signal, port: port(signal).io})
+  const first = await run({operation: 'prompt', content}, 'multipart')
   assert.equal((first.content as {status: string}).status, 'completed')
   const parts = (await f.trace()).find(item => item.type === 'prompt').parts
   assert.deepEqual(parts.map((part: {type: string}) => part.type), ['text', 'image', 'audio', 'resource', 'resource_link'])
@@ -723,10 +726,10 @@ test('multipart dispatch preserves ordered bytes and links; unsupported input re
   assert.match(parts[3].resource.uri, /^urn:berry:attachment:[a-f0-9]{64}$/)
   assert.equal(parts[4].uri, 'https://example.test/reference')
   await writeFile(join(f.home, 'capabilities.json'), '{}')
-  const refused = await binding.tool.execute({operation: 'prompt', session: 'multipart', content}, {id: 'refused', signal, port: port(signal).io})
+  const refused = await run({operation: 'prompt', session: 'multipart', content}, 'refused')
   assert.equal((refused.content as {status: string}).status, 'refused')
   assert.equal((await f.trace()).filter(item => item.type === 'prompt').length, 1, 'No text fallback was dispatched')
-  const final = await binding.tool.execute({operation: 'prompt', session: 'multipart', content: 'Text remains available'}, {id: 'plain', signal, port: port(signal).io})
+  const final = await run({operation: 'prompt', session: 'multipart', content: 'Text remains available'}, 'plain')
   assert.equal((final.content as {text: string}).text, 'Reply 2: Text remains available')
 })
 
@@ -791,7 +794,7 @@ for (const operation of ['prompt','inspect']) for (const foreign of [false,true]
 })
 
 test('a foreign session fences following callbacks before waiting for diagnostic admission',linux,async t=>{
-  const f=await fixture(t),binding=f.resource.operationalBinding,signal=new AbortController().signal
+  const f=await fixture(t, {interaction: true, authentication: true, workspace: true, tools: false, attachments: false}),binding=f.resource.sessionBinding,signal=new AbortController().signal
   assert.ok('tool' in binding)
   const channel=port(signal),emit=channel.io.emit
   channel.io.emit=async value=>{
@@ -807,7 +810,7 @@ test('a foreign session fences following callbacks before waiting for diagnostic
 })
 
 test('attachment-aware ACP dispatch delivers binary bytes to an independent native reader and retains the file across reopen', linux, async t => {
-  const f = await fixture(t), binding = f.resource.conversationBinding, signal = new AbortController().signal
+  const f = await fixture(t, {interaction: true, authentication: true, workspace: true, tools: true, attachments: true}), binding = f.resource.sessionBinding, signal = new AbortController().signal
   assert.ok('tool' in binding)
   await writeFile(join(f.home, 'capabilities.json'), '{}')
   const raw = Buffer.from('%PDF-1.4\nBinary document\x00\xff').toString('base64')
@@ -819,7 +822,7 @@ test('attachment-aware ACP dispatch delivers binary bytes to an independent nati
   const original = (await f.trace()).find(item => item.type === 'prompt').parts.find((part: {type: string}) => part.type === 'resource_link')
   assert.ok(channel.events.some(event => (event.content as {type?: string}).type === 'acp.attachment'))
   await f.resource.close()
-  const reopened = f.open().conversationBinding; assert.ok('tool' in reopened)
+  const reopened = f.open().sessionBinding; assert.ok('tool' in reopened)
   const next = await reopened.tool.execute({operation: 'prompt', session: 'pdf', content: 'Continue', tools: []},
     {id: 'after-pdf', signal, port: port(signal).io})
   assert.equal(next.isError, false)
@@ -828,7 +831,7 @@ test('attachment-aware ACP dispatch delivers binary bytes to an independent nati
 })
 
 test('a corrupt retained attachment refuses the whole prompt and leaves confirmed native continuity usable', linux, async t => {
-  const f = await fixture(t), binding = f.resource.conversationBinding, signal = new AbortController().signal
+  const f = await fixture(t, {interaction: true, authentication: true, workspace: true, tools: true, attachments: true}), binding = f.resource.sessionBinding, signal = new AbortController().signal
   assert.ok('tool' in binding)
   const values = new Map<string, Json>()
   const retained = await retainFile(async value => {const id = address(value); values.set(id, value); return id},
@@ -994,14 +997,14 @@ test('State refusal before native ID retention never sends the prompt; candidate
 })
 
 test('separate ACP budgets let an actual permission wait exceed the work allowance without renewing it', linux, async t => {
-  const f = await fixture(t), signal = new AbortController().signal
+  const f = await fixture(t, {interaction: true, authentication: true, workspace: false, tools: false, attachments: false}), signal = new AbortController().signal
   const {seconds: _seconds, ...base} = f.configuration
   const config = readACPConfiguration({...base, timeouts: {setup: 5, work: 5, human: 15}})
   assert.equal(acpTimeout(config), 25000)
   assert.throws(() => readACPConfiguration({...config, seconds: 10}))
   assert.throws(() => readACPConfiguration({...base, timeouts: {setup: 5, work: 3601, human: 15}}))
-  const binding = f.open(f.state, config).connectedBinding
-  assert.notEqual(binding.version, f.resource.connectedBinding.version)
+  const binding = f.open(f.state, config).sessionBinding
+  assert.notEqual(binding.version, f.resource.sessionBinding.version)
   assert.ok('tool' in binding)
   let asked!: () => void
   const question = new Promise<void>(resolve => {asked = resolve})
@@ -1020,9 +1023,9 @@ test('separate ACP budgets let an actual permission wait exceed the work allowan
 })
 
 test('the ACP work budget cancels the original native turn before its larger process wall allowance', {...linux, timeout: 15000}, async t => {
-  const f = await fixture(t), signal = new AbortController().signal
+  const f = await fixture(t, {interaction: true, authentication: true, workspace: false, tools: false, attachments: false}), signal = new AbortController().signal
   const {seconds: _seconds, ...base} = f.configuration
-  const binding = f.open(f.state, readACPConfiguration({...base, timeouts: {setup: 5, work: 5, human: 15}})).connectedBinding
+  const binding = f.open(f.state, readACPConfiguration({...base, timeouts: {setup: 5, work: 5, human: 15}})).sessionBinding
   assert.ok('tool' in binding)
   const started = performance.now()
   const result = await binding.tool.execute({operation: 'prompt', content: 'hanging'}, {id: 'bounded', signal, port: port(signal).io})
@@ -1035,7 +1038,7 @@ test('the ACP work budget cancels the original native turn before its larger pro
 })
 
 test('read-only setup refusal preserves a confirmed native session and permits a later explicit message', linux, async t => {
-  const f = await fixture(t), signal = new AbortController().signal, binding = f.resource.connectedBinding
+  const f = await fixture(t, {interaction: true, authentication: true, workspace: false, tools: false, attachments: false}), signal = new AbortController().signal, binding = f.resource.sessionBinding
   assert.ok('tool' in binding)
   const first = await binding.tool.execute({operation: 'prompt', content: 'First'}, {id: 'first', signal, port: port(signal).io})
   assert.equal(first.isError, false)
@@ -1089,12 +1092,12 @@ test('competing continuation cannot overlap the original native claim; cancellat
 })
 
 test('closing delegated input on cancellation still delivers the original native cancel before teardown', linux, async t => {
-  const f = await fixture(t), controller = new AbortController(), ready = Promise.withResolvers<void>()
+  const f = await fixture(t, {interaction: true, authentication: true, workspace: true, tools: true, attachments: false}), controller = new AbortController(), ready = Promise.withResolvers<void>()
   const channel = port(controller.signal, value => {
     const event = value as {native?: {update?: {content?: {text?: string}}}}
     if (event.native?.update?.content?.text === 'Waiting for cancel') ready.resolve()
   })
-  const binding = f.resource.delegatedBinding
+  const binding = f.resource.sessionBinding
   assert.ok('tool' in binding)
   const own = f.computer.own.bind(f.computer)
   t.mock.method(f.computer, 'own', async (...args: Parameters<typeof own>) => {
@@ -1120,7 +1123,7 @@ test('closing delegated input on cancellation still delivers the original native
 })
 
 test('scoped MCP launch diagnostics retain the failing stage and OS code without external text', linux, async t => {
-  const f=await fixture(t), signal=new AbortController().signal, binding=f.resource.delegatedBinding
+  const f=await fixture(t, {interaction: true, authentication: true, workspace: true, tools: true, attachments: false}), signal=new AbortController().signal, binding=f.resource.sessionBinding
   assert.ok('tool' in binding)
   const own=f.computer.own.bind(f.computer)
   t.mock.method(f.computer,'own',async(...args:Parameters<typeof own>)=>{
@@ -1140,22 +1143,23 @@ test('scoped MCP launch diagnostics retain the failing stage and OS code without
 })
 
 for (const contract of ['text predecessor', 'session predecessor', 'interactive', 'connected'] as const) test(`ACP ${contract} conversation uses actual Control, UI permission actions and retained Agents across restart`, linux, async t => {
-  const f = await fixture(t), code = new JavaScript(), runs: Promise<unknown>[] = []
-  const permissions = [contract === 'text predecessor' ? 'acp.prompt' : contract === 'session predecessor' ? 'acp.session' : contract==='interactive' ? 'acp.interact' : 'acp.connect', 'read_call', 'send_call', 'cancel_call', 'request_user_input', ...(['interactive','connected'].includes(contract) ? ['request_user_interaction','unpublish_ui',...(contract==='connected' ? ['request_user_terminal'] : [])] : [])]
+  const f = await fixture(t, {interaction: ['interactive', 'connected'].includes(contract), authentication: contract === 'connected',
+    workspace: false, tools: false, attachments: false}), code = new JavaScript(), runs: Promise<unknown>[] = []
+  const permissions = [contract === 'text predecessor' ? 'acp.prompt' : 'acp.session', "machine.call.read", "machine.call.send", "machine.call.cancel", "machine.user.request", ...(['interactive','connected'].includes(contract) ? ["machine.ui.unpublish",...(contract==='connected' ? ["machine.user.terminal"] : [])] : [])]
   let store = new MemoryStore(), ui!: UIHost, resource!: ACPResource
   const open = () => compose(store, machine => {
     resource = f.open({get: (collection, key) => machine.state!.get('acp-' + collection, key),
       set: (collection, key, version, value, signal) => machine.state!.set('acp-' + collection, key, version, value, signal),
       keys: (collection, ...args) => machine.state!.keys('acp-' + collection, ...args)})
     ui = new UIHost(machine, clock)
-    return [resource.binding, resource.sessionBinding, resource.interactiveBinding, resource.connectedBinding, ...new Communication(machine, clock, permissions).bindings, ...ui.bindings, ...instanceTools(machine, ui.instanceScope)]
+    return [resource.binding, resource.sessionBinding, ...new Communication(machine, clock, permissions).bindings, ...ui.bindings, ...instanceTools(machine, ui.instanceScope)]
   }, 4, {clock, load: compositionLoader(new ModelCatalog([]), permissions, code)})
   let machine = await open()
   t.after(async () => {await resource.close(); await machine.close(); await Promise.allSettled(runs); await ui.close(); await code.close()})
   const source = await readFile(new URL(contract === 'connected' ? './fixtures/acp-connected-conversation.md' : contract === 'interactive' ? './fixtures/acp-interactive-conversation.md' : contract === 'session predecessor' ? './fixtures/acp-session-conversation.md' : './fixtures/acp-text-conversation.md', import.meta.url), 'utf8')
-  const bundle = packageBundle(buildComposition([{path: 'conversation.md', content: source}], 'conversation', [], ['interactive','connected'].includes(contract) ? ['acp.session',...permissions] : permissions),
+  const bundle = packageBundle(buildComposition([{path: 'conversation.md', content: source}], 'conversation', [], permissions),
     {name: 'test/acp-conversation', version: '1'}, {conversation: {title: 'Harness', description: 'Controlled ACP conversation', entry: 'conversation'}})
-  const root = await machine.prepare(bundle, permissions,['interactive','connected'].includes(contract) ? {'acp.session':contract==='interactive' ? 'acp.interact' : 'acp.connect'} : undefined)
+  const root = await machine.prepare(bundle, permissions)
   await machine.selectInstallation('acp-conversation', 0, root)
   const limits = {calls: 256, steps: 2048, concurrency: 4, timeout: 60000}
   let agents = new Agents(machine, {limits}, clock)
@@ -1178,7 +1182,7 @@ for (const contract of ['text predecessor', 'session predecessor', 'interactive'
   await machine.send(id, {id: 'approval', content: 'permission'})
   let publication: SurfaceReference | undefined
   await waitFor(async () => {
-    const call = machine.inspect(id).calls.find(call => call.target?.id === 'request_user_input' && call.outcome?.status === 'completed')
+    const call = machine.inspect(id).calls.find(call => call.target?.id === "machine.user.request" && call.outcome?.status === 'completed')
     publication = call?.outcome?.content as SurfaceReference | undefined
     return !!publication
   })
@@ -1226,13 +1230,14 @@ for (const contract of ['text predecessor', 'session predecessor', 'interactive'
 })
 
 test('retained ACP connections project commands on each admitted use and keep explicit empty replacements', linux, async t => {
-  const f = await fixture(t), binding = f.resource.delegatedBinding, signal = new AbortController().signal
+  const f = await fixture(t, {interaction: true, authentication: true, workspace: true, tools: true, attachments: false}), binding = f.resource.sessionBinding, signal = new AbortController().signal
   assert.ok('tool' in binding)
   let session: string | undefined
   for (const [index, content] of ['First', 'Second', 'commands-empty', 'Third'].entries()) {
     const channel = port(signal)
-    const result = await binding.tool.execute({operation: 'prompt', content, tools: [], ...(session ? {session} : {})},
+    const result: ToolResult = await binding.tool.execute({operation: 'prompt', content, tools: [], ...(session ? {session} : {})},
       {id: 'commands-' + index, signal, port: channel.io})
+      .catch(error => {t.diagnostic(JSON.stringify({index, error: errorDiagnostic(error)})); throw error})
     assert.equal(result.isError, false)
     session = (result.content as {session: string}).session
     const lists = channel.events.map(event => event.content as {native?: {update?: {sessionUpdate: string; availableCommands?: {name: string}[]}}})

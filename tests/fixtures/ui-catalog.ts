@@ -22,19 +22,19 @@ export const document={catalogId:descriptor.id,catalogVersion:descriptor.version
   carousel:{type:'Carousel',props:{items:[{title:'Choose',description:'Select a product'},{title:'Review',description:'Review the list'},{title:'Save',description:'Save your choices'}]}},
 }}}
 export const configuration={title:'Catalog form',fallback:'Edit a note or view records',format:'json-render',document,
-  actions:[{name:'save',tool:'set_state',uses:8,limits:{calls:1,steps:4,concurrency:1,timeout:30000}}]}
+  actions:[{name:'save',tool:"machine.state.write",uses:8,limits:{calls:1,steps:4,concurrency:1,timeout:30000}}]}
 
 export async function uiCatalogFixture(store=new MemoryStore(),renderers:readonly UIRenderer[]=[htmlRenderer,jsonRenderer]){
   const clock=new SystemClock();let ui!:UIHost
   const publisher:Binding={id:'publisher',version:'1',definition:{name:'publisher',description:'Publish using existing machine capabilities',input:{},output:{}},
     port:{input:false,output:true,limits:{messages:8,bytes:65536,pending:1}},step:({input,state,results})=>{
-      if(state===null)return{state:1,calls:[{target:'show_ui',args:input!,output:true}],consume:[]}
+      if(state===null)return{state:1,calls:[{target:"machine.ui.publish",args:input!,output:true}],consume:[]}
       const result=results[0]!
       if(result.outcome.status!=='completed')return{state,calls:[],consume:[result.id],result:result.outcome}
       return{state,calls:[],consume:[result.id],result:{status:'completed',content:result.outcome.content}}
     }}
   const machine=await compose(store,m=>{ui=new UIHost(m,clock,renderers);return[publisher,{...publisher,id:'second',definition:{...publisher.definition,name:'second'}},...ui.bindings,...instanceTools(m,ui.instanceScope),...stateTools(m.state!,'user')]},2)
-  const entry={target:'publisher',permissions:['show_ui','set_state'],conversation:true as const}
+  const entry={target:'publisher',permissions:["machine.ui.publish","machine.state.write"],conversation:true as const}
   const publish=async(config:Json=configuration,target='publisher')=>{
     const executionId=await machine.start(target,config,entry.permissions,{calls:8,steps:24,concurrency:1,deadline:clock.now()+30000})
     const outcome=await machine.run(executionId)

@@ -154,10 +154,10 @@ test('development build imports an accepted installation without copying its gra
       assert.equal(result.isError, false, JSON.stringify(result.content))
       return result.content as Record<string, Json>
     }
-    const built = await execute('build_agent', builds.capture({ sources: [delegate('agent', 'validate')], entry: 'agent',
+    const built = await execute("machine.package.build", builds.capture({ sources: [delegate('agent', 'validate')], entry: 'agent',
       imports: [{ name: 'validate', root, export: 'check' }] }))
-    const installed = await execute('prepare_agent', { root: built.root! })
-    const started = await execute('start_agent', { root: installed.root!, entry: 'agent', input: 'Development' })
+    const installed = await execute("machine.package.prepare", { root: built.root! })
+    const started = await execute("machine.package.start", { root: installed.root!, entry: 'agent', input: 'Development' })
     assert.deepEqual(await machine.run(started.executionId as string), { status: 'completed', content: 'Development installed' })
     const packaged = (await machine.value(built.root as string)) as {content: {$ref: string}}
     const accepted = (await machine.value(packaged.content.$ref)) as { imports: { composition: { $ref: string } }[] }

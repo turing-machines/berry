@@ -31,10 +31,10 @@ export default scenario({id: 'acp-conversation', version: '13', boundary: 'deskt
     const profiles = [{id: 'controlled', title: 'Independent ACP peer', commands: {[process.platform]: [basename(process.execPath)]}, args: [script]}]
     const discovered = await discoverRuntimes(profiles, scope, context.signal)
     const runtime = await inspectRuntime(discovered.candidates[0]!, scope, profiles, context.signal)
-    const permissions = ['acp.delegate', 'read_text_file', 'read_call', 'send_call', 'cancel_call', 'request_user_input', 'request_user_interaction', 'request_user_terminal', 'unpublish_ui', 'show_ui', 'send_instance_input', 'get_instance_context', 'get_instance_state', 'set_instance_state']
+    const permissions = ['acp.session', "machine.catalog.read", "computer.read_text", "machine.call.read", "machine.call.send", "machine.call.cancel", "machine.user.request", "machine.user.terminal", "machine.ui.unpublish", "machine.ui.publish", "machine.instance.send", "machine.instance.read", "machine.instance.state.read", "machine.instance.state.write"]
     const declaration = join(context.workspace, 'assembly.yaml')
-    await writeFile(declaration, stringify({packages: {"berry/vault": {version: "1"}, "berry/local-computer": {version: "2"}, "berry/acp": {version: "1", dependencies: {computer: 'computer'}, config: {runtime, cwd: context.workspace, home, timeouts: {setup: 60, work: 60, human: 60}}}}, entry: null, permissions,
-      capabilities: [...permissions, 'ui_action', 'submit_user_input', 'submit_user_interaction'],
+    await writeFile(declaration, stringify({packages: {"berry/vault": {version: "1"}, "berry/local-computer": {version: "2"}, "berry/acp": {version: "1", dependencies: {computer: 'computer'}, config: {runtime, cwd: context.workspace, home, session: {interaction: true, authentication: true, workspace: true, tools: true, attachments: false}, timeouts: {setup: 60, work: 60, human: 60}}}}, entry: null, permissions,
+      capabilities: [...permissions, "machine.ui.call", "machine.user.respond"],
       limits: {calls: 256, steps: 2048, concurrency: 4, timeout: 180000}}))
     const bytes = await buildAssembly(declaration), peer = await accountService(), password = 'controlled-acp-password'
     Object.assign(peer.state, {registered: true, verified: true, password, name: 'ACP evaluator'})
@@ -58,10 +58,11 @@ export default scenario({id: 'acp-conversation', version: '13', boundary: 'deskt
     await owner.machine.close()
     storage = new MemoryStore(records); owner = await open()
     const {machine, components} = owner, channels = components.channels(machine)
-    const root = await machine.prepare(packageBundle(buildComposition([{path:'conversation.md',content:(await readFile('bundles/acp/conversation.md','utf8')).replace('tools:\n','tools:\n  - read_text_file\n')},
-      {path:'a2ui_input.md',content:await readFile('bundles/acp/a2ui_input.md','utf8')}],
+    const root = await machine.prepare(packageBundle(buildComposition([{path:'conversation.md',content:(await readFile('bundles/acp/conversation.md','utf8')).replace('tools:\n',"tools:\n  - computer.read_text\n")},
+      {path:'a2ui_input.md',content:await readFile('bundles/acp/a2ui_input.md','utf8')},
+      {path:'call_tool.md',content:await readFile('bundles/acp/call_tool.md','utf8')}],
       'conversation',['a2ui_input'],['acp.session',...permissions]),{name:'test/acp-conversation',version:'1'},
-      {conversation:{title:'Harness conversation',description:'Independent controlled ACP peer',entry:'conversation'}}),permissions,{'acp.session':'acp.delegate'})
+      {conversation:{title:'Harness conversation',description:'Independent controlled ACP peer',entry:'conversation'}}),permissions,{'acp.session':'acp.session'})
     await machine.selectInstallation('acp-conversation',0,root)
     const account = channels.find(channel => channel.name === 'account')!
     assert.equal((await account.send({action: 'signin', email: peer.email, password}, context.signal) as {phase: string}).phase, 'connected')

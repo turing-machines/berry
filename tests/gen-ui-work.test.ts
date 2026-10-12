@@ -63,7 +63,7 @@ test('two admitted child works publish separate ordinary catalog surfaces before
     assert.equal(work.snapshot().error,undefined)
   }
   assert.equal((await f.ui.surfaces.list()).length,2)
-  assert.ok(f.machine.inspect(f.id).calls.every(call=>call.target?.id!=='show_ui'),'Publishing a declared surface needs no additional Tool or model call')
+  assert.ok(f.machine.inspect(f.id).calls.every(call=>call.target?.id!=="machine.ui.publish"),'Publishing a declared surface needs no additional Tool or model call')
   f.release();assert.equal((await running).status,'completed')
   assert.equal((await f.machine.read(f.id)).records.filter(item=>isObject(item.content)&&item.content.type==='ui.presentation').length,2)
 })

@@ -274,7 +274,7 @@ export class Secrets {
     }})
   }
   get tool(): Tool {
-    return {definition: {name: 'list_secrets', description: 'List stored credential names, hints and exact permitted destinations. Values are never returned. Use {secret:"NAME"} only in a supported environment or MCP header field. A name grants no destination access; the owner configures those grants outside agent history.',
+    return {definition: {name: "machine.secret.list", description: 'List stored credential names, hints and exact permitted destinations. Values are never returned. Use {secret:"NAME"} only in a supported environment or MCP header field. A name grants no destination access; the owner configures those grants outside agent history.',
       input: {type: 'object', properties: {}, additionalProperties: false}, output: {type: 'array', items: {type: 'object',
         properties: {name: {type: 'string'}, uses: {type: 'array', items: {type: 'string'}}, hint: {type: 'string'}}, required: ['name', 'uses', 'hint'], additionalProperties: false}}},
     execute: async (_, call) => {call.signal.throwIfAborted(); return {isError: false, content: (await this.snapshot()).entries.map(({id, name, uses, hint}) => ({name: id, uses, hint: id === name ? hint : name + (hint ? ' · ' + hint : '')})) as Json}}}

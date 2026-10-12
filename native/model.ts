@@ -15,7 +15,7 @@ import {configurationInput} from '../machine/context/configuration.ts'
 import type { RoutineDefinition, ModelRoutineDefinition } from './definition.ts'
 import {Compaction, compactUntil, summaryInput, prepareFragment} from '../machine/context/compaction.ts'
 import type { Message } from '../machine/ports/port.ts'
-import { contentTools, contentMessages, retainContent, retainContentResult, type ContentBindings, type Dependency } from './content.ts'
+import { contentTools, contentMessages, modelToolName, modelTools, retainContent, retainContentResult, type ContentBindings, type Dependency } from './content.ts'
 import { generationFeedbackPolicy } from './retry.ts'
 import { ModelConstraintError } from '../machine/models/constraints.ts'
 import type { InstructionTemplate } from './template.ts'
@@ -243,7 +243,7 @@ export class ModelRoutine {
       ...(saved?.contextChanged || changed || address(context.references) !== address(saved?.context.references ?? []) ? { contextChanged: true } : {}) }
   }
 
-  #offered(context: Context, permissions: readonly string[] = this.permissions): ReadonlyMap<string, Dependency> {
+  #offered(context: Context, permissions: readonly string[] = this.permissions, provider = true): ReadonlyMap<string, Dependency> {
     const offered = new Map<string, Dependency>([...this.#tools].filter(([, dependency]) => permissions.includes(dependency.target.id))
       .map(([name, dependency]) => [name, {...dependency, permissions: dependency.permissions.filter(id => permissions.includes(id))}]))
     for (const dependency of this.#content ? contentTools(context.references, this.#content, permissions) : []) {
@@ -251,13 +251,20 @@ export class ModelRoutine {
       if (offered.has(name) && address(offered.get(name)) !== address(dependency)) throw new Error('Loaded tool name conflicts with an offered interface')
       offered.set(name, dependency)
     }
-    return offered
+    return provider ? modelTools(offered) : offered
   }
 
   #selection(state: State, permissions: readonly string[] = this.permissions) {
     if (!('generation' in this.#model)) throw new Error('Model routine does not use generation')
-    if (this.#configuration && state.configuration !== undefined) return this.#configuration.policy.choose(state.configuration,
-      state.configurationTools!, this.#source.definition.output !== undefined)
+    if (this.#configuration && state.configuration !== undefined) {
+      const selected = this.#configuration.policy.choose(state.configuration, state.configurationTools!, this.#source.definition.output !== undefined)
+      const logical = this.#offered(new Context(state.context), permissions, false)
+      return {...selected, tools: selected.tools.map(name => {
+        const dependency = logical.get(name)
+        if (!dependency) throw new Error('Configured Tool is no longer offered: ' + name)
+        return modelToolName(name, dependency)
+      })}
+    }
     return {model: this.#model, tools: [...this.#offered(new Context(state.context), permissions).keys()], identity: undefined}
   }
 
@@ -392,14 +399,18 @@ export class ModelRoutine {
     if (this.#configuration && state.configuration === undefined) {
       prepared = present(prepared)
       const dependency = this.#configuration.dependency
+      const logical = this.#offered(context, permissions, false)
+      const configurationView = {...prepared,
+        tools: [...logical].map(([name, dependency]) => ({...dependency.target.definition, name})),
+        callModes: Object.fromEntries([...logical].map(([name, dependency]) => [name, dependency.async ? 'async' as const : 'sync' as const]))}
       // The policy is an ordinary child call. Its accepted decision and the
       // subsequent prepared inference survive restart under the same budget.
       return {state: {...current, phase: 'configuration', context: context.state, messages: retained,
         ...(changed ? {contextChanged: true} : {}),
-        configurationTools: [...offered.keys()]}, consume,
+        configurationTools: [...logical.keys()]}, consume,
         ...(messages.length ? {consumeMessages: messages.map(message => message.id)} : {}),
         calls: [{target: dependency.target, permissions: dependency.permissions,
-          args: configurationInput(prepared, this.#configuration.policy.view, this.#management.configuration.max_bytes)}]}
+          args: configurationInput(configurationView, this.#configuration.policy.view, this.#management.configuration.max_bytes)}]}
     }
     // Choose configuration before planning capacity. A smaller declared default
     // must not compact a request that its selected model can retain unchanged.

@@ -5,14 +5,14 @@ Terminology alignment: 2026-10-05; see [Platform terminology](../../docs/TERMINO
 The SearchResource migration in Gate 1C is a partial, unverified working draft.
 Earlier web witnesses below do not certify that new ownership boundary.
 
-`web_search`, `web_fetch` and `web_preview` are ordinary granted Tools.
+`serper.search`, `web.fetch` and `web.preview` are ordinary granted Tools.
 They return values; Control owns call admission, recording and recovery. They do
 not write directly to Memory, change an agent's context or introduce a scheduler.
 The assistant, task worker and Agent Builder declare these dependencies explicitly.
 
 ## Retained downloads
 
-`berry/web@3` supplies fetch, preview and the independently granted `download_file`
+`berry/web@3` supplies fetch, preview and the independently granted `web.download`
 Tool through one component. Superseded component subclasses and distribution
 entries are removed. Saved configuration and preparation grants still require
 ordinary explicit selection, including after Reset.
@@ -29,7 +29,7 @@ Scoped State stores only the original request digest and successful file result.
 Recovery returns that result after restart or lost State acknowledgement, without
 network IO. A failed anonymous GET may be retried by Control within its original
 allowance. An expired URL, failed download or cancellation cannot submit another
-generation. Existing `read_file`/`export_file` grants own later file access.
+generation. Existing `files.read`/`files.export` grants own later file access.
 
 `tests/web-download.test.ts` covers complete retained bytes, lost acknowledgement,
 restart, changed operands, refusal, cancellation and exact predecessor Targets.
@@ -40,7 +40,7 @@ vendor account, live generation or media quality.
 
 ## Boundaries
 
-`upload_file` is an independently granted operation of the same Web component.
+`web.upload` is an independently granted operation of the same Web component.
 It sends one retained file (at most 100 MiB) to an explicit public HTTPS URL with
 its original MIME type. The complete bounded source buffer is checked against
 the retained digest before dispatch. No cookie, authorization header, shell,
@@ -73,9 +73,10 @@ Links resolve against the final URL; data/blob/script URLs cannot flood model
 context. The readable text view is capped at 24,000 characters, with explicit
 `truncated` and original text `characters`. This is a presentation of a fetched
 page, not a full DOM, model summary or a classifier input compression mechanism.
-To retain complete response bytes, pass `to`. The ordinary Workspace publication
-law owns parent creation, path checks, size limits and version comparison, for
-both text and binary files. HTTP errors/challenges are never written as files.
+Fetch is read-only; `to` and workspace version operands are rejected before HTTP
+dispatch. Retain complete response bytes with `web.download`, then use the granted
+`files.export` operation to publish them into the workspace. That file owner
+checks size, digest and the expected destination version before replacement.
 `format: media` returns native media parts; binary without it returns metadata.
 HEAD does not consume or save a body. There is no PDF/document parsing claim.
 
@@ -102,15 +103,14 @@ oEmbed HTML-link discovery and YouTube's known oEmbed endpoint. Only title, auth
 and thumbnail metadata are used. Provider HTML never executes. Thumbnail bytes
 must have a supported raster signature and are returned as native media, never a
 third-party client URL. A failed optional thumbnail leaves useful metadata intact.
-`web_preview` returns content; UI publication remains `show_ui`/installed renderers.
+`web.preview` returns content; UI publication remains `machine.ui.publish`/installed renderers.
 This does not add automatic chat link cards or load third-party URLs merely because
 they appear in a conversation.
 
 Read-only fetches/previews can be re-observed by the Tool recovery hook after an
 interrupted call. A fresh observation can differ from the lost response. Terminal
 results are never fetched again. Downloads and possibly billable searches have no
-automatic recovery replay. Uncertain publication remains unknown, as for other
-workspace writes. There is no remote cloud adapter or legacy secret interpolation.
+automatic recovery replay. Upload uncertainty remains recorded; it never becomes an automatic resend. There is no remote cloud adapter or legacy secret interpolation.
 Authenticated arbitrary web requests require a future scoped credential boundary;
 model arguments never receive raw request-header credentials in this implementation.
 
@@ -146,5 +146,5 @@ selected agent preparations. A retained DuckDuckGo binding initializes an explic
 DuckDuckGo installation and disables the Serper default; it never guesses from
 the presence of a credential. Existing search selections remain authoritative.
 Changing the provider is a resource change: accepted agents retain their exact
-bindings and report `web_search` as unavailable until those bindings are restored
+bindings and report `serper.search` as unavailable until those bindings are restored
 or an explicitly prepared replacement is selected.

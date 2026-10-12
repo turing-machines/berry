@@ -1,3 +1,4 @@
+import {offeredTools} from './fixtures/model-calls.ts'
 import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import {AnthropicComponent} from '../components/anthropic/component.ts'
 import { test } from 'node:test'
@@ -79,10 +80,10 @@ test('failed site response remains evidence but cannot dispatch a write or becom
   for (const stream of [false, true]) {
     let requests = 0, writes = 0
     const catalog = models(source, { openrouter: 'test-key' }, async () => { requests++; return response(failed, stream) })
-    const write = { id: 'write_file', version: '1', tool: { definition: { name: 'write_file', description: 'Write file' },
+    const write = { id: "computer.write_text", version: '1', tool: { definition: { name: "computer.write_text", description: 'Write file' },
       async execute() { writes++; return { isError: false, content: '' } } } }
-    const program = parseRoutine(`---\nname: author\ndescription: Author a site\nmodel:\n  select: {operation: generation, interaction: ${stream ? 'stream' : 'request'}}\ntools: [write_file]\n---\nCreate the requested site.`)
-    const composed = composeRoutines([program], catalog, [write], [...catalog.bindings.map(b => b.id), 'write_file', 'author']).routines[0]!
+    const program = parseRoutine(`---\nname: author\ndescription: Author a site\nmodel:\n  select: {operation: generation, interaction: ${stream ? 'stream' : 'request'}}\ntools: [computer.write_text]\n---\nCreate the requested site.`)
+    const composed = composeRoutines([program], catalog, [write], [...catalog.bindings.map(b => b.id), "computer.write_text", 'author']).routines[0]!
     const c = await setup([...catalog.bindings, write, composed.binding])
     t.after(() => c.control.close())
     const id = await c.control.start('author', 'Create a site.', composed.permissions, limits)
@@ -114,7 +115,7 @@ test('received tool markup gets bounded feedback while prior effects remain acce
     const catalog = models(source, {openrouter: 'test-key'}, async (_url, init) => {
       const body = JSON.parse(String(init?.body))
       requests.push(body)
-      if (requests.length === 1) return response(reply(null, [{id: 'saved', type: 'function', function: {name: 'write_file', arguments: '{}'}}]), stream)
+      if (requests.length === 1) return response(reply(null, [{id: 'saved', type: 'function', function: {name: offeredTools(body.tools.map((item: any) => item.function.name)).name('computer.write_text'), arguments: '{}'}}]), stream)
       if (requests.length === 2) {
         const malformed = structuredClone(failed)
         malformed.choices[0].finish_reason = finish
@@ -122,10 +123,10 @@ test('received tool markup gets bounded feedback while prior effects remain acce
       }
       return response(reply('Ready.'), stream)
     })
-    const write = {id: 'write_file', version: '1', tool: {definition: {name: 'write_file', description: 'Write', input: {type: 'object' as const, additionalProperties: false}},
+    const write = {id: "computer.write_text", version: '1', tool: {definition: {name: "computer.write_text", description: 'Write', input: {type: 'object' as const, additionalProperties: false}},
       async execute() {writes++; return {isError: false, content: 'saved once'}}}}
-    const program = parseRoutine(`---\nname: author\ndescription: Author\nmodel: {select: {operation: generation, interaction: ${stream ? 'stream' : 'request'}}}\ntools: [write_file]\n---\nSave once and report.`)
-    const routine = composeRoutines([program], catalog, [write], [...catalog.bindings.map(b => b.id), 'write_file']).routines[0]!
+    const program = parseRoutine(`---\nname: author\ndescription: Author\nmodel: {select: {operation: generation, interaction: ${stream ? 'stream' : 'request'}}}\ntools: [computer.write_text]\n---\nSave once and report.`)
+    const routine = composeRoutines([program], catalog, [write], [...catalog.bindings.map(b => b.id), "computer.write_text"]).routines[0]!
     const c = await setup([...catalog.bindings, write, routine.binding])
     t.after(() => c.control.close())
     const id = await c.control.start('author', 'Work', routine.permissions, limits)
@@ -151,14 +152,14 @@ test('native argument type errors still come from Control and feed back without 
   let writes = 0
   const requests: any[] = []
   const catalog = models(source, { openrouter: 'test-key' }, async (_url, init) => {
-    requests.push(JSON.parse(String(init?.body)))
-    return Response.json(requests.length === 1 ? reply(null, [{ id: 'bad', type: 'function', function: { name: 'write_file', arguments: '{"content":null}' } }]) : reply('Stopped.'))
+    const body = JSON.parse(String(init?.body)); requests.push(body)
+    return Response.json(requests.length === 1 ? reply(null, [{ id: 'bad', type: 'function', function: { name: offeredTools(body.tools.map((item: any) => item.function.name)).name('computer.write_text'), arguments: '{"content":null}' } }]) : reply('Stopped.'))
   })
-  const write = { id: 'write_file', version: '1', tool: { definition: { name: 'write_file', description: 'Write file',
+  const write = { id: "computer.write_text", version: '1', tool: { definition: { name: "computer.write_text", description: 'Write file',
     input: { type: 'object' as const, properties: { content: { type: 'string' as const } }, required: ['content'], additionalProperties: false } },
     async execute() { writes++; return { isError: false, content: '' } } } }
-  const program = parseRoutine('---\nname: author\ndescription: Test\nmodel: {provider: openrouter, id: minimax/minimax-m3}\ntools: [write_file]\n---\nUse the tool.')
-  const routine = composeRoutines([program], catalog, [write], [...catalog.bindings.map(b => b.id), 'write_file', 'author']).routines[0]!
+  const program = parseRoutine("---\nname: author\ndescription: Test\nmodel: {provider: openrouter, id: minimax/minimax-m3}\ntools: [computer.write_text]\n---\nUse the tool.")
+  const routine = composeRoutines([program], catalog, [write], [...catalog.bindings.map(b => b.id), "computer.write_text", 'author']).routines[0]!
   const c = await setup([...catalog.bindings, write, routine.binding])
   t.after(() => c.control.close())
   const id = await c.control.start('author', 'Write', routine.permissions, limits)

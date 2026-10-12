@@ -58,7 +58,7 @@ export async function presentationFixture(store: Store = new MemoryStore(), rend
       if (state === null) {
         if(Array.isArray(input) && input.length && input.every(item=>item && typeof item==='object' && 'surface' in item))
           return {state:input,consume:[],calls:[],updates:[{kind:'message',content:{presentation:input}}],result:{status:'completed',content:input}}
-        return {state: [], consume: [], calls: operations.map(operation=>({...operation,output:operation.target==='show_ui'})),again:true}
+        return {state: [], consume: [], calls: operations.map(operation=>({...operation,output:operation.target==="machine.ui.publish"})),again:true}
       }
       const collected = [...state as Json[], ...results.map(item => item.outcome.content)]
       return {state: collected, consume: results.map(item => item.id), calls: [], ...(collected.length === operations.length ? {
@@ -68,35 +68,35 @@ export async function presentationFixture(store: Store = new MemoryStore(), rend
   const machine = await compose(store, machine => {
     ui = new UIHost(machine, clock, renderers)
     return [publisher, ...ui.bindings,...instanceTools(machine,ui.instanceScope), ...stateTools(machine.state!, 'user')]
-  }, 2, {load: compositionLoader(new ModelCatalog([]), ['get_state', 'set_state', 'show_ui', 'unpublish_ui', 'get_instance_context'], code)})
+  }, 2, {load: compositionLoader(new ModelCatalog([]), ["machine.state.read", "machine.state.write", "machine.ui.publish", "machine.ui.unpublish", "machine.instance.read"], code)})
   const sources = [{path: 'save.md', content: `---
 name: save
 description: Save a note in durable machine state.
 language: javascript
 input: {type: string}
 output: {type: object}
-tools: [get_state, set_state]
+tools: [machine.state.read, machine.state.write]
 ---
-export default async function(input, tools) { const result=await tools.get_state({key:'ui-notes'}); return tools.set_state({key:'ui-notes',version:result.version,value:[...(result.value || []),input]}) }`}, {path: 'read_notes.md', content: `---
+export default async function(input, tools) { const result=await tools["machine.state.read"]({key:'ui-notes'}); return tools["machine.state.write"]({key:'ui-notes',version:result.version,value:[...(result.value || []),input]}) }`}, {path: 'read_notes.md', content: `---
 name: read_notes
 description: Read retained notes.
 language: javascript
 input: {type: 'null'}
 output: {type: object}
-tools: [get_state]
+tools: [machine.state.read]
 ---
-export default async function(input, tools) { return tools['get_state']({key:'ui-notes'}) }`}]
-  const root = await machine.prepare(buildComposition(sources, 'save', ['read_notes'], ['get_state', 'set_state'], [],
-    [{uri: 'file:///index.html', mimeType: 'text/html', blob: Buffer.from(html).toString('base64')}]), ['get_state', 'set_state'])
+export default async function(input, tools) { return tools['machine.state.read']({key:'ui-notes'}) }`}]
+  const root = await machine.prepare(buildComposition(sources, 'save', ['read_notes'], ["machine.state.read", "machine.state.write"], [],
+    [{uri: 'file:///index.html', mimeType: 'text/html', blob: Buffer.from(html).toString('base64')}]), ["machine.state.read", "machine.state.write"])
   const configuration = {title: 'Shared form', fallback: 'Save a note in the machine.', format:'html', document:html,
     actions: ['save', 'load'].map(name => ({name, root, entry: name === 'load' ? 'read_notes' : name, uses: 32, limits: {calls: 8, steps: 24, concurrency: 1, timeout: 30000}}))}
-  const publish = async (count = 1, permissions = ['show_ui', 'unpublish_ui', 'get_state', 'set_state']) => {
-    const executionId = await machine.start('publisher', Array.from({length: count}, () => ({target: 'show_ui', args: configuration})), permissions,
+  const publish = async (count = 1, permissions = ["machine.ui.publish", "machine.ui.unpublish", "machine.state.read", "machine.state.write"]) => {
+    const executionId = await machine.start('publisher', Array.from({length: count}, () => ({target: "machine.ui.publish", args: configuration})), permissions,
       {calls: 16, steps: 48, concurrency: 1, deadline: clock.now() + 30000})
     const outcome = await machine.run(executionId)
     if (outcome.status !== 'completed') throw new Error(JSON.stringify(outcome))
     return {executionId, sources: outcome.content as readonly SurfaceReference[]}
   }
-  return {machine, ui, root, clock, code, store, sources, configuration, publish, entry: {target: 'publisher', permissions: ['show_ui', 'unpublish_ui', 'get_state', 'set_state'], conversation: true as const},
+  return {machine, ui, root, clock, code, store, sources, configuration, publish, entry: {target: 'publisher', permissions: ["machine.ui.publish", "machine.ui.unpublish", "machine.state.read", "machine.state.write"], conversation: true as const},
     close: async () => {await ui.close(); await machine.close(); await code.close()}}
 }

@@ -99,21 +99,8 @@ export class ACPResource extends Resource {
       recover: (_args, call) => this.#recover(call.id)}}
   }
   get sessionBinding(): Binding {
-    return this.#sessionBinding(false)
-  }
-  get interactiveBinding(): Binding {
-    return this.#sessionBinding(true)
-  }
-  get connectedBinding(): Binding {
-    return this.#sessionBinding(true, true)
-  }
-  get operationalBinding(): Binding {
-    return this.#sessionBinding(true, true, true)
-  }
-  get delegatedBinding(): Binding {return this.#sessionBinding(true,true,true,true)}
-  get conversationBinding(): Binding {return this.#sessionBinding(true,true,true,true,true)}
-  #sessionBinding(interactive: boolean, connected = false, operating = false, delegated = false, attachments = false): Binding {
-    const name = this.component + (attachments ? '.converse' : delegated ? '.delegate' : operating ? '.operate' : connected ? '.connect' : interactive ? '.interact' : '.session')
+    const {interaction: interactive, authentication: connected, workspace: operating, tools: delegated, attachments} = this.#configuration.session
+    const name = this.component + '.session'
     const read=(args:unknown):SessionOperation=>{
       if(!delegated)return readSessionOperation(args)
       if(!isObject(args))throw new Error('ACP delegation requires captured Tool definitions')
@@ -122,7 +109,7 @@ export class ACPResource extends Resource {
     }
     const configuration = {type: 'array' as const, maxItems: 32, items: {type: 'object' as const, properties: {id: {type: 'string' as const},
       value: {oneOf: [{type: 'string' as const}, {type: 'boolean' as const}]}, declaration: {type: 'string' as const}}, required: ['id', 'value', 'declaration'], additionalProperties: false}}
-    return {id: name, version: address({implementation: attachments ? 'acp-attachments-v2-sdk-1.7.0-mcp-1.30.1' : delegated ? 'acp-delegation-v1-sdk-1.7.0-mcp-1.30.1' : operating ? 'acp-host-operations-v1-sdk-1.7.0' : connected ? 'acp-connected-v1-sdk-1.7.0' : interactive ? 'acp-interactive-v1-sdk-1.7.0' : 'acp-session-v1-sdk-1.7.0', resource: this.identity, computer: this.#computer.version,
+    return {id: name, version: address({implementation: 'acp-session-v2-sdk-1.7.0-mcp-1.30.1', resource: this.identity, computer: this.#computer.version,
       ...(attachments ? {workspace: this.#files?.version ?? null} : {}),
       ...(delegated ? {worker:address(readFileSync(new URL('../../adapters/mcp/delegation-worker.ts',import.meta.url),'utf8'))} : {})}),
       port: {input: true, output: true, limits: {messages: 1024, bytes: 12 * 1048576, pending: 32}},
@@ -135,8 +122,8 @@ export class ACPResource extends Resource {
             required: ['operation', 'session', 'revision', 'id', 'value'], additionalProperties: false},
         ] satisfies Schema[]).map(schema=>delegated ? {...schema,properties:{...schema.properties,tools:{type:'array' as const,items:{},maxItems:32}},required:[...schema.required,'tools']} : schema)}}, execute: (args, call) => {
           const request = read(args)
-          return this.#use('', request.session, call, request, interactive, connected, operating, attachments)
-        }, recover: (args, call) => this.#recover(call.id,connected ? read(args).session ?? call.id : undefined)}}
+          return this.#use('', request.session, call, request)
+        }, recover: (args, call) => this.#recover(call.id, read(args).session ?? call.id)}}
   }
   async #recover(id: string, session?: string): Promise<undefined> {
     // A surviving owner may be stopped, never asked to repeat its operation.
@@ -166,18 +153,21 @@ export class ACPResource extends Resource {
       return Promise.reject(new Error('ACP requires nonempty text up to 64 KiB and an optional exact Berry session ID'))
     return this.#use(args.text, args.session as string | undefined, call)
   }
-  #use(text: string, previous: string | undefined, call: Parameters<Tool['execute']>[1], request?: SessionOperation, interactive = false, connected = false, operating = false, attachments = false): Promise<ToolResult> {
+  #use(text: string, previous: string | undefined, call: Parameters<Tool['execute']>[1], request?: SessionOperation): Promise<ToolResult> {
     this.#lifetime.signal.throwIfAborted()
     if (!call.port || this.#uses.size >= 4 || this.#uses.has(call.id)) return Promise.reject(new Error('ACP requires a duplex call Port and an available turn slot'))
-    const work = this.#turn(text, previous, call, call.port, request, interactive, connected, operating, attachments)
+    const work = this.#turn(text, previous, call, call.port, request)
     this.#uses.set(call.id, work)
     void work.finally(() => this.#uses.delete(call.id)).catch(() => {})
     return work
   }
-  async #turn(text: string, previous: string | undefined, call: Parameters<Tool['execute']>[1], port: Port, request?: SessionOperation, interactive = false, connected = false, operating = false, attachments = false): Promise<ToolResult> {
+  async #turn(text: string, previous: string | undefined, call: Parameters<Tool['execute']>[1], port: Port, request?: SessionOperation): Promise<ToolResult> {
     const config = this.#configuration, session = previous ?? call.id
+    const connected = request !== undefined
+    const interactive = connected && config.session.interaction, authenticate = connected && config.session.authentication
+    const operating = connected && config.session.workspace, attachments = connected && config.session.attachments
     const embeddedBlob = this.#execution?.embeddedResources?.includes('blob') ?? true
-    const implementation = attachments ? this.conversationBinding.version : request?.tools ? this.delegatedBinding.version : operating ? this.operationalBinding.version : connected ? this.connectedBinding.version : interactive ? this.interactiveBinding.version : request ? this.sessionBinding.version : this.version
+    const implementation = request ? this.sessionBinding.version : this.version
     let metadata: SessionMetadata = {}
     let modeUpdates = 0
     const retainMetadata = (response: SessionMetadata) => {
@@ -430,7 +420,7 @@ export class ACPResource extends Resource {
         })
       if (interactive) app.onRequest('elicitation/create', async ({params,signal: requestSignal}) => {
         const scoped = 'sessionId' in params ? phase==='turn' && params.sessionId===native
-          : connected && phase==='setup' && ['authenticate','session/new'].includes(transport!.pendingRequest(params.requestId) ?? '')
+          : authenticate && phase==='setup' && ['authenticate','session/new'].includes(transport!.pendingRequest(params.requestId) ?? '')
         if (failed || cancelling || signal.aborted || permission || !scoped || ++interactions>16)
           throw RequestError.invalidParams('Elicitation requires the active native session and an available interaction slot')
         let presentation
@@ -489,7 +479,7 @@ export class ACPResource extends Resource {
       operation = 'initialize protocol'
       const initialize=()=>connection!.agent.request('initialize', {protocolVersion: PROTOCOL_VERSION,
         clientInfo: {name: 'Berry', version: '1'}, clientCapabilities: request ? {session: {configOptions: {boolean: {}}},...(interactive ? {elicitation:{form:{},url:{}}} : {}),
-          ...(connected && this.#clock ? {auth:{terminal:true}} : {}),...(textAccess ? {fs:{readTextFile:true,writeTextFile:true}} : {}),...(terminalAccess ? {terminal:true} : {})} : {}})
+          ...(authenticate && this.#clock ? {auth:{terminal:true}} : {}),...(textAccess ? {fs:{readTextFile:true,writeTextFile:true}} : {}),...(terminalAccess ? {terminal:true} : {})} : {}})
       let initialized = app.initialized ?? await initialize()
       if (interactive && initialized.agentInfo?.name) agentTitle=initialized.agentInfo.name.slice(0,256)
       await emit(app.initialized ? {type:'acp.reused',session} : {type:'acp.initialized',native:immutable(connected ? authenticationObservation(initialized) : initialized) as Json})
@@ -544,7 +534,7 @@ export class ACPResource extends Resource {
         let opened
         try {opened = await connection.agent.request('session/new', {cwd, mcpServers})}
         catch (error) {
-          if (!connected || !(error instanceof RequestError) || error.code!==RequestError.authRequired().code) throw error
+          if (!authenticate || !(error instanceof RequestError) || error.code!==RequestError.authRequired().code) throw error
           // The explicit setup refusal precedes any native session or prompt.
           // Login is a separate user choice, not an inference retry policy.
           opening=false

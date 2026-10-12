@@ -58,7 +58,7 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
   assert.ok(!fixture.machine.executions.some(execution => execution.rootId === work.rootId && execution.target.definition.name === 'task'))
   assert.equal(fixture.machine.executions.filter(execution => execution.target.definition.name === 'develop').length, 1,
     'One invocation moves through develop, verify and evaluate; no sibling work is started')
-  assert.deepEqual(fixture.machine.inspect(work.id).calls.slice(-2).map(call => call.target?.definition.name), ['classify', 'install_agent'],
+  assert.deepEqual(fixture.machine.inspect(work.id).calls.slice(-2).map(call => call.target?.definition.name), ['classify', "machine.package.select"],
     'The accepted delivery classification is followed by exactly one recorded installation')
   await client.refreshAgents()
   const first = client.snapshot().agents!.find(agent => agent.name === 'notebook')!
@@ -84,7 +84,7 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
   const revisionWork = fixture.machine.executions.findLast(execution => execution.target.definition.name === 'develop')!
   assert.notEqual(revisionWork.id, work.id)
   assert.deepEqual(await fixture.machine.value(revisionWork.input!), {goal: 'Revise the notebook prefix.'})
-  const inherited = fixture.machine.inspect(revisionWork.id).calls.find(call => call.target?.definition.name === 'get_context')!.outcome!.content as any
+  const inherited = fixture.machine.inspect(revisionWork.id).calls.find(call => call.target?.definition.name === "machine.context.read")!.outcome!.content as any
   assert.ok(JSON.stringify(inherited).includes('Revise the notebook prefix.'))
   const priorRoot = candidate.root
   assert.ok(JSON.stringify(inherited).includes(priorRoot), 'The earlier installation receipt remains available through the ordinary context reader')

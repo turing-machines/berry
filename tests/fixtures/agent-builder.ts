@@ -10,7 +10,7 @@ import {buildFile} from '../../composition/build.ts'
 import {Host} from '../../composition/host.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
 import {setTimeout as delay} from 'node:timers/promises'
-import {modelCalls} from './model-calls.ts'
+import {modelCalls, offeredTools} from './model-calls.ts'
 import type {Json} from '../../machine/memory/value.ts'
 import type {CodeRuntime} from '../../machine/code.ts'
 import {testLog} from '../diagnostics.ts'
@@ -57,9 +57,10 @@ export async function builderMachine(t: Pick<TestContext, 'after'>, script: Scri
           }))})
       }
       const names: string[] = (request.tools ?? []).map((tool: any) => tool.function.name)
-      const role: Role = names.includes('develop') ? 'agent_builder' : names.includes('build_agent') ? 'develop'
-        : names.includes('browser_take_screenshot') ? 'verify' : 'conclude'
-      assert.ok(!names.includes('install_agent'), 'No model is offered installation: ' + role)
+      const offered = offeredTools(names)
+      const role: Role = offered.has('develop') ? 'agent_builder' : offered.has("machine.package.build") ? 'develop'
+        : offered.has("browser.take_screenshot") ? 'verify' : 'conclude'
+      assert.ok(!offered.has("machine.package.select"), 'No model is offered installation: ' + role)
       // Runtime observations accompany every request; the script reads the exchange itself.
       const {messages, pending} = modelCalls(request.messages.filter((message: any) =>
         !(typeof message.content === 'string' && message.content.startsWith('Execution budget'))))
@@ -88,7 +89,7 @@ export async function builderMachine(t: Pick<TestContext, 'after'>, script: Scri
       const message = 'answer' in reply
         ? {role: 'assistant', content: typeof reply.answer === 'string' ? reply.answer : JSON.stringify(reply.answer)}
         : {role: 'assistant', content: reply.say ?? null, tool_calls: [{index: 0, id: 'call-' + seen.length, type: 'function',
-          function: {name: reply.call, arguments: JSON.stringify(reply.args ?? {})}}]}
+          function: {name: offered.name(reply.call), arguments: JSON.stringify(reply.args ?? {})}}]}
       const finish_reason = 'answer' in reply ? 'stop' : 'tool_calls', usage = {prompt_tokens: 100, completion_tokens: 10}
       if (!request.stream) return Response.json({choices: [{finish_reason, message}], usage})
       return new Response(`data: ${JSON.stringify({id: 'fixture', choices: [{index: 0, delta: message, finish_reason}], usage})}\n\ndata: [DONE]\n\n`,
@@ -135,7 +136,7 @@ export async function builderMachine(t: Pick<TestContext, 'after'>, script: Scri
     return machine.prepare(await buildFile(join(source, 'package.yaml')), [])
   }
   const installs = () => machine.executions.flatMap(execution => machine.inspect(execution.id).calls)
-    .filter(call => call.target?.definition.name === 'install_agent')
+    .filter(call => call.target?.definition.name === "machine.package.select")
   const schedules = host.channels(machine).find(resource => resource.name === 'schedules')!
   return {machine, builder, conversation, ask, sample, seen, installs, schedules, ui: host.channels(machine).find(resource => resource.name === 'ui')!, server, directory, limits:opened.assembly.limits}
 }

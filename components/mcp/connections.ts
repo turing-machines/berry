@@ -1,7 +1,7 @@
 import {address, type Json} from '../../machine/memory/value.ts'
 import type {Tool, ToolResult} from '../../machine/control/tool.ts'
 import type {Binding} from '../../machine/control/step.ts'
-import {validateInput} from '../../machine/control/tool-definition.ts'
+import {validateInput, type Schema, type ToolDefinition} from '../../machine/control/tool-definition.ts'
 import type {SecretResolver} from '../../machine/secrets.ts'
 import type {ProcessExecutor} from '../../machine/computer.ts'
 import {mcpConfiguration, mcpConfigurationSchema, mcpPolicy, type MCPConfiguration, type MCPOptions} from './configuration.ts'
@@ -15,7 +15,23 @@ export type {MCPConfiguration, MCPOptions} from './configuration.ts'
 type Connection = {configuration: MCPConfiguration; dynamic: boolean; resource?: MCPConnectionResource}
 type Input = CatalogQuery & {action: 'servers' | 'connect' | 'list' | 'describe' | 'call' | 'disconnect'; server?: string; configuration?: MCPConfiguration; arguments?: string}
 
-// One granted Tool admits configurations and serializes connection operations.
+const action = (name: Input['action'], properties: Record<string, Schema>, required: string[]): Schema => ({type:'object',
+  properties:{action:{const:name},...properties},required:['action',...required],additionalProperties:false})
+const server: Schema = {type:'string'}, catalog: Schema = {type:'string'}, remoteTool: Schema = {type:'string'}
+const gatewayInput: Schema = {oneOf:[
+  action('servers',{},[]),
+  action('list',{server,catalog,text:{type:'string',description:'Search Tool names, titles and descriptions; at most 256 bytes.'},
+    after:{type:'string',description:'Exact next value from the previous page. Keep text and catalog unchanged.'},
+    limit:{type:'integer',minimum:1,maximum:32,description:'Tool summaries per page; defaults to 16.'}},['server']),
+  action('describe',{server,catalog,tool:remoteTool},['server','catalog','tool']),
+  action('call',{server,catalog,tool:remoteTool,arguments:{type:'string',description:'Complete JSON object text matching the original remote schema. Use "{}" for no fields. Repeated member names are refused. Foreign $ref members remain text data, not machine graph references.'}},['server','catalog','tool','arguments']),
+]}
+const managementInput: Schema = {oneOf:[
+  action('connect',{configuration:mcpConfigurationSchema},['configuration']),
+  action('disconnect',{server},['server']),
+]}
+
+// Separate task and administration grants share one connection queue.
 // Each actual session owns its transport and catalog through MCPConnectionResource.
 export class MCPConnections {
   readonly #component: string
@@ -23,6 +39,7 @@ export class MCPConnections {
   get resources(): readonly MCPConnectionResource[] {return Object.freeze([...this.#connections.values()].flatMap(connection => connection.resource ? [connection.resource] : []))}
   readonly version: string
   readonly tool: Tool
+  readonly management: Tool
   readonly #connections = new Map<string, Connection>()
   readonly #policy: MCPOptions['connect']
   readonly #computer: ProcessExecutor | undefined
@@ -68,8 +85,7 @@ export class MCPConnections {
     const definition = {...this.tool.definition, name: id,
       description: 'Use only these host-granted MCP connections: ' + held.join(', ') + '. These are the exact server IDs: list the selected server with text matching the requested operation, then copy its exact catalog into describe and call. Use servers only when you need connection policy or state. Discovery preserves original schemas; arguments is complete JSON text. A changed catalog requires new discovery. Connection management is reserved to the host. A lost reply leaves uncertain effects; do not repeat the call merely to obtain a result.'
         + ' list returns bounded Tool summaries; search with text and continue with after plus the original catalog. describe with the exact catalog and tool returns its complete original schema before call.',
-      input: {...this.tool.definition.input!, properties: {...Object.fromEntries(Object.entries(this.tool.definition.input!.properties!).filter(([name]) => name !== 'configuration')),
-        action: {type: 'string' as const, enum: ['servers', 'list', 'describe', 'call']}}}}
+      input: gatewayInput}
     definition.description += ' The machine retries qualified transient reads within Control limits and retains original dispatch/results. Stateless HTTP access can reconnect with the same exact catalog and credential grant; uncertain effects are never resubmitted.'
     const execute: Tool['execute'] = async (args, call) => {
       validateInput(definition, args)
@@ -105,18 +121,12 @@ export class MCPConnections {
     this.#access = access; this.#readOnly = Object.freeze(Object.fromEntries(Object.entries(readOnly).map(([id, names]) => [id, Object.freeze([...names])])))
     if (!access?.content.retain) throw new Error('Recoverable MCP requires scoped Content retention')
     if (Object.keys(this.#readOnly).some(id => !this.#connections.has(id))) throw new Error('Read-only qualification requires an original configured MCP connection')
-    this.version = address({implementation: 'mcp-connections-v3', component, scope: owner.id ?? null, options, computer: computer?.version ?? null, secrets: secrets.version,
+    this.version = address({implementation: 'mcp-connections-v4', component, scope: owner.id ?? null, options, computer: computer?.version ?? null, secrets: secrets.version,
       readOnly: this.#readOnly})
-    const definition = {name: 'mcp', description: 'Use MCP servers through original Tool contracts. Start with servers, then list a server: it returns bounded summaries, permitted flags and a complete-catalog token. Search with text; continue using next as after and the same text/catalog. Use describe with catalog and tool for one complete original schema before call. arguments is complete JSON text. A changed catalog requires fresh discovery and a new choice. Login, descriptions and annotations grant no operations. A lost response leaves uncertain effects; do not replay. connect/disconnect require explicit host policy; no sampling, elicitation, automatic installation or remote UI authority is granted.',
-      input: {type: 'object' as const, properties: {action: {type: 'string' as const, enum: ['servers', 'connect', 'list', 'describe', 'call', 'disconnect']}, configuration: mcpConfigurationSchema,
-        text: {type: 'string' as const, description: 'Search Tool names, titles and descriptions; at most 256 bytes.'},
-        after: {type: 'string' as const, description: 'Exact next value from the previous page. Keep text and catalog unchanged.'},
-        limit: {type: 'integer' as const, minimum: 1, maximum: 32, description: 'Tool summaries per page; defaults to 16.'},
-        server: {type: 'string' as const}, catalog: {type: 'string' as const}, tool: {type: 'string' as const}, arguments: {type: 'string' as const, description: 'Complete JSON object text conforming to the listed inputSchema. Even an empty argument is "{}". Repeated member names are refused. JSON text keeps foreign $ref members as data rather than machine graph references.'}},
-      required: ['action'], additionalProperties: false}, output: {type: 'object' as const}}
-    definition.description += ' Control retries transient discovery and supplying-component-qualified reads. Original dispatch and replies are retained. Configured stateless HTTP connections recover against the same exact catalog and grant. Server annotations alone never authorize effect replay.'
-    this.tool = {definition, execute: async (args, call) => {
-      validateInput(definition, args)
+    const definition: ToolDefinition = {name: component + '.gateway', title: 'MCP tools', description: 'Use configured MCP servers through original Tool contracts. Start with servers, then list a server: it returns bounded summaries, permitted flags and a complete-catalog token. Search with text; continue using next as after and the same text/catalog. Use describe with catalog and tool for one complete original schema before call. arguments is complete JSON text. A changed catalog requires fresh discovery and a new choice. Login, descriptions and annotations grant no operations. A lost response leaves uncertain effects; do not replay. Connection administration requires its separate Tool and host policy. No sampling, elicitation, automatic installation or remote UI authority is granted. Control retries transient discovery and supplying-component-qualified reads. Original dispatch and replies are retained. Configured stateless HTTP connections recover against the same exact catalog and grant. Server annotations alone never authorize effect replay.',
+      input: gatewayInput, output: {type:'object'}}
+    const management: ToolDefinition = {name: component + '.manage', title: 'Manage MCP connections', description:'Connect or disconnect an MCP server under the host\'s explicit connection policy. This is separate from ordinary catalog discovery and Tool calling. connect requires a complete configuration and an unused server ID; disconnect closes only the identified connection. Admission may launch a process or contact a server. Lost responses leave uncertain effects; do not replay to obtain confirmation.',input:managementInput,output:{type:'object'}}
+    const execute: Tool['execute'] = async (args, call) => {
       const input = args as Input
       call.signal.throwIfAborted()
       if (this.#closed) return this.#refuse('MCP owner is closed; nothing was dispatched')
@@ -128,7 +138,7 @@ export class MCPConnections {
         catch (error) {return this.#refuse(error instanceof Error ? error.message : 'Invalid connection configuration')}
         if (!this.#policy?.transports.includes(proposed.transport) || proposed.tools.some(name => !this.#policy!.tools.includes('*') && !this.#policy!.tools.includes(name)))
           return this.#refuse('Connection is outside the host connect grant; no server was started or contacted. Read action:servers for permitted transports and tool names.')
-      } else if (input.configuration !== undefined) return this.#refuse('configuration belongs only to connect; existing connections cannot be changed in place')
+      }
       const id = proposed?.id ?? input.server ?? ''
       if (!id || !proposed && !this.#connections.has(id)) return this.#refuse('Unknown MCP server; use action:servers for available IDs and connection policy')
       if (this.#queued >= 8) return {...this.#refuse('MCP admission capacity reached; nothing was dispatched'),
@@ -184,8 +194,10 @@ export class MCPConnections {
       this.#tails.set(id, settled)
       void settled.then(() => {if (this.#tails.get(id) === settled) this.#tails.delete(id)})
       return tail
-    }}
-    this.tool = {...this.tool, recover: async (args, call) => {
+    }
+    this.management = {definition: management, execute: (args, call) => {validateInput(management,args); return execute(args,call)}}
+    this.tool = {definition, execute: (args, call) => {validateInput(definition,args); return execute(args,call)}, recover: async (args, call) => {
+      validateInput(definition,args)
       const input = args as Input
       if (input.action === 'servers' || input.action === 'call') return this.tool.execute(args, call)
       const connection = this.#connections.get(input.server ?? '')

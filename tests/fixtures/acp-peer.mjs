@@ -178,7 +178,7 @@ for await (const line of createInterface({input: process.stdin})) {
       update('Large native report retained');result(prompt,{stopReason:'end_turn'});continue
     }
     if(text==='berry-machine') {
-      const response=await mcp('tools/call',{name:'get_machine',arguments:{input:{query:{path:'$.machine.software.components',details:true}}}})
+      const response=await mcp('tools/call',{name:"machine.catalog.read",arguments:{input:{query:{path:'$.machine.software.components',details:true}}}})
       log({type:'machine-read',result:response.result,error:response.error})
       update(response.error ? 'Machine read refused' : response.result.content[0].text)
       result(prompt,{stopReason:'end_turn'})
@@ -199,14 +199,14 @@ for await (const line of createInterface({input: process.stdin})) {
       update(effect && !effect.isError ? 'Connected resource: ' + effect.parts[0].text : 'Resource call refused');
       result(prompt,{stopReason:'end_turn'});
     } else if(text==='berry-tool') {
-      const response=await mcp('tools/call',mcpNames.includes('read_text_file')
-        ? {name:'read_text_file',arguments:{input:{path:'acp-note.txt'}}} : {name:'echo',arguments:{input:'Native tool input'}})
+      const response=await mcp('tools/call',mcpNames.includes("computer.read_text")
+        ? {name:"computer.read_text",arguments:{input:{path:'acp-note.txt'}}} : {name:'echo',arguments:{input:'Native tool input'}})
       log({type:'mcp-result',result:response.result,error:response.error})
       update(response.error ? 'Berry tool refused' : 'Berry tool: '+response.result.content[0].text)
       result(prompt,{stopReason:'end_turn'})
     }
     else if(text==='berry-ui' || text==='berry-a2ui') {
-      const a2ui=text==='berry-a2ui',description=mcpTools.find(item=>item.name==='show_ui')?.description ?? ''
+      const a2ui=text==='berry-a2ui',description=mcpTools.find(item=>item.name==="machine.ui.publish")?.description ?? ''
       const guide=new RegExp((a2ui ? 'a2ui' : 'json-render')+': load\\(\\{from:"([^"]+)"\\}\\)').exec(description)
       if(!guide)throw new Error('No installed catalog advertised')
       const invoke=async(name,input)=>{
@@ -231,8 +231,8 @@ for await (const line of createInterface({input: process.stdin})) {
       }}}
       const root=/"root":"([^"]+)","entry":"a2ui_input"/.exec(description)?.[1]
       if(a2ui && !root)throw new Error('No prepared A2UI input handler advertised')
-      const source=await invoke('show_ui',{format:a2ui ? 'a2ui' : 'json-render',document,title:a2ui ? 'Native A2UI form' : 'Native catalog form',fallback:'Write and send a note',
-        actions:[{name:'reply',...(a2ui ? {root,entry:'a2ui_input'} : {tool:'send_instance_input'}),uses:1,access:{input:'instance'},limits:{calls:1,steps:4,concurrency:1,timeout:30000}}]})
+      const source=await invoke("machine.ui.publish",{format:a2ui ? 'a2ui' : 'json-render',document,title:a2ui ? 'Native A2UI form' : 'Native catalog form',fallback:'Write and send a note',
+        actions:[{name:'reply',...(a2ui ? {root,entry:'a2ui_input'} : {tool:"machine.instance.send"}),uses:1,access:{input:'instance'},limits:{calls:1,steps:4,concurrency:1,timeout:30000}}]})
       log({type:'catalog-ui',catalog:loaded.address,source})
       update('The native form is ready.');result(prompt,{stopReason:'end_turn'})
     }

@@ -5,7 +5,7 @@ import { developmentAccess } from '../composition/development.ts'
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildDirectory } from '../adapters/workspace/directory.ts'
-import { createHash } from 'node:crypto'
+import {offeredTools} from './fixtures/model-calls.ts'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -118,7 +118,7 @@ test('unprepared agent packages expose complete source and resource evidence wit
   }
   const instructions = 'Retain this entire instruction. '.repeat(400) + 'FINAL-INSTRUCTION', text = 'Resource evidence. '.repeat(400) + 'FINAL-RESOURCE'
   const agents = {reader: {title: 'Reader', description: 'Read retained evidence.', entry: 'technical_reader'}}
-  const built = await execute('build_agent', files.capture({kind: 'agent', name: 'test/reader', version: '1', ...agents.reader,
+  const built = await execute("machine.package.build", files.capture({kind: 'agent', name: 'test/reader', version: '1', ...agents.reader,
     sources: [source('technical_reader', instructions, 'tools: [missing_tool]\n'),
       {path: 'guide.md', content: '---\nname: guide\ndescription: Complete retained instructions.\n---\nOriginal guide body.'}],
     exports: ['guide'], resources: [
@@ -128,7 +128,7 @@ test('unprepared agent packages expose complete source and resource evidence wit
   assert.equal(built.isError, false, JSON.stringify(built.content))
   const root = (built.content as {root: string}).root
   const before = {revision: machine.revision, installations: machine.installations, selections: machine.selections, targets: machine.targets}
-  const inspected = await execute('inspect_agent', {target: root})
+  const inspected = await execute("machine.package.inspect", {root: root})
   assert.equal(inspected.isError, false, JSON.stringify(inspected.content))
   const result = inspected.content as {contentRoot: string; compositionRoot: string; package: {root: string; agents: typeof agents};
     preparations: unknown[]; composition: {exports: unknown[]}; sources: {definition: {name: string}; instructions?: string}[];
@@ -168,68 +168,79 @@ export default async function(input, tools) { return tools['private_child'](inpu
     return binding.tool.execute(args, {id: 'diagnostic', signal: new AbortController().signal})
   }
   assert.throws(() => new Endpoint(machine, clock, 'connection', {root: composition, entry: 'agent', limits: allowance}), /root is not prepared/)
-  const prepared = await execute('prepare_agent', {root: composition})
+  const prepared = await execute("machine.package.prepare", {root: composition})
   assert.equal(prepared.isError, false)
   const receipt = prepared.content as {root: string; compositionRoot: string; permissions: string[]}
   assert.equal(receipt.compositionRoot, composition)
   assert.deepEqual(receipt.permissions, ['model'])
+  const preparedSource = await execute("machine.preparation.inspect", {root: receipt.root})
+  assert.equal(preparedSource.isError, false)
+  assert.equal((preparedSource.content as any).root, receipt.root)
+  const wrongPrepared = await execute("machine.package.inspect", {root: receipt.root})
+  assert.equal(wrongPrepared.isError, true)
+  assert.match(JSON.stringify(wrongPrepared.content), /machine\.preparation\.inspect/)
+  assert.equal((await execute("machine.preparation.inspect", {root: composition})).isError, true)
+  assert.equal((await execute("machine.package.inspect", {target: composition})).isError, true,
+    'The removed polymorphic target schema is not an alias')
   assert.throws(() => new Endpoint(machine, clock, 'connection', {root: receipt.root, entry: 'missing', limits: allowance}), /missing is not exported/)
   assert.throws(() => new Endpoint(machine, clock, 'connection', {root: 'sha256:abc??', entry: 'agent', limits: allowance}), /Invalid recipient root/)
   const beforeLookup = machine.revision
-  const recovered = await execute('inspect_agent', {target: composition})
+  const recovered = await execute("machine.package.inspect", {root: composition})
   assert.equal(recovered.isError, false)
   assert.deepEqual((recovered.content as any).preparations.map((item: any) => item.root), [receipt.root])
   assert.equal((recovered.content as any).more, false)
-  const end = await execute('inspect_agent', {target: composition, after: (recovered.content as any).cursor})
+  const end = await execute("machine.package.inspect", {root: composition, after: (recovered.content as any).cursor})
   assert.deepEqual((end.content as any).preparations, [])
   assert.equal(machine.revision, beforeLookup, 'Looking up an exact content root must not prepare or run it')
   const revision = machine.revision
-  const changed = await execute('prepare_agent', {root: receipt.root, permissions: []})
+  const changed = await execute("machine.package.prepare", {root: receipt.root, permissions: []})
   assert.equal(changed.isError, true)
   assert.ok(JSON.stringify(changed.content).includes(composition))
   assert.match(JSON.stringify(changed.content), /Accepted permissions/)
   assert.equal(machine.revision, revision, 'diagnosing grant conflicts must not prepare another revision')
-  const wrongKind = await execute('inspect_agent', {target: 'service:example'})
+  const wrongKind = await execute("machine.package.inspect", {root: 'service:example'})
   assert.equal(wrongKind.isError, true)
-  assert.match(JSON.stringify(wrongKind.content), /inspect_services/)
+  assert.match(JSON.stringify(wrongKind.content), /Invalid content reference/)
   const endpoint = new Endpoint(machine, clock, 'owned-process', {root: receipt.root, entry: 'agent', limits: allowance})
   const accepted = await endpoint.accept({id: 'request', content: 'Process input'})
   await machine.run(accepted.executionId)
-  const inspected = await execute('inspect_agent', {target: accepted.executionId})
+  const inspected = await execute("machine.execution.observe", {execution: accepted.executionId})
   assert.equal(inspected.isError, false, JSON.stringify(inspected))
   assert.equal((inspected.content as any).root, receipt.root)
   assert.equal((inspected.content as any).input, 'Process input')
   assert.equal((inspected.content as any).outcome.status, 'completed')
   const childId = machine.inspect(accepted.executionId).calls[0]!.childId!
   assert.ok(childId)
-  const child = await execute('inspect_agent', {target: childId})
+  const child = await execute("machine.execution.observe", {execution: childId})
   assert.equal(child.isError, false, JSON.stringify(child))
   assert.equal((child.content as any).root, receipt.root)
   assert.equal((child.content as any).outcome.status, 'completed')
   assert.equal((child.content as any).input, 'Process input')
   const beforeGuess = machine.revision
-  const guessed = await execute('inspect_agent', {target: `${machine.id}/execution/999999`})
+  const guessed = await execute("machine.execution.observe", {execution: `${machine.id}/execution/999999`})
   assert.equal(guessed.isError, true)
   assert.match(JSON.stringify(guessed.content), /Unknown execution.*calls\[\]\.childId.*opaque/)
   assert.equal(machine.revision, beforeGuess)
-  const denied = new Development(developmentAccess(machine), [], allowance, clock, undefined, builds.files).bindings.find(item => item.id === 'inspect_agent')!
+  const denied = new Development(developmentAccess(machine), [], allowance, clock, undefined, builds.files).bindings.find(item => item.id === "machine.package.inspect")!
   assert.ok('tool' in denied)
   // Retained sources are readable content; the preparations outside the grant stay undisclosed.
-  const deniedLookup = await denied.tool.execute({target: composition}, {id: 'denied', signal: new AbortController().signal})
+  const deniedLookup = await denied.tool.execute({root: composition}, {id: 'denied', signal: new AbortController().signal})
   assert.equal(deniedLookup.isError, false)
   assert.deepEqual((deniedLookup.content as {preparations: unknown[]}).preparations, [])
   assert.ok(!JSON.stringify(deniedLookup.content).includes(receipt.root), 'Preparation discovery retains the same grant boundary')
-  const refusal = await denied.tool.execute({target: accepted.executionId}, {id: 'denied', signal: new AbortController().signal})
+  const deniedExecution = new Development(developmentAccess(machine), [], allowance, clock, undefined, builds.files).bindings.find(item => item.id === "machine.execution.observe")!
+  assert.ok('tool' in deniedExecution)
+  const refusal = await deniedExecution.tool.execute({execution: accepted.executionId}, {id: 'denied', signal: new AbortController().signal})
   assert.equal(refusal.isError, true)
   assert.match(JSON.stringify(refusal.content), /outside the development grant/)
-  const refusedChild = await denied.tool.execute({target: childId}, {id: 'denied', signal: new AbortController().signal})
+  const refusedChild = await deniedExecution.tool.execute({execution: childId}, {id: 'denied', signal: new AbortController().signal})
   assert.equal(refusedChild.isError, true)
   assert.match(JSON.stringify(refusedChild.content), /outside the development grant/)
   const direct = await machine.invoke(receipt.root, 'agent', 'Direct input', limits, 'arbitrary-transport-receipt')
   await machine.run(direct)
-  assert.equal((await execute('inspect_agent', {target: direct})).isError, false,
+  assert.equal((await execute("machine.execution.observe", {execution: direct})).isError, false,
     'Inspection depends on exact prepared exports and grants, not the request ID spelling')
-  assert.equal((await denied.tool.execute({target: direct}, {id: 'denied', signal: new AbortController().signal})).isError, true)
+  assert.equal((await deniedExecution.tool.execute({execution: direct}, {id: 'denied', signal: new AbortController().signal})).isError, true)
 })
 
 test('review inspection projects retained output bytes without changing arguments, artifacts or ordinary inspection', async t => {
@@ -260,9 +271,9 @@ export default async function(input, tools) { return tools['echo'](input) }`}
   const root = await machine.prepare(buildComposition([source, wrapper], 'entry'), [])
   const allowance = {calls: 8, steps: 16, concurrency: 1, timeout: 10000}
   const tools = new Development(developmentAccess(machine), [], allowance, clock, undefined, builds.files).bindings
-  const inspect = tools.find(binding => binding.id === 'inspect_agent')!
+  const inspect = tools.find(binding => binding.id === "machine.execution.observe")!
   assert.ok('tool' in inspect)
-  const read = (target: string, evidence = false) => inspect.tool.execute({target, evidence}, {id:'read', signal:new AbortController().signal})
+  const read = (target: string, evidence = false) => inspect.tool.execute({execution: target, evidence}, {id:'read', signal:new AbortController().signal})
   const endpoint = new Endpoint(machine, clock, 'process', {root, entry:'entry', limits:allowance})
   const {executionId} = await endpoint.accept({id:'one', content:payload})
   await machine.run(executionId)
@@ -278,11 +289,16 @@ export default async function(input, tools) { return tools['echo'](input) }`}
   assert.match(projected.image_data_url, /not interpreted or verified as media/)
   assert.deepEqual((review.content as any).calls[0].outcome.content, projected)
   assert.deepEqual((review.content as any).calls[0].args, projected, 'Inspected call arguments use the same observation projection')
-  const automatic = await inspect.tool.execute({target:executionId}, {id:'read', signal:new AbortController().signal})
+  const automatic = await inspect.tool.execute({execution:executionId}, {id:'read', signal:new AbortController().signal})
   assert.deepEqual(automatic, review, 'Projection works without an opt-in')
   assert.deepEqual(await machine.value(machine.inspect(executionId).input!), payload, 'Accepted invocation stays exact')
   assert.deepEqual(await read(executionId), full, 'Projection does not mutate recorded work')
-  assert.deepEqual(await read(root, true), await read(root), 'Source inspection remains exact')
+  const preparation = tools.find(binding => binding.id === "machine.preparation.inspect")!
+  assert.ok('tool' in preparation)
+  const inspected = await preparation.tool.execute({root}, {id: 'source', signal: new AbortController().signal})
+  assert.equal(inspected.isError, false)
+  assert.deepEqual((inspected.content as any).sources.map((item: any) => item.definition.name).sort(), ['echo', 'entry'])
+  assert.equal((await read(root)).isError, true, 'Execution observation never guesses a preparation subject')
 })
 
 test('missing or changed resources isolate an installation, preserve history, and recover when restored', async t => {
@@ -311,7 +327,7 @@ export default function(input) { return 'Healthy' }
     assert.equal(reopened.installations.find(item => item.root === old)!.available, false)
     assert.equal(reopened.installations.find(item => item.root === healthy)!.available, true)
     const prepare = new Development(developmentAccess(reopened), ['model'],
-      {calls: 4, steps: 6, concurrency: 1, timeout: 60000}, new TestClock(), undefined, builds.files).bindings.find(binding => binding.id === 'prepare_agent')!
+      {calls: 4, steps: 6, concurrency: 1, timeout: 60000}, new TestClock(), undefined, builds.files).bindings.find(binding => binding.id === "machine.package.prepare")!
     assert.ok('tool' in prepare)
     const refused = await prepare.tool.execute({root: old}, {id: 'unavailable-prepare', signal: new AbortController().signal})
     assert.equal(refused.isError, true, 'preparation cannot present an unavailable retained binding as ready')
@@ -562,8 +578,10 @@ test('one portable composition binds independently to two catalogs and never imp
 test('an agent builds, starts and opens uninstalled work through ordinary calls, then installs it separately', async t => {
   const work = source('created', 'Created agent result.')
   const m = model(input => {
+    const offered = offeredTools(input.tools.map(tool => tool.name))
+    const invoke = (name: string, args: Json) => call(offered.name(name), args)
     if (input.instructions === work.content.split('---\n').at(-1)) return answer('Created agent result.')
-    if (!input.turns.length) return call('build_agent', builds.capture({
+    if (!input.turns.length) return invoke("machine.package.build", builds.capture({
       sources: [{ ...work, content: work.content.replace('description: Installation witness\n', '') }], entry: 'created',
     }))
     const last = input.turns.findLast(turn => turn.results.length)!
@@ -571,14 +589,14 @@ test('an agent builds, starts and opens uninstalled work through ordinary calls,
     if(received.status === 'accepted') return answer('Waiting for accepted work')
     const result = received.content as Record<string, Json>
     const name = last.response.calls[0]!.name
-    if (name === 'build_agent') {
+    if (offered.is(name, "machine.package.build")) {
       if (received.status === 'failed') {
         assert.match(String(result.error), /created.md: Tool description is required and must be a string/)
-        return call('build_agent', builds.capture({ sources: [work], entry: 'created' }))
+        return invoke("machine.package.build", builds.capture({ sources: [work], entry: 'created' }))
       }
-      return call('start_agent', { root: result.root!, entry: 'created', input: 'Test it.', open: true })
+      return invoke("machine.package.start", { root: result.root!, entry: 'created', input: 'Test it.', open: true })
     }
-    if (name === 'start_agent' || !result.outcome) return call('inspect_agent', { target: result.executionId! })
+    if (offered.is(name, "machine.package.start") || !result.outcome) return invoke("machine.execution.observe", { execution: result.executionId! })
     return answer('Verified created agent: ' + (result.outcome as { content: string }).content)
   })
   const path = join(directory(), 'state.sqlite'), clock = new TestClock()
@@ -606,12 +624,12 @@ test('an agent builds, starts and opens uninstalled work through ordinary calls,
   assert.equal(started[0]!.outcome?.status, 'completed')
   assert.deepEqual(started[0]!.permissions, ['model'])
   assert.equal((await agents.instances()).items.find(item => item.id === started[0]!.id)?.name, 'created')
-  assert.equal(machine.inspect(id).calls.some(call => ['prepare_agent', 'install_agent'].includes(call.target?.id ?? '')), false)
-  assert.ok(machine.inspect(id).calls.some(call => call.target?.id === 'build_agent' && call.dispatched))
+  assert.equal(machine.inspect(id).calls.some(call => ["machine.package.prepare", "machine.package.select"].includes(call.target?.id ?? '')), false)
+  assert.ok(machine.inspect(id).calls.some(call => call.target?.id === "machine.package.build" && call.dispatched))
   const before = machine.revision
-  const start = tools(machine).find(binding => binding.id === 'start_agent')!
+  const start = tools(machine).find(binding => binding.id === "machine.package.start")!
   assert.ok('tool' in start)
-  const startCall = machine.inspect(id).calls.find(call => call.target?.id === 'start_agent')!
+  const startCall = machine.inspect(id).calls.find(call => call.target?.id === "machine.package.start")!
   const repeated = await start.tool.execute(await machine.value(startCall.args!), { id: startCall.id, signal: new AbortController().signal })
   assert.equal(repeated.isError, false)
   assert.equal((repeated.content as {executionId: string}).executionId, started[0]!.id)
@@ -632,7 +650,7 @@ test('an agent builds, starts and opens uninstalled work through ordinary calls,
   const reopenedAgents = new Agents(reopened, configuration, clock)
   assert.equal((await reopenedAgents.instances()).items[0]!.id, started[0]!.id)
   assert.equal(reopenedAgents.list().some(agent => agent.name === 'created'), false)
-  const install = tools(reopened).find(binding => binding.id === 'install_agent')!
+  const install = tools(reopened).find(binding => binding.id === "machine.package.select")!
   assert.ok('tool' in install)
   const installed = await install.tool.execute({id: 'created', version: 0, root: created.root}, {id: 'publish-created', signal: new AbortController().signal})
   assert.equal(installed.isError, false)
@@ -647,7 +665,7 @@ test('an agent builds, starts and opens uninstalled work through ordinary calls,
   assert.equal(reopened.selections.some(item => item.id === 'created-content'), false, 'a refused selection records nothing')
   // A position that may not install settles its selection with the same rules and no effect. A builder
   // with no such act spent a dozen turns on substitute calls while intending install_agent.
-  const check = tools(reopened).find(binding => binding.id === 'check_installation')!
+  const check = tools(reopened).find(binding => binding.id === "machine.package.check")!
   assert.ok('tool' in check)
   const checking = (args: Record<string, Json>, id: string) => check.tool.execute(args, {id, signal: new AbortController().signal})
   const selectedBefore = JSON.stringify(reopened.selections)
@@ -670,20 +688,20 @@ test('an agent builds, starts and opens uninstalled work through ordinary calls,
   assert.equal(reopenedAgents.list().filter(agent => agent.name === 'created').length, 1)
   assert.equal(reopenedAgents.list().filter(agent => agent.name === 'created').length, 1)
   // An address that is no composition root is refused with the kinds that are, before any effect.
-  const restart = tools(reopened).find(binding => binding.id === 'start_agent')!
+  const restart = tools(reopened).find(binding => binding.id === "machine.package.start")!
   assert.ok('tool' in restart)
   const unknown = await restart.tool.execute({root: 'sha256:' + 'e'.repeat(64), entry: 'created'}, {id: 'start-unknown', signal: new AbortController().signal})
   assert.equal(unknown.isError, true)
-  assert.match(JSON.stringify(unknown.content), /No retained composition at sha256:e+\. .*content root returned by build_agent.*nothing was prepared or started/)
+  assert.match(JSON.stringify(unknown.content), /No retained composition at sha256:e+\. .*content root returned by machine\.package\.build.*nothing was prepared or started/)
   // An entry that the root does not export is refused with the exports it has.
   const missing = await callTool(reopened, restart, {root: created.root, entry: 'internal_step'})
   assert.equal(missing.isError, true)
   assert.match(JSON.stringify(missing.content), /Unknown installed export: \\"internal_step\\"\. Public exports of this prepared root: created\. A routine that is not exported/)
   // A build root that nobody prepared is readable composition content: its sources are shown, nothing is bound.
-  const inspect = tools(reopened).find(binding => binding.id === 'inspect_agent')!
+  const inspect = tools(reopened).find(binding => binding.id === "machine.package.inspect")!
   assert.ok('tool' in inspect)
   const unprepared = await reopened.admit(buildComposition([source('unprepared', 'Never prepared.')], 'unprepared'))
-  const shown = await inspect.tool.execute({target: unprepared}, {id: 'inspect-content', signal: new AbortController().signal})
+  const shown = await inspect.tool.execute({root: unprepared}, {id: 'inspect-content', signal: new AbortController().signal})
   assert.equal(shown.isError, false, JSON.stringify(shown.content))
   const result = shown.content as {contentRoot: string; preparations: unknown[]; sources: {address: string; definition: {name: string}}[]; notice: string}
   assert.equal(result.contentRoot, unprepared)
@@ -691,29 +709,25 @@ test('an agent builds, starts and opens uninstalled work through ordinary calls,
   assert.deepEqual(result.sources.map(item => item.definition.name), ['unprepared'])
   assert.match(result.notice, /no accepted preparation/)
   assert.equal(reopened.installations.length, 2, 'Inspection prepared nothing')
-  const absent = await inspect.tool.execute({target: 'sha256:' + 'f'.repeat(64)}, {id: 'inspect-absent', signal: new AbortController().signal})
+  const absent = await inspect.tool.execute({root: 'sha256:' + 'f'.repeat(64)}, {id: 'inspect-absent', signal: new AbortController().signal})
   assert.equal(absent.isError, true)
   assert.match(JSON.stringify(absent.content), /not a retained composition root/)
-  // A service's program root is a retained directory: an observer asked for it to compare what runs with the
-  // workspace files and was refused. Its files are listed with sizes and digests; nothing is prepared.
+  // A directory snapshot is a different subject; package inspection cannot
+  // substitute for the computer's explicitly granted directory reader.
   const program = await reopened.admit(buildDirectory({type: 'directory', children: [
     {name: 'public', value: {type: 'directory', children: [{name: 'app.js', value: {type: 'file', blob: Buffer.from('render()').toString('base64'), executable: false}}]}},
     {name: 'server.mjs', value: {type: 'file', blob: Buffer.from('listen(4180)').toString('base64'), executable: false}}]}))
-  const listed = await inspect.tool.execute({target: program}, {id: 'inspect-directory', signal: new AbortController().signal})
-  assert.equal(listed.isError, false, JSON.stringify(listed.content))
-  const listing = listed.content as {directoryRoot: string; files: {path: string; bytes: number; sha256: string}[]; notice: string}
-  assert.deepEqual({root: listing.directoryRoot, files: listing.files}, {root: program, files: [
-    {path: 'public/app.js', bytes: 8, sha256: createHash('sha256').update('render()').digest('hex')},
-    {path: 'server.mjs', bytes: 12, sha256: createHash('sha256').update('listen(4180)').digest('hex')}]})
-  assert.match(listing.notice, /retained directory snapshot/)
+  const listed = await inspect.tool.execute({root: program}, {id: 'inspect-directory', signal: new AbortController().signal})
+  assert.equal(listed.isError, true)
+  assert.match(JSON.stringify(listed.content), /not a retained composition root/)
   assert.equal(reopened.installations.length, 2, 'Inspection prepared nothing')
   // An observer once inspected the routine-graph prefix of an export target; the refusal names the prepared root.
   const graph = created.installation.exports[0]!.target.split('/')[0]!
-  const prefix = await inspect.tool.execute({target: graph}, {id: 'inspect-prefix', signal: new AbortController().signal})
+  const prefix = await inspect.tool.execute({root: graph}, {id: 'inspect-prefix', signal: new AbortController().signal})
   assert.equal(prefix.isError, true)
   assert.ok(JSON.stringify(prefix.content).includes(`inspect the prepared root instead: ${created.root}`), JSON.stringify(prefix.content))
   // An explicit grant list without the routine's model connection says what the list did and how to repair it.
-  const reprepare = tools(reopened).find(binding => binding.id === 'prepare_agent')!
+  const reprepare = tools(reopened).find(binding => binding.id === "machine.package.prepare")!
   assert.ok('tool' in reprepare)
   const narrowed = await reprepare.tool.execute({root: created.installation.composition.$ref, permissions: []}, {id: 'prepare-narrowed', signal: new AbortController().signal})
   assert.equal(narrowed.isError, true)
@@ -746,26 +760,26 @@ test('inspection waits for dispatched IO, returns its trace, and aborts without 
   const execute = (name: string, args: Json, signal = new AbortController().signal) => {
     const binding = tools.find(binding => binding.id === name)!
     assert.ok('tool' in binding)
-    return name === 'start_agent' ? callTool(machine, binding, args) : binding.tool.execute(args, { id: 'inspection-test', signal })
+    return name === "machine.package.start" ? callTool(machine, binding, args) : binding.tool.execute(args, { id: 'inspection-test', signal })
   }
   clock.time = Date.now()
-  const started = (await execute('start_agent', { root, entry: 'agent' })).content as { executionId: string }
+  const started = (await execute("machine.package.start", { root, entry: 'agent' })).content as { executionId: string }
   const running = machine.run(started.executionId)
   await entered.promise
   const abort = new AbortController()
-  const interrupted = execute('inspect_agent', { target: started.executionId }, abort.signal)
+  const interrupted = execute("machine.execution.observe", { execution: started.executionId }, abort.signal)
   await paused.promise
   abort.abort()
   assert.equal((await interrupted).isError, true)
   assert.equal(machine.inspect(started.executionId).outcome, null)
   let returned = false
-  const observed = execute('inspect_agent', { target: started.executionId }).then(value => { returned = true; return value })
+  const observed = execute("machine.execution.observe", { execution: started.executionId }).then(value => { returned = true; return value })
   await new Promise(resolve => setTimeout(resolve, 20))
   assert.equal(returned, false, 'A pending inference is observed without another model poll')
   release.resolve()
   await running
   const report = (await observed).content as { outcome: { content: string }; calls: { name: string; status: string }[] }
-  const final = (await execute('inspect_agent', { target: started.executionId })).content as { outcome: { content: string } }
+  const final = (await execute("machine.execution.observe", { execution: started.executionId })).content as { outcome: { content: string } }
   assert.equal(final.outcome.content, 'Observed result')
   assert.deepEqual(report.calls.map(call => [call.name, call.status]), [['generate', 'completed']])
   assert.equal(m.requests.length, 1)
@@ -802,22 +816,22 @@ export default function(input) { return input*2 }
   const execute = (name: string, args: Json) => {
     const binding = tools.find(binding => binding.id === name)!
     assert.ok('tool' in binding)
-    return name === 'start_agent' ? callTool(machine, binding, args) : binding.tool.execute(args, {id:`typed-start-${++sequence}`,signal:new AbortController().signal})
+    return name === "machine.package.start" ? callTool(machine, binding, args) : binding.tool.execute(args, {id:`typed-start-${++sequence}`,signal:new AbortController().signal})
   }
-  const invalid = await execute('build_agent', builds.capture({sources:[{...sources[0]!,content:sources[0]!.content.replace('Forward a typed argument.', 'Forward: a typed argument.')}], entry:'main'}))
+  const invalid = await execute("machine.package.build", builds.capture({sources:[{...sources[0]!,content:sources[0]!.content.replace('Forward a typed argument.', 'Forward: a typed argument.')}], entry:'main'}))
   assert.equal(invalid.isError, true)
   assert.match(JSON.stringify(invalid.content), /main.md: Invalid native source YAML:.*line 2, column/)
   const root = await machine.prepare(buildComposition(sources, 'main'), [])
   const before = machine.executions.length
-  const rejected = await execute('start_agent', {root,entry:'main',input:{count:'wrong'}})
+  const rejected = await execute("machine.package.start", {root,entry:'main',input:{count:'wrong'}})
   assert.equal(rejected.isError, true)
   assert.match(JSON.stringify(rejected.content), /\$\.count: expected integer/)
   assert.equal(machine.executions.length, before + 1, 'Only the refused caller is recorded; no recipient starts')
-  const start = await execute('start_agent', {root,entry:'main',input:{count:21}})
+  const start = await execute("machine.package.start", {root,entry:'main',input:{count:21}})
   assert.equal(start.isError, false)
   const id = (start.content as {executionId:string}).executionId
   assert.deepEqual(await machine.run(id), {status:'completed',content:42})
-  const inspected = await execute('inspect_agent', {target:id})
+  const inspected = await execute("machine.execution.observe", {execution: id})
   const result = inspected.content as {input:Json; calls:{args:Json; outcome:Json}[]}
   assert.deepEqual(result.input, {count:21})
   assert.equal(result.calls[0]!.args, 21)
@@ -848,12 +862,12 @@ export default async function(input, tools) { await Promise.all([tools.first(),t
   const execute = async (name: string, args: Json) => {
     const binding = tools.find(binding => binding.id === name)!
     assert.ok('tool' in binding)
-    return name === 'start_agent' ? callTool(machine, binding, args) : binding.tool.execute(args, { id: 'parallel-inspection', signal: new AbortController().signal })
+    return name === "machine.package.start" ? callTool(machine, binding, args) : binding.tool.execute(args, { id: 'parallel-inspection', signal: new AbortController().signal })
   }
-  const started = (await execute('start_agent', { root, entry: 'parallel' })).content as { executionId: string }
+  const started = (await execute("machine.package.start", { root, entry: 'parallel' })).content as { executionId: string }
   const running = machine.run(started.executionId)
   await entered.promise
-  const observed = await execute('inspect_agent', { target: started.executionId })
+  const observed = await execute("machine.execution.observe", { execution: started.executionId })
   assert.equal(observed.isError, false)
   assert.equal((observed.content as { outcome: unknown }).outcome, null)
   release.resolve()

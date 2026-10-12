@@ -20,7 +20,7 @@ async function fixture(t: {after(fn: () => Promise<void>): void}, packages: stri
   const machine = await compose(new MemoryStore(), [], 1)
   const store = new SecretVault('vault', state + '.secrets')
   const host = await new HostComponents({workspace, state, environment: {}}, undefined,
-    {packages: packages.map(pkg => ({package: pkg})), capabilities: ['word-count']}).open()
+    {packages: packages.map(pkg => ({package: pkg})), capabilities: ['machine.state.read']}).open()
   t.after(async () => {await host.close(); store.close(); await machine.close(); await rm(directory, {recursive: true, force: true})})
   const bind = () => host.bind(machine, [], {version: 'fixture', entries: () => []})
   const administration = () => host.channels(machine).find(channel => channel.name === 'secrets')!

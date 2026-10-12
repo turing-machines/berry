@@ -25,7 +25,7 @@ export default async function run(session: DesktopSession, input: {title: string
   const instance = agent.instanceId
   const prepared = (await session.api.preparations(session.signal)).find(item => item.root === agent.selection?.preparation)!
   const binding = prepared.installation.connections?.['acp.session']
-  assert.ok(binding?.endsWith('.converse'))
+  assert.ok(binding?.endsWith('.session'))
   const markers = ['small-' + randomBytes(8).toString('hex'), 'large-' + randomBytes(8).toString('hex')]
   const files = [{name: 'small.pdf', mimeType: 'application/pdf', buffer: pdfFixture(markers[0]!)},
     {name: 'large.pdf', mimeType: 'application/pdf', buffer: pdfFixture(markers[1]!, 4 * 1048576)},

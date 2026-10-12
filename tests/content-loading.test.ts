@@ -30,6 +30,19 @@ import {toolReader} from '../native/tool-reader.ts'
 const javascript = new JavaScript()
 after(() => javascript.close())
 
+test('provider labels remain readable and distinguish names, exact Targets and calling modes within 64 characters', () => {
+  const make = (id: string) => targetOf(tool(async () => ({isError: false, content: null}), id))
+  const dotted = make('browser.navigate'), underscored = make('browser_navigate')
+  const names = [contentToolName(dotted), contentToolName(underscored), contentToolName({...dotted, version: 'changed'}),
+    contentToolName(dotted, true), contentToolName(dotted, false, true), contentToolName(dotted, true, true)]
+  assert.equal(new Set(names).size, names.length)
+  for (const name of names) assert.match(name, /^browser_navigate_[a-f0-9]{32}$/)
+  const long = contentToolName(make('browser_' + 'x'.repeat(100)))
+  assert.equal(long.length, 64)
+  assert.match(long, /^[a-zA-Z0-9_-]+$/)
+  assert.equal(contentToolName(dotted), names[0])
+})
+
 test('a predecessor Tool reader refuses without changing its captured evidence', () => {
   const captured = JSON.parse(readFileSync(new URL('./fixtures/tool-reader.capture.json', import.meta.url), 'utf8'))
   const target = captured.targets[0]
@@ -179,8 +192,13 @@ test('on-demand Tool interfaces execute through Control under captured grants an
   })
   const bytes = buildComposition([main({tools: []}, 'Use the granted resource.')], 'main')
   const decoded = importBundle(bytes), read = (ref: string) => decoded.memory.get(ref)
-  const review = compositionLoader(f.catalog, ['model', local.id]).inspect!(read, decoded.root, [local, remote])!
+  const callbackTool = tool(async () => {throw Error('Contextual callback was invoked')}, 'machine.ui.answer')
+  assert.ok('tool' in callbackTool)
+  const callback = {...callbackTool, tool: {...callbackTool.tool, definition: {...callbackTool.tool.definition, visibility: 'contextual' as const}}}
+  const review = compositionLoader(f.catalog, ['model', local.id, callback.id]).inspect!(read, decoded.root, [local, remote, callback])!
   assert.deepEqual(review.permissions.map(item => item.id).sort(), [local.id, 'model'], 'Ordinary review discloses eligible permissions without proposing an ungranted resource')
+  assert.deepEqual(review.permissions.find(item => item.id === local.id)!.presentation, {category: 'components', group: 'local', kind: 'tool'})
+  assert.equal(review.permissions.some(item => item.id === callback.id), false, 'Contextual callbacks are not ordinary on-demand additions')
   const b = loadComposition(read, decoded.root, f.catalog, [local, remote], ['model', local.id])
   const captures = new Map(b.captures!.map(value => [address(value), value]))
   const restored = loadComposition(read, decoded.root, f.catalog, [remote, local], ['model', local.id, remote.id], undefined, true, new Map(), captures)
@@ -489,7 +507,7 @@ test('the same routine is readable content and independently callable; retained 
     }
     assert.equal(loaded(input)[0].value.source.instructions, guide().content.split('---\n').at(-1))
     assert.equal(input.turns.length, 0)
-    assert.match(offered(input), /^tool_[0-9a-f]{32}$/)
+    assert.match(offered(input), /^check_[0-9a-f]{32}$/)
     return index === 1 ? call({ name: offered(input), args: 'Task' }) : answer('Done')
   })
   const bytes = buildComposition([main({ compaction: { max_tokens: 1, keep_turns: 0 } }), guide(), check()], 'main', ['guide'])

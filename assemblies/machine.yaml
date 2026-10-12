@@ -1,14 +1,12 @@
 permissions:
-  - word-count
-  - get_state
-  - set_state
+  - machine.state.read
+  - machine.state.write
 limits:
   calls: 128
   steps: 512
   concurrency: 4
   timeout: 300000
 capabilities:
-  - word-count
-  - get_state
-  - set_state
+  - machine.state.read
+  - machine.state.write
 packages: {}

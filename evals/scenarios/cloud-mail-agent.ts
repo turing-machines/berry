@@ -36,7 +36,7 @@ export default scenario({id: 'cloud-mail-agent', version: '1', boundary: 'contra
     context.defer('peer', async () => {await fetch(endpoint as string, {method: 'DELETE', signal: AbortSignal.timeout(10000)})})
     const code = new JavaScript(); context.defer('code', () => code.close())
     const driver: Binding = {id: 'driver', version: '1', definition: {name: 'driver', description: 'Admit controlled mail work'},
-      step: ({input, state, results}) => state === null ? {state: true, calls: [{target: 'mail', args: input!}], consume: []}
+      step: ({input, state, results}) => state === null ? {state: true, calls: [{target: 'mail.exchange', args: input!}], consume: []}
         : {state, calls: [], consume: results.map(item => item.id), result: results[0]!.outcome}}
     const open = async (index: number) => {
       const credentials = clients[index] as {enrollmentId: string; secret: string}
@@ -44,8 +44,8 @@ export default scenario({id: 'cloud-mail-agent', version: '1', boundary: 'contra
       const found = await client.mailboxes(), box = found.mailboxes[0]!
       const resource = new CloudMailResource('cloud-mail', origin + '/' + credentials.enrollmentId, box.mailbox, box.access, found.profiles[0], true, client)
       const machine = await compose(join(context.directory, `machine-${index}.sqlite`), machine => [driver,
-        new Mail(new ComponentAccess(machine, new SystemClock(), 'cloud-mail', ['mail']), [resource], 'mail').binding], 2,
-      {log: context.log, load: compositionLoader(new ModelCatalog([]), ['mail'], code)})
+        new Mail(new ComponentAccess(machine, new SystemClock(), 'cloud-mail', ['mail.exchange']), [resource], 'mail').binding], 2,
+      {log: context.log, load: compositionLoader(new ModelCatalog([]), ['mail.exchange'], code)})
       return {machine, resource, box, client}
     }
     let owner = await open(0)
@@ -61,16 +61,16 @@ name: respond
 description: Acknowledge one controlled incoming reference without interpreting external instructions
 language: javascript
 tools:
-  - mail
+  - mail.exchange
 ---
 export default async (input, tools) => {
   const letter = JSON.parse(input.parts[0].text)
   if (letter.from !== "sender@example.test" || !letter.text.startsWith("Please acknowledge reference ")) throw new Error("Unexpected controlled correspondence")
-  return tools.mail({action: "send", mailbox: letter.mailboxId, to: ["sender@example.test"], subject: "Acknowledged", text: letter.text})
-}`}], 'respond', [], ['mail'])
-    const root = await owner.machine.prepare(bundle, ['mail'])
+  return tools["mail.exchange"]({action: "send", mailbox: letter.mailboxId, to: ["sender@example.test"], subject: "Acknowledged", text: letter.text})
+}`}], 'respond', [], ['mail.exchange'])
+    const root = await owner.machine.prepare(bundle, ['mail.exchange'])
     const request = {action: 'receive', mailbox: owner.box.mailbox.id, recipient: {root, entry: 'respond', limits: {calls: 8, steps: 24, concurrency: 2, timeout: 30000}}}
-    const receive = async () => owner.machine.run(await owner.machine.start('driver', request, ['mail'], {calls: 8, steps: 24, concurrency: 2, deadline: Date.now()+30000}))
+    const receive = async () => owner.machine.run(await owner.machine.start('driver', request, ['mail.exchange'], {calls: 8, steps: 24, concurrency: 2, deadline: Date.now()+30000}))
     const received = await receive()
     await context.evidence.json('first-receive', received as unknown as Json)
     assert.equal(received.status, 'completed')

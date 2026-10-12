@@ -18,7 +18,7 @@ agent_builder (conversation, generator)
               |  next: {goal, candidate, observation}
           evaluate  classifier (Jev): decides the next position
               |
-              +-- accepted --> install_agent(candidate.selection)   returns the receipt
+              +-- accepted --> machine.package.select(candidate.selection)   returns the receipt
               +-- revise   --> develop   with the candidate and the observation
               +-- observe  --> verify    with its earlier observation
               +-- complete --> conclude  goal met, no installation requested
@@ -46,7 +46,7 @@ the work, the classifier decides, and the connections carry exact data:
 - The whole loop is one invocation that moves through positions. Each position
   starts with fresh model context and its exact input, so a repair round reads
   the current sources and the recorded observation, not a growing transcript.
-- `install_agent` is offered to no model. It is reachable only as the accepted
+- `machine.package.select` is offered to no model. It is reachable only as the accepted
   alternative of `evaluate`, which transfers `candidate.selection` unchanged.
 - The loop ends in an installation receipt, in a `conclude` report, or at the
   machine's shared call, step and deadline limits. No routine counts attempts.
@@ -62,19 +62,19 @@ returns exact identities: roots with their kind
 limitations. In a repair round it receives the previous report and observation.
 
 `verify` has the browser, process and file readers and no authoring Tools. It
-has `set_state` only to restore shared State that a real journey changed. It
+has `machine.state.write` only to restore shared State that a real journey changed. It
 lists the goal's explicit requirements and returns one coverage row for each:
 `passed`, `failed` or `not_observed`, with the action, the expected and the actual
 result. It reads exports through their declared structure, reads source for
 requirements no journey can establish, and leaves the delivery in the state a
-new user will first meet. Its granted `exec` still permits host effects; role
+new user will first meet. Its granted `computer.exec` still permits host effects; role
 separation is not a security sandbox.
 
 Both working positions include `boundaries.md`: their authority is the offered
 Tools on the candidate and the workspace; credential files, the machine's own
 storage and interface, and files outside the workspace are out of reach by rule,
 and a missing Tool is reported instead of worked around. This is model policy.
-A process started with `exec` is not confined by the machine.
+A process started with `computer.exec` is not confined by the machine.
 
 `evaluate` is Jev without Tools. It checks every explicit requirement of the
 goal against the coverage rows and chooses one of five alternatives. A pending
@@ -95,7 +95,7 @@ before inference", position, input}` with the exact input it received. A
 deadline ends the chain the same way, with a `deadline` outcome carrying the
 position and its input. The conversation reports what exists and what remains,
 then calls `resume({call})` with the ID of that result's notification. The
-code routine reads the recorded checkpoint through `get_context`, invokes the
+code routine reads the recorded checkpoint through `machine.context.read`, invokes the
 named position with the exact input under a fresh allowance, and returns the
 delivery, the next checkpoint or the ending outcome; the conversation copies
 nothing but the ID. A goal that takes days runs as a series of such bounded
@@ -108,7 +108,7 @@ For unattended work the conversation calls `handoff({call, name, at})`. The
 code routine reads the same checkpoint, writes the work record to shared State
 under `development:<name>` ({goal, status, checkpoint: {position, input},
 history}), reads the conversation's prepared root through
-`get_instance_context`, and creates a schedule of the same name that runs the
+`machine.instance.read`, and creates a schedule of the same name that runs the
 exported `continue_development` every ten minutes with `{key}` for a week,
 each occurrence under its own allowance of four hours. Each occurrence reads
 the record, invokes the recorded position once with the recorded input under
@@ -157,7 +157,7 @@ Evaluated behavior, not guaranteed:
   failed outcome with the work retained.
 
 The conversation receives an installation receipt (delivered), a report with
-`done`, or a failed outcome. It names running services from `inspect_services`
+`done`, or a failed outcome. It names running services from `machine.service.inspect`
 and the public agent IDs from the receipt's agents array. The observer's limitations are not part of a
 receipt; they remain in History.
 

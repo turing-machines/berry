@@ -96,9 +96,9 @@ test('retained replay operands stay private while authored inputs, results and c
 
 test('undeclared code capabilities fail with the exact missing tool and declared interface', async () => {
   for (const execute of [evaluator, runtime]) {
-    const step = execute.compile('export default async (_, tools) => tools.get_state({key:"note"})', {tools:['known']})
-    await assert.rejects(async () => step(base), /Tool "get_state" is not declared.*Available tools: \["known"\]/)
-    const inspect = execute.compile('export default (_, tools) => ({present: "get_state" in tools, keys: Object.keys(tools)})', {tools:['known']})
+    const step = execute.compile("export default async (_, tools) => tools[\"machine.state.read\"]({key:\"note\"})", {tools:['known']})
+    await assert.rejects(async () => step(base), /Tool "machine\.state\.read" is not declared.*Available tools: \["known"\]/)
+    const inspect = execute.compile("export default (_, tools) => ({present: \"machine.state.read\" in tools, keys: Object.keys(tools)})", {tools:['known']})
     assert.deepEqual((await inspect(base)).result, {status:'completed',content:{present:false,keys:['known']}})
   }
 })

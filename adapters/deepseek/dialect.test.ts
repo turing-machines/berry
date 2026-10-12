@@ -22,10 +22,10 @@ test('DeepSeek text projection is append-only, keeps ordinary prose and refuses 
   // Leading markup is held back entirely; the token inside prose still marks the
   // response invalid, though the prose before it was already streamed.
   const refused = ['｜DSML｜ parameter name="id" string="true">slide-studio', 'parameter name="action" string="true">new', '="id" string="true">invoice_intake',
-    '<｜DSML｜tool_calls>\n<｜DSML｜invoke name="x">', '</｜DSML｜parameter>', 'invoke name="start_service">', 'Some prose then <｜DSML｜tool_calls>',
+    '<｜DSML｜tool_calls>\n<｜DSML｜invoke name="x">', '</｜DSML｜parameter>', "invoke name=\"machine.service.start\">", 'Some prose then <｜DSML｜tool_calls>',
     'Both journeys passed. Now I install the agent and read the shared booking record before clearing my test bookings.\n\n="id" string="true">invoice_intake',
     'The probe chain, editing, undo/redo, reload, export and its strict parse all pass. Now the delivery: install the agent and start the one application service.\n\n paramet',
-    'Export runs standalone and returns valid slide JSON.\n\nparameter name="id" string="true">aurora-deck\n', 'Prose first.\ninvoke name="install_agent">']
+    'Export runs standalone and returns valid slide JSON.\n\nparameter name="id" string="true">aurora-deck\n', "Prose first.\ninvoke name=\"machine.package.select\">"]
   for (const source of refused) {
     for (let cut = 0; cut <= source.length; cut++) {
       const text = deepseekDialect.text()

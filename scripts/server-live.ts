@@ -33,10 +33,11 @@ try {
     tools: ['word-count'], port: { input: true, output: true, limits: { messages: 128, bytes: 1_048_576, pending: 4 } },
   })}---\nIdentify the tallest bar from the supplied image. Before calling a tool, briefly describe what you will check. Call word-count exactly once with the text "one two three". Report the observed color and the returned count in one sentence.\n`)
   writeFileSync(join(directory, 'package.yaml'), stringify({kind: 'agent', name: 'test/server-check', version: '1', title: 'Server check', description: 'Check HTTP media, tools and streaming.', entry: 'server-check'}))
+  writeFileSync(join(directory,'word-count.md'),readFileSync('bundles/text/count/word-count.md','utf8'))
   writeFileSync(join(directory, 'assembly.yaml'), stringify({
     models: { preference: [modelDefaults.generation.stream] },
-    capabilities: ['word-count'], packages: {"berry/openrouter": {version: "2"}, "test/server-check": {version: "1", source: './package.yaml'}}, entry: "test/server-check",
-    permissions: [modelDefaults.generation.stream, 'word-count'], limits: { calls: 6, steps: 16, concurrency: 2, timeout: 60000 },
+    capabilities: [], packages: {"berry/openrouter": {version: "2"}, "test/server-check": {version: "1", source: './package.yaml'}}, entry: "test/server-check",
+    permissions: [modelDefaults.generation.stream], limits: { calls: 6, steps: 16, concurrency: 2, timeout: 60000 },
   }))
   const bytes = await buildAssembly(join(directory, 'assembly.yaml'))
   const open = () => openAssembly(state, bytes, installed, { openrouter: process.env.OPENROUTER_API_KEY! }, async (url, init) => {
@@ -86,7 +87,7 @@ try {
   assert.equal(terminal.outcome.status, 'completed')
   assert.match(terminal.outcome.content, /blue/i)
   assert.match(terminal.outcome.content, /\b3\b/)
-  assert.equal(machine.inspect(receipt.executionId).calls.filter(call => call.target?.id === 'word-count').length, 1)
+  assert.equal(machine.inspect(receipt.executionId).calls.filter(call => call.target?.definition.name === 'word-count').length, 1)
   assert.deepEqual(pages.flatMap(page => page.records.map((record: any) => record.sequence)),
     Array.from({ length: terminal.cursor }, (_, index) => index + 1))
   await server.close()

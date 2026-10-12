@@ -5,13 +5,12 @@ language: javascript
 conversation: true
 tools:
   - acp.session: {async: true}
-  - read_call
-  - send_call
-  - cancel_call
-  - request_user_input: {output: true}
-  - request_user_interaction: {output: true}
-  - request_user_terminal: {output: true}
-  - unpublish_ui
+  - machine.call.read
+  - machine.call.send
+  - machine.call.cancel
+  - machine.user.request: {output: true}
+  - machine.user.terminal: {output: true}
+  - machine.ui.unpublish
 port:
   input: true
   output: true
@@ -93,7 +92,7 @@ export default async function(_, tools, context) {
     try {
       let after = 0;
       for (;;) {
-        const page = await tools.read_call({call: receipt.callId, after, limit: 8, wait: 5000});
+        const page = await tools["machine.call.read"]({call: receipt.callId, after, limit: 8, wait: 5000});
         after = page.cursor;
         for (const record of page.records) {
           if (record.direction !== 'output') continue;
@@ -115,14 +114,14 @@ export default async function(_, tools, context) {
           flush();
           const interaction = event.type === 'acp.interaction';
           let source, options;
-          if (interaction) source = await tools[event.presentation.kind==='terminal' ? 'request_user_terminal' : 'request_user_interaction'](event.presentation);
+          if (interaction) source = await tools[event.presentation.kind==='terminal' ? 'machine.user.terminal' : 'machine.user.request'](event.presentation);
           else {
             const question = 'Native harness permission (one operation only):\n' + JSON.stringify(event.native.toolCall, null, 2);
             if (question.length > 2000 || event.options.some(option => option.name.length > 200))
               throw new Error('The native operation exceeds the supported permission presentation bounds');
             options = event.options.map((option, index) => ({id: 'choice_' + index,
               label: (option.kind === 'allow_once' ? 'Allow once: ' : 'Reject once: ') + option.name}));
-            source = await tools.request_user_input({question, options, multiple: false, allowText: false});
+            source = await tools["machine.user.request"]({question, options, multiple: false, allowText: false});
           }
           try {for (;;) {
             const next = await Promise.race([receive().then(value => ({message: value})),
@@ -138,16 +137,16 @@ export default async function(_, tools, context) {
             if (response.source?.surface !== source.surface || response.source?.revision !== source.revision) continue;
             if (interaction) {
               const {source: _, ...answer} = response;
-              await tools.send_call({call: receipt.callId, content: {type: 'acp.interaction', request: event.request, answer}});
+              await tools["machine.call.send"]({call: receipt.callId, content: {type: 'acp.interaction', request: event.request, answer}});
               break;
             }
-            if (response.status === 'declined') {await tools.cancel_call({call: receipt.callId}); break;}
+            if (response.status === 'declined') {await tools["machine.call.cancel"]({call: receipt.callId}); break;}
             const index = options.findIndex(option => response.selected?.length === 1 && option.id === response.selected[0]);
             if (index < 0) continue;
-            await tools.send_call({call: receipt.callId, content: {type: 'acp.permission', request: event.request,
+            await tools["machine.call.send"]({call: receipt.callId, content: {type: 'acp.permission', request: event.request,
               option: event.options[index].optionId}});
             break;
-          }} finally {await tools.unpublish_ui(source);}
+          }} finally {await tools["machine.ui.unpublish"](source);}
         }
         if (page.outcome && !page.more) break;
       }
@@ -169,7 +168,7 @@ export default async function(_, tools, context) {
       reply(message, 'The native turn could not be completed with confirmed continuity. See Activity for the original events. No prompt was retried.');
     } finally {
       if (!finished) {
-        try {await tools.cancel_call({call: receipt.callId});} catch (_) {}
+        try {await tools["machine.call.cancel"]({call: receipt.callId});} catch (_) {}
         try {await work;} catch (_) {}
       }
     }

@@ -69,10 +69,10 @@ test('catalog snapshots are exact artifacts and unsupported stream code is never
   assert.equal(next.descriptor.components.Card,undefined)
 })
 
-test('an update keeps original publications and exact show_ui identities with one UI owner',async t=>{
+test("an update keeps original publications and exact machine.ui.publish identities with one UI owner",async t=>{
   const f=await uiCatalogFixture();t.after(f.close)
   const published=await f.publish()
-  const original=targetOf(f.ui.bindings.find(item=>item.id==='show_ui')!)
+  const original=targetOf(f.ui.bindings.find(item=>item.id==="machine.ui.publish")!)
   const current=createJsonRenderer(createCatalog(changed()))
   // Match the complete original profile, including its HTML renderer.
   const {htmlRenderer}=await import('../composition/ui-renderers.ts')
@@ -149,7 +149,7 @@ test('a retained Native preparation publishes through its exact catalog after ru
     import('../native/build.ts'),import('../adapters/clock/system.ts')])
   const directory=mkdtempSync(join(tmpdir(),'berry-ui-upgrade-'));t.after(()=>rmSync(directory,{recursive:true,force:true}))
   const path=join(directory,'assembly.yaml')
-  writeFileSync(path,"packages: {}\ncapabilities:\n  - show_ui\nentry: null\npermissions:\n  - show_ui\nlimits:\n  calls: 12\n  steps: 40\n  concurrency: 2\n  timeout: 30000\n")
+  writeFileSync(path,"packages: {}\ncapabilities:\n  - machine.ui.publish\nentry: null\npermissions:\n  - machine.ui.publish\nlimits:\n  calls: 12\n  steps: 40\n  concurrency: 2\n  timeout: 30000\n")
   const assembly=await buildAssembly(path),clock=new SystemClock(),runtime=new JavaScript()
   let upgraded=false,ui!:UIHost
   const next=createJsonRenderer(createCatalog(changed()))
@@ -166,14 +166,14 @@ test('a retained Native preparation publishes through its exact catalog after ru
 name: publish
 description: Publish a retained catalog document.
 language: javascript
-tools: [{show_ui: {output: true}}]
+tools: [{machine.ui.publish: {output: true}}]
 port: {input: false, output: true, limits: {messages: 8, bytes: 65536, pending: 1}}
 ---
-export default (input,tools)=>tools.show_ui(input)`}],'publish',[],['show_ui'])
-  const root=await machine.prepare(bytes,['show_ui'])
+export default (input,tools)=>tools["machine.ui.publish"](input)`}],'publish',[],["machine.ui.publish"])
+  const root=await machine.prepare(bytes,["machine.ui.publish"])
   const previous=machine.installations.find(item=>item.root===root)!.installation
-  const original=previous.bindings.find(item=>item.id==='show_ui')!
-  const documentation=ui.bindings.find(item=>item.id==='show_ui')!
+  const original=previous.bindings.find(item=>item.id==="machine.ui.publish")!
+  const documentation=ui.bindings.find(item=>item.id==="machine.ui.publish")!
   assert.ok('tool' in documentation && documentation.tool.content)
   const originalDocumentation=documentation.tool.content.root
   const readBytes=buildComposition([{path:'read.md',content:`---
@@ -182,10 +182,10 @@ description: Read the granted catalog without invoking its publisher.
 language: javascript
 tools: [load, {load_tool: {allow: []}}]
 ---
-export default (input,tools)=>tools.load({from:input})`}],'read',[],['show_ui'])
-  const readRoot=await machine.prepare(readBytes,['show_ui'])
+export default (input,tools)=>tools.load({from:input})`}],'read',[],["machine.ui.publish"])
+  const readRoot=await machine.prepare(readBytes,["machine.ui.publish"])
   const previousReader=machine.installations.find(item=>item.root===readRoot)!.installation
-  assert.ok(previousReader.exports.every(entry=>!entry.permissions.includes('show_ui')))
+  assert.ok(previousReader.exports.every(entry=>!entry.permissions.includes("machine.ui.publish")))
   const input={format:'json-render',title:'Original',fallback:'Original',document:{catalogId:catalog.descriptor.id,catalogVersion:catalog.descriptor.version,
     spec:{root:'root',state:{},elements:{root:{type:'Card',props:{title:'Original catalog'}}}}}}
   const limits=()=>({calls:12,steps:40,concurrency:2,deadline:Date.now()+30000})
@@ -207,9 +207,9 @@ export default (input,tools)=>tools.load({from:input})`}],'read',[],['show_ui'])
   assert.deepEqual(machine.installations.find(item=>item.root===root)!.installation,previous)
   assert.deepEqual(machine.inspect(id),observed)
   assert.ok(machine.hasTarget(original))
-  assert.notEqual(address(machine.targets.find(item=>item.id==='show_ui')!),address(original))
+  assert.notEqual(address(machine.targets.find(item=>item.id==="machine.ui.publish")!),address(original))
   const second=await machine.invoke(root,'publish',input,limits()),outcome=await machine.run(second)
   assert.equal(outcome.status,'completed',JSON.stringify(outcome))
-  assert.deepEqual(machine.inspect(second).calls.find(item=>item.target?.id==='show_ui')!.target,original)
+  assert.deepEqual(machine.inspect(second).calls.find(item=>item.target?.id==="machine.ui.publish")!.target,original)
   assert.equal(((await ui.surfaces.resolve(outcome.content as SurfaceReference)).document.content as {renderer:string}).renderer,catalog.descriptor.version)
 })

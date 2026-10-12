@@ -24,9 +24,9 @@ const signal = () => AbortSignal.timeout(10000)
 test('retained limits and model preference change only through explicit review and reopening', {timeout: 30000}, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-machine-limits-')), declaration = join(directory, 'machine.yaml')
   const initial = {models: {preference: []}, packages: {"held": {version: "1"}, "berry/web": {version: "4"}, "test/limits": {version: "1", source: './package.yaml'}},
-    capabilities: ['begin-held', 'hold', ...developmentNames], entry: "test/limits", permissions: ['hold', 'inspect_agent'], limits: oldLimits}
+    capabilities: ['begin-held', 'hold', ...developmentNames], entry: "test/limits", permissions: ['hold', "machine.package.inspect"], limits: oldLimits}
   await writeFile(join(directory, 'package.yaml'), "kind: agent\nname: test/limits\nversion: \"1\"\ntitle: Retained agent\ndescription: Limits witness\nentry: agent\n")
-  await writeFile(join(directory, 'agent.md'), '---\nname: agent\ndescription: Retained development consumer\nlanguage: javascript\ntools: [inspect_agent]\n---\nexport default () => "retained"\n')
+  await writeFile(join(directory, 'agent.md'), "---\nname: agent\ndescription: Retained development consumer\nlanguage: javascript\ntools: [machine.package.inspect]\n---\nexport default () => \"retained\"\n")
   await writeFile(declaration, stringify(initial))
   let store = new MemoryStore(), host: HostComponents | undefined, machine: Machine | undefined, assembly: Assembly
   const active = new Set<string>()
@@ -73,7 +73,7 @@ test('retained limits and model preference change only through explicit review a
 
   await open()
   const identity = machine!.id, accepted = machine!.selections[0]!, preparation = machine!.installations.find(item => item.root === accepted.preparation)!.installation
-  const oldDevelopment = preparation.bindings.find(target => target.id === 'inspect_agent')!
+  const oldDevelopment = preparation.bindings.find(target => target.id === "machine.package.inspect")!
   assert.ok(oldDevelopment)
   const work = await machine!.invoke(accepted.preparation!, 'agent', undefined, {calls: 4, steps: 12, concurrency: 1, deadline: Date.now() + 10000})
   assert.deepEqual(await machine!.run(work), {status: 'completed', content: 'retained'})
@@ -150,5 +150,5 @@ test('retained limits and model preference change only through explicit review a
   assert.deepEqual(machine!.installations.find(item => item.root === accepted.preparation)!.installation, preparation)
   assert.ok(machine!.installations.find(item => item.root === accepted.preparation)!.available)
   assert.ok(machine!.hasTarget(oldDevelopment), 'Captured Development Targets survive an explicit limits update')
-  assert.notDeepEqual(machine!.targets.find(target => target.id === 'inspect_agent'), oldDevelopment)
+  assert.notDeepEqual(machine!.targets.find(target => target.id === "machine.package.inspect"), oldDevelopment)
 })
