@@ -14,7 +14,11 @@ export default async function run(session: DesktopSession) {
     assert.ok(Array.isArray(value.values))
     return new Set(value.values.map(item => createHash('sha256').update(JSON.stringify(item)).digest('hex')))
   }
-  const before = await exportValues(), usage = await session.api.resource('usage', session.signal)
+  const before = await exportValues(), usage = await session.api.resource('usage', session.signal) as Record<string, unknown>
+  assert.equal(usage.completed, 0)
+  assert.equal(usage.pending, 0)
+  assert.equal(usage.unknown, 0)
+  assert.equal(usage.usd, '0')
   const components = await session.api.resource('components', session.signal) as ComponentSnapshot
   const account = await session.api.resource('account', session.signal) as {accountId: string; enrollmentId: string}
   const owned = JSON.parse(await readFile(join(session.profile, 'machine/connection.json'), 'utf8')) as {pid: number; machineId: string}
@@ -39,11 +43,18 @@ export default async function run(session: DesktopSession) {
   // Device incarnations and activation observations belong to this new process.
   // The saved package selections and configuration must remain exact.
   assert.deepEqual(reopened.selections, components.selections)
-  assert.deepEqual(await session.api.resource('usage', session.signal), usage)
+  const laterUsage = await session.api.resource('usage', session.signal) as Record<string, unknown>
+  // Before any metered dispatch, Usage has no saved total; its observation
+  // baseline follows the opening History revision. All financial fields remain
+  // exact, and every original History value has already been checked above.
+  const {since: previousBaseline, ...totals} = usage
+  const {since: currentBaseline, ...laterTotals} = laterUsage
+  assert.deepEqual(laterTotals, totals)
   const connected = await session.api.resource('account', session.signal) as {accountId: string; enrollmentId: string}
   assert.equal(connected.accountId, account.accountId)
   assert.equal(connected.enrollmentId, account.enrollmentId)
   await session.evidence.json('result', {admitted: true, originalProcessExited: true, identityRetained: true,
-    valuesRetained: true, selectionsRetained: true, accountRetained: true, usageUnchanged: true,
+    valuesRetained: true, selectionsRetained: true, accountRetained: true, usageTotalsUnchanged: true,
+    usageBaseline: {before: previousBaseline, after: currentBaseline},
     originalValues: before.size, currentValues: retained.size})
 }
