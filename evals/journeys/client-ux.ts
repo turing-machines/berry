@@ -123,18 +123,27 @@ export default async function run(session: DesktopSession) {
     const rows = await page.locator('[data-testid="conversation-message"]:visible').count()
     assert.ok(rows < 150, `Expected virtualization, rendered ${rows} rows`)
     await list.hover(); await page.mouse.wheel(0, -100000)
-    await page.getByRole('button', {name: 'Earlier messages', exact: true}).click()
-    await expect.poll(async () => (await page.locator('[data-testid="conversation-message"]:visible').first().innerText())).not.toContain('Saved answer 388')
+    const earlier = page.getByRole('button', {name: 'Earlier messages', exact: true})
+    await earlier.scrollIntoViewIfNeeded()
+    const previousFirst = Number(await page.locator('[data-testid="conversation-message"]:visible').first().getAttribute('data-position'))
+    await earlier.click()
+    await expect(earlier).toBeEnabled()
     await list.hover(); await page.mouse.wheel(0, -100000)
+    await expect.poll(async () => Number(await page.locator('[data-testid="conversation-message"]:visible').first().getAttribute('data-position'))).toBeLessThan(previousFirst)
     await page.mouse.wheel(0, 900)
     let lastScroll = -1, stableScroll = 0
     await expect.poll(async () => {const y = await list.evaluate(node => node.scrollTop); stableScroll = y === lastScroll ? stableScroll + 1 : 0; lastScroll = y; return stableScroll >= 3}).toBe(true)
     const anchor = await page.locator('[data-testid="conversation-message"]:visible').evaluateAll(nodes => {
       const list = document.querySelector('[data-testid="conversation-history"]')!, top = list.getBoundingClientRect().top
       const node = nodes.find(node => node.getBoundingClientRect().bottom > top + 2)!
-      return {text: node.textContent!.match(/Saved answer \d+/)![0], offset: top - node.getBoundingClientRect().top}
+      return {text: node.textContent!.match(/Saved answer \d+/)![0], id: node.getAttribute('data-message-id'),
+        position: Number(node.getAttribute('data-position')), offset: top - node.getBoundingClientRect().top}
     })
-    await expect.poll(async () => page.evaluate(() => Object.entries(localStorage).some(([, value]) => value.includes('"anchor"') && value.includes('"position"')))).toBe(true)
+    await expect.poll(async () => page.evaluate(({instance, anchor}) => {
+      const entry = Object.entries(localStorage).find(([key]) => key.endsWith('/instances/' + instance))
+      const saved = entry && JSON.parse(entry[1]).anchor
+      return saved?.id === anchor.id && saved.position === anchor.position && Math.abs(saved.offset - anchor.offset) <= 2
+    }, {instance: f.long, anchor})).toBe(true)
     await session.evidence.json('reading-before', {anchor, bookmarks: await page.evaluate(id => Object.entries(localStorage).filter(([key]) => key.includes(id)), f.machine.id)})
     await page.getByRole('button', {name: 'Home', exact: true}).click()
     await expect(composer).toHaveValue('Preserved while reading')
