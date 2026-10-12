@@ -388,7 +388,7 @@ export class Conversation extends ObservableState<Snapshot> {
       signal.throwIfAborted()
       // Control finds the original input receipt across the whole instance
       // before deciding whether a genuinely new input needs continuation.
-      const receipt = await this.#api.sendInput(this.state.instanceId!, pending, signal)
+      const receipt = await this.#api.sendInput(this.state.instanceId!, {id:pending.id,content:pending.content}, signal)
       signal.throwIfAborted()
       if (receipt.executionId !== id) {
         this.#stream?.abort()
@@ -403,7 +403,13 @@ export class Conversation extends ObservableState<Snapshot> {
         this.#observe(id, signal)
       }
       this.#saved = { ...this.#saved, pending: undefined }
-      this.publish({ pending: undefined })
+      // The input receipt can arrive before its stream projection. Move the
+      // admitted input into the same keyed row atomically with clearing pending.
+      const awaiting = receipt.executionId === this.state.executionId && receipt.sequence > this.#cursor
+        && !this.state.messages.some(message=>message.id===pending.id)
+        && !readConversationConfigure(pending.content) && !readConversationRestart(pending.content)
+      this.publish({pending:undefined,...(awaiting ? {messages:[...this.state.messages,{id:pending.id,at:pending.at ?? Date.now(),
+        position:this.#position+receipt.sequence-this.#cursor,role:'user' as const,content:pending.content}]} : {})})
       await this.#save()
       const observed = await this.#api.status(id ?? receipt.executionId, signal)
       signal.throwIfAborted()
@@ -537,7 +543,11 @@ export class Conversation extends ObservableState<Snapshot> {
         const notification = record.source && record.correlation?.startsWith('observe:')
           && record.content && typeof record.content === 'object' && 'type' in record.content
           && ['execution.output', 'execution.completed'].includes(String(record.content.type))
-        if (!notification && !readConversationConfigure(record.content) && !readConversationRestart(record.content)) messages.push({ id: record.id, at: record.at, position, role: 'user', content: record.content })
+        if (!notification && !readConversationConfigure(record.content) && !readConversationRestart(record.content)) {
+          const message:MessageView={id:record.id,at:record.at,position,role:'user',content:record.content}
+          const index=messages.findIndex(message=>message.id===record.id)
+          if(index<0)messages.push(message);else messages[index]=message
+        }
         if (this.#saved.pending?.id === record.id) {
           this.#saved = { ...this.#saved, pending: undefined }
           void this.#save().catch(error => this.publish({ error: errorText(error) }))
