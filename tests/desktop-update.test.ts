@@ -1,7 +1,8 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {mkdtempSync, mkdirSync, cpSync, readFileSync, writeFileSync, rmSync, existsSync} from 'node:fs'
-import {join} from 'node:path'
+import {join, resolve} from 'node:path'
+import {pathToFileURL} from 'node:url'
 import {tmpdir} from 'node:os'
 import {spawnSync} from 'node:child_process'
 import {compose} from '../composition/compose.ts'
@@ -25,7 +26,23 @@ test('desktop update executes the staged reader, refuses a live or incompatible 
   const machine = await compose(state, [], 1)
   await machine.state!.set('user', 'document', 0, {text: 'Original account work'})
   const id = machine.id, revision = machine.revision
-  const run = (head?: string) => spawnSync(process.execPath, ['scripts/desktop-update.ts', source, target, state, ...(head ? [head] : [])], {encoding: 'utf8', timeout: 20000})
+  const stopped = join(root, 'stopped')
+  const retired = spawnSync(process.execPath, ['scripts/desktop-update.ts', source, target, state], {encoding: 'utf8', timeout: 20000})
+  assert.notEqual(retired.status, 0); assert.match(retired.stderr, /Use npm run desktop/)
+  assert.equal(existsSync(target), false, 'The retired entrypoint cannot install files')
+  const code = `import {updateDesktop} from ${JSON.stringify(pathToFileURL(resolve('scripts/desktop-update.ts')).href)}
+    import {writeFileSync} from 'node:fs'
+    const [source, target, state, head] = process.argv.slice(2)
+    console.log(JSON.stringify(await updateDesktop(source, target, state, () => writeFileSync(${JSON.stringify(stopped)}, 'stopped'), head)))`
+  const caller = join(root, 'update.mjs'); writeFileSync(caller, code)
+  const run = (head?: string, destination = target, data = state) => spawnSync(process.execPath,
+    [caller, source, destination, data, ...(head ? [head] : [])], {encoding: 'utf8', timeout: 20000})
+  const executable = readFileSync(join(source, 'Berry.exe'))
+  writeFileSync(join(source, 'Berry.exe'), 'corrupted candidate')
+  const corrupted = run()
+  assert.notEqual(corrupted.status, 0); assert.match(corrupted.stderr, /hash mismatch/)
+  assert.equal(existsSync(stopped), false, 'Candidate corruption refuses before stopping the application')
+  writeFileSync(join(source, 'Berry.exe'), executable)
   try {
     const live = run()
     assert.notEqual(live.status, 0)
@@ -37,7 +54,7 @@ test('desktop update executes the staged reader, refuses a live or incompatible 
   assert.notEqual(stale.status, 0); assert.match(stale.stderr, /machine changed/)
   assert.equal(existsSync(target), false)
   const fresh = join(root, 'fresh'), absent = join(root, 'not-created.sqlite')
-  const installed = spawnSync(process.execPath, ['scripts/desktop-update.ts', source, fresh, absent], {encoding: 'utf8', timeout: 20000})
+  const installed = run(undefined, fresh, absent)
   assert.equal(installed.status, 0, installed.stderr)
   assert.equal(JSON.parse(installed.stdout).compatibility, null)
   assert.equal(existsSync(absent), false, 'Fresh installation creates no machine or compatibility claim')

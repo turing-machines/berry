@@ -19,3 +19,13 @@ and, when delivery is in scope, verification of the installed/running artifact.
 Keep the existing workload guard, manifest verification, user-state preservation
 and writer exclusion. An older isolated candidate cannot qualify later sources.
 See ../docs/CLIENTS.md, Mandatory desktop completion gate.
+
+Use `npm run desktop -- --source <verified-distribution>` for an existing build.
+The same entrypoint hands WSL delivery to native Windows Node. Its update owner
+verifies the candidate once before stopping Berry and retains SQLite writer
+exclusion during replacement. Do not add WSL payload scans, invoke the update
+module as a CLI, or launch Berry with Start-Process from npm's environment.
+The maintained Windows launcher owns the normal user environment and detaches
+the application without inheriting installer pipes. Installer-only changes can
+be exercised against the current qualified artifact; preserve later product
+deliveries. The focused suite is `evals/suites/desktop-delivery.json`.
