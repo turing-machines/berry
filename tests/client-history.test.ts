@@ -168,3 +168,37 @@ test('local sends clear restored reading positions before dispatch, including re
     assert.equal(attempts, 3)
   } finally {client.close(); await server.close()}
 })
+
+test('a same-instance continuation preserves mounted messages, draft and reading position at every observation', async () => {
+  const clock = new TestClock(), f = await setup([chat], new MemoryStore(), clock)
+  const entry = {target: 'chat', permissions: [], conversation: true as const}
+  const machine = await hostAgentMachine(f, entry), agents = new Agents(machine, {entry, limits}, clock)
+  const id = await agents.start(hostAgentId('chat'), undefined, 'continuity')
+  await machine.send(id, {id: 'original', content: 'Keep this message mounted'})
+  const server = new Host(machine, {token, entry, executionId: id, limits}, clock)
+  const values = new Map<string, string>(), storage = {read: async (key: string) => values.get(key) ?? null,
+    write: async (key: string, value: string) => {values.set(key, value)}}
+  const client = new Client(new Api({url: await server.listen(), token}, fetch), storage, () => 'identity')
+  try {
+    await client.connect()
+    const conversation = client.conversation!, original = conversation.snapshot().messages[0]!
+    await conversation.edit({text: 'Unsent draft', attachments: []})
+    const anchor = {id: original.id, position: original.position, offset: 7}
+    conversation.remember(anchor)
+    const seen: ReturnType<typeof conversation.snapshot>[] = []
+    const unsubscribe = conversation.subscribe(() => seen.push(conversation.snapshot()))
+    await machine.cancel(id)
+    const next = await machine.resume(id, {...limits, deadline: clock.now() + limits.timeout})
+    await client.refreshAgents()
+    unsubscribe()
+    assert.equal(conversation.snapshot().executionId, next, JSON.stringify({clientError: client.snapshot().error, conversation: conversation.snapshot()}))
+    assert.equal(client.conversation, conversation)
+    assert.ok(seen.length > 0)
+    for (const state of seen) {
+      assert.equal(state.messages[0], original, 'An admission change cannot replace an existing message')
+      assert.equal(state.status, 'connected')
+      assert.deepEqual(state.anchor, anchor)
+      assert.equal(state.draft.text, 'Unsent draft')
+    }
+  } finally {client.close(); await server.close()}
+})

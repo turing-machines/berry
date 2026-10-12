@@ -1,3 +1,24 @@
+Access and retained-history delivery (2026-10-12): permission continuations append
+to the same mounted conversation; Activity reads its original root's full chain.
+Superseded JSON-render publications expose their exact captured documents as inert
+previews, without rewriting History or restoring action authority. Shared authored
+instructions keep reasons stable and reuse existing access cards. Reviewed source
+updates accept the selected package with the conversation's unchanged grants and
+connections, independently of installation defaults. Final capture 411ed12ad960
+passes both typechecks, 566-file architecture, 81 selected tests and the actual
+packaged permissions/history and conversation-feed journeys. Desktop artifact
+0fb94eac7f264400c96157a707934c9ee4ec1532e357922b04ab39457390138b is rebuilt,
+installed and verified running (desktop 3256, runtime 20344). Three exact authored
+package updates preserve public metadata and defaults; the original Assistant
+instance /execution/25536 continues at /execution/25751 with all 106 grants,
+while its default retains 105. All 2,446 original values, six preparations,
+232 Targets and 21 completed trace calls remain; History advances 25747 to 25758.
+Secret custody and Usage are unchanged. No Reset or paid inference occurred.
+Original fixture/typecheck failures, the initial source-update 409 and startup
+connection refusal remain evidence. Pre-existing opaque renderer UnknownError
+records remain a diagnostic limitation; no clean full-suite or live-model-quality
+claim. See artifacts/access-history-2026-10-12/verified.json and logging-review.json.
+
 User trace document retention (2026-10-12): the Higgsfield question failed after
 all four calls completed because a late-supplied UI guide was readable but absent
 from retained native captures. Preparation now retains its exact document closure.

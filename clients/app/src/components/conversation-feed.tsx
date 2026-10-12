@@ -54,6 +54,11 @@ export function ConversationFeed({conversation, api, environment, onOpen, onInst
   const [atBottom, setAtBottom] = useState(!state.anchor && !conversation.hasNewer)
   const [composerHeight, setComposerHeight] = useState(85)
   const working = conversationWorking(state) && !conversation.hasNewer
+  const revisions = new Map<string, number>()
+  for (const message of state.messages) if (message.role === 'assistant') {
+    for (const item of messageContent(message.content, false).presentation?.presentation ?? [])
+      if ('surface' in item) revisions.set(item.surface, Math.max(revisions.get(item.surface) ?? 0, item.revision))
+  }
   return <KeyboardAvoidingView style={{flex: 1, minWidth: 0, minHeight: 0}} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
     <ConversationList ref={list} conversation={conversation} state={state} inset={composerHeight + 64} onAtBottom={setAtBottom}
       header={state.history && state.history.start > 0 ? <View style={{alignItems: 'center', marginBottom: 12}}>
@@ -69,7 +74,7 @@ export function ConversationFeed({conversation, api, environment, onOpen, onInst
           : message.role === 'assistant' && message.source && audioInvitation(message.content) ? <AudioInvitation audio={audio} source={message.source} />
           : <Message value={message.content} mine={message.role === 'user'} onOpen={onOpen} api={api} source={message.source}
             renderSurface={(source, index) => <Surface key={`${state.machineId}/${state.generation}/${message.id}/${index}/${source.surface}/${source.revision}`}
-              api={api} source={source} identity={environment.identity} conversation onInstance={onInstance} onFile={part => onOpen([part], 0)}
+              api={api} source={source} identity={environment.identity} conversation historical={(revisions.get(source.surface) ?? source.revision) > source.revision} onInstance={onInstance} onFile={part => onOpen([part], 0)}
               autoOpen={() => conversation.claimPresentation(message.id, index)} />} />}
         <MessageActions message={message} />
       </View>}

@@ -213,7 +213,7 @@ export class Server {
       const isPortRead = resource === 'ports' && id && request.method === 'GET' && (action === undefined || action === 'events')
       const isInstanceRead = resource === 'instances' && path.length === 1 && request.method === 'GET'
       const isHistoryRead = ['instances','executions'].includes(resource!) && id && action === 'history' && request.method === 'GET'
-      const isCallRead = resource === 'executions' && id && action === 'calls' && request.method === 'GET'
+      const isCallRead = ['executions', 'instances'].includes(resource!) && id && action === 'calls' && request.method === 'GET'
       const isExport = resource === 'bundles' && path.length <= 2 && request.method === 'GET'
       if ([...url.searchParams.keys()].some(key => !(isPortRead || isInstanceRead || isHistoryRead || isCallRead || isExport)
         || !(isExport ? ['bytes', 'values'] : isHistoryRead ? ['before', 'after', 'around', 'limit', 'pending'] : ['after', 'limit']).includes(key) || url.searchParams.getAll(key).length !== 1)) {
@@ -426,7 +426,9 @@ export class Server {
         json({ machineId: this.#machine.id, executionId }, 202)
       } else if (isCallRead && id) {
         try { this.#machine.inspect(id) } catch { throw new HTTPError(404, 'Execution not found') }
+        if (resource === 'instances') this.#agents.instance(id)
         json(await this.#machine.observe(id, {signal: lifetime.signal,
+          ...(resource === 'instances' ? {chain: true} : {}),
           after: integer(url.searchParams.get('after'), 0), limit: integer(url.searchParams.get('limit'), 128)}) satisfies Observation)
       } else if (resource === 'executions' && id && action === 'workspace' && request.method === 'GET') {
         json(await this.#agents.workspace(id))

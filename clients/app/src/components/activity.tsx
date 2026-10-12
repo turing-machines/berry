@@ -15,10 +15,11 @@ import {AudioPanel, AudioInvitation, useAudioConnection} from './audio-panel.tsx
 
 // The journal owns call identities and parentage. This view only observes;
 // closing or switching it aborts reads without cancelling execution.
-export function Activity({api, executionId, output, close}: {api: Api; executionId: string | undefined;
+export function Activity({api, executionId, instanceId, output, close}: {api: Api; executionId: string | undefined; instanceId?: string | undefined;
   output?: {cursor: number; environment: Environment; onOpen(parts: readonly MediaPart[], index: number): void} | undefined; close?(): void}) {
   const {color} = useTheme()
-  const {scroll} = useAutoScroll(executionId)
+  const activityId = instanceId ?? executionId
+  const {scroll} = useAutoScroll(activityId)
   const [view, setView] = useState<Observation>()
   const [error, setError] = useState('')
   const [records, setRecords] = useState<Page['records']>([])
@@ -49,15 +50,15 @@ export function Activity({api, executionId, output, close}: {api: Api; execution
   }, [api, executionId, observeOutput])
   useEffect(() => {
     setView(undefined); setError('')
-    if (!executionId) return
+    if (!activityId) return
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
     const refresh = async () => {
       try {
-        const next = await api.calls(executionId, controller.signal)
+        const next = await api.calls(activityId, controller.signal, instanceId ? 'instances' : 'executions')
         if (controller.signal.aborted) return
         setView(next); setError('')
-        if (next.outcome) return
+        if (next.outcome && !instanceId) return
       } catch (error) {
         if (controller.signal.aborted) return
         setError(error instanceof Error ? error.message : 'Activity could not be refreshed')
@@ -66,7 +67,7 @@ export function Activity({api, executionId, output, close}: {api: Api; execution
     }
     void refresh()
     return () => { controller.abort(); clearTimeout(timer) }
-  }, [api, executionId])
+  }, [api, activityId, instanceId])
   const rows = activityRows(view?.calls ?? [])
   const depthWidth = rows.reduce((width, row) => Math.max(width, row.depth * 4), 0)
   const outcome = view?.outcome

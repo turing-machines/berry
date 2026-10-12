@@ -32,16 +32,16 @@ export default async function run(session: DesktopSession) {
     await session.connectRemote({url: await host.listen(), token, sameHost: true})
     const errors: string[] = []
     session.page.on('pageerror', error => errors.push(error.message))
-    await agentPermissionsUI(session.page, session.expect, async operation => {
+    const continuity = await agentPermissionsUI(session.page, session.expect, async operation => {
       if (operation === 'publish') assert.equal(f.requests.length, 1, 'UI retry and reload must not start inference')
-      if (operation === 'load' || operation === 'malformed' || operation === 'publish') f.stage(operation)
+      if (operation === 'load' || operation === 'malformed' || operation === 'publish' || operation === 'replace') f.stage(operation)
       else if (operation === 'hold') f.hold()
       else f.release()
     }, async name => {await session.evidence.save(name, await session.page.screenshot({fullPage: true}), 'image/png')})
     const instances = (await f.agents.instances()).items.length
     assert.deepEqual({effects: f.effects, instances, errors}, {effects: ['balance'], instances: 1, errors: []})
     assert.match(JSON.stringify(f.requests[2].messages), /Keep my NOCTURNE website/)
-    await session.evidence.json('result', {effects: f.effects, instances, errors, provider: 'controlled', requests: f.requests.length,
+    await session.evidence.json('result', {effects: f.effects, instances, errors, provider: 'controlled', requests: f.requests.length, continuity,
       settings: await f.agents.settings(f.id)})
   } finally {
     try {await session.evidence.save('permission-history.bundle', await f.machine.export(), 'application/json'); await session.capture()}

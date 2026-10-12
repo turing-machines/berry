@@ -26,6 +26,7 @@ export interface UIRenderer {
     read(text:string,complete:boolean):{before:string;after:string;document?:Json;preview?:Json;title?:string;actions?:readonly string[]} | undefined
     preview():ReturnType<typeof htmlFiles>
   }>
+  readonly snapshot?: (resources: readonly ContentResourceData[], index: string) => Json
   prepare(resources: readonly ContentResourceData[], index: string): RenderedUI | Promise<RenderedUI>
 }
 
@@ -41,6 +42,11 @@ export function createJsonRenderer(selected:JsonRenderCatalog):UIRenderer {
   format:'json-render',version:descriptor.version,
   document:{mimeType:'application/json',encode:JSON.stringify},
   catalogs:[{id:descriptor.id,version:descriptor.version,title:descriptor.title,instructions,schema:documentSchema,components:descriptor.components}],
+  snapshot(resources,index) {
+    const entry=resources.find(resource=>resource.uri===index)
+    if (!entry) throw new Error('Retained document is unavailable')
+    return selected.readDocument(Buffer.from(entry.blob,'base64')).spec as Json
+  },
   response:{preview:()=>jsonRenderPreviewFiles(selected),read(text,complete){
     const parsed=readInlineSpec(text,complete,selected)
     if(!parsed)return undefined

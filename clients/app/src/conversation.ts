@@ -86,6 +86,7 @@ export class Conversation extends ObservableState<Snapshot> {
   readonly #open: () => Promise<Conversation | undefined>
   #lifetime = new AbortController()
   #stream: AbortController | undefined
+  #advancing = false
   #key: string | undefined
   #saved: Saved = { draft: empty }
   #cursor = 0
@@ -243,8 +244,22 @@ export class Conversation extends ObservableState<Snapshot> {
         status: instance.outcome?.status ?? (instance.status === 'terminated' ? 'unknown' : instance.status),
         outcome: instance.outcome, waitingInput: instance.waitingInput}})
     }
-    if (instance.executionId === this.state.executionId || this.state.sending || this.state.selecting || this.state.loadingHistory) return
-    if (!this.hasNewer) await this.connect({...this.#context, instance})
+    if (instance.executionId === this.state.executionId || this.state.sending || this.state.selecting || this.state.loadingHistory || this.#advancing) return
+    this.#context = immutable({...this.#context, instance})
+    if (!this.hasNewer) {
+      // A continuation changes admission, not the conversation or its viewport.
+      // Catch up the existing journal window without clearing mounted messages.
+      this.#advancing = true
+      this.#stream?.abort()
+      const signal = this.#lifetime.signal
+      try {
+        await this.#history(signal, {after: this.#position})
+        signal.throwIfAborted()
+        this.#saved = {...this.#saved, executionId: this.state.executionId}
+        if (!this.hasNewer) this.#observe(this.state.executionId!, signal)
+        await this.#save()
+      } finally {this.#advancing = false}
+    }
     else {
       const signal = this.#lifetime.signal, execution = await this.#api.status(instance.executionId, signal)
       signal.throwIfAborted()
@@ -379,7 +394,7 @@ export class Conversation extends ObservableState<Snapshot> {
         this.#retainPreview()
         // A receipt may refer to an earlier accepted input. Read the current
         // chain instead of moving the view back to that receipt's execution.
-        await this.#history(signal, {})
+        await this.#history(signal, this.hasNewer ? {} : {after: this.#position})
         id = this.state.executionId
         if (!id) throw new Error('Opened conversation has no execution identity')
         this.#observe(id, signal)
@@ -409,11 +424,14 @@ export class Conversation extends ObservableState<Snapshot> {
     } catch (error) { if (!signal.aborted) this.publish({ error: errorText(error) }) }
   }
 
-  async #history(signal: AbortSignal, options: {around?: number}): Promise<void> {
+  async #history(signal: AbortSignal, options: {around?: number; after?: number}): Promise<void> {
     const id = this.state.instanceId
     if (!id) return
     const pending = this.#saved.pending
     const first = await this.#api.history(id, signal, {...options, ...(pending ? {pending: pending.id} : {})})
+    // A long disconnected gap still uses the existing bounded reading window.
+    if (options.after !== undefined && first.end - first.start > 512)
+      return this.#history(signal, this.#saved.anchor ? {around: this.#saved.anchor.position} : {})
     const records = [...first.records]
     let page = first
     while (page.more) {
@@ -423,10 +441,14 @@ export class Conversation extends ObservableState<Snapshot> {
     signal.throwIfAborted()
     // Loading is read-only. Publish the replacement in one synchronous turn,
     // after all transport pages exist, so typing and the old viewport stay usable.
-    this.#cursor = 0; this.#position = first.start
-    this.#livePresentations.clear(); this.#openedPresentations.clear()
-    this.#previewId = undefined; this.#previewSource = undefined
-    this.publish({messages: [], commands: undefined, settings: undefined, activity: undefined, preview: '', previewSource: undefined})
+    const append = options.after !== undefined
+    const start = append ? this.state.history?.start ?? first.start : first.start
+    if (!append) {
+      this.#cursor = 0; this.#position = first.start
+      this.#livePresentations.clear(); this.#openedPresentations.clear()
+      this.#previewId = undefined; this.#previewSource = undefined
+      this.publish({messages: [], commands: undefined, settings: undefined, activity: undefined, preview: '', previewSource: undefined})
+    }
     let at = 0
     while (at < records.length) {
       const executionId = records[at]!.executionId, group: HistoryPage['records'][number][] = []
@@ -446,7 +468,7 @@ export class Conversation extends ObservableState<Snapshot> {
       await this.#save()
       signal.throwIfAborted()
     }
-    this.publish({history: {start: first.start, end: first.end, total: first.total, partial: first.partial}, execution: first.execution,
+    this.publish({history: {start, end: first.end, total: first.total, partial: append ? this.state.history?.partial ?? false : first.partial}, execution: first.execution,
       executionId: first.execution.id, anchor: this.#saved.anchor, pending: this.#saved.pending, draft: this.#saved.draft})
   }
 

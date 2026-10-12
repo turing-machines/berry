@@ -4,6 +4,7 @@ import { Text, View } from 'react-native'
 import type { SurfaceReference } from '../../../../machine/ui/content.ts'
 import type { Api } from '../../../shared/api.ts'
 import { SiteView } from '../platform/site'
+import {Preview} from '../platform/preview'
 import { useTheme } from '../ui/theme.tsx'
 import { Button } from '../ui/button.tsx'
 import { UIOutbox, type UIRequest } from '../ui-outbox.ts'
@@ -21,7 +22,7 @@ export type {InterfaceOffer} from '../../../../server/presentation.ts'
 // History is inert. A captured catalog document without callable actions may
 // render on replay; arbitrary documents still require an explicit opening.
 // This component has no conversation dependency and owns no application state.
-export function Surface({api, source, identity, onInstance, onFile, autoOpen, conversation=false, viewport=false}: {api: Api; source: SurfaceReference; identity(): string; onInstance?: ((id: string, kind?: 'instance' | 'execution') => void) | undefined; onFile?: (part: Exclude<Part, {text: string}>) => void; autoOpen?: () => boolean; conversation?:boolean; viewport?:boolean}) {
+export function Surface({api, source, identity, onInstance, onFile, autoOpen, conversation=false, viewport=false, historical=false}: {api: Api; source: SurfaceReference; identity(): string; onInstance?: ((id: string, kind?: 'instance' | 'execution') => void) | undefined; onFile?: (part: Exclude<Part, {text: string}>) => void; autoOpen?: () => boolean; conversation?:boolean; viewport?:boolean; historical?:boolean}) {
   const {color} = useTheme()
   const [opened, setOpened] = useState(false)
   const [height, setHeight] = useState(180)
@@ -103,7 +104,7 @@ export function Surface({api, source, identity, onInstance, onFile, autoOpen, co
       const resolved = readResolvedSurface(await api.resource('ui', controller.signal, {operation: 'resolve', source}), source)
       controller.signal.throwIfAborted()
       if (!opened && conversation && resolved.current && resolved.passive) setOpened(true)
-      if (!opened || resolved.format==='input' || publicationUnavailable(resolved.format, formats, api.sameHost)) return resolved
+      if (!opened || !resolved.current || resolved.format==='input' || publicationUnavailable(resolved.format, formats, api.sameHost)) return resolved
       mounting = api.resource('ui', new AbortController().signal, {operation: 'mount', source, mount})
       try {
         const mounted = readResolvedSurface(await mounting, source)
@@ -142,7 +143,7 @@ export function Surface({api, source, identity, onInstance, onFile, autoOpen, co
     // A late mount receipt must settle before release. Aborting observation
     // cannot cancel an uncertain admission or leak the acknowledged listener.
     return () => { controller.abort(); clearTimeout(renewal); clearTimeout(inputPoll); if (mounting) void mounting.finally(release).catch(() => {}) }
-  }, [api, source.surface, source.revision, opened, attempt, identity, conversation])
+  }, [api, source.surface, source.revision, opened, attempt, identity, conversation, historical])
   const unavailable = value ? publicationUnavailable(value.format, formats, api.sameHost) : undefined
   const input=value?.format==='input'
   const inline=conversation && (input || value?.format==='json-render' || value?.format==='a2ui')
@@ -169,7 +170,11 @@ export function Surface({api, source, identity, onInstance, onFile, autoOpen, co
       : inputResponse.outcome.status==='unknown' ? 'Answer delivery is unconfirmed. See Activity.' : 'Answer delivery failed. See Activity.'}</Text>}
     {!!error && <><Notice>{error}</Notice><Button label="Retry interface" onPress={() => setAttempt(value => value + 1)} /></>}
     {!!unavailable && <Text accessibilityRole="alert" style={{color: color.secondary}}>{unavailable}</Text>}
-    {value && !value.current && <Text style={{color: color.muted}}>{input ? 'This question is closed.' : 'This is a saved version. Open the current view in Tools from Home.'}</Text>}
+    {value && !value.current && <>
+      {value.snapshot ? <Preview api={api} spec={value.snapshot.spec} renderer={value.snapshot.renderer} />
+        : !input && inline && <Text selectable style={{color:color.secondary}}>{value.fallback}</Text>}
+      <Text style={{color: color.muted}}>{input ? 'This question is closed.' : 'Saved version · controls are inactive.'}</Text>
+    </>}
     {pending.map(item => <View key={item.requestId} style={{gap: 4}}>
       <Text selectable style={{color: color.secondary}}>{input ? 'Answer' : item.action}: {item.receipt ? 'refused' in item.receipt ? item.receipt.refused : 'Accepted; inspect result' : 'Delivery unconfirmed'}{!input && ` · ${item.requestId}`}</Text>
       <View style={{flexDirection: 'row', flexWrap: 'wrap'}}>

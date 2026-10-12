@@ -33,7 +33,7 @@ export async function agentPermissionsFixture(store = new MemoryStore(), timeout
   code: CodeRuntime & {close(): Promise<void>} = new JavaScript(), ceiling: readonly string[] | (() => readonly string[]) = permittedTools) {
   const clock = new SystemClock(), requests: any[] = [], effects: string[] = []
   let ui!: UIHost, hold: ReturnType<typeof Promise.withResolvers<void>> | undefined
-  let stage: 'remember' | 'malformed' | 'publish' | 'load' | 'invoke' | 'answer' = 'remember'
+  let stage: 'remember' | 'malformed' | 'publish' | 'replace' | 'load' | 'invoke' | 'answer' = 'remember'
   const catalog = models([new OpenRouterComponent()], {openrouter: 'controlled'}, async (_url, init) => {
     const request = JSON.parse(String(init!.body)); requests.push(request)
     if (hold) await hold.promise
@@ -41,10 +41,14 @@ export async function agentPermissionsFixture(store = new MemoryStore(), timeout
     const call = (name: string, args: unknown) => ({role: 'assistant', content: null,
       tool_calls: [{id: 'fixture-' + requests.length, type: 'function', function: {name, arguments: JSON.stringify(args)}}]})
     if (stage === 'malformed') {stage = 'answer'; message = {role: 'assistant', content: malformedPermissionText}}
-    else if (stage === 'publish') {
+    else if (stage === 'publish' || stage === 'replace') {
+      const replacing = stage === 'replace', previous = replacing ? (await ui.surfaces.list())[0] : undefined
       stage = 'answer'
-      message = call('show_ui', {format: 'json-render', title: 'Website Tool access', fallback: 'Choose access for the website conversation.',
-        document: JSON.stringify(permissionDocument), actions: []})
+      const document = replacing ? {...permissionDocument, spec: {...permissionDocument.spec, elements: {access: {
+        ...permissionDocument.spec.elements.access, props: {...permissionDocument.spec.elements.access.props, reason: 'A different purpose explicitly requested by the user.'},
+      }}}} : permissionDocument
+      message = call('show_ui', {format: 'json-render', title: replacing ? 'Updated Tool access' : 'Website Tool access', fallback: 'Choose access for the website conversation.',
+        document: JSON.stringify(document), actions: [], ...(previous ? {previous: {surface: previous.surface, revision: previous.revision}} : {})})
     } else if (stage === 'load') {stage = 'invoke'; message = call('load_tool', {id: 'higgsfield.mcp'})}
     else if (stage === 'invoke') {
       stage = 'answer'

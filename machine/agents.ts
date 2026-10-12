@@ -451,7 +451,8 @@ export class Agents {
       || address(target.port ?? null) !== address(previous.target.port ?? null)) throw new Error('The selected conversation contract is incompatible')
     const next = machine.queries.latest(instanceId)
     if (next !== executionId && machine.inspect(next).previousExecutionId !== executionId) throw new Error('Conversation advanced; review its latest execution')
-    return {previous, target, permissions: entry.permissions, origin: {preparation: reference(preparation), agent: origin.agent, selection: origin.selection}}
+    return {previous, target, prepared: after, retained: before.prepared, permissions: entry.permissions,
+      origin: {preparation: reference(preparation), agent: origin.agent, selection: origin.selection}}
   }
 
   // Explicitly update a selected preparation at a quiescent boundary. The
@@ -461,7 +462,15 @@ export class Agents {
     const machine = this.#machine, state = machine.state!
     const selected = this.#continuation(instanceId, executionId, preparation)
     const current = this.#public().get(agentId(selected.origin.selection, selected.origin.agent))
-    if (!current?.available || !current.conversation || current.selection.preparation !== preparation)
+    const defaults = machine.installations.find(item => item.root === current?.selection.preparation)
+    // A selected source and a conversation's grants have independent owners.
+    // A re-prepared source may retain that conversation's exact grants and
+    // connections without changing defaults or granting additional authority.
+    const retainedAccess = defaults?.installation.package
+      && address(defaults.installation.package) === address(selected.prepared.installation.package ?? null)
+      && address(selected.prepared.installation.permissions) === address(selected.retained.installation.permissions)
+      && address(selected.prepared.installation.connections ?? null) === address(selected.retained.installation.connections ?? null)
+    if (!current?.available || !current.conversation || current.selection.preparation !== preparation && !retainedAccess)
       throw new Error('Select an available preparation of this same agent before updating the conversation')
     const conditions = ['selected.installations', 'installations', 'machine.components', 'machine.permissions', settingsNamespace]
       .map(namespace => ({namespace, version: state.version(namespace)}))

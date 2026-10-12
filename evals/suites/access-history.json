@@ -1,0 +1,25 @@
+{
+  "description": "Conversation identity and immutable publication history across Tool access changes. Controlled models only.",
+  "tests": [
+    "tests/client-history.test.ts",
+    "tests/client.test.ts",
+    "tests/activity.test.ts",
+    "tests/conversation-access.test.ts",
+    "tests/ui-catalog-retention.test.ts",
+    "tests/ui-catalog-actions.test.ts",
+    "tests/agent-permissions-live.test.ts",
+    "tests/ui-response.test.ts",
+    "tests/assistant-permissions.test.ts",
+    "tests/agent-source-update.test.ts",
+    "tests/ui-authority.test.ts",
+    "tests/ui-renderers.test.ts"
+  ],
+  "cases": [
+    {
+      "scenario": "evals/scenarios/agent-permissions.ts"
+    },
+    {
+      "scenario": "evals/scenarios/conversation-feed.ts"
+    }
+  ]
+}

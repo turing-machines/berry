@@ -1,7 +1,7 @@
 import type {Page, expect as Expect} from '../../clients/app/node_modules/@playwright/test/index.js'
 
 export async function agentPermissionsUI(page: Page, expect: typeof Expect,
-  control: (operation: 'malformed' | 'publish' | 'load' | 'hold' | 'release') => Promise<void>, screenshot: (name: string) => Promise<unknown>) {
+  control: (operation: 'malformed' | 'publish' | 'replace' | 'load' | 'hold' | 'release') => Promise<void>, screenshot: (name: string) => Promise<unknown>) {
   const main = page.locator('#workspace-main').first(), composer = main.getByRole('textbox', {name: 'Message', exact: true})
   const openAccess = async () => {
     await page.getByRole('button', {name: 'Agent menu', exact: true}).click()
@@ -105,4 +105,39 @@ export async function agentPermissionsUI(page: Page, expect: typeof Expect,
   await page.setViewportSize({width: 640, height: 900})
   await expect(higgsfield).toBeVisible()
   await screenshot('revoked-in-same-conversation.png')
+  await page.setViewportSize({width: 1400, height: 1100})
+  await page.getByRole('button', {name: 'Agent menu', exact: true}).click()
+  await page.getByRole('menuitemcheckbox', {name: 'Activity', exact: true}).click()
+  const activity = page.getByLabel('Activity history', {exact: true})
+  await expect(activity.getByText('generate', {exact: true}).first()).toBeVisible()
+  const callsBefore = await activity.getByText('generate', {exact: true}).count()
+  const frame = feed.locator('iframe[title="Website Tool access"]')
+  await expect(frame).toBeVisible()
+  await frame.evaluate(node => {Object.assign(window, {accessHistoryWitness: {frame: node, activity: document.querySelector('[aria-label="Activity history"]')}})})
+  await higgsfield.check()
+  await expect(card.locator('.access-status[role="status"]')).toHaveText('')
+  // Two normal observation intervals include the client's continuation update.
+  await page.waitForTimeout(2200)
+  const stableView = await page.evaluate(() => {
+    const witness = (window as any).accessHistoryWitness
+    return witness.frame.isConnected && witness.activity.isConnected
+  })
+  expect(stableView).toBe(true)
+  expect(await activity.getByText('generate', {exact: true}).count()).toBe(callsBefore)
+  await page.getByRole('button', {name: 'Close activity', exact: true}).click()
+  await control('replace')
+  await send('Change the card purpose explicitly; retain the earlier publication in history.')
+  const previous = feed.frameLocator('iframe[title="Interface preview"]')
+  await expect(previous.getByText('Create imagery with Higgsfield and show a preview of your NOCTURNE website.', {exact: true})).toBeVisible()
+  const updated = feed.frameLocator('iframe[title="Updated Tool access"]')
+  await expect(updated.getByText('A different purpose explicitly requested by the user.', {exact: true})).toBeVisible()
+  await expect(previous.locator('main')).toHaveAttribute('inert', '')
+  await screenshot('retained-card-history.png')
+  await page.reload()
+  await expect(previous.getByText('Create imagery with Higgsfield and show a preview of your NOCTURNE website.', {exact: true})).toBeVisible()
+  await expect(updated.getByText('A different purpose explicitly requested by the user.', {exact: true})).toBeVisible()
+  await updated.getByRole('checkbox', {name: 'Higgsfield', exact: true}).uncheck()
+  await expect(updated.locator('.access-status[role="status"]')).toHaveText('')
+  return {stableView, historicalCards: await feed.locator('iframe[title="Interface preview"]').count(),
+    updatedCards: await feed.locator('iframe[title="Updated Tool access"]').count()}
 }

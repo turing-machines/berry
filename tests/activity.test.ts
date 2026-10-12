@@ -83,3 +83,35 @@ test('a checkpoint outcome is shown as its reason and position, with the retaine
   assert.equal(outcomeText({reason: 'Execution deadline reached', position: 'agent_builder'}), 'Execution deadline reached at agent_builder')
   assert.equal(outcomeText({error: 'other'}), '{"error":"other"}')
 })
+
+test('instance activity retains every segment while execution observation stays exact', async t => {
+  const chat = {...program(({state, results, messages}) => state === null
+    ? {state: true, consume: [], consumeMessages: messages.map(item => item.id), calls: [{target: 'echo'}]}
+    : {state, consume: results.map(item => item.id), consumeMessages: messages.map(item => item.id), calls: [], wait: true}, 'chat'),
+    resume: () => null, port: {input: true, output: true, limits: {messages: 8, bytes: 1024, pending: 8}}}
+  const clock = new TestClock(); clock.time = Date.now()
+  const f = await setup([chat, tool(async () => ({isError: false, content: 'done'}))], undefined, clock)
+  const entry = {target: 'chat', permissions: ['echo'], conversation: true as const}
+  const machine = await hostAgentMachine(f, entry)
+  const token = 'activity-continuation-token-at-least-32-characters'
+  const host = new Host(machine, {entry, token, limits: {calls: 8, steps: 16, concurrency: 1, timeout: 60000}}, clock)
+  const api = new Api({url: await host.listen(), token}, fetch), signal = AbortSignal.timeout(10000)
+  t.after(() => host.close())
+  const id = await api.openAgent(hostAgentId('chat'), signal)
+  while (!machine.inspect(id).waitingInput) {signal.throwIfAborted(); await delay(5)}
+  const original = await api.calls(id, signal, 'instances')
+  assert.equal(original.calls.length, 1)
+  await machine.cancel(id)
+  const next = await machine.resume(id, {calls: 8, steps: 16, concurrency: 1, deadline: clock.now() + 60000})
+  const idle = await api.calls(id, signal, 'instances')
+  assert.deepEqual(idle.calls, original.calls)
+  assert.equal(idle.outcome, null)
+  await machine.send(next, {id: 'next-turn', content: 'Continue'})
+  while (!machine.inspect(next).calls.length || !machine.inspect(next).waitingInput) {signal.throwIfAborted(); await delay(5)}
+  const all = await api.calls(id, signal, 'instances')
+  assert.equal(all.outcome, null)
+  assert.equal(all.calls.length, 2)
+  assert.deepEqual(all.calls[0], original.calls[0])
+  assert.equal((await api.calls(next, signal)).calls.length, 1)
+  assert.equal((await api.calls(id, signal)).outcome?.status, 'cancelled')
+})

@@ -33,6 +33,8 @@ for (const subject of permissionSubjects) test(`the actual ${subject} supplies c
   assert.match(prompt, /offer the installed AgentPermissions component directly in the feed/)
   assert.match(prompt, /A status question is enough/)
   assert.match(prompt, /only the user's choice changes it/)
+  assert.match(prompt, /operation, not a request to regenerate, inspect, replace or republish this card/)
+  assert.match(prompt, /its earlier document remains visible and inert/)
   assert.ok(requests[0].tools.some((item: any) => item.function.name === 'load_tool'))
   assert.ok(requests[0].tools.some((item: any) => item.function.name === 'load'), 'The conversation can read the installed catalog guide')
   assert.equal(f.machine.inspect(f.id).permissions.includes('higgsfield.mcp'), false)

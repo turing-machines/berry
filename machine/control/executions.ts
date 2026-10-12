@@ -256,11 +256,17 @@ export class Executions {
   }
 
   async observe(id: string, options: Readonly<{ signal: AbortSignal; wait?: number; after?: number; limit?: number;
-    details?: boolean | Readonly<{exclude: readonly string[]}> }>) {
+    details?: boolean | Readonly<{exclude: readonly string[]}>; chain?: boolean }>) {
     const wait = options.wait ?? 0
     if (!Number.isSafeInteger(wait) || wait < 0 || wait > 30000) throw new Error('Invalid observation wait')
-    let execution = this.view(id)
+    if (options.chain && (this.first(id) !== id || this.view(id).parentCallId !== null)) throw new Error('Conversation activity requires an initial root')
+    let execution = this.view(options.chain ? this.latest(id) : id)
     const calls = () => {
+      if (options.chain) {
+        const all: string[] = []
+        for (let segment: string | undefined = id; segment !== undefined; segment = this.next(segment)) all.push(...this.#calls.get(segment) ?? [])
+        return all
+      }
       const all = this.#calls.get(execution.rootId) ?? []
       if (execution.parentCallId === null) return all
       return all.filter(callId => {
@@ -285,14 +291,14 @@ export class Executions {
       }
       if (!running || queued) break
       await this.#clock.wait(Math.min(50, wait - elapsed), options.signal)
-      execution = this.view(id)
+      execution = this.view(options.chain ? this.latest(id) : id)
     }
     options.signal.throwIfAborted()
     const observed = calls(), size = observed.length, after = options.after ?? 0, limit = options.limit ?? 128
     this.#page(after, limit, size)
     const selected = observed.slice(after, after + limit).map(readCall), cursor = after + selected.length
     const detailed = (name: string) => options.details === true || typeof options.details === 'object' && !options.details.exclude.includes(name)
-    const output = execution.ports[id]?.records.findLast(record => record.direction === 'output' && record.kind === 'message')
+    const output = execution.ports[execution.id]?.records.findLast(record => record.direction === 'output' && record.kind === 'message')
     return immutable({ executionId: id, entry: execution.target.definition.name,
       ...(execution.position ? {position: {target: execution.position.target, input: execution.position.input, offset: execution.position.offset}} : {}),
       ...(execution.input === null || options.details === false ? {} : { input: await this.#history.value(execution.input) }),

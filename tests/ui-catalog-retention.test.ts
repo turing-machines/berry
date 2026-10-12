@@ -11,7 +11,7 @@ import {createJsonRenderer,jsonRenderer} from '../composition/ui-renderers.ts'
 import {UIHost} from '../composition/ui-host.ts'
 import {targetOf} from '../machine/control/step.ts'
 import {address,type Json} from '../machine/memory/value.ts'
-import {uiCatalogFixture} from './fixtures/ui-catalog.ts'
+import {uiCatalogFixture, document} from './fixtures/ui-catalog.ts'
 import {uiResponseFixture,inlineText} from './fixtures/ui-response.ts'
 import {retainUICatalogs,verifyUICatalogs} from '../scripts/ui-catalogs.ts'
 import type {SurfaceReference} from '../machine/ui/content.ts'
@@ -196,4 +196,19 @@ export default (input,tools)=>tools.load({from:input})`}],'read',[],['show_ui'])
   assert.equal(outcome.status,'completed',JSON.stringify(outcome))
   assert.deepEqual(machine.inspect(second).calls.find(item=>item.target?.id==='show_ui')!.target,original)
   assert.equal(((await ui.surfaces.resolve(outcome.content as SurfaceReference)).document.content as {renderer:string}).renderer,catalog.descriptor.version)
+})
+
+test('superseded catalog publications retain their exact visible document without action authority', async t => {
+  const f = await uiCatalogFixture(); t.after(f.close)
+  const {source} = await f.publish()
+  const original = await f.ui.surfaces.resolve(source)
+  const {surface, revision, owner, request, ...definition} = original
+  await f.ui.surfaces.publish(owner, 'explicit-revision', {...definition, title: 'A later revision'}, source)
+  const resolved = await f.ui.resource.send({operation: 'resolve', source}, signal()) as {current: boolean; snapshot: {spec: Json; renderer: string}}
+  assert.equal(resolved.current, false)
+  assert.deepEqual(resolved.snapshot.spec, document.spec)
+  assert.equal(resolved.snapshot.renderer, catalog.descriptor.version)
+  assert.deepEqual(await f.ui.surfaces.resolve(source), original)
+  await assert.rejects(f.ui.mount(source, 'historical-action'), /Historical UI is inert/)
+  await assert.rejects(f.ui.surfaces.accept(source, 'save', {key: 'old', version: 0, value: {}}, 'historical-write'), /Historical|current|revision/i)
 })
