@@ -1,3 +1,24 @@
+Feed retention delivery (2026-10-12): the virtual feed retains up to 48 recently
+inactive rows under their original DOM parent/key, with bounded overscan and hidden
+inert rows excluded from measurements. Card 02 previously remounted and collapsed
+from 476 to 180 px for five painted frames; the final packaged journey preserves
+its document and 476 px height across all 203 frames, and the open demo across 196.
+Document pagehide releases exact UI mounts through authenticated keepalive;
+128 bounded host mounts and one shared preload IPC listener support retained cards.
+Reload closes all twelve old UI sites while preserving publications and drafts.
+Final capture 70e9f089 at isolated 23331f1a passes both typechecks, the 578-file
+architecture check, 74 selected tests and six actual Windows packaged journeys.
+Main fixes are f70c58e1, ea1bc306, 5bea319f and bf606514. Actual final desktop
+e323e9009a5895cf70ea8f9ab0353d1294d2556a00375ff2d2f50b5e7047e28e
+is rebuilt, installed to C:\Berry and verified running (main 41520), preserving
+the intervening 756fd9c6 MCP release. Only Berry.exe, app.asar and ui-host.ts differ.
+All 5,468 original values, History revision 26400, preparations, settings, custody,
+Usage and calls remain unchanged. A separate fake showcase of all 38 catalog
+components uses this same artifact and remains open (main 30696), with no external
+model requests. Original failed/interrupted cohorts, ResizeObserver notifications
+and accessibility focus warnings remain recorded; no full-platform or warning-free
+claim. Evidence: artifacts/feed-retention-2026-10-12/verified.json.
+
 Feed visual repair delivery (2026-10-12): inline catalog documents grow with
 content and no longer expose a separate root scrollbar (including card 02).
 Canonical Media renders SVG as images and fits video to its viewer. Bound form
