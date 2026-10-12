@@ -61,7 +61,9 @@ if (check) {
   }
   if (!endpoint) throw new Error('Demonstration desktop did not expose its debugging endpoint')
   const browser = await chromium.connectOverCDP(endpoint)
-  const page = browser.contexts()[0]!.pages()[0]!
+  const context = browser.contexts()[0]!
+  const page = context.pages()[0] ?? await context.waitForEvent('page', {timeout: 60000})
+  await page.waitForURL(url => url.protocol === 'http:', {timeout: 60000})
   await page.waitForFunction(() => !!(window as unknown as {berry?: unknown}).berry)
   await page.evaluate(async input => {
     const berry = (window as unknown as {berry: {saveConnection(connection: unknown, identity: unknown): Promise<void>}}).berry
@@ -71,8 +73,8 @@ if (check) {
   await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toBeVisible({timeout: 60000})
   const feed = page.getByTestId('conversation-history')
   await expect(feed).toBeVisible()
-  await feed.hover(); await page.mouse.wheel(0, -100000)
-  await delay(1500)
+  for (let n = 0; n < 4; n++) {await feed.hover(); await page.mouse.wheel(0, -100000); await delay(500)}
+  await delay(500)
   await page.screenshot({path: join(directory, 'showcase.png')})
   await page.bringToFront()
   const artifact = 'sha256:' + createHash('sha256').update(await readFile('C:/Berry/.berry-desktop-files.json')).digest('hex')
