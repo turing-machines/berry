@@ -1,0 +1,19 @@
+{
+  "description": "Packaged Cloud account onboarding, retained Home through restart and Reset, independent windows, conversation delivery and downloads. Public hosted onboarding and real supplier acceptance are separate post-deployment checks.",
+  "cases": [
+    {
+      "scenario": "evals/scenarios/cloud-account.ts"
+    },
+    {
+      "scenario": "evals/scenarios/desktop-close-windows.ts"
+    },
+    {
+      "scenario": "evals/scenarios/desktop-smoke.ts"
+    }
+  ],
+  "tests": [
+    "tests/cloud-account.test.ts",
+    "tests/cloud-generation.test.ts",
+    "tests/cloud-model-policy.test.ts"
+  ]
+}

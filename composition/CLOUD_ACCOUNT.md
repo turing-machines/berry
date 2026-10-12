@@ -78,6 +78,22 @@ and Cloud directory machine ID through a read-only file named by
 `BERRY_HOSTED_ACCOUNT`; no credential belongs in that file or environment value.
 The published decoder lives in `@berry/cloud-client/machines`.
 
+Initial hosted model discovery can finish the unstarted configuration as soon
+as an already granted model becomes available. Additional unselected offers in
+the same catalog neither block that opening nor acquire permissions. Existing
+executions keep their preparations; this initial opening never upgrades accepted
+work. The published finite profile advertises its supported output ceiling and
+optional reasoning choices, independently of the model's default response size.
+Both shipped agents must prepare against those capabilities in the hosted process
+test, including when the catalog also contains older unselected profiles.
+
+Request routing is part of the application contract: the Cloud edge and host
+relay carry execution history, instance settings, bundle inspection, messages and
+bounded file transfers. Their release must be followed by authenticated public
+onboarding and actual agent opening; a signed-out web smoke check is insufficient.
+Model discovery and preparation do not prove financial admission or a provider
+response. Those require their own bounded live check and original usage evidence.
+
 Initialization atomically retains the projection and normal account configuration
 in State. It refuses adoption of an already configured account. Reopening with
 a missing or changed projection refuses account access; hosted Developer settings
