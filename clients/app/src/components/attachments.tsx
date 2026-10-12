@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from 'react'
+import { createContext, useContext, useMemo, memo, useEffect, useState, type ReactNode } from 'react'
 import {ActivityIndicator, Image, Pressable, ScrollView, Text, View } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { MediaType } from '../../../../utils/media-type.ts'
@@ -9,14 +9,55 @@ import { Media } from '../platform/media'
 import {Modal, useDismiss} from '../platform/modal'
 import { useTheme } from '../ui/theme.tsx'
 import { Button } from '../ui/button.tsx'
+import {logError} from '../../../../utils/log.ts'
 import {attachmentInfo} from '../attachment.ts'
 import {ReferenceChip} from '../ui/reference-chip.tsx'
 
 export type MediaPart = Exclude<Part, { text: string }>
 export const mediaUri = (part: MediaSource['part']): string => 'raw' in part ? new MediaType(part.mediaType).dataURL(part.raw) : part.url
 const name = (part: MediaPart) => attachmentInfo(part).name
-const visual = (part: MediaPart) => !('file' in part) && ['image', 'video'].includes(new MediaType(part.mediaType).type)
+const visual = (part: MediaPart) => ['image', 'video'].includes(new MediaType(part.mediaType).type)
 const bytes = (part: MediaPart) => attachmentInfo(part).details
+
+const AttachmentContext=createContext<{api:Api;environment:Environment}|undefined>(undefined)
+export function AttachmentsProvider({api,environment,children}:{api:Api;environment:Environment;children:ReactNode}){
+  const value=useMemo(()=>({api,environment}),[api,environment])
+  return <AttachmentContext.Provider value={value}>{children}</AttachmentContext.Provider>
+}
+
+// MIME type chooses the presentation. Retained bytes use the same authenticated
+// resolver in composer, message gallery and viewer, regardless of the sender.
+function AttachmentMedia({part,thumbnail=false,onAspect}:{part:MediaPart;thumbnail?:boolean;onAspect?:(aspect:number)=>void}){
+  const context=useContext(AttachmentContext),{color}=useTheme()
+  const key='file' in part?JSON.stringify(part):''
+  const [resolved,setResolved]=useState<{key:string;source:MediaSource}>(),[error,setError]=useState('')
+  useEffect(()=>{
+    setError('')
+    if(!('file' in part))return
+    const controller=new AbortController()
+    let source:MediaSource|undefined
+    if(!context){setError('Attachment connection is unavailable');return}
+    const log=context.api.log.scope('ui').with({valueId:part.file.$ref,bytes:part.bytes,operation:'attachment',phase:'resolve',mode:thumbnail?'thumbnail':'viewer'})
+    const started=log.time()
+    void context.environment.media(part,context.api,AbortSignal.any([controller.signal,AbortSignal.timeout(300000)])).then(value=>{
+      source=value
+      if(controller.signal.aborted)value.release()
+      else {setResolved({key,source:value});log.emit('info','ui.attachment',{outcome:'completed',durationMs:log.elapsed(started)})}
+    }).catch(error=>{if(!controller.signal.aborted){setError(error instanceof Error?error.message:'Preview could not be loaded');log.emit('warn','ui.attachment',{outcome:'failed',durationMs:log.elapsed(started),...logError(error)})}})
+    return()=>{controller.abort();source?.release()}
+  },[context,key])
+  const shown='file' in part?resolved?.key===key?resolved.source.part:undefined:part
+  const uri=shown?mediaUri(shown):undefined
+  useEffect(()=>{
+    if(!uri || !onAspect || new MediaType(part.mediaType).type!=='image')return
+    let live=true
+    Image.getSize(uri,(width,height)=>{if(live && width && height)onAspect(width/height)},()=>{})
+    return()=>{live=false}
+  },[uri,part.mediaType,onAspect])
+  if(error)return <Text accessibilityRole="alert" style={{color:color.danger}}>{error}</Text>
+  if(!shown)return <ActivityIndicator accessibilityLabel="Loading attachment" color={color.secondary}/>
+  return <Media part={shown} thumbnail={thumbnail}/>
+}
 
 function FileIcon({part, compact = false}: {part: MediaPart; compact?: boolean}) {
   const {color} = useTheme(), info = attachmentInfo(part)
@@ -28,17 +69,7 @@ function FileIcon({part, compact = false}: {part: MediaPart; compact?: boolean})
 }
 
 function Thumbnail({ part, onAspect }: { part: MediaPart; onAspect?: (aspect: number) => void }) {
-  const uri = 'file' in part ? undefined : mediaUri(part)
-  useEffect(() => {
-    if (!uri || !onAspect || new MediaType(part.mediaType).type !== 'image') return
-    let live = true
-    Image.getSize(uri, (width, height) => { if (live && width && height) onAspect(width / height) }, () => {})
-    return () => { live = false }
-  }, [uri, part.mediaType, onAspect])
-  if ('file' in part) return <FileIcon part={part} />
-  return new MediaType(part.mediaType).type === 'image'
-    ? <Image accessibilityLabel={name(part)} source={{ uri }} resizeMode="cover" style={{ width: '100%', height: '100%' }} />
-    : <Media part={part} thumbnail />
+  return <AttachmentMedia part={part} thumbnail {...(onAspect?{onAspect}:{})}/>
 }
 
 export const ComposerStrip = memo(function ComposerStrip({ parts, onRemove }: { parts: readonly Part[]; onRemove(index: number): void }) {
@@ -66,7 +97,7 @@ export function Gallery({ parts, onOpen }: { parts: readonly MediaPart[]; onOpen
   const width = Math.min(available, 360)
   const columns = pictures.length <= 4 ? 2 : 3
   const cell = Math.floor((width - 3 * (columns - 1)) / columns)
-  return <View style={{ gap: 6, width: '100%', maxWidth: 360 }} onLayout={event => { if (event.nativeEvent.layout.width) setAvailable(event.nativeEvent.layout.width) }}>
+  return <View testID="attachment-gallery" style={{ gap: 6, width: '100%', maxWidth: 360 }} onLayout={event => { if (event.nativeEvent.layout.width) setAvailable(event.nativeEvent.layout.width) }}>
     {!!pictures.length && <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 3, borderRadius: 14, overflow: 'hidden', width }}>
       {pictures.map(({ part, index }, at) => {
         const height = pictures.length === 1 ? Math.max(120, Math.min(width / aspect, 420)) : pictures.length === 3 && at === 0 ? width * 9 / 16 : cell
@@ -77,33 +108,11 @@ export function Gallery({ parts, onOpen }: { parts: readonly MediaPart[]; onOpen
         </Pressable>
       })}
     </View>}
-    {parts.map((part, index) => visual(part) ? null : !('file' in part) && new MediaType(part.mediaType).type === 'audio'
-      ? <View key={index} style={{ padding: 8, backgroundColor: color.fill, borderRadius: 14 }}><Media part={part} /><Text numberOfLines={1} style={{ fontSize: 11, color: color.muted }}>{name(part)}</Text></View>
+    {parts.map((part, index) => visual(part) ? null : new MediaType(part.mediaType).type === 'audio'
+      ? <View key={index} style={{ padding: 8, backgroundColor: color.fill, borderRadius: 14 }}><AttachmentMedia part={part} /><Text numberOfLines={1} style={{ fontSize: 11, color: color.muted }}>{name(part)}</Text></View>
       : <ReferenceChip key={index} color={color} title={name(part)} detail={bytes(part)} icon={<FileIcon part={part} />}
         onOpen={() => onOpen(index)} hint="Open file preview" testID="file-attachment" />)}
   </View>
-}
-
-function AttachmentPreview({part, api, environment}: {part: MediaPart; api: Api; environment: Environment}) {
-  const {color} = useTheme()
-  const [resolved, setResolved] = useState<{original: MediaPart; source: MediaSource} | undefined>()
-  const [error, setError] = useState('')
-  useEffect(() => {
-    if (!('file' in part)) return
-    const controller = new AbortController()
-    let source: MediaSource | undefined
-    setError('')
-    void environment.media(part, api, AbortSignal.any([controller.signal, AbortSignal.timeout(300000)])).then(value => {
-      source = value
-      if (controller.signal.aborted) value.release()
-      else setResolved({original: part, source: value})
-    }).catch(error => {if (!controller.signal.aborted) setError(error instanceof Error ? error.message : 'Preview could not be loaded')})
-    return () => {controller.abort(); source?.release()}
-  }, [part, api, environment])
-  if (error) return <Text style={{color: color.danger}}>{error}</Text>
-  const shown = 'file' in part ? resolved?.original === part ? resolved.source.part : undefined : part
-  if (!shown) return <ActivityIndicator accessibilityLabel="Loading attachment" color={color.secondary} />
-  return <Media part={shown} />
 }
 
 export function AttachmentViewer({ parts, index, onIndex, close, dock, onDock, environment, api }: {
@@ -124,7 +133,7 @@ export function AttachmentViewer({ parts, index, onIndex, close, dock, onDock, e
     <View style={{ flex: 1, minHeight: 0, padding: 12, justifyContent: 'center', alignItems: 'center' }}>
       <Pressable accessible={false} tabIndex={-1} testID="viewer-background" onPress={close} style={{position: 'absolute', inset: 0}} />
       <View pointerEvents="box-none" style={{width: '100%', height: '100%', minHeight: 0, alignItems: 'center', justifyContent: 'center'}}>
-        <AttachmentPreview key={index} part={part} api={api} environment={environment} />
+        <AttachmentMedia key={index} part={part} />
       </View>
     </View>
     {!!error && <Text accessibilityRole="alert" style={{ color: color.danger, padding: 12 }}>{error}</Text>}

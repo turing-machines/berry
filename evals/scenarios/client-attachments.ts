@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs'
 import assert from 'node:assert/strict'
 import {randomBytes} from 'node:crypto'
 import {join} from 'node:path'
@@ -17,7 +18,8 @@ export default scenario({id: 'client-attachments', version: '1', boundary: 'desk
   timeoutMs: 360000, evidenceBytes: 67108864,
   description: 'The packaged composer retains a 100 MiB video, restores its draft, sends a compact file reference and previews/downloads the original bytes.',
   async run(context) {
-    assert.equal(typeof context.input.movie, 'string', 'Supply a small valid MP4 as base64; the journey pads a legal free atom to exactly 100 MiB')
+    const movie=context.input.movie ?? readFileSync(new URL('../../tests/fixtures/attachment.mp4',import.meta.url)).toString('base64')
+    assert.equal(typeof movie, 'string', 'Supply a small valid MP4 as base64; the journey pads a legal free atom to exactly 100 MiB')
     const desktop = await DesktopDriver.open(context, {credentials: []})
     const f = await agentFixture(join(context.directory, 'machine.sqlite'))
     context.defer('attachment-machine', () => f.machine.close())
@@ -38,7 +40,7 @@ export default scenario({id: 'client-attachments', version: '1', boundary: 'desk
     const host = new Host(f.machine, {token, clientOrigin: desktop.origin, entry: f.entry,
       limits: {calls: 16, steps: 64, concurrency: 2, timeout: 360000}}, clock, [account], undefined, undefined, context.log)
     context.defer('attachment-host', () => host.close())
-    await desktop.run('evals/journeys/client-attachments.ts', context.input, {url: await host.listen(), token})
+    await desktop.run('evals/journeys/client-attachments.ts', {movie}, {url: await host.listen(), token})
     assert.equal(f.requests.length, 1)
     const projected = JSON.stringify(f.requests[0])
     assert.ok(projected.length < 20000, 'Provider input must contain a bounded descriptor, never a whole video')

@@ -515,6 +515,8 @@ export class Conversation extends ObservableState<Snapshot> {
       const response = record.kind === 'message' ? completed(record.content) : undefined
       let presentation = false
       try { presentation = record.kind === 'message' && Boolean(readPresentation(response ? response.content : record.content)) } catch { /* Invalid completed output remains visible data. */ }
+      let attachments=typeof response?.content==='string' && !!fencedCode(response.content,'attachments')
+      try{attachments ||= record.kind==='message' && !!readContent(response?response.content:record.content)?.parts.some(part=>!('text' in part))}catch{}
       const declared = record.kind === 'message' && isObject(record.content) && record.content.type === 'ui.presentation'
       const inline = declared || typeof response?.content === 'string' && !!fencedCode(response.content,'spec')
       const audio = record.kind === 'message' && audioInvitation(record.content)
@@ -554,7 +556,7 @@ export class Conversation extends ObservableState<Snapshot> {
         else messages[index] = {...messages[index]!, role: 'activity', content: report}
       } else if (audio) {
         messages.push({id: record.id, at: record.at, position, role: 'assistant', content: record.content, source: {executionId, recordId: record.id}})
-      } else if (record.kind === 'message' && record.source !== undefined && record.source.execution !== executionId && !presentation && !inline) {
+      } else if (record.kind === 'message' && record.source !== undefined && record.source.execution !== executionId && !presentation && !inline && !attachments) {
         // Words of a connected child, forwarded through this conversation's port.
         // Its completed lines join one running progress group; its streamed
         // fragments wait for their completion rather than typing as the assistant.
@@ -568,7 +570,7 @@ export class Conversation extends ObservableState<Snapshot> {
           else messages.push({ id: record.id, at: record.at, position, role: 'progress', content: [line] })
         }
       } else if (record.kind === 'message') {
-        if (response || presentation || declared) {
+        if (response || presentation || declared || attachments) {
           const message = response ?? {id: record.id, content: record.content}
           messages.push({ id: message.id, at: record.at, position, role: 'assistant', content: message.content,...(inline?{source:{executionId,recordId:record.id}}:{}) })
           if (live && (presentation || inline)) this.#livePresentations.add(message.id)

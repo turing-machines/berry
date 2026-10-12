@@ -35,13 +35,15 @@ for (const subject of permissionSubjects) test(`the actual ${subject} supplies c
   assert.match(prompt, /only the user's choice changes it/)
   assert.match(prompt, /operation, not a request to regenerate, inspect, replace or republish this card/)
   assert.match(prompt, /its earlier document remains visible and inert/)
+  assert.match(prompt, /Stream ordinary forms and cards directly in your response/)
+  assert.match(prompt, /Do not\s+call show_ui for that response/)
   assert.ok(requests[0].tools.some((item: any) => item.function.name === 'load_tool'))
   assert.ok(requests[0].tools.some((item: any) => item.function.name === 'load'), 'The conversation can read the installed catalog guide')
   assert.equal(f.machine.inspect(f.id).permissions.includes('higgsfield.mcp'), false)
   assert.deepEqual(f.effects, [])
 })
 
-for(const action of [false,true]) test(`a captured UI grant authenticates inline output with an unloaded action: ${action}`, async t => {
+for(const action of [false,true]) test(`a captured UI grant admits one streamed answer without loading or invoking the publication Tool: ${action}`, async t => {
   let requests = 0
   const text = 'Choose access.\n```spec\n'+[
     {op: 'add', path: '/root', value: 'access'}, {op: 'add', path: '/state', value: {}},
@@ -49,18 +51,18 @@ for(const action of [false,true]) test(`a captured UI grant authenticates inline
       : {type: 'AgentPermissions', props: {suggestedTools: ['higgsfield.mcp'], reason: 'Website imagery'}}},
   ].map(value => JSON.stringify(value)).join('\n')+'\n```'
   const f = await permissionConversation('agent-builder', 'controlled-unused', '2', new JavaScript(), async () => {
-    const first = ++requests === 1
+    requests++
     return new Response('data: '+JSON.stringify({choices: [{index: 0,
-      delta: first ? {role: 'assistant', tool_calls: [{index: 0, id: 'load-ui', type: 'function', function: {name: 'load_tool', arguments: '{"id":"show_ui"}'}}]}
-        : {role: 'assistant', content: text}, finish_reason: first ? 'tool_calls' : 'stop'}],
+      delta: {role: 'assistant', content: text}, finish_reason: 'stop'}],
       usage: {prompt_tokens: 100, completion_tokens: 10}})+'\n\ndata: [DONE]\n\n', {headers: {'content-type': 'text/event-stream'}})
   })
   const host = new Host(f.machine, {limits: f.limits, entry: f.entry, executionId: f.id, token: 'controlled-dynamic-ui-output-token'}, f.clock)
   t.after(async () => {await host.close(); await f.close()})
   await host.listen()
   await f.agents.sendInput(f.id, {id: 'status', content: 'Хигсфилд подключен к тебе?'}, {...f.limits, deadline: Date.now()+30000})
-  for (let i = 0; i < 1000 && !f.machine.inspect(f.id).outcome && (requests < 2 || f.machine.inspect(f.id).status !== 'idle'); i++) await delay(5)
-  assert.equal(requests, 2)
+  for (let i = 0; i < 1000 && !f.machine.inspect(f.id).outcome && (!requests || f.machine.inspect(f.id).status !== 'idle'); i++) await delay(5)
+  assert.equal(requests, 1)
+  assert.ok(!f.machine.inspect(f.id).calls.some(call => ['show_ui','load_tool'].includes(call.target?.definition.name ?? '')))
   const output = (await f.machine.read(f.id, 0, 128)).records.find(record => record.direction === 'output'
     && isObject(record.content) && record.content.type === 'response.completed')!
   assert.ok(output)
@@ -71,4 +73,5 @@ for(const action of [false,true]) test(`a captured UI grant authenticates inline
   if(action) assert.equal(publication.actions[0]!.definition.name,'send_instance_input')
   assert.deepEqual(f.effects, [])
   assert.equal((await f.agents.settings(f.id)).appliedPermissions.includes('higgsfield.mcp'), false)
+  assert.equal(requests, 1, 'Projection and permission observation must not resume the model')
 })

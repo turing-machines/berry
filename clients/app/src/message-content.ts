@@ -3,6 +3,7 @@ import {readContent, type Part} from '../../../machine/ports/content.ts'
 import {readPresentation, readSurface, type Presentation} from '../../../machine/ui/content.ts'
 import type {InputAnswer} from '../../../machine/ui/input.ts'
 import {hasKeys, isObject} from '../../../utils/object.ts'
+import {fencedCode} from '../../../utils/markdown.ts'
 
 export function inputAnswerText(answer: InputAnswer, labels: readonly string[]): string {
   return answer.status === 'declined' ? 'Declined' : [...labels, answer.text].filter(Boolean).join(' · ')
@@ -42,6 +43,19 @@ function responseText(value: Json): string | undefined {
 export function messageContent(value: Json, mine: boolean): Readonly<{
   text: string; parts: readonly Part[]; presentation?: Presentation
 }> {
+  if(!mine && typeof value==='string'){
+    const block=fencedCode(value,'attachments')
+    if(block){
+      const text=[block.before,block.after].filter(Boolean).join('\n')
+      if(!block.closed)return {text,parts:[]}
+      try{
+        if(block.body.length>262144 || fencedCode(block.after,'attachments'))throw Error('Invalid attachment response')
+        const content=readContent(JSON.parse(block.body))
+        if(!content || content.parts.length>32 || content.parts.some(part=>'text' in part))throw Error('Invalid attachments')
+        return {text,parts:content.parts}
+      }catch{return {text:[text,'Attachment metadata is invalid.'].filter(Boolean).join('\n'),parts:[]}}
+    }
+  }
   try {
     if (mine) {
       const text = responseText(value)

@@ -81,6 +81,7 @@ export class UIHost {
     const profiles=[renderers,...captured].map(items=>{
       if (items.some(item => item.format === 'input' || !/^[a-z][a-z0-9.-]{0,63}$/.test(item.format) || !item.version) || new Set(items.map(item => item.format)).size !== items.length) throw new Error('Invalid, reserved or duplicate UI renderer contract')
       const selected=new Map(items.map(item=>[item.format,Object.freeze({format:item.format,version:item.version,prepare:item.prepare.bind(item),
+        ...(item.content?{content:item.content.bind(item)}:{}),
         ...(item.snapshot?{snapshot:item.snapshot.bind(item)}:{}),
         ...(item.response?{response:Object.freeze({...item.response})}:{}),...(item.document?{document:Object.freeze({...item.document})}:{})})]))
       for(const item of selected.values())this.#versions.set(item.format+':'+item.version,item)
@@ -294,13 +295,15 @@ export class UIHost {
         const head = await this.surfaces.head(source)
         const current = head.revision === source.revision && head.active
         // Losing action authority cannot remove immutable content from history.
-        const snapshot = !current && this.#renderer(publication.document)?.snapshot
+        const content = publication.actions.length === 0 && this.#renderer(publication.document)?.content
+          ? await this.#resources(publication.document).then(({renderer,resources,index})=>renderer.content!(resources,index)) : undefined
+        const snapshot = !content && !current && this.#renderer(publication.document)?.snapshot
           ? await this.#resources(publication.document).then(({renderer, resources, index}) =>
             ({spec: renderer.snapshot!(resources, index), renderer: renderer.version})) : undefined
-        return {...publicationSummary(publication), current, ...(snapshot ? {snapshot} : {}),
+        return {...publicationSummary(publication), current, ...(content ? {content} : {}), ...(snapshot ? {snapshot} : {}),
           passive: publication.document.format === 'json-render' && publication.actions.length === 0,
           ...(publication.document.format === 'input' ? await this.#inputs.view(publication)
-            : value.operation === 'mount' ? await this.#mount(source, value.mount as string) : {})}
+            : !content && value.operation === 'mount' ? await this.#mount(source, value.mount as string) : {})}
       },
       subscribe: async function* (signal) { while (!signal.aborted) { yield await this.read(signal); await clock.wait(1000, signal) } },
     }

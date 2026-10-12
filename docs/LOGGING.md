@@ -79,6 +79,15 @@ remain evidence. A green logger unit test does not establish platform coverage.
 
 ## Current operator interface
 
+The client emits `ui.response` when an inline response first reaches preview,
+publication or unavailability, and on a refused projection. It records the
+original execution/record identity, publication revision when available, phase
+and projection request duration. This duration is not model latency or proof of
+browser paint. Combine it with the original model Call events to distinguish
+streamed UI from a publication Tool followed by another generation. UI documents,
+field values and diagnostic text are excluded. Projection follows changed
+response content with one request at a time; an unchanged stream is not polled.
+
 `BERRY_LOG=info,history=debug,http=debug` selects the default threshold and exact
 subsystem overrides. Valid levels are `trace`, `debug`, `info`, `warn`, `error`,
 `fatal` and `off`. Invalid configuration is refused. Host configuration is not
@@ -206,3 +215,8 @@ or selection changes. Explicit normal continuations restored the same two public
 instances with their original grants; the failed segments remain in History.
 An installer environment is not an application configuration migration. Preserve
 the application's launch environment when using native npm for delivery.
+
+Attachment resolution emits `ui.attachment` with `valueId`, exact byte count,
+thumbnail/viewer mode, outcome and monotonic duration. It measures authenticated
+retained-byte resolution, not video decoding or paint. Media addresses, filenames
+and file contents are never diagnostic fields.

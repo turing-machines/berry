@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs'
 import {compose} from '../../composition/compose.ts'
 import {Communication, communicationNames} from '../../composition/communication.ts'
 import {MemoryStore} from '../../adapters/stores/memory.ts'
@@ -29,6 +30,10 @@ export async function agentWorkspaceFixture() {
   const file = await retainFile(async value => memory.put(value), (async function* () {yield Buffer.from('Workspace file.')})(),
     {mediaType: 'text/plain', filename: 'workspace.txt'})
   const part = {file: file.file, mediaType: file.manifest.mediaType, filename: file.manifest.filename, bytes: file.manifest.bytes}
+  const movie=await retainFile(async value=>memory.put(value),(async function*(){yield readFileSync(new URL('./attachment.mp4',import.meta.url))})(),
+    {mediaType:'video/mp4',filename:'retained.mp4'})
+  const media=[{file:movie.file,mediaType:movie.manifest.mediaType,filename:movie.manifest.filename,bytes:movie.manifest.bytes},
+    {mediaType:'image/png',filename:'pixel.png',raw:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg=='},part]
   const chip = (title: string, detail: string, reference: Json) => ({format: 'json-render', title, fallback: detail,
     document: {catalogId: descriptor.id, catalogVersion: descriptor.version,
       spec: {root: 'reference', state: {}, elements: {reference: {type: 'ReferenceChip', props: {title, detail, reference}}}}}})
@@ -58,14 +63,13 @@ export async function agentWorkspaceFixture() {
         calls: [{target: again ? 'send_message' : 'start_execution', args: again
           ? {execution: saved.peer!, instance: true, content: 'Revise the website'}
           : {target: agentId('maker', 'maker'), input: 'Create the cinematic website'}}]}
-      if (message.content === 'Show media') return {state: saved, consume: [], consumeMessages: [message.id],
-        calls: [{target: 'show_ui', output: true, args: chip('original.mp4', 'Completed video', {kind: 'file',
-          part: {url: 'https://media.example.test/original.mp4', mediaType: 'video/mp4', filename: 'original.mp4'}})}],
-        updates: [response(message.id, '[Provider page](https://example.test/original-job)')]}
-      return {state: saved, consume: [], consumeMessages: [message.id],
-        calls: [{target: 'show_ui', output: true, args: chip('workspace.txt', 'Retained file', {kind: 'file', part})}],
-        updates: [response(message.id, {parts: [{text: 'Here is the retained file.'},
-          part]})]}
+      if (message.content === 'Show media') return {state: saved, consume: [], consumeMessages: [message.id],calls: [],wait:true,
+        updates: [response(message.id, {parts:[{text:'[Provider page](https://example.test/original-job)'},
+          {url:'https://media.example.test/original.mp4',mediaType:'video/mp4',filename:'original.mp4'}]})]}
+      if (message.content === 'Show gallery') return {state:saved,consume:[],consumeMessages:[message.id],calls:[],wait:true,
+        updates:[response(message.id,'Generated attachments.\n```attachments\n'+JSON.stringify({parts:media})+'\n```')]}
+      return {state: saved, consume: [], consumeMessages: [message.id],calls: [],wait:true,
+        updates: [response(message.id, {parts: [{text: 'Here is the retained file.'}, part]})]}
     }}
   const maker: Binding = {id: 'maker', version: '1', definition: {name: 'maker', description: 'Build a website'}, port,
     resume: ({state}) => state,
@@ -87,6 +91,7 @@ export async function agentWorkspaceFixture() {
     return [guide, maker, hold, ...communication.bindings, ...ui.bindings]
   }, 3, {load: hostAgentLoader, clock})
   await machine.admit(exportBundle(memory, file.file.$ref))
+  await machine.admit(exportBundle(memory, movie.file.$ref))
   for (const [name, title, permissions] of [['guide', 'Main guide', guideGrants], ['maker', 'Site workshop', ['hold']]] as const) {
     const memory = new Memory(), root = memory.put({name, target: name, permissions, conversation: true})
     const bytes = packageBundle(exportBundle(memory, root), {name: `test/${name}`, version: '1'},

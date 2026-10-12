@@ -13,7 +13,7 @@ function run(args: string[], cwd = process.cwd()) {
 }
 run([npm, 'run', 'ui:build'])
 await cachedBuild({name: 'renderer',
-  inputs: () => fingerprint(process.cwd(), ['clients/app', 'clients/shared', 'machine', 'server', 'utils',
+  inputs: () => fingerprint(process.cwd(), ['clients/app', 'clients/shared', 'machine', 'server', 'utils', 'adapters/log', 'adapters/webrtc',
     'package.json', 'package-lock.json', 'scripts/client-build.ts',
     'clients/app/node_modules/.package-lock.json'], path => !path.endsWith('/node_modules/.package-lock.json') && sourceOnly(path))
     + fingerprint(process.cwd(), ['clients/app/src/generated', 'adapters/json-render/dist'])

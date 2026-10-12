@@ -212,3 +212,36 @@ test('superseded catalog publications retain their exact visible document withou
   await assert.rejects(f.ui.mount(source, 'historical-action'), /Historical UI is inert/)
   await assert.rejects(f.ui.surfaces.accept(source, 'save', {key: 'old', version: 0, value: {}}, 'historical-write'), /Historical|current|revision/i)
 })
+
+test('retained file-only catalog documents project to canonical attachments without mounting or rewriting history',async t=>{
+  const descriptor=JSON.parse(artifacts.descriptor)
+  descriptor.components.ReferenceChip.schema.properties.reference={type:'object',properties:{kind:{const:'file'},part:{type:'object'}},required:['kind','part'],additionalProperties:false}
+  delete descriptor.version
+  const version=createHash('sha256').update(JSON.stringify(descriptor)).update(artifacts.client).update(artifacts.style).update(artifacts.stream).digest('hex')
+  const captured=createCatalog({...artifacts,descriptor:JSON.stringify({...descriptor,version})}),renderer=createJsonRenderer(captured)
+  const f=await uiCatalogFixture(undefined,[renderer]);t.after(f.close)
+  const [{Memory},{exportBundle},{retainFile}]=await Promise.all([import('../machine/memory/memory.ts'),import('../machine/memory/bundle.ts'),import('../machine/files.ts')])
+  const memory=new Memory(),file=await retainFile(async value=>memory.put(value),(async function*(){yield Buffer.from('image')})(),{mediaType:'image/png',filename:'image.png'})
+  await f.machine.admit(exportBundle(memory,file.file.$ref))
+  const parts=[{url:'https://example.test/original.mp4',mediaType:'video/mp4',filename:'original.mp4'},
+    {file:file.file,mediaType:'image/png',filename:'image.png',bytes:file.manifest.bytes}]
+  const document={catalogId:captured.descriptor.id,catalogVersion:version,spec:{root:'files',state:{},elements:{
+    files:{type:'Stack',props:{},children:['video','image']},
+    video:{type:'ReferenceChip',props:{title:'Video',detail:'Original result',reference:{kind:'file',part:parts[0]!}}},
+    image:{type:'ReferenceChip',props:{title:'Image',detail:'Original result',reference:{kind:'file',part:parts[1]!}}}}}}
+  const published=await f.publish({format:'json-render',title:'Original files',fallback:'Original files',document})
+  assert.equal(published.outcome.status,'completed',JSON.stringify(published.outcome))
+  const original=await f.ui.surfaces.resolve(published.source)
+  for(const operation of ['resolve','mount']){
+    const result=await f.ui.resource.send({operation,source:published.source,...(operation==='mount'?{mount:'files'}:{})},signal()) as Record<string,Json>
+    assert.deepEqual(result.content,{parts});assert.equal(result.url,undefined)
+  }
+  const {surface,revision,owner,request,...definition}=original
+  await f.ui.surfaces.publish(owner,'later-files',{...definition,title:'Later'},published.source)
+  const historical=await f.ui.resource.send({operation:'resolve',source:published.source},signal()) as Record<string,Json>
+  assert.deepEqual(historical.content,{parts});assert.equal(historical.current,false)
+  assert.deepEqual(await f.ui.surfaces.resolve(published.source),original)
+  const resources=(value:unknown)=>[{uri:'file:///index.json',mimeType:'application/json',blob:Buffer.from(JSON.stringify(value)).toString('base64')}]
+  assert.equal(renderer.content!(resources({...document,spec:{...document.spec,state:{keep:'authored'}}}),'file:///index.json'),undefined)
+  assert.throws(()=>renderer.content!(resources({...document,catalogVersion:'unavailable'}),'file:///index.json'),/JSON-render/)
+})

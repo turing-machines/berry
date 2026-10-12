@@ -10,6 +10,8 @@ import type {UICatalog} from './ui-catalogs.ts'
 import {catalog, catalogId} from '../adapters/a2ui/catalog.ts'
 import {catalog as jsonCatalog, type JsonRenderCatalog} from '../adapters/json-render/catalog.ts'
 import {jsonRenderFiles,jsonRenderPreviewFiles} from '../adapters/json-render/html.ts'
+import {readContent,type Content,type Part} from '../machine/ports/content.ts'
+import {isObject} from '../utils/object.ts'
 import {readInlineSpec,inlineDocument} from '../adapters/json-render/stream.ts'
 
 // Host-installed rendering code consumes packaged bytes. It cannot select an
@@ -26,6 +28,7 @@ export interface UIRenderer {
     read(text:string,complete:boolean):{before:string;after:string;document?:Json;preview?:Json;title?:string;actions?:readonly string[]} | undefined
     preview():ReturnType<typeof htmlFiles>
   }>
+  readonly content?: (resources: readonly ContentResourceData[], index: string) => Content | undefined
   readonly snapshot?: (resources: readonly ContentResourceData[], index: string) => Json
   prepare(resources: readonly ContentResourceData[], index: string): RenderedUI | Promise<RenderedUI>
 }
@@ -46,6 +49,27 @@ export function createJsonRenderer(selected:JsonRenderCatalog):UIRenderer {
     const entry=resources.find(resource=>resource.uri===index)
     if (!entry) throw new Error('Retained document is unavailable')
     return selected.readDocument(Buffer.from(entry.blob,'base64')).spec as Json
+  },
+  content(resources,index) {
+    const entry=resources.find(resource=>resource.uri===index)
+    if(!entry)throw Error('Retained document is unavailable')
+    const {spec,actions}=selected.readDocument(Buffer.from(entry.blob,'base64'))
+    if(actions.length || Object.keys(spec.state ?? {}).length)return
+    const parts:Part[]=[]
+    const visit=(id:string):boolean=>{
+      const element=spec.elements[id]!
+      if(element.on || element.visible!==undefined)return false
+      const reference=element.props.reference
+      if(element.type==='ReferenceChip' && !element.children?.length && isObject(reference) && reference.kind==='file'){
+        const content=readContent({parts:[reference.part!]})
+        if(!content || content.parts.some(part=>'text' in part))return false
+        parts.push(...content.parts);return true
+      }
+      // Only inert file-only documents project as attachments. Authored state,
+      // controls and mixed layouts keep their captured renderer and semantics.
+      return ['Stack','Grid'].includes(element.type) && !!element.children?.length && element.children.every(visit)
+    }
+    return visit(spec.root) && parts.length ? {parts} : undefined
   },
   response:{preview:()=>jsonRenderPreviewFiles(selected),read(text,complete){
     const parsed=readInlineSpec(text,complete,selected)

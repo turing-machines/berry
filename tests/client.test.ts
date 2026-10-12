@@ -709,6 +709,26 @@ test('lines of connected work group into one progress message beside the assista
   await f.machine.cancel(client.snapshot().executionId!)
 })
 
+test('connected agent content parts remain attachments through output and replay',async t=>{
+  const content={parts:[{mediaType:'video/mp4',filename:'original.mp4',url:'https://example.test/original.mp4'}]}
+  const worker:Binding={id:'worker',version:'1',definition:{name:'worker',description:'Deliver files'},
+    port:{input:false,output:true,limits:{messages:16,bytes:100000,pending:4}},
+    step:()=>({state:null,consume:[],calls:[],result:{status:'completed',content:null},updates:[
+      {kind:'message',content},{kind:'message',content:{type:'response.completed',response:{id:'file-answer',content:'Done.\n```attachments\n'+JSON.stringify(content)+'\n```'}}}]})}
+  const program:Binding={...chat,step:({messages,results})=>({state:null,consume:results.map(result=>result.id),consumeMessages:messages.map(message=>message.id),
+    calls:messages.length?[{target:'worker',output:true}]:[],wait:true})}
+  const f=await fixture(t,fetch,program,[worker]),client=f.create()
+  await client.connect();await client.conversation!.edit({text:'Make a video',attachments:[]});await client.conversation!.send()
+  await until(()=>client.conversation!.snapshot().messages.length===3)
+  const held=client.conversation!.snapshot().messages
+  assert.deepEqual(held.map(message=>message.role),['user','assistant','assistant'])
+  assert.deepEqual(held[1]!.content,content)
+  const again=f.create();await again.connect()
+  await until(()=>again.conversation!.snapshot().messages.length===3)
+  assert.deepEqual(again.conversation!.snapshot().messages,held)
+  await f.machine.cancel(client.snapshot().executionId!)
+})
+
 test('observation notifications remain in History without appearing as user chat, including after reconnect', async t => {
   const f = await fixture(t), client = f.create()
   await client.connect()

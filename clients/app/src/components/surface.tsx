@@ -1,3 +1,4 @@
+import {Gallery,type MediaPart} from './attachments.tsx'
 import {Notice} from '../ui/notice.tsx'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Text, View } from 'react-native'
@@ -14,7 +15,6 @@ import {InteractionView} from './interaction.tsx'
 import {readResolvedSurface, type ResolvedSurface} from '../../../../server/observations.ts'
 import {publicationUnavailable, siteUnavailable} from '../presentation.ts'
 import {formats} from '../platform/site-support'
-import type {Part} from '../../../../machine/ports/content.ts'
 import {catalogAction} from '../ui-catalog-actions.ts'
 export type {SurfaceView} from '../../../../server/observations.ts'
 export type {InterfaceOffer} from '../../../../server/presentation.ts'
@@ -22,7 +22,7 @@ export type {InterfaceOffer} from '../../../../server/presentation.ts'
 // History is inert. A captured catalog document without callable actions may
 // render on replay; arbitrary documents still require an explicit opening.
 // This component has no conversation dependency and owns no application state.
-export function Surface({api, source, identity, onInstance, onFile, autoOpen, conversation=false, viewport=false, historical=false}: {api: Api; source: SurfaceReference; identity(): string; onInstance?: ((id: string, kind?: 'instance' | 'execution') => void) | undefined; onFile?: (part: Exclude<Part, {text: string}>) => void; autoOpen?: () => boolean; conversation?:boolean; viewport?:boolean; historical?:boolean}) {
+export function Surface({api, source, identity, onInstance, onOpen, autoOpen, conversation=false, viewport=false, historical=false}: {api: Api; source: SurfaceReference; identity(): string; onInstance?: ((id: string, kind?: 'instance' | 'execution') => void) | undefined; onOpen?: (parts:readonly MediaPart[],index:number) => void; autoOpen?: () => boolean; conversation?:boolean; viewport?:boolean; historical?:boolean}) {
   const {color} = useTheme()
   const [opened, setOpened] = useState(false)
   const [height, setHeight] = useState(180)
@@ -54,6 +54,7 @@ export function Surface({api, source, identity, onInstance, onFile, autoOpen, co
     try { const items = await box.list(); if (current.current === box) setPending(items) }
     catch (error) { if (current.current === box) setError(error instanceof Error ? error.message : 'UI storage unavailable') }
   }, [])
+  const onFile=useCallback((part:MediaPart)=>onOpen?.([part],0),[onOpen])
   const bridge = useCallback(async (command: unknown) => {
     const catalog = catalogAction(command, {api, source, opened, value, machine: machine.current, current: () => machine.current, onInstance, onFile})
     if (catalog) return catalog
@@ -104,7 +105,7 @@ export function Surface({api, source, identity, onInstance, onFile, autoOpen, co
       const resolved = readResolvedSurface(await api.resource('ui', controller.signal, {operation: 'resolve', source}), source)
       controller.signal.throwIfAborted()
       if (!opened && conversation && resolved.current && resolved.passive) setOpened(true)
-      if (!opened || !resolved.current || resolved.format==='input' || publicationUnavailable(resolved.format, formats, api.sameHost)) return resolved
+      if (resolved.content || !opened || !resolved.current || resolved.format==='input' || publicationUnavailable(resolved.format, formats, api.sameHost)) return resolved
       mounting = api.resource('ui', new AbortController().signal, {operation: 'mount', source, mount})
       try {
         const mounted = readResolvedSurface(await mounting, source)
@@ -144,6 +145,10 @@ export function Surface({api, source, identity, onInstance, onFile, autoOpen, co
     // cannot cancel an uncertain admission or leak the acknowledged listener.
     return () => { controller.abort(); clearTimeout(renewal); clearTimeout(inputPoll); if (mounting) void mounting.finally(release).catch(() => {}) }
   }, [api, source.surface, source.revision, opened, attempt, identity, conversation, historical])
+  if(value?.content){
+    const parts=value.content.parts.filter((part):part is MediaPart=>!('text' in part))
+    return <Gallery parts={parts} onOpen={index=>onOpen?.(parts,index)}/>
+  }
   const unavailable = value ? publicationUnavailable(value.format, formats, api.sameHost) : undefined
   const input=value?.format==='input'
   const inline=conversation && (input || value?.format==='json-render' || value?.format==='a2ui')

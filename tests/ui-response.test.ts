@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {uiResponseFixture,inlineText} from './fixtures/ui-response.ts'
+import {uiResponseFixture,inlineText,inlineChunks} from './fixtures/ui-response.ts'
 import {readInlineSpec} from '../adapters/json-render/stream.ts'
 import type {Json} from '../machine/memory/value.ts'
 import type {SurfaceReference} from '../machine/ui/content.ts'
@@ -68,6 +68,27 @@ test('a complete-looking stream stays inert until durable completion and cancell
   await f.machine.cancel(id);await running
   await f.ui.resource.send(await output(f,id,false),signal())
   assert.equal((await f.ui.surfaces.list()).length,0)
+})
+
+test('successive streamed snapshots share one generation and publish once only after its durable completion',async t=>{
+  const f=await uiResponseFixture({chunks:inlineChunks,paused:true});t.after(f.close)
+  const id=await f.start(),running=f.machine.run(id)
+  await f.ready
+  for await(const page of f.machine.subscribe(id,{signal:AbortSignal.timeout(5000)}))if(page.records.some(item=>typeof item.content==='string'))break
+  const request=await output(f,id,false)
+  const first=await f.ui.resource.send(request,signal()) as {complete:boolean;spec:typeof import('./fixtures/ui-response.ts').spec}
+  assert.equal(first.complete,false);assert.deepEqual(first.spec.elements.root.children,[])
+  f.advance()
+  for await(const page of f.machine.subscribe(id,{signal:AbortSignal.timeout(5000)}))if(page.records.some(item=>typeof item.content==='string' && item.content.includes('Saved in the machine')))break
+  const second=await f.ui.resource.send(request,signal()) as typeof first
+  assert.equal(second.complete,false);assert.deepEqual(second.spec.elements.root.children,['note','save'])
+  assert.equal((await f.ui.surfaces.list()).length,0)
+  f.resume();assert.equal((await running).status,'completed')
+  const completed=await output(f,id)
+  const [one,two]=await Promise.all([f.ui.resource.send(completed,signal()),f.ui.resource.send(completed,signal())])
+  assert.deepEqual(one,two)
+  assert.equal((await f.ui.surfaces.list()).length,1)
+  assert.deepEqual(f.machine.inspect(id).calls.map(call=>call.target?.id),['model'])
 })
 
 test('UI response authority is captured with the producing composition, not inferred from prose',async t=>{

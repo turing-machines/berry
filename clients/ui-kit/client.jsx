@@ -14,7 +14,7 @@ function Reference({props}){
   const {title,detail,reference}=props
   return <div><ReferenceChip title={title} detail={detail} testID="catalog-reference"
     color={{border:'var(--berry-border)',fill:'var(--berry-muted)',panel:'var(--berry-card)',ink:'var(--berry-foreground)',secondary:'var(--berry-muted-foreground)',muted:'var(--berry-muted-foreground)'}}
-    hint={reference.kind==='file'?'Open file preview':'Open work workspace'}
+    hint="Open work workspace"
     onOpen={()=>{void berryUI.openReference(reference).then(()=>setError('')).catch(error=>setError(error.message))}} />
     {error && <p role="alert">{error}</p>}</div>
 }
@@ -86,7 +86,7 @@ if(document.documentElement.dataset.preview==='true'){
   addEventListener('message',event=>{
     if(event.source!==parent || event.data?.protocol!=='berry.ui.preview/1')return
     const spec=event.data.spec
-    root.render(<JSONUIProvider key={JSON.stringify(spec)} registry={registry} initialState={spec.state} handlers={{}} navigate={()=>{}}>
+    root.render(<JSONUIProvider registry={registry} store={createStateStore(spec.state)} handlers={{}} navigate={()=>{}}>
       <Renderer spec={spec} registry={registry}/>
     </JSONUIProvider>)
   })

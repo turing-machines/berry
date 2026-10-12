@@ -74,7 +74,7 @@ export function ConversationFeed({conversation, api, environment, onOpen, onInst
           : message.role === 'assistant' && message.source && audioInvitation(message.content) ? <AudioInvitation audio={audio} source={message.source} />
           : <Message value={message.content} mine={message.role === 'user'} onOpen={onOpen} api={api} source={message.source}
             renderSurface={(source, index) => <Surface key={`${state.machineId}/${state.generation}/${message.id}/${index}/${source.surface}/${source.revision}`}
-              api={api} source={source} identity={environment.identity} conversation historical={(revisions.get(source.surface) ?? source.revision) > source.revision} onInstance={onInstance} onFile={part => onOpen([part], 0)}
+              api={api} source={source} identity={environment.identity} conversation historical={(revisions.get(source.surface) ?? source.revision) > source.revision} onInstance={onInstance} onOpen={onOpen}
               autoOpen={() => conversation.claimPresentation(message.id, index)} />} />}
         <MessageActions message={message} />
       </View>}

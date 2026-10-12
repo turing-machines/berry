@@ -26,27 +26,16 @@ test('installed catalog admits typed components and refuses missing, stale, unsa
   assert.throws(()=>readDocument(Buffer.alloc(262145)),/256 KiB/)
 })
 
-test('catalog reference chips accept existing work and files without action bindings or executable destinations', () => {
-  const references = [{kind: 'instance', id: 'machine/execution/42'},
-    {kind: 'file', part: {file: {$ref: 'sha256:' + 'a'.repeat(64)}, mediaType: 'text/plain', filename: 'notes.txt', bytes: 14}},
-    {kind: 'file', part: {url: 'https://example.com/original.mp4', mediaType: 'video/mp4', filename: 'original.mp4'}},
-    {kind: 'file', part: {raw: 'aGVsbG8=', mediaType: 'text/plain', filename: 'hello.txt'}}]
+test('catalog references admit existing work; files belong to the common attachment contract', () => {
   const publication = (reference: unknown) => ({catalogId: descriptor.id, catalogVersion: descriptor.version,
     spec: {root: 'ref', state: {}, elements: {ref: {type: 'ReferenceChip', props: {title: 'Observed work', detail: 'Open retained data', reference}}}}})
-  for (const reference of references) {
+  for(const reference of [{kind:'instance',id:'machine/execution/42'},{kind:'execution',id:'machine/execution/43'}]){
     assert.deepEqual(readDocument(bytes(publication(reference))).actions, [])
-    assert.deepEqual(readUIReference(reference), reference)
+    assert.deepEqual(readUIReference(reference),reference)
   }
-  for (const reference of [{kind: 'agent', id: 'create-new'}, {kind: 'instance', id: 'javascript:alert(1)'},
-    {...references[0], tool: 'start_execution'},
-    ...['http://example.com/video.mp4', 'https://name:secret@example.com/video.mp4', 'javascript:alert(1)'].map(url => ({kind: 'file', part: {url, mediaType: 'video/mp4'}})),
-    {kind: 'file', part: {raw: 'not base64', mediaType: 'text/plain'}},
-    {kind: 'file', part: {url: 'https://example.com/video.mp4', mediaType: 'video'}},
-    {kind: 'file', part: {raw: 'aGVsbG8=', url: 'https://example.com/video.mp4', mediaType: 'text/plain'}},
-    {kind: 'file', part: {...references[1]!.part, file: {$ref: 'not-content'}}}]) {
-    assert.throws(() => readDocument(bytes(publication(reference))), /JSON-render/)
-    assert.throws(() => readUIReference(reference))
-  }
+  for(const reference of [{kind:'file',part:{url:'https://example.com/original.mp4',mediaType:'video/mp4'}},
+    {kind:'agent',id:'create-new'},{kind:'instance',id:'javascript:alert(1)'},{kind:'instance',id:'machine/execution/42',tool:'start_execution'}])
+    assert.throws(()=>readDocument(bytes(publication(reference))),/JSON-render/)
 })
 
 test('permission cards propose context without authored authority, foreign instance selection or automatic actions', () => {

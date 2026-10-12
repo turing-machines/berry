@@ -1,3 +1,4 @@
+import {readContent,type Content} from '../machine/ports/content.ts'
 import {immutable, record} from './protocol.ts'
 import type {Json} from '../machine/memory/json.ts'
 import {readComponentViews, readInterfaceOffers, type InterfaceOffer} from './presentation.ts'
@@ -13,7 +14,7 @@ export type {CorpusView, CorpusPage, RetrievalResult}
 
 export type SurfaceView = SurfaceReference & {title: string; fallback: string; active: boolean; format: string; instanceId?: string}
 export type UIObservation = {items: SurfaceView[]; offers?: readonly InterfaceOffer[]; pending: {id: string; error: string}[]}
-export type ResolvedSurface = SurfaceView & {current: boolean; passive?: boolean; url?: string; initial?: Json; snapshot?: {spec: Json; renderer: string}; inputRequest?: InputRequest;
+export type ResolvedSurface = SurfaceView & {current: boolean; content?:Content; passive?: boolean; url?: string; initial?: Json; snapshot?: {spec: Json; renderer: string}; inputRequest?: InputRequest;
   inputResponse?: {answer: InputAnswer; outcome: null | {status: string; content: Json}};
   interactionRequest?: InteractionRequest; interactionResponse?: {answer: InteractionAnswer; outcome: null | {status: string; content: Json}}}
 export type ScheduleView = {id: string; configuration: {name: string}; status: string; runs: number; reason?: string}
@@ -74,6 +75,7 @@ export function readResolvedSurface(value: unknown, source: SurfaceReference): R
   const item = record(value, 'resolved surface')
   readUI({items: [item], pending: []})
   ensure(item.surface === source.surface && item.revision === source.revision && typeof item.current === 'boolean', 'resolved publication identity')
+  if (item.content !== undefined) ensure(item.format==='json-render' && item.passive===true && !item.url && !!readContent(item.content as Json), 'attachment content')
   if (item.snapshot !== undefined) {
     const snapshot = record(item.snapshot, 'historical document')
     ensure(!item.current && item.format === 'json-render' && text(snapshot.renderer) && Object.hasOwn(snapshot, 'spec'), 'historical document')

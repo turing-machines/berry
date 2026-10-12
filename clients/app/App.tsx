@@ -11,6 +11,7 @@ import type {Startup as StartupState} from './src/platform/contracts.ts'
 import { ThemeProvider, useTheme } from './src/ui/theme.tsx'
 import {WindowFrame} from './src/components/window-frame.tsx'
 import { Workspace } from './src/components/workspace.tsx'
+import {AttachmentsProvider} from './src/components/attachments.tsx'
 import { Button } from './src/ui/button.tsx'
 import { Startup } from './src/components/startup.tsx'
 import {AccountGate} from './src/components/account-gate.tsx'
@@ -83,7 +84,7 @@ function AuthorizedWorkspace({api, settings, account, presentationAccount, targe
   }, [api, settings, target, attempt])
   if (!client) return <Startup error={error} retry={() => setAttempt(value => value + 1)} remote={disconnect} />
   const shownAccount = presentationAccount ?? account
-  return <Workspace client={client} api={api} account={shownAccount} environment={environment} presented={presented} disconnect={disconnect}
+  return <AttachmentsProvider api={api} environment={environment}><Workspace client={client} api={api} account={shownAccount} environment={environment} presented={presented} disconnect={disconnect}
     openHosted={async id => {
       const scope = shownAccount.value
       if (!scope?.accountId) throw new Error('Sign in before opening a hosted machine')
@@ -98,7 +99,7 @@ function AuthorizedWorkspace({api, settings, account, presentationAccount, targe
       if (destination && (destination.machineId !== id || destination.generation !== observed.generation)) throw new Error('The selected destination belongs to another machine')
       const connection = await environment.local!.reopen(id)
       await reconnect(connection, destination)
-    }} : {})} />
+    }} : {})} /></AttachmentsProvider>
 }
 
 function AccountClient({api, settings, browserAccount, opening, disconnect, reconnect}: {api: Api; settings: Connection; browserAccount?: AccountController | undefined; opening?: Destination | undefined;
