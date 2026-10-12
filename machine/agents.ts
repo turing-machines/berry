@@ -13,10 +13,10 @@ import type {ExecutionQuery} from './control/executions.ts'
 import {reviewUpdate, requireUpdateReview} from './updates.ts'
 import {validateInput} from './control/tool-definition.ts'
 import type {Message} from './ports/port.ts'
-import {ConversationPermissions} from './conversation-permissions.ts'
+import {AgentPermissions} from './agent-permissions.ts'
 
 type PublicEntry = Readonly<{ target: string; permissions: readonly string[]; conversation?: true; origin?: Json }>
-const settingsNamespace = ConversationPermissions.namespace
+const settingsNamespace = AgentPermissions.namespace
 export type ConversationSettings = Readonly<{instanceId: string; title: string; version: number; preparation: string; appliedPreparation: string;
   permissions: readonly string[]; appliedPermissions: readonly string[]; status: 'applied' | 'pending' | 'unavailable'; reason?: string;
   choices: readonly (CompositionRequirements['permissions'][number] & Readonly<{
@@ -463,16 +463,15 @@ export class Agents {
     const selected = this.#continuation(instanceId, executionId, preparation)
     const current = this.#public().get(agentId(selected.origin.selection, selected.origin.agent))
     const defaults = machine.installations.find(item => item.root === current?.selection.preparation)
-    // A selected source and a conversation's grants have independent owners.
-    // A re-prepared source may retain that conversation's exact grants and
-    // connections without changing defaults or granting additional authority.
+    // Source updates retain instance connections, while the installed agent
+    // remains the single owner of permissions across every instance.
     const retainedAccess = defaults?.installation.package
       && address(defaults.installation.package) === address(selected.prepared.installation.package ?? null)
-      && address(selected.prepared.installation.permissions) === address(selected.retained.installation.permissions)
+      && address(selected.prepared.installation.permissions) === address(defaults.installation.permissions)
       && address(selected.prepared.installation.connections ?? null) === address(selected.retained.installation.connections ?? null)
     if (!current?.available || !current.conversation || current.selection.preparation !== preparation && !retainedAccess)
       throw new Error('Select an available preparation of this same agent before updating the conversation')
-    const conditions = ['selected.installations', 'installations', 'machine.components', 'machine.permissions', settingsNamespace]
+    const conditions = ['selected.installations', 'installations', 'machine.components', 'machine.permissions']
       .map(namespace => ({namespace, version: state.version(namespace)}))
     const request = {instanceId, executionId, preparation}
     // A successful idle handoff records the old segment's closure. That closure
@@ -492,18 +491,14 @@ export class Agents {
 
   async #settings(instanceId: string) {
     this.instance(instanceId)
-    return this.#machine.conversationPermissions.read(instanceId)
+    return this.#machine.agentPermissions.read(instanceId)
   }
 
   async settings(instanceId: string): Promise<ConversationSettings> {
-    const {previous, applied, desired, selection} = await this.#settings(instanceId)
+    const {applied, desired, selection, pending} = await this.#settings(instanceId)
     const installed = desired.installation
     const inspection = await this.#machine.inspectBundle(installed.package?.$ref ?? installed.composition.$ref, installed.connections)
-    let reason = desired.available ? undefined : desired.reason
-    if (!reason && desired.root !== applied.root && previous.status !== 'running') {
-      try {this.#continuation(instanceId, previous.id, desired.root)}
-      catch (error) {reason = error instanceof Error ? error.message : 'Conversation configuration is unavailable'}
-    }
+    const reason = desired.available ? undefined : desired.reason
     const instance = this.instance(instanceId)
     // Discovery lists currently eligible additions. A retained grant which is
     // no longer eligible must still be visible and removable by its owner.
@@ -516,7 +511,7 @@ export class Agents {
     }
     return immutable({instanceId, title: instance.title ?? instance.name, version: selection.version, preparation: desired.root, appliedPreparation: applied.root,
       permissions: installed.permissions, appliedPermissions: applied.installation.permissions,
-      status: reason || !desired.available ? 'unavailable' : desired.root === applied.root ? 'applied' : 'pending',
+      status: reason || !desired.available ? 'unavailable' : pending ? 'pending' : 'applied',
       ...(reason ? {reason} : {}), choices: choices.map(choice => {
         const selected = installed.bindings.find(target => target.id === choice.id)
         const active = applied.installation.bindings.find(target => target.id === choice.id)
@@ -530,13 +525,13 @@ export class Agents {
   async configure(instanceId: string, version: number, permissions: readonly string[], signal?: AbortSignal): Promise<ConversationSettings> {
     const requested = immutable(permissions), machine = this.#machine
     const {desired, selection} = await this.#settings(instanceId)
-    if (selection.version !== version) throw new Error('Conversation settings changed; read the current choices before applying')
+    if (selection.version !== version) throw new Error('Agent access changed; read the current choices before applying')
     const state = machine.state!, conditions = ['machine.permissions', 'machine.components']
       .map(namespace => ({namespace, version: state.version(namespace)}))
     const installed = desired.installation
     const root = await machine.prepare(await machine.export(installed.package?.$ref ?? installed.composition.$ref), requested, installed.connections)
     signal?.throwIfAborted()
-    await machine.conversationPermissions.select(instanceId, version, root, signal, conditions)
+    await machine.selectInstallation(selection.id, version, root, undefined, undefined, {conditions, related: []})
     await this.#applySettings(instanceId)
     return this.settings(instanceId)
   }
@@ -551,11 +546,14 @@ export class Agents {
 
   async applySettings(instanceId: string): Promise<boolean> {
     const machine = this.#machine
-    const {previous, applied, desired, selection} = await this.#settings(instanceId)
-    if (!selection.version || desired.root === applied.root || !desired.available || previous.status === 'running') return false
-    const selected = this.#continuation(instanceId, previous.id, desired.root)
+    const {previous, applied, desired, selection, pending} = await this.#settings(instanceId)
+    if (!pending || !desired.available || previous.status === 'running') return false
+    const installed = applied.installation
+    const root = await machine.prepare(await machine.export(installed.package?.$ref ?? installed.composition.$ref),
+      desired.installation.permissions, installed.connections)
+    const selected = this.#continuation(instanceId, previous.id, root)
     await machine.updateContinuation(previous.id, selected.target, selected.permissions, selected.origin, this.#limits(),
-      [{namespace: settingsNamespace, key: instanceId, version: selection.version}])
+      [{namespace: settingsNamespace, key: selection.id, version: selection.version}])
     return true
   }
 
@@ -569,14 +567,15 @@ export class Agents {
   }
 
   async applySelectedSettings(): Promise<void> {
-    const state = this.#machine.state
-    if (!state) return
-    let after = ''
+    const machine = this.#machine
+    if (!machine.state) return
+    let after = 0
     for (;;) {
-      const ids = state.keys(settingsNamespace, '', after, 128)
-      for (const id of ids) await this.#applySettings(id)
-      if (ids.length < 128) return
-      after = ids.at(-1)!
+      const page = machine.queries.list({roots: true, active: true, after, limit: 128})
+      for (const view of page.items) if (this.#opened(machine.inspect(machine.queries.first(view.id))))
+        await this.#applySettings(machine.queries.first(view.id))
+      if (!page.more) return
+      after = page.cursor
     }
   }
 }

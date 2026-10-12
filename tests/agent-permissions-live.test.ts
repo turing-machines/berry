@@ -76,11 +76,11 @@ test('reviewed permission changes apply at an idle conversation boundary without
   const original = await waitIdle(1), acceptedCalls = address(original.calls)
   const granted = await machine.prepare(bytes(), permissions)
   selection = await machine.selectInstallation('builder', selection.version, granted)
-  assert.equal(machine.queries.latest(instance), instance, 'Selection alone does not rewrite an accepted conversation')
-  const review = await api.reviewConversationUpdate(instance, instance, granted, signal)
-  const next = await api.applyConversationUpdate(review, signal)
-  assert.notEqual(next, instance)
-  assert.equal(await api.applyConversationUpdate(review, signal), next, 'Lost acknowledgement joins the recorded successor')
+  await until(() => machine.queries.latest(instance) !== instance).catch(async error => {
+    await agents.applySettings(instance)
+    assert.fail(JSON.stringify({error: String(error), settings: await agents.settings(instance), status: machine.inspect(instance).status}))
+  })
+  const next = machine.queries.latest(instance)
   assert.equal(address(machine.inspect(instance).calls), acceptedCalls)
   assert.equal(machine.inspect(instance).permissions.includes('higgsfield.mcp'), false)
   assert.equal(machine.inspect(next).permissions.includes('higgsfield.mcp'), true)
@@ -94,8 +94,8 @@ test('reviewed permission changes apply at an idle conversation boundary without
   assert.match(JSON.stringify(requests[1].messages), /Remember my site NOCTURNE/)
   const revoked = await machine.prepare(bytes(), ['openrouter-haiku'])
   selection = await machine.selectInstallation('builder', selection.version, revoked)
-  const revokeReview = await api.reviewConversationUpdate(instance, next, revoked, signal)
-  const final = await api.applyConversationUpdate(revokeReview, signal)
+  await until(() => machine.queries.latest(instance) !== next)
+  const final = machine.queries.latest(instance)
   assert.equal(machine.inspect(final).permissions.includes('higgsfield.mcp'), false)
   reply = 'load'
   await api.sendInput(instance, {id: 'after-revoke', content: 'Can you still check Higgsfield?'}, signal)
@@ -104,7 +104,7 @@ test('reviewed permission changes apply at an idle conversation boundary without
   assert.ok(requests.at(-1).messages.some((message: any) => String(message.content).includes('outside captured permissions')))
 })
 
-test('a user selection survives closing its UI, waits for the accepted response and applies without changing agent defaults', async t => {
+test('an agent selection survives closing its UI and waits for each accepted response', async t => {
   const f = await agentPermissionsFixture(), token = 'durable-permissions-controlled-owner-token-32'
   const host = new Host(f.machine, {limits: f.limits, token}, f.clock)
   t.after(async () => {f.release(); await host.close(); await f.close()})
@@ -135,7 +135,7 @@ test('a user selection survives closing its UI, waits for the accepted response 
   assert.equal(applied.version, pending.version)
   assert.equal(f.requests.length, 1, 'Selection and automatic activation perform no inference')
   assert.deepEqual(f.effects, [])
-  assert.equal(address(f.machine.selections), defaults, 'The scope is this conversation, not every future agent')
+  assert.notEqual(address(f.machine.selections), defaults, 'Agent permissions and future instance defaults have one owner')
   assert.equal(f.machine.inspect(f.id).permissions.includes('higgsfield.mcp'), false)
   f.stage('load')
   await api.sendInput(f.id, {id: 'use', content: 'Check Higgsfield for NOCTURNE'}, signal)
@@ -164,7 +164,7 @@ test('retained pending permissions activate when their owner reopens without rep
   await f.machine.send(f.id, {id: 'original', content: 'Remember NOCTURNE across reopening'})
   running = f.machine.run(f.id)
   await until(() => f.requests.length === 1)
-  const pending = await f.agents.configure(f.id, 0, permittedTools)
+  const pending = await f.agents.configure(f.id, (await f.agents.settings(f.id)).version, permittedTools)
   assert.equal(pending.status, 'pending')
   f.release()
   await until(() => f.machine.inspect(f.id).status === 'idle')
@@ -191,7 +191,7 @@ test('a retained grant removed from the live machine ceiling remains visible and
   t.after(async () => {await host.close(); await f.close()})
   await host.listen()
   await until(() => f.machine.inspect(f.id).status === 'idle')
-  const selected = await f.agents.configure(f.id, 0, permittedTools)
+  const selected = await f.agents.configure(f.id, (await f.agents.settings(f.id)).version, permittedTools)
   assert.equal(selected.status, 'applied')
   ceiling = initialPermissions
   const current = await f.agents.settings(f.id)

@@ -43,7 +43,7 @@ reusable Save operation. Use a pre-existing handler for read/modify/write flows,
 or report the bounded operation honestly and let the agent read and republish
 with the current version. Never silently overwrite concurrent edits.
 
-For conversation Tool permissions, use the installed AgentPermissions component
+For agent Tool permissions shared by all past, current and future instances, use the installed AgentPermissions component
 when its schema is present. It is a trusted platform control: the model proposes
 context and exact Tool IDs, while the user changes their own access through the
 host. Do not attach a grant action or substitute a generic form, State write or

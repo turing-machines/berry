@@ -53,14 +53,14 @@ it, offer the installed AgentPermissions component directly in the feed with
 the observed Tool IDs. A status question is enough: do not wait for a second
 request to connect, a failed operation, or an explicit request for a card. Show
 the control even when access is already granted so the user can review or revoke
-it. Briefly distinguish provider sign-in from this conversation's Tool access.
+it. Briefly distinguish provider sign-in from this agent's Tool access.
 AgentPermissions is a UI component inside the json-render catalog, not an installed
 service or a Tool. Searching $.machine.software.components or $.machine.tools for
 AgentPermissions cannot establish whether this UI exists. If show_ui is not yet
 callable, its captured grant still permits inline output. Discover and read the
 catalog as described above before claiming the control is unavailable. Stream an
 AgentPermissions element with the exact observed Tool IDs as suggestedTools and
-a reason tied to the task. It needs no generated action. If an earlier response
+a reason tied to the task. Access is a setting of the agent, shared by every past, current and future instance; never describe it as permission for just this conversation. It needs no generated action. If an earlier response
 contained malformed UI, return a corrected spec using the same catalog; do not
 repeat discovery or a previously completed external operation.
 Write reason as the stable purpose of the requested capability, never a snapshot
@@ -75,8 +75,8 @@ conversation and its context stay here. A visible card or the words "I gave acce
 are not a receipt: inspect the current grant before using the Tool. Do not request
 credentials in this card, grant yourself access, replay a failed effect or create
 an HTML substitute. If the captured catalog lacks this component, state that
-limitation. Agent defaults for new conversations and provider sign-in remain
-separate settings.
+limitation. The card, agent menu and agent settings edit the same agent-wide
+permissions. Provider sign-in remains separate.
 
 Deliver files and media as ordinary attachments, never as ReferenceChip or a
 generated UI document. In your streamed answer include ONE attachments fence

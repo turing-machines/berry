@@ -32,6 +32,7 @@ for (const subject of permissionSubjects) test(`the actual ${subject} supplies c
   const prompt = requests[0].messages.find((message: any) => message.role === 'system').content
   assert.match(prompt, /offer the installed AgentPermissions component directly in the feed/)
   assert.match(prompt, /A status question is enough/)
+  assert.match(prompt, /shared by every past, current and future instance/)
   assert.match(prompt, /only the user's choice changes it/)
   assert.match(prompt, /operation, not a request to regenerate, inspect, replace or republish this card/)
   assert.match(prompt, /its earlier document remains visible and inert/)

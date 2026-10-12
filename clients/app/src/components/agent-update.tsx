@@ -7,7 +7,7 @@ import {Button} from '../ui/button.tsx'
 import {Details} from '../ui/collection.tsx'
 
 // Preparation and selection stay server-owned. This view holds only the exact
-// proposal being reviewed; it never rewrites existing instances or their grants.
+// proposal being reviewed; accepted calls and history remain unchanged.
 export function AgentUpdate({api, agent, connected, updated, launch}: {
   api: Api; agent: Agent; connected: boolean; updated(): Promise<void>; launch?(): void
 }) {
@@ -64,8 +64,8 @@ export function AgentUpdate({api, agent, connected, updated, launch}: {
   const changedAccess = added.length > 0 || removed.length > 0
   return <View style={{gap: 8}}>
     {access ? <>
-      <Text style={{color: color.ink, fontWeight: '600'}}>Permissions for new conversations</Text>
-      <Text style={{color: color.secondary}}>Choose which tools and models this agent may use. Existing conversations keep their accepted permissions. Provider usage may incur charges.</Text>
+      <Text style={{color: color.ink, fontWeight: '600'}}>Agent permissions</Text>
+      <Text style={{color: color.secondary}}>Choose which tools and models this agent may use. The same permissions apply to all existing and future instances. Work already in progress keeps its accepted permissions. Provider usage may incur charges.</Text>
       <PermissionList items={access.inspection.permissions} selected={access.permissions} disabled={busy}
         disabledFor={item => !item.available} labelFor={item => `Allow ${item.title}`}
         change={id => setAccess({...access, permissions: access.permissions.includes(id) ? access.permissions.filter(held => held !== id) : [...access.permissions, id]})} />
@@ -73,11 +73,11 @@ export function AgentUpdate({api, agent, connected, updated, launch}: {
         <Button label="Cancel permission changes" disabled={busy} onPress={() => setAccess(undefined)} /></View>
     </> : proposal ? <>
       <Text style={{color: color.ink, fontWeight: '600'}}>Review updated setup</Text>
-      <Text style={{color: color.secondary, lineHeight: 22}}>{changedAccess ? 'Instructions stay the same. These permissions apply to new conversations only.' : "Your agent's instructions and permissions stay the same. This checks its connections without running the agent."}</Text>
+      <Text style={{color: color.secondary, lineHeight: 22}}>{changedAccess ? 'Instructions stay the same. These permissions apply to all existing and future instances of this agent.' : "Your agent's instructions and permissions stay the same. This checks its connections without running the agent."}</Text>
       {added.map(id => <Text key={id} style={{color: color.ink}}>Allow: {id}</Text>)}
       {removed.map(id => <Text key={id} style={{color: color.ink}}>Remove access: {id}</Text>)}
       {!proposal.after.available && <Text style={{color: color.danger, lineHeight: 22}}>The new setup is not ready. Check component settings before trying again.</Text>}
-      <Text style={{color: color.secondary, lineHeight: 22}}>{changedAccess ? 'After applying, start a New conversation to use this access. Earlier conversations and history stay unchanged.' : 'New conversations use this setup. Existing conversations keep theirs until you update their connections from Agent options. Earlier history stays unchanged.'}</Text>
+      <Text style={{color: color.secondary, lineHeight: 22}}>{changedAccess ? 'The agent uses this access from the next response in every instance. Earlier messages and accepted calls stay unchanged.' : 'New conversations use this setup. Existing conversations keep theirs until you update their connections from Agent options. Earlier history stays unchanged.'}</Text>
       <Details>
         <Text selectable style={{color: color.secondary, fontSize: 12}}>Preparation: {proposal.after.root}</Text>
         {changed.map(id => <Text key={id} selectable style={{color: color.secondary, fontSize: 12}}>Changed binding: {id}</Text>)}
@@ -93,7 +93,7 @@ export function AgentUpdate({api, agent, connected, updated, launch}: {
       <View style={{alignItems: 'flex-start'}}><Button label={busy ? 'Checking…' : 'Check for updates'} accessibilityLabel={`Review resource update for ${label}`} icon="refresh-outline" disabled={busy || !connected} onPress={() => {void review()}} /></View>
       <View style={{alignItems: 'flex-start'}}><Button label="Edit permissions" disabled={busy || !connected} onPress={() => {void editAccess()}} /></View>
       {selected === selection.preparation && <>
-        <Text style={{color: color.secondary}}>Setup updated. Start a New conversation to use it. Earlier conversations and history are saved.</Text>
+        <Text style={{color: color.secondary}}>Setup updated. Agent permissions apply across all instances. New conversations use the selected instructions and connections; earlier history is saved.</Text>
         {launch && <Button label="New conversation" accessibilityLabel={`Start updated ${label}`} primary disabled={busy || !connected || !agent.available} onPress={launch} />}
       </>}
     </>}

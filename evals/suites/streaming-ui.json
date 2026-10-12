@@ -1,5 +1,5 @@
 {
-  "description": "Streamed catalog UI with one model generation, shared publication authority, immutable card history and local permission changes. Controlled packaged checks; no paid inference. Shared user/agent attachments with retained video previews and gallery navigation.",
+  "description": "Streamed catalog UI with one model generation, shared publication authority, immutable card history and local permission changes. Controlled packaged checks; no paid inference. Shared user/agent attachments with retained video previews and gallery navigation. Agent-wide permissions govern every existing and future instance without rewriting accepted history.",
   "tests": [
     "tests/ui-response.test.ts",
     "tests/assistant-permissions.test.ts",
@@ -14,7 +14,10 @@
     "tests/ui-catalog-retention.test.ts",
     "tests/client.test.ts",
     "tests/model-continuation.test.ts",
-    "tests/agent-source-update.test.ts"
+    "tests/agent-source-update.test.ts",
+    "tests/agent-permissions.test.ts",
+    "tests/agent-permissions-live.test.ts",
+    "tests/installations.test.ts"
   ],
   "cases": [
     {

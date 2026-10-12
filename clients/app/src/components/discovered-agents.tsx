@@ -54,7 +54,7 @@ export function DiscoveredAgents({api, state, search, refresh, open, apply}: {
           <Text style={{color: color.secondary}}>{review.location}</Text></View>
       </View>
       <Text style={{color: color.secondary, lineHeight: 22}}>{updating
-        ? 'Review this agent’s connection and access for new conversations. Existing conversations, files and drafts stay saved; earlier work keeps its original permissions.'
+        ? 'Review this agent’s setup and permissions. Permissions apply to every existing and future instance; accepted work and earlier history stay unchanged.'
         : added
         ? review.application === 'new-instances' ? 'Your agent is ready. Open its conversation to get started.'
           : 'Your agent is saved. Apply the change to open its conversation. This restarts the machine and interrupts active connections; saved work and history are kept.'

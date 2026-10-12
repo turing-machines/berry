@@ -150,7 +150,7 @@ its already open taskbar entry. Use the actual client label Tools, not Resources
 A local URL alone is not how a user of this machine opens an application.
 
 For missing Tool access, follow the machine environment guide and offer the
-installed permission card in this conversation. The user can change access here
+installed permission card in this conversation. It edits the agent’s shared permissions for every past, current and future instance. The user can change access here
 without losing the website discussion. Component sign-in is separate. Do not
 claim that you changed permissions yourself or that a missing grant is a platform
 failure; observe the applied access before continuing the requested operation.

@@ -275,7 +275,7 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
       ...(environment.presentation.shortcut ? [{label: 'Save agent shortcut', icon: 'download-outline' as const, onPress: shortcut}] : []),
     ] : [],
     [
-      ...(conversation && instanceId && !state.work ? [{label: 'Conversation Tool access', icon: 'key-outline' as const,
+      ...(conversation && instanceId && !state.work ? [{label: 'Agent Tool access', icon: 'key-outline' as const,
         disabled: state.status !== 'connected', onPress: () => setAccessOpen(true)}] : []),
       ...(manage && !state.work ? [{label: 'Agent settings', icon: 'options-outline' as const, onPress: manage}] : []),
       ...(installed?.available && state.execution?.outcome ? [{label: updating ? 'Checking connections…' : 'Update conversation connections', icon: 'refresh-outline' as const,
@@ -297,7 +297,7 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
       floating={(!openAgent || auxiliary) && <Button label={auxiliary ? 'Hide auxiliary panel' : 'Show auxiliary panel'} icon={auxiliary ? 'close-outline' : 'reader-outline'} compact selected={!!auxiliary}
         onPress={() => setPanel(auxiliary ? undefined : lastPanel.current ?? {type: interfaceCount || choice ? 'interface' : 'activity'})} />}>
     <FocusRegion focus={() => {focus?.(); setPanelFocused(false)}}>
-    {accessOpen && active && instanceId && state.machineId && state.generation !== undefined && <Dialog title="Conversation Tool access" close={() => setAccessOpen(false)}>
+    {accessOpen && active && instanceId && state.machineId && state.generation !== undefined && <Dialog title="Agent Tool access" close={() => setAccessOpen(false)}>
       <ConversationAccessView key={`${state.machineId}/${state.generation}/${instanceId}`} api={api} instanceId={instanceId}
         machineId={state.machineId} generation={state.generation} />
     </Dialog>}

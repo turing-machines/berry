@@ -10,7 +10,7 @@ import { executionStatus, type ExecutionView } from './control/execution.ts'
 import type { State, StateCondition, StateWrite } from './history/state.ts'
 import { tokenUsage } from './models/usage.ts'
 import { isObject } from '../utils/object.ts'
-import {ConversationPermissions} from './conversation-permissions.ts'
+import {AgentPermissions} from './agent-permissions.ts'
 
 const noInstallations = Object.freeze([])
 
@@ -18,10 +18,10 @@ export class Machine {
   readonly #control: Control
   readonly #installations: Installations | undefined
   readonly state: State | undefined
-  readonly conversationPermissions: ConversationPermissions
+  readonly agentPermissions: AgentPermissions
   constructor(control: Control, installations?: Installations, state?: State) {
     this.#control = control; this.#installations = installations; this.state = state
-    this.conversationPermissions = new ConversationPermissions({state, installations: () => this.installations,
+    this.agentPermissions = new AgentPermissions({state, installations: () => this.installations,
       latest: id => this.inspect(this.queries.latest(id)), origin: id => this.executionOrigin(id)})
   }
   get id(): string { return this.#control.machineId }
@@ -41,7 +41,10 @@ export class Machine {
       return {...call, ...(usage ? {usage} : {})}
     })}
   }
-  watch(notify: (error?: Error) => void): () => void { return this.#control.watch(notify) }
+  watch(notify: (error?: Error) => void): () => void {
+    const control = this.#control.watch(notify), installations = this.#installations?.watch(notify)
+    return () => {control(); installations?.()}
+  }
   get targets() { return this.#control.targets }
   supply(bindings: readonly Binding[]): void {this.#control.supply(bindings)}
   hasTarget(target: Target): boolean { return this.#control.hasTarget(target) }
@@ -78,7 +81,7 @@ export class Machine {
       check: async transaction => {
         // Control recovers an original receipt first. Only genuinely new input
         // reads current permission intent, under the same admission transaction.
-        const configured = await this.conversationPermissions.admission(id)
+        const configured = await this.agentPermissions.admission(id)
         const refusal = held?.refusal ?? configured.refusal
         if (refusal) throw new Error(refusal)
         const conditions = [...held?.conditions ?? [], ...configured.conditions]

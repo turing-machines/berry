@@ -13,6 +13,7 @@ import type { Target } from './control/call.ts'
 import type {ExecutionView} from './control/execution.ts'
 import { validateDefinition } from './control/tool-definition.ts'
 import { validatePort } from './ports/port.ts'
+import {Subscriptions} from './ports/subscriptions.ts'
 import {validateDelegation, type ToolDelegation} from './control/tool.ts'
 import {packageContent, readPackage, type AgentDeclaration, type AgentDeclarations, type PackageDefinition} from './package.ts'
 import type {ContentResource} from './content-resources.ts'
@@ -156,6 +157,7 @@ function description(root: string, permissions: readonly string[], bound: BoundC
 // Installation acceptance and current selection are recorded through State.
 // Merely retaining installation-shaped content grants no executable authority.
 export class Installations implements UpdateOwner<InstallationChange, InstallationReview, InstallationSelection> {
+  readonly #subscriptions = new Subscriptions()
   readonly #history: History
   readonly #state: State
   readonly #bindings: Bindings
@@ -270,6 +272,7 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
   }
 
   get selections(): readonly InstallationSelection[] { return this.#selected ??= Object.freeze([...this.#selections.values()]) }
+  watch(notify: (error?: Error) => void): () => void {return this.#subscriptions.watch('selection', notify)}
   get pending(): readonly PendingInstallation[] { return Object.freeze([...this.#pending.values()]) }
 
   // Reset keeps current configuration, not every preparation ever accepted.
@@ -422,6 +425,7 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
       this.#selections.set(id, result)
       this.#selected = undefined
       await this.#observeRequest(result)
+      this.#subscriptions.notify('selection')
       return result
   }
 

@@ -19,7 +19,7 @@ export function ConversationAccessView({api, instanceId, machineId, generation}:
   const {settings, pending, busy, error} = useSyncExternalStore(access.subscribe, access.snapshot)
   useEffect(() => access.open(), [access])
   return <View style={{gap: 12}}>
-    <Text style={{color: color.secondary}}>Changes apply to this conversation. Existing work and messages stay here.</Text>
+    <Text style={{color: color.secondary}}>These permissions apply to every existing and future instance of this agent. Work already in progress keeps its accepted permissions.</Text>
     {!settings && !error && <Text accessibilityLiveRegion="polite" style={{color: color.secondary}}>Loading current access…</Text>}
     {settings && <>
       <PermissionList items={settings.choices} selected={pending ?? settings.permissions} disabled={busy || !!error}
