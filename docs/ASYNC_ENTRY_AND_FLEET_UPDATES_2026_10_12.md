@@ -299,3 +299,63 @@ Directory/Fleet must retain their exact revision and writer fences; closed-loop
 cohort progression must be durable, paged and restartable.
 A failed candidate pauses progression; an old image alone is not safe data rollback.
 No fleet-wide update, zero-downtime or hundred-thousand-machine capacity is claimed.
+
+### Release continuation, 2026-10-13
+
+Optional browser provider discovery is now independent of account mutations and
+session authority (`6a3b85b0`). A held discovery read cannot block email sign-in;
+a late 401 or transport failure cannot revoke an already verified account. Both
+new regression cases failed before the fix and all 22 browser-owner tests pass
+after it. Cloud's actual asset-server witness also passes with that endpoint
+returning 503, without signup, mail or paid effects.
+
+A clean Windows CI found that Metro watched only one root dependency, hiding
+newly imported AJV packages. `0d0fdf32` exposes the root `node_modules` closure
+without duplicating dependency versions or scanning the protected reference tree.
+The clean Windows build and packaged journeys pass. This follows Metro's explicit
+source/dependency visibility requirement; Expo's automatic monorepo setup applies
+to declared package-manager workspaces, which this selective configuration does
+not claim to be ([Expo monorepos](https://docs.expo.dev/guides/monorepos/)).
+
+The shared-entry desktop was rebuilt from the independently delivered source
+lineage with the current installation's captured UI catalogs. Source capture
+`eb867e25` at `e781aa1e` passes 120 selected tests, both typechecks, architecture
+and two actual packaged journeys. Artifact `5c077bba` is installed and verified
+running; only `Berry.exe` and `resources/app.asar` differ from `82081180`. All 2,891
+values in the preflight observation remain, the generation/configuration/secrets
+observations are unchanged and all five agent entries are available. Concurrent
+user work advanced History from 27029 to the installation fence at 27128; that
+same revision remained after restart. Usage changed in the preflight interval,
+so this is not an unchanged-Usage claim. The task made no model/payment request.
+Earlier candidates omitted sixty retained catalog files and were not installed;
+the first delivery command had no generated catalog and failed before stopping
+Berry. These original attempts remain in the private evidence.
+
+The full machine regression then exposed two production problems and outdated
+witnesses, independent of account entry. `5a68688b` restores component services
+through the original retained driver constructor and exact version under the
+current grant ceiling. The existing Services owner verifies that identity before
+restoration, and PackageComponent reuses the accepted binding. No new journal,
+record conversion, permission broadening or replacement by current driver name
+is introduced. A missing or incompatible constructor still refuses. The real
+fixture captures orderly cleanup after closing its original host, retains both
+service IDs/bindings across a grant change and exercises their actual processes.
+A different reconstructed driver cannot launch or mutate service intent.
+
+Authored native transfers can progress beside their original asynchronous calls;
+conversation positions without a successor still wait without receipt-only
+inference. Both transfer races and Video Studio's real conversation/production
+fixture pass. MCP observation uses its management owner; the retained-program
+refusal checks the current diagnostic. Thirteen selected files pass 105 checks,
+both typechecks and architecture. The maintained async-entry suite now includes
+these adjacent service/workflow boundaries. This repair is committed to main but
+has a separate final desktop and full CI gate; it is not certified by the earlier
+shared-entry artifact. A first local admission refusal and a later sensor-loss
+cancellation are retained rather than counted as passes.
+
+Cloud candidates `38319331430` and `38321441545` retain their original browser
+and seven machine-regression failures. Their image/host-inspection stages were
+skipped. The next candidate selects public `f33a2b44`; its branch pin is a test
+input, not a promotion of the qualified channel or a staging deployment. Physical
+host inspection, operational retained authority, bounded durable fleet cohorts
+and migration/deployment gates remain as described above.
