@@ -8,6 +8,8 @@ import { readFileSync } from 'node:fs'
 import {usageResource} from './usage.ts'
 import {hostConfiguration} from './host-configuration.ts'
 import {readHostedAccount} from '@berry/cloud-client/machines'
+import {NodeLogging} from '../adapters/log/node.ts'
+import {logError} from '../utils/log.ts'
 
 const args = process.argv.slice(2)
 const bundleIndex = args.indexOf('--bundle')
@@ -15,6 +17,11 @@ const bundlePath = bundleIndex < 0 ? undefined : args.splice(bundleIndex, 2)[1]
 const [state, declaration, workspace, ...extra] = args
 let installed: HostComponents | undefined
 let host: Host | undefined
+let phase = 'configuration'
+const logging = new NodeLogging({service: 'machine', ...(process.env.BERRY_LOG ? {level: process.env.BERRY_LOG} : {}),
+  ...(process.env.BERRY_ARTIFACT_ID ? {artifactId: process.env.BERRY_ARTIFACT_ID} : {}),
+  ...(process.env.BERRY_LOG_FILE ? {file: process.env.BERRY_LOG_FILE} : {})})
+const log = logging.log
 try {
   if (!state || extra.length || bundleIndex >= 0 && (!bundlePath || declaration)
     || args.some(value => value.startsWith('--'))) throw new Error('Usage: npm start -- <state-file> [assembly.yaml] [workspace] | <state-file> --bundle <bundle>')
@@ -30,7 +37,7 @@ try {
   const bytes = bundlePath ? readFileSync(bundlePath)
     : await buildAssembly(declaration ?? fileURLToPath(new URL('../assemblies/assistant/machine.yaml', import.meta.url)))
   let stopping = false
-  const stop = () => {stopping = true; void host?.close()}
+  const stop = () => {stopping = true; log.emit('info', 'process.stop-requested'); void host?.close()}
   process.once('SIGINT', stop); process.once('SIGTERM', stop)
   try {
     let reopen: boolean
@@ -46,26 +53,31 @@ try {
         const original = host
         setImmediate(() => {if (!stopping && host === original) void original.close()})
       }
+      phase = 'components'
       installed = await new HostComponents({ workspace: workspace ?? process.cwd(), state, ...hostConfiguration(process.env),
         ...(account ? {hostedAccount: account, accountModelsAvailable: modelsAvailable} : {}),
         credentialEnvironment: credentialEnvironment(process.env),
         environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8',
-          ...Object.fromEntries(['SystemRoot', 'TEMP', 'TMP', 'PATHEXT'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : [])) } }, undefined, assemblyConfiguration(bytes)).open()
-      current = await openAssembly(state, bytes, installed, {}, fetch, installed.code, undefined, installed.files, process.env.BERRY_BUDGET_USD)
+          ...Object.fromEntries(['SystemRoot', 'TEMP', 'TMP', 'PATHEXT'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : [])) } }, undefined, assemblyConfiguration(bytes), undefined, undefined, undefined, log).open()
+      phase = 'assembly'
+      current = await openAssembly(state, bytes, installed, {}, fetch, installed.code, undefined, installed.files, process.env.BERRY_BUDGET_USD, log)
       const {machine, assembly} = current
       let executionId: string | undefined
       try {
+        phase = 'startup'
         executionId = await startAssembly(machine, assembly, Date.now())
         const usage = usageResource(assembly.usage)
         host = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token, bind,
           entrySelection: assembly.entrySelection, startup: assembly.startup,
           ...(process.env.BERRY_CLIENT_ORIGIN === undefined ? {} : { clientOrigin: process.env.BERRY_CLIENT_ORIGIN }),
-          ...(executionId === undefined ? {} : { executionId }) }, new SystemClock(), () => [...installed!.channels(machine), usage])
+          ...(executionId === undefined ? {} : { executionId }) }, new SystemClock(), () => [...installed!.channels(machine), usage], undefined, undefined, log)
       } catch (error) {await machine.close(); throw error}
       try {
         if (stopping) await host.close()
         else {
+          phase = 'http'
           const url = await host.listen(port)
+          phase = 'running'
           console.log(JSON.stringify({ url, machineId: machine.id, ...(executionId === undefined ? {} : { executionId }) }))
         }
         await host.closed
@@ -78,14 +90,15 @@ try {
     process.removeListener('SIGINT', stop); process.removeListener('SIGTERM', stop)
   }
 } catch (error) {
-  console.error(error instanceof Error ? error.message : 'Host failed')
+  log.emit('error', 'process.failed', {...logError(error), phase})
   process.exitCode = 1
 } finally {
   try {
     try { await host?.close() }
     finally { await installed?.close() }
   } catch (error) {
-    console.error(error instanceof Error ? error.message : 'Host cleanup failed')
+    log.emit('error', 'process.cleanup-failed', logError(error))
     process.exitCode = 1
   }
+  await logging.close()
 }

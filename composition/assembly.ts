@@ -32,6 +32,7 @@ import {distribution} from './distribution.ts'
 import {readMachineConfig, readPackageRequests, readModelPreference, validateMachineConfiguration, type MachineConfig, type PackageRequest, type HostConfiguration} from './machine-config.ts'
 import {readModelInventory} from '../machine/models/provider.ts'
 import {readComponentPackage} from '../components/package.ts'
+import {Logger} from '../utils/log.ts'
 
 export type Assembly = Readonly<{
   bundle: Uint8Array
@@ -148,7 +149,7 @@ function applicationEntry(data: AssemblyDefinition): Assembly['entrySelection'] 
 // Machine-bound capabilities receive the actual owner before native binding or
 // installation recovery. No placeholder Tool can enter an accepted composition.
 export async function openAssembly(path: string | Store, bytes: Uint8Array, installed: readonly Binding[] | MachineComponents, keys: ModelKeys, send: typeof fetch, runtime?: CodeRuntime,
-  environment: ReadonlyMap<string, string> = new Map(), files?: BuildFiles, budgetUSD?: string) {
+  environment: ReadonlyMap<string, string> = new Map(), files?: BuildFiles, budgetUSD?: string, log = Logger.silent()) {
   let content = readAssembly(bytes), { data } = content
   const snapshot = new Map(environment)
   const managed = 'bind' in installed && installed.managed === true
@@ -191,7 +192,7 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
     const unavailable = 'bind' in installed ? installed.unavailable?.(machine) ?? [] : []
     const activeProviders = 'bind' in installed ? installed.activeProviders?.(machine) ?? [] : []
     const currentEnvironment = new Map([...snapshot, ...('bind' in installed ? installed.environment?.(machine) ?? [] : [])])
-    const usage = new Usage(machine.state!, machine.revision, budgetUSD)
+    const usage = new Usage(machine.state!, machine.revision, budgetUSD, log.with({machineId: machine.id}))
     const supplied = suppliedBindings.map(binding => usage.bindTool(binding))
     const suppliedModels = 'bind' in installed ? installed.admittedModels?.(machine) ?? [] : []
     const catalog = models(activeProviders, keys, send, undefined, usage, content.modelPolicy.preference, suppliedModels,
@@ -215,7 +216,7 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
     if (!assembly.load.inspect) throw new Error('Composition inspection is unavailable')
     return assembly.load.inspect(...args)
   }
-  const options = {load}
+  const options = {load, log}
   // Factories only assemble bindings. Validate their actual contracts using an
   // in-memory Machine before opening user storage; then bind the real owner.
   const release = (machine: Machine) => 'bind' in installed ? installed.release?.(machine) : undefined
@@ -375,11 +376,11 @@ export async function startAssembly(machine: Machine, assembly: Assembly, now: n
 export function checkAssembly(machine: Machine, assembly: Assembly): void {
   const targets = new Map(machine.targets.map(target => [target.id, address(target)]))
   for (const binding of assembly.bindings) {
-    if (!machine.hasTarget(targetOf(binding))) throw new Error(`Assembly binding is unavailable or changed: ${binding.id}`)
+    if (!machine.hasTarget(targetOf(binding))) throw Object.assign(new Error(`Assembly binding is unavailable or changed: ${binding.id}`), {code: 'BERRY_BINDING_UNAVAILABLE'})
   }
   const granted = new Set(assembly.permissions)
   const check = (target: Target) => {
-    if (!machine.hasTarget(target)) throw new Error(`Active binding is unavailable or changed: ${target.id}`)
+    if (!machine.hasTarget(target)) throw Object.assign(new Error(`Active binding is unavailable or changed: ${target.id}`), {code: 'BERRY_BINDING_UNAVAILABLE'})
   }
   for (const execution of activeExecutions(machine)) {
     const root = machine.inspect(execution.rootId)
@@ -397,7 +398,8 @@ export function checkAssembly(machine: Machine, assembly: Assembly): void {
 }
 
 function checkPermissions(permissions: readonly string[], permitted: ReadonlySet<string>, targets?: ReadonlyMap<string, string>): void {
-  for (const id of permissions) if (!permitted.has(id) || targets && !targets.has(id)) throw new Error(`Active execution permission is no longer granted: ${id}`)
+  for (const id of permissions) if (!permitted.has(id) || targets && !targets.has(id))
+    throw Object.assign(new Error(`Active execution permission is no longer granted: ${id}`), {code: 'BERRY_PERMISSION_REVOKED'})
 }
 
 function* activeExecutions(machine: Machine) {

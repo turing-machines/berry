@@ -10,10 +10,12 @@ import type { Environment } from './contracts.ts'
 import type { Connection } from '../../../shared/api.ts'
 import {attachmentLimit, attachmentLimitMessage} from '../attachment.ts'
 import {destination, destinationURL, parseDestination, type Destination} from '../../../shared/destination.ts'
+import {ClientLogging} from '../../../shared/logging.ts'
 
 const listeners = new Set<(target: Destination) => void>()
 
 export const environment: Environment = {
+  diagnostics: new ClientLogging({runId: randomUUID(), write: async line => {console.info(line.trimEnd())}}),
   request: request as typeof fetch,
   identity: randomUUID,
   presentation: {

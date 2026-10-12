@@ -9,6 +9,8 @@ import {modelCost, sessionReserve, finiteReserve, type Cost} from './models/cost
 import {retryableModelResult} from './models/error.ts'
 import {addUSD, subtractUSD, atLeastUSD, multiplyUSD} from './money.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
+import {Logger, logError} from '../utils/log.ts'
+import {tokenUsage} from './models/usage.ts'
 
 const namespace = 'model-usage'
 type Totals = {usd: string; completed: number; unpriced: number; outstanding: number; since: number;
@@ -27,6 +29,7 @@ type ToolReceipt = {kind: 'tool'; connection: string; descriptor: string; tariff
 // One accounting owner for configured model and metered Tool operations. State owns durable
 // storage; the ordinary Tool outcome remains the complete provider evidence.
 export class Usage implements ModelAccounting {
+  readonly #log: Logger
   readonly #state: State
   readonly #budget: string | null
   readonly #since: number
@@ -34,7 +37,8 @@ export class Usage implements ModelAccounting {
   readonly #covered = new Set<string>()
   #tail: Promise<unknown> = Promise.resolve()
 
-  constructor(state: State, since: number, budgetUSD?: string) {
+  constructor(state: State, since: number, budgetUSD?: string, log = Logger.silent()) {
+    this.#log = log.scope('usage')
     this.#state = state
     this.#since = since
     this.#budget = budgetUSD === undefined ? null : addUSD(budgetUSD, '0')
@@ -149,10 +153,15 @@ export class Usage implements ModelAccounting {
   #admit(call: Parameters<Tool['execute']>[1], receipt: Json, reserve?: string, funded = false, ceiling = false): Promise<ToolResult | undefined> {
     return this.#serial(async () => {
       call.signal.throwIfAborted()
-      if ((await this.#state.get(namespace, address(call.id))).version) return this.#refusal('This call already has a dispatch receipt; it must not be dispatched again')
+      if ((await this.#state.get(namespace, address(call.id))).version) {
+        this.#log.emit('warn', 'usage.refused', {callId: call.id, reason: 'duplicate-dispatch'})
+        return this.#refusal('This call already has a dispatch receipt; it must not be dispatched again')
+      }
       const totals = await this.#totals(), exposure = addUSD(this.#estimate(totals.value), reserve ?? '0')
-      if (!funded && (!this.#allowed(totals.value) || this.#budget !== null && !atLeastUSD(this.#budget, exposure)))
+      if (!funded && (!this.#allowed(totals.value) || this.#budget !== null && !atLeastUSD(this.#budget, exposure))) {
+        this.#log.emit('warn', 'usage.refused', {callId: call.id, reason: 'exposure', pending: totals.value.outstanding})
         return this.#refusal(`Dispatch stopped before effects: estimated exposure including this reservation USD ${exposure}, threshold USD ${this.#budget}, unknown charges ${this.#unknown(totals.value)}, uncovered ${this.#uncovered(totals.value)}. Inspect original usage receipts and the host budget before admitting new work.`)
+      }
       await this.#state.setBatch([
         {namespace, key: 'total', version: totals.version, value: {...totals.value, outstanding: totals.value.outstanding + 1,
           ...(funded ? {account_quota_outstanding: (totals.value.account_quota_outstanding ?? 0) + 1} : {}),
@@ -161,6 +170,8 @@ export class Usage implements ModelAccounting {
         {namespace, key: address(call.id), version: 0, value: receipt},
       ], call.signal)
       this.#active.set(call.id, {uncertain: false, ...(funded ? {funding: 'account-quota' as const} : {}), ...(ceiling ? {ceiling: true} : {})})
+      this.#log.emit('info', 'usage.admitted', {callId: call.id, pending: totals.value.outstanding + 1,
+        mode: funded ? 'account-quota' : 'local-estimate'})
       return undefined
     })
   }
@@ -176,6 +187,35 @@ export class Usage implements ModelAccounting {
       || descriptor.operation === 'generation' && descriptor.interaction === 'session' && descriptor.session.budget)) {
       throw new Error('Account quota funding cannot replace a local tariff or conservative monetary reservation')
     }
+    const log = this.#log.scope('model').with({targetId: address(descriptor), operation: descriptor.operation})
+    const observe = async (work: (call: Parameters<Tool['execute']>[1]) => Promise<ToolResult | undefined>, call: Parameters<Tool['execute']>[1], recovering: boolean) => {
+      const started = log.time(), callId = call.id, port = call.port
+      let first = false
+      const output = () => {
+        if (first) return
+        first = true
+        log.emit('info', 'model.first-output', {callId, recovering, attempt: call.attempt?.number, durationMs: log.elapsed(started)})
+      }
+      log.emit('info', 'model.started', {callId, recovering, attempt: call.attempt?.number})
+      try {
+        const result = await work(port ? {...call, port: {
+          emit: async message => {const sequence = await port.emit(message); output(); return sequence},
+          emitBatch: async messages => {const sequences = await port.emitBatch(messages); if (messages.length) output(); return sequences},
+          receive: () => port.receive(),
+        }} : call)
+        let usage: ReturnType<typeof tokenUsage>
+        try {usage = result && isObject(result.content) ? tokenUsage(result.content.usage) : undefined}
+        catch { /* Diagnostic extraction cannot alter the original result or settlement. */ }
+        log.emit(result === undefined || result.isError ? 'warn' : 'info', 'model.completed', {
+          callId, recovering, attempt: call.attempt?.number, durationMs: log.elapsed(started),
+          outcome: result === undefined ? 'unknown' : result.isError ? 'failed' : 'completed',
+          inputTokens: usage?.input_tokens ?? undefined, outputTokens: usage?.output_tokens ?? undefined})
+        return result
+      } catch (error) {
+        log.emit('warn', 'model.completed', {...logError(error), callId, recovering, durationMs: log.elapsed(started), outcome: 'unknown'})
+        throw error
+      }
+    }
     return {...operation, execute: async (args, call) => {
       const id = call.attempt?.id ?? call.id
       const reserve = sessionReserve(descriptor)
@@ -187,7 +227,7 @@ export class Usage implements ModelAccounting {
         ...(scope ? {response: scope} : {}), ...(reserve !== undefined ? {reservation: {usd: reserve, valid: true}} : {})}, reserve, funded)
       if (refused) return refused
       try {
-        const result = await execute(args, call)
+        const result = (await observe(observed => execute(args, observed), call, false))!
         await this.#settle(id, descriptor, result)
         return result
       } finally { this.#active.delete(id); this.#covered.delete(id) }
@@ -195,7 +235,7 @@ export class Usage implements ModelAccounting {
       const id = call.attempt?.id ?? call.id
       const held = await this.#state.get(namespace, address(id))
       if (!held.value || (held.value as Receipt).connection !== descriptor.connection) return undefined
-      const result = await recover(args, call)
+      const result = await observe(observed => recover(args, observed), call, true)
       if (result !== undefined) await this.#settle(id, descriptor, result)
       return result
     }} : {})}
@@ -280,6 +320,8 @@ export class Usage implements ModelAccounting {
       ])
       this.#active.delete(id)
       this.#covered.delete(id)
+      this.#log.emit(cost.usd === null ? 'warn' : 'info', 'usage.settled', {callId: id, outcome: cost.usd === null ? 'unknown' : 'completed',
+        mode: funded ? 'account-quota' : 'local-estimate'})
     })
   }
 

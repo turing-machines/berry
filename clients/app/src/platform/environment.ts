@@ -3,9 +3,12 @@ import type {Environment, Startup} from './contracts.ts'
 import {destination, destinationURL, parseDestination, type Destination, type PresentationResult} from '../../../shared/destination.ts'
 import { MediaType } from '../../../../utils/media-type.ts'
 import {attachmentLimit, attachmentLimitMessage} from '../attachment.ts'
+import {ClientLogging} from '../../../shared/logging.ts'
 
 declare global {
   interface Window { berry?: { connection(): Promise<Connection | null>; reopen(machineId: string): Promise<Connection>
+    diagnostic(line: string): Promise<boolean>
+    loggingLevel: string
     chrome: {platform: string; colors(value: {background: string; foreground: string}): Promise<void>}
     view: {id: string; dedicated: boolean; destination?: Destination}
     savedConnection(): Promise<Connection | null>
@@ -36,8 +39,19 @@ if (!window.berry && process.env.EXPO_PUBLIC_BERRY_CLOUD_ORIGIN && location.path
   history.replaceState(null, '', '/')
 }
 const destinations = new Set<(target: Destination) => void>()
+const diagnostics = new ClientLogging({runId: crypto.randomUUID(), level: window.berry?.loggingLevel ?? 'info', write: async line => {
+  if (window.berry) {
+    if (!await window.berry.diagnostic(line)) throw new Error('Desktop diagnostic admission refused')
+  }
+  else console.info(line.trimEnd())
+}})
+window.addEventListener('error', event => diagnostics.failure(event.error, 'uncaught'))
+window.addEventListener('unhandledrejection', event => diagnostics.failure(event.reason, 'unhandled'))
+// A persisted document may return from the browser's back/forward cache.
+window.addEventListener('pagehide', event => {if (!event.persisted) void diagnostics.close()})
 let ready: Promise<void> | undefined
 export const environment: Environment = {
+  diagnostics,
   ...(!window.berry && process.env.EXPO_PUBLIC_BERRY_CLOUD_ORIGIN ? {browserAccount: {
     origin: process.env.EXPO_PUBLIC_BERRY_CLOUD_ORIGIN, returnOrigin: location.origin, ...(recovery ? {recovery} : {})}} : {}),
   ready: () => ready ??= window.berry ? Promise.resolve() : new Promise<void>((resolve, reject) => {

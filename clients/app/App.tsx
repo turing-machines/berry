@@ -1,5 +1,5 @@
 import {Notice} from './src/ui/notice.tsx'
-import { useEffect, useRef, useState } from 'react'
+import { Component, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Switch, Text, View } from 'react-native'
 import {TextField} from './src/ui/text-field.tsx'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
@@ -144,7 +144,7 @@ function ClientView() {
     try {
       if (environment.presentation.error) throw new Error(environment.presentation.error)
       setError('')
-      const api = new Api(settings, environment.request, 'poll')
+      const api = new Api(settings, environment.request, 'poll', environment.diagnostics?.log)
       setEndpoint(previous => ({api, settings, id: (previous?.id ?? 0) + 1, ...(destination ? {destination} : {})}))
     } catch (error) {setError(error instanceof Error ? error.message : 'Connection failed')}
   }
@@ -203,6 +203,15 @@ function ClientView() {
       </View>}
   </SafeAreaView>
 }
+class ClientBoundary extends Component<{children: ReactNode}, {failed: boolean}> {
+  override state = {failed: false}
+  static getDerivedStateFromError() {return {failed: true}}
+  override componentDidCatch(error: Error) {environment.diagnostics?.failure(error, 'render')}
+  override render() {
+    return this.state.failed ? <View style={{padding: 24, gap: 16}}><Notice>The interface could not be displayed. Your machine work is retained.</Notice>
+      <Button label="Reload interface" onPress={() => this.setState({failed: false})} /></View> : this.props.children
+  }
+}
 export default function App() {
-  return <SafeAreaProvider><ThemeProvider storage={environment.storage}><WindowFrame title={environment.presentation.title}><ClientView /></WindowFrame></ThemeProvider></SafeAreaProvider>
+  return <SafeAreaProvider><ThemeProvider storage={environment.storage}><ClientBoundary><WindowFrame title={environment.presentation.title}><ClientView /></WindowFrame></ClientBoundary></ThemeProvider></SafeAreaProvider>
 }

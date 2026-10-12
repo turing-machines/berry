@@ -21,10 +21,12 @@ import { appendMessage, consumeMessages, validateMessage, messageProvenance, typ
 import { Subscription } from '../ports/subscription.ts'
 import { Subscriptions } from '../ports/subscriptions.ts'
 import type { BundleLimits } from '../memory/bundle.ts'
+import {Logger, logError} from '../../utils/log.ts'
 
 const failure = (content: string): Outcome => ({ status: 'failed', content })
 
 export class Control {
+  readonly #log: Logger
   readonly queries: Readonly<Pick<Executions, 'list' | 'request' | 'first' | 'latest' | 'observe' | 'atCall' | 'owner' | 'activity' | 'events' | 'messages' | 'recentMessages' | 'inputReceipt'>>
   readonly #history: History
   readonly #clock: Clock
@@ -43,7 +45,8 @@ export class Control {
   #closed = false
   #fault: unknown = null
 
-  private constructor(history: History, bindings: Bindings, clock: Clock, capacity: number) {
+  private constructor(history: History, bindings: Bindings, clock: Clock, capacity: number, log: Logger) {
+    this.#log = log.scope('control').with({machineId: history.machineId})
     if (!Number.isSafeInteger(capacity) || capacity < 1) throw new Error('Invalid machine concurrency')
     this.#history = history
     this.#clock = clock
@@ -56,9 +59,13 @@ export class Control {
     this.#bindings = bindings
   }
 
-  static async open(history: History, bindings: Bindings, clock: Clock, capacity: number): Promise<Control> {
-    const control = new Control(history, bindings, clock, capacity)
-    await control.#restore()
+  static async open(history: History, bindings: Bindings, clock: Clock, capacity: number, log = Logger.silent()): Promise<Control> {
+    const control = new Control(history, bindings, clock, capacity, log)
+    const started = log.time()
+    try {await control.#restore()}
+    catch (error) {control.#log.emit('error', 'control.restore', {...logError(error), outcome: 'failed', durationMs: log.elapsed(started)}); throw error}
+    control.#log.emit('info', 'control.restore', {outcome: 'completed', durationMs: log.elapsed(started), revision: history.revision,
+      generation: history.generation, active: control.#active.size, pending: control.#unresolved.size, capacity})
     return control
   }
 
@@ -609,7 +616,11 @@ export class Control {
       const input = computed || inputRef === null ? undefined : await retained.memory.get(inputRef)
       this.#available()
       const at = this.#clock.now()
-      const proposal = computed ? computed() : configured.implementation.step(Object.freeze({ state, input, memory: retained.memory, calls: execution.calls.slice(offset),
+      const started = this.#log.time()
+      let proposal: Step | Promise<Step>
+      const observed = (outcome: string) => this.#log.emit(outcome === 'completed' ? 'debug' : 'warn', 'step.proposed', {
+        executionId: execution.id, targetId: address(target), durationMs: this.#log.elapsed(started), outcome})
+      try {proposal = computed ? computed() : configured.implementation.step(Object.freeze({ state, input, memory: retained.memory, calls: execution.calls.slice(offset),
         background: execution.calls.slice(0, offset),
         notifications: execution.inbox.filter(id => execution.calls.slice(0, offset).some(call => call.id === id)).map(id => ({id, outcome: execution.calls.find(call => call.id === id)!.outcome!})),
         observation: executionObservation(execution, target => {
@@ -620,19 +631,21 @@ export class Control {
         budget: Object.freeze({ calls: Math.max(0, execution.limits.calls - usage.calls),
           steps: Math.max(0, execution.limits.steps - usage.steps), time_ms: Math.max(0, execution.limits.deadline - at) }),
         results: immutable(execution.inbox.filter(id => execution.calls.slice(offset).some(call => call.id === id)).map(id => ({ id, outcome: execution.calls.find(call => call.id === id)!.outcome! }))),
-        messages: immutable(messages) }))
+        messages: immutable(messages) }))}
+      catch (error) {if (!computed) observed('failed'); throw error}
       if (proposal instanceof Promise) {
         // One proposal belongs to this execution, not to the shared pump or
         // journal queue. Only a later admission pass can accept its result.
         const pending: { execution: ExecutionView; retained: Retained; computed?: () => Step } = { execution, retained }
         this.#computing.set(execution.id, pending)
-        const failed = (error: unknown): void => { pending.computed = () => { throw error } }
+        const failed = (error: unknown): void => {observed('failed'); pending.computed = () => { throw error } }
         void proposal.then(value => {
-          try { const held = immutable(value); pending.computed = () => held }
+          try { const held = immutable(value); pending.computed = () => held; observed('completed') }
           catch (error) { failed(error) }
         }, failed)
         return
       }
+      if (!computed) observed('completed')
       step = immutable(proposal)
       if (!Array.isArray(step.calls) || !Array.isArray(step.consume)) throw new Error('Invalid step proposal')
       if (Object.keys(step).some(key => !['state', 'consume', 'calls', 'result', 'consumeMessages', 'updates', 'wait', 'again', 'next'].includes(key))
@@ -747,6 +760,7 @@ export class Control {
     const binding = call.target ? this.#bindings.get(call.target) : undefined
     if (!binding || !call.target || address(binding.target) !== address(call.target)
       || !('tool' in binding.implementation) || !execution.permissions.includes(binding.target.id)) {
+      this.#log.emit('warn', 'call.admission', {executionId: execution.id, callId: call.id, outcome: 'refused', reason: 'binding-unavailable'})
       await this.#settle(transaction, call.id, failure('Recorded tool binding is unavailable or changed'), false)
       return
     }
@@ -779,6 +793,7 @@ export class Control {
     if (this.#closed) return
     this.#inFlight.set(call.id, controller)
     const observing = recovering || call.retry?.mode === 'recover'
+    const started = this.#log.time()
     let work: Promise<ToolResult | undefined>
     try {
       const tool = binding.implementation.tool
@@ -825,6 +840,9 @@ export class Control {
       type: 'tool_exception', phase, message: 'Tool did not provide a valid result; external outcome is unknown',
       cause: errorDiagnostic(error),
     } } })).then(outcome => {
+      this.#log.emit(outcome.status === 'completed' ? 'info' : 'warn', 'tool.observed', {executionId: execution.id,
+        callId: call.id, durationMs: this.#log.elapsed(started), outcome: outcome.status, recovering: observing,
+        attempt: (call.attempts?.length ?? 0) + 1})
       if (!this.#closed && this.#fault === null) return this.#history.transaction(transaction => this.#settle(transaction, call.id, outcome, observed, retry))
     }).catch(error => { this.#fault = error; this.#subscriptions.close(new Error('Control stopped after a storage failure', { cause: error })) }).finally(() => {
       if (call.target?.port) controller.abort()
@@ -1025,12 +1043,28 @@ export class Control {
       // History distinguishes refusal before append from uncertain storage IO.
       // Invalid content cannot stop unrelated work or poison later admission.
       if (!this.#history.available) {
+        this.#log.emit('error', 'control.storage-failed', {...logError(error), outcome: 'unknown', revision: this.revision})
         this.#fault = error
         this.#subscriptions.close(new Error('Control stopped after a storage failure; reopen to reconcile', { cause: error }))
       }
       throw error
     }
     this.#publish(frozen, projections)
+    // Only newly acknowledged commits produce operational events. Restoration
+    // uses #publish directly and cannot look like another dispatch or success.
+    for (const event of frozen) this.#log.emit(event.type === 'execution.stepped' || event.type.startsWith('port.') ? 'debug'
+      : 'outcome' in event && ['failed', 'unknown', 'deadline'].includes(event.outcome.status) ? 'warn' : 'info', event.type, () => ({
+        executionId: event.executionId, revision: this.revision - 1,
+        ...('callId' in event ? {callId: event.callId} : {}),
+        ...('outcome' in event ? {outcome: event.outcome.status} : {}),
+        ...('observed' in event ? {observed: event.observed} : {}),
+        ...(event.type === 'execution.started' ? {rootId: event.rootId, parentCallId: event.parentCallId ?? undefined,
+          targetId: address(event.target)} : {}),
+        ...(event.type === 'execution.stepped' ? {count: event.calls.length} : {}),
+        ...(event.type === 'call.retrying' ? {delayMs: event.delay_ms, mode: event.mode ?? 'execute'} : {}),
+      }))
+    this.#log.emit('debug', 'control.capacity', {active: this.#active.size, pending: this.#unresolved.size,
+      count: this.#inFlight.size, capacity: this.#capacity})
   }
 
   // Forward only explicitly connected output. Source and destinations commit

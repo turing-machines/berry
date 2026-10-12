@@ -1,3 +1,29 @@
+Platform logging delivery (2026-10-12): portable structured metadata logging now
+covers Control, History, models/Usage, components/services/schedules, HTTP,
+renderer and desktop lifecycle. Bounded queues/rotation, loss counters, monotonic
+durations, process samples and cumulative operation analysis share one contract;
+Cloud consumes its pinned @berry/logging archive. Protected legacy was read only.
+Final captured source ed0e6e4f at f6ca16c3 passes both typechecks, 566-file
+architecture, 190 selected tests and three actual packaged/overhead scenarios.
+Additional full regression: 2,124 passed, twelve skipped, one harness trace-tail
+fixture failure; the corrected complete-line reader passes all twenty file tests.
+Original full failure and earlier Node SIGSEGV remain; no clean full-suite claim.
+Desktop 2326964db5243286400bd48a1f1bd9ace4bda5760083bc5c627dff9e62025f47 is
+built, installed and verified running, preserving all sixteen 8bf21a82 UI inputs
+and its authority repair. Native npm's modified PATH initially changed Docker's
+environment-derived driver identity and failed two idle conversations. Normal
+Windows launch restored ALL original preparations/Tools; ordinary same-instance
+continuations retain their 95/96 grants and survive restart. No source update,
+selection, alias, Reset or paid dispatch occurred. Original failed segments remain.
+History prefix 25460, ten preparations, settings, secret custody and Usage are
+retained; final revision 25465. Preserve the normal application launch environment
+when delivering through native npm. Later independent access-card edits remain
+outside this frozen application; do not replace its logging/runtime with an older
+UI candidate. Cloud 1ff70010 is integrated after 482 passes/two skips; local dev
+profile retained. Docker image build was guard-refused, not bypassed or qualified;
+no remote Cloud rollout. Evidence: artifacts/platform-logging-2026-10-12/verified.json,
+delivery-binding-incident.json and docs/LOGGING.md / LOGGING_RESEARCH_2026_10_12.md.
+
 Desktop replacement authorization (user, 2026-10-12): the user explicitly permits
 stopping and replacing their running Berry application for an authorized update,
 including interruption of active agent work. Do not require an idle runtime,

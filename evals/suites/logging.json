@@ -1,0 +1,9 @@
+{
+  "description": "Platform logging: privacy, causal identity, output overload/failure, unchanged machine records, finite overhead and real packaged restart.",
+  "tests": ["tests/logging.test.ts", "machine/history/history.test.ts", "tests/control.test.ts", "tests/control-recovery.test.ts", "tests/usage.test.ts", "tests/services.test.ts", "tests/schedules.test.ts", "tests/components.test.ts", "tests/client.test.ts", "tests/server.test.ts", "tests/server-process.test.ts", "tests/desktop.test.ts", "tests/utility-boundaries.test.ts"],
+  "cases": [
+    {"scenario": "evals/scenarios/logging.ts"},
+    {"scenario": "evals/scenarios/logging-windows.ts"},
+    {"scenario": "evals/scenarios/desktop-smoke.ts"}
+  ]
+}

@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse, type Server as HTTPServer } from 'node:http'
 import { once } from 'node:events'
-import { timingSafeEqual } from 'node:crypto'
+import { timingSafeEqual, randomUUID } from 'node:crypto'
 import type { Machine } from '../machine/machine.ts'
 import type { Agents } from '../machine/agents.ts'
 import { address, immutable, type Json } from '../machine/memory/value.ts'
@@ -12,6 +12,7 @@ import { validateLimits, type Limits } from '../machine/control/limits.ts'
 import type { Clock } from '../machine/control/clock.ts'
 import type {MachineInfo, ExecutionStatus, Instance, HistoryPage, Observation} from './protocol.ts'
 import {serveFile, receiveFile} from './files.ts'
+import {Logger, logError, logRoute} from '../utils/log.ts'
 
 export type Configuration = Readonly<{
   token: string
@@ -27,6 +28,7 @@ function integer(value: string | null, fallback: number): number {
 }
 
 export class Server {
+  readonly #log: Logger
   readonly closed: Promise<void>
   readonly #machine: Machine
   readonly #agents: Agents
@@ -43,7 +45,8 @@ export class Server {
   #stopping = false
   #fault: unknown
 
-  constructor(machine: Machine, agents: Agents, configuration: Configuration, clock: Clock, resources: readonly HostChannel[] | (() => readonly HostChannel[]) = [], reset?: () => void) {
+  constructor(machine: Machine, agents: Agents, configuration: Configuration, clock: Clock, resources: readonly HostChannel[] | (() => readonly HostChannel[]) = [], reset?: () => void, log = Logger.silent()) {
+    this.#log = log.scope('http').with({machineId: machine.id})
     this.#reset = reset
     this.#resourceSource = typeof resources === 'function' ? resources : () => resources
     this.#readResources()
@@ -88,6 +91,7 @@ export class Server {
       })
     })
     this.#port = (this.#http.address() as { port: number }).port
+    this.#log.emit('info', 'http.listening', {port: this.#port})
     return `http://127.0.0.1:${this.#port}`
   }
 
@@ -105,6 +109,7 @@ export class Server {
 
   #fail(error: unknown): void {
     if (this.#stopping) return
+    this.#log.emit('error', 'http.failed', logError(error))
     this.#fault = error
     void this.close()
   }
@@ -145,11 +150,26 @@ export class Server {
   }
 
   async #handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const started = this.#log.time(), requestId = randomUUID()
+    let route = 'admission', reported = false
+    const report = () => {
+      if (reported) return
+      reported = true
+      response.removeListener('finish', report); response.removeListener('close', report)
+      const durationMs = this.#log.elapsed(started), complete = response.writableFinished
+      this.#log.emit(!complete || response.statusCode >= 400 ? 'warn' : request.method === 'GET' && durationMs < 2000 ? 'debug' : 'info',
+        'http.request', {requestId, route, method: ['GET', 'POST', 'HEAD', 'OPTIONS'].includes(request.method ?? '') ? request.method : 'OTHER',
+          statusCode: response.statusCode, durationMs, complete,
+          outcome: !complete ? 'disconnected' : response.statusCode >= 500 ? 'failed' : response.statusCode >= 400 ? 'refused' : 'completed'})
+    }
+    response.once('finish', report); response.once('close', report)
     const lifetime = new AbortController()
     const closed = () => lifetime.abort()
     response.once('close', closed)
     response.setHeader('cache-control', 'no-store')
     response.setHeader('x-content-type-options', 'nosniff')
+    response.setHeader('x-berry-request-id', requestId)
+    response.setHeader('access-control-expose-headers', 'X-Berry-Request-Id')
     const json = (value: unknown, status = 200) => {
       if (response.destroyed || response.writableEnded) return
       response.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
@@ -186,6 +206,9 @@ export class Server {
       try { path = url.pathname.slice(1).split('/').map(decodeURIComponent) }
       catch { throw new HTTPError(400, 'Invalid encoded path') }
       const [resource, id, action] = path
+      // Only authored categories are logged. No request path segment, query,
+      // callback code or capability is copied into diagnostics.
+      route = logRoute(url.pathname)
       if (path.length > 3) throw new HTTPError(404, 'Unknown endpoint')
       const isPortRead = resource === 'ports' && id && request.method === 'GET' && (action === undefined || action === 'events')
       const isInstanceRead = resource === 'instances' && path.length === 1 && request.method === 'GET'
@@ -213,7 +236,7 @@ export class Server {
         }, 300000)
         json(await this.#operation(() => receiveFile(value => this.#machine.retain(value), request, lifetime.signal)))
       } else if (resource === 'files' && id && path.length === 2 && ['GET', 'HEAD'].includes(request.method!)) {
-        response.setHeader('access-control-expose-headers', 'Content-Length, Content-Range, Content-Disposition, Accept-Ranges, ETag')
+        response.setHeader('access-control-expose-headers', 'X-Berry-Request-Id, Content-Length, Content-Range, Content-Disposition, Accept-Ranges, ETag')
         await this.#operation(() => serveFile(root => this.#machine.value(root), id, request, response, lifetime.signal, () => {
           clearTimeout(timeout)
           timeout = undefined

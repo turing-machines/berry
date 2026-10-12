@@ -6,10 +6,11 @@ import { Memory, reference, isReference, prepareValues } from '../memory/memory.
 import { importBundle, BundleEncoder, collectBundle, bundleLimits, type BundleLimits } from '../memory/bundle.ts'
 import { closure } from '../memory/closure.ts'
 import { ValueCache } from '../memory/cache.ts'
+import {Logger, logError} from '../../utils/log.ts'
 
 type RecordValue = Readonly<{ commit: Commit; hash: string; values: Readonly<Record<string, Json>> }>
 type Location = Readonly<{ sequence: number; edges: readonly string[]; bytes: number; commit?: Commit }>
-type Options = Readonly<{ bundle?: Uint8Array; capacity?: number; bundleLimits?: BundleLimits; cacheBytes?: number }>
+type Options = Readonly<{ bundle?: Uint8Array; capacity?: number; bundleLimits?: BundleLimits; cacheBytes?: number; log?: Logger }>
 
 export type Transaction = Readonly<{
   commit(expected: number, events: readonly Json[], values?: readonly Json[]): Promise<Commit>
@@ -25,6 +26,7 @@ export function contentRoot(event: Json): string | undefined {
 }
 
 export class History {
+  #log: Logger
   readonly #store: Store
   readonly #commits: Commit[] = []
   readonly #roots = new Set<string>()
@@ -41,7 +43,8 @@ export class History {
   #transaction: Transaction | undefined
   #closing: Promise<void> | undefined
 
-  private constructor(store: Store, capacity: number, cacheBytes: number) {
+  private constructor(store: Store, capacity: number, cacheBytes: number, log: Logger) {
+    this.#log = log.scope('history')
     this.#store = store
     this.#capacity = capacity
     this.#cache = new ValueCache(cacheBytes)
@@ -49,9 +52,14 @@ export class History {
 
   static async open(store: Store, newMachineId: () => string, options: Options = {}): Promise<History> {
     let history: History
-    try { history = new History(store, options.capacity ?? 256, options.cacheBytes ?? 8 * 1024 * 1024) }
+    try { history = new History(store, options.capacity ?? 256, options.cacheBytes ?? 8 * 1024 * 1024, options.log ?? Logger.silent()) }
     catch (error) { await store.close().catch(() => {}); throw error }
-    await history.#open(newMachineId, options.bundle, options.bundleLimits ?? bundleLimits)
+    const started = history.#log.time()
+    try {await history.#open(newMachineId, options.bundle, options.bundleLimits ?? bundleLimits)}
+    catch (error) {history.#log.emit('error', 'history.open', {...logError(error), outcome: 'failed', durationMs: history.#log.elapsed(started)}); throw error}
+    history.#log = history.#log.with({machineId: history.machineId})
+    history.#log.emit('info', 'history.open', {outcome: 'completed', durationMs: history.#log.elapsed(started),
+      revision: history.revision, generation: history.generation, values: history.#index.size})
     return history
   }
 
@@ -145,9 +153,14 @@ export class History {
   // publication. The callback must not await models, Tools, or nested admission.
   transaction<T>(apply: (transaction: Transaction) => Promise<T>): Promise<T> {
     if (this.#closing || !this.available) return Promise.reject(new Error('History is unavailable; reopen to reconcile'))
-    if (this.#pending >= this.#capacity) return Promise.reject(new Error('History admission capacity exceeded'))
+    if (this.#pending >= this.#capacity) {
+      this.#log.emit('warn', 'history.admission', {outcome: 'refused', reason: 'capacity', pending: this.#pending, capacity: this.#capacity})
+      return Promise.reject(new Error('History admission capacity exceeded'))
+    }
+    const queued = this.#log.time()
     this.#pending++
     const operation = this.#tail.then(async () => {
+      const started = this.#log.time(), queueMs = this.#log.elapsed(queued)
       this.#available()
       let active = true
       let writing: Promise<unknown> | undefined
@@ -163,11 +176,17 @@ export class History {
         admit: bytes => write(() => this.#admit(bytes)),
       })
       this.#transaction = transaction
-      try { return await apply(transaction) } finally {
+      let failed = false
+      try { return await apply(transaction) }
+      catch (error) {failed = true; throw error}
+      finally {
         active = false
         this.#transaction = undefined
         // Even a caller that returns early cannot release an outstanding write.
-        await writing
+        try {await writing}
+        catch (error) {failed = true; throw error}
+        finally {this.#log.emit(failed ? 'warn' : 'debug', 'history.transaction', {outcome: failed ? 'failed' : 'completed',
+          queueMs, durationMs: this.#log.elapsed(started), pending: this.#pending, revision: this.revision})}
       }
     })
     const settled = operation.finally(() => { this.#pending-- })
@@ -239,7 +258,10 @@ export class History {
     this.#readable()
     if (location.commit) return location.commit as Json
     const cached = this.#cache.get(ref)
-    if (cached !== undefined) return cached
+    if (cached !== undefined) {
+      this.#log.emit('trace', 'history.read', {cached: true, cacheBytes: this.#cache.bytes})
+      return cached
+    }
     const pending = this.#reads.get(ref)
     if (pending) return pending
     if (this.#reads.size >= this.#capacity) throw new Error('History read capacity exceeded')
@@ -250,6 +272,7 @@ export class History {
   }
 
   async #load(ref: string, location: Location, index: Map<string, Location>): Promise<Json> {
+    const started = this.#log.time()
     try {
       const encoded = await this.#store.get(location.sequence, ref)
       if (encoded === undefined) throw new Error('Committed value is missing')
@@ -258,8 +281,12 @@ export class History {
       if (canonical !== encoded || digest(canonical) !== ref) throw new Error('Invalid immutable value')
       if (index !== this.#index) throw new Error('Machine generation changed during value read')
       this.#cache.put(ref, value)
+      this.#log.emit('debug', 'history.read', {outcome: 'completed', cached: false, durationMs: this.#log.elapsed(started), bytes: location.bytes})
       return value
-    } catch (error) { if (index === this.#index) this.#failed = true; throw error }
+    } catch (error) {
+      this.#log.emit('error', 'history.read', {...logError(error), outcome: 'failed', durationMs: this.#log.elapsed(started)})
+      if (index === this.#index) this.#failed = true; throw error
+    }
   }
 
   async export(root?: string, allowance: BundleLimits = bundleLimits): Promise<Uint8Array> {
@@ -351,12 +378,20 @@ export class History {
   }
 
   async #append(proposal: Commit, values: Readonly<Record<string, Json>>): Promise<Commit> {
+    const started = this.#log.time()
     const keys = Object.keys(values).sort()
     const prepared = prepareValues([...keys.map(key => values[key]!), proposal], ref => this.has(ref))
     const commit = prepared.values.at(-1)! as Commit, hash = prepared.refs.at(-1)!
     try { await this.#store.append(commit.sequence, this.#record(hash, keys, prepared.encodings)) }
-    catch (error) { this.#failed = true; throw error }
+    catch (error) {
+      this.#log.emit('error', 'history.append', {...logError(error), outcome: 'unknown', revision: commit.sequence,
+        durationMs: this.#log.elapsed(started)})
+      this.#failed = true; throw error
+    }
     this.#publish(commit, hash, prepared.values, prepared.refs, prepared.sizes, prepared.edges, true)
+    this.#log.emit('debug', 'history.append', {outcome: 'completed', revision: commit.sequence,
+      durationMs: this.#log.elapsed(started), values: keys.length, events: commit.events.length,
+      bytes: prepared.sizes.reduce((total, size) => total + size, 0)})
     return commit
   }
 

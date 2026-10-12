@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 const environmentKeys = ['PATH', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT', 'LANG', 'LC_ALL']
 // Host configuration reaches only the backend. It is never added to the
 // persistent environment inherited by authored programs.
-export const backendEnvironmentKeys = Object.freeze(['BERRY_SERVER_PORT', 'BERRY_HOST_CONFIG', 'BERRY_MACHINE_CONFIG', 'BERRY_BUDGET_USD',
+export const backendEnvironmentKeys = Object.freeze(['BERRY_SERVER_PORT', 'BERRY_HOST_CONFIG', 'BERRY_MACHINE_CONFIG', 'BERRY_BUDGET_USD', 'BERRY_LOG',
   'HOME', 'USERPROFILE', 'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'DOCKER_TLS_VERIFY', 'DOCKER_CERT_PATH'])
 
 async function hostEnvironment(directory, supplied) {
@@ -123,6 +123,7 @@ export class DesktopMachine {
       execPath: join(nodeDirectory, process.platform === 'win32' ? 'node.exe' : 'node'), execArgv: [],
       cwd: join(options.runtime, 'host'), windowsHide: true, stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
       env: { ...environment, PATH: nodeDirectory + delimiter + (environment.PATH ?? ''),
+        ...(options.artifactId ? {BERRY_ARTIFACT_ID: options.artifactId} : {}),
         ...Object.fromEntries(backendEnvironmentKeys.flatMap(key => options.environment[key] === undefined ? [] : [[key, options.environment[key]]])) },
     })
     this.#child = child

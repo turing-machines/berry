@@ -10,16 +10,23 @@ import { SystemClock } from '../adapters/clock/system.ts'
 import {Reset, retainMachineSetup} from './reset.ts'
 import {usageResource} from './usage.ts'
 import {hostConfiguration} from './host-configuration.ts'
+import {NodeLogging} from '../adapters/log/node.ts'
+import {logError} from '../utils/log.ts'
 
 const [directory, origin] = process.argv.slice(2)
 if (!directory || !origin || !process.send) throw new Error('Desktop host requires a parent IPC channel')
 const endpoint = join(directory, 'connection.json')
+const logging = new NodeLogging({service: 'desktop-runtime', file: join(directory, 'logs', 'runtime.jsonl'),
+  ...(process.env.BERRY_ARTIFACT_ID ? {artifactId: process.env.BERRY_ARTIFACT_ID} : {}),
+  ...(process.env.BERRY_LOG ? {level: process.env.BERRY_LOG} : {})})
+const log = logging.log
 const progress = (phase: string) => {
+  log.scope('host').emit('info', 'host.startup', {phase})
   if (process.connected) process.send!({ type: 'progress', phase })
 }
 let host: Host | undefined, installed: HostComponents | undefined
 let stopping = false
-const stop = () => { stopping = true; void host?.close() }
+const stop = () => { stopping = true; log.emit('info', 'process.stop-requested'); void host?.close() }
 process.on('disconnect', stop)
 process.on('message', message => { if ((message as { type?: string })?.type === 'stop') stop() })
 try {
@@ -45,10 +52,10 @@ try {
     const bytes = await buildAssembly(process.env.BERRY_MACHINE_CONFIG ?? fileURLToPath(new URL('../assemblies/assistant/machine.yaml', import.meta.url)))
     progress('components')
     installed = await new HostComponents({ workspace, state, environment, ...hostConfiguration(process.env), browserEndpoint: boot.browserEndpoint,
-      credentialEnvironment: boot.credentials, ...(boot.keyProtection ? {keyProtection: new DesktopKeyProtection()} : {}) }, undefined, assemblyConfiguration(bytes)).open()
+      credentialEnvironment: boot.credentials, ...(boot.keyProtection ? {keyProtection: new DesktopKeyProtection()} : {}) }, undefined, assemblyConfiguration(bytes), undefined, undefined, undefined, log).open()
     progress('assembly')
     progress('history')
-    const { machine, assembly } = await openAssembly(state, bytes, installed, {}, fetch, installed.code, undefined, installed.files, process.env.BERRY_BUDGET_USD)
+    const { machine, assembly } = await openAssembly(state, bytes, installed, {}, fetch, installed.code, undefined, installed.files, process.env.BERRY_BUDGET_USD, log)
     try {
       progress('restoring')
       const executionId = await startAssembly(machine, assembly, Date.now(), true)
@@ -56,7 +63,7 @@ try {
       host = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token, clientOrigin: origin,
         entrySelection: assembly.entrySelection, startup: assembly.startup,
         ...(executionId ? { executionId } : {}) }, new SystemClock(), () => [...installed!.channels(machine), usage],
-      () => reset.request(machine.id, machine.generation), () => reset.capture(machine))
+      () => reset.request(machine.id, machine.generation), () => reset.capture(machine), log)
     } catch (error) { await machine.close(); throw error }
     progress('services')
     const url = await host.listen(port)
@@ -82,11 +89,18 @@ try {
     host = undefined
   } while (!stopping && reset.pending)
 } catch (error) {
+  log.emit('error', 'process.failed', logError(error))
   if (process.connected) process.send!({ type: 'failed', message: error instanceof Error ? error.message : 'Local machine failed' })
   process.exitCode = 1
 } finally {
-  try { await host?.close() } finally { await installed?.close() }
-  try { if (JSON.parse(readFileSync(endpoint, 'utf8')).pid === process.pid) unlinkSync(endpoint) }
-  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') process.exitCode = 1 }
-  if (process.connected) process.disconnect()
+  try {
+    try { await host?.close() } finally { await installed?.close() }
+    try { if (JSON.parse(readFileSync(endpoint, 'utf8')).pid === process.pid) unlinkSync(endpoint) }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') process.exitCode = 1 }
+  } catch (error) {
+    log.emit('error', 'process.cleanup-failed', logError(error)); process.exitCode = 1
+  } finally {
+    if (process.connected) process.disconnect()
+    await logging.close()
+  }
 }
