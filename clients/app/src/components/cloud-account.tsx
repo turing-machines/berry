@@ -72,6 +72,8 @@ export function CloudAccount({account, environment, apply, openHosted, connect}:
         </SettingsSection>
         <SettingsSection title="Plans and add-ons" description="Manage your plan and billing."
           actions={<Button label="Refresh billing" icon="refresh-outline" compact disabled={disabled} onPress={() => {void act({action: 'billing-refresh'})}} />}>
+        {account.loadingDetails && <Text accessibilityLiveRegion="polite" style={{color: color.secondary}}>Loading plans and billing…</Text>}
+        {!!account.detailsError && <Notice>{account.detailsError}</Notice>}
         {value.billing?.mode === 'test' && <Text style={{color: color.secondary}}>Test payments. No real payment is collected.</Text>}
 
         {!!value.pendingSubscription && <Button label="Resume saved subscription change" disabled={disabled} onPress={() => {void act({action: 'subscription', ...value.pendingSubscription!})}} />}
@@ -115,7 +117,7 @@ export function CloudAccount({account, environment, apply, openHosted, connect}:
         })}
         {value.catalog?.next && <Button label="More plans and add-ons" disabled={disabled} onPress={() => {void act({action: 'catalog', after: value.catalog!.next})}} />}
         {!supportsPayment && <Text style={{color: color.secondary}}>Purchases are not available in this mobile build. Your existing allowances remain available.</Text>}
-        {supportsPayment && !value.billing?.embedded && <Text style={{color: color.secondary, fontSize: 13, lineHeight: 20, paddingVertical: 16}}>In-app payment is not yet enabled by the account service.</Text>}
+        {supportsPayment && value.billing && !value.billing.embedded && <Text style={{color: color.secondary, fontSize: 13, lineHeight: 20, paddingVertical: 16}}>In-app payment is not yet enabled by the account service.</Text>}
         {value.billing?.purchases.map(purchase => <View key={purchase.id} style={{gap: 8}}>
           <Text style={{color: color.ink}}>Purchase: {purchase.phase}{purchase.fulfillment ? ` · Allowances: ${purchase.fulfillment.state}` : ''}</Text>
           {purchase.phase === 'open' && !purchase.cancelRequested && supportsPayment && value.billing?.embedded && <Button label="Continue payment" disabled={disabled} onPress={() => {

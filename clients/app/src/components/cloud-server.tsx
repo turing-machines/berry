@@ -18,7 +18,7 @@ export function AccountSettings({account, apply, connect, advanced, children}: {
     </View>
     {open && <Dialog title="Developer settings" close={() => setOpen(false)}>
       <Text style={{color: color.secondary, lineHeight: 21}}>Connection settings for development and testing.</Text>
-      <CloudServer account={account} apply={apply} />
+      <CloudServer account={account} apply={apply ? async () => {await apply(); setOpen(false)} : undefined} />
       {advanced}
       {connect && <Button label="Connect to a machine" onPress={() => {setOpen(false); connect()}} />}
     </Dialog>}

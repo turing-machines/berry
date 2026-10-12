@@ -61,6 +61,98 @@ function fixture() {
 }
 const signin = (account: BrowserAccount) => account.act({action: 'signin', email: 'person@example.test', password: 'isolated-password'})
 
+test('verified account entry and sign-out finish while commercial observations remain blocked', {timeout: 15000}, async t => {
+  const f = fixture(), held = Promise.withResolvers<void>(), started = new Set<string>()
+  const account = new BrowserAccount(cloud, web, f.storage, (async (url, init) => {
+    const path = new URL(String(url)).pathname
+    if (['/api/catalog', '/api/billing'].includes(path)) {started.add(path); await held.promise}
+    return f.request(url, init)
+  }) as typeof fetch)
+  t.after(() => {held.resolve(); account.close(); f.account.close()})
+  await signin(account)
+  assert.equal(account.snapshot().authenticated, true)
+  assert.equal(account.snapshot().value.accountId, f.id)
+  assert.equal(account.snapshot().working, false, 'Commercial loading cannot disable account actions')
+  assert.equal(account.snapshot().loadingDetails, true)
+  assert.deepEqual([...started].sort(), ['/api/billing', '/api/catalog'], 'Independent observations start concurrently')
+  assert.equal(account.snapshot().value.billing, null)
+  assert.equal(f.requests.some(item => item.path === '/api/application'), false, 'Account entry allocates no machine')
+  await account.act({action: 'disconnect'})
+  const signedOut = account.snapshot()
+  assert.equal(signedOut.authenticated, false)
+  assert.equal(signedOut.value.phase, 'signed-out')
+  held.resolve()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(account.snapshot(), signedOut, 'Late commercial replies must not repopulate a signed-out account')
+})
+
+test('a failed billing projection does not discard the session or the independent catalog', async t => {
+  const f = fixture()
+  const account = new BrowserAccount(cloud, web, f.storage, (async (url, init) => {
+    if (new URL(String(url)).pathname === '/api/billing') throw new TypeError('controlled billing outage')
+    return f.request(url, init)
+  }) as typeof fetch)
+  t.after(() => {account.close(); f.account.close()})
+  await signin(account)
+  await account.act({action: 'refresh'})
+  assert.equal(account.snapshot().authenticated, true)
+  assert.equal(account.snapshot().value.profile?.name, 'Person')
+  assert.deepEqual(account.snapshot().value.catalog?.offers, [])
+  assert.equal(account.snapshot().value.billing, null)
+  assert.equal(account.snapshot().loadingDetails, false)
+  assert.match(account.snapshot().detailsError, /billing details/)
+  await account.act({action: 'disconnect'})
+  assert.equal(account.snapshot().value.phase, 'signed-out')
+})
+
+test('logout retires a blocked machine opening without waiting or following its late provisioning receipt', {timeout: 15000}, async t => {
+  const f = fixture(), held = Promise.withResolvers<void>(), opening = Promise.withResolvers<void>()
+  const machine: HostedMachine = {id: randomUUID(), accountId: f.id, kind: 'hosted', region: 'us-test', desired: 'running', revision: '1', epoch: '1', refusal: null,
+    hosting: {profileRevision: null, storageMiB: 1024, resources: {memoryMiB: 512, cpuMillis: 100, cpuLimitMillis: 1000}, observed: null}}
+  f.setMachines([], machine)
+  const account = new BrowserAccount(cloud, web, f.storage, (async (url, init) => {
+    // Capture the real response, then lose its acknowledgement. Cancellation is
+    // not proof the original provisioning operation did not happen.
+    const response = await f.request(url, init)
+    if (new URL(String(url)).pathname === '/api/application') {opening.resolve(); await held.promise}
+    return response
+  }) as typeof fetch)
+  t.after(() => {held.resolve(); account.close(); f.account.close()})
+  await signin(account)
+  const pending = account.act({action: 'open'})
+  await opening.promise
+  assert.equal(account.snapshot().working, false)
+  assert.equal(await account.act({action: 'open'}), undefined, 'Concurrent entry cannot submit another request')
+  await account.act({action: 'disconnect'})
+  assert.equal(account.snapshot().value.phase, 'signed-out')
+  held.resolve()
+  assert.equal(await pending, undefined)
+  assert.equal(f.requests.filter(item => item.path === '/api/application').length, 1)
+  assert.equal(f.requests.filter(item => item.path.includes('/api/hosted-machines/')).length, 0)
+})
+
+test('transient session observation loss retains verified presentation but a definitive refusal clears it', async t => {
+  const f = fixture()
+  let offline = false
+  const account = new BrowserAccount(cloud, web, f.storage, (async (url, init) => {
+    if (offline) throw new TypeError('controlled network loss')
+    return f.request(url, init)
+  }) as typeof fetch)
+  t.after(() => {account.close(); f.account.close()})
+  await signin(account)
+  offline = true
+  await account.act({action: 'session'})
+  assert.equal(account.snapshot().authenticated, true)
+  assert.equal(account.snapshot().connected, false)
+  assert.equal(account.snapshot().value.accountId, f.id)
+  assert.equal(account.canSelectServer(), false, 'Transport loss cannot clear known session custody')
+  offline = false; f.setChanged()
+  await account.act({action: 'session'})
+  assert.equal(account.snapshot().authenticated, false)
+  assert.equal(account.snapshot().value.phase, 'expired')
+  assert.equal(account.snapshot().value.accountId, undefined)
+})
+
 test('browser account captures an action before waiting for the saved server', async t => {
   const f = fixture()
   t.after(() => f.account.close())

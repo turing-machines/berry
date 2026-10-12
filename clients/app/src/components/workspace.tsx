@@ -1,9 +1,9 @@
 import {SettingsPage} from '../ui/settings.tsx'
 import {Notice} from '../ui/notice.tsx'
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { BackHandler, ScrollView, Text, View } from 'react-native'
 import { useTheme } from '../ui/theme.tsx'
-import { type Client } from '../client.ts'
+import { type Client, type Snapshot } from '../client.ts'
 import type { Environment } from '../platform/contracts.ts'
 import { Button } from '../ui/button.tsx'
 import {Loading} from './startup.tsx'
@@ -36,9 +36,14 @@ import {componentCapabilities} from '../../../../machine/component-capabilities.
 import type {Destination} from '../../../shared/destination.ts'
 
 /** One workspace for every client and every machine location. Entry resolves a
- * real connection before mounting Home, agents or retained work. */
-export function Workspace({ client, api, environment, disconnect, reopen, presented, account, openHosted }: { account: AccountController; presented: number; client: Client; api: Api; environment: Environment; disconnect(): void; reopen?(target?: Destination): Promise<void>; openHosted?(id: string): Promise<void> }) {
-  const state = useSyncExternalStore(client.subscribe, client.snapshot)
+ * verified connection before mounting machine-backed content. The shell and
+ * account remain available throughout connection and restoration. */
+const pendingSnapshot: Snapshot = {status: 'connecting'}
+const noSubscription = () => () => {}
+const pendingState = () => pendingSnapshot
+
+export function Workspace({ client, api, environment, disconnect, reopen, presented, account, openHosted, waiting }: { waiting?(place: string, connectionError?: string): ReactNode; account: AccountController; presented: number; client?: Client | undefined; api?: Api | undefined; environment: Environment; disconnect(): void; reopen?(target?: Destination): Promise<void>; openHosted?(id: string): Promise<void> }) {
+  const state = useSyncExternalStore(client?.subscribe ?? noSubscription, client?.snapshot ?? pendingState)
   const dedicated = environment.presentation.dedicated
   const { color } = useTheme()
   const taskbar = useTaskbarPosition(environment.storage)
@@ -47,11 +52,11 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
   const isHome = !!homeId && state.instanceId === homeId
   // Navigation reads the retained startup instance, independently of old closed
   // view preferences. Background observations must not override a destination.
-  const showHome = () => {setPlace('home'); void client.selectHome()}
+  const showHome = () => {setPlace('home'); void client?.selectHome()}
   const [resourceTab, setResourceTab] = useState<'recent' | 'tools' | 'scheduled'>('recent')
   const [managedAgent, setManagedAgent] = useState<string>()
-  const showResources = (tab: 'recent' | 'tools' | 'scheduled') => {setResourceTab(tab); setPlace('resources'); void client.refreshAgents()}
-  const showAgents = (id?: string) => {setManagedAgent(id); setPlace('agents'); void client.refreshAgents()}
+  const showResources = (tab: 'recent' | 'tools' | 'scheduled') => {setResourceTab(tab); setPlace('resources'); void client?.refreshAgents()}
+  const showAgents = (id?: string) => {setManagedAgent(id); setPlace('agents'); void client?.refreshAgents()}
   const [configuredComponent, setConfiguredComponent] = useState<string>()
   const configure = (required?: readonly string[]) => {
     const owners = Array.isArray(required) ? components.value?.selections.filter(item => item.selection
@@ -81,13 +86,14 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
   const offerButton = (offer: InterfaceOffer) => offer.scope === 'instance' && !offer.instanceId
     ? <Text key={`${offer.root}/${offer.name}`} style={{color: color.muted}}>Open an agent instance to use {offer.title}.</Text>
     : <View key={JSON.stringify(offerReference(offer))}><Button label={`Open graphical interface: ${offer.title}`} icon="globe-outline"
-      disabled={!!offerUnavailable(offer,formats,api.sameHost) || !surfaces.connected || state.status !== 'connected' || !!state.resetting} onPress={() => {void openInterface(offer)}} />
-      {!!offerUnavailable(offer,formats,api.sameHost) && <Text style={{color:color.secondary}}>{offerUnavailable(offer,formats,api.sameHost)}</Text>}</View>
-  const views = useMemo(() => new Views(environment.storage, `${state.machineId}/${state.generation}/${environment.presentation.viewId}/closed-views`, api.url), [api, environment, state.machineId, state.generation])
+      disabled={!!offerUnavailable(offer,formats,(api?.sameHost ?? false)) || !surfaces.connected || state.status !== 'connected' || !!state.resetting} onPress={() => {void openInterface(offer)}} />
+      {!!offerUnavailable(offer,formats,(api?.sameHost ?? false)) && <Text style={{color:color.secondary}}>{offerUnavailable(offer,formats,(api?.sameHost ?? false))}</Text>}</View>
+  const views = useMemo(() => new Views(environment.storage, `${state.machineId}/${state.generation}/${environment.presentation.viewId}/closed-views`, api?.url), [api, environment, state.machineId, state.generation])
   const viewState = useSyncExternalStore(views.subscribe, views.snapshot)
-  useEffect(() => { void views.load() }, [views])
+  useEffect(() => { if (state.machineId) void views.load() }, [views, state.machineId])
   const showService = (id: string) => { void views.open(id); setServiceId(id); setPlace('service') }
-  const showInstance = async (operation: Promise<void>) => {
+  const showInstance = async (operation: Promise<void> | undefined) => {
+    if (!client || !operation) return
     await operation
     const next = client.snapshot()
     if (next.status !== 'connected' || next.error) return
@@ -108,7 +114,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
   const [confirmReset, setConfirmReset] = useState(false)
   useEffect(() => {
     setConfirmReset(false); setServiceId(undefined); setSelectedComponent(undefined); setSurface(undefined); setSelectedOffer(undefined)
-    setPlace(dedicated || environment.presentation.initial ? 'instance' : 'home')
+    setPlace(previous => ['home', 'account', 'settings', 'agents', 'resources'].includes(previous) ? previous : dedicated || environment.presentation.initial ? 'instance' : 'home')
   }, [state.machineId, state.generation])
   useEffect(() => {
     if (!presented) return
@@ -116,7 +122,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
     setPlace(!dedicated && isHome ? 'home' : 'instance')
   }, [presented])
   const installedAgent = state.agents?.find(item => item.id === state.agentId)
-  const newConversation = !dedicated && !isHome && installedAgent?.available && installedAgent.conversation
+  const newConversation = client && !dedicated && !isHome && installedAgent?.available && installedAgent.conversation
     ? () => {void showInstance(client.launch(installedAgent.id))} : undefined
   useWindowTitle({title: place === 'resources' ? {recent: 'History', tools: 'Tools', scheduled: 'Scheduled'}[resourceTab] : displayName({name: place})}, place !== 'instance' && place !== 'home')
   const attachedInstance = state.instances?.find(item => item.id === surfaces.value?.items.find(item => item.surface === surface?.surface)?.instanceId)
@@ -129,7 +135,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
       return {id: item.id, title: displayName(item) + suffix, iconLabel: displayName(item), label: `Switch to ${title}${suffix}`,
         status: instanceStatus(item), attention: !item.available || item.status === 'unknown' || item.outcome?.status === 'failed',
         selected: place === 'instance' && item.id === state.instanceId, disabled: !!state.resetting || !!state.selecting,
-        open: () => {void showInstance(client.selectInstance(item.id))}}
+        open: () => {void showInstance(client?.selectInstance(item.id))}}
     }),
     ...(services.value?.items ?? []).filter(item => !item.instanceId && serviceHasView(item)).map(item => ({
       id: item.id, title: item.name, label: `Switch to ${item.name}`, icon: servicePresentation(item) === 'web/1' ? 'globe-outline' as const : servicePresentation(item) === 'terminal/1' ? 'terminal-outline' as const : 'pulse-outline' as const,
@@ -153,10 +159,9 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
       icon: 'albums-outline', status: 'Open', attention: false, selected: place === 'surface', disabled: false,
       open: () => setPlace('surface')})
   }
-  if (state.resetting) return <Loading />
-  const feed = client.conversation
+  const feed = client?.conversation
   const showWork = place === 'instance' || place === 'home' && isHome
-  const selectedWork = showWork ? {id: state.instanceId ?? state.agentId ?? 'empty', render: (active: boolean) =>
+  const selectedWork = !api || !client ? undefined : showWork ? {id: state.instanceId ?? state.agentId ?? 'empty', render: (active: boolean) =>
     <AgentWorkspace api={api} state={state} feed={feed} active={active} environment={environment} services={services.value?.items ?? []}
       views={views} componentViews={components.value?.activation.views ?? []} newConversation={newConversation}
       manage={!dedicated && installedAgent ? () => showAgents(installedAgent.id) : undefined}
@@ -184,48 +189,32 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
     <ApplicationShell account={account} position={taskbar.position} place={place} items={opened} dedicated={dedicated}
       navigate={next => {if (next === 'home') showHome(); else if (next === 'resources') showResources('recent'); else if (next === 'agents') showAgents(); else setPlace(next)}}
       openAccount={() => setPlace('account')} settings={() => {setSettingsTab('general'); setPlace('settings')}}
-      notifications={state.resources?.includes('notifications') && <Notifications key={`${state.machineId}/${state.generation}`} api={api} feed={notifications} />}>
-    {place === 'account' && hasAccount ? <CloudAccount account={account} environment={environment}
+      notifications={api && state.resources?.includes('notifications') && <Notifications key={`${state.machineId}/${state.generation}`} api={api} feed={notifications} />}>
+    {place === 'account' && hasAccount ? !account.authenticated ? waiting?.(place) : <CloudAccount account={account} environment={environment}
       {...(openHosted ? {openHosted} : {})}
       secrets={() => {setSettingsTab('secrets'); setPlace('settings')}} {...(reopen ? {apply: reopen} : {})} />
-      : place === 'home' && !isHome ? <Home state={state} pendingAgents={pendingAgents} agents={showAgents}
-      configure={configure} retry={() => {void client.connect()}} open={() => {void showInstance(client.openHome())}} />
-      : place === 'resources' ? <Resources state={state} environment={environment} tab={resourceTab} navigate={showResources}
-        componentViews={components.value?.activation.views ?? []} surfaces={surfaces.value?.items ?? []} pending={surfaces.value?.pending ?? []}
-        services={services.value?.items ?? []} schedules={schedules.value?.items ?? []} schedulesConnected={schedules.connected}
-        error={scheduleError || schedules.value?.error || viewState.error || ''}
-        openInstance={id => {void showInstance(client.selectInstance(id))}} openComponent={view => {setSelectedComponent(componentViewReference(view)); setPlace('component')}}
-        openSurface={view => {setSelectedOffer(undefined); setSurface({surface: view.surface, revision: view.revision}); setPlace('surface')}} openService={showService}
-        pauseSchedule={id => {setScheduleError(''); void api.resource('schedules', new AbortController().signal, {id}).catch(error => setScheduleError(error instanceof Error ? error.message : 'Pause failed'))}}
-        openAgents={showAgents} />
-      : place === 'agents' ? <Agents api={api} environment={environment} state={state} pendingAgents={pendingAgents} initialAgent={managedAgent} offers={surfaces.value?.offers ?? []} renderOffer={offerButton}
-        open={id => {void showInstance(client.select(id))}} launch={id => {void showInstance(client.launch(id))}}
-        remove={id => client.removeAgent(id)} refresh={() => client.refreshAgents()}
-        {...(reopen ? {apply: async (id?: string) => {
-          if (!state.machineId || state.generation === undefined) throw new Error('Machine identity is unavailable')
-          await reopen(id === undefined ? undefined : {kind: 'agent', id, machineId: state.machineId, generation: state.generation})
-        }} : {})}
-        configure={configure} /> : place === 'settings' ? <SettingsPage ref={settingsScroll} title="Settings" description="Make Berry work the way you do.">
+ : null}
+    {place === 'settings' ? <SettingsPage ref={settingsScroll} title="Settings" description="Make Berry work the way you do.">
       <View testID="settings-tabs" style={{flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingBottom: 14, borderBottomColor: color.border, borderBottomWidth: 1}}>
         <Button label="General" icon="options-outline" selected={settingsTab === 'general'} onPress={() => {setSettingsTab('general'); settingsScroll.current?.scrollTo({y: 0, animated: false})}} />
         {state.resources?.includes('components') && <Button label="Components" icon="cube-outline" selected={settingsTab === 'components'} onPress={() => {setSettingsTab('components'); settingsScroll.current?.scrollTo({y: 0, animated: false})}} />}
         {state.resources?.includes('secrets') && <Button label="Secrets" icon="key-outline" selected={settingsTab === 'secrets'} onPress={() => {setSettingsTab('secrets'); settingsScroll.current?.scrollTo({y: 0, animated: false})}} />}
         {hasAccount && <Button label="Account" icon="person-circle-outline" onPress={() => setPlace('account')} />}
       </View>
-      {settingsTab === 'components' && state.resources?.includes('components') ? <>
+      {api && settingsTab === 'components' && state.resources?.includes('components') ? <>
         {!!state.pending?.length && <View style={{gap: 8, padding: 16, borderRadius: 14, backgroundColor: color.notice}}>
           <Text style={{color: color.noticeInk, fontWeight: '600'}}>Finish setup to use your agents</Text>
           <Text style={{color: color.noticeInk, lineHeight: 21}}>Some agents need a configured connection. Open the relevant component below, then apply your changes.</Text>
           <Details>{state.pending.map(item => <Text key={item.id} selectable style={{color: color.noticeInk, fontSize: 12}}>{item.id}: {item.reason}</Text>)}</Details>
         </View>}
         <ComponentSettings api={api} initialComponent={configuredComponent} onNavigate={() => settingsScroll.current?.scrollTo({y: 0, animated: false})} {...(reopen ? {apply: reopen} : {})} />
-      </> : settingsTab === 'secrets' && state.resources?.includes('secrets') ? <SecretSettings api={api} />
+      </> : api && settingsTab === 'secrets' && state.resources?.includes('secrets') ? <SecretSettings api={api} />
         : <>
       <AppearanceSettings taskbar={taskbar} />
       <Details label="Advanced settings">
       <Details label="Connection details"><Text selectable style={{color: color.secondary, fontSize: 13}}>Machine: {state.machineId ?? 'Not connected'}</Text></Details>
       <View style={{ alignItems: 'flex-start' }}><Button label="Disconnect" icon="log-out-outline" disabled={!!state.resetting} onPress={disconnect} /></View>
-      {state.resettable && <View style={{ gap: 10, maxWidth: 560, borderTopWidth: 1, borderColor: color.border, paddingTop: 24 }}>
+      {client && state.resettable && <View style={{ gap: 10, maxWidth: 560, borderTopWidth: 1, borderColor: color.border, paddingTop: 24 }}>
         <Text style={{ color: color.danger, fontSize: 16, fontWeight: '600' }}>Reset machine</Text>
         <Text style={{ color: color.secondary, lineHeight: 21 }}>Erase this machine's conversations, work history, attachments and workspace files, then reopen it from its saved configuration. Installed agents, configured connections, API keys, account, sign-in, Cloud server and appearance settings are kept. Removed agents stay removed. Other machines on your account are not affected.</Text>
         {confirmReset && <Text style={{ color: color.danger }}>This cannot be undone. Files outside the machine workspace are not affected.</Text>}
@@ -240,7 +229,28 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
       </Details>
       </>}
     </SettingsPage> : null}
+    {place !== 'account' && place !== 'settings' && (!api || !client || !state.machineId || state.resetting) ? (state.resetting ? <Loading /> : waiting?.(place, state.error)) : null}
+    {api && client && !!state.machineId && !state.resetting && <>
+      {place === 'home' && !isHome && client ? <Home state={state} pendingAgents={pendingAgents} agents={showAgents}
+      configure={configure} retry={() => {void client.connect()}} open={() => {void showInstance(client.openHome())}} />
+      : place === 'resources' && api && client ? <Resources state={state} environment={environment} tab={resourceTab} navigate={showResources}
+        componentViews={components.value?.activation.views ?? []} surfaces={surfaces.value?.items ?? []} pending={surfaces.value?.pending ?? []}
+        services={services.value?.items ?? []} schedules={schedules.value?.items ?? []} schedulesConnected={schedules.connected}
+        error={scheduleError || schedules.value?.error || viewState.error || ''}
+        openInstance={id => {void showInstance(client.selectInstance(id))}} openComponent={view => {setSelectedComponent(componentViewReference(view)); setPlace('component')}}
+        openSurface={view => {setSelectedOffer(undefined); setSurface({surface: view.surface, revision: view.revision}); setPlace('surface')}} openService={showService}
+        pauseSchedule={id => {setScheduleError(''); void api.resource('schedules', new AbortController().signal, {id}).catch(error => setScheduleError(error instanceof Error ? error.message : 'Pause failed'))}}
+        openAgents={showAgents} />
+      : place === 'agents' && api && client ? <Agents api={api} environment={environment} state={state} pendingAgents={pendingAgents} initialAgent={managedAgent} offers={surfaces.value?.offers ?? []} renderOffer={offerButton}
+        open={id => {void showInstance(client.select(id))}} launch={id => {void showInstance(client.launch(id))}}
+        remove={id => client.removeAgent(id)} refresh={() => client.refreshAgents()}
+        {...(reopen ? {apply: async (id?: string) => {
+          if (!state.machineId || state.generation === undefined) throw new Error('Machine identity is unavailable')
+          await reopen(id === undefined ? undefined : {kind: 'agent', id, machineId: state.machineId, generation: state.generation})
+        }} : {})}
+        configure={configure} /> : null}
     <RetainedWork key={`${state.machineId}/${state.generation}`} selected={selectedWork} opened={[...opened.map(item => item.id), ...(homeId ? [homeId] : [])]} />
+    </>}
     </ApplicationShell>
   </View>
 }

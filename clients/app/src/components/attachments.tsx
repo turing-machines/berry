@@ -20,8 +20,8 @@ const visual = (part: MediaPart) => ['image', 'video'].includes(new MediaType(pa
 const bytes = (part: MediaPart) => attachmentInfo(part).details
 
 const AttachmentContext=createContext<{api:Api;environment:Environment}|undefined>(undefined)
-export function AttachmentsProvider({api,environment,children}:{api:Api;environment:Environment;children:ReactNode}){
-  const value=useMemo(()=>({api,environment}),[api,environment])
+export function AttachmentsProvider({api,environment,children}:{api:Api|undefined;environment:Environment;children:ReactNode}){
+  const value=useMemo(()=>api?{api,environment}:undefined,[api,environment])
   return <AttachmentContext.Provider value={value}>{children}</AttachmentContext.Provider>
 }
 

@@ -6,22 +6,28 @@ import {readAccount, type Account} from '../../../server/account.ts'
 export type {Account, Purchase, Offer} from '../../../server/account.ts'
 
 /** One observation for the shell and account screen. Credentials stay on the machine. */
-export function useAccount(api: Api, enabled: boolean) {
+export function useAccount(api: Api | undefined, enabled: boolean) {
   const observation = useResource(api, 'account', enabled, readAccount)
   const [billingRefresh, setBillingRefresh] = useState(0)
   const [working, setWorking] = useState(false), [error, setError] = useState('')
   const [signingOut, setSigningOut] = useState(false), [, tick] = useState(0)
-  const alive = useRef(true), lock = useRef(false)
+  const alive = useRef(true), operation = useRef<{api: Api; controller: AbortController} | undefined>(undefined)
+  const selected = useRef(api); selected.current = api
   const savedRefresh = useRef<{api: Api; until: number} | undefined>(undefined)
   useEffect(() => {alive.current = true; return () => {alive.current = false}}, [])
+  useEffect(() => {
+    setWorking(false); setSigningOut(false); setError('')
+    return () => {if (api && operation.current?.api === api) operation.current.controller.abort()}
+  }, [api])
   const act = useCallback(async (input: Json) => {
-    if (lock.current) return
+    if (!api || selected.current !== api || operation.current?.api === api && !operation.current.controller.signal.aborted) return
     if (input && typeof input === 'object' && 'action' in input && input.action === 'billing-refresh') setBillingRefresh(value => value + 1)
     if (input && typeof input === 'object' && 'action' in input && input.action === 'disconnect') setSigningOut(true)
-    lock.current = true; setWorking(true); setError('')
-    try {return await api.resource('account', AbortSignal.timeout(60000), input)}
-    catch {if (alive.current) setError('The action was not confirmed. Check your connection and refresh your account before trying again.')}
-    finally {lock.current = false; if (alive.current) setWorking(false)}
+    const active = {api, controller: new AbortController()}; operation.current = active
+    setWorking(true); setError('')
+    try {return await api.resource('account', AbortSignal.any([active.controller.signal, AbortSignal.timeout(60000)]), input)}
+    catch {if (alive.current && selected.current === api && !active.controller.signal.aborted) setError('The action was not confirmed. Check your connection and refresh your account before trying again.')}
+    finally {if (operation.current === active) {operation.current = undefined; if (alive.current && selected.current === api) setWorking(false)}}
   }, [api])
   const value = observation.value
   useEffect(() => {if (value && !value.access && !working) setSigningOut(false)}, [value, working])
@@ -31,7 +37,7 @@ export function useAccount(api: Api, enabled: boolean) {
     return () => clearTimeout(timer)
   }, [value?.access?.until])
   useEffect(() => {
-    if (!enabled || !observation.connected || value?.phase !== 'saved') {
+    if (!api || !enabled || !observation.connected || value?.phase !== 'saved') {
       savedRefresh.current = undefined
       return
     }
@@ -40,7 +46,7 @@ export function useAccount(api: Api, enabled: boolean) {
     // refresh even when this Api and the observed phase are unchanged. Wait for
     // any previous action; admit once per lease so stale polls cannot loop.
     const until = value.access?.until
-    if (!until || until <= Date.now() || working || value.busy || lock.current
+    if (!until || until <= Date.now() || working || value.busy || operation.current?.api === api
       || savedRefresh.current?.api === api && savedRefresh.current.until === until) return
     savedRefresh.current = {api, until}
     void act({action: 'refresh'})
@@ -50,7 +56,8 @@ export function useAccount(api: Api, enabled: boolean) {
     authenticated: enabled && !signingOut && !!value?.access && value.access.until > Date.now(),
     disabled: working || !observation.connected || !!value?.busy}
 }
-export type AccountController = Omit<ReturnType<typeof useAccount>, 'scope'> & {scope: 'machine' | 'browser'; canSelectServer?: boolean}
+export type AccountController = Omit<ReturnType<typeof useAccount>, 'scope'> & {scope: 'machine' | 'browser'; canSelectServer?: boolean;
+  loadingDetails?: boolean; detailsError?: string}
 
 /** Bounded observation of already accepted work; refreshing never submits a payment. */
 export function useBillingRefresh(value: Account | undefined, enabled: boolean, act: (input: Json) => Promise<unknown>, refreshVersion = 0) {

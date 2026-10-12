@@ -29,7 +29,7 @@ export function AccountMenu({account, position, selected, openAccount, settings}
       <Text style={{color: color.ink, fontSize: 18, fontWeight: '600'}}>{name}</Text>
       {connected && <Text selectable style={{color: color.secondary}}>{value?.profile?.email ?? value?.email}</Text>}
       {connected && value?.phase === 'unavailable' && <Text style={{color: color.secondary}}>Cloud is temporarily unavailable. Reconnecting automatically.</Text>}
-      {!account.connected && <Text style={{color: color.secondary}}>Waiting for your machine. Account details may be out of date.</Text>}
+      {!account.connected && <Text style={{color: color.secondary}}>Refreshing account details…</Text>}
       {attention && <Text style={{color: color.secondary}}>{value.phase === 'disconnecting' ? 'Sign-out is not confirmed yet.' : value.phase === 'expired' ? 'Sign in again to reconnect.' : 'Open your account to finish connecting.'}</Text>}
       <Button label={value?.phase === 'signed-out' || value?.phase === 'expired' ? 'Sign in to Berry' : 'Manage account'} icon="person-circle-outline"
         onPress={() => navigate(openAccount)} />

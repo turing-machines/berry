@@ -3,6 +3,23 @@ import { ActivityIndicator, Image, Text, View } from 'react-native'
 import { useTheme } from '../ui/theme.tsx'
 import { Button } from '../ui/button.tsx'
 import icon from '../../assets/icon.png'
+import {CollectionPage, Details} from '../ui/collection.tsx'
+
+/** A machine's readiness occupies its work area, never the application shell. */
+export function ConnectionProgress({place, error, retry, remote}: {place: string; error?: string | undefined; retry(): void; remote(): void}) {
+  const {color} = useTheme()
+  const title = place === 'agents' ? 'Agents' : place === 'resources' ? 'History' : 'Home'
+  return <CollectionPage title={title} description={title === 'Home' ? 'Your ongoing conversation, always here.' : 'Your workspace'}>
+    <View testID="machine-connection" style={{paddingVertical: 24, gap: 14, alignItems: 'flex-start'}}>
+      {!error && <ActivityIndicator accessibilityLabel="Opening workspace" color={color.accent} />}
+      <Text accessibilityLiveRegion="polite" style={{color: color.secondary}}>{error
+        ? 'Your workspace is temporarily unavailable. Your account and settings are still here.'
+        : 'Opening your workspace…'}</Text>
+      {!!error && <><Button label="Reconnect workspace" onPress={retry} />
+        <Details><Text selectable style={{color: color.secondary}}>{error}</Text><Button label="Connection settings" onPress={remote} /></Details></>}
+    </View>
+  </CollectionPage>
+}
 
 export function Loading() {
   const { color } = useTheme()

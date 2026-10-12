@@ -3,11 +3,11 @@ import type { Api } from '../../shared/api.ts'
 import type {Reader} from '../../../server/protocol.ts'
 
 // Resource reconnection only observes; it never repeats a mutation.
-export function useResource<T>(api: Api, name: string, enabled: boolean, read: Reader<T>) {
+export function useResource<T>(api: Api | undefined, name: string, enabled: boolean, read: Reader<T>) {
   const [observation, setObservation] = useState<{api: Api; name: string; read: Reader<T>; value: T; connected: boolean}>()
   const [failure, setFailure] = useState<{api: Api; name: string; read: Reader<T>; message: string}>()
   useEffect(() => {
-    if (!enabled) { setObservation(undefined); return }
+    if (!enabled || !api) { setObservation(undefined); return }
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
     const observe = async () => {
@@ -33,7 +33,7 @@ export function useResource<T>(api: Api, name: string, enabled: boolean, read: R
     void observe()
     return () => { controller.abort(); clearTimeout(timer) }
   }, [api, name, enabled, read])
-  const current = enabled && observation?.api === api && observation.name === name && observation.read === read ? observation : undefined
+  const current = enabled && api && observation?.api === api && observation.name === name && observation.read === read ? observation : undefined
   return {value: current?.value, connected: current?.connected ?? false,
-    error: enabled && failure?.api === api && failure.name === name && failure.read === read ? failure.message : ''}
+    error: enabled && api && failure?.api === api && failure.name === name && failure.read === read ? failure.message : ''}
 }

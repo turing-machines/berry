@@ -10,13 +10,13 @@ import {useTheme} from '../ui/theme.tsx'
 import {Button} from '../ui/button.tsx'
 import {Dialog} from '../platform/dialog'
 
-export function useNotifications(api: Api, environment: Environment, enabled: boolean) {
+export function useNotifications(api: Api | undefined, environment: Environment, enabled: boolean) {
   const feed = useResource(api, 'notifications', enabled, readNotifications)
   const attempting = useRef(new Set<string>())
   const [error, setError] = useState('')
   useEffect(() => {attempting.current.clear(); setError('')}, [api, enabled])
   useEffect(() => {
-    if (!environment.notify || !enabled) return
+    if (!api || !environment.notify || !enabled) return
     for (const notice of feed.value?.items ?? []) {
       if (notice.dismissed || notice.presentation !== 'pending' || attempting.current.has(notice.id)) continue
       attempting.current.add(notice.id)

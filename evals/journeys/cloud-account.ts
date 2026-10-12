@@ -57,7 +57,9 @@ export default async function run(session: DesktopSession) {
   const clientOrigin = new URL(page.url()).origin
   const hidden = async (target = page) => {
     await expect(target.getByTestId('account-gate')).toBeVisible()
-    for (const id of ['workspace-content', 'shell-rail']) await expect(target.getByTestId(id)).toHaveCount(0)
+    await expect(target.getByTestId('workspace-content')).toBeVisible()
+    if (target === page) await expect(target.getByTestId('shell-rail')).toBeVisible()
+    else await expect(target.getByTestId('shell-rail')).toHaveCount(0)
     await expect(target.getByRole('textbox', {name: 'Message', exact: true})).toHaveCount(0)
     await expect(target.getByRole('button', {name: 'Continue to Home', exact: true})).toHaveCount(0)
   }
@@ -133,7 +135,27 @@ export default async function run(session: DesktopSession) {
   await page.getByRole('button', {name: 'I have verified my email', exact: true}).click()
   assert.deepEqual(protectedRequests, [], 'Signup and verification cannot load the workspace')
   page.off('request', observe)
-  await signIn()
+  const releaseMachine = Promise.withResolvers<void>(), machineRequested = Promise.withResolvers<void>()
+  await page.route(session.api.url + '/machine', async route => {
+    machineRequested.resolve(); await releaseMachine.promise; await route.continue().catch(() => {})
+  })
+  try {
+    await signIn()
+    await machineRequested.promise
+    await expect(page.getByTestId('shell-rail')).toBeVisible()
+    await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveCount(0)
+    await page.getByRole('button', {name: 'Account menu', exact: true}).click()
+    await page.getByRole('button', {name: 'Manage account', exact: true}).click()
+    const profile = page.getByRole('textbox', {name: 'Profile name', exact: true})
+    await expect(profile).toBeEditable()
+    await profile.fill('Unsubmitted connection witness')
+    await session.evidence.save('account-during-machine-load.png', await page.screenshot(), 'image/png')
+    releaseMachine.resolve()
+    await expect.poll(async () => page.evaluate(async () => (await (window as any).berry.savedConnection())?.url)).toBe(session.api.url)
+    await expect(profile).toHaveValue('Unsubmitted connection witness')
+    await profile.fill('Fixture person')
+  } finally {releaseMachine.resolve(); await page.unroute(session.api.url + '/machine')}
+  await page.getByRole('button', {name: 'Home', exact: true}).click()
   await expect(page.getByRole('button', {name: 'Home', exact: true})).toBeVisible()
   await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
   await page.getByRole('textbox', {name: 'Message', exact: true}).fill('Retained account gate draft')
@@ -155,7 +177,7 @@ export default async function run(session: DesktopSession) {
   await page.context().setOffline(true)
   try {
     await page.getByRole('button', {name: 'Account menu', exact: true}).click()
-    await expect(accountMenu.getByText('Waiting for your machine. Account details may be out of date.', {exact: true})).toBeVisible()
+    await expect(accountMenu.getByText('Refreshing account details…', {exact: true})).toBeVisible()
     await expect(accountMenu.getByText('Fixture person', {exact: true})).toBeVisible()
     await expect(page.getByTestId('account-gate')).toHaveCount(0)
     await page.keyboard.press('Escape')
@@ -272,6 +294,8 @@ export default async function run(session: DesktopSession) {
       request.on('error', reject)
     })
     assert.equal(returned, 200)
+    await expect(page.getByRole('textbox', {name: 'Profile name', exact: true})).toHaveValue('Updated person')
+    await page.getByRole('button', {name: 'Home', exact: true}).click()
     await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
     assert.equal((await read()).accountId, reopened.accountId); assert.equal(service.state.socialExchanges, 1)
     await session.evidence.save('social-signin.png', await page.screenshot(), 'image/png')
@@ -303,6 +327,7 @@ export default async function run(session: DesktopSession) {
   await session.attachLocal(false)
   await expect(page.getByTestId('account-entry')).toBeVisible()
   await page.getByRole('button', {name: 'Continue with Email', exact: true}).click(); await signIn(newPassword)
+  await page.getByRole('button', {name: 'Home', exact: true}).click()
   await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained account gate draft')
   assert.equal((await read()).enrollmentId, before.enrollmentId)
   assert.equal((await session.api.info(session.signal)).home?.instanceId, info.home?.instanceId)
@@ -361,7 +386,7 @@ export default async function run(session: DesktopSession) {
   await noInference('after-reset')
   await session.evidence.json('reopened', {phase: reopened.phase, machineId: reopened.machineId,
     enrollmentId: reopened.enrollmentId, accountId: reopened.accountId, busy: reopened.busy})
-  await session.evidence.json('result', {builtIn: true, nativeForms: true, avatar: true, keyboard: true, signup: true,
+  await session.evidence.json('result', {immediateShell: true, accountDuringMachineLoad: true, navigationRetainedDuringConnection: true, builtIn: true, nativeForms: true, avatar: true, keyboard: true, signup: true,
     verification: true, signIn: true, profile: true, uncertainLogout: true, repeatLogin: true, reset: true,
     retained: true, noHostedAllocation: true, socialAuthorization: true, loginRequired: true, noProtectedFetch: true,
     independentWindow: true, deepLinkLocked: true, logoutHides: true, revokedSession: true, draftRetained: true,
