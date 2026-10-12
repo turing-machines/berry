@@ -6,6 +6,7 @@ import {writeJson, EvidenceReader} from '../evidence.ts'
 import {sourcePath} from '../snapshot.ts'
 import {ProcessDriver} from './process.ts'
 import {windowsPath, hostPath, windowsArgument, type DesktopRuntime} from '../windows/platform.ts'
+import {collectLogs} from '../diagnostics.ts'
 
 // A session that ends without sealing, after an interruption or a crash, exported
 // no History. Retain the isolated owner's durable files themselves so that the
@@ -23,15 +24,22 @@ export async function retainUnsealedState(directory: string, evidence: Pick<Tria
 }
 
 export async function collectDesktopEvidence(directory: string, destination: Pick<TrialContext['evidence'], 'save' | 'gap'>): Promise<void> {
-  const evidence = await EvidenceReader.open(join(directory, 'evidence'))
-  if (!evidence.index.sealed) await destination.gap('Desktop evidence was not sealed')
-  for (const gap of evidence.index.gaps) await destination.gap('Desktop: ' + gap)
-  for (const entry of evidence.index.entries) await destination.save('desktop/' + entry.name, evidence.stream(entry.name), entry.mediaType)
-  // A sealed evidence index can still contain a failed History export. Retain
-  // the original durable files for diagnosis without manufacturing a History
-  // receipt or changing the original failed trial's grade.
-  if (!evidence.index.sealed || !evidence.index.entries.some(entry => entry.name === 'history.bundle'))
-    await retainUnsealedState(directory, destination)
+  try {
+    const evidence = await EvidenceReader.open(join(directory, 'evidence'))
+    if (!evidence.index.sealed) await destination.gap('Desktop evidence was not sealed')
+    for (const gap of evidence.index.gaps) await destination.gap('Desktop: ' + gap)
+    for (const entry of evidence.index.entries) await destination.save('desktop/' + entry.name, evidence.stream(entry.name), entry.mediaType)
+    // A sealed evidence index can still contain a failed History export. Retain
+    // the original durable files for diagnosis without manufacturing a History
+    // receipt or changing the original failed trial's grade.
+    if (!evidence.index.sealed || !evidence.index.entries.some(entry => entry.name === 'history.bundle'))
+      await retainUnsealedState(directory, destination)
+  } finally {
+    // The Windows job has exited: collect even if readiness, the journey or
+    // finalization failed. Final runtime/shell records and crash tails survive.
+    for (const [name, path] of [['desktop', 'logs/desktop.jsonl'], ['runtime', 'machine/logs/runtime.jsonl'], ['observer', 'logs/observer.jsonl']])
+      await collectLogs(destination, join(directory, 'profile', path!), `desktop/logs/${name}.jsonl`, false)
+  }
 }
 
 export class DesktopDriver {
@@ -55,7 +63,7 @@ export class DesktopDriver {
       ...(options.account ? {account: options.account} : {}),
       ...(options.previous ? {previous: options.previous} : {}),
       ...(options.nativeHome ? {nativeHome: options.nativeHome} : {}),
-      source: windowsPath(process.cwd()), deadline: context.deadline, evidenceBytes: context.evidence.remainingBytes,
+      source: windowsPath(process.cwd()), deadline: context.deadline, evidenceBytes: context.evidence.remainingBytes, logLevel: manifest.logLevel ?? 'debug',
       ...(context.executionProfile ? {executionProfile: context.executionProfile} : {}),
       observerEnvironment: Object.fromEntries((options.observerCredentials ?? []).map(key => {
         const value = process.env[key]

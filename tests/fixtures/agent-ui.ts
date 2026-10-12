@@ -1,4 +1,5 @@
 import {OpenRouterComponent} from '../../components/openrouter/component.ts'
+import {testLog} from '../diagnostics.ts'
 import {AnthropicComponent} from '../../components/anthropic/component.ts'
 import { models } from '../../composition/models.ts'
 import { compose } from '../../composition/compose.ts'
@@ -10,7 +11,7 @@ import { SystemClock } from '../../adapters/clock/system.ts'
 import type {History} from '../../machine/history/history.ts'
 
 // Real native source, loader, SDK, and journal; only provider responses are controlled.
-export async function agentFixture(path: string, unavailable = false) {
+export async function agentFixture(path: string, unavailable = false, log = testLog()) {
   const requests: { messages: { role: string; content: unknown }[] }[] = []
   const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], { openrouter: 'fixture' }, async (_url, init) => {
     const request = JSON.parse(init!.body as string) as typeof requests[number]
@@ -31,7 +32,7 @@ ${name}` })
     const retired = { id: 'retired', version: '1', tool: { definition: { name: 'retired', description: 'Removed fixture resource' },
       async execute() { throw new Error('Unavailable agent must not execute') } } }
     const previous = await compose(path, [...catalog.bindings, retired], 2,
-      { load: compositionLoader(catalog, ['openrouter-haiku', 'retired']) })
+      {log, load: compositionLoader(catalog, ['openrouter-haiku', 'retired']) })
     try {
       const root = await previous.prepare(packageBundle(buildComposition([source('unavailable', true, ['retired'])], 'unavailable', [], ['retired']), {name:'test/unavailable',version:'1'}, {unavailable:{title:'unavailable',description:'Unavailable fixture agent',entry:'unavailable'}}), ['openrouter-haiku', 'retired'])
       await previous.selectInstallation('unavailable', 0, root)
@@ -39,7 +40,7 @@ ${name}` })
     finally { await previous.close() }
   }
   let history: History
-  const machine = await compose(path, catalog.bindings, owner => {history = owner; return 2}, { load: compositionLoader(catalog, ['openrouter-haiku']) })
+  const machine = await compose(path, catalog.bindings, owner => {history = owner; return 2}, {log, load: compositionLoader(catalog, ['openrouter-haiku']) })
   const root = await machine.prepare(packageBundle(buildComposition([source('assistant', true, ['internal']), source('internal')],
     'assistant'), {name:'test/assistant',version:'1'}, {assistant:{title:'assistant',description:'Assistant interaction witness',entry:'assistant'}}), ['openrouter-haiku'])
   if (!machine.selections.some(item => item.id === 'assistant')) await machine.selectInstallation('assistant', 0, root)

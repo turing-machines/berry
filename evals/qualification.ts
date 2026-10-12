@@ -34,7 +34,7 @@ export async function qualify(options: {root: string; suite: string; directory?:
   if (options.directory) await mkdir(directory)
   const report: Qualification = {status: 'running', started: new Date().toISOString(), suite: sourcePath(root, options.suite), steps: []}
   const redactor = new Redactor(options.hostSecrets)
-  const environment = {...process.env, BERRY_BUILD_CACHE: resolve(root, '.build-cache')}
+  const environment = {...process.env, BERRY_BUILD_CACHE: resolve(root, '.build-cache'), BERRY_TEST_LOG_ROOT: join(directory, 'tests')}
   let release: (() => Promise<void>) | undefined
   const save = async () => {await writeJson(join(directory, 'qualification.json'), report); options.onProgress?.(directory, report)}
   const step = async <T>(name: string, action: (entry: Step) => Promise<T>): Promise<T> => {

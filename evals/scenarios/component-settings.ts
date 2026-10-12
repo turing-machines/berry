@@ -54,11 +54,11 @@ export default scenario({id: 'component-settings', version: '1', boundary: 'cont
     const open = async () => {
       owner = await new HostComponents({workspace: context.workspace, state: join(context.directory, 'machine.sqlite'), environment: {},
         credentials: [{component: 'openrouter', name: 'imported.openrouter', destination: 'model:openrouter', value: 'controlled-original-import'}]},
-        undefined, {packages: [{package: 'berry/vault@1'}, {package: 'berry/openrouter@2'}], capabilities: ['word-count']}).open()
-      const {machine, assembly} = await openAssembly(join(context.directory, 'machine.sqlite'), assemblyBytes, owner, {}, async () => {throw new Error('Unexpected inference')}, owner.code)
+        undefined, {packages: [{package: 'berry/vault@1'}, {package: 'berry/openrouter@2'}], capabilities: ['word-count']}, undefined, undefined, undefined, context.log).open()
+      const {machine, assembly} = await openAssembly(join(context.directory, 'machine.sqlite'), assemblyBytes, owner, {}, async () => {throw new Error('Unexpected inference')}, owner.code, undefined, undefined, undefined, context.log)
       const token = randomBytes(32).toString('hex')
-      host = new Host(machine, {entry: assembly.entry, limits: assembly.limits, token, clientOrigin: assets.url}, new SystemClock(), owner.channels(machine))
-      connection = {url: await host.listen(), token}; api = new Api(connection, fetch, 'poll')
+      host = new Host(machine, {entry: assembly.entry, limits: assembly.limits, token, clientOrigin: assets.url}, new SystemClock(), owner.channels(machine), undefined, undefined, context.log)
+      connection = {url: await host.listen(), token}; api = new Api(connection, fetch, 'poll', context.log)
     }
     context.collect('history', async signal => {if (api) await context.evidence.save('history.bundle', api.export(undefined, signal), 'application/json')})
     const connect = async () => {

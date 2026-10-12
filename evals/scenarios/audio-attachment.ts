@@ -91,9 +91,9 @@ export async function runAudioAttachment(context: TrialContext, credential?: str
       {...process.env, LD_LIBRARY_PATH: join(provision, 'usr/lib/x86_64-linux-gnu')})
       await delay(200, undefined, {signal: context.signal})
     }
-    const clock = new SystemClock(), history = await History.open(new FileStore(join(context.directory, 'machine.sqlite')), randomUUID)
+    const clock = new SystemClock(), history = await History.open(new FileStore(join(context.directory, 'machine.sqlite')), randomUUID, {log: context.log})
     const state = new State(history), bindings = new Bindings([]), installations = await Installations.open(history, bindings, state)
-    const control = await Control.open(history, bindings, clock, 6), machine = new Machine(control, installations, state)
+    const control = await Control.open(history, bindings, clock, 6, context.log), machine = new Machine(control, installations, state)
     context.defer('machine', () => machine.close())
     const runtime = new JavaScript(); context.defer('code runtime', () => runtime.close())
     const transport = new WebRTCAudioComponent({clock, environment: {}, ...(funded ? {accountConnection: async () => ({...funded.account,
@@ -112,7 +112,7 @@ export async function runAudioAttachment(context: TrialContext, credential?: str
         ...(funded ? {managedRelay: {serviceRevision: ''}} : external ? {client: {iceServers: [{url: external, secret: 'turn-issuer'}], relay: true, ttlSeconds: 1890}} : {}),
         relay: funded ? false : relay, maxSeconds: conversation ? 1860 : loss ? 50 : 30, ...(conversation ? {taskMaxSeconds: 1860} : {}), maxConnections: 1}}})
     const contribution = await transport.start(); context.defer('native audio', () => transport.close())
-    const services = new Services(state, [transport.resource]); context.defer('services', () => services.close())
+    const services = new Services(state, [transport.resource], undefined, context.log); context.defer('services', () => services.close())
     const channel = new RealtimeAudioChannel(services, [transport.resource], clock)
     const executablePath = typeof context.input.chromium === 'string' ? context.input.chromium : chromium.executablePath()
     const browser = await chromium.launch({executablePath,
@@ -286,7 +286,7 @@ export async function runAudioAttachment(context: TrialContext, credential?: str
     const selected = funded ? cloudSessionDescriptor('cloud', funded.profile, funded.account.origin, new Date().toISOString())
       : geminiLiveDescriptor('gemini-live', conversation ? 'conversation' : live ? 'live' : context.input.profile === 'duplex' ? 'duplex' : 'stream')
     const descriptor = live && !conversation ? {...selected, session: {...selected.session, max_responses: real ? 1 : 2}} : selected
-    const usage = new Usage(state, history.revision, funded ? '0' : conversation && (!real || duration! > 1200000) ? '5' : '1')
+    const usage = new Usage(state, history.revision, funded ? '0' : conversation && (!real || duration! > 1200000) ? '5' : '1', context.log)
     const content = {admit: (bytes: Uint8Array) => machine.admit(bytes), retain: (value: Json) => machine.retain(value),
       export: (root: string) => machine.export(root), value: (root: string) => machine.value(root)}
     const model = funded ? new CloudGeminiLiveResource(descriptor, funded.profile, funded.account, clock, content,

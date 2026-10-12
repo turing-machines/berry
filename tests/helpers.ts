@@ -11,6 +11,7 @@ import {readTrajectory} from '../machine/context/trajectory.ts'
 import {readRequest} from '../machine/models/request.ts'
 import type {Reference} from '../machine/memory/memory.ts'
 import type {Json} from '../machine/memory/value.ts'
+import {testLog} from './diagnostics.ts'
 
 export async function modelState(owner: {value(ref: string): Promise<Json>}, ref: string): Promise<Json> {
   const value = await owner.value(ref) as {data: Reference; context?: Reference}
@@ -52,10 +53,10 @@ export const batch: StepHandler = ({ state, results }) => {
     ...(next.length === 2 ? { result: { status: 'completed' as const, content: next } } : {}) }
 }
 
-export async function setup(bindings: readonly Binding[], store: Store = new MemoryStore(), clock = new TestClock(), capacity = 4) {
-  const history = await History.open(store, () => 'test-machine')
+export async function setup(bindings: readonly Binding[], store: Store = new MemoryStore(), clock = new TestClock(), capacity = 4, log = testLog()) {
+  const history = await History.open(store, () => 'test-machine', {log})
   const resources = new Bindings(bindings)
-  const control = (await Control.open(history, resources, clock, capacity))
+  const control = (await Control.open(history, resources, clock, capacity, log))
   return { store, clock, history, control, bindings: resources }
 }
 

@@ -40,8 +40,8 @@ export default scenario({id: 'video-studio-images', version: '3', boundary: 'con
       return response
     }
     const open = async () => {
-      const host = await new HostComponents({workspace: context.workspace, state, environment: {}, credentialEnvironment: {}}, undefined, assemblyConfiguration(bytes)).open()
-      try {return {host, ...await openAssembly(new FileStore(state), bytes, host, {openrouter: process.env.OPENROUTER_API_KEY!}, send, host.code, new Map(), undefined, '2')}}
+      const host = await new HostComponents({workspace: context.workspace, state, environment: {}, credentialEnvironment: {}}, undefined, assemblyConfiguration(bytes), undefined, undefined, undefined, context.log).open()
+      try {return {host, ...await openAssembly(new FileStore(state), bytes, host, {openrouter: process.env.OPENROUTER_API_KEY!}, send, host.code, new Map(), undefined, '2', context.log)}}
       catch (error) {await host.close(); throw error}
     }
     let owner = await open()

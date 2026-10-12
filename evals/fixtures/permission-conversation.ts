@@ -1,4 +1,5 @@
 import {modelDefaults, modelConnection} from '../../composition/model-defaults.ts'
+import {Logger} from '../../utils/log.ts'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
@@ -32,7 +33,7 @@ export type PermissionModel = typeof permissionModels[number]
 // external operations and provider connection observation are controlled. The
 // conversation must discover access and author its own UI; no reply is injected.
 export async function permissionConversation(subject: PermissionSubject, credential: string, budgetUSD: string,
-  code: CodeRuntime & {close(): Promise<void>}, send: typeof fetch = fetch, model: PermissionModel = 'configured') {
+  code: CodeRuntime & {close(): Promise<void>}, send: typeof fetch = fetch, model: PermissionModel = 'configured', log = Logger.silent()) {
   assert.ok(permissionSubjects.includes(subject))
   assert.ok(permissionModels.includes(model))
   const clock = new SystemClock(), effects: string[] = [], requests: {model: string; at: string; status: number}[] = []
@@ -56,7 +57,7 @@ export async function permissionConversation(subject: PermissionSubject, credent
     return native.inspect(...args)
   }
   const machine = await compose(new MemoryStore(), machine => {
-    usage = new Usage(machine.state!, machine.revision, budgetUSD)
+    usage = new Usage(machine.state!, machine.revision, budgetUSD, log)
     catalog = models([new OpenRouterComponent()], {openrouter: credential}, async (url, init) => {
       assert.ok(++count <= 40, 'Finite permission-conversation inference allowance exhausted')
       const body = JSON.parse(String(init?.body))
@@ -86,7 +87,7 @@ export async function permissionConversation(subject: PermissionSubject, credent
         effects.push(id); throw new Error('Unexpected external operation in a permission discussion: '+id)
       },
     }}))]
-  }, 2, {clock, load})
+  }, 2, {clock, load, log})
   const limits = {calls: 96, steps: 256, concurrency: 2, timeout: 600000}
   try {
     const root = await machine.prepare(await buildFile(manifestPath, external), permissions)

@@ -38,7 +38,7 @@ export default scenario({id:'interaction-interruption',version:'1',boundary:'api
     const load:CompositionLoader=(...args)=>native(...args)
     load.describe=(...args)=>native.describe?.(...args)??{}
     const machine=await compose(join(context.directory,'machine.sqlite'),machine=>{
-      usage=new Usage(machine.state!,machine.revision,budget)
+      usage=new Usage(machine.state!,machine.revision,budget, context.log)
       const catalog=models([new OpenRouterComponent()],{openrouter:process.env.OPENROUTER_API_KEY!},async(url,init)=>{
         assert.ok(++count<=20,'Finite live request allowance')
         const response=await fetch(url,init)
@@ -54,9 +54,9 @@ export default scenario({id:'interaction-interruption',version:'1',boundary:'api
         {id:'inspect_progress',version:'controlled',tool:{definition:{name:'inspect_progress',description:'Read current progress of the already admitted worker. Never starts work.',input:{type:'object',properties:{},additionalProperties:false}},
           async execute(_args,call){reading=true;await status.promise;call.signal.throwIfAborted();return{isError:false,content:{status:'running'}}}}}]
       return bindings
-    },4,{clock,load})
+    },4,{log: context.log, clock,load})
     const limits={calls:80,steps:240,concurrency:4,timeout:600000}
-    const host=new Host(machine,{token:randomBytes(32).toString('hex'),limits},clock)
+    const host=new Host(machine,{token:randomBytes(32).toString('hex'),limits},clock, undefined, undefined, undefined, context.log)
     context.defer('owners',async()=>{work.resolve();status.resolve();await host.close();await communication.observations.close();await machine.close();await code.close()})
     context.collect('evidence',async()=>{
       await context.evidence.json('requests',requests)

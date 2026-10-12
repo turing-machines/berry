@@ -37,12 +37,12 @@ export default scenario({id: 'resource-foundation', version: '1', boundary: 'con
     const name = 'funded-resource.process', clock = new SystemClock()
     let usage: Usage, scope: ComponentScope
     const open = () => compose(join(context.directory, 'machine.sqlite'), async machine => {
-      usage = new Usage(machine.state!, 0, '0')
+      usage = new Usage(machine.state!, 0, '0', context.log)
       const component = new FundedResourceFixture(cloud, profile, found.accountId)
       scope = new ComponentScope([component]); await scope.open()
       const bound = await scope.get(component).bind!(new ComponentAccess(machine, clock, component.id))
       return bound.value.bindings.map(binding => usage.bindTool(binding))
-    }, 2, {load: compositionLoader(new ModelCatalog([]), [name], code)})
+    }, 2, {log: context.log, load: compositionLoader(new ModelCatalog([]), [name], code)})
     let machine = await open()
     context.defer('machine', async () => {await machine.close(); await scope.close()})
     const source = await retainFile(machine.retain.bind(machine), (async function* () {for (let n = 0; n < 100; n++) yield Buffer.alloc(1048576, 0x41)})(),

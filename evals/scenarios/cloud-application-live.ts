@@ -78,7 +78,7 @@ export default scenario({id: 'cloud-application-live', version: '2', boundary: '
       requests.push({path: new URL(String(target)).pathname, method: init?.method ?? 'GET', status: response.status()})
       try {return new Response(new Uint8Array(await response.body()), {status: response.status(), headers: response.headers()})}
       finally {await response.dispose()}
-    }, 'poll')
+    }, 'poll', context.log)
     const machine = await api.info(context.signal)
     assert.equal(machine.machineId, machineId)
     executionId = machine.executionId ?? undefined

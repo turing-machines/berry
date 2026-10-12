@@ -49,7 +49,7 @@ export default scenario({id: 'context-retention', version: '1', boundary: 'contr
     const routine = composeRoutines([source], catalog, [effect], ['model', 'effect']).routines[0]!
     const bindings = [...catalog.bindings, effect, routine.binding]
     const path = join(context.directory, 'history.sqlite')
-    let subject = await setup(bindings, new FileStore(path))
+    let subject = await setup(bindings, new FileStore(path), undefined, undefined, context.log)
     context.defer('control', () => subject.control.close())
     context.collect('history', async () => context.evidence.save('history.bundle', await subject.control.export(), 'application/json'))
     const id = await subject.control.start('main', 'Exact original input', routine.permissions, {...limits, calls: 1000, steps: 2000})
@@ -59,7 +59,7 @@ export default scenario({id: 'context-retention', version: '1', boundary: 'contr
       await subject.control.pump(); await flush()
       if (!restarted && effects >= 32 && subject.control.view(id).calls.every(call => call.outcome)) {
         await subject.control.close()
-        subject = await setup(bindings, new FileStore(path))
+        subject = await setup(bindings, new FileStore(path), undefined, undefined, context.log)
         restarted = true
       }
     }

@@ -48,7 +48,7 @@ export default scenario({
           yield await this.read(signal)
           if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), {once: true}))
         },
-      }])
+      }], undefined, undefined, context.log)
     context.defer('host', () => host.close())
     await account.start()
     const admitted = await account.send({action: 'signin', email: peer.email, password: peer.state.password}, context.signal) as {phase: string}

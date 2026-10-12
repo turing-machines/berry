@@ -69,8 +69,8 @@ export default scenario({id: 'routing-journeys', version: '12', boundary: 'api',
       return response
     }
     const open = async () => {
-      const host = await new HostComponents({workspace: context.workspace, state, environment: {PATH: dirname(String(executable)) + ':' + (process.env.PATH ?? '')}, credentialEnvironment: {}}, undefined, configuration).open()
-      const loaded = await openAssembly(state, bytes, host, {openrouter: process.env.OPENROUTER_API_KEY!}, send, host.code, undefined, host.files, context.executionProfile?.budgetUSD ?? '5')
+      const host = await new HostComponents({workspace: context.workspace, state, environment: {PATH: dirname(String(executable)) + ':' + (process.env.PATH ?? '')}, credentialEnvironment: {}}, undefined, configuration, undefined, undefined, undefined, context.log).open()
+      const loaded = await openAssembly(state, bytes, host, {openrouter: process.env.OPENROUTER_API_KEY!}, send, host.code, undefined, host.files, context.executionProfile?.budgetUSD ?? '5', context.log)
       return {host, ...loaded}
     }
     let owner = await open()
@@ -132,7 +132,7 @@ export default scenario({id: 'routing-journeys', version: '12', boundary: 'api',
       assert.equal(subjects.get(name)?.available, true, 'Requested evaluation recipient must be available before inference: ' + name)
     const observe = await owner.machine.prepare(buildComposition([{path: 'observe.md', content: '---\nname: observe\ndescription: Read actual machine declarations and retained work.\nlanguage: javascript\ntools: [get_machine, list_executions]\n---\nexport default async (_, tools) => ({machine:await tools.get_machine({select:["$.machine.summary","$.machine.agents","$.machine.work"]}),communication:await tools.list_executions({limit:32})})'}], 'observe', [], grants), grants)
     const launch = async () => {
-      server = new Host(owner.machine, {token: randomBytes(32).toString('hex'), limits: owner.assembly.limits}, clock, owner.host.channels(owner.machine))
+      server = new Host(owner.machine, {token: randomBytes(32).toString('hex'), limits: owner.assembly.limits}, clock, owner.host.channels(owner.machine), undefined, undefined, context.log)
       await server.listen()
     }
     await launch()

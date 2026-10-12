@@ -22,7 +22,7 @@ export default scenario({
   description: 'Actual Windows Electron, an isolated native machine, user message, independent window and retained owner evidence.',
   async run(context) {
     const desktop = await DesktopDriver.open(context)
-    const fixture = await agentFixture(join(context.directory, 'machine.sqlite'))
+    const fixture = await agentFixture(join(context.directory, 'machine.sqlite'), false, context.log)
     const clock = new SystemClock(), peer = await accountService(), password = 'controlled-desktop-password'
     Object.assign(peer.state, {registered: true, verified: true, password, name: 'Desktop evaluator'})
     context.defer('account-peer', () => peer.close())
@@ -37,7 +37,7 @@ export default scenario({
     {id: 'cloud', origin: peer.origin, secret: 'BERRY_CLOUD'})
     const token = randomBytes(32).toString('hex')
     const host = new Host(fixture.machine, {token, entry: fixture.entry, clientOrigin: desktop.origin,
-      limits: {calls: 64, steps: 256, concurrency: 4, timeout: 120000}}, clock, [account])
+      limits: {calls: 64, steps: 256, concurrency: 4, timeout: 120000}}, clock, [account], undefined, undefined, context.log)
     context.defer('controlled-machine', () => host.close())
     await account.start()
     const admitted = await account.send({action: 'signin', email: peer.email, password}, context.signal) as {phase: string}

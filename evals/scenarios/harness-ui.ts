@@ -40,8 +40,8 @@ export default scenario({id:'harness-ui',version:'7',boundary:'api',modelMode:'l
     let storage=new MemoryStore()
     const open=async()=>{
       const host=await new HostComponents({workspace:context.workspace,state:join(context.directory,'machine.sqlite'),
-        environment:{PATH:path,...Object.fromEntries(['SystemRoot','TEMP','TMP','APPDATA','LOCALAPPDATA'].flatMap(name=>process.env[name] ? [[name,process.env[name]!]] : []))}},undefined,configuration).open()
-      const {machine,assembly}=await openAssembly(storage,bytes,host,{},fetch,host.code)
+        environment:{PATH:path,...Object.fromEntries(['SystemRoot','TEMP','TMP','APPDATA','LOCALAPPDATA'].flatMap(name=>process.env[name] ? [[name,process.env[name]!]] : []))}},undefined,configuration, undefined, undefined, undefined, context.log).open()
+      const {machine,assembly}=await openAssembly(storage,bytes,host,{},fetch,host.code, undefined, undefined, undefined, context.log)
       const discovery=new HarnessDiscovery(machine,new ComponentManager(machine.state!,distribution.types.map(type=>type.package)),
         new MachinePermissions(machine.state!),clock,context.workspace,{},async()=>({sources:[new LocalExecutableSource(context.workspace,{PATH:path},nativeHome)],unavailable:[]}))
       return {host,machine,assembly,discovery}

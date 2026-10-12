@@ -1393,6 +1393,55 @@ Named leases share the common Git directory across worktrees. Desktop leases
 share a physical Windows directory across WSL and native Windows. They are not
 a distributed lock service between remote hosts.
 
+## Test and evaluation diagnostics
+
+`npm test` and evaluation subjects use `debug` by default. Set `BERRY_LOG=info`,
+`BERRY_LOG=trace` or scoped thresholds such as `info,control=debug,history=debug`
+before the ordinary command. Evaluation manifests record this selection and
+include it in the variant identity. Programmatic `runTrial`/`runExperiment`
+callers can set `logLevel`. Explicit logging-overhead subjects retain their own
+`off`/`info`/`debug` selections.
+
+Every `npm test` invocation prints a unique directory under `artifacts/tests/`
+(`BERRY_TEST_LOG_ROOT` overrides the parent). It retains `tests.tap`, `stderr.log`
+and `run.json`: source commit/dirty observation, arguments, level, exit code or
+signal and transcript completeness. Each transcript is limited to 32 MiB;
+overflow keeps draining the process and is recorded, never silently called a
+complete transcript. Qualification stores these directories under its own
+`tests/`, outside the sealed source. Original failed attempts are retained.
+
+Shared Control, Builder and HTTP process test fixtures inject `testLog()` from
+`tests/diagnostics.ts`. Each process owns a separate `process-*.jsonl` and a JSON
+receipt mapping it to the test/fixture file, level and final flush status.
+Pure unit tests still retain TAP; direct library construction stays silent unless
+the fixture supplies a logger. New integration fixtures should pass `testLog()`
+to all their owners, or accept the caller's logger when reused by evaluations.
+
+Evaluation `TrialContext.log` is injected into `MachineDriver` and direct machine
+subjects. `logs/worker.jsonl` covers the exercise, collection and cleanup, then
+is flushed into immutable `logs/worker.jsonl` evidence before grading. Grading
+errors and terminal worker status remain in `lifecycle.jsonl` and `report.json`.
+Native termination can prevent final collection: the original unsealed log in
+the trial directory remains diagnostic evidence, not a successful flush receipt.
+The bounded redacted stdout/stderr stream remains `worker.log`; `worker-log.json`
+reports dropped and oversized lines.
+
+The ordinary desktop driver passes the selected level to shell, runtime and
+renderer and collects their rotated logs after the Windows job exits, including
+failed startup. Evidence names are `desktop/logs/desktop.jsonl`,
+`desktop/logs/runtime.jsonl` and `desktop/logs/observer.jsonl`, with `.1`–`.3`
+generations when present. Collection does not need a successful History export.
+Missing indexes, collection failures, evidence allowance exhaustion and output
+loss remain explicit gaps. These logs contain bounded structured metadata; TAP,
+History and other existing evidence retain their own content/privacy semantics.
+
+Test/evaluation file sinks use the shared bounded queue and rotation contract:
+1 MiB queued output and 2 MiB per file plus three generations. Packaged desktop
+sinks keep the product's 8 MiB file limit. The logger never writes to the machine
+journal or repeats an effect. Analyse retained JSONL with
+`node scripts/logs.ts <oldest-generation> ... <current-file>`; optionally select
+`--execution <execution-id>`. See `docs/LOGGING.md` for fields and limits.
+
 ## Evidence and assessment
 
 Scenarios declare their evidence byte allowance and may set

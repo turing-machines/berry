@@ -21,7 +21,7 @@ export default scenario({id: 'video-studio-client', version: '4', boundary: 'des
     const admitted = await f.channel('account').send({action: 'signin', email: peer.email, password}, context.signal) as {phase: string}
     assert.equal(admitted.phase, 'connected')
     const token = randomBytes(32).toString('hex'), host = new Host(f.owner.machine, {token, clientOrigin: desktop.origin,
-      limits: {calls: 160, steps: 640, concurrency: 4, timeout: 300000}}, new SystemClock(), f.owner.host.channels(f.owner.machine))
+      limits: {calls: 160, steps: 640, concurrency: 4, timeout: 300000}}, new SystemClock(), f.owner.host.channels(f.owner.machine), undefined, undefined, context.log)
     context.defer('video-host', () => host.close())
     // This explicit evaluator connection is on the same physical Windows/WSL host.
     await desktop.run('evals/journeys/video-studio.ts', {partial: !!input.music, request: f.request}, {url: await host.listen(), token, sameHost: true})

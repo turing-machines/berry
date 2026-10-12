@@ -18,7 +18,7 @@ type Observation = {isError: boolean; content: {space: string; purpose: string; 
 export default scenario({id: 'embeddings', version: '1', boundary: 'contract', modelMode: 'controlled', timeoutMs: 60000, evidenceBytes: 16777216,
   description: 'Finite embedding catalog/SDK contract: retained space, ordered vectors, original responses, revision refusal and uncertain inference without replay. No live model quality claim.',
   async run(context) {
-    const history = await History.open(new MemoryStore(), () => 'embedding-evaluation'), state = new State(history), usage = new Usage(state, history.revision)
+    const history = await History.open(new MemoryStore(), () => 'embedding-evaluation', {log: context.log}), state = new State(history), usage = new Usage(state, history.revision, undefined, context.log)
     context.defer('history', () => history.close())
     context.collect('history', async () => context.evidence.save('history.bundle', await history.export(), 'application/json'))
     const requests: Json[] = [], observations: Record<string, Json> = {}, lifetime = new AbortController()
@@ -46,7 +46,7 @@ export default scenario({id: 'embeddings', version: '1', boundary: 'contract', m
     mode = 'invalid'; await invoke('invalid')
     mode = 'lost'
     await assert.rejects(invoke('lost'), /inference may have run/)
-    const restored = new ModelCatalog([resource], [], new Usage(state, history.revision)).bindings[0]!; assert.ok('tool' in restored)
+    const restored = new ModelCatalog([resource], [], new Usage(state, history.revision, undefined, context.log)).bindings[0]!; assert.ok('tool' in restored)
     observations['replay'] = await restored.tool.execute(input, {id: 'lost', signal: context.signal})
     lifetime.abort()
     observations['closed'] = await restored.tool.execute(input, {id: 'closed', signal: context.signal})

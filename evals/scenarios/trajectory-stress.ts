@@ -40,10 +40,10 @@ export default scenario({
     assert.equal(turns, Math.ceil(requested / 5))
     assert.equal(records, turns * 5 + 3)
     const id = 'trajectory', outcome = {status: 'completed', content: 'All fixture decisions are complete.'}
-    const opening = performance.now(), opened = await History.open(new FileStore(path), () => {throw new Error('Lost fixture identity')})
+    const opening = performance.now(), opened = await History.open(new FileStore(path), () => {throw new Error('Lost fixture identity')}, {log: trial.log})
     const historyMs = performance.now() - opening, replaying = performance.now()
     await trial.evidence.json('opened', {historyMs})
-    const clock = new SystemClock(), control = await Control.open(opened, new Bindings([]), clock, 1)
+    const clock = new SystemClock(), control = await Control.open(opened, new Bindings([]), clock, 1, trial.log)
     const replayMs = performance.now() - replaying
     await trial.evidence.json('replayed', {replayMs})
     trial.defer('close subject', () => control.close())
@@ -64,14 +64,14 @@ export default scenario({
     await trial.evidence.save('history', opened.exportStream(undefined, {bytes: 1000000000, values: 2000000}), 'application/vnd.berry.bundle')
     const databaseBytes = (await stat(path)).size, reset = new Reset(directory)
     const host = new Host(new Machine(control), {token: 'trajectory-stress-isolated-owner-token', limits: {calls: 1, steps: 1, concurrency: 1, timeout: 60000}},
-      clock, [], () => reset.request(control.machineId, control.generation))
+      clock, [], () => reset.request(control.machineId, control.generation), undefined, trial.log)
     trial.defer('close host', () => host.close())
-    const api = new Api({url: await host.listen(), token: 'trajectory-stress-isolated-owner-token'}, fetch)
+    const api = new Api({url: await host.listen(), token: 'trajectory-stress-isolated-owner-token'}, fetch, undefined, trial.log)
     const resetting = performance.now()
     await api.reset(0, trial.signal)
     await host.closed
     await reset.complete()
-    const empty = await History.open(new FileStore(path), () => {throw new Error('Reset lost identity')})
+    const empty = await History.open(new FileStore(path), () => {throw new Error('Reset lost identity')}, {log: trial.log})
     try {
       assert.equal(empty.machineId, 'trajectory-stress')
       assert.equal(empty.generation, records)

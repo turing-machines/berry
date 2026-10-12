@@ -99,7 +99,7 @@ export default scenario({id: 'machine-routing', version: '2', boundary: 'api', m
             components: async () => [], observations: () => [], harnesses: async () => undefined, now: () => clock.now()})
           native = loadComposition(ref => graph.memory.get(ref), graph.root, catalog, [...communication.bindings, contextReader, metadata], grants, code, false)
           return [...native.bindings, ...peers]
-        }, 2, {load: () => ({bindings: peers, exports: peers.map(p => ({name: p.id, target: p.id, permissions: [], conversation: true}))})})
+        }, 2, {log: context.log, load: () => ({bindings: peers, exports: peers.map(p => ({name: p.id, target: p.id, permissions: [], conversation: true}))})})
         const prepared = await machine.prepare(declared, [])
         await machine.selectInstallation('user-agents', 0, prepared)
         await communication!.observations.open()

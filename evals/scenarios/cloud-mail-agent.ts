@@ -45,7 +45,7 @@ export default scenario({id: 'cloud-mail-agent', version: '1', boundary: 'contra
       const resource = new CloudMailResource('cloud-mail', origin + '/' + credentials.enrollmentId, box.mailbox, box.access, found.profiles[0], true, client)
       const machine = await compose(join(context.directory, `machine-${index}.sqlite`), machine => [driver,
         new Mail(new ComponentAccess(machine, new SystemClock(), 'cloud-mail', ['mail']), [resource], 'mail').binding], 2,
-      {load: compositionLoader(new ModelCatalog([]), ['mail'], code)})
+      {log: context.log, load: compositionLoader(new ModelCatalog([]), ['mail'], code)})
       return {machine, resource, box, client}
     }
     let owner = await open(0)

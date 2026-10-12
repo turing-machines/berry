@@ -30,7 +30,7 @@ export default scenario({
         contract: 'berry-hosted-account-v1', origin: peer.origin, accountId: peer.accountId, machineId: peer.machineId}} : {})})
       await account.start()
       const token = randomBytes(32).toString('hex'), host = new Host(f.machine, {token, entry: f.entry, clientOrigin: desktop.origin,
-        limits: {calls: 64, steps: 256, concurrency: 4, timeout: 120000}}, clock, [account])
+        limits: {calls: 64, steps: 256, concurrency: 4, timeout: 120000}}, clock, [account], undefined, undefined, context.log)
       context.defer(name + '-machine', () => host.close())
       const connection = {url: await host.listen(), token}
       if (name === 'local') assert.equal((await account.send({action: 'signin', email: peer.email, password: peer.password}, context.signal) as {phase: string}).phase, 'connected')

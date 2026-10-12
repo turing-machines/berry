@@ -17,17 +17,23 @@ export class ProcessDriver {
   private constructor(context: TrialContext, name: string, command: string, args: readonly string[], maxBytes: number, eof: boolean, environment: NodeJS.ProcessEnv) {
     this.#eof = eof
     this.child = spawn(command, args, {cwd: context.workspace, env: environment, stdio: 'pipe'})
+    const log = context.log.scope('evaluation'), started = log.time()
+    log.emit('debug', 'subject.started', {operation: name, processId: this.child.pid})
     let error: string | undefined
     this.child.once('error', value => { error = value.message })
     const collect = (destination: Buffer[]) => (chunk: Buffer) => {
       this.#bytes += chunk.length
       if (this.#bytes > maxBytes) {
+        if (!this.#overflow) log.emit('warn', 'subject.output-overflow', {operation: name, bytes: this.#bytes})
         this.#overflow = true
         this.child.kill('SIGTERM')
       } else destination.push(chunk)
     }
     this.child.stdout.on('data', collect(this.#stdout)); this.child.stderr.on('data', collect(this.#stderr))
     this.done = new Promise(resolve => this.child.once('close', (code, signal) => {
+      log.emit(code === 0 && !signal && !error ? 'debug' : 'warn', 'subject.stopped', {operation: name,
+        processId: this.child.pid, exitCode: code ?? undefined, reason: signal ?? undefined,
+        outcome: code === 0 && !signal && !error ? 'completed' : 'failed', durationMs: log.elapsed(started), bytes: this.#bytes})
       this.#result = {code, signal, ...(error ? {error} : {})}; resolve(this.#result)
     }))
     context.defer(name, () => this.stop())

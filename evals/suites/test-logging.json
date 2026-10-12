@@ -1,0 +1,11 @@
+{
+  "description": "Default debug diagnostics for tests and evaluations: retained TAP, failed and interrupted workers, machine reopen/cleanup, scoped thresholds, and ordinary packaged shell/runtime/renderer collection.",
+  "tests": ["tests/test-diagnostics.test.ts", "tests/evaluation-harness.test.ts", "tests/evaluation-suite.test.ts", "tests/evaluation-qualification.test.ts", "tests/evaluation-isolation.test.ts", "tests/evaluation-bootstrap.test.ts", "tests/logging.test.ts", "tests/control.test.ts", "tests/control-recovery.test.ts", "tests/server-process.test.ts", "tests/agent-builder-flow.test.ts"],
+  "cases": [
+    {"scenario": "evals/scenarios/finite.ts"},
+    {"scenario": "evals/scenarios/public-clients.ts"},
+    {"scenario": "evals/scenarios/usage-accounting.ts"},
+    {"scenario": "evals/scenarios/logging-windows.ts"},
+    {"scenario": "evals/scenarios/desktop-smoke.ts"}
+  ]
+}

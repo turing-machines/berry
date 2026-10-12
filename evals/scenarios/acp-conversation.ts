@@ -44,8 +44,8 @@ export default scenario({id: 'acp-conversation', version: '13', boundary: 'deskt
     const environment = Object.fromEntries(['PATH','SystemRoot','TEMP','TMP'].flatMap(name=>process.env[name] ? [[name,process.env[name]!]] : []))
     const open = async () => {
       const components = await new HostComponents({workspace: context.workspace, environment, state: join(context.directory, 'machine.sqlite')},
-        undefined, assemblyConfiguration(bytes)).open()
-      try {return {components, ...await openAssembly(storage, bytes, components, {}, fetch, components.code)}}
+        undefined, assemblyConfiguration(bytes), undefined, undefined, undefined, context.log).open()
+      try {return {components, ...await openAssembly(storage, bytes, components, {}, fetch, components.code, undefined, undefined, undefined, context.log)}}
       catch (error) {await components.close(); throw error}
     }
     let owner = await open()
@@ -66,7 +66,7 @@ export default scenario({id: 'acp-conversation', version: '13', boundary: 'deskt
     const account = channels.find(channel => channel.name === 'account')!
     assert.equal((await account.send({action: 'signin', email: peer.email, password}, context.signal) as {phase: string}).phase, 'connected')
     const token = randomBytes(32).toString('hex'), host = new Host(machine, {token, clientOrigin: desktop.origin,
-      limits: {calls: 256, steps: 2048, concurrency: 4, timeout: 180000}}, clock, channels)
+      limits: {calls: 256, steps: 2048, concurrency: 4, timeout: 180000}}, clock, channels, undefined, undefined, context.log)
     context.defer('host', () => host.close())
     context.collect('native', async () => {
       const trace = (await readFile(join(home, 'native.log'), 'utf8')).trim().split('\n').map(line => JSON.parse(line))

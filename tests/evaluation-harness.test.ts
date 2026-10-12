@@ -18,12 +18,43 @@ import {parseSource} from '../native/parse.ts'
 import {parseTemplate} from '../utils/template.ts'
 import {scenario} from '../evals/scenario.ts'
 import {buildAssembly} from '../composition/assembly.ts'
+import {parseLog} from '../utils/log.ts'
 
 const root = await mkdtemp(join(tmpdir(), 'berry-evaluation-test-'))
 let source: Snapshot
 before(async () => { source = await snapshot(process.cwd(), join(root, 'source')) })
 after(async () => { await rm(root, {recursive: true, force: true}) })
 const witness = 'evals/fixtures/lifecycle.ts'
+
+test('ordinary evaluation drivers retain debug machine, HTTP, restart and cleanup diagnostics', async () => {
+  const directory = join(root, 'machine-diagnostics')
+  const result = await runTrial(source, directory, {scenario: 'evals/scenarios/finite.ts', logLevel: 'debug'})
+  assert.equal(result.status, 'pass', JSON.stringify(result.errors))
+  const manifest = JSON.parse(await readFile(join(directory, 'manifest.json'), 'utf8'))
+  assert.equal(manifest.logLevel, 'debug')
+  const evidence = await EvidenceReader.open(join(directory, 'evidence'))
+  const text = Buffer.from(await evidence.bytes('logs/worker.jsonl')).toString()
+  const rows = text.trimEnd().split('\n').map(line => {const record = parseLog(line); assert.ok(record); return record})
+  assert.ok(rows.some(record => record.name === 'history.append' && record.severityText === 'debug'))
+  assert.ok(rows.some(record => record.scope === 'control' && record.attributes.executionId))
+  assert.ok(rows.some(record => record.name === 'http.request' && record.attributes.requestId))
+  assert.equal(rows.filter(record => record.name === 'host.closed').length, 2)
+  assert.equal(rows.at(-1)!.name, 'process.stopped')
+  assert.equal(await readFile(join(directory, 'logs/worker.jsonl'), 'utf8'), text)
+})
+
+test('a failing evaluation keeps its diagnostic error and explicit thresholds in the original receipt', async () => {
+  const directory = join(root, 'failed-diagnostics')
+  const result = await runTrial(source, directory, {scenario: witness, input: {mode: 'exercise-error'}, logLevel: 'warn'})
+  assert.equal(result.status, 'error')
+  const evidence = await EvidenceReader.open(join(directory, 'evidence'))
+  const rows = Buffer.from(await evidence.bytes('logs/worker.jsonl')).toString().trimEnd().split('\n').map(line => parseLog(line)!)
+  assert.ok(rows.every(record => record.severityNumber >= 13))
+  assert.ok(rows.some(record => record.name === 'evaluation.phase' && record.attributes.phase === 'exercise' && record.attributes.errorType === 'Error'))
+  assert.equal(JSON.parse(await readFile(join(directory, 'worker-log.json'), 'utf8')).complete, true)
+  const manifest = JSON.parse(await readFile(join(directory, 'manifest.json'), 'utf8'))
+  assert.equal(manifest.logLevel, 'warn')
+})
 
 test('evaluation assembly fixtures compile through the current package contract without credentials', async () => {
   const directory = join(source.directory, 'evals/fixtures')

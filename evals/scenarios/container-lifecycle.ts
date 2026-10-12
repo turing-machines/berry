@@ -14,9 +14,9 @@ export default scenario({id: 'container-lifecycle', version: '1', boundary: 'con
   async run(context) {
     const docker = new ControlledDocker(), vault = new SecretVault(join(context.directory, 'vault')), clock = new SystemClock()
     const path = join(context.directory, 'machine.sqlite')
-    let machine = await compose(path, [], 1)
+    let machine = await compose(path, [], 1, {log: context.log})
     let driver = new ContainerServiceDriver('container', docker, new ComponentAccess(machine, clock, 'container').state, vault, machine.id)
-    let services = new Services(machine.state!, [driver])
+    let services = new Services(machine.state!, [driver], undefined, context.log)
     context.defer('machine', async () => {await services.close(); await machine.close()})
     context.collect('history', async () => context.evidence.save('history.bundle', await machine.export(), 'application/json'))
     const configuration = {image: 'example.com/stack@sha256:' + 'a'.repeat(64)}
@@ -24,9 +24,9 @@ export default scenario({id: 'container-lifecycle', version: '1', boundary: 'con
     const receipt = await services.start('stack', 'container', configuration, true, 'original')
     assert.equal(receipt.status, 'unknown')
     await services.close(); await machine.close()
-    machine = await compose(path, [], 1)
+    machine = await compose(path, [], 1, {log: context.log})
     driver = new ContainerServiceDriver('container', docker, new ComponentAccess(machine, clock, 'container').state, vault, machine.id)
-    services = new Services(machine.state!, [driver])
+    services = new Services(machine.state!, [driver], undefined, context.log)
     await services.open()
     assert.equal((await services.read(receipt.id) as {running: boolean}).running, true)
     assert.equal(docker.created, 1); assert.equal(docker.started, 1); assert.equal(docker.pulled, 1)

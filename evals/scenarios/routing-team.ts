@@ -75,7 +75,7 @@ export default scenario({id:'routing-team',version:'5',boundary:'api',modelMode:
           updates:ready?[{kind:'message',content:{type:'response.completed',response:{id:item.name+'-'+inputs.length,content:{project:item.project,result:computed.at(-1)!}}}}]:[]}
       }}))
     const machine=await compose(join(context.directory,'machine.sqlite'),machine=>{
-      usage=new Usage(machine.state!,machine.revision,budget)
+      usage=new Usage(machine.state!,machine.revision,budget, context.log)
       const catalog=models([provider],{openrouter:process.env.OPENROUTER_API_KEY??'controlled-preflight-no-dispatch'},async(url,init)=>{
         assert.notEqual(context.input.preflight,true,'Controlled preflight cannot dispatch inference')
         const used=await usage.read() as any
@@ -99,8 +99,8 @@ export default scenario({id:'routing-team',version:'5',boundary:'api',modelMode:
           call.signal.throwIfAborted();return {isError:false,content:'released'}}finally{busy.delete(call.id);timeline.push({at:Date.now(),agent:name,callId:call.id,event:'work-ended'})}
       }}}
       return [...catalog.bindings,...tools,...ui.bindings.filter(binding=>!('tool' in binding)),hold,...workers,...native.bindings.filter(binding=>!catalog.bindings.some(b=>b.id===binding.id)&&!tools.some(b=>b.id===binding.id))]
-    },16,{clock,load:hostAgentLoader})
-    const host=new Host(machine,{token:randomBytes(32).toString('hex'),limits:{calls:512,steps:4096,concurrency:16,timeout:600000}},clock)
+    },16,{log: context.log, clock,load:hostAgentLoader})
+    const host=new Host(machine,{token:randomBytes(32).toString('hex'),limits:{calls:512,steps:4096,concurrency:16,timeout:600000}},clock, undefined, undefined, undefined, context.log)
     context.defer('owners',async()=>{for(const gate of gates.values())gate.resolve();await host.close();await communication.observations.close();await ui.close();await machine.close();await code.close()})
     context.collect('evidence',async()=>{await context.evidence.json('results',{phase:starting?'start':'amend',cases,requests,timeline,capacity,caller:'controlled',workers:'controlled code',classifier:'live typesafe/jev-1.13'})
       await context.evidence.json('usage',await usage.read());await context.evidence.save('history.bundle',await machine.export(),'application/json')})

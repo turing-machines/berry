@@ -36,7 +36,7 @@ export default scenario({id: 'client-attachments', version: '1', boundary: 'desk
     await account.send({action: 'signin', email: peer.email, password: peer.state.password}, context.signal)
     const token = randomBytes(32).toString('hex')
     const host = new Host(f.machine, {token, clientOrigin: desktop.origin, entry: f.entry,
-      limits: {calls: 16, steps: 64, concurrency: 2, timeout: 360000}}, clock, [account])
+      limits: {calls: 16, steps: 64, concurrency: 2, timeout: 360000}}, clock, [account], undefined, undefined, context.log)
     context.defer('attachment-host', () => host.close())
     await desktop.run('evals/journeys/client-attachments.ts', context.input, {url: await host.listen(), token})
     assert.equal(f.requests.length, 1)

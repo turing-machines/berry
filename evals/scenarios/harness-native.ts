@@ -36,8 +36,8 @@ export default scenario({id: 'harness-native', version: '4', boundary: 'api', mo
     const path = dirname(executable) + (process.platform === 'win32' ? ';' : ':') + (process.env.PATH ?? '')
     let storage = new MemoryStore()
     const open = async () => {
-      const host = await new HostComponents({workspace: context.workspace, state: join(context.directory, 'machine.sqlite'), environment: {PATH: path,...Object.fromEntries(['SystemRoot','TEMP','TMP','APPDATA','LOCALAPPDATA'].flatMap(name=>process.env[name] ? [[name,process.env[name]!]] : []))}}, undefined, configuration).open()
-      const {machine, assembly} = await openAssembly(storage, bytes, host, {}, fetch, host.code)
+      const host = await new HostComponents({workspace: context.workspace, state: join(context.directory, 'machine.sqlite'), environment: {PATH: path,...Object.fromEntries(['SystemRoot','TEMP','TMP','APPDATA','LOCALAPPDATA'].flatMap(name=>process.env[name] ? [[name,process.env[name]!]] : []))}}, undefined, configuration, undefined, undefined, undefined, context.log).open()
+      const {machine, assembly} = await openAssembly(storage, bytes, host, {}, fetch, host.code, undefined, undefined, undefined, context.log)
       const manager = new ComponentManager(machine.state!, distribution.types.map(type => type.package)), authority = new MachinePermissions(machine.state!)
       const discovery = new HarnessDiscovery(machine, manager, authority, clock, context.workspace, {}, async () => ({sources: [new LocalExecutableSource(context.workspace, {PATH: path}, nativeHome)], unavailable: []}))
       return {host, machine, assembly, discovery}

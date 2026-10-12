@@ -31,7 +31,7 @@ export default scenario({
     const directory = join(context.directory, 'subject'), path = join(directory, 'machine.sqlite')
     await mkdir(join(directory, 'workspace'), {recursive: true})
     await writeFile(join(directory, 'workspace', 'owned.txt'), 'Reset must remove this file.')
-    const memory = new MemoryStore(), seed = await History.open(memory, () => 'startup-stress')
+    const memory = new MemoryStore(), seed = await History.open(memory, () => 'startup-stress', {log: context.log})
     const content = (index: number) => payloadBytes ? `${index}:` + 'x'.repeat(payloadBytes) : 'Exact retained output for startup stress.'
     const ref = address(content(0))
     const outcome = {status: 'completed' as const, content: 'Finished without dispatching a Tool.'}
@@ -55,12 +55,12 @@ export default scenario({
       try { await store.initialize((await Array.fromAsync(memory.read())).map((record, sequence) => ({sequence, record}))) }
       finally { await store.close() }
     } finally { await seed.close() }
-    const begin = performance.now(), history = await History.open(new FileStore(path), () => {throw Error('Lost machine identity')})
+    const begin = performance.now(), history = await History.open(new FileStore(path), () => {throw Error('Lost machine identity')}, {log: context.log})
     const historyMs = performance.now() - begin, commits = history.revision
     context.defer('close history', () => history.close())
     await context.evidence.json('opened', {records, executions, historyMs, commits})
     await context.evidence.save('history', history.exportStream(undefined, {bytes: 500000000, values: 500000}), 'application/vnd.berry.bundle')
-    const replayStart = performance.now(), control = await Control.open(history, new Bindings([]), new SystemClock(), 1)
+    const replayStart = performance.now(), control = await Control.open(history, new Bindings([]), new SystemClock(), 1, context.log)
     const replayMs = performance.now() - replayStart
     context.defer('close control', () => control.close())
     assert.equal(control.executions.length, executions)
@@ -82,9 +82,9 @@ export default scenario({
     const databaseBytes = (await stat(path)).size, reset = new Reset(directory)
     const clock = new SystemClock(), configuration = {token: 'startup-stress-isolated-owner-token',
       limits: {calls: 1, steps: 1, concurrency: 1, timeout: 60000}}
-    const host = new Host(new Machine(control), configuration, clock, [], () => reset.request(control.machineId, control.generation))
+    const host = new Host(new Machine(control), configuration, clock, [], () => reset.request(control.machineId, control.generation), undefined, context.log)
     context.defer('close host', () => host.close())
-    const connection = {url: await host.listen(), token: configuration.token}, api = new Api(connection, fetch)
+    const connection = {url: await host.listen(), token: configuration.token}, api = new Api(connection, fetch, undefined, context.log)
     assert.equal((await api.info(context.signal)).generation, 0)
     const resetTotalStart = performance.now()
     await api.reset(0, context.signal)
@@ -92,7 +92,7 @@ export default scenario({
     const resetStart = performance.now()
     await reset.complete()
     const resetMs = performance.now() - resetStart, emptyStart = performance.now()
-    const empty = await History.open(new FileStore(path), () => {throw Error('Reset lost identity')})
+    const empty = await History.open(new FileStore(path), () => {throw Error('Reset lost identity')}, {log: context.log})
     const emptyOpenMs = performance.now() - emptyStart
     try {
       assert.equal(empty.machineId, 'startup-stress')
@@ -102,8 +102,8 @@ export default scenario({
       assert.equal(reset.pending, false)
       await assert.rejects(stat(join(directory, 'workspace', 'owned.txt')), {code: 'ENOENT'})
     } finally { await empty.close() }
-    const reopened = await History.open(new FileStore(path), () => {throw Error('Missing reset history')})
-    const ready = new Host(new Machine(await Control.open(reopened, new Bindings([]), clock, 1)), configuration, clock)
+    const reopened = await History.open(new FileStore(path), () => {throw Error('Missing reset history')}, {log: context.log})
+    const ready = new Host(new Machine(await Control.open(reopened, new Bindings([]), clock, 1, context.log)), configuration, clock, undefined, undefined, undefined, context.log)
     try {
       await ready.listen(Number(new URL(connection.url).port))
       assert.equal((await api.info(context.signal)).generation, commits)

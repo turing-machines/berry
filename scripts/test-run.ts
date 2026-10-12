@@ -1,0 +1,48 @@
+import {spawn, spawnSync} from 'node:child_process'
+import {mkdir, open} from 'node:fs/promises'
+import {join, resolve} from 'node:path'
+import {randomUUID} from 'node:crypto'
+import type {Readable, Writable} from 'node:stream'
+import {once} from 'node:events'
+import {writeJson} from '../evals/evidence.ts'
+import {Logger} from '../utils/log.ts'
+
+// The invocation, not individual temporary fixtures, owns retained diagnostics.
+// A bounded transcript keeps draining after its cap; logs cannot kill a test.
+export async function runTests(args: string[], environment: NodeJS.ProcessEnv, output: {stdout: Writable; stderr: Writable} = {stdout: process.stdout, stderr: process.stderr}) {
+  const level = environment.BERRY_LOG ?? 'debug'
+  new Logger({sink: {write() {}}, level, timestamp: () => '', monotonic: () => 0})
+  const directory = join(resolve(environment.BERRY_TEST_LOG_ROOT ?? 'artifacts/tests'), new Date().toISOString().replaceAll(':', '-') + '-' + randomUUID())
+  await mkdir(directory, {recursive: true, mode: 0o700})
+  const revision = spawnSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}), status = spawnSync('git', ['status', '--porcelain'], {encoding: 'utf8'})
+  const report = {started: new Date().toISOString(), cwd: process.cwd(), node: process.version, args, level,
+    source: {commit: revision.status === 0 ? revision.stdout.trim() : null, dirty: status.status === 0 ? !!status.stdout : null}}
+  await writeJson(join(directory, 'run.json'), {...report, status: 'running'})
+  output.stderr.write('Test diagnostics: ' + directory + '\n')
+  const childEnvironment: NodeJS.ProcessEnv = {...environment, BERRY_LOG: level, BERRY_TEST_LOG_DIRECTORY: directory}
+  delete childEnvironment.NODE_TEST_CONTEXT
+  const child = spawn(process.execPath, args, {stdio: ['inherit', 'pipe', 'pipe'], env: childEnvironment})
+  let error: string | undefined
+  child.once('error', value => {error = value.message})
+  const exit = new Promise<{code: number | null; signal: string | null}>(resolve => child.once('close', (code, signal) => resolve({code, signal})))
+  const copy = async (source: Readable, name: string, target: Writable) => {
+    const file = await open(join(directory, name), 'wx', 0o600)
+    let received = 0, retained = 0, failure: string | undefined
+    try {
+      for await (const chunk of source) {
+        const bytes = Buffer.from(chunk)
+        received += bytes.length
+        if (!target.write(bytes)) await once(target, 'drain')
+        if (failure || retained >= 32 * 1024 * 1024) continue
+        const part = bytes.subarray(0, 32 * 1024 * 1024 - retained)
+        try {await file.writeFile(part); retained += part.length}
+        catch (error) {failure = String(error)}
+      }
+    } finally {await file.close()}
+    return {received, retained, complete: !failure && retained === received, ...(failure ? {error: failure} : {})}
+  }
+  const [result, stdout, stderr] = await Promise.all([exit, copy(child.stdout!, 'tests.tap', output.stdout), copy(child.stderr!, 'stderr.log', output.stderr)])
+  await writeJson(join(directory, 'run.json'), {...report, finished: new Date().toISOString(),
+    status: !error && result.code === 0 && !result.signal ? 'pass' : 'fail', ...result, ...(error ? {error} : {}), stdout, stderr})
+  return {directory, ...result}
+}

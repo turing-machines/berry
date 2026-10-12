@@ -21,10 +21,10 @@ export default scenario({id: 'public-clients', version: '1', boundary: 'contract
       port: {input: false, output: true, limits: {messages: 16, bytes: 65536, pending: 1}},
       step: ({state, results}) => state === null ? {state: true, consume: [], calls: [{target: 'effect'}]}
         : {state, consume: results.map(item => item.id), calls: [], updates: [{kind: 'message', content: {type: 'response.completed', response: {id: 'answer', content: 'Retained answer'}}}], result: results[0]!.outcome}}]
-    const machine = await compose(join(context.directory, 'machine.sqlite'), bindings, 2, {load: hostAgentLoader})
+    const machine = await compose(join(context.directory, 'machine.sqlite'), bindings, 2, {log: context.log, load: hostAgentLoader})
     const entry = {target: 'finite', permissions: ['effect']}
     await installHostAgent(machine, entry)
-    const token = randomBytes(32).toString('hex'), host = new Host(machine, {entry, token, limits: {calls: 8, steps: 16, concurrency: 1, timeout: 30000}}, new SystemClock())
+    const token = randomBytes(32).toString('hex'), host = new Host(machine, {entry, token, limits: {calls: 8, steps: 16, concurrency: 1, timeout: 30000}}, new SystemClock(), undefined, undefined, undefined, context.log)
     const url = await host.listen()
     context.defer('host', () => host.close())
     context.collect('history', async () => context.evidence.save('history.bundle', await machine.export(), 'application/json'))

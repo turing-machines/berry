@@ -1,9 +1,9 @@
 import {guardWorkload} from './workload.ts'
 import { availableParallelism, tmpdir } from 'node:os'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { spawnSync } from 'node:child_process'
 import {join} from 'node:path'
 import {testFiles} from './test-files.ts'
+import {runTests} from './test-run.ts'
 
 await guardWorkload()
 
@@ -27,8 +27,8 @@ if (cache) environment.NODE_COMPILE_CACHE = cache
 // TAP retains exitCode/signal for a file-level process failure. The default
 // summary can reduce a native crash to the unactionable string "test failed".
 try {
-  const result = spawnSync(process.execPath, ['--test', '--test-reporter=tap', `--test-concurrency=${Math.max(1, Math.min(maximumWorkers, Number(process.env.BERRY_WORKLOAD_WORKERS ?? maximumWorkers), availableParallelism() - 1))}`,
+  const result = await runTests(['--test', '--test-reporter=tap', `--test-concurrency=${Math.max(1, Math.min(maximumWorkers, Number(process.env.BERRY_WORKLOAD_WORKERS ?? maximumWorkers), availableParallelism() - 1))}`,
     ...(shard ? [`--test-shard=${shard}`] : []),
-    ...(selected.length ? selected : testFiles(process.cwd()))], { stdio: 'inherit', env: environment })
-  process.exitCode = result.status ?? 1
+    ...(selected.length ? selected : testFiles(process.cwd()))], environment)
+  process.exitCode = result.code ?? 1
 } finally {if (cache) rmSync(cache, {recursive: true, force: true})}

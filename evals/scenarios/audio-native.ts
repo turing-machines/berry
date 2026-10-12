@@ -111,10 +111,10 @@ export default scenario({
     context.defer('code runtime', () => runtime.close())
     const permissions = recording ? ['microphone.record', 'audio.transcribe', 'read_call', 'send_call'] : ['microphone.capture', 'audio.transcribe']
     const open = async () => {
-      const history = await History.open(new FileStore(path), randomUUID), state = new State(history), usage = new Usage(state, history.revision)
+      const history = await History.open(new FileStore(path), randomUUID, {log: context.log}), state = new State(history), usage = new Usage(state, history.revision, undefined, context.log)
       const catalog = new ModelCatalog([model], [], usage), bindings = new Bindings([...supplier.bindings, ...catalog.bindings])
       const installations = await Installations.open(history, bindings, state)
-      const machine = new Machine(await Control.open(history, bindings, clock, recording ? 4 : 2), installations, state)
+      const machine = new Machine(await Control.open(history, bindings, clock, recording ? 4 : 2, context.log), installations, state)
       if (recording) bindings.prepare(new Communication(machine, clock, permissions).bindings)()
       await installations.bind(compositionLoader(catalog, permissions, runtime))
       return {machine, history, usage}

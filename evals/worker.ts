@@ -7,12 +7,18 @@ import {scenario} from './scenario.ts'
 import type {TrialReport} from './runner.ts'
 import {trajectoryGrader} from './graders/trajectory.ts'
 import {nightlyConnections} from './profile.ts'
+import {Diagnostics, collectLogs} from './diagnostics.ts'
+import {logError} from '../utils/log.ts'
 
 const directory = process.argv[2]!
 const manifest = JSON.parse(await readFile(join(directory, 'manifest.json'), 'utf8'))
 const redactor = new Redactor(credentials(process.env))
+const diagnostics = new Diagnostics(join(directory, 'logs/worker.jsonl'), manifest.logLevel ?? 'debug')
+let logging = true
 const errors: {phase: string; message: string}[] = []
 const log = async (phase: string, error?: unknown) => {
+  if (logging) diagnostics.log.scope('evaluation').emit(error === undefined ? 'info' : 'error', 'evaluation.phase',
+    {phase: phase.split(':')[0], ...(error === undefined ? {} : logError(error))})
   if (phase === 'collecting') process.send?.({phase})
   const record = {at: new Date().toISOString(), phase, ...(error === undefined ? {} : {message: redactor.error(error)})}
   if (error !== undefined) errors.push({phase, message: record.message!})
@@ -51,7 +57,7 @@ try {
     try {
       controller.signal.throwIfAborted()
       await definition.run({directory, workspace, profile, ...(manifest.desktop ? {desktop: manifest.desktop} : {}),
-        ...(manifest.executionProfile ? {executionProfile: manifest.executionProfile} : {}), signal: controller.signal, deadline, input: manifest.input, evidence,
+        ...(manifest.executionProfile ? {executionProfile: manifest.executionProfile} : {}), signal: controller.signal, deadline, input: manifest.input, evidence, log: diagnostics.log,
         collect: (name, action) => collectors.push({name, action}), defer: (name, action) => cleanup.push({name, action})})
     } catch (error) { await log('exercise', error) }
     clearTimeout(timer)
@@ -67,6 +73,9 @@ try {
       catch (error) { await log('cleanup:' + owner.name, error) }
     }
     await evidence.json('trial-errors', errors)
+    logging = false
+    if (!await diagnostics.close()) await evidence.gap('Worker diagnostic output was incomplete')
+    await collectLogs(evidence, join(directory, 'logs/worker.jsonl'), 'logs/worker.jsonl', diagnostics.log.statistics.submitted > 0)
     await evidence.seal()
     await log('grading')
     const assessment = await assess(directory, graders, manifest.source.hash, AbortSignal.timeout(assessmentTimeoutMs), redactor)
@@ -78,7 +87,7 @@ try {
   await log('worker', error)
   report = {id: manifest.id, variant: manifest.variant, status: controller.signal.aborted ? 'interrupted' : 'error',
     elapsedMs: Date.now() - Date.parse(manifest.started), errors}
-} finally { clearTimeout(timer) }
+} finally { clearTimeout(timer); await diagnostics.close() }
 await log('finalized')
 await writeJson(join(directory, 'report.json'), report)
 process.exit(0)

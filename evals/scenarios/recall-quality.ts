@@ -58,8 +58,8 @@ export default scenario({id: 'recall-quality', version: '2', boundary: 'contract
     }
     const inferenceCount = () => requests.filter(row => (row as {url: string}).url.endsWith('/v1/embeddings')).length
     const open = async () => {
-      const host = await new HostComponents(undefined, undefined, assemblyConfiguration(bytes)).open()
-      return {host, ...await openAssembly(storage, bytes, host, {}, send, host.code)}
+      const host = await new HostComponents(undefined, undefined, assemblyConfiguration(bytes), undefined, undefined, undefined, context.log).open()
+      return {host, ...await openAssembly(storage, bytes, host, {}, send, host.code, undefined, undefined, undefined, context.log)}
     }
     let owner = await open()
     context.defer('machine', async () => {await owner.host.close(); await owner.machine.close()})

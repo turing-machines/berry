@@ -5,6 +5,13 @@ below and in `artifacts/platform-logging-2026-10-12/verified.json`.
 
 ## Purpose and boundaries
 
+Tests and evaluations now select `debug` by default through their own owners.
+`npm test` prints its retained TAP/JSONL directory; qualifications keep it under
+their `tests/`. Evaluation evidence includes worker, desktop shell/runtime and
+observer logs, including failed-startup collection. See
+[the harness guide](../evals/README.md#test-and-evaluation-diagnostics) for
+threshold overrides, per-process receipts, bounds and failure interpretation.
+
 Operational diagnostics must explain where platform work spends time, where
 capacity is exhausted, why admission or an operation fails, whether an external
 outcome is uncertain, and which installed artifact produced the observation.

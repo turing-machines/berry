@@ -16,6 +16,7 @@ import {immutable} from '../machine/memory/value.ts'
 import {isObject} from '../utils/object.ts'
 import type {EvaluationProfile} from './profile.ts'
 import {identity} from './nightly/process.ts'
+import {Logger} from '../utils/log.ts'
 
 export type TrialReport = Readonly<{
   id: string
@@ -35,6 +36,7 @@ export type RunOptions = Readonly<{
   input?: Readonly<Record<string, unknown>>
   timeoutMs?: number
   environment?: Readonly<Record<string, string>>
+  logLevel?: string
   // Credentials of the evaluating host that are not given to the trial. They stay in
   // the supervisor and are only searched for in the evidence the trial retained.
   hostSecrets?: readonly string[]
@@ -155,7 +157,9 @@ export async function runTrial(source: Snapshot, directory: string, options: Omi
     options = {...options, environment: {}}
   }
   const secrets = Object.values(options.environment ?? {}), redactor = new Redactor(secrets)
-  const variant = digest(JSON.stringify({source: source.hash, module, input, timeoutMs: hardMs, executionProfile: options.executionProfile ?? null, desktop: options.runtime ? {identity: options.runtime.identity, playwrightVersion: options.runtime.playwrightVersion} : null}))
+  const logLevel = options.logLevel ?? process.env.BERRY_LOG ?? 'debug'
+  new Logger({sink: {write() {}}, level: logLevel, timestamp: () => '', monotonic: () => 0})
+  const variant = digest(JSON.stringify({source: source.hash, module, input, timeoutMs: hardMs, logLevel, executionProfile: options.executionProfile ?? null, desktop: options.runtime ? {identity: options.runtime.identity, playwrightVersion: options.runtime.playwrightVersion} : null}))
   await mkdir(dirname(directory), {recursive: true})
   await mkdir(directory)
   // A desktop trial drives a native Windows application and regrading starts no subject; neither is confined here.
@@ -165,7 +169,7 @@ export async function runTrial(source: Snapshot, directory: string, options: Omi
       ...(ssh ? [ssh.identity.path, ssh.knownHosts.path] : []), ...nativeHarness?.read ?? [], ...(options.browserDirectory ? [options.browserDirectory] : [])], write: [directory, ...nativeHarness?.write ?? []]})
   if (options.requireIsolation && !sandbox && !options.runtime && !reassess) throw new Error('Required Linux evaluation isolation is unavailable')
   const manifest = {id, variant, scenario: module, source: {hash: source.hash, commit: source.commit, directory: source.directory},
-    started: new Date(started).toISOString(), timeoutMs: hardMs, input, isolation: sandbox ? 'filesystem' : 'none', resources,
+    started: new Date(started).toISOString(), timeoutMs: hardMs, input, logLevel, isolation: sandbox ? 'filesystem' : 'none', resources,
     ...(options.executionProfile ? {executionProfile: options.executionProfile} : {}),
     ...(docker ? {docker} : {}),
     ...(ssh ? {ssh} : {}),
@@ -184,18 +188,19 @@ export async function runTrial(source: Snapshot, directory: string, options: Omi
       XDG_CONFIG_HOME: join(profile, 'config'), XDG_CACHE_HOME: join(profile, 'cache'), XDG_DATA_HOME: join(profile, 'data'),
       ...(options.browserDirectory ? {PLAYWRIGHT_BROWSERS_PATH: options.browserDirectory} : {}),
       ...(docker ? {DOCKER_HOST: 'unix://' + docker.socket} : {}),
-      ...options.environment}, silent: true,
+      ...options.environment, BERRY_LOG: logLevel}, silent: true,
     ...(sandbox ? {execPath: sandbox.command, execArgv: [...sandbox.args]} : {execArgv: []}),
   })
-  let closed = false, interrupted = false, workerError: string | undefined, log = '', logBytes = 0
+  let closed = false, interrupted = false, workerError: string | undefined, log = '', logBytes = 0, droppedLines = 0, oversizedLines = 0
   const append = (line: string) => {
     if (logBytes + Buffer.byteLength(line) <= 1_048_576) { log += line; logBytes += Buffer.byteLength(line) }
+    else droppedLines++
   }
   const collector = () => {
     let pending = ''
     return (chunk: Buffer) => {
       pending += chunk.toString()
-      if (pending.length > 131072) { pending = ''; append('[Oversized diagnostic line omitted]\n'); return }
+      if (pending.length > 131072) { pending = ''; oversizedLines++; append('[Oversized diagnostic line omitted]\n'); return }
       let end: number
       while ((end = pending.indexOf('\n')) >= 0) {
         const line = redactor.text(pending.slice(0, end + 1)); pending = pending.slice(end + 1)
@@ -262,6 +267,7 @@ export async function runTrial(source: Snapshot, directory: string, options: Omi
   clearTimeout(timer); clearTimeout(forceTimer); options.signal?.removeEventListener('abort', stop)
   stdout(Buffer.from('\n')); stderr(Buffer.from('\n'))
   await writeFile(join(directory, 'worker.log'), log, {mode: 0o600})
+  await writeJson(join(directory, 'worker-log.json'), {bytes: logBytes, droppedLines, oversizedLines, complete: !droppedLines && !oversizedLines})
   if (options.runtime) for (const name of ['private.json', 'command.json']) {
     await rm(hostPath(win32.join(options.runtime.root, 'trials', id, name)), {force: true})
   }

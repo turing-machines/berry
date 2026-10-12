@@ -24,12 +24,12 @@ export default scenario({id: 'gemini-live', version: '2', boundary: 'contract', 
   async run(context) {
     const key = process.env.GEMINI_API_KEY ?? process.env.GOOGLE_API_KEY
     if (!key) throw new Error('This explicit live evaluation requires GEMINI_API_KEY or GOOGLE_API_KEY')
-    const clock = new SystemClock(), history = await History.open(new FileStore(join(context.directory, 'machine.sqlite')), randomUUID)
+    const clock = new SystemClock(), history = await History.open(new FileStore(join(context.directory, 'machine.sqlite')), randomUUID, {log: context.log})
     const state = new State(history), bindings = new Bindings([]), installations = await Installations.open(history, bindings, state)
-    const control = await Control.open(history, bindings, clock, 3)
+    const control = await Control.open(history, bindings, clock, 3, context.log)
     const machine = new Machine(control, installations, state)
     context.defer('isolated machine', () => machine.close())
-    const usage = new Usage(state, history.revision, '0.05')
+    const usage = new Usage(state, history.revision, '0.05', context.log)
     const component = new GeminiLiveComponent({clock, environment: {}, access: new ComponentAccess(machine, clock, 'gemini-live')})
     context.defer('Gemini credential owner', async () => component.close())
     await component.start()

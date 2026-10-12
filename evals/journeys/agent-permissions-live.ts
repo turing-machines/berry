@@ -13,7 +13,7 @@ import {accountService} from '../fixtures/account-service.ts'
 
 export default async function run(session: DesktopSession, input: {subject: PermissionSubject; budgetUSD: string; model?: PermissionModel; journey?: 'permissions' | 'duplex'}) {
   const packaged = await import(pathToFileURL(join(dirname(process.execPath), '../host/adapters/code/javascript.ts')).href)
-  const f = await permissionConversation(input.subject, session.credential('OPENROUTER_API_KEY'), input.budgetUSD, new packaged.JavaScript(), fetch, input.model)
+  const f = await permissionConversation(input.subject, session.credential('OPENROUTER_API_KEY'), input.budgetUSD, new packaged.JavaScript(), fetch, input.model, session.log)
   let peer: Awaited<ReturnType<typeof accountService>> | undefined, vault: SecretVault | undefined
   let account: CloudAccount | undefined, host: Host | undefined
   const token = randomBytes(32).toString('hex')

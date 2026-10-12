@@ -29,7 +29,7 @@ export default scenario({id: 'video-studio-async', version: '1', boundary: 'desk
     await account.start()
     assert.equal((await account.send({action: 'signin', email: peer.email, password}, context.signal) as {phase: string}).phase, 'connected')
     const token = randomBytes(32).toString('hex'), host = new Host(f.machine, {token, clientOrigin: desktop.origin,
-      limits: {calls: 160, steps: 640, concurrency: 4, timeout: 300000}}, clock, [account])
+      limits: {calls: 160, steps: 640, concurrency: 4, timeout: 300000}}, clock, [account], undefined, undefined, context.log)
     context.defer('video-host', () => host.close())
     await desktop.run('evals/journeys/video-studio-async.ts', {}, {url: await host.listen(), token, sameHost: true})
     await context.evidence.json('work', {media: f.media, notifications: f.notifications, reviews: f.reviews})

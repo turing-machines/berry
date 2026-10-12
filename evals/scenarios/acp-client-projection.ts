@@ -64,7 +64,7 @@ export default scenario({id: 'acp-client-projection', version: '14', boundary: '
       resource = new ACPResource('acp', computer, configuration, context.workspace, new ComponentAccess(machine, clock, 'acp').state,undefined,clock,workspace,machine.retain.bind(machine))
       ui = new UIHost(machine, clock, [htmlRenderer, jsonRenderer])
       return [resource.conversationBinding, ...computer.bindings.filter(item=>item.id==='read_text_file'), ...new Communication(machine, clock, permissions).bindings, ...ui.bindings, ...instanceTools(machine, ui.instanceScope)]
-    }, 4, {clock, load: compositionLoader(new ModelCatalog([]), permissions, code)})
+    }, 4, {log: context.log, clock, load: compositionLoader(new ModelCatalog([]), permissions, code)})
     context.defer('runtime', async () => {await resource.close(); await machine.close(); await ui.close(); await code.close(); await computer.close(); await workspace.close()})
     const root = await machine.prepare(packageBundle(buildComposition([{path: 'conversation.md',
       content: (await readFile(new URL('../../bundles/acp/conversation.md', import.meta.url), 'utf8')).replace('tools:\n','tools:\n  - read_text_file\n')}], 'conversation', [], ['acp.session',...permissions]),
@@ -85,9 +85,9 @@ export default scenario({id: 'acp-client-projection', version: '14', boundary: '
     {id: 'cloud', origin: service.origin, secret: 'BERRY_CLOUD'})
     await account.start()
     context.defer('account', async () => {await account.close(); await vault.close()})
-    const token = randomBytes(32).toString('hex'), host = new Host(machine, {token, entry, executionId, limits, clientOrigin: assets.url}, clock, [ui.resource, account, resource.terminalChannel])
+    const token = randomBytes(32).toString('hex'), host = new Host(machine, {token, entry, executionId, limits, clientOrigin: assets.url}, clock, [ui.resource, account, resource.terminalChannel], undefined, undefined, context.log)
     context.defer('host', () => host.close())
-    const connection = {url: await host.listen(), token}, api = new Api(connection, fetch)
+    const connection = {url: await host.listen(), token}, api = new Api(connection, fetch, undefined, context.log)
     context.collect('history', async signal => {await context.evidence.save('history.bundle', api.export(undefined, signal), 'application/json')})
     const trace = async () => (await readFile(join(home, 'native.log'), 'utf8')).trim().split('\n').map(line => JSON.parse(line))
     context.collect('native', async () => {await context.evidence.json('native-trace', await trace())})

@@ -37,8 +37,8 @@ export default scenario({id: 'recall', version: '2', boundary: 'contract', model
         embedding: text.includes('receipt') ? [0, 1] : [1, 0]})), usage: {prompt_tokens: 7, total_tokens: 7}})
     }
     const open = async () => {
-      const host = await new HostComponents(undefined, undefined, assemblyConfiguration(bytes)).open()
-      return {host, ...await openAssembly(storage, bytes, host, {}, send, host.code)}
+      const host = await new HostComponents(undefined, undefined, assemblyConfiguration(bytes), undefined, undefined, undefined, context.log).open()
+      return {host, ...await openAssembly(storage, bytes, host, {}, send, host.code, undefined, undefined, undefined, context.log)}
     }
     let owner = await open()
     context.defer('machine', async () => {await owner.host.close(); await owner.machine.close()})

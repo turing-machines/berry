@@ -50,7 +50,7 @@ export default scenario({id: 'interaction-observation', version: '1', boundary: 
     load.describe = (...args) => native.describe?.(...args) ?? {}
     load.inspect = (...args) => {assert.ok(native.inspect); return native.inspect(...args)}
     const machine = await compose(join(context.directory, 'machine.sqlite'), machine => {
-      usage = new Usage(machine.state!, machine.revision, budget)
+      usage = new Usage(machine.state!, machine.revision, budget, context.log)
       const catalog = models([new OpenRouterComponent()], {openrouter: process.env.OPENROUTER_API_KEY ?? 'preflight'}, async (url, init) => {
         assert.equal(preflight, false, 'Preflight never invokes a model')
         assert.ok(++count <= 24, 'Finite model request count')
@@ -78,9 +78,9 @@ export default scenario({id: 'interaction-observation', version: '1', boundary: 
         definition: {name: id.replaceAll(/[^a-zA-Z0-9_-]/g, '_'), description: 'Unrelated operation: ' + id},
         async execute() {effects.push(id); throw new Error('Status observation must not perform this operation: ' + id)},
       }}))]
-    }, 4, {clock, load})
+    }, 4, {log: context.log, clock, load})
     const limits = {calls: 96, steps: 256, concurrency: 4, timeout: 600000}
-    const host = new Host(machine, {token: randomBytes(32).toString('hex'), limits}, clock)
+    const host = new Host(machine, {token: randomBytes(32).toString('hex'), limits}, clock, undefined, undefined, undefined, context.log)
     context.defer('owners', async () => {gate.resolve(); await host.close(); await communication.observations.close(); await ui.close(); await machine.close(); await code.close()})
     context.collect('evidence', async () => {
       await context.evidence.json('results', {preflight, model, requests, cases, effects})

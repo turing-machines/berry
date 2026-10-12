@@ -45,19 +45,19 @@ export class MachineDriver {
   async #open() {
     const state = join(this.#context.directory, 'machine.sqlite')
     this.#components = await new HostComponents({workspace: this.#context.workspace, state, environment: {PATH: process.env.PATH ?? ''},
-      ...(process.env.SERPER_API_KEY ? {credentials: [{component: 'serper', name: 'trial.serper', destination: 'search:serper', value: process.env.SERPER_API_KEY}]} : {})}, undefined, assemblyConfiguration(this.#bytes)).open()
+      ...(process.env.SERPER_API_KEY ? {credentials: [{component: 'serper', name: 'trial.serper', destination: 'search:serper', value: process.env.SERPER_API_KEY}]} : {})}, undefined, assemblyConfiguration(this.#bytes), undefined, undefined, undefined, this.#context.log).open()
     const keys = {...(process.env.OPENROUTER_API_KEY ? {openrouter: process.env.OPENROUTER_API_KEY} : {}),
       ...(process.env.ANTHROPIC_API_KEY ? {anthropic: process.env.ANTHROPIC_API_KEY} : {})}
     const resource = this.#components
-    const {machine, assembly} = await openAssembly(state, this.#bytes, resource, keys, fetch, resource.code, undefined, resource.files, this.#context.executionProfile?.budgetUSD)
+    const {machine, assembly} = await openAssembly(state, this.#bytes, resource, keys, fetch, resource.code, undefined, resource.files, this.#context.executionProfile?.budgetUSD, this.#context.log)
     this.#usage = assembly.usage
     try {
       await this.#observeUsage(false)
       const executionId = await startAssembly(machine, assembly, Date.now())
       const token = randomBytes(32).toString('hex')
       this.#host = new Host(machine, {entry: assembly.entry, entrySelection: assembly.entrySelection, startup: assembly.startup, limits: assembly.limits, token,
-        ...(executionId ? {executionId} : {})}, new SystemClock(), resource.channels(machine))
-      this.#api = new Api({url: await this.#host.listen(), token}, fetch, 'poll')
+        ...(executionId ? {executionId} : {})}, new SystemClock(), resource.channels(machine), undefined, undefined, this.#context.log)
+      this.#api = new Api({url: await this.#host.listen(), token}, fetch, 'poll', this.#context.log)
       await this.#observeUsage(false)
       this.#usageObservation = new Observation(() => this.#observeUsage(false), error => {
         if (this.#usageErrors.length < 100) this.#usageErrors.push(String(error))

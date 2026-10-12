@@ -40,7 +40,7 @@ export default scenario({id: 'mail-admission', version: '2', boundary: 'contract
         : {state, calls: [], consume: results.map(item => item.id), result: results[0]!.outcome}}
     const machine = await compose(join(context.directory, 'machine.sqlite'), machine => [driver,
       new Mail(new ComponentAccess(machine, new SystemClock(), 'mail', ['mail']), [provider]).binding], 1,
-    {load: compositionLoader(new ModelCatalog([]), ['mail'], code)})
+    {log: context.log, load: compositionLoader(new ModelCatalog([]), ['mail'], code)})
     context.defer('machine', () => machine.close())
     context.collect('history', async () => {
       await context.evidence.save('history.bundle', await machine.export(), 'application/json')

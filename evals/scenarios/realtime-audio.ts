@@ -30,18 +30,18 @@ export default scenario({id: 'realtime-audio', version: '2', boundary: 'contract
     context.collect('history', async () => {if (history) await context.evidence.save('history.bundle', await history.export(), 'application/json')})
     context.collect('media-observations', async () => {if (services) await context.evidence.json('media-observations', await services.list())})
     const open = async () => {
-      history = await History.open(new FileStore(path), () => randomBytes(16).toString('hex'))
-      const state = new State(history), control = await Control.open(history, new Bindings([]), clock, 2)
+      history = await History.open(new FileStore(path), () => randomBytes(16).toString('hex'), {log: context.log})
+      const state = new State(history), control = await Control.open(history, new Bindings([]), clock, 2, context.log)
       const machine = new Machine(control, undefined, state)
       owner = new WebRTCAudioComponent({clock, environment: {}}, {id: 'rtc', version: 1, selection: {
         package: WebRTCAudioComponent.package, enabled: true, dependencies: {}, configuration: {
           iceServers: [], relay: false, maxSeconds: 60, maxConnections: 2,
         }}})
       owner.start()
-      services = new Services(state, [owner.resource]); await services.open()
+      services = new Services(state, [owner.resource], undefined, context.log); await services.open()
       const token = randomBytes(32).toString('hex')
       host = new Host(machine, {token, limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}, clock,
-        [new RealtimeAudioChannel(services, [owner.resource], clock)])
+        [new RealtimeAudioChannel(services, [owner.resource], clock)], undefined, undefined, context.log)
       return {url: await host.listen(), token, machine: machine.id}
     }
     let address = await open()

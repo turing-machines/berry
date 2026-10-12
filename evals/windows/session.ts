@@ -16,6 +16,8 @@ import {accountService} from '../fixtures/account-service.ts'
 import {History} from '../../machine/history/history.ts'
 import {State} from '../../machine/history/state.ts'
 import {FileStore} from '../../adapters/stores/file.ts'
+import {Diagnostics} from '../diagnostics.ts'
+import type {Logger} from '../../utils/log.ts'
 
 export async function desktopScreenshot(page: Pick<Page, 'screenshot' | 'isClosed'>, signal: AbortSignal, deadline: number,
   retry: (error: Error) => void): Promise<Buffer> {
@@ -33,6 +35,7 @@ export async function desktopScreenshot(page: Pick<Page, 'screenshot' | 'isClose
 export type DesktopConfiguration = {
   runtime: DesktopRuntime; directory: string; source: string; dependencies: string; deadline: number;
   environment: Record<string, string>; evidenceBytes: number
+  logLevel?: string
   observerEnvironment?: Record<string, string>
   executionProfile?: EvaluationProfile
   assembly?: {path: string; budgetUSD: string}
@@ -42,6 +45,8 @@ export type DesktopConfiguration = {
 }
 export class DesktopSession {
   readonly evidence: Evidence
+  readonly log: Logger
+  readonly #logging: Diagnostics
   readonly profile: string
   readonly workspace: string
   readonly signal: AbortSignal
@@ -89,6 +94,8 @@ export class DesktopSession {
     this.#config = config; this.deadline = config.deadline
     this.signal = AbortSignal.any([this.#cancellation.signal, AbortSignal.timeout(Math.max(1, config.deadline - Date.now()))])
     this.profile = join(config.directory, 'profile'); this.workspace = join(this.profile, 'machine/workspace')
+    this.#logging = new Diagnostics(join(this.profile, 'logs/observer.jsonl'), config.logLevel ?? 'debug', 'desktop-evaluation')
+    this.log = this.#logging.log
     this.#redactor = new Redactor([...Object.values(config.environment), ...Object.values(config.observerEnvironment ?? {})])
     this.evidence = new Evidence(join(config.directory, 'evidence'), config.evidenceBytes, this.#redactor)
     this.expect = createRequire(config.runtime.playwright)(config.runtime.playwright).expect
@@ -121,7 +128,7 @@ export class DesktopSession {
       this.#account = await accountService()
       // Configure the trial before its first backend starts, through State's
       // ordinary owner. Sign-in still traverses the real account channel.
-      const history = await History.open(new FileStore(join(this.profile, 'machine/machine.sqlite')), randomUUID)
+      const history = await History.open(new FileStore(join(this.profile, 'machine/machine.sqlite')), randomUUID, {log: this.log})
       try {
         const state = new State(history), saved = await state.get('machine.cloud-account', 'configuration')
         if (saved.value !== null) throw new Error('Expected an unconfigured trial account')
@@ -159,7 +166,7 @@ export class DesktopSession {
       // A native-account witness explicitly borrows that profile. Electron's
       // user-data directory, machine, workspace and other app data stay isolated.
       env: {...environment, ...(options.credentials === false ? {} : this.#config.environment), USERPROFILE: home, HOME: home, APPDATA: join(this.profile, 'roaming'),
-        LOCALAPPDATA: join(this.profile, 'local'), BERRY_SERVER_PORT: '0', ...(this.#hostConfiguration ? {BERRY_HOST_CONFIG: this.#hostConfiguration} : {}),
+        LOCALAPPDATA: join(this.profile, 'local'), BERRY_SERVER_PORT: '0', BERRY_LOG: this.#config.logLevel ?? 'debug', ...(this.#hostConfiguration ? {BERRY_HOST_CONFIG: this.#hostConfiguration} : {}),
         ...(assembly ? {BERRY_MACHINE_CONFIG: assembly, BERRY_BUDGET_USD: explicit?.budgetUSD ?? evaluation!.budgetUSD} : {})}, timeout: Math.min(60000, this.deadline - Date.now())})
     this.#launches++
     // Playwright removes its application dispatcher after an external close.
@@ -180,7 +187,7 @@ export class DesktopSession {
     // desktop. Changing it would select a different browser storage partition.
     this.#clientPort = Number(new URL(this.page.url()).port)
     await this.evidence.json(`launch/${this.#launches}`, {at: Date.now(), url: this.page.url(), profile: this.profile, pid: launchedProcess.pid,
-      artifact: this.#runtime.identity, ...(this.#config.nativeHome ? {nativeHome: home} : {}), ...(options.audio ? {capture: options.audio} : {})})
+      artifact: this.#runtime.identity, logLevel: this.#config.logLevel ?? 'debug', ...(this.#config.nativeHome ? {nativeHome: home} : {}), ...(options.audio ? {capture: options.audio} : {})})
   }
   #observe(page: Page, add: (value: unknown) => void) {
     page.setDefaultTimeout(30000)
@@ -215,7 +222,7 @@ export class DesktopSession {
     await this.page.getByRole('textbox', {name: 'Access token', exact: true}).fill(connection.token)
     await this.page.getByRole('switch', {name: 'Machine runs on this device', exact: true}).setChecked(connection.sameHost === true)
     await this.page.getByRole('button', {name: 'Connect', exact: true}).click()
-    this.#api = new Api(connection, this.#request, 'poll')
+    this.#api = new Api(connection, this.#request, 'poll', this.log)
     if (!(await this.#api.info(this.signal)).resources?.includes('account')) throw new Error('Remote client journeys require an account channel and a verified fixture session')
     await this.expect(this.page.getByRole('button', {name: 'Home', exact: true})).toBeVisible()
   }
@@ -225,7 +232,7 @@ export class DesktopSession {
   async attachLocal(signIn = true) {
     await this.expect(this.page.getByTestId('account-gate').or(this.page.getByRole('button', {name: 'Home', exact: true}))).toBeVisible({timeout: Math.max(1, this.deadline - Date.now())})
     const connection = JSON.parse(await readFile(join(this.profile, 'machine/connection.json'), 'utf8'))
-    const api = new Api(connection, this.#request, 'poll'), info = await api.info(this.signal)
+    const api = new Api(connection, this.#request, 'poll', this.log), info = await api.info(this.signal)
     if (this.#machineId && info.machineId !== this.#machineId) throw new Error('Restart changed the retained machine identity')
     this.#machineId = info.machineId; this.#api = api; this.#accountedApi = api
     if (signIn) {
@@ -321,7 +328,13 @@ export class DesktopSession {
       await this.capture()
     } finally {
       try {await this.close()}
-      finally {await this.#account?.close(); await this.evidence.seal(); await writeFile(join(this.#config.directory, 'finished'), 'closed', {mode: 0o600})}
+      finally {
+        try {await this.#account?.close()}
+        finally {
+          if (!await this.#logging.close()) await this.evidence.gap('Desktop observer diagnostic output was incomplete')
+          await this.evidence.seal(); await writeFile(join(this.#config.directory, 'finished'), 'closed', {mode: 0o600})
+        }
+      }
     }
   }
 }

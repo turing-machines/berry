@@ -36,8 +36,8 @@ export default scenario({id: 'recall-client', version: '1', boundary: 'desktop',
     let storage = new MemoryStore()
     const open = async () => {
       const components = await new HostComponents({workspace: context.workspace, environment: {}, state: join(context.directory, 'machine.sqlite')},
-        undefined, assemblyConfiguration(bytes)).open()
-      try {return {components, ...await openAssembly(storage, bytes, components, {}, send, components.code)}}
+        undefined, assemblyConfiguration(bytes), undefined, undefined, undefined, context.log).open()
+      try {return {components, ...await openAssembly(storage, bytes, components, {}, send, components.code, undefined, undefined, undefined, context.log)}}
       catch (error) {await components.close(); throw error}
     }
     let owner = await open()
@@ -60,7 +60,7 @@ export default scenario({id: 'recall-client', version: '1', boundary: 'desktop',
     assert.equal((await account.read(context.signal) as {origin: string}).origin, peer.origin)
     assert.equal((await account.send({action: 'signin', email: peer.email, password}, context.signal) as {phase: string}).phase, 'connected')
     const token = randomBytes(32).toString('hex'), host = new Host(machine, {token, clientOrigin: desktop.origin,
-      limits: {calls: 256, steps: 1024, concurrency: 4, timeout: 90000}}, clock, channels)
+      limits: {calls: 256, steps: 1024, concurrency: 4, timeout: 90000}}, clock, channels, undefined, undefined, context.log)
     context.defer('host', () => host.close())
     context.collect('requests', async () => context.evidence.json('model-requests', requests))
     context.collect('selections', async () => context.evidence.json('selections', machine.selections))

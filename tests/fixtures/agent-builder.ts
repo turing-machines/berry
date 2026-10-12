@@ -13,6 +13,7 @@ import {setTimeout as delay} from 'node:timers/promises'
 import {modelCalls} from './model-calls.ts'
 import type {Json} from '../../machine/memory/value.ts'
 import type {CodeRuntime} from '../../machine/code.ts'
+import {testLog} from '../diagnostics.ts'
 
 export type Role = 'agent_builder' | 'develop' | 'verify' | 'conclude'
 type Reply = Readonly<{call: string; args?: Json; say?: string}> | Readonly<{answer: Json}>
@@ -33,10 +34,11 @@ let assembly: Promise<Uint8Array> | undefined
 // inference is scripted. This proves the composition's mechanics, never the
 // quality of a model's decisions.
 export async function builderMachine(t: Pick<TestContext, 'after'>, script: Script, options: Readonly<{calls?: number; handoff?: boolean; runtime?: CodeRuntime}> = {}) {
+  const log = testLog()
   const directory = mkdtempSync(join(tmpdir(), 'berry-builder-flow-')), path = join(directory, 'machine.sqlite')
   const workspace = join(directory, 'workspace')
   mkdirSync(workspace, {recursive: true})
-  const host = await new HostComponents({workspace, state: path, environment: {PATH: process.env.PATH ?? '/usr/bin:/bin'}}).open()
+  const host = await new HostComponents({workspace, state: path, environment: {PATH: process.env.PATH ?? '/usr/bin:/bin'}}, undefined, undefined, undefined, undefined, undefined, log).open()
   const rounds: Record<Role, number> = {agent_builder: 0, develop: 0, verify: 0, conclude: 0}
   const seen: {role: Role | 'evaluate'; text: string}[] = []
   let decisions = 0
@@ -91,10 +93,10 @@ export async function builderMachine(t: Pick<TestContext, 'after'>, script: Scri
       if (!request.stream) return Response.json({choices: [{finish_reason, message}], usage})
       return new Response(`data: ${JSON.stringify({id: 'fixture', choices: [{index: 0, delta: message, finish_reason}], usage})}\n\ndata: [DONE]\n\n`,
         {headers: {'content-type': 'text/event-stream'}})
-    }, options.runtime ?? host.code, undefined, host.files)
+    }, options.runtime ?? host.code, undefined, host.files, undefined, log)
   const {machine} = opened
   // The ordinary Host drives accepted work exactly as it does for a served machine.
-  const server = new Host(machine, {limits: opened.assembly.limits, token: 'controlled-builder-flow-owner-token-0000'}, new SystemClock())
+  const server = new Host(machine, {limits: opened.assembly.limits, token: 'controlled-builder-flow-owner-token-0000'}, new SystemClock(), undefined, undefined, undefined, log)
   await server.listen()
   t.after(async () => { await server.close(); await host.close(); rmSync(directory, {recursive: true, force: true}) })
   assert.equal(await startAssembly(machine, opened.assembly, Date.now()), undefined, 'The focused assembly starts no work by itself')
