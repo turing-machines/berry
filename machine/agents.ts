@@ -1,4 +1,5 @@
 import type { Machine } from './machine.ts'
+import {UnavailableBinding} from './control/bindings.ts'
 import type { Clock } from './control/clock.ts'
 import type { Limits } from './control/limits.ts'
 import type { ExecutionView } from './control/execution.ts'
@@ -497,12 +498,17 @@ export class Agents {
   async settings(instanceId: string): Promise<ConversationSettings> {
     const {applied, desired, selection, pending} = await this.#settings(instanceId)
     const installed = desired.installation
-    const inspection = await this.#machine.inspectBundle(installed.package?.$ref ?? installed.composition.$ref, installed.connections)
-    const reason = desired.available ? undefined : desired.reason
+    let reason = desired.available ? undefined : desired.reason
+    let permissions: CompositionRequirements['permissions'] = []
+    try {permissions = (await this.#machine.inspectBundle(installed.package?.$ref ?? installed.composition.$ref, installed.connections)).permissions}
+    catch (error) {
+      if (!(error instanceof UnavailableBinding)) throw error
+      reason ??= error.message
+    }
     const instance = this.instance(instanceId)
     // Discovery lists currently eligible additions. A retained grant which is
     // no longer eligible must still be visible and removable by its owner.
-    const choices = [...inspection.permissions]
+    const choices = [...permissions]
     for (const id of installed.permissions) if (!choices.some(choice => choice.id === id)) {
       const target = installed.bindings.find(target => target.id === id)
       choices.push({id, title: target?.definition.title ?? target?.definition.name ?? id,
