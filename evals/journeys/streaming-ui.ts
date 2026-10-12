@@ -1,3 +1,4 @@
+import {inspectEntryLayout} from './conversation-feed.ts'
 import assert from 'node:assert/strict'
 import {randomBytes} from 'node:crypto'
 import type {DesktopSession} from '../windows/session.ts'
@@ -56,6 +57,7 @@ export default async function run(session:DesktopSession){
     await form.getByRole('button',{name:'Save note',exact:true}).click()
     await expect(form.getByRole('status')).toHaveText('Action completed.')
     assert.deepEqual((await f.machine.state!.get('user','inline-record')).value,{note:'One streamed answer'})
+    await session.evidence.json('entry-layout',await inspectEntryLayout(page))
     await session.evidence.save('submitted.png',await page.screenshot(),'image/png')
     const original=(await f.ui.surfaces.list())[0]!
     await page.reload();await startupView(page)

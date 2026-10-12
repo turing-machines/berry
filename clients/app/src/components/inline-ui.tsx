@@ -10,6 +10,7 @@ import {publicationUnavailable} from '../presentation.ts'
 import {formats} from '../platform/site-support'
 import {Button} from '../ui/button.tsx'
 import {Details} from '../ui/collection.tsx'
+import {FeedContent} from './feed-entry.tsx'
 import {logError} from '../../../../utils/log.ts'
 
 type Response={before:string;after:string;complete:boolean;spec?:Json;renderer?:string;source?:SurfaceReference;unavailable?:string}
@@ -57,16 +58,16 @@ export function InlineUI({api,source,text,provisional,renderSurface,renderText,f
     return()=>{refresh.current=()=>{};clearTimeout(timer);controller.abort()}
   },[api,source.executionId,source.recordId,provisional,unavailable,attempt])
   useEffect(()=>refresh.current(),[text])
-  if(unavailable)return <View style={{gap:8}}><Text style={{color:color.secondary}}>{unavailable}</Text>{fallback}</View>
-  if(error)return <View style={{gap:8}}>{fallback}<Text accessibilityRole="alert" style={{color:color.secondary}}>The interface could not be displayed. Retry loading it or ask the agent to show it again.</Text>
+  if(unavailable)return <FeedContent gap={8}><Text style={{color:color.secondary}}>{unavailable}</Text>{fallback}</FeedContent>
+  if(error)return <FeedContent gap={8}>{fallback}<Text accessibilityRole="alert" style={{color:color.secondary}}>The interface could not be displayed. Retry loading it or ask the agent to show it again.</Text>
     <View style={{alignItems:'flex-start'}}><Button label="Retry interface" onPress={()=>setAttempt(value=>value+1)}/></View>
-    <Details><Text selectable style={{color:color.secondary}}>{error}</Text></Details></View>
-  return <View style={{width:'100%',gap:8}}>
+    <Details><Text selectable style={{color:color.secondary}}>{error}</Text></Details></FeedContent>
+  return <FeedContent gap={8}>
     {!!value?.before && renderText(value.before)}
     {value?.unavailable ? <Text accessibilityLiveRegion="polite" style={{color:color.secondary}}>{value.unavailable}</Text> : value?.source ? renderSurface(value.source,0) : <>
       <Text style={{color:color.secondary}}>{provisional || !value ? 'Preparing interface… Controls become available when the response is complete.' : 'Incomplete interface. Controls are unavailable.'}</Text>
-      {value?.spec && <Preview api={api} spec={value.spec} {...(value.renderer?{renderer:value.renderer}:{})}/>}
+      {value?.spec && <View style={{width:'100%'}}><Preview api={api} spec={value.spec} {...(value.renderer?{renderer:value.renderer}:{})}/></View>}
     </>}
     {!!value?.after && renderText(value.after)}
-  </View>
+  </FeedContent>
 }

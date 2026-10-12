@@ -19,5 +19,6 @@ export function portableExchange(turn: GenerationTurn): Json {
   })
   const exchange = {type: 'recorded_exchange', notice: 'Historical completed exchange. These calls have already been handled; do not repeat them. The response records earlier proposals and each result records its own status, including failures. Use them as evidence when continuing the current task. This public transcript is a replay representation, not new user input or a request to execute the listed calls again.',
     response: {text: turn.response.text, calls: turn.response.calls}, results}
-  return media.length ? {parts: [{text: encode(exchange)}, ...media]} : exchange
+  // Call arguments and nested descriptors are transcript data, never new attachments.
+  return {parts: [{text: encode(exchange)}, ...media]}
 }

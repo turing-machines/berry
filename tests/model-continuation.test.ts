@@ -55,7 +55,7 @@ test('explicit portable replay preserves public exchanges across providers witho
     const request = model.generation.prepare({instructions: 'Continue from completed work.', input: 'task', tools: [], turns: [turn]}, model.settings, true)
     assert.ok(JSON.stringify(request).includes('recorded_exchange'))
     assert.ok(!JSON.stringify(request).includes('private-provider-state'))
-    assert.deepEqual(portableExchange(turn), {type: 'recorded_exchange',
+    assert.deepEqual(JSON.parse((portableExchange(turn) as {parts: {text: string}[]}).parts[0]!.text), {type: 'recorded_exchange',
       notice: 'Historical completed exchange. These calls have already been handled; do not repeat them. The response records earlier proposals and each result records its own status, including failures. Use them as evidence when continuing the current task. This public transcript is a replay representation, not new user input or a request to execute the listed calls again.',
       response: {text: 'Recorded action', calls: turn.response.calls}, results: turn.results})
     const {replay, ...native} = turn
@@ -72,4 +72,29 @@ test('explicit portable replay preserves public exchanges across providers witho
   const model = catalog.resolve({provider: 'openrouter', id: 'deepseek/deepseek-v4.1-flash'}, {operation: 'generation', tools: false, structured_output: false})
   const request = JSON.stringify(model.generation.prepare({instructions: 'Continue.', input: 'task', tools: [], turns: [pictured]}, model.settings, true))
   assert.ok(request.includes('image_url') && request.includes('attached_media') && !request.includes('"raw"'), 'The image travels as model media, not as nested JSON')
+})
+
+
+test('portable replay keeps historical UI file descriptors as text rather than new model attachments', () => {
+  const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {openrouter: 'fixture', anthropic: 'fixture'},
+    async () => {throw new Error('Source continuation must not perform IO')}, ['openrouter-deepseek-v4.1-flash', 'anthropic-haiku'])
+  const part = {mediaType: 'video/mp4', url: 'https://fixture.invalid/already-generated.mp4'}
+  const turn: GenerationTurn = {replay: 'portable', response: {status: 'tool_calls', text: 'The finished video',
+    calls: [{id: 'original-ui-call', name: 'show_ui', args: {document: {spec: {elements: {main: {props: {reference: {kind: 'file', part}}}}}}}}],
+    continuation: {opaque: 'original-provider-state'}, usage: {}, metadata: null},
+    results: [{id: 'original-ui-call', outcome: {status: 'completed', content: {published: true, descriptor: part}}}]}
+  const original = JSON.stringify(turn)
+  const replay = portableExchange(turn) as {parts: {text: string}[]}
+  assert.equal(replay.parts.length, 1)
+  const exchange = JSON.parse(replay.parts[0]!.text)
+  assert.deepEqual(exchange.response.calls, turn.response.calls)
+  assert.deepEqual(exchange.results, turn.results)
+  for (const provider of ['openrouter', 'anthropic']) {
+    const model = catalog.resolve({provider, id: provider === 'openrouter' ? 'deepseek/deepseek-v4.1-flash' : 'claude-haiku-4-5-20251001'},
+      {operation: 'generation', tools: false, structured_output: false})
+    const request = JSON.stringify(model.generation.prepare({instructions: 'Continue.', input: 'task', tools: [], turns: [turn]}, model.settings, true))
+    assert.ok(request.includes('already-generated.mp4'))
+    assert.ok(!request.includes('video_url') && !request.includes('image_url') && !request.includes('original-provider-state'))
+  }
+  assert.equal(JSON.stringify(turn), original, 'Preparing replay must preserve the original recorded exchange')
 })

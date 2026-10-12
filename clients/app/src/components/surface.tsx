@@ -154,7 +154,7 @@ export function Surface({api, source, identity, onInstance, onOpen, autoOpen, co
   const inline=conversation && (input || value?.format==='json-render' || value?.format==='a2ui')
   // A workspace owns its viewport and close action; documents in history retain
   // intrinsic height and explicit opening. Both use the same mount and outbox.
-  return <View style={{width: '100%', minWidth: 0, gap: 10, ...(viewport ? {flex:1,minHeight:0} : inline ? {} : {padding: 12,borderWidth: 1,borderColor: color.border,borderRadius: 12})}}>
+  return <View testID="conversation-surface" style={{width: '100%', minWidth: 0, gap: 10, ...(viewport ? {flex:1,minHeight:0} : {}), ...(viewport || inline ? {} : {padding: 12,borderWidth: 1,borderColor: color.border,borderRadius: 12})}}>
     {!viewport && !inline && !input && !value?.url && <Text style={{color: color.ink, fontWeight: '600'}}>{value?.title ?? 'Published interface'}</Text>}
     {!viewport && !inline && !input && !value?.url && !!value?.fallback && <Text selectable style={{color: color.secondary}}>{value.fallback}</Text>}
     {!inline && !input && value?.instanceId && onInstance && <Button label="Open attached agent instance" icon="chatbubble-ellipses-outline" onPress={() => onInstance(value.instanceId!)} />}

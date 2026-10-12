@@ -2,7 +2,8 @@ import { Text, View } from 'react-native'
 import type { Json } from '../../../../machine/memory/value.ts'
 import { Gallery, type MediaPart } from './attachments.tsx'
 import { useTheme } from '../ui/theme.tsx'
-import type { ReactNode } from 'react'
+import {Fragment, type ReactNode} from 'react'
+import {FeedContent} from './feed-entry.tsx'
 import {type SurfaceReference} from '../../../../machine/ui/content.ts'
 import {messageContent} from '../message-content.ts'
 import type {Api} from '../../../shared/api.ts'
@@ -21,15 +22,15 @@ export function Message({ value, mine, provisional = false, onOpen, renderSurfac
     renderText={text=><Message value={text} mine={false} onOpen={onOpen}/>}
     fallback={<>{!!inline.before && <Message value={inline.before} mine={false} onOpen={onOpen}/>} {!!inline.after && <Message value={inline.after} mine={false} onOpen={onOpen}/>}</>}/>
   const {text, parts, presentation} = messageContent(value, mine)
-  if (presentation && !provisional && renderSurface) return <View style={{width: '100%', gap: 8}}>{presentation.presentation.map((item, index) => 'text' in item
+  if (presentation && !provisional && renderSurface) return <FeedContent gap={8}>{presentation.presentation.map((item, index) => 'text' in item
     ? <Message key={index} value={item.text} mine={false} onOpen={onOpen} />
-    : <View key={index}>{renderSurface!(item, index)}</View>)}</View>
+    : <Fragment key={index}>{renderSurface!(item, index)}</Fragment>)}</FeedContent>
   const media = parts.filter((part): part is MediaPart => !('text' in part))
-  return <View style={{ alignSelf: mine ? 'flex-end' : 'flex-start', maxWidth: '88%', gap: 6, minWidth: media.length ? 230 : 0, opacity: mine && provisional ? 0.72 : 1 }}>
-    {!!text && <View testID="message-bubble" style={{ maxWidth: 640, alignSelf: mine ? 'flex-end' : 'flex-start', borderRadius: 18, ...(mine ? { borderBottomRightRadius: 5 } : { borderBottomLeftRadius: 5 }),
+  return <FeedContent>
+    {!!text && <View testID="message-bubble" style={{ maxWidth: '100%', opacity: mine && provisional ? 0.72 : 1, borderRadius: 18, ...(mine ? { borderBottomLeftRadius: 5 } : { borderBottomRightRadius: 5 }),
       paddingHorizontal: 14, paddingVertical: 9, backgroundColor: mine ? color.bubbleOut : color.bubbleIn }}>
       {mine ? <Text selectable style={{ fontSize: 15, lineHeight: 23, color: color.bubbleOutInk }}>{text}</Text> : <Prose text={text} />}
     </View>}
     {!!media.length && <Gallery parts={media} onOpen={index => onOpen(media, index)} />}
-  </View>
+  </FeedContent>
 }

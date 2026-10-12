@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import type {Page, expect as Expect} from '../../clients/app/node_modules/@playwright/test/index.js'
 import type {Api} from '../../clients/shared/api.ts'
 import {history} from './client-navigation.ts'
+import {inspectEntryLayout} from '../../evals/journeys/conversation-feed.ts'
 
 type Frame = {at: number; top: number; gap: number; id?: string; offset?: number}
 export async function conversationFeedJourney(page: Page, expect: typeof Expect, api: Api,
@@ -65,7 +66,20 @@ export async function conversationFeedJourney(page: Page, expect: typeof Expect,
   await composer.fill('Home retained answer'); await composer.press('Enter')
   await expect(page.getByRole('heading', {name: 'A readable answer'})).toBeVisible()
   const answerBubble = feed.getByTestId('message-bubble').filter({has: page.getByRole('heading', {name: 'A readable answer'})})
-  expect((await answerBubble.boundingBox())!.width).toBeLessThanOrEqual(640)
+  expect((await answerBubble.boundingBox())!.width).toBeLessThanOrEqual((await feed.boundingBox())!.width * .8)
+  await save('text-entry-layout', await inspectEntryLayout(page))
+  const layoutContent = {parts: [{text: 'Shared attachment layout'},
+    {mediaType: 'image/png', filename: 'pixel.png', raw: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg=='},
+    {mediaType: 'text/plain', filename: 'layout.txt', raw: Buffer.from('Shared file layout').toString('base64')}]}
+  await api.sendInput(fixture.home, {id: 'feed-layout', content: layoutContent}, AbortSignal.timeout(15000))
+  await expect(feed.getByTestId('attachment-gallery')).toHaveCount(2)
+  await expect.poll(() => feed.locator('img').evaluateAll(nodes => nodes.every(node => (node as HTMLImageElement).naturalWidth > 0))).toBe(true)
+  for (const width of [1180, 640, 1180]) {
+    await page.setViewportSize({width, height: 900})
+    const layout = await inspectEntryLayout(page)
+    expect(layout.filter(row => row.offsets.some(item => item.kind === 'attachment-gallery')).map(row => row.role).sort()).toEqual(['assistant', 'user'])
+    await save('attachment-entry-layout-' + width, layout)
+  }
   await history(page); await trace()
   await page.getByTestId('instance-' + fixture.long).getByRole('button', {name: /^Open instance of /}).click()
   await expect(page.getByText('Saved answer 899', {exact: false})).toBeVisible()
@@ -204,5 +218,5 @@ export async function conversationFeedJourney(page: Page, expect: typeof Expect,
     && nodes.every(node => getComputedStyle(node).visibility === 'visible')), {timeout: 20000}).toBe(true)
   await bottom()
   return {opening: true, frameStableRestoration: true, reading: true, explicitSend: true, resizing: true,
-    pagination: true, streaming: true, readerReflow: true, readingIntent: true, dynamicDiagrams: true, themedFrames: true, rows}
+    pagination: true, streaming: true, readerReflow: true, readingIntent: true, dynamicDiagrams: true, themedFrames: true, entryLayout: true, rows}
 }

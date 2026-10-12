@@ -1,17 +1,17 @@
 import {metrics} from '../ui/tokens.ts'
 import {useRef, useState, useSyncExternalStore} from 'react'
 import {ActivityIndicator, KeyboardAvoidingView, Platform, Text, View} from 'react-native'
-import {conversationWorking, type Conversation, type MessageView} from '../conversation.ts'
+import {conversationWorking, type Conversation} from '../conversation.ts'
 import {readConversationConfigure, readConversationRestart} from '../../../../machine/ports/settings.ts'
 import type {Environment} from '../platform/contracts.ts'
 import type {Api} from '../../../shared/api.ts'
 import {useTheme} from '../ui/theme.tsx'
-import {setStringAsync} from '../platform/clipboard.ts'
 import {ConversationList} from '../platform/conversation-list'
 import type {ConversationListHandle} from '../platform/conversation-list.types.ts'
 import {messageContent} from '../message-content.ts'
 import {Composer} from './composer.tsx'
 import {Message} from './message.tsx'
+import {FeedEntry} from './feed-entry.tsx'
 import {Progress} from './progress.tsx'
 import {ActivityReport} from './activity-report.tsx'
 import {Surface} from './surface.tsx'
@@ -22,22 +22,6 @@ import {audioInvitation} from '../../../shared/audio.ts'
 import {AudioPanel, AudioInvitation, useAudioConnection} from './audio-panel.tsx'
 
 const day = (at: number) => new Date(at).toLocaleDateString(undefined, {year: 'numeric', month: 'short', day: 'numeric'})
-
-function MessageActions({message}: {message: MessageView}) {
-  const {color} = useTheme(), [result, setResult] = useState('')
-  if (message.role === 'progress' || message.role === 'activity') return null
-  const {text} = messageContent(message.content, message.role === 'user')
-  const copy = async () => {
-    try {
-      setResult(await setStringAsync(text) ? 'Copied' : 'Select the message to copy it.')
-    } catch {setResult('Could not copy. Select the message to copy it.')}
-  }
-  return <View style={{flexDirection: 'row', justifyContent: message.role === 'user' ? 'flex-end' : 'flex-start', alignItems: 'center', gap: 3}}>
-    <Text style={{fontSize: 11, color: color.muted}}>{new Date(message.at).toLocaleTimeString(undefined, {hour: '2-digit', minute: '2-digit'})}</Text>
-    {!!text && <Button label="Copy message" compact icon="copy-outline" onPress={() => {void copy()}} />}
-    {!!result && <Text accessibilityLiveRegion="polite" style={{fontSize: 11, color: color.secondary}}>{result}</Text>}
-  </View>
-}
 
 export function ConversationFeed({conversation, api, environment, onOpen, onInstance, newConversation, manage, readOnly=false}: {
   conversation: Conversation; api: Api; environment: Environment
@@ -69,6 +53,7 @@ export function ConversationFeed({conversation, api, environment, onOpen, onInst
       empty={<ConversationWelcome state={state} conversation={conversation} />}
       renderItem={(message, index) => <View testID="conversation-message" {...{dataSet: {messageId: message.id, position: String(message.position)}}} style={{marginBottom: 8, minWidth: 0}}>
         {(!index || day(state.messages[index - 1]!.at) !== day(message.at)) && <Text style={{textAlign: 'center', color: color.muted, fontSize: 12, marginVertical: 16}}>{day(message.at)}</Text>}
+        <FeedEntry mine={message.role === 'user'} at={message.at} text={message.role === 'user' || message.role === 'assistant' ? messageContent(message.content, message.role === 'user').text : undefined}>
         {message.role === 'progress' ? <Progress lines={message.content} working={working && index === state.messages.length - 1 && !state.preview} />
           : message.role === 'activity' ? <ActivityReport report={message.content} />
           : message.role === 'assistant' && message.source && audioInvitation(message.content) ? <AudioInvitation audio={audio} source={message.source} />
@@ -76,18 +61,18 @@ export function ConversationFeed({conversation, api, environment, onOpen, onInst
             renderSurface={(source, index) => <Surface key={`${state.machineId}/${state.generation}/${message.id}/${index}/${source.surface}/${source.revision}`}
               api={api} source={source} identity={environment.identity} conversation historical={(revisions.get(source.surface) ?? source.revision) > source.revision} onInstance={onInstance} onOpen={onOpen}
               autoOpen={() => conversation.claimPresentation(message.id, index)} />} />}
-        <MessageActions message={message} />
+        </FeedEntry>
       </View>}
       footer={<View style={{gap: 10}}>
         {conversation.hasNewer && <Button label={state.loadingHistory ? 'Loading messages…' : 'Later messages'} disabled={!!state.loadingHistory} icon="arrow-down"
           onPress={() => {list.current?.remember(); void conversation.history('newer')}} />}
         {state.pending && !readConversationConfigure(state.pending.content) && !readConversationRestart(state.pending.content)
-          && !state.messages.some(message => message.id === state.pending!.id) && <View style={{gap: 5, alignItems: 'flex-end'}}>
-          <Message value={state.pending.content} mine provisional onOpen={onOpen} /><Text style={{color: color.muted, fontSize: 11}}>{state.sending ? 'Sending…' : 'Delivery unconfirmed'}</Text>
-        </View>}
-        {!!state.preview && <Message value={state.preview} mine={false} provisional onOpen={onOpen} api={api} source={state.previewSource} renderSurface={() => null} />}
+          && !state.messages.some(message => message.id === state.pending!.id) && <FeedEntry mine status={state.sending ? 'Sending…' : 'Delivery unconfirmed'}>
+          <Message value={state.pending.content} mine provisional onOpen={onOpen} />
+        </FeedEntry>}
+        {!!state.preview && <FeedEntry><Message value={state.preview} mine={false} provisional onOpen={onOpen} api={api} source={state.previewSource} renderSurface={() => null} /></FeedEntry>}
         {state.status === 'offline' && !state.error && <Text style={{color: color.muted, fontSize: 12}}>Connection interrupted. Reconnecting automatically…</Text>}
-        {working && !state.preview && state.messages.at(-1)?.role !== 'progress' && <ActivityIndicator accessibilityLabel="Working" color={color.accent} style={{alignSelf: 'flex-start', padding: 15}} />}
+        {working && !state.preview && state.messages.at(-1)?.role !== 'progress' && <ActivityIndicator accessibilityLabel="Working" color={color.accent} style={{alignSelf: 'flex-end', padding: 15}} />}
         {!!state.error && <View accessibilityRole="alert" style={{backgroundColor: color.notice, borderRadius: 16, padding: 14, gap: 8}}>
           <Text selectable style={{color: color.noticeInk, fontSize: 13}}>{state.error}</Text>
           {state.status === 'offline' && <Button label="Reconnect" onPress={() => {void conversation.connect()}} />}

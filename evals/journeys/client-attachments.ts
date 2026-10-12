@@ -1,3 +1,4 @@
+import {inspectEntryLayout} from './conversation-feed.ts'
 import assert from 'node:assert/strict'
 import {open, writeFile} from 'node:fs/promises'
 import {createReadStream} from 'node:fs'
@@ -68,6 +69,7 @@ export default async function run(session: DesktopSession, input: {movie: string
   await page.reload()
   await page.getByRole('button', {name: 'Switch to assistant', exact: true}).click()
   await expect(page.getByRole('button', {name: 'Open reference.mp4', exact: true})).toBeVisible()
+  await session.evidence.json('entry-layout',await inspectEntryLayout(page))
   assert.equal(uploads, 1, 'Reload, preview and download cannot replay the upload')
   await session.evidence.json('result', {bytes, uploads, restored: true, played: true, equal: true, refused: true, sha256: expected, storage})
 }

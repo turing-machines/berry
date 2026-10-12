@@ -12,7 +12,9 @@
     "tests/client-attachments.test.ts",
     "tests/agent-workspace.test.ts",
     "tests/ui-catalog-retention.test.ts",
-    "tests/client.test.ts"
+    "tests/client.test.ts",
+    "tests/model-continuation.test.ts",
+    "tests/agent-source-update.test.ts"
   ],
   "cases": [
     {

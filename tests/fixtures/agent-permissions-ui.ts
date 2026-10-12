@@ -36,6 +36,12 @@ export async function agentPermissionsUI(page: Page, expect: typeof Expect,
   const feed = main.getByTestId('conversation-history'), card = feed.frameLocator('iframe[title="Website Tool access"]')
   const higgsfield = card.getByRole('checkbox', {name: 'Higgsfield', exact: true})
   await expect(higgsfield).toBeVisible(); await expect(higgsfield).not.toBeChecked()
+  const bubble=feed.getByTestId('message-bubble').filter({has:page.locator('.berry-prose')}).first()
+  const frameBox=(await feed.locator('iframe[title="Website Tool access"]').boundingBox())!
+  const bubbleBox=(await bubble.boundingBox())!
+  expect(Math.abs(frameBox.x+frameBox.width-bubbleBox.x-bubbleBox.width)).toBeLessThanOrEqual(1)
+  expect(frameBox.width).toBeLessThanOrEqual(580)
+  expect(await card.locator('.access-card').evaluate(node=>node.getBoundingClientRect().x)).toBe(0)
   await expect(card.getByRole('heading', {name: 'Tools for this task', exact: true})).toBeVisible()
   await expect(card.getByText('Suggested for this task', {exact: false})).toBeVisible()
   await expect(card.locator('.access-suggestions input[type="checkbox"]')).toHaveCount(2)

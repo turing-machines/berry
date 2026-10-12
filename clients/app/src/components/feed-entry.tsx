@@ -1,0 +1,42 @@
+import {createContext, useContext, useState, type ReactNode} from 'react'
+import {Ionicons} from '@expo/vector-icons'
+import {Pressable, Text, View} from 'react-native'
+import {setStringAsync} from '../platform/clipboard.ts'
+import {useTheme} from '../ui/theme.tsx'
+
+const Alignment = createContext<'flex-start' | 'flex-end'>('flex-start')
+
+// Nested prose, cards and galleries inherit the entry's edge, including previews.
+export function FeedContent({children, gap = 6}: {children: ReactNode; gap?: number}) {
+  const alignItems = useContext(Alignment)
+  return <View style={{width: '100%', minWidth: 0, alignItems, gap}}>{children}</View>
+}
+
+function EntryMetadata({at, text, status}: {at?: number | undefined; text?: string | undefined; status?: string | undefined}) {
+  const {color} = useTheme(), [result, setResult] = useState('')
+  const copy = async () => {
+    try {setResult(await setStringAsync(text!) ? 'Copied' : 'Select the message to copy it.')}
+    catch {setResult('Could not copy. Select the message to copy it.')}
+  }
+  return <View testID="message-metadata" style={{flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 18}}>
+    {at !== undefined && <Text testID="message-time" style={{fontSize: 11, lineHeight: 16, color: color.muted}}>{new Date(at).toLocaleTimeString(undefined, {hour: '2-digit', minute: '2-digit'})}</Text>}
+    {!!status && <Text style={{fontSize: 11, lineHeight: 16, color: color.muted}}>{status}</Text>}
+    {!!text && <Pressable accessibilityRole="button" accessibilityLabel="Copy message" hitSlop={8} onPress={() => {void copy()}}
+      style={({pressed}) => ({width: 18, height: 18, borderRadius: 3, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? color.fill : 'transparent'})}>
+      <Ionicons name="copy-outline" size={13} color={color.muted} />
+    </Pressable>}
+    {!!result && <Text accessibilityLiveRegion="polite" style={{fontSize: 11, lineHeight: 16, color: color.secondary}}>{result}</Text>}
+  </View>
+}
+
+export function FeedEntry({mine = false, at, text, status, children}: {
+  mine?: boolean; at?: number | undefined; text?: string | undefined; status?: string | undefined; children: ReactNode
+}) {
+  const edge = mine ? 'flex-start' : 'flex-end'
+  return <Alignment.Provider value={edge}>
+    <View testID="feed-entry" {...{dataSet: {role: mine ? 'user' : 'assistant'}}} style={{width: '100%', minWidth: 0, alignItems: edge, gap: 4}}>
+      <View testID="message-content" style={{width: '80%', minWidth: 0}}>{children}</View>
+      {(at !== undefined || status) && <EntryMetadata at={at} text={text} status={status} />}
+    </View>
+  </Alignment.Provider>
+}

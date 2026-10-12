@@ -10,7 +10,7 @@ export function Progress({ lines, working }: { lines: readonly string[]; working
   const [open, setOpen] = useState(false)
   const shown = open ? lines : lines.slice(-3)
   const hidden = lines.length - shown.length
-  return <View accessibilityLabel="Progress" style={{ alignSelf: 'stretch', maxWidth: '92%', borderLeftWidth: 2, borderLeftColor: color.faint, paddingLeft: 12, paddingVertical: 4, gap: 4 }}>
+  return <View accessibilityLabel="Progress" style={{ alignSelf: 'stretch', borderLeftWidth: 2, borderLeftColor: color.faint, paddingLeft: 12, paddingVertical: 4, gap: 4 }}>
     {hidden > 0 && <Pressable accessibilityRole="button" onPress={() => setOpen(true)}>
       <Text style={{ color: color.muted, fontSize: 12 }}>{hidden} earlier {hidden === 1 ? 'step' : 'steps'}</Text>
     </Pressable>}
