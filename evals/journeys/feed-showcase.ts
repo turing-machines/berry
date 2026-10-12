@@ -99,7 +99,7 @@ export default async function run(session: DesktopSession) {
     await session.evidence.json('card-revisit',revisit)
     assert.ok(revisit.away && revisit.sameDocument && !revisit.detached,'Returning to a recently viewed card must preserve its live document')
     assert.ok(revisit.samples.length>5 && revisit.samples.every(sample=>Math.abs(sample.height-revisit.height)<1),'A warm card must never shrink to a loading height')
-    assert.ok(revisit.retained<=48 && revisit.hiddenInert,'Retained rows stay bounded, unmeasured and inaccessible')
+    assert.ok(revisit.retained>0 && revisit.retained<=48 && revisit.hiddenInert,'Retained rows stay bounded, unmeasured and inaccessible')
     const before=await feed.evaluate(node=>node.scrollTop),box=await picture.locator.boundingBox();assert.ok(box)
     await page.mouse.move(box.x+box.width/2,box.y+100)
     for(let n=0;n<24;n++){await page.mouse.wheel(0,7.5);await delay(35)}

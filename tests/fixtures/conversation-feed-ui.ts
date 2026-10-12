@@ -113,8 +113,8 @@ export async function conversationFeedJourney(page: Page, expect: typeof Expect,
     }
   }
   const retained = await feed.locator('[data-retained="true"]').count()
-  assert.ok(retained > 0 && retained <= 48, 'Recent row retention is bounded while traversing long history')
   await save('retained-row-count', retained)
+  assert.ok(retained <= 48, 'Recent row retention is bounded while traversing long history')
   await save('precision-wheel', wheelSamples)
   for (const direction of [-1, 1]) {
     const samples = wheelSamples.filter(sample => sample.direction === direction)
