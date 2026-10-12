@@ -1,15 +1,19 @@
 {
-  "description": "Final Tool surface merge corrections: retained unavailable grants, authored permission invocation, desktop handoff and guarded heartbeat publication. The broad 99-file cohort is retained separately; this selection checks affected owners and runs all thirteen packaged Tool surface journeys.",
+  "description": "Tool surface merge corrections: retained unavailable grants, authored permission invocation, installation-relative Computer guidance, desktop handoff and guarded heartbeat publication. Broad regression receipts are retained separately; this selection checks affected owners and runs eleven packaged desktop journeys plus two protocol journeys.",
   "tests": [
     "tests/agent-connection-update.test.ts",
     "tests/agent-permissions-live.test.ts",
     "tests/agent-permissions.test.ts",
     "tests/assistant-permissions.test.ts",
+    "tests/computer.test.ts",
     "tests/conversation-access.test.ts",
     "tests/desktop.test.ts",
     "tests/instance-ui.test.ts",
+    "tests/process-ownership.test.ts",
+    "tests/retained-files.test.ts",
     "tests/workflow-authority.test.ts",
-    "tests/workload-host.test.ts"
+    "tests/workload-host.test.ts",
+    "tests/workspace-files.test.ts"
   ],
   "cases": [
     {
