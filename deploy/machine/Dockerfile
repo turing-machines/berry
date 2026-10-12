@@ -16,10 +16,15 @@ COPY bundles/ ./bundles/
 COPY composition/ ./composition/
 COPY assemblies/ ./assemblies/
 COPY distribution.yaml ./distribution.yaml
+COPY scripts/build-cache.ts scripts/workload.ts ./scripts/
+COPY evals/lease.ts evals/evidence.ts ./evals/
+COPY clients/app/ ./clients/app/
+COPY clients/shared/ ./clients/shared/
 COPY clients/ui-kit/ ./clients/ui-kit/
+RUN npm --prefix clients/app ci --ignore-scripts --no-audit --no-fund
 RUN npm --prefix clients/ui-kit ci --ignore-scripts --no-audit --no-fund
-RUN npm --prefix clients/ui-kit run build
-RUN rm -rf clients
+RUN npm run ui:build
+RUN rm -rf clients scripts evals .build-cache
 
 FROM node:24.21.0-bookworm-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20
 WORKDIR /opt/berry

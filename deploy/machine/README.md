@@ -8,7 +8,10 @@ docker build --file deploy/machine/Dockerfile --iidfile /path/to/image.id .
 
 The Dockerfile pins official Node 24.21.0 base images and uses the locked public
 dependencies. It compiles the native Linux PTY with two build jobs and builds the
-existing UI resource catalog. Its explicit context allowlist excludes private
+existing UI resource catalog through the canonical `ui:build` owner. Its build
+stage includes the shared client sources, their locked dependencies and the
+build owner's cache/lease inputs; those build-only files are removed before the
+runtime stage. Its explicit context allowlist excludes private
 Cloud implementation, credentials, machine data, repository metadata and host
 dependencies. The locked public Cloud client enters through `vendor/`. The resulting content digest,
 not a mutable tag or source commit alone, identifies the deployed artifact.
