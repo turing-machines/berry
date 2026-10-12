@@ -33,7 +33,14 @@ export default async function run(session: DesktopSession) {
   await page.exposeFunction('showcaseBrowserError',(message:string)=>browserErrors.push(message))
   await page.addInitScript(()=>addEventListener('error',event=>{void (window as any).showcaseBrowserError(event.message)}))
   const feed=page.getByTestId('conversation-history')
-  const wheel=async(delta:number)=>{const box=await feed.boundingBox();assert.ok(box);await page.mouse.move(box.x+25,box.y+100);await page.mouse.wheel(0,delta);await delay(300)}
+  const wheel=async(delta:number)=>{
+    const box=await feed.boundingBox();assert.ok(box)
+    const before=await feed.evaluate(node=>({top:node.scrollTop,end:node.scrollHeight-node.clientHeight}))
+    await page.mouse.move(box.x+25,box.y+100);await page.mouse.wheel(0,delta)
+    if(delta<0?before.top>1:before.top<before.end-1)
+      await expect.poll(()=>feed.evaluate(node=>node.scrollTop)).not.toBe(before.top)
+    await delay(150)
+  }
   const top=async()=>{
     await expect(page.getByRole('textbox',{name:'Message',exact:true})).toBeEditable()
     await expect.poll(()=>feed.evaluate(node=>node.scrollHeight-node.clientHeight)).toBeGreaterThan(0)
@@ -47,13 +54,17 @@ export default async function run(session: DesktopSession) {
   const reach=async(locator:Locator)=>{
     for(let n=0;n<60;n++){
       const box=await locator.isVisible()?await locator.boundingBox():null
-      if(box){if(Math.abs(box.y-110)>20){await wheel(box.y-110);continue}return}
+      if(box){if(Math.abs(box.y-110)>20){await wheel(Math.max(-400,Math.min(400,box.y-110)));continue}return}
       await wheel(400)
     }
     throw Error('Showcase entry was not reached: '+locator)
   }
   const card=async(title:string)=>{
-    const locator=feed.locator(`iframe[title="${title}"]`);await reach(locator)
+    // A cold row has no iframe until its publication resolves. Locate the
+    // preceding user message first so the scan cannot skip an opening card.
+    await reach(feed.getByText(title,{exact:true}))
+    const locator=feed.locator(`iframe[title="${title}"]`)
+    await expect(locator).toBeVisible();await reach(locator)
     const frame=await (await locator.elementHandle())!.contentFrame();assert.ok(frame)
     return {locator,frame}
   }
