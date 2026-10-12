@@ -4,7 +4,7 @@ import {DesktopDriver} from '../drivers/desktop.ts'
 export default scenario({id: 'reset-presentation', version: '1', boundary: 'desktop', modelMode: 'none', timeoutMs: 240000, evidenceBytes: 33554432,
   description: 'Expanded groups follow page flow; reset immediately replaces settings with centered Berry progress, handles refusal and opens fresh Home.',
   async run(context) {
-    const desktop = await DesktopDriver.open(context)
+    const desktop = await DesktopDriver.open(context, {credentials: []})
     await desktop.run('evals/journeys/reset-presentation.ts')
   },
   graders: [{id: 'reset-presentation', version: '1', required: true, async assess(evidence) {

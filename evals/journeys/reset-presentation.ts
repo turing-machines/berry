@@ -1,9 +1,21 @@
 import assert from 'node:assert/strict'
 import type {DesktopSession} from '../windows/session.ts'
 import {settings} from '../../tests/fixtures/client-navigation.ts'
+import type {ComponentSnapshot} from '../../machine/components.ts'
+import type {SecretsSnapshot} from '../../machine/secrets.ts'
 
 export default async function run(session: DesktopSession) {
   await session.connectLocal()
+  // Home needs a configured model binding even when the journey sends no input.
+  // An unusable fixture key admits that binding without borrowing credentials.
+  const components = await session.api.resource('components', session.signal) as ComponentSnapshot
+  const secrets = await session.api.resource('secrets', session.signal) as SecretsSnapshot
+  const vault = secrets.stores.find(item => item.id === 'vault')!, router = components.selections.find(item => item.id === 'openrouter')!
+  await session.api.resource('secrets', session.signal, {action: 'create', store: vault.id, identity: vault.identity, revision: vault.revision,
+    name: 'reset-presentation', value: 'unused-controlled-reset-key', uses: ['model:openrouter'], hint: 'Unused reset UI witness'})
+  await session.api.resource('components', session.signal, {id: router.id, version: router.version,
+    selection: {package: router.selection!.package.id, revision: router.selection!.package.revision, enabled: true, configuration: {secret: 'reset-presentation'}}})
+  await session.close(); await session.launch(undefined, {credentials: false}); await session.attachLocal()
   const {page, expect, signal} = session
   const original = await session.api.info(signal)
   const composer = page.getByRole('textbox', {name: 'Message', exact: true})
@@ -83,6 +95,8 @@ export default async function run(session: DesktopSession) {
   await expect(composer).toHaveValue('')
   await expect(page.getByRole('progressbar', {name: 'Resetting machine…', exact: true})).toHaveCount(0)
   assert.equal(posts, 2, 'Exactly one request per explicit reset')
+  const usage = await session.api.resource('usage', signal) as {completed: number; outstanding: number; unknown: number}
+  assert.equal(usage.completed, 0); assert.equal(usage.outstanding, 0); assert.equal(usage.unknown, 0)
   await session.evidence.save('fresh-home.png', await page.screenshot(), 'image/png')
   await session.evidence.json('groups', geometries)
   await session.evidence.json('result', {groupsInFlow: true, responsive: true, cancelPreservesGeneration: true,
