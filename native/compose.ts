@@ -355,8 +355,11 @@ export function composeRoutines(management: ContextManagement, definitions: read
     return {permissions: routine.permissions, binding: presentCalls(routine.binding, declarations,capability,formats)}
   })
   if (captured !== undefined && address(captured) !== version) {
-    const changed = isObject(captured) && Array.isArray(captured.tools) ? captured.tools.find(item => isObject(item)
-      && address(item) !== address(composition.tools.find(target => target.id === item.id))) : undefined
+    const changed = isObject(captured) && Array.isArray(captured.tools) ? captured.tools.find(item => {
+      if (!isObject(item)) return false
+      const current = composition.tools.find(target => target.id === item.id)
+      return current === undefined || address(item) !== address(current)
+    }) : undefined
     throw new UnavailableBinding(isObject(changed) && typeof changed.id === 'string'
       ? 'Installed resource is unavailable or changed: ' + changed.id
       : 'Retained native construction is unavailable or changed')
