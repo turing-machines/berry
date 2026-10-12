@@ -162,3 +162,30 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+  qualified-source:
+    # Cloud reads this source-only reference with its existing read-only key.
+    # Partial/manual checks and PRs can never advance the release channel.
+    needs: [verify, windows]
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.checks == 'all'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: true}
+      - name: Advance qualified machine source without rewriting history
+        env:
+          BERRY_QUALIFIED_SOURCE: ${{ github.sha }}
+        run: |
+          [[ "$BERRY_QUALIFIED_SOURCE" =~ ^[a-f0-9]{40}$ ]]
+          current=$(git ls-remote --exit-code origin refs/heads/main | cut -f 1)
+          if [[ "$current" != "$BERRY_QUALIFIED_SOURCE" ]]; then
+            echo 'A newer main revision exists; this candidate is superseded.'
+            exit 0
+          fi
+          test "$(git rev-parse HEAD)" = "$BERRY_QUALIFIED_SOURCE"
+          # A concurrent newer publisher makes this a non-fast-forward refusal.
+          # Never force the channel backwards and never repeat an uncertain push.
+          git push origin "$BERRY_QUALIFIED_SOURCE:refs/heads/releases/qualified"
+          echo "Qualified machine source: $BERRY_QUALIFIED_SOURCE" >> "$GITHUB_STEP_SUMMARY"

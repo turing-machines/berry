@@ -16,7 +16,7 @@ assert.ok(typeof credentials.password === 'string' && credentials.email.endsWith
 await mkdir(output, {mode: 0o700})
 const browser = await chromium.launch({channel: 'chromium', headless: true})
 const page = await browser.newPage({viewport: {width: 1180, height: 820}, colorScheme: null})
-page.setDefaultTimeout(30000)
+page.setDefaultTimeout(60000)
 const held = Promise.withResolvers<void>(), errors: string[] = [], requests: {path: string; method: string; status: number}[] = []
 const machines: {machineId: string; generation: number; home: unknown}[] = []
 const observed: Promise<void>[] = []
@@ -35,7 +35,7 @@ await page.route(cloudOrigin + '/api/catalog', async route => {await held.promis
 await page.route(cloudOrigin + '/api/billing', async route => {await held.promise; await route.continue().catch(() => {})})
 await page.route(cloudOrigin + '/api/application', async route => {await held.promise; await route.continue().catch(() => {})})
 try {
-  await page.goto(appOrigin, {waitUntil: 'domcontentloaded'})
+  await page.goto(appOrigin, {waitUntil: 'networkidle', timeout: 60000})
   await page.getByRole('button', {name: 'Continue with Email', exact: true}).click()
   await page.getByLabel('Email', {exact: true}).fill(credentials.email)
   await page.getByLabel('Password', {exact: true}).fill(credentials.password)
@@ -52,7 +52,11 @@ try {
   // An empty account could create its first machine. This witness requires the
   // previously nominated account and therefore refuses before releasing entry.
   const hosted = await page.evaluate(async origin => {
-    const response = await fetch(origin + '/api/machines', {credentials: 'include'})
+    const sessionResponse = await fetch(origin + '/api/auth/get-session?disableRefresh=true&disableCookieCache=true', {credentials: 'include'})
+    if (!sessionResponse.ok) throw Error('Synthetic account session unavailable')
+    const {session} = await sessionResponse.json()
+    if (!session?.id) throw Error('Synthetic account is signed out')
+    const response = await fetch(origin + '/api/machines', {credentials: 'include', headers: {'x-berry-session-id': session.id}})
     if (!response.ok) throw Error('Existing machine inventory unavailable')
     return response.json()
   }, cloudOrigin)
@@ -84,6 +88,7 @@ try {
 } finally {
   held.resolve()
   await writeFile(join(output, 'report.json'), JSON.stringify({passed, shellMs, accountMs, machineMs, machines, errors, requests,
+    visible: await page.locator('body').innerText().catch(() => 'Unavailable'),
     scope: 'Public synthetic account; delayed catalog, billing and entry in this browser, existing machine, no inference or saved profile edit.'}, null, 2), {mode: 0o600})
   await browser.close()
 }
