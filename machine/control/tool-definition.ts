@@ -1,7 +1,13 @@
 import { isObject } from '../../utils/object.ts'
 import { encode, type Json } from '../memory/value.ts'
+import {documentValidator, schemaDocument} from './schema-document.ts'
+export {schemaDocument} from './schema-document.ts'
 
 export type Schema = Readonly<{
+  // An independent JSON Schema document, encoded as text so foreign $ref values
+  // never become edges in the machine's retained content graph. type records its
+  // root shape for callers; every original keyword is validated and forwarded.
+  document?: string
   type?: 'string' | 'number' | 'integer' | 'boolean' | 'null' | 'array' | 'object'
   description?: string
   const?: Json
@@ -60,6 +66,14 @@ export function validateDefinition(definition: ToolDefinition): void {
 export function validateSchema(schema: Schema, path = '$', depth = 0): void {
   if (depth > 64) throw new Error(`${path}: Schema exceeds 64 levels`)
   if (!isObject(schema)) throw new Error(`${path}: Unsupported schema type: a schema is an object`)
+  if (schema.document !== undefined) {
+    if (Object.keys(schema).some(key => !['type', 'document'].includes(key)) || typeof schema.document !== 'string')
+      throw new Error(`${path}: A schema document cannot be combined with native constraints`)
+    const original = schemaDocument(schema)
+    if (schema.type !== original.type) throw new Error(`${path}: Schema document root type differs from its declared shape`)
+    documentValidator(schema.document)
+    return
+  }
   // The null type is the string "null"; a null value in its place is the most common mistake here.
   if (schema.type !== undefined && !schemaTypes.includes(schema.type)) {
     throw new Error(`${path}: Unsupported schema type ${JSON.stringify(schema.type) ?? typeof schema.type}; type is one of the strings ${schemaTypes.join(', ')}`)
@@ -98,6 +112,11 @@ export function validateSchema(schema: Schema, path = '$', depth = 0): void {
 }
 
 export function validateValue(value: unknown, schema: Schema, path = '$'): void {
+  if (schema.document !== undefined) {
+    const invalid = documentValidator(schema.document)(value)
+    if (invalid) throw new Error(`${path}: ${invalid}`)
+    return
+  }
   if (Object.hasOwn(schema, 'const') && encode(value) !== encode(schema.const)) throw new Error(`${path}: expected constant ${encode(schema.const)}`)
   if (schema.oneOf) {
     const matches = schema.oneOf.filter(child => { try { validateValue(value, child, path); return true } catch { return false } })

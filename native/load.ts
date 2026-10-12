@@ -56,7 +56,7 @@ export function compositionLoader(management: ContextManagement, catalog: ModelC
   const current = typeof ceiling === 'function' ? ceiling : () => ceiling
   management = contextManagement(management)
   const snapshot = new Map(environment)
-  const load = (...[read, root, permissions, resources, _expected, captures, connections]: Parameters<CompositionLoader>): BoundComposition => {
+  const load = async (...[read, root, permissions, resources, _expected, captures, connections]: Parameters<CompositionLoader>): Promise<BoundComposition> => {
     const granted = Object.freeze([...current()])
     if (new Set(permissions).size !== permissions.length) throw new Error('Duplicate installation permissions')
     const denied = permissions.find(id => !granted.includes(id))
@@ -241,7 +241,8 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
     if (retained.length > 1) throw new UnavailableBinding('Ambiguous retained native construction')
     const ownConnections = selected && Object.fromEntries(source.definition.requirements.filter(name => Object.hasOwn(selected, name)).map(name => [name, selected[name]!]))
     const { routines, bindings: nativeBindings, interfaces: boundInterfaces, readers: boundReaders, capture } = composeRoutines(management, source.routines, catalog, tools,
-      granted, new Map(), scoped, imports, code, {reader, sources: source.sources, interfaces, readers}, environment, retained[0],
+      granted, new Map(), scoped, imports, code, {reader, sources: source.sources, interfaces, readers, selectors: dynamic.selectors,
+        ...(dynamic.catalogs ? {catalogs: dynamic.catalogs} : {})}, environment, retained[0],
       ownConnections && Object.keys(ownConnections).length ? ownConnections : undefined)
     const used = new Set(routines.flatMap(routine => routine.permissions))
     const bindings = [...tools, ...catalog.bindings].filter(binding => used.has(binding.id))

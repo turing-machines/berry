@@ -364,8 +364,8 @@ test('separately granted connection views retain identity when another account i
   const open = async (extra: boolean) => {
     await writeFile(declaration, stringify({capabilities: ['probe', 'mail.personal', 'mcp.docs', 'machine.state.read'],
       packages: {"probe": {version: "1"}, "berry/resend": {version: "3", config: [{id: 'personal', address: 'personal@example.com', secret: 'PERSONAL'},
-        ...(extra ? [{id: 'other', address: 'other@example.com', secret: 'OTHER'}] : [])]}, "berry/mcp": {version: "4", config: {servers: [{id: 'docs', transport: 'http', url: 'https://docs.example.com/mcp', tools: ['read']},
-        ...(extra ? [{id: 'other', transport: 'http', url: 'https://other.example.com/mcp', tools: ['write']}] : [])]}}},
+        ...(extra ? [{id: 'other', address: 'other@example.com', secret: 'OTHER'}] : [])]}, "berry/mcp": {version: "5", config: {servers: [{id: 'docs', transport: 'http', url: 'http://127.0.0.1:1/docs', tools: ['read']},
+        ...(extra ? [{id: 'other', transport: 'http', url: 'http://127.0.0.1:1/other', tools: ['write']}] : [])]}}},
       entry: null, permissions: ['mail.personal', 'mcp.docs', 'machine.state.read'], limits: {calls: 8, steps: 16, concurrency: 2, timeout: 10000}}))
     const bytes = await buildAssembly(declaration)
     const host = await new HostComponents({workspace, state: join(directory, 'state.sqlite'), environment: {},
@@ -388,13 +388,13 @@ test('separately granted connection views retain identity when another account i
   assert.equal(boxes[0]!.id, 'personal'); assert.equal(boxes[0]!.address, 'personal@example.com')
   assert.equal(boxes[0]!.receiving, null); assert.equal(boxes[0]!.sending.maximumTextBytes, 262144)
   assert.match(JSON.stringify(await run('mail.personal', {action: 'read', mailbox: 'personal', id: 'fixture'})), /does not support/)
-  assert.match(JSON.stringify(await run('mail.personal', {action: 'read', mailbox: 'other', id:'fixture'})), /outside this mail capability/)
-  const servers = await run('mcp.docs', {action: 'servers'})
-  assert.ok(!JSON.stringify(servers).includes('other'))
-  assert.match(JSON.stringify(await run('mcp.docs', {action: 'list', server: 'other'})), /outside this MCP capability/)
-  const receiver = await second.prepare(buildComposition([{path: 'read.md', content: '---\nname: read\ndescription: Read explicitly granted state\nlanguage: javascript\ntools: [machine.state.read]\n---\nexport default (_, tools) => tools["machine.state.read"]({key:"fixture"})'}], 'read', [], ['machine.state.read']), ['machine.state.read'])
-  assert.match(JSON.stringify(await run('mail.personal', {action: 'receive', mailbox: 'personal', recipient: {root: receiver, entry: 'read',
-    limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}})), /Recipient exceeds caller resource grants: machine.state.read/)
+  assert.match(JSON.stringify(await run('mail.personal', {action: 'read', mailbox: 'other', id: 'fixture'})), /outside this mail capability/)
+  const foreign = await second.prepare(buildComposition([{path: 'select.md', content: '---\nname: select\ndescription: Refuse a foreign account\nlanguage: javascript\ntools: []\n---\nexport default (_, tools) => tools.load_tool({id: "mcp.docs", operation: "other/write"})'}], 'select'), ['mcp.docs'])
+  const selection = await second.invoke(foreign, 'select', {}, {calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 10000})
+  assert.match(JSON.stringify(await second.run(selection)), /outside the admitted workflow permissions/)
+  const receiver = await second.prepare(buildComposition([{path: 'count.md', content: '---\nname: count\ndescription: Forward an admitted input\nlanguage: javascript\ntools: [machine.state.read]\n---\nexport default (input, tools) => tools["machine.state.read"](input)'}], 'count', [], ['machine.state.read']), ['machine.state.read'])
+  assert.match(JSON.stringify(await run('mail.personal', {action: 'receive', mailbox: 'personal', recipient: {root: receiver, entry: 'count',
+    limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}})), /Recipient exceeds caller resource grants: machine\.state\.read/)
   assert.ok(!second.targets.some(target => ['mail.exchange', 'mcp.gateway', 'mcp.manage'].includes(target.id)), 'Aggregate administrative capabilities were not granted or selected')
   assert.deepEqual(second.targets.find(target => target.id === 'probe'), targetOf(probe))
 })
@@ -505,7 +505,7 @@ test('two accepted agents reuse a scoped mailbox across reopening and refuse rep
   assert.deepEqual(owner.machine.selections.map(item => item.preparation), roots)
   assert.match(JSON.stringify(owner.machine.inspect(completed).outcome), /personal@example.com/)
   await assert.rejects(async () => owner.machine.invoke(roots[0]!, 'inbox_assistant', {action: 'addresses'},
-    {calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 10000}), /Retained Tool reader requires its exact granted implementations: mail\.personal/)
+    {calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 10000}), /Retained Tool reader requires its exact granted implementations.*mail\.personal/)
 })
 
 test('a contributed model provider builds and binds without adding a branch to the assembly or catalog', async t => {

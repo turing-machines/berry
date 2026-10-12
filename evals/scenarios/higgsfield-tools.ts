@@ -16,8 +16,8 @@ import {isObject} from '../../utils/object.ts'
 
 // Finite operator-selected provider probes. The files are an evaluation handoff,
 // not a product queue. Every operation uses ordinary preparation and Control.
-type Probe = {id: string; tool: 'higgsfield.mcp' | "web.download" | "computer.exec"; input: Json; expect?: 'refused'}
-export default scenario({id: 'higgsfield-tools', version: '4', boundary: 'api', modelMode: 'none',
+type Probe = {id: string; tool: 'higgsfield.mcp' | 'web.download' | 'computer.exec'; input: Json; expect?: 'refused'}
+export default scenario({id: 'higgsfield-tools', version: '5', boundary: 'api', modelMode: 'none',
   description: 'Selected real Higgsfield tools through an isolated machine, with original results, retained media and inert restart.',
   timeoutMs: 3600000, evidenceBytes: 536870912,
   async run(context) {
@@ -78,7 +78,7 @@ export default scenario({id: 'higgsfield-tools', version: '4', boundary: 'api', 
     const tools: Probe['tool'][] = ['higgsfield.mcp', "web.download", ...(context.input.localUpload === true ? ["computer.exec" as const] : [])]
     await writeFile(assembly, JSON.stringify({entry: null, permissions: tools,
       capabilities: tools, limits: {calls: 12, steps: 32, concurrency: 1, timeout: 300000},
-      packages: {'berry/vault': {version: '1'}, 'berry/web': {version: '3'}, ...(context.input.localUpload === true ? {'berry/local-computer': {version: '2'}} : {}),
+      packages: {'berry/vault': {version: '1'}, 'berry/web': {version: '3'}, ...(context.input.localUpload === true ? {'berry/local-computer': {version: '3'}} : {}),
         'berry/higgsfield': {version: '2', config: {authorization, authentication: 'cli', tools: []}}}}))
     const driver = await MachineDriver.open(context, assembly)
     const components = await driver.api.resource('components', signal) as ComponentSnapshot
@@ -95,12 +95,12 @@ export default scenario({id: 'higgsfield-tools', version: '4', boundary: 'api', 
     const observation = await driver.api.resource(view.resource, signal) as {connections: {status: string}[]}
     assert.equal(observation.connections[0]?.status, 'ready')
     const prepare = async (tool: Probe['tool']) => {
-      const source = {path: 'probe.md', content: `---\nname: probe\ndescription: Execute one explicitly selected provider probe.\nlanguage: javascript\ntools: [${tool}]\n---\nexport default async function (input, tools) { return tools[${JSON.stringify(tool)}](input) }`}
+      const source = {path: 'probe.md', content: `---\nname: probe\ndescription: Execute one explicitly selected provider probe.\nlanguage: javascript\ntools: [${tool}]\n---\nexport default async function (input, tools) { ${tool === 'higgsfield.mcp' ? `const loaded = await tools.load_tool({id: "higgsfield.mcp", ...(input.operation ? {operation: input.operation} : {}), ...(input.after ? {after: input.after} : {})}); if (input.arguments === undefined) return loaded; return tools[loaded.value.name](input.arguments)` : `return tools[${JSON.stringify(tool)}](input)`} }`}
       const root = await driver.api.admit(buildComposition([source], 'probe', [], [tool]), signal)
       return (await driver.api.prepare(root, [tool], signal)).root
     }
     let mcp = await prepare('higgsfield.mcp')
-    const initialId = await driver.invoke(mcp, 'probe', {action: 'list', server: 'higgsfield', limit: 32}, 'initial-' + randomUUID())
+    const initialId = await driver.invoke(mcp, 'probe', {}, 'initial-' + randomUUID())
     const catalog = await driver.wait(initialId)
     await writeJson(join(context.directory, 'catalog.json'), catalog)
     assert.equal(catalog.outcome?.status, 'completed')
@@ -195,7 +195,7 @@ export default scenario({id: 'higgsfield-tools', version: '4', boundary: 'api', 
       assert.equal('sha256:' + createHash('sha256').update(bytes).digest('hex'), file.sha256)
     }
     await context.evidence.json('result', {probes: probes.map(({probe, execution, passed}) => ({id: probe.id, tool: probe.tool,
-      operation: probe.tool === 'higgsfield.mcp' ? (probe.input as {tool?: string; action: string}).tool ?? (probe.input as {action: string}).action : probe.tool,
+      operation: probe.tool === 'higgsfield.mcp' ? (probe.input as {operation?: string}).operation ?? 'catalog' : probe.tool,
       expectedRefusal: probe.expect === 'refused', execution, passed})), files, restartPreserved: true,
       scope: 'Selected real provider operations and decoded bytes. A passing transport result is not a semantic quality grade, full catalog qualification or a billing invoice.'})
     await delay(20000, undefined, {signal})

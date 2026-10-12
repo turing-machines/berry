@@ -8,11 +8,20 @@ export default async function run(session: DesktopSession) {
   const {page, expect} = session
   const open = async () => {
     await allAgents(page)
-    await page.getByRole('button', {name: 'Open Harness conversation', exact: true}).click()
+    try {await page.getByRole('button', {name: 'Open Harness conversation', exact: true}).click()}
+    catch (error) {
+      const connection=page.getByTestId('machine-connection')
+      if(await connection.count()) {
+        const details=connection.getByRole('button',{name:'Technical details',exact:true})
+        if(await details.count())await details.click()
+        await session.evidence.json('workspace-connection-failure',{text:await connection.innerText()})
+      }
+      throw error
+    }
     await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
   }
   await open()
-  await expect(page.getByText('Sign in to Independent peer',{exact:true}).first()).toBeVisible()
+  await expect(page.getByText('Sign in to Independent peer',{exact:true}).first()).toBeVisible({timeout:30000})
   const question=page.getByRole('button',{name:'Answer question',exact:true})
   if(await question.count())await question.last().click()
   await page.getByRole('button',{name:'Native subscription',exact:true}).click()
@@ -45,7 +54,9 @@ export default async function run(session: DesktopSession) {
   await send('Third', 'Reply 3: Third')
   await send('form')
   await page.getByRole('textbox',{name:'Task title',exact:true}).fill('Reviewed in desktop')
+  await page.getByRole('textbox',{name:'Copies',exact:true}).click()
   await page.getByRole('textbox',{name:'Copies',exact:true}).fill('2')
+  await expect(page.getByRole('textbox',{name:'Copies',exact:true})).toHaveValue('2')
   await page.getByRole('button',{name:'Code',exact:true}).click()
   await expect(page.getByText('Draft saved',{exact:true})).toBeVisible()
   await session.evidence.save('form.png',await page.screenshot(),'image/png')
@@ -58,13 +69,20 @@ export default async function run(session: DesktopSession) {
   await session.evidence.save('host-operations.png',await page.screenshot(),'image/png')
   await send('berry-ui','The native form is ready.')
   const catalog=page.frameLocator('iframe[title="Native catalog form"]')
+  // The retained preview and the live form share a title. Only the live,
+  // connected form accepts edits; a streamed response is not its readiness.
+  await expect(catalog.locator('#ui-root')).toHaveJSProperty('inert',false)
+  await catalog.getByLabel('Native note',{exact:true}).click()
   await catalog.getByLabel('Native note',{exact:true}).fill('Submitted in desktop')
+  await expect(catalog.getByLabel('Native note',{exact:true})).toHaveValue('Submitted in desktop')
   await session.evidence.save('catalog-ui.png',await page.screenshot(),'image/png')
   await catalog.getByRole('button',{name:'Send native note',exact:true}).click()
   await expect(page.getByText('Reply 9: Submitted in desktop',{exact:true})).toBeVisible({timeout:30000})
   await send('berry-a2ui')
   const a2ui=page.frameLocator('iframe[title="Native A2UI form"]')
+  await a2ui.getByLabel('Native note',{exact:true}).click()
   await a2ui.getByLabel('Native note',{exact:true}).fill('Submitted by A2UI')
+  await expect(a2ui.getByLabel('Native note',{exact:true})).toHaveValue('Submitted by A2UI')
   await session.evidence.save('a2ui.png',await page.screenshot(),'image/png')
   await a2ui.getByRole('button',{name:'Send native note',exact:true}).click()
   await expect(page.getByText('Reply 11: Submitted by A2UI',{exact:true})).toBeVisible({timeout:30000})
@@ -74,7 +92,16 @@ export default async function run(session: DesktopSession) {
   await expect(permission).toContainText('Exact proposed content: '+'🍓'.repeat(1500)+' end-of-operation')
   await session.evidence.save('large-permission.png',await page.screenshot(),'image/png')
   await permission.getByRole('button',{name:'Reject once: Do not write',exact:true}).click()
+  // Editing an unsent message rerenders the surrounding conversation. It must
+  // not reload the publication's draft over this just-selected decision.
+  await page.getByRole('textbox',{name:'Message',exact:true}).fill('Unsent draft while reviewing')
+  await expect(permission.getByRole('button',{name:'Reject once: Do not write · Selected',exact:true})).toBeVisible()
+  await page.getByRole('textbox',{name:'Message',exact:true}).fill('')
+  await expect(permission.getByRole('button',{name:'Reject once: Do not write · Selected',exact:true})).toBeVisible()
+  await expect(permission.getByText('Draft saved',{exact:true})).toBeVisible()
   await permission.getByRole('button',{name:'Send answers',exact:true}).click()
+  // The feed mounts a window of messages. The native-continuity grader checks
+  // both retained decisions; here wait for the latest visible response.
   await expect(page.getByText('Permission: no',{exact:true}).last()).toBeVisible({timeout:30000})
   const replies = (await session.historyRecords(instance.id)).filter(record => record.direction === 'output'
     && isObject(record.content) && record.content.type === 'response.completed'

@@ -47,7 +47,7 @@ export type Step = Readonly<{
 // Error messages are bounded recorded diagnostics; implementations must not put
 // credentials or host internals in them. Stacks and exception objects stay local.
 export type StepHandler = (input: StepInput) => Step | Promise<Step>
-export type Binding = Readonly<{ id: string; version: string; port?: PortDefinition }> & (
+export type Binding = Readonly<{ id: string; version: string; selection?: string; port?: PortDefinition }> & (
   | Readonly<{ tool: Tool }>
   | Readonly<{ definition: ToolDefinition; step: StepHandler; resume?: (input: StepInput & Readonly<{ outcome: Outcome }>) => Json | Promise<Json>;
       // Stop the current response in this invocation. Control supplies settled
@@ -65,6 +65,7 @@ export type Binding = Readonly<{ id: string; version: string; port?: PortDefinit
 
 export function targetOf(binding: Binding): Target {
   return { id: binding.id, version: binding.version, kind: 'tool' in binding ? 'tool' : 'step',
+    ...(binding.selection === undefined ? {} : {selection: binding.selection}),
     definition: 'tool' in binding ? binding.tool.definition : binding.definition,
     ...('tool' in binding && binding.tool.delegation !== undefined ? {delegation: binding.tool.delegation} : {}),
     ...(binding.port === undefined ? {} : { port: binding.port }) }

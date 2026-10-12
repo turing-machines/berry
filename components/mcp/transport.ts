@@ -1,69 +1,68 @@
 import type {Transport} from '@modelcontextprotocol/sdk/shared/transport.js'
 import {ReadBuffer, serializeMessage} from '@modelcontextprotocol/sdk/shared/stdio.js'
 import type {JSONRPCMessage} from '@modelcontextprotocol/sdk/types.js'
-import type {ProcessExecutor, ProcessHandle, Launch} from '../../machine/computer.ts'
-import type {Environment} from '../../machine/secrets.ts'
+import type {ServiceIOUse} from '../../machine/services.ts'
+import {isObject} from '../../utils/object.ts'
 
-// Official SDK framing over the same owned process used by exec and services.
-// Neither this transport nor a remote MCP server acquires a second spawn path.
+// The existing service owns the process and its exact IO. This adapter owns
+// only MCP framing and protocol lifetime; it has no launch or restart loop.
 export class ProcessTransport implements Transport {
   onmessage?: NonNullable<Transport['onmessage']>
   onerror?: NonNullable<Transport['onerror']>
   onclose?: NonNullable<Transport['onclose']>
-  readonly #computer: ProcessExecutor
-  readonly #launch: Launch
-  readonly #environment: Environment
-  readonly #admission: AbortSignal
+  readonly #acquire: (signal: AbortSignal) => Promise<ServiceIOUse>
   readonly #lifetime = new AbortController()
-  #process: ProcessHandle | undefined
+  #lease: ServiceIOUse | undefined
   #reading: Promise<void> | undefined
   #starting: Promise<void> | undefined
   #closing: Promise<void> | undefined
+  #ended = false
 
-  constructor(computer: ProcessExecutor, launch: Launch, environment: Environment, signal: AbortSignal) {
-    this.#computer = computer; this.#launch = launch; this.#environment = environment; this.#admission = signal
-  }
+  constructor(acquire: (signal: AbortSignal) => Promise<ServiceIOUse>) {this.#acquire = acquire}
   start(): Promise<void> {
     if (this.#starting || this.#closing) return Promise.reject(new Error('MCP transport already started or closed'))
     return this.#starting = this.#start()
   }
   async #start(): Promise<void> {
-    const signal = AbortSignal.any([this.#admission, this.#lifetime.signal])
+    const lease = this.#lease = await this.#acquire(this.#lifetime.signal)
+    const signal = AbortSignal.any([lease.signal, this.#lifetime.signal]), buffer = new ReadBuffer({maxBufferSize: 1048576})
     signal.throwIfAborted()
-    this.#process = await this.#computer.start(this.#launch, this.#environment, undefined, signal)
-    await this.#process.ready
-    signal.throwIfAborted()
-    const process = this.#process, buffer = new ReadBuffer({maxBufferSize: 1048576})
     this.#reading = (async () => {
       let cursor = 0
       try {
         for (;;) {
-          const page = await process.observe(cursor, 30000, this.#lifetime.signal)
-          buffer.append(Buffer.from(page.stdout))
+          const page = await lease.io.read(signal, cursor)
+          if (!isObject(page.content) || typeof page.content.stdout !== 'string') throw new Error('Process service does not provide stdout observations')
+          buffer.append(Buffer.from(page.content.stdout))
           for (let message = buffer.readMessage(); message; message = buffer.readMessage()) this.onmessage?.(message)
           cursor = page.cursor
-          await process.discard(cursor)
-          if (page.state === 'exited' && !page.more) break
+          await lease.io.acknowledge(cursor)
+          if (page.closed) break
         }
       } catch (error) {
-        if (!this.#lifetime.signal.aborted) this.onerror?.(new Error('MCP process transport failed', {cause: error}))
-      } finally {
-        try {await process.stop(); await process.done.catch(() => {})}
-        catch {this.onerror?.(new Error('MCP process cleanup could not be confirmed'))}
-        finally {this.onclose?.()}
-      }
+        if (!signal.aborted) this.onerror?.(new Error('MCP process transport failed', {cause: error}))
+      } finally {this.#ended = true; this.onclose?.()}
     })()
   }
   async send(message: JSONRPCMessage): Promise<void> {
-    if (!this.#process || this.#closing) throw new Error('MCP transport is not open')
-    await this.#process.write(serializeMessage(message), false, this.#lifetime.signal)
+    if (!this.#lease || this.#closing || this.#ended) throw new Error('MCP transport is not open')
+    await this.#lease.io.write(serializeMessage(message), false, this.#lifetime.signal)
   }
   close(): Promise<void> {
     return this.#closing ??= (async () => {
-      this.#lifetime.abort()
       await this.#starting?.catch(() => {})
-      if (this.#process) {await this.#process.stop(); await this.#process.done.catch(() => {})}
-      await this.#reading
+      const lease = this.#lease
+      try {
+        if (lease && !this.#ended && !lease.signal.aborted) {
+          // MCP recommends EOF first. A bounded grace period precedes the
+          // process driver's existing terminate/kill and cleanup confirmation.
+          await lease.io.write('', true, AbortSignal.timeout(1500)).catch(() => {})
+          let timer: ReturnType<typeof setTimeout> | undefined
+          try {await Promise.race([lease.done?.catch(() => {}), new Promise<void>(resolve => {timer = setTimeout(resolve, 1500)})].filter(Boolean))}
+          finally {if (timer) clearTimeout(timer)}
+        }
+        await lease?.close()
+      } finally {this.#lifetime.abort(); await this.#reading}
     })()
   }
 }

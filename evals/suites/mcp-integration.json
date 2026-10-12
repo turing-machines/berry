@@ -1,0 +1,68 @@
+{
+  "description": "MCP integration with the current platform Tool names: resident lifecycle, exclusive process IO, retained schemas, nested workflow grants, silent async receipts and direct model selection. Controlled peers; no user profile or paid inference.",
+  "tests": [
+    "tests/mcp.test.ts",
+    "tests/mcp-recovery.test.ts",
+    "tests/services.test.ts",
+    "tests/services-resident.test.ts",
+    "tests/service-connections.test.ts",
+    "tests/service-opening-ownership.test.ts",
+    "tests/process-ownership.test.ts",
+    "tests/process-launch-ownership.test.ts",
+    "tests/component-contracts.test.ts",
+    "tests/component-process-dependencies.test.ts",
+    "tests/components.test.ts",
+    "tests/component-rejection-lifetime.test.ts",
+    "tests/package-manifest.test.ts",
+    "tests/higgsfield.test.ts",
+    "tests/oauth.test.ts",
+    "tests/content-loading.test.ts",
+    "tests/agent-source-update.test.ts",
+    "tests/routine-async.test.ts",
+    "tests/resource-call-journey.test.ts",
+    "tests/solution-tooling.test.ts",
+    "tests/tool-usage.test.ts",
+    "tests/usage.test.ts",
+    "tests/schema-document.test.ts",
+    "tests/anthropic-dialect.test.ts",
+    "tests/anthropic-output.test.ts",
+    "tests/context-memory.test.ts",
+    "tests/context-projection.test.ts",
+    "tests/context-compaction.test.ts",
+    "tests/installations.test.ts",
+    "tests/pending-installations.test.ts",
+    "tests/composition-imports.test.ts",
+    "tests/delegated-authority.test.ts",
+    "tests/workflow-authority.test.ts",
+    "tests/acp.test.ts",
+    "tests/invocation-context.test.ts",
+    "tests/resources.test.ts",
+    "tests/video-studio-higgsfield.test.ts",
+    "tests/video-studio-restoration.test.ts",
+    "tests/ui-authority.test.ts",
+    "tests/ui-response.test.ts",
+    "tests/ui-catalog-retention.test.ts",
+    "tests/client.test.ts",
+    "tests/message-content.test.ts",
+    "tests/communication.test.ts",
+    "tests/computer-resource.test.ts",
+    "tests/host-computer.test.ts",
+    "tests/harness-discovery.test.ts",
+    "tests/runtime-compatibility.test.ts",
+    "tests/request-configuration.test.ts"
+  ],
+  "cases": [
+    {
+      "scenario": "evals/scenarios/mcp-connections.ts"
+    },
+    {
+      "scenario": "evals/scenarios/resource-discovery.ts"
+    },
+    {
+      "scenario": "evals/scenarios/acp-conversation.ts"
+    },
+    {
+      "scenario": "evals/scenarios/agent-permissions.ts"
+    }
+  ]
+}

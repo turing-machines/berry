@@ -30,18 +30,18 @@ for await (const line of input) {
   else {process.stdout.write(JSON.stringify({jsonrpc: '2.0', id: message.id, error: {code: -32601, message: 'Unknown method'}}) + '\\n'); continue;}
   process.stdout.write(JSON.stringify({jsonrpc: '2.0', id: message.id, result}) + '\\n');
 }`
-const entry = `import {Component, MCPConnections, computerResource} from './berry-sdk.mjs';
+const entry = `import {Component, MCPConnections} from './berry-sdk.mjs';
 import {fileURLToPath} from 'node:url';
 export default class Solution extends Component {
   constructor(host, record, dependencies) {
-    super(record.id, [...dependencies.values()]); this.host = host;
+    super(record.id, [...dependencies.values()]); this.host = host; this.recordVersion = record.version;
     this.computer = dependencies.get('computer');
   }
-  start(context) {
-    this.client = new MCPConnections({component: this.id}, {servers: [{id: 'helper', transport: 'stdio', command: process.execPath,
-      args: [fileURLToPath(new URL('./server.mjs', import.meta.url))], tools: ['process']}]}, computerResource(context, this.computer), this.host.secrets, fetch, this.host.access);
-    const operation = this.client.tool;
-    return {bindings: [{id: 'solution.run', version: 'solution-operation', tool: {
+  start() {
+    this.client = new MCPConnections({component: this.id, componentVersion: this.recordVersion}, {servers: [{id: 'helper', transport: 'stdio', command: process.execPath,
+      args: [fileURLToPath(new URL('./server.mjs', import.meta.url))], tools: ['process']}]}, this.host.services, this.host.secrets, fetch, this.host.access);
+    const operation = this.client.scope('solution.helper', ['helper']).tool.catalog;
+    return {channels: [this.client.channel(this.host.clock)], bindings: [{id: 'solution.run', version: 'solution-operation', tool: {
       definition: {name: 'solution.run', description: 'Invoke the packaged solution helper', input: {type: 'object', properties: {value: {type: 'string'}}, required: ['value'], additionalProperties: false}},
       metering: {descriptor: {currency: 'USD', source: 'Controlled solution tariff, no real charge', observed_at: '2026-10-09', rates: {jobs: '0.1'}},
         estimate: () => ({jobs: '1'}), measure: result => {
@@ -49,10 +49,8 @@ export default class Solution extends Component {
           return {quantities: {jobs: receipt.units}, evidence: receipt};
         }},
       execute: async (input, call) => {
-        const listed = await operation.execute({action: 'list', server: 'helper'}, call);
-        if (listed.isError) return listed;
-        const catalog = JSON.parse(listed.content.parts[0].text).catalog;
-        return operation.execute({action: 'call', server: 'helper', catalog, tool: 'process', arguments: JSON.stringify(input)}, call);
+        const selected = operation.list().find(tool => tool.name === 'helper/process');
+        return operation.resolve(selected.selection, selected.definition).execute(input, call);
       }
     }}]};
   }
@@ -63,7 +61,7 @@ test('a solution delivers its MCP helper and dependency through exact packages, 
   const directory = await mkdtemp(join(tmpdir(), 'berry-solution-tooling-')), workspace = join(directory, 'workspace'), state = join(directory, 'state.sqlite')
   await mkdir(workspace)
   const declaration = join(directory, 'assembly.yaml')
-  await writeFile(declaration, stringify({capabilities: ['machine.state.read'], packages: {"berry/local-computer": {version: "2"}}, entry: null,
+  await writeFile(declaration, stringify({capabilities: ['machine.state.read'], packages: {"berry/local-computer": {version: "3"}}, entry: null,
     permissions: ['machine.state.read'], limits: {calls: 8, steps: 16, concurrency: 2, timeout: 15000}}))
   const assembly = await buildAssembly(declaration)
   const open = async () => {

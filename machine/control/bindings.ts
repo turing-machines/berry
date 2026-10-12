@@ -24,7 +24,15 @@ export class Bindings {
   has(id: string): boolean { return this.#selected.has(id) }
   get(target: string | Target): Configured | undefined {
     const key = typeof target === 'string' ? this.#selected.get(target) : address(target)
-    return key === undefined ? undefined : this.#bindings.get(key)
+    const known = key === undefined ? undefined : this.#bindings.get(key)
+    if (known || typeof target === 'string' || target.selection === undefined) return known
+    const owner = this.get(target.id)
+    if (!owner || owner.target.version !== target.version || target.kind !== 'tool' || !('tool' in owner.implementation)) return undefined
+    const tool = owner.implementation.tool.catalog?.resolve(target.selection, target.definition)
+    if (!tool) return undefined
+    const binding = {id: target.id, version: target.version, selection: target.selection, ...(owner.target.port ? {port: owner.target.port} : {}), tool}
+    if (address(targetOf(binding)) !== address(target)) throw new Error('Tool selection changed its captured Target')
+    return new Bindings([binding]).get(target)
   }
   get targets(): readonly Target[] { return this.#targets ??= Object.freeze([...this.#selected.values()].map(key => this.#bindings.get(key)!.target)) }
   get implementations(): readonly Binding[] { return [...this.#selected.values()].map(key => this.#bindings.get(key)!.implementation) }
@@ -38,12 +46,13 @@ export class Bindings {
       names.add(binding.id)
       const target = immutable(targetOf(binding))
       const key = address(target)
+      if (target.selection !== undefined && (target.kind !== 'tool' || typeof target.selection !== 'string' || !target.selection || target.selection.length > 4096)) throw new Error('Invalid Tool selection')
       validateDefinition(target.definition)
       if (target.delegation !== undefined) validateDelegation(target.delegation)
       if (target.port) validatePort(target.port)
       const previous = this.#bindings.get(key)
       if (!retained && this.#selected.has(binding.id) && this.#selected.get(binding.id) !== key) throw new Error('Configured binding identity cannot change')
-      const common = { id: target.id, version: target.version, ...(target.port ? { port: target.port } : {}) }
+      const common = { id: target.id, version: target.version, ...(target.selection === undefined ? {} : {selection: target.selection}), ...(target.port ? { port: target.port } : {}) }
       // Pin the callable surface without freezing a stateful host adapter.
       const implementation: Binding = 'tool' in binding
         ? Object.freeze({ ...common, tool: Object.freeze({ definition: target.definition, execute: binding.tool.execute.bind(binding.tool),
@@ -53,6 +62,7 @@ export class Bindings {
             ...(binding.tool.content.retained ? {retained:Object.freeze(binding.tool.content.retained.map(content=>Object.freeze({root:content.root,get:content.get.bind(content)})))} : {})})} : {}),
           ...(binding.tool.metering ? {metering: Object.freeze({descriptor: immutable(binding.tool.metering.descriptor),
             estimate: binding.tool.metering.estimate.bind(binding.tool.metering), measure: binding.tool.metering.measure.bind(binding.tool.metering)})} : {}),
+          ...(binding.tool.catalog ? {catalog: Object.freeze({list: binding.tool.catalog.list.bind(binding.tool.catalog), resolve: binding.tool.catalog.resolve.bind(binding.tool.catalog)})} : {}),
           ...(binding.tool.observe ? {observe: binding.tool.observe.bind(binding.tool)} : {}),
           ...(binding.tool.recover ? {recover: binding.tool.recover.bind(binding.tool)} : {}) }) })
         : Object.freeze({ ...common, definition: target.definition, step: binding.step.bind(binding),

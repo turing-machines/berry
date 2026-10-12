@@ -192,10 +192,9 @@ for await (const line of createInterface({input: process.stdin})) {
       };
       const schema = await invoke({id});
       if (!schema) {update('Resource access refused'); result(prompt,{stopReason:'end_turn'}); continue;}
-      const listed = await invoke({id, arguments:JSON.stringify({action:'list',server:'remote'})});
-      if (!listed || listed.isError) {update('Resource unavailable'); result(prompt,{stopReason:'end_turn'}); continue;}
-      const catalog = JSON.parse(listed.parts[0].text).catalog;
-      const effect = await invoke({id, arguments:JSON.stringify({action:'call',server:'remote',catalog,tool:'effect',arguments:'{}'})});
+      const selected = await invoke({id, operation:'remote/effect'});
+      if (!selected?.value?.name) {update('Resource unavailable'); result(prompt,{stopReason:'end_turn'}); continue;}
+      const effect = await invoke({id, operation:'remote/effect', arguments:'{}'});
       update(effect && !effect.isError ? 'Connected resource: ' + effect.parts[0].text : 'Resource call refused');
       result(prompt,{stopReason:'end_turn'});
     } else if(text==='berry-tool') {

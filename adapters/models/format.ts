@@ -1,7 +1,7 @@
 import { hasKeys, isObject } from '../../utils/object.ts'
 import { encode, type Json } from '../../machine/memory/value.ts'
 import { modelJson } from './json-text.ts'
-import { validateValue, type Schema, type ToolDefinition } from '../../machine/control/tool-definition.ts'
+import { schemaDocument, validateValue, type Schema, type ToolDefinition } from '../../machine/control/tool-definition.ts'
 import type { GenerationResult, GenerationObservation, CallNotification } from '../../machine/models/generation.ts'
 import { readContent } from '../../machine/ports/content.ts'
 import {mediaEvidence} from '../../machine/context/evidence.ts'
@@ -28,7 +28,7 @@ export function callNotification(notification: CallNotification): Json {
 // Both HTTP protocols require object-shaped tool arguments and JSON output.
 // These envelopes are reversible transport forms, not routine parameters.
 export function toolSchema(tool: ToolDefinition): Schema {
-  return tool.input?.type === 'object' ? tool.input : { type: 'object', properties: { input: tool.input ?? {} },
+  return tool.input?.type === 'object' ? schemaDocument(tool.input) : { type: 'object', properties: { input: tool.input ? schemaDocument(tool.input) : {} },
     required: tool.input === undefined ? [] : ['input'], additionalProperties: false }
 }
 
@@ -58,11 +58,11 @@ export function toolCall(id: string, name: string, tools: readonly ToolDefinitio
 }
 
 export function outputSchema(schema: Schema): Schema {
-  return schema.type === 'object' ? schema : { type: 'object', properties: { result: schema }, required: ['result'], additionalProperties: false }
+  return schema.type === 'object' ? schemaDocument(schema) : { type: 'object', properties: { result: schemaDocument(schema) }, required: ['result'], additionalProperties: false }
 }
 
 export function outputInstructions(instructions: string, schema?: Schema): string {
-  return schema === undefined ? instructions : `${instructions}\n\nFinal response format: return only JSON matching this schema, without Markdown or commentary. This format applies to the final answer; use offered tools normally when needed.\n${encode(schema)}`
+  return schema === undefined ? instructions : `${instructions}\n\nFinal response format: return only JSON matching this schema, without Markdown or commentary. This format applies to the final answer; use offered tools normally when needed.\n${encode(schemaDocument(schema))}`
 }
 
 export function outputText(text: string, schema: Schema): string {

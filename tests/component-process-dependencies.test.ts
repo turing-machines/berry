@@ -1,3 +1,9 @@
+import {Services} from '../machine/services.ts'
+import {ProcessServiceDriver} from '../components/computer/service.ts'
+import {History} from '../machine/history/history.ts'
+import {State} from '../machine/history/state.ts'
+import {MemoryStore} from '../adapters/stores/memory.ts'
+import {Logger} from '../utils/log.ts'
 import {test, type TestContext} from 'node:test'
 import assert from 'node:assert/strict'
 import {mkdtemp, rm} from 'node:fs/promises'
@@ -35,7 +41,7 @@ async function fixture(t: TestContext) {
     async start() {
       events.push('supplier.start')
       this.#resource = new LocalComputerResource(this.id, host.environment, clock, secrets, undefined, join(root, 'owners'), workspace)
-      return {resources: [this.#resource]}
+      return {resources: [this.#resource], drivers: [new ProcessServiceDriver(binding.content, clock, workspace, this.#resource)]}
     }
     override async close() {events.push('supplier.close'); await this.#resource?.close()}
   }
@@ -50,19 +56,22 @@ async function fixture(t: TestContext) {
   return {root, host, supplier, dependencies, scope, binding, events}
 }
 
-test('MCP borrows its declared process contribution without requiring supplier inheritance', async t => {
-  const f = await fixture(t)
-  const component = new MCPComponent({...f.host, access: f.binding}, {id: 'mcp', version: 1, selection: {package: MCPComponent.package,
+test('MCP borrows its declared process service without requiring supplier inheritance', async t => {
+  const f = await fixture(t), history = await History.open(new MemoryStore(), () => 'resident')
+  let services: Services | undefined
+  const supply = () => services ??= new Services(new State(history), f.scope.get(f.supplier).drivers!, () => true, Logger.silent(), clock)
+  t.after(async () => {await services?.close(); await history.close()})
+  const component = new MCPComponent({...f.host, access: f.binding, services: supply}, {id: 'mcp', version: 1, selection: {package: MCPComponent.package,
     enabled: true, dependencies: {computer: f.supplier.id}, configuration: {servers: [{id: 'fixture', transport: 'stdio',
       command: process.execPath, args: [fileURLToPath(new URL('./fixtures/mcp-server.mjs', import.meta.url))], tools: ['echo']}]}}}, f.dependencies)
   f.scope.add([component]); await f.scope.open()
   const contribution = f.scope.get(component), binding = contribution.bindings![0]!
   assert.ok('tool' in binding)
   assert.deepEqual(f.events, ['supplier.start'])
-  assert.equal(contribution.resources?.length, 0, 'Activation does not open the configured server')
-  const result = await binding.tool.execute({action: 'list', server: 'fixture'}, {id: 'list', signal: AbortSignal.timeout(10000)})
-  assert.equal(result.isError, false)
-  assert.equal(contribution.resources?.length, 1)
+  for (const channel of contribution.channels ?? []) await channel.open?.()
+  assert.equal(contribution.resources?.length, 1, 'Host activation warms the configured server before agent use')
+  assert.equal(binding.tool.catalog!.list().length, 1)
+  assert.equal((await services!.list() as any[])[0]!.restore, true)
   await f.scope.close()
   assert.deepEqual(f.events, ['supplier.start', 'supplier.close'])
 })
@@ -107,8 +116,8 @@ test('a dependency cannot choose an ambiguous process scope or lend another supp
       constructor() {super('supplier')}
       start() {return {resources}}
     }
-    const supplier = new Supplier(), component = new MCPComponent({...f.host, access: f.binding},
-      {id: 'mcp', version: 1, selection: {package: MCPComponent.package, enabled: true, dependencies: {computer: supplier.id}}},
+    const supplier = new Supplier(), component = new FFmpegComponent(f.host,
+      {id: 'editor', version: 1, selection: {package: FFmpegComponent.package, enabled: true, dependencies: {computer: supplier.id}, configuration: {ffmpeg: '/unused/ffmpeg', ffprobe: '/unused/ffprobe'}}},
       new Map([['computer', supplier]])), scope = new ComponentScope([component])
     await assert.rejects(scope.open(), /exactly one owned process resource/)
     await scope.close()
@@ -136,7 +145,7 @@ test('FFmpeg refuses a durable-only process supplier before publishing direct la
   assert.equal(launched, 0)
 })
 
-test('MCP borrows only direct process execution and keeps HTTP independent of that role', async t => {
+test('MCP requires the process service driver for stdio and keeps HTTP independent of that role', async t => {
   const f = await fixture(t)
   class DurableProcess extends ProcessResource {
     readonly interfaces = [{name: 'berry.durable-host-process', version: 1}]
@@ -152,11 +161,11 @@ test('MCP borrows only direct process execution and keeps HTTP independent of th
   const component = (servers: NonNullable<MCPOptions['servers']>) => new MCPComponent({...f.host, access: f.binding}, {id: 'mcp', version: 1,
     selection: {package: MCPComponent.package, enabled: true, dependencies: {computer: supplier.id}, configuration: {servers}}}, dependencies)
   f.scope.add([component([{id: 'stdio', transport: 'stdio', command: process.execPath, tools: ['echo']}])])
-  await assert.rejects(f.scope.open(), /direct process execution/)
+  await assert.rejects(f.scope.open(), /process service driver/)
   const http = component([{id: 'remote', transport: 'http', url: 'https://example.invalid/mcp', tools: ['echo']}])
   const scope = new ComponentScope([http])
   t.after(() => scope.close())
   await scope.open()
-  assert.deepEqual(scope.get(http).bindings?.map(binding => binding.id), ['mcp.gateway', 'mcp.manage'])
+  assert.equal(scope.get(http).bindings?.length, 2)
   assert.equal(scope.get(http).resources?.length, 0, 'Observation does not connect to the remote endpoint')
 })

@@ -231,12 +231,11 @@ export class DesktopSession {
   }
   async attachLocal(signIn = true) {
     await this.expect(this.page.getByTestId('account-gate').or(this.page.getByRole('button', {name: 'Home', exact: true})).first()).toBeVisible({timeout: Math.max(1, this.deadline - Date.now())})
-    // Client chrome can precede the local process. Observe its owned receipt;
-    // showing Home is not machine readiness and must not trigger another start.
-    const connection = await this.wait(async () => {
-      try {return JSON.parse(await readFile(join(this.profile, 'machine/connection.json'), 'utf8'))}
-      catch (error) {if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error}
-    }, value => value !== null)
+    // Join the desktop's existing startup. A retained connection.json belongs
+    // to the previous runtime until the new owner publishes its ready receipt.
+    const connection = await this.page.evaluate(() => (window as unknown as {
+      berry: {connection(): Promise<{url: string; token: string; sameHost: boolean}>}
+    }).berry.connection())
     const api = new Api(connection, this.#request, 'poll', this.log), info = await api.info(this.signal)
     if (this.#machineId && info.machineId !== this.#machineId) throw new Error('Restart changed the retained machine identity')
     this.#machineId = info.machineId; this.#api = api; this.#accountedApi = api

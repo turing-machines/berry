@@ -1,6 +1,6 @@
 import {validateValue} from '../../machine/control/tool-definition.ts'
 import type {Json} from '../../machine/memory/value.ts'
-import {plainDialect, type Dialect} from '../../adapters/models/dialect.ts'
+import {plainDialect, objectToolCodec, type Dialect} from '../../adapters/models/dialect.ts'
 import {jsonTool} from '../../adapters/models/json-values.ts'
 
 // Anthropic accepts unions within properties, but refuses combinators at the
@@ -9,7 +9,8 @@ import {jsonTool} from '../../adapters/models/json-values.ts'
 // strings for numbers even with an exhaustive union of concrete JSON types.
 export const anthropicDialect: Dialect = {
   text: plainDialect.text,
-  tool(schema) {
+  tool(schema, document) {
+    if (document) return objectToolCodec(schema)
     if (!['oneOf', 'anyOf', 'allOf'].some(key => Object.hasOwn(schema, key))) return jsonTool(schema)
     const wrapped = {type: 'object' as const, properties: {input: schema}, required: ['input'], additionalProperties: false as const}
     const codec = jsonTool(wrapped)

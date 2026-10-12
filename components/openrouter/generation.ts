@@ -240,7 +240,7 @@ export class OpenRouterGeneration extends GenerationResource {
         }
         calls.push(toolCall(native.id, fn.name, request.tools, () => {
           const tool = request.tools.find(tool => tool.name === fn.name)!
-          return dialect.tool(toolSchema(tool)).decode(modelJson(fn.arguments as string))
+          return dialect.tool(toolSchema(tool), tool.input?.document !== undefined).decode(modelJson(fn.arguments as string))
         }))
       }
     } else if (status === 'completed' && Array.isArray(message.tool_calls) && message.tool_calls.length) {
@@ -271,7 +271,7 @@ export class OpenRouterGeneration extends GenerationResource {
         // A gateway may use Responses upstream, where an omitted strict field
         // can make every property required. Berry validates the original schema.
         ...(explicitMode ? {strict: false} : {}),
-        parameters: dialect.tool(toolSchema(tool)).schema } }
+        parameters: dialect.tool(toolSchema(tool), tool.input?.document !== undefined).schema } }
     })
   }
 }

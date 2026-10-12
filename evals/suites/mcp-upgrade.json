@@ -1,0 +1,22 @@
+{
+  "description": "Explicit replacement of the retained MCP component package through reviewed selections, with original configuration and History retention. Qualifies package revision changes, OAuth initialization and packaged resident MCP restoration; no paid inference.",
+  "tests": [
+    "tests/runtime-compatibility.test.ts",
+    "tests/harness-discovery.test.ts",
+    "tests/package-manifest.test.ts",
+    "tests/components.test.ts",
+    "tests/higgsfield.test.ts",
+    "tests/oauth.test.ts"
+  ],
+  "cases": [
+    {
+      "scenario": "evals/scenarios/mcp-connections.ts"
+    },
+    {
+      "scenario": "evals/scenarios/resource-discovery.ts"
+    },
+    {
+      "scenario": "evals/scenarios/desktop-smoke.ts"
+    }
+  ]
+}

@@ -1,10 +1,11 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtemp, mkdir, writeFile, rm} from 'node:fs/promises'
+import {mkdtemp, mkdir, writeFile, readFile, rm} from 'node:fs/promises'
 import {createServer} from 'node:http'
 import {createHash} from 'node:crypto'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {fileURLToPath} from 'node:url'
 import {stringify} from 'yaml'
 import {ComponentAccess} from '../composition/component-access.ts'
 import {HostComponents} from '../composition/components.ts'
@@ -73,6 +74,48 @@ test('independent component classes use public contracts and rejected contributi
 
 const signal = () => AbortSignal.timeout(15000)
 
+test('a declarative stdio MCP capability borrows its one declared resident process across restart', {timeout: 30000}, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-package-stdio-')), workspace = join(directory, 'workspace')
+  await mkdir(workspace)
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const memory = new Memory(), root = memory.put({implementation: 'component-v1', dependencies: ['computer'],
+    services: {peer: {driver: 'process', configuration: {name: 'Packaged peer', command: process.execPath,
+      args: [fileURLToPath(new URL('./fixtures/mcp-server.mjs', import.meta.url))]}}},
+    capabilities: {gateway: {profile: 'mcp', service: 'peer', definition: {connection: 'local', tools: ['echo']}}}})
+  const bytes = packageBundle(exportBundle(memory, root), {name: '@independent/stdio', version: '1'})
+  const source = join(directory, 'provider.bundle'), manifest = join(directory, 'machine.yaml')
+  await writeFile(source, bytes)
+  await writeFile(manifest, stringify({packages: {'berry/local-computer': {version: '2'}}, capabilities: ['word-count'],
+    entry: null, permissions: ['word-count'], limits: {calls: 8, steps: 24, concurrency: 1, timeout: 15000}}))
+  const assembly = await buildAssembly(manifest), state = join(directory, 'state.sqlite')
+  const open = async () => {
+    const host = await new HostComponents({workspace, state, environment: {PATH: process.env.PATH ?? '',
+      ...(process.env.SystemRoot ? {SystemRoot: process.env.SystemRoot} : {})}}, undefined, assemblyConfiguration(assembly)).open()
+    const {machine} = await openAssembly(state, assembly, host, {}, async () => {throw new Error('Unexpected inference')}, host.code)
+    return {host, machine}
+  }
+  let owner = await open()
+  const close = async () => {await owner.host.close(); await owner.machine.close()}
+  t.after(close)
+  const admin = () => owner.host.channels(owner.machine).find(channel => channel.name === 'components')!
+  const acquired = await admin().send({action: 'acquire', source, integrity: 'sha256:' + createHash('sha256').update(bytes).digest('hex')}, signal()) as any
+  await admin().send({id: 'provider', version: 0, selection: {package: acquired.package.id, revision: acquired.package.revision,
+    enabled: true, dependencies: {computer: 'computer'}, configuration: {connections: {local: {transport: 'stdio'}}}}}, signal())
+  const snapshot = await admin().read(signal()) as ComponentSnapshot
+  await admin().send({action: 'permissions', version: snapshot.permissions.selected.version, permissions: ['word-count', 'provider.gateway']}, signal())
+  await close(); owner = await open()
+  assert.equal(await readFile(join(workspace, 'launches'), 'utf8'), 'once\n')
+  const bundle = buildComposition([{path: 'use.md', content: '---\nname: use\ndescription: Use a packaged operation\nlanguage: javascript\ntools: []\n---\nexport default async (_, tools) => {const read = await tools.load_tool({id: "provider.gateway", operation: "server/echo"}); return tools[read.value.name]({value: 12})}'}], 'use')
+  const prepared = await owner.machine.prepare(bundle, ['provider.gateway'])
+  const invoke = async () => owner.machine.run(await owner.machine.invoke(prepared, 'use', {}, {calls: 8, steps: 24, concurrency: 1, deadline: Date.now() + 10000}))
+  assert.equal((await invoke()).status, 'completed')
+  await close(); owner = await open()
+  assert.equal(await readFile(join(workspace, 'launches'), 'utf8'), 'once\nonce\n', 'One declared process per host activation')
+  assert.equal((await invoke()).status, 'completed', 'The original preparation restores with its exact supplier')
+  const observed = await admin().read(signal()) as ComponentSnapshot
+  assert.equal(observed.activation.services.length, 1)
+})
+
 test('component binding exposes scoped state and admitted input, without the machine facade', async t => {
   const machine = await compose(new MemoryStore(), [], 1)
   t.after(() => machine.close())
@@ -115,7 +158,7 @@ test('independent MCP implementations install as packages with optional UI and s
     urls.push(`http://127.0.0.1:${address.port}/mcp`)
   }
   const memory = new Memory(), root = memory.put({implementation: 'component-v1', dependencies: [], services: {},
-    capabilities: {gateway: {profile: 'mcp.http.v1', definition: {connection: 'remote', tools: ['value']}}},
+    capabilities: {gateway: {profile: 'mcp', definition: {connection: 'remote', tools: ['value']}}},
     views: [{id: 'status', title: 'Provider status', profile: 'json'}, {id: 'future', title: 'Optional future view', profile: 'independent-client-v1'}]})
   const bytes = packageBundle(exportBundle(memory, root), {name: '@independent/provider', version: '1'})
   const source = join(directory, 'provider.bundle'), manifest = join(directory, 'assembly.yaml')
@@ -133,7 +176,7 @@ test('independent MCP implementations install as packages with optional UI and s
   const admin = owner.host.channels(owner.machine).find(resource => resource.name === 'components')!
   const acquired = await admin.send({action: 'acquire', source, integrity: 'sha256:' + createHash('sha256').update(bytes).digest('hex')}, signal()) as {package: {id: string; revision: string}}
   for (const index of [0, 1]) await admin.send({id: 'provider' + index, version: 0, selection: {package: acquired.package.id, revision: acquired.package.revision,
-    enabled: true, configuration: {connections: {remote: {url: urls[index]!}}}}}, signal())
+    enabled: true, configuration: {connections: {remote: {transport: 'http', url: urls[index]!}}}}}, signal())
   const initial = await admin.read(signal()) as ComponentSnapshot
   await admin.send({action: 'permissions', version: initial.permissions.selected.version, permissions: ['machine.state.read', 'provider0.gateway', 'provider1.gateway']}, signal())
   const saved = await Array.fromAsync(store.read())
@@ -147,9 +190,8 @@ test('independent MCP implementations install as packages with optional UI and s
   for (const index of [0, 1]) {
     const name = 'consumer' + index, tool = 'provider' + index + '.gateway'
     const bundle = buildComposition([{path: name + '.md', content: `---\nname: ${name}\ndescription: Use an explicitly granted provider\nlanguage: javascript\ntools: [${tool}]\n---\nexport default async (_, tools) => {
-  const listed = await tools[${JSON.stringify(tool)}]({action: 'list', server: 'server'})
-  const catalog = JSON.parse(listed.parts[0].text).catalog
-  return tools[${JSON.stringify(tool)}]({action: 'call', server: 'server', catalog, tool: 'value', arguments: '{}'})
+  const selected = await tools.load_tool({id: ${JSON.stringify(tool)}, operation: 'server/value'})
+  return tools[selected.value.name]({})
 }`}], name, [], [tool])
     const prepared = await owner.machine.prepare(bundle, [tool])
     await owner.machine.selectInstallation(name, 0, prepared)

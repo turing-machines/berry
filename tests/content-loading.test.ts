@@ -26,6 +26,8 @@ import { SourceCapture } from '../composition/build.ts'
 import {OpenRouterGeneration} from '../components/openrouter/generation.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {toolReader} from '../native/tool-reader.ts'
+import type {Binding} from '../machine/control/step.ts'
+import type {ToolDefinition} from '../machine/control/tool-definition.ts'
 
 const javascript = new JavaScript()
 after(() => javascript.close())
@@ -287,6 +289,151 @@ test('code loads exact granted interfaces on demand without advertising the reso
   } finally {await control.close()}
 })
 
+function lateCatalog() {
+  let connected = false, effects = 0
+  const definition: ToolDefinition = {name: 'business', description: 'Original business operation',
+    input: {type: 'object', document: JSON.stringify({type: 'object', properties: {value: {$ref: '#/$defs/value'}},
+      $defs: {value: {type: 'string', minLength: 2}}, required: ['value'], additionalProperties: false})}, output: {type: 'object'}}
+  const binding: Binding = {id: 'provider', version: '1', tool: {definition: {name: 'provider', description: 'Granted provider'},
+    execute: async () => {throw new Error('Supplier requires operation selection')}, catalog: {
+      list: () => connected ? [{name: 'business', selection: 'original', definition}] : [],
+      resolve: (selection, selected) => selection === 'original' && address(selected) === address(definition)
+        ? {definition, execute: async args => {effects++; return {isError: false, content: args as Json}}} : undefined,
+    }}}
+  return {binding, definition, connect() {connected = true}, disconnectCatalog() {connected = false}, get effects() {return effects}}
+}
+
+for (const allowed of [true, false]) test(`nested model receives ready catalog contracts without discovery calls; allowed=${allowed}`, async () => {
+  const provider = lateCatalog()
+  const f = fixture((input, index) => {
+    const selected = input.tools.find(tool => tool.description === provider.definition.description)
+    assert.equal(!!selected, allowed && index === 0, 'Only a new decision observes catalog withdrawal')
+    if (index === 0 && selected) {
+      assert.deepEqual(selected.input, provider.definition.input)
+      // The accepted inference keeps its exact observation even if discovery
+      // disappears before the model's proposal is admitted to Control.
+      provider.disconnectCatalog()
+      return call({name: selected.name, args: {value: 'direct business call'}})
+    }
+    return answer(allowed ? 'Completed' : 'Unavailable')
+  })
+  const bytes = buildComposition([
+    source('main', 'export default (input, tools) => tools.worker(input)', {language: 'javascript', tools: ['worker']}),
+    source('worker', 'Perform the requested task.', {model: {select: {operation: 'generation'}},
+      tools: allowed ? [] : [{load_tool: {allow: []}}]}),
+  ], 'main')
+  const decoded = importBundle(bytes)
+  const b = loadComposition(ref => decoded.memory.get(ref), decoded.root, f.catalog, [provider.binding], ['model', 'provider'], javascript)
+  // Account readiness after preparation requires no recompile or source update.
+  provider.connect()
+  const {control, history} = await setup(b.bindings)
+  try {
+    await history.admit(bytes)
+    for (const value of b.captures!) await history.retain(value)
+    const entry = b.exports[0]!, id = await control.start(entry.target, 'Task', entry.permissions, {...limits, steps: 80})
+    assert.equal((await control.run(id)).status, 'completed')
+    assert.equal(provider.effects, allowed ? 1 : 0)
+    assert.equal(f.requests.length, allowed ? 2 : 1)
+    assert.equal(control.executions.flatMap(view => view.calls).some(call => call.target?.definition.name === 'load_tool'), false)
+  } finally {await control.close()}
+})
+
+test('a pending model decision restores its exact catalog snapshot after supplier discovery disappears', async () => {
+  const provider = lateCatalog()
+  const f = fixture((input, index) => {
+    const selected = input.tools.find(tool => tool.description === provider.definition.description)
+    if (index === 0) {assert.ok(selected); return call({name: selected.name, args: {value: 'original snapshot'}})}
+    assert.equal(selected, undefined)
+    return answer('Completed once')
+  })
+  const bytes = buildComposition([main({tools: []}, 'Use a ready operation.')], 'main')
+  const decoded = importBundle(bytes), read = (ref: string) => decoded.memory.get(ref)
+  const b = loadComposition(read, decoded.root, f.catalog, [provider.binding], ['model', 'provider'], javascript)
+  provider.connect()
+  const first = await setup(b.bindings)
+  await first.history.admit(bytes)
+  for (const value of b.captures!) await first.history.retain(value)
+  const entry = b.exports[0]!, id = await first.control.start(entry.target, 'Task', entry.permissions, {...limits, steps: 80})
+  await until(first.control, () => first.control.view(id).calls[0]?.outcome?.status === 'completed')
+  assert.equal(provider.effects, 0)
+  const records = await Array.fromAsync(first.store.read())
+  await first.control.close()
+  provider.disconnectCatalog()
+  const restored = loadComposition(read, decoded.root, f.catalog, [provider.binding], ['model', 'provider'], javascript,
+    true, new Map(), new Map(b.captures!.map(value => [address(value), value])))
+  const reopened = await setup(restored.bindings, new MemoryStore(records))
+  try {
+    assert.deepEqual(await reopened.control.run(id), {status: 'completed', content: 'Completed once'})
+    assert.equal(provider.effects, 1)
+    assert.equal(f.requests.length, 2, 'An accepted model result is never regenerated after restart')
+    const selected = reopened.control.view(id).calls.find(call => call.target?.id === 'provider')!
+    assert.equal(selected.target!.selection, 'original')
+  } finally {await reopened.control.close()}
+})
+
+test('an existing code workflow selects a newly connected operation and replays only its recorded contract', async () => {
+  const provider = lateCatalog(), catalog = new ModelCatalog([])
+  const bytes = buildComposition([source('main', `export default async function(input, tools) {
+    const loaded = await tools.load_tool({id: 'provider', operation: 'business'});
+    return await tools[loaded.value.name]({value: input});
+  }`, {language: 'javascript', tools: []})], 'main')
+  const decoded = importBundle(bytes), read = (ref: string) => decoded.memory.get(ref)
+  const original = loadComposition(read, decoded.root, catalog, [provider.binding], ['provider'], javascript)
+  provider.connect()
+  const captures = new Map(original.captures!.map(value => [address(value), value]))
+  const restored = loadComposition(read, decoded.root, catalog, [provider.binding], ['provider'], javascript, true, new Map(), captures)
+  assert.deepEqual(restored.captures, original.captures, 'Connection metadata does not replace the accepted workflow')
+  const {control, history} = await setup(restored.bindings)
+  try {
+    await history.admit(bytes)
+    for (const value of restored.captures!) await history.retain(value)
+    const entry = restored.exports[0]!, id = await control.start(entry.target, 'business value', entry.permissions, limits)
+    assert.deepEqual(await control.run(id), {status: 'completed', content: {value: 'business value'}})
+    assert.equal(provider.effects, 1)
+    const selected = control.view(id).calls.find(call => call.target?.id === 'provider')!
+    assert.equal(selected.target!.selection, 'original')
+  } finally {await control.close()}
+})
+
+test('a selected provider schema survives compaction and restart independently of the live catalog', async () => {
+  const provider = lateCatalog()
+  const f = fixture((input, index) => {
+    if (index === 0) return call({name: 'load_tool', args: {id: 'provider', operation: 'business'}})
+    const selected = input.tools.find(tool => tool.description === provider.definition.description)
+    assert.ok(selected, 'The exact recorded operation stays callable')
+    assert.deepEqual(selected.input, provider.definition.input)
+    if (index === 1) {provider.disconnectCatalog(); return call({name: selected.name, args: {value: 'before'}})}
+    if (index === 3) return call({name: selected.name, args: {value: 'after'}})
+    return answer('Ready')
+  })
+  const bytes = buildComposition([main({tools: [], conversation: true, compaction: {max_tokens: 1, keep_turns: 1},
+    port: {input: true, output: true, limits: {messages: 32, bytes: 16384, pending: 4}}}, 'Use the selected operation.')], 'main')
+  const decoded = importBundle(bytes), read = (ref: string) => decoded.memory.get(ref)
+  const b = loadComposition(read, decoded.root, f.catalog, [provider.binding], ['model', 'provider'], javascript)
+  provider.connect()
+  const first = await setup(b.bindings)
+  await first.history.admit(bytes)
+  for (const value of b.captures!) await first.history.retain(value)
+  const entry = b.exports[0]!, id = await first.control.start(entry.target, undefined, entry.permissions, {...limits, steps: 80})
+  await first.control.send(id, {id: 'first', content: 'Run'})
+  await until(first.control, () => {const view = first.control.view(id); if (view.outcome) throw new Error(JSON.stringify(view.outcome)); return f.requests.length === 3 && view.waitingInput})
+  await first.control.cancel(id)
+  const records = await Array.fromAsync(first.store.read())
+  await first.control.close()
+  const restored = loadComposition(read, decoded.root, f.catalog, [provider.binding], ['model', 'provider'], javascript,
+    true, new Map(), new Map(b.captures!.map(value => [address(value), value])))
+  const reopened = await setup(restored.bindings, new MemoryStore(records))
+  try {
+    const next = await reopened.control.resume(id, {...limits, steps: 80})
+    await reopened.control.send(next, {id: 'second', content: 'Again'})
+    await until(reopened.control, () => f.requests.length === 5 && reopened.control.view(next).waitingInput)
+    assert.equal(provider.effects, 2)
+    const state = await modelState(reopened.control, reopened.control.view(next).state!) as any
+    assert.equal(state.context.reads.length, 1)
+    assert.deepEqual(JSON.parse(state.context.reads[0].value.definition), provider.definition)
+  } finally {await reopened.control.close()}
+})
+
 test('retained code without the current callable-content contract refuses without changing its evidence', () => {
   const local = tool(async () => ({isError: false, content: 'Retained'}), 'service.mcp')
   const bytes = buildComposition([source('main', `export default async function(input, tools) { return await tools.load_tool({id: input}); }`,
@@ -323,7 +470,7 @@ test('an asynchronously loaded Tool keeps the conversation responsive and retain
     const name = contentToolName(targetOf(resource), true)
     assert.ok(input.tools.some(tool => tool.name === name))
     if (index === 1) return call({name})
-    return answer(index === 2 ? 'Accepted in background' : 'Original result received')
+    return answer(index === 2 ? 'We can talk while it runs' : 'Original result received')
   })
   const bytes = buildComposition([main({tools: [], conversation: true,
     port: {input: true, output: true, limits: {messages: 32, bytes: 16384, pending: 4}}}, 'Use the resource asynchronously.')], 'main')
@@ -334,14 +481,15 @@ test('an asynchronously loaded Tool keeps the conversation responsive and retain
     for (const value of b.captures!) await history.retain(value)
     const entry = b.exports[0]!, id = await control.start(entry.target, undefined, entry.permissions, {...limits, steps: 120})
     await control.send(id, {id: 'request', content: 'Create media'})
-    await until(control, () => f.requests.length === 3 && control.view(id).waitingInput)
+    await until(control, () => f.requests.length === 2 && control.view(id).waitingInput)
     assert.equal(effects, 1)
+    assert.equal(f.requests.length, 2, 'An acceptance receipt does not dispatch inference')
     await control.send(id, {id: 'follow-up', content: 'Can we talk while it runs?'})
-    await until(control, () => f.requests.length === 4 && control.view(id).waitingInput)
+    await until(control, () => f.requests.length === 3 && control.view(id).waitingInput)
     assert.equal(effects, 1, 'A new message did not replay the pending effect')
     finish()
-    await until(control, () => f.requests.length === 5 && control.view(id).waitingInput)
-    assert.match(JSON.stringify(f.requests[4]), /retained-result/)
+    await until(control, () => f.requests.length === 4 && control.view(id).waitingInput)
+    assert.match(JSON.stringify(f.requests[3]), /retained-result/)
     assert.equal(effects, 1)
   } finally {finish(); await control.close()}
 })

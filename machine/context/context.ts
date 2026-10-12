@@ -1,4 +1,4 @@
-import {address, immutable} from '../memory/value.ts'
+import {address, immutable, type Json} from '../memory/value.ts'
 import { isReference, type Reference } from '../memory/memory.ts'
 import { readGeneration, type GenerationInput, type GenerationTurn } from '../models/generation.ts'
 import { validateMessage } from '../ports/port.ts'
@@ -10,14 +10,16 @@ export type ContextSelection = Readonly<{start: number; summary?: string;
   derivation?: Readonly<{source: string; calls: readonly string[]}>}>
 export type ContextTurn = GenerationTurn & Readonly<{ id: string }>
 // A disposable projection. Durable context is the trajectory's head/base pair.
+export type ContextRead = Readonly<{reader: string; address: string; value: Json}>
 export type ContextState = Readonly<{ turns: readonly ContextTurn[]; selection: ContextSelection; offset?: number;
-  lastReportedUsage?: NonNullable<ReturnType<typeof tokenUsage>>; references?: readonly Reference[]; inheritedCalls?: readonly string[] }>
+  lastReportedUsage?: NonNullable<ReturnType<typeof tokenUsage>>; references?: readonly Reference[]; reads?: readonly ContextRead[]; inheritedCalls?: readonly string[] }>
 
 export class Context {
   readonly turns: readonly ContextTurn[]
   readonly selection: ContextSelection
   readonly inheritedCalls: readonly string[]
   readonly references: readonly Reference[]
+  readonly reads: readonly ContextRead[]
   readonly offset: number
   readonly lastReportedUsage: ContextState['lastReportedUsage']
 
@@ -86,6 +88,10 @@ export class Context {
     this.references = saved.references ?? Object.freeze([])
     if (!Array.isArray(this.references) || this.references.some(ref => !isReference(ref))
       || new Set(this.references.map(ref => ref.$ref)).size !== this.references.length) throw new Error('Invalid retained context references')
+    this.reads = saved.reads ?? Object.freeze([])
+    if (!Array.isArray(this.reads) || this.reads.some(read => !read.reader || address(read.value) !== read.address
+      || !this.references.some(ref => ref.$ref === read.address)) || new Set(this.reads.map(read => read.address)).size !== this.reads.length)
+      throw new Error('Invalid retained context reads')
     Object.freeze(this)
   }
 
@@ -97,8 +103,9 @@ export class Context {
     return new Context({ ...this.state, selection })
   }
 
-  retain(ref: Reference, held = true): Context {
-    return new Context({ ...this.state, references: [...this.references.filter(item => item.$ref !== ref.$ref), ...(held ? [ref] : [])] })
+  retain(ref: Reference, held = true, read?: ContextRead): Context {
+    return new Context({ ...this.state, references: [...this.references.filter(item => item.$ref !== ref.$ref), ...(held ? [ref] : [])],
+      reads: [...this.reads.filter(item => item.address !== ref.$ref), ...(held ? read ? [read] : this.reads.filter(item => item.address === ref.$ref) : [])] })
   }
 
   // A prefix edit invalidates opaque continuations already produced under it.
@@ -111,7 +118,7 @@ export class Context {
   get state(): ContextState {
     return { turns: this.turns, selection: this.selection, ...(this.offset ? {offset: this.offset} : {}),
       ...(this.lastReportedUsage ? {lastReportedUsage: this.lastReportedUsage} : {}),
-      ...(this.inheritedCalls.length ? {inheritedCalls: this.inheritedCalls} : {}), ...(this.references.length ? { references: this.references } : {}) }
+      ...(this.inheritedCalls.length ? {inheritedCalls: this.inheritedCalls} : {}), ...(this.references.length ? { references: this.references } : {}), ...(this.reads.length ? {reads: this.reads} : {}) }
   }
 
   get length(): number { return this.offset + this.turns.length }

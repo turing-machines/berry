@@ -1,3 +1,4 @@
+import {schemaDocument} from '../../machine/control/tool-definition.ts'
 import {OpenAIRealtimeWS} from 'openai/realtime/ws'
 import type {RealtimeClientEvent, RealtimeSessionCreateRequest} from 'openai/resources/realtime/realtime'
 import {SessionResource, type ModelAccess} from '../../machine/models/resource.ts'
@@ -115,7 +116,7 @@ class RealtimeUse implements ModelSession {
       max_output_tokens: this.#prepared.max_output_tokens, truncation: 'disabled', tracing: null,
       tool_choice: this.#prepared.tools.length ? 'auto' : 'none',
       tools: this.#prepared.tools.map(tool => ({type: 'function', name: tool.name, description: tool.description,
-        parameters: (tool.input ?? {type: 'object', properties: {}, additionalProperties: false}) as Record<string, unknown>}))}
+        parameters: (tool.input ? schemaDocument(tool.input) : {type: 'object', properties: {}, additionalProperties: false}) as Record<string, unknown>}))}
   }
   async respond(command: SessionCommand, signal: AbortSignal): Promise<ToolResult> {
     if ('audio' in command) throw new Error('This OpenAI profile accepts only text and tool results')

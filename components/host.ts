@@ -1,3 +1,4 @@
+import type {Services} from '../machine/services.ts'
 import type {Component} from '../machine/component.ts'
 import type {ComponentPackage, ComponentRecord} from '../machine/components.ts'
 import type {ComponentContribution} from './contracts.ts'
@@ -27,6 +28,9 @@ export type ComponentHost = Readonly<{
   browserEndpoint?: string
   permissions?: readonly string[]
   access?: BindingContext
+  // Service drivers are assembled after component activation. Connections open
+  // with the host lifecycle, after this owner becomes available.
+  services?: () => Services
 }>
 
 export interface ComponentType {

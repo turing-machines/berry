@@ -17,7 +17,7 @@ import {contextManagement, type ContextManagement, type ContextPolicy} from '../
 import { resolveName } from './names.ts'
 import type { CompiledSource } from './compile.ts'
 import type { Content } from '../machine/content.ts'
-import {contentTools, type Dependency} from './content.ts'
+import {contentTools, readInterfaces, type ContentSelectors, type Dependency} from './content.ts'
 import {reference} from '../machine/memory/memory.ts'
 import { UnavailableBinding, UnavailableResource } from '../machine/control/bindings.ts'
 import { generationFeedbackPolicy } from './retry.ts'
@@ -36,7 +36,7 @@ export type ImportedBinding = BoundRoutine & Readonly<{ source?: RoutineDefiniti
 export function composeRoutines(management: ContextManagement, definitions: readonly RoutineDefinition[], catalog: ModelCatalog,
   bindings: readonly Binding[], permissions: readonly string[], context: ReadonlyMap<string, ContextPolicy> = new Map(), scoped = false,
   imports: ReadonlyMap<string, ImportedBinding> = new Map(), code?: CodeRuntime,
-  content?: Readonly<{ reader: Content; sources: ReadonlyMap<string, CompiledSource>; interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string> }>,
+  content?: Readonly<{ reader: Content; sources: ReadonlyMap<string, CompiledSource>; interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string>; selectors?: ContentSelectors; catalogs?: (permissions: readonly string[]) => readonly Dependency[] }>,
   environment: ReadonlyMap<string, string> = new Map(), captured?: Json, connections?: InstallationConnections): Readonly<{
     routines: readonly BoundRoutine[]; bindings: readonly Binding[]; interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string>; capture: Json
   }> {
@@ -142,14 +142,19 @@ export function composeRoutines(management: ContextManagement, definitions: read
         if (tools.has(dependency.name!)) throw new UnavailableBinding('Loaded interface conflicts with a declared code Tool: ' + dependency.name)
         tools.add(dependency.name!)
       }
-      return { source, model: undefined, configuration: undefined, environment: undefined, codeInterfaces,
-        instructions: undefined, template: undefined, templateParts: undefined,
-        compiled: code.compile(source.code, {tools: [...tools], ...(source.next ? {continuation: true} : {}), ...(source.port ? {port: source.port} : {}),
+      const options = {tools: [...tools], ...(source.next ? {continuation: true} : {}), ...(source.port ? {port: source.port} : {}),
         ...(source.catalog ? {catalog:offeredNames(source).map(name=>{
           const definition=sources.find(item=>item.definition.name===name)?.definition ?? targets.get(name)!.definition
           return {...definition,name}
         })} : {}),
-        ...(source.module === undefined ? {} : {module: source.module, modules: source.modules})}) }
+        ...(source.module === undefined ? {} : {module: source.module, modules: source.modules})}
+      const compiled = code.compile(source.code, options)
+      return { source, model: undefined, configuration: undefined, environment: undefined, codeInterfaces,
+        instructions: undefined, template: undefined, templateParts: undefined,
+        compiled: (input: StepInput) => {
+          const loaded = readInterfaces(input.calls, content?.selectors).map(dependency => dependency.name!)
+          return (loaded.length ? code.compile(source.code, {...options, tools: [...new Set([...options.tools, ...loaded])]}) : compiled)(input)
+        } }
     }
     if (source.compaction && policies.has(source.definition.name)) throw new Error('A routine has one context policy')
     if (source.compaction?.summary) {
@@ -242,6 +247,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
     ...(node.configuration?.connections ?? []), ...dependencies(node.source)]))
   const composition = immutable({ implementation: 'routine-v1', connections: 'values-and-calls-v1', calls: callProtocol,
     authority: 'workflow',
+    ...(content?.catalogs ? {catalogs: 'request-snapshot-v1'} : {}),
     context: management,
     retry: resourceRetryPolicy,
     feedback: generationFeedbackPolicy,
@@ -313,7 +319,8 @@ export function composeRoutines(management: ContextManagement, definitions: read
     if (interfaces.has(ref) && address(interfaces.get(ref)) !== address(tools)) throw new Error('Ambiguous content interface')
     interfaces.set(ref, tools)
   }
-  const presentation = content ? { content: content.reader, interfaces, readers } : undefined
+  const presentation = content ? { content: content.reader, interfaces, readers, ...(content.selectors ? {selectors: content.selectors} : {}),
+    ...(content.catalogs ? {catalogs: content.catalogs} : {}) } : undefined
   const transfer = (source: RoutineDefinition) => (input: Json | undefined, output: Json): Step['next'] => {
     const route = continuation(source.next!, input, output)
     if (!route) return undefined
@@ -325,12 +332,12 @@ export function composeRoutines(management: ContextManagement, definitions: read
   }
   const routines = nodes.map(({ source, model, compiled, instructions, configuration, template, templateParts, codeInterfaces }) => {
     if ('code' in source && compiled) return new CodeRoutine(source, compiled, identity(source.definition.name), version,
-      granted(source.definition.name), (call, index) => {
+      granted(source.definition.name), (call, index, input) => {
           if (!call || typeof call.target !== 'string' || !call.target.trim()) {
             throw new Error(`Invalid JavaScript adapter proposal: calls[${index}].target must name a declared tool`)
           }
           if (call.permissions !== undefined) throw new Error('Code call cannot override dependency permissions')
-          const loaded = codeInterfaces?.find(dependency => dependency.name === call.target)
+          const loaded = [...codeInterfaces ?? [], ...readInterfaces(input.calls, content?.selectors)].find(dependency => dependency.name === call.target)
           if (loaded) {const {name: _name, ...dependency} = loaded; return {...call, ...dependency}}
           const name = resolveName(call.target, new Set(offeredNames(source)), source.definition.name)
           return { ...call, target: targets.get(name)!, permissions: granted(name), ...connection(source, name) }

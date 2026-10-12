@@ -73,7 +73,7 @@ test('a conversational parent handles new input while nested descendants run, th
     const f=await fixture(depth)
     try {
       await f.until(()=>f.invocations===1&&f.control.view(f.root).waitingInput)
-      const receipt=f.model.requests[1]!.turns[0]!.results[0]!.outcome
+      const receipt=(await modelState(f.control,f.control.view(f.root).state!) as any).context.turns[0]!.results[0]!.outcome
       assert.equal(receipt.status,'accepted')
       assert.equal(f.control.view(f.root).calls.find(c=>c.childId)?.outcome,null)
       await f.control.send(f.root,{id:'question',content:'Are you there?'})
@@ -116,7 +116,7 @@ test('accepted descendants and their eventual delivery survive reopening without
   const f=await fixture(3,true)
   try {
     await f.until(()=>f.control.executions.length===4&&f.control.view(f.root).waitingInput&&f.control.executions.some(e=>e.target.id==='child2'&&e.waitingInput))
-    const receipt=f.model.requests[1]!.turns[0]!.results[0]!.outcome as any
+    const receipt=(await modelState(f.control,f.control.view(f.root).state!) as any).context.turns[0]!.results[0]!.outcome as any
     const leaf=f.control.executions.find(e=>e.target.id==='child2')!.id
     await f.reopen()
     await f.control.send(leaf,{id:'finish-child',content:'durable answer'})
@@ -250,7 +250,7 @@ test('the shared Client client sends and displays another answer while an attach
   const visible=(text:string)=>client.conversation!.snapshot().messages.some(m=>m.role==='assistant'&&m.content===text)
   try {
     await client.connect()
-    await until(()=>visible('work started')&&f.control.executions.some(e=>e.target.id==='child2'&&e.waitingInput))
+    await until(()=>visible('Starting')&&f.control.executions.some(e=>e.target.id==='child2'&&e.waitingInput))
     assert.equal(client.snapshot().execution?.status,'running')
     await client.conversation!.edit({text:'Are you there?',attachments:[]})
     await client.conversation!.send()
@@ -261,7 +261,7 @@ test('the shared Client client sends and displays another answer while an attach
     assert.equal(f.control.executions.length,4)
     await f.control.send(child.id,{id:'done',content:'completed work'})
     await until(()=>visible('finished:completed'))
-    assert.ok(visible('work started'))
+    assert.ok(visible('Starting'))
     assert.ok(visible('reply:Are you there?'))
   }finally{client.close();await host.close();await f.close()}
 })

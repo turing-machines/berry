@@ -170,7 +170,7 @@ test('declarative component manifests retain profile requirements and require re
   const directory = await mkdtemp(join(tmpdir(), 'berry-profile-manifest-'))
   t.after(() => rm(directory, {recursive: true, force: true}))
   const path = join(directory, 'package.yaml')
-  const component = {dependencies: [], services: {}, capabilities: {lookup: {profile: 'mcp.http.v1',
+  const component = {dependencies: [], services: {}, capabilities: {lookup: {profile: 'mcp',
     definition: {connection: 'docs', tools: ['read']}}}}
   await writeFile(path, stringify({kind: 'component', ...metadata, component}))
   const bytes = await buildFile(path)
@@ -179,11 +179,11 @@ test('declarative component manifests retain profile requirements and require re
   assert.deepEqual(descriptor.capabilities, ['lookup'])
   assert.throws(() => readComponentPackage(bytes, []), /Unsupported component capability profile/)
   await writeFile(path, stringify({kind: 'component', ...metadata, component: {...component, capabilities: {lookup: {
-    profile: 'mcp.http.v1', definition: {connection: 'docs', tools: []}}}}}))
+    profile: 'mcp', definition: {connection: 'docs', tools: []}}}}}))
   const unsupported = await buildFile(path)
   assert.throws(() => readComponentPackage(unsupported, distribution.profiles), /distinct permitted tool names/,
     'Structural source capture cannot grant acceptance to an invalid receiving profile')
   await writeFile(path, stringify({kind: 'component', ...metadata, component: {...component, capabilities: {lookup: {
-    profile: 'mcp.http.v1', definition: {connection: 'docs', tools: ['read']}, service: 'undeclared'}}}}))
+    profile: 'mcp', definition: {connection: 'docs', tools: ['read']}, service: 'undeclared'}}}}))
   await assert.rejects(buildFile(path), /Invalid component capability declaration/)
 })

@@ -238,7 +238,7 @@ packages:
   berry/docker-services:
     version: "1"
   berry/mcp:
-    version: "4"
+    version: "5"
     dependencies:
       computer: computer
   berry/resend:

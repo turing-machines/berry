@@ -106,7 +106,7 @@ export class AnthropicGeneration extends GenerationResource {
       ...(toolChoice === 'none' && input.tools.length ? {tool_choice: {type: 'none'}} : {}),
       tools: input.tools.map(tool => {
         if (!/^[a-zA-Z0-9_-]{1,128}$/.test(tool.name)) throw new Error('Tool name is not supported by Anthropic')
-        return { name: tool.name, description: tool.description, input_schema: anthropicDialect.tool(toolSchema(tool)).schema }
+        return { name: tool.name, description: tool.description, input_schema: anthropicDialect.tool(toolSchema(tool), tool.input?.document !== undefined).schema }
       }) }
     const retry = readRetry(input.retry)
     const prepared = immutable({ body, tools: input.tools, ...(input.output === undefined ? {} : { output: input.output }), ...(retry ? { retry } : {}) })
@@ -126,7 +126,7 @@ export class AnthropicGeneration extends GenerationResource {
       return { isError: true, content: 'Invalid prepared model request' }
     }
     const matches = (dialect: Dialect) => encode(request.body.tools ?? []) === encode(request.tools.map(tool => ({
-      name: tool.name, description: tool.description, input_schema: dialect.tool(toolSchema(tool)).schema,
+      name: tool.name, description: tool.description, input_schema: dialect.tool(toolSchema(tool), tool.input?.document !== undefined).schema,
     })))
     // Accepted older requests keep their exact wire schemas and decoder.
     const dialect = matches(anthropicDialect) ? anthropicDialect : matches(plainDialect) ? plainDialect : undefined
@@ -159,7 +159,7 @@ export class AnthropicGeneration extends GenerationResource {
         if (typeof block.id !== 'string' || typeof block.name !== 'string') throw new Error('Malformed tool call')
         calls.push(toolCall(block.id, block.name, request.tools, () => {
           const tool = request.tools.find(tool => tool.name === block.name)!
-          return dialect.tool(toolSchema(tool)).decode(block.input!)
+          return dialect.tool(toolSchema(tool), tool.input?.document !== undefined).decode(block.input!)
         }))
       } else if (block.type !== 'thinking' && block.type !== 'redacted_thinking') throw new Error('Unsupported model content')
     }

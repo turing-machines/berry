@@ -227,6 +227,17 @@ the public package's classification dependencies remain available. The grader
 also checks that the requested chat model actually ran. Each trial has its own
 finite budget and retains failed model behavior rather than retrying it invisibly.
 
+## Live native MCP workflow
+
+`mcp-model-live.ts` runs the shipped Assistant or an independent nested Code/Model
+workflow with the configured live model. Input requires `budgetUSD` up to `"2"`;
+`nested:true` selects the independent workflow, and `preflight:true` uses no model.
+Only OpenRouter is live: the MCP peer uses captured public Higgsfield schemas and
+controlled delayed job results. It checks direct operation admission, one effect,
+unchanged-status silence, retained attachment parsing and receipt-only waits.
+This qualifies model decisions, not real provider availability or generated media.
+Original failed trials remain evidence when instructions or grading change.
+
 ## Higgsfield tool probes
 
 `higgsfield-tools` is an opt-in, finite API witness on a fresh ordinary machine.
@@ -1154,10 +1165,11 @@ sends mail nor runs models. Use `OPENROUTER_API_KEY=fixture-no-inference`, a com
 separately verify tenant ownership, address uniqueness and transactional revisions.
 Neither test boundary establishes live mail delivery or receiving-domain cutover.
 
-`evals/scenarios/mcp-connections.ts` checks dynamic MCP on a packaged Windows
-host with MCP settings selected through component administration: denied authority before process start,
-exact catalog replacement, stale-call refusal and no automatic restart of a
-dynamic connection after reopening. It uses the fixture credential and `--desktop`
+`evals/scenarios/mcp-connections.ts` checks resident and dynamic MCP on a packaged Windows
+host with MCP settings selected through component administration: activation loads
+schemas before agent calls, resident processes return after restart, denied authority
+prevents process start, and replaced dynamic connections refuse stale calls. Dynamic
+connections do not return after reopening. It uses the fixture credential and `--desktop`
 without inference or external endpoints. Desktop journeys may pass an explicit
 nonsecret host configuration to `DesktopSession.launch`; the harness retains it
 as evidence and keeps it inside that trial's profile.

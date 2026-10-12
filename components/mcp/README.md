@@ -1,20 +1,5 @@
 # MCP connections and provider authorization
 
-The generic component supplies `<installation>.gateway` for `servers`, `list`,
-`describe` and `call`, and a separately granted `<installation>.manage` for
-`connect` and `disconnect`. Both use the same connection owner, queues and
-original-operation evidence. Ordinary task access and configured scoped views
-cannot admit connection administration. The default Assistant receives the
-gateway; management requires explicit selection and the host's connection policy.
-
-Each action has a closed schema with its required fields. `describe` requires
-the server, exact catalog and Tool name; `call` additionally requires complete
-JSON object text in `arguments`. This text boundary preserves foreign `$ref`
-members as provider data. Malformed or mixed action fields refuse before opening
-a process, contacting a provider or claiming an operation. A gateway recovery
-cannot be used to replay connection management. Two installed MCP components
-have distinct names; provider-label encoding belongs to the native model owner.
-
 ## Implementation boundary
 
 This directory contains the reusable MCP connection/authorization implementation
@@ -37,15 +22,47 @@ cancellation and retained failed outcomes. `Retry-After` is honored within the
 existing finite range. Permanent HTTP denials, invalid schemas, changed credentials
 and unsupported contracts do not become retryable.
 
-Configured stateless HTTP access can initialize again, including after machine
-restart. Its catalog token pins the supplying installation, configuration,
-original OAuth grant/static credential revisions, implementation and complete
-Tool contracts. It excludes the replaceable local connection UUID. An explicit
-HTTP session ID still participates in the token; replacement of a stateful
-session requires a fresh caller choice. A live stdio connection can retry safe
-discovery, but restarting a process or a dynamic connection is not inferred from
-a lost request. Binding identity includes these access semantics; accepted Targets are never
-aliased to changed implementations. The component has one current implementation.
+Configured connections initialize and discover at component activation. A local
+catalog is shared by agent reads and calls, with coalesced refresh, MCP
+`notifications/tools/list_changed` invalidation and a finite freshness bound.
+Native captures the ready permitted operation schemas directly before each model
+decision; the model calls business operations without discovery choreography.
+Code can select a callable locally with `load_tool`. No model-facing
+`list`/`describe`/catalog-token/JSON-string `call` protocol remains.
+`<installation>.gateway` supplies the locally captured operation catalog.
+`<installation>.manage` is its separately granted connection management Tool.
+
+The native reader captures the granted supplier, not the supplier's whole catalog.
+A later account connection therefore needs no new agent preparation. Each selected
+operation becomes an exact Tool Target under that same supplier grant. An accepted
+model request retains its original catalog snapshot; code replay retains its
+trusted read receipt. Later catalog changes affect only subsequent decisions.
+Compaction, restart and nested calls do not widen authority. Foreign JSON Schema
+has its own document/reference namespace and is validated before provider effects.
+
+An operation token pins its supplying installation, configuration, original OAuth
+grant/static credential revisions, server implementation and that Tool's complete
+contract. Unrelated catalog changes do not invalidate it. Configured connections
+exclude replaceable local UUIDs; an explicit HTTP session still participates.
+Dynamic connections retain session identity and are not automatically restored.
+Accepted Targets and effect receipts are never aliased to replacement contracts.
+
+Stdio uses Services' existing process driver and exact exclusive IO lease. Enabled
+configured services retain running intent, restore on host restart and have bounded
+backoff after confirmed process exit. Unknown termination never starts a duplicate.
+The protocol closes stdin first, allows a finite exit grace period, then joins the
+same process owner using its ordinary terminate/kill cleanup. A new process gets
+a new incarnation, initializes and reloads schemas without replaying provider work.
+A packaged component uses profile `mcp` with explicit `http` or `stdio` transport;
+stdio refers to its declared component service rather than launching another copy.
+The removed `mcp.http.v1` profile has no compatibility alias.
+
+Services atomically admits exclusive IO and, when a protocol cannot resume a
+recovered session, joins the original incarnation before replacement. The MCP
+transport consumes that exact use. Catalog `refresh` has the same meaning through
+the Tool and management channel and does not replace a process. Credential/session
+replacement uses `reconnect`; service notifications do not replace an already
+connected session for the same incarnation.
 
 Before `tools/call`, scoped State admits a unique dispatch claim under the
 original Control operation ID. Content retains the returned result, and State
@@ -67,9 +84,9 @@ idempotency or original-operation recovery contract remains an unknown outcome;
 it does not disable later independent operations.
 
 `tests/mcp-recovery.test.ts` exercises the actual SDK HTTP transport, ordinary
-Control and persistent machine State/Content, including request/body loss,
-backoff exhaustion, retained waits, restart, original results, competing claims,
-lost storage acknowledgements and cancellation. `tests/resource-retry.test.ts`
+Control and persistent machine State/Content, including transient pre-dispatch faults, restart, original results,
+lost storage acknowledgements and uncertain effects. Resident lifecycle and
+exclusive IO are covered by `tests/services-resident.test.ts`. `tests/resource-retry.test.ts`
 qualifies the same Control mechanism for local resources. This is bounded fault
 coverage, not an availability guarantee for arbitrary providers.
 
@@ -88,13 +105,11 @@ read/download probes, preserved the same media digests across restart and left
 the provider balance unchanged. The paid-witness MCP/provider implementation
 files remained identical; the evidence records both source snapshots separately.
 
-The canonical component supplies bounded catalog summaries, text search, cursor pages and `describe`
-for one complete original Tool schema. The complete discovered catalog still owns
-its token, schema validation and permission intersection. Pages are projections,
-not a second registry. Defaults are 16 summaries, at most 32 per page, with a
-64 KiB page bound. A cursor is tied to the original catalog and search; a changed
-catalog refuses old pages, descriptions and calls. Superseded full-catalog mode
-and component subclasses are removed; configured providers share this one contract.
+The shared reader returns pages of sixteen operation summaries and the original
+schema for an exact selected operation. These are projections of the component's
+catalog, not another registry. Only qualified independent reads overlap; writes
+form barriers with both reads and writes. Admission is bounded to eight operations,
+and cancellation belongs to each request rather than a shared connection signal.
 
 Concrete components can declare an explicit credential-export decoder and original
 public OAuth client. The same host connection view then offers an import form.
@@ -171,11 +186,10 @@ provider Tool policy and the original OAuth owner's public observation. Saved
 `ready` authorization does not certify current token validity, provider health,
 quota or an agent's permission. Static credential values and configuration are
 not read or published; their authorization remains unobserved. This is the same
-component observation consumed by management and the machine reader. Discovery
-still requires an ordinary granted MCP Tool; status reads do not call `list`.
+component observation consumed by management and the machine reader. Activation owns discovery; observations and local schema reads do not issue provider calls.
 
 Discovery admits at most 1,024 Tools, 32 pages and a 1 MiB complete catalog. These
 are protocol bounds independent of the provider. The complete original schemas,
-connection identity and permitted names still determine the catalog token; a large
+connection identity and permitted names determine each selected operation contract; a large
 catalog cannot broaden the configured Tool policy. Per-response HTTP bytes and
 the original finite operation lifetime remain bounded independently.

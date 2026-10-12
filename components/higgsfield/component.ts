@@ -35,7 +35,7 @@ export class HiggsfieldComponent extends Component<ComponentContribution> {
       authorization: {secret: authorization, issuer: higgsfieldWebsite.issuer,
         ...(authentication === 'cli' ? higgsfieldCLI : {scopes: higgsfieldWebsite.scopes})}}]}
     this.#authorization = mcpAuthorization(this.id, options, host.credentials, host.clock,
-      authentication === 'cli' ? new Map([['higgsfield', higgsfieldCredentialImport]]) : undefined)
+      authentication === 'cli' ? new Map([['higgsfield', higgsfieldCredentialImport]]) : undefined, id => this.#connections.reconnect(id))
     if (!host.access) throw new Error('Higgsfield requires component State and Content')
     this.#connections = new MCPConnections({component: this.id}, options, undefined, host.secrets, fetch, host.access, this.#authorization.clients,
       {higgsfield: ['balance', 'job_status', 'show_generation_by_ids', 'transactions', 'models_explore', 'list_workspaces',
@@ -44,7 +44,7 @@ export class HiggsfieldComponent extends Component<ComponentContribution> {
   start(): ComponentContribution {
     const connections = this.#connections
     return {bindings: [connections.scope(this.id + '.mcp', ['higgsfield'])],
-      channels: [this.#authorization.channel], views: [{id: 'authorization', title: 'Higgsfield account',
+      channels: [{...this.#authorization.channel, open: () => connections.open()}], views: [{id: 'authorization', title: 'Higgsfield account',
         profile: 'oauth-connections-v1', resource: this.#authorization.channel.name}],
       get resources() {return connections.resources}, scope: connections.scope.bind(connections), observe: connections.observe.bind(connections)}
   }

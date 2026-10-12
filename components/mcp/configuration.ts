@@ -5,7 +5,7 @@ import {validateEnvironment} from '../../adapters/secrets/environment.ts'
 import type {Environment} from '../../machine/secrets.ts'
 
 export type MCPConfiguration = Readonly<{id: string; tools: readonly string[]}> & (
-  Readonly<{transport: 'stdio'; command: string; args?: readonly string[]; cwd?: string; environment?: Environment}>
+  Readonly<{transport: 'stdio'; command?: string; service?: string; args?: readonly string[]; cwd?: string; environment?: Environment}>
   | Readonly<{transport: 'http'; url: string; headers?: Environment; authorization?: Readonly<{secret: string; issuer: string; clientId?: string; scopes: readonly string[]}>}>)
 export type MCPConnectPolicy = Readonly<{transports: readonly ('stdio' | 'http')[]; tools: readonly string[]}>
 export type MCPOptions = Readonly<{servers?: readonly MCPConfiguration[]; connect?: MCPConnectPolicy}>
@@ -35,7 +35,10 @@ export function mcpConfiguration(input: unknown, configured = false): MCPConfigu
   if (!isObject(input) || Buffer.byteLength(JSON.stringify(input)) > 65536 || typeof input.id !== 'string' || !/^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/.test(input.id)
     || !names(input.tools)) throw new Error('MCP requires a server ID, explicit permitted tools and at most 64 KiB of configuration')
   const server = input as unknown as MCPConfiguration
-  if (server.transport === 'stdio') {
+  if (server.transport === 'stdio' && server.service !== undefined) {
+    if (!configured || !server.service || Object.keys(server).some(key => !['id', 'tools', 'transport', 'service'].includes(key)))
+      throw new Error('Managed stdio requires an exact component service reference')
+  } else if (server.transport === 'stdio') {
     if (Object.keys(server).some(key => !['id', 'tools', 'transport', 'command', 'args', 'cwd', 'environment'].includes(key))
       || typeof server.command !== 'string' || !server.command || server.command.includes('\0')
       || server.args !== undefined && (!Array.isArray(server.args) || server.args.length > 256 || server.args.some(arg => typeof arg !== 'string' || arg.includes('\0')))

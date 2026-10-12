@@ -156,7 +156,7 @@ export class PackageComponent extends Component<PackageCapabilities> {
       return owner.opening ??= (async () => {
         try {
           const receipt = await services!.start(record.id + ':' + name, definition.services[name]!.driver, owner.configuration, true,
-            'component:' + address({id: record.id, version: record.version, service: name}), undefined, undefined, {id: record.id, version: record.version})
+            'component:' + address({id: record.id, version: record.version, service: name}), undefined, undefined, {id: record.id, version: record.version}, undefined, undefined, {limit: 5, delay_ms: 500})
           owner.service = receipt.id
           if (receipt.status !== 'running') throw new Error(receipt.reason ?? 'Component service is ' + receipt.status)
         } catch (error) {owner.error = error instanceof Error ? error.message : 'Component service activation failed'; throw error}
@@ -174,7 +174,10 @@ export class PackageComponent extends Component<PackageCapabilities> {
           const observation = (await services!.list()).find(item => isObject(item) && item.id === owner.service)
           if (!isObject(observation) || observation.desired !== 'running' || observation.status !== 'running') throw new Error('Component service is not running; no replacement was started')
         }
-      }, this.#access, configuration)
+      }, this.#access, configuration, capability.service ? async () => {
+        await open(capability.service!)
+        return {services: services!, id: owners.get(capability.service!)!.service!}
+      } : undefined)
       this.#capabilities.push(instance)
       const binding = instance.value
       if (binding.id !== record.id + '.' + name) throw new Error('Capability profile returned a different identity')
@@ -182,7 +185,7 @@ export class PackageComponent extends Component<PackageCapabilities> {
       else bindings.push({...binding, version: address({release: selected.package.revision, configuration: selected.configuration ?? null, binding: binding.version})})
     }
     const resource: HostChannel = {name: 'component-' + address(record.id).slice(7, 39),
-      open: async () => {for (const name of owners.keys()) await open(name).catch(() => {})},
+      open: async () => {for (const name of owners.keys()) await open(name).catch(() => {}); await Promise.all(this.#capabilities.map(instance => instance.open?.()))},
       read: async signal => {
         signal.throwIfAborted()
         return {id: record.id, revision: selected.package.revision, version: record.version,

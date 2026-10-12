@@ -15,7 +15,7 @@ test('Higgsfield website installations coexist with ordinary MCP without grants,
   const machine = await compose(join(directory, 'history.sqlite'), [], 1)
   let owner: HostComponents | undefined
   t.after(async () => {await owner?.close(); await machine.close(); await rm(directory, {recursive: true, force: true})})
-  const packages = [{package: 'berry/vault@1'}, {package: 'berry/mcp@4'},
+  const packages = [{package: 'berry/vault@1'}, {package: 'berry/mcp@5'},
     {id: 'first', package: 'berry/higgsfield@2', config: {authorization: 'FIRST', tools: []}},
     {id: 'second', package: 'berry/higgsfield@2', config: {authorization: 'SECOND', tools: ['*']}},
     {id: 'imported', package: 'berry/higgsfield@2', config: {authorization: 'IMPORTED', authentication: 'cli', tools: []}}]
@@ -30,11 +30,9 @@ test('Higgsfield website installations coexist with ordinary MCP without grants,
   for (const id of ['first', 'second']) {
     const binding = bindings.find(b => b.id === id + '.mcp')!
     assert.ok(binding && 'tool' in binding)
-    const observation = await binding.tool.execute({action: 'servers'}, {id: 'read-' + id, signal: signal()})
-    assert.equal(observation.isError, false)
-    assert.equal((observation.content as any).servers.length, 1)
-    const outside = await binding.tool.execute({action: 'list', server: 'foreign'}, {id: 'foreign-' + id, signal: signal()})
-    assert.equal(outside.isError, true)
+    assert.deepEqual(binding.tool.catalog!.list(), [], 'Authorization is separate from an agent Tool grant')
+    assert.equal(binding.tool.catalog!.resolve(JSON.stringify({server: 'foreign', tool: 'generate', catalog: 'sha256:' + 'a'.repeat(64)}), binding.tool.definition), undefined)
+    assert.equal((await binding.tool.execute({}, {id: 'unselected-' + id, signal: signal()})).isError, true)
   }
   const channels = owner!.channels(machine), connections = channels.filter(c => c.name.startsWith('mcp-auth-'))
   assert.equal(connections.length, 3)
@@ -52,14 +50,14 @@ test('Higgsfield website installations coexist with ordinary MCP without grants,
   await assert.rejects(importChannels[0]!.send!({action: 'import', connection: 'higgsfield', credential: '{"secret":"fixture-private-value"}', version: null}, signal()), /selected import format/)
   const importedBinding = bindings.find(b => b.id === 'imported.mcp')!
   assert.ok(importedBinding && 'tool' in importedBinding)
-  assert.ok(importedBinding.tool.definition.input!.oneOf!.some(variant => variant.properties!.action!.const === 'describe'))
-  assert.equal(typeof importedBinding.tool.recover, 'function')
+  assert.equal(typeof importedBinding.tool.catalog!.list, 'function')
+  assert.equal(typeof importedBinding.tool.catalog!.resolve, 'function')
   const components = await channels.find(c => c.name === 'components')!.read(signal()) as any
   for (const id of ['first', 'second']) {
     const row = components.activation.bindings.find((row: any) => row.id === id)
-    assert.deepEqual(row.resources, [], 'Status inspection does not open the vendor transport')
+    assert.equal(row.resources.length, 1, 'Activation owns the failed connection; inspection adds no resource')
     assert.equal(row.details[0].value.connections[0].authorization.status, 'disconnected')
-    assert.equal(row.details[0].value.connections[0].state, 'configured')
+    assert.equal(row.details[0].value.connections[0].state, 'unavailable')
     assert.doesNotMatch(JSON.stringify(row.details), /FIRST|SECOND/)
   }
   assert.deepEqual(components.permissions.selected.permissions, [])

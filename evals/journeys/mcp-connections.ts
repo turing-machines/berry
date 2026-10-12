@@ -7,69 +7,82 @@ import type {Json} from '../../machine/memory/value.ts'
 
 export default async function run(session: DesktopSession) {
   await session.connectLocal()
-  const components = await session.api.resource('components', session.signal) as any
-  const selected = components.selections.find((item: any) => item.id === 'mcp')
-  await session.api.resource('components',session.signal,{action:'permissions',version:components.permissions.selected.version,
-    permissions:[...components.permissions.selected.permissions,'mcp.manage']})
-  await session.api.resource('components', session.signal, {id: selected.id, version: selected.version,
-    selection: {package: 'mcp', revision: '5', enabled: true, dependencies: selected.selection.dependencies,
-      configuration: {connect: {transports: ['stdio'], tools: ['echo']}}}})
-  await session.close()
-  await session.launch()
-  await session.connectLocal()
-  const prepare = async(tool:string)=>{
-  const source = `---
-name: witness
-description: Invoke an explicitly granted MCP operation without inference.
-language: javascript
-tools: [${tool}]
----
-export default async function(input, tools) {return tools[${JSON.stringify(tool)}](input)}
-`
-  const content = await session.api.admit(buildComposition([{path: 'witness.md', content: source}], 'witness', [], [tool]), session.signal)
-  return session.api.prepare(content,[tool],session.signal)
-  }
-  const preparation=await prepare('mcp.gateway'),management=await prepare('mcp.manage')
-  let sequence = 0
-  const invoke = async (input: Json, refused = false, administrative=false) => {
-    const execution = await session.api.invoke((administrative?management:preparation).root, 'witness', 'mcp-witness-' + ++sequence, session.signal, input)
-    const result = await session.wait(() => session.api.inspect(execution, session.signal), value => value.outcome !== null)
-    assert.equal(result.outcome!.status, refused ? 'failed' : 'completed', JSON.stringify(result.outcome))
-    return result.outcome!.content as any
-  }
-  // Controlled server code belongs to this workspace; no external endpoint,
-  // account or dependency installation participates in the acceptance witness.
-  const script = `const fs=require('fs'), readline=require('readline');
-fs.appendFileSync('launches.txt','once\\n');
+  const script = `const fs=require('fs'), readline=require('readline'), name=process.argv[2];
+fs.appendFileSync(name+'-launches.txt','once\\n');
 readline.createInterface({input:process.stdin}).on('line',line=>{
   const request=JSON.parse(line); if(request.id===undefined)return;
   let result;
   if(request.method==='initialize') result={protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'controlled',version:'1'}};
-  else if(request.method==='tools/list') result={tools:[{name:'echo',inputSchema:{type:'object',properties:{text:{type:'string'}},required:['text'],additionalProperties:false}}]};
-  else {fs.appendFileSync('effects.txt',request.params.arguments.text+'\\n');result={content:[{type:'text',text:request.params.arguments.text}]}};
+  else if(request.method==='tools/list') {fs.appendFileSync(name+'-lists.txt','once\\n'); result={tools:[{name:'echo',inputSchema:{type:'object',$defs:{text:{type:'string',minLength:2}},properties:{text:{$ref:'#/$defs/text'}},required:['text'],additionalProperties:false}}]};}
+  else {fs.appendFileSync(name+'-effects.txt',request.params.arguments.text+'\\n');result={content:[{type:'text',text:request.params.arguments.text}]}};
   process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:request.id,result})+'\\n');
 });`
-  await writeFile(join(session.workspace, 'server.cjs'), script)
-  const configuration = {id: 'fixture', transport: 'stdio', command: process.execPath, args: ['server.cjs'], tools: ['echo']}
-  const taskDenied=await invoke({action:'connect',configuration},true)
-  const denied = await invoke({action: 'connect', configuration: {...configuration, tools: ['*']}}, true,true)
-  assert.ok(denied.error)
-  await assert.rejects(readFile(join(session.workspace, 'launches.txt')), {code: 'ENOENT'})
-  const first = JSON.parse((await invoke({action: 'connect', configuration},false,true)).parts[0].text)
-  const call = (catalog: string, refused = false) => invoke({action: 'call', server: 'fixture', catalog, tool: 'echo', arguments: '{"text":"exact value"}'}, refused)
-  assert.equal(JSON.parse((await call(first.catalog)).parts[0].text).result.content[0].text, 'exact value')
-  await invoke({action: 'disconnect', server: 'fixture'},false,true)
-  const second = JSON.parse((await invoke({action: 'connect', configuration},false,true)).parts[0].text)
-  assert.notEqual(second.catalog, first.catalog)
-  const stale = await call(first.catalog, true)
-  assert.ok(stale.error)
-  await session.evidence.json('catalogs', {first, second, stale})
-  await session.close()
-  await session.launch()
-  await session.attachLocal()
+  await writeFile(join(session.workspace, 'mcp-peer.cjs'), script)
+  const configuration = (id: string) => ({id, transport: 'stdio', command: process.execPath, args: ['mcp-peer.cjs', id], tools: ['echo']})
+  const components = await session.api.resource('components', session.signal) as any
+  const pkg = components.packages.find((item: any) => item.id === 'mcp')
+  assert.ok(pkg)
+  const selected = components.selections.find((item: any) => item.id === 'mcp')
+  await session.api.resource('components',session.signal,{action:'permissions',version:components.permissions.selected.version,
+    permissions:[...components.permissions.selected.permissions,'mcp.manage']})
+  await session.api.resource('components', session.signal, {id: selected.id, version: selected.version,
+    selection: {package: pkg.id, revision: pkg.revision, enabled: true, dependencies: selected.selection.dependencies,
+      configuration: {servers: [configuration('resident')], connect: {transports: ['stdio'], tools: ['echo']}}}})
+  await session.api.resource('components', session.signal, {action: 'permissions', version: components.permissions.selected.version,
+    permissions: [...new Set([...components.permissions.selected.permissions, 'mcp.gateway', 'mcp.manage'])]})
+  await session.close(); await session.launch(); await session.connectLocal()
+  const read = (name: string) => readFile(join(session.workspace, name + '.txt'), 'utf8')
+  assert.equal(await read('resident-launches'), 'once\n')
+  assert.equal(await read('resident-lists'), 'once\n', 'Activation loads schemas before agent calls')
+  const source = `---
+name: witness
+description: Select and invoke an original operation through ordinary Control.
+language: javascript
+tools: [mcp.manage]
+port:
+  input: true
+  output: true
+  limits: {messages: 8, bytes: 16384, pending: 2}
+---
+export default async function(input, tools, context) {
+  if(input.action) {
+    const result = await tools['mcp.manage'](input);
+    return input.action === 'servers' ? {connections: result.connections.map(item => ({id: item.id}))} : result;
+  }
+  const selected = await tools.load_tool({id:'mcp.gateway', operation:input.operation});
+  if(input.hold) {context.emit({selected}); await context.receive();}
+  return tools[selected.value.name](input.arguments);
+}`
+  const content = await session.api.admit(buildComposition([{path: 'witness.md', content: source}], 'witness', [], ['mcp.manage']), session.signal)
+  const preparation = await session.api.prepare(content, ['mcp.gateway', 'mcp.manage'], session.signal)
+  let sequence = 0
+  const start = (input: Json) => session.api.invoke(preparation.root, 'witness', 'mcp-witness-' + ++sequence, session.signal, input)
+  const finish = async (execution: string, refused = false) => {
+    const result = await session.wait(() => session.api.inspect(execution, session.signal), value => value.outcome !== null)
+    assert.equal(result.outcome!.status, refused ? 'failed' : 'completed', JSON.stringify(result.outcome))
+    return result.outcome!.content as any
+  }
+  const invoke = async (input: Json, refused = false) => finish(await start(input), refused)
+  await invoke({operation: 'resident/echo', arguments: {text: 'before restart'}})
+  assert.equal(await read('resident-lists'), 'once\n')
+  await invoke({action: 'connect', configuration: {...configuration('dynamic'), tools: ['*']}}, true)
+  await assert.rejects(read('dynamic-launches'), {code: 'ENOENT'})
+  await invoke({action: 'connect', configuration: configuration('dynamic')})
+  await invoke({operation: 'dynamic/echo', arguments: {text: 'exact value'}})
+  const held = await start({operation: 'dynamic/echo', arguments: {text: 'must not repeat'}, hold: true})
+  const original = await session.wait(() => session.api.read(held, 0, session.signal), page => page.records.some(record => record.direction === 'output'))
+  await invoke({action: 'disconnect', server: 'dynamic'})
+  await invoke({action: 'connect', configuration: configuration('dynamic')})
+  await session.api.send(held, {id: 'continue', content: 'Continue the exact selected operation'}, session.signal)
+  const stale = await finish(held, true)
+  assert.match(JSON.stringify(stale), /catalog changed/)
+  await session.evidence.json('catalogs', {original, stale})
+  await session.close(); await session.launch(); await session.attachLocal()
   const after = await invoke({action: 'servers'})
-  assert.deepEqual(after.servers, [])
-  await session.evidence.json('result', {deniedBeforeStart: true,taskCannotManage:!!taskDenied, replaced: second.catalog !== first.catalog,
-    staleRefused: !!stale.error, forgottenAfterRestart: after.servers.length === 0,
-    effects: await readFile(join(session.workspace, 'effects.txt'), 'utf8'), launches: await readFile(join(session.workspace, 'launches.txt'), 'utf8')})
+  assert.deepEqual(after.connections.map((connection: any) => connection.id), ['resident'])
+  await invoke({operation: 'resident/echo', arguments: {text: 'after restart'}})
+  await session.evidence.json('services', await session.api.resource('services', session.signal))
+  await session.evidence.json('result', {deniedBeforeStart: true, staleRefused: true, forgottenAfterRestart: true, residentRestored: true,
+    effects: await read('dynamic-effects'), launches: await read('dynamic-launches'), residentEffects: await read('resident-effects'),
+    residentLaunches: await read('resident-launches'), residentLists: await read('resident-lists')})
 }

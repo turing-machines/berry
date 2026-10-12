@@ -16,7 +16,7 @@ export class CodeRoutine {
   readonly binding: Binding
   readonly permissions: readonly string[]
   constructor(source: CodeRoutineDefinition, compiled: StepHandler, id: string, version: string, permissions: readonly string[],
-    connect: (call: Step['calls'][number], index: number) => Step['calls'][number],
+    connect: (call: Step['calls'][number], index: number, input: StepInput) => Step['calls'][number],
     transfer?: (input: Json | undefined, output: Json) => Step['next']) {
     this.permissions = Object.freeze([...permissions])
     const conversation = source.conversation === true
@@ -37,13 +37,14 @@ export class CodeRoutine {
       step: async (input: StepInput) => {
         const saved = conversation ? this.#saved(input.state) : undefined
         const prior = saved ? await this.#previous(saved.previous, input) : undefined
-        const step = await compiled(saved ? {...input, state: saved.replay,
+        const replayInput = saved ? {...input, state: saved.replay,
           calls: [...prior!.calls, ...input.calls], background: [...prior!.background, ...input.background ?? []],
-          results: [...saved.results ?? [], ...input.results], notifications: [...saved.notifications ?? [], ...input.notifications ?? []]} : input)
+          results: [...saved.results ?? [], ...input.results], notifications: [...saved.notifications ?? [], ...input.notifications ?? []]} : input
+        const step = await compiled(replayInput)
         if (!step || !Array.isArray(step.calls)) throw new Error('Invalid JavaScript adapter proposal: calls must be an array')
         const next = transfer && step.result?.status === 'completed' ? transfer(input.input, step.result.content) : undefined
         const carried = new Set([...saved?.results ?? [], ...saved?.notifications ?? []].map(item => item.id))
-        return {...step, ...(next ? {next} : {}), calls: step.calls.map(connect),
+        return {...step, ...(next ? {next} : {}), calls: step.calls.map((call, index) => connect(call, index, replayInput)),
           ...(saved ? {consume: step.consume.filter(id => !carried.has(id)),
             state: {implementation: 'code-conversation-v1', replay: step.state,
               ...(saved.previous ? {previous: saved.previous} : {})} as Json} : {})}

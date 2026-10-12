@@ -34,6 +34,17 @@ export async function oauthFixture(redirectOrigin?: string) {
       const parts: Buffer[] = []; let size = 0
       for await (const chunk of request) {size += chunk.length; assert.ok(size <= 65536); parts.push(Buffer.from(chunk))}
       const body = Buffer.concat(parts).toString()
+      if (url.pathname === '/mcp') {
+        assert.ok(tokens.some(token => request.headers.authorization === 'Bearer ' + token))
+        if (request.method !== 'POST') {response.writeHead(405).end(); return}
+        const rpc = JSON.parse(body)
+        if (rpc.id === undefined) {response.writeHead(202).end(); return}
+        const result = rpc.method === 'initialize'
+          ? {protocolVersion: '2025-11-25', capabilities: {tools: {}}, serverInfo: {name: 'controlled-oauth', version: '1'}}
+          : rpc.method === 'tools/list' ? {tools: []} : undefined
+        assert.ok(result, 'The account journey must not invoke provider operations')
+        response.end(JSON.stringify({jsonrpc: '2.0', id: rpc.id, result})); return
+      }
       if (url.pathname === '/register') {
         registrations++; response.writeHead(201).end(JSON.stringify({...JSON.parse(body), client_id: 'controlled-client'})); return
       }

@@ -42,7 +42,16 @@ export type ToolMetering = Readonly<{
 // Documentation snapshots carry read authority only, never a callable Target.
 export type ToolContent = Readonly<{root: string; get(address: string): Json}>
 
+// One granted provider can supply multiple exact callable contracts. Selection
+// is local metadata, never an invocation or authority grant. The captured target
+// retains both the supplier identity and the selected original contract.
+export type ToolCatalog = Readonly<{
+  list(): readonly Readonly<{name: string; selection: string; definition: ToolDefinition}>[]
+  resolve(selection: string, definition: ToolDefinition): Tool | undefined
+}>
+
 export interface Tool {
+  readonly catalog?: ToolCatalog
   readonly definition: ToolDefinition
   readonly delegation?: ToolDelegation | undefined
   readonly unavailable?: string | undefined

@@ -89,6 +89,7 @@ function allowed(from: string, to: string): boolean {
   }
   if (from.startsWith('machine/memory/')) return to.startsWith('machine/memory/') || to === 'node:crypto'
   if (from.startsWith('machine/history/')) return to.startsWith('machine/history/') || to.startsWith('machine/memory/')
+  if (from === 'machine/control/schema-document.ts' && ['ajv', 'ajv/dist/2020.js', 'ajv-formats/dist/formats.js'].includes(to)) return true
   if (from.startsWith('machine/control/')) return to.startsWith('machine/history/') || to.startsWith('machine/memory/') || to.startsWith('machine/control/') || to.startsWith('machine/ports/')
   if (from.startsWith('machine/ports/')) return to.startsWith('machine/ports/') || to === 'machine/memory/value.ts'
   if (from.startsWith('machine/ui/')) return to.startsWith('machine/ui/') || to.startsWith('machine/memory/')
@@ -129,7 +130,7 @@ function allowed(from: string, to: string): boolean {
     || from.startsWith('components/web/') && ['htmlparser2', 'html-to-text'].includes(to)
     || from.startsWith('components/mcp/') && ['components/computer/contract.ts'].includes(to)
     || from.startsWith('components/acp/') && ['components/computer/contract.ts', '@agentclientprotocol/sdk'].includes(to)
-    || from.startsWith('components/mcp/') && (to.startsWith('@modelcontextprotocol/sdk/') || ['ajv', 'ajv/dist/2020.js', 'ajv-formats/dist/formats.js'].includes(to))
+    || from.startsWith('components/mcp/') && to.startsWith('@modelcontextprotocol/sdk/')
     || from === 'components/computer/pty.ts' && ['node-pty', '@xterm/headless', '@xterm/addon-serialize'].includes(to)
     || from.startsWith('components/browser/') && (['@playwright/mcp', 'playwright-core'].includes(to) || to.startsWith('@modelcontextprotocol/sdk/'))
     || (to.startsWith('machine/') && !['machine/machine.ts', 'machine/control/control.ts', 'machine/control/execution.ts', 'machine/history/history.ts'].includes(to))

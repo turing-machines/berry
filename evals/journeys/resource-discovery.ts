@@ -45,7 +45,7 @@ export default async function run(session: DesktopSession) {
     const connection = row.details[0].value.connections.find((item: {id: string}) => item.id === 'resource')
     const expected = ['before', 'disconnected'].includes(phase) ? 'disconnected' : 'ready'
     assert.equal(connection.authorization.status, expected)
-    assert.equal(connection.state, 'configured', 'A metadata read never opens an MCP transport')
+    assert.equal(connection.state, expected === 'ready' ? 'ready' : 'unavailable', 'Component activation owns connection state; metadata reads do not dispatch provider work')
     const permission = result.tools.values['$.machine.tools'].items[0].permission
     assert.equal(permission, 'not-granted')
     const execution = await session.api.inspect(id, session.signal)

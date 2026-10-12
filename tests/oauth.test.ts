@@ -1,3 +1,4 @@
+import {operation} from './fixtures/mcp.ts'
 import {test, type TestContext} from 'node:test'
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
@@ -295,6 +296,7 @@ test('two ACP conversations reuse a connected OAuth service through captured Ber
   const connections = new MCPConnections({component: 'creative'}, {servers: [{id: 'remote', transport: 'http', url: f.resource,
     tools: ['effect'], authorization: {secret: 'RESOURCE_OAUTH', issuer: f.origin, scopes: ['read']}}]}, undefined,
     {version: 'no-fallback', async use() {throw Error('No credential handoff')}}, fetch, new ComponentAccess(f.machine, clock, 'creative'), new Map([['remote', client]]))
+  await connections.open()
   const directory = join(f.directory, 'workspace'), home = join(f.directory, 'native-home'), bin = join(f.directory, 'bin')
   await Promise.all([mkdir(directory), mkdir(home), mkdir(bin)])
   const workspace = new Workspace(directory)
@@ -341,7 +343,7 @@ test('two ACP conversations reuse a connected OAuth service through captured Ber
     await machine.send(id, {id: 'first', content: 'berry-resource:creative.mcp'})
     assert.match(await wait(id, 1), granted ? /Original connected-service result/ : /Resource access refused/)
     const children = machine.inspect(id).calls.flatMap(call => call.childId ? machine.inspect(call.childId).calls : [])
-    assert.equal(children.filter(call => call.target?.id === 'creative.mcp').length, granted ? 2 : 0)
+    assert.equal(children.filter(call => call.target?.id === 'creative.mcp').length, granted ? 1 : 0)
   }))
   assert.deepEqual(f.counts(), {exchanges: 1, refreshes: 1, registrations: 1})
   assert.deepEqual(f.effects(), {calls: 2, effects: 2})
@@ -491,13 +493,13 @@ test('real MCP requests retain OAuth grant identity across refresh and a 401 can
   await resource.open(signal())
   const catalog = await resource.discover(signal()), identity = resource.identity
   f.advance()
-  const result = await resource.call({tool: 'effect', catalog: String(catalog.public.catalog), arguments: '{}'}, signal())
+  const result = await resource.call({tool: 'effect', catalog: catalog.contracts.effect!, arguments: {}}, signal())
   assert.equal(result.isError, false); assert.equal(resource.identity, identity)
   assert.equal(f.counts().refreshes, 1)
   assert.match(JSON.stringify(result), /secret withheld/)
   assert.ok(f.tokens.every(token => !JSON.stringify(result).includes(token)))
   f.rejectCall()
-  await assert.rejects(resource.call({tool: 'effect', catalog: String(catalog.public.catalog), arguments: '{}'}, signal()), /effects may have occurred/)
+  await assert.rejects(resource.call({tool: 'effect', catalog: catalog.contracts.effect!, arguments: {}}, signal()), /effects may have occurred/)
   assert.deepEqual(f.effects(), {calls: 2, effects: 1})
   assert.equal(f.counts().refreshes, 1, 'An unauthorized effect cannot trigger token refresh and request replay')
   await client.disconnect(signal())
@@ -513,12 +515,11 @@ test('Control retries rejected OAuth discovery after one refresh of the same gra
     tools: ['effect'], authorization: {secret: 'RESOURCE_OAUTH', issuer: f.origin, scopes: ['read']}}]}, undefined,
     {version: 'no-static-credentials', async use() {throw new Error('No static fallback')}}, fetch, new ComponentAccess(f.machine, clock, 'fixture'), new Map([['remote', client]]))
   t.after(() => connections.close())
-  const result = await connections.tool.execute({action: 'list', server: 'remote'}, {id: 'list', signal: signal()})
-  const catalog = JSON.parse((result.content as any).parts[0].text).catalog
-  f.rejectList()
-  f.machine.supply([connections.scope('resource', ['remote']), {id: 'main', version: '1', definition: {name: 'main', description: 'One original effect'},
-    step: ({state, results}) => state === null ? {state: true, consume: [], calls: [{target: 'resource',
-      args: {action: 'call', server: 'remote', catalog, tool: 'effect', arguments: '{}'}}]}
+  await connections.open()
+  const binding = connections.scope('resource', ['remote']), target = operation(binding, 'effect').target
+  f.rejectList(); connections.resources[0]!.invalidate()
+  f.machine.supply([binding, {id: 'main', version: '1', definition: {name: 'main', description: 'One original effect'},
+    step: ({state, results}) => state === null ? {state: true, consume: [], calls: [{target, args: {}}]}
       : {state, consume: results.map(r => r.id), calls: [], result: results[0]!.outcome}}])
   const id = await f.machine.start('main', undefined, ['resource'], {calls: 8, steps: 8, concurrency: 1, deadline: Date.now() + 20000})
   assert.equal((await f.machine.run(id)).status, 'completed')
@@ -531,7 +532,7 @@ test('Control retries rejected OAuth discovery after one refresh of the same gra
 test('configured MCP OAuth publishes callbacks through the real host and isolates two selected grants', async t => {
   const f = await fixture(t), root = join(f.directory, 'hosted-custody'), workspace = join(root, 'workspace')
   await mkdir(workspace, {recursive: true})
-  const configuration = {packages: [{package: 'berry/vault@1'}, {package: 'berry/mcp@4', config: {servers: ['first', 'second'].map(id => ({
+  const configuration = {packages: [{package: 'berry/vault@1'}, {package: 'berry/mcp@5', config: {servers: ['first', 'second'].map(id => ({
     id, transport: 'http', url: f.resource, tools: ['effect'], authorization: {secret: 'OAUTH_' + id, issuer: f.origin, scopes: ['read']},
   }))}}], capabilities: []}
   const store = new MemoryStore(), machine = await compose(store, [], 1)

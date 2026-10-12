@@ -62,7 +62,19 @@ export class Usage implements ModelAccounting {
   // Called once when installing a concrete Tool implementation. Unmetered
   // bindings remain exact; changing a declared tariff changes this Target.
   bindTool(binding: Binding): Binding {
-    if (!('tool' in binding) || !binding.tool.metering) return binding
+    if (!('tool' in binding)) return binding
+    if (binding.tool.catalog) {
+      const catalog = binding.tool.catalog, owner = binding
+      binding = {...binding, tool: {...binding.tool, catalog: {list: catalog.list.bind(catalog), resolve: (selection, definition) => {
+        const selected = catalog.resolve(selection, definition)
+        if (!selected) return undefined
+        if (selected.catalog) throw new Error('A selected Tool cannot expose another catalog')
+        const admitted = this.bindTool({id: owner.id, version: address({supplier: owner.version, selection}), tool: selected})
+        if (!('tool' in admitted)) throw new Error('Selected operation must be a Tool')
+        return admitted.tool
+      }}}}
+    }
+    if (!binding.tool.metering) return binding
     const {metering, ...operation} = binding.tool
     const tariff = immutable(metering.descriptor)
     const funded = 'funding' in tariff

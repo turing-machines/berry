@@ -80,7 +80,7 @@ export default scenario({id: 'higgsfield-generation', version: '2', boundary: 'a
       await delay(1000, undefined, {signal})
     }
     await context.evidence.json('authorization', await driver.api.resource(view.resource, signal))
-    const inspectSource = {path: 'catalog.md', content: '---\nname: catalog\ndescription: Read the selected provider catalog.\nlanguage: javascript\ntools: [higgsfield.mcp]\n---\nexport default async function (input, tools) { return tools["higgsfield.mcp"]({action: "list", server: "higgsfield"}) }'}
+    const inspectSource = {path: 'catalog.md', content: '---\nname: catalog\ndescription: Read the selected provider catalog.\nlanguage: javascript\ntools: [higgsfield.mcp]\n---\nexport default async function (input, tools) { return tools.load_tool({id: "higgsfield.mcp"}) }'}
     const catalogRoot = await driver.api.admit(buildComposition([inspectSource], 'catalog', [], ['higgsfield.mcp']), signal)
     const catalogPreparation = await driver.api.prepare(catalogRoot, ['higgsfield.mcp'], signal)
     const catalogId = await driver.invoke(catalogPreparation.root, 'catalog', null, 'catalog-' + randomUUID())

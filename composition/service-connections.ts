@@ -77,18 +77,20 @@ export class ServiceConnections {
         endpoint = new Endpoint(this.#machine, this.#clock, service, recipient)
       } catch (error) { throw new ServiceRefusal(error instanceof Error ? error.message : 'Invalid recipient') }
     } else if (!caller.target.port?.input) throw new ServiceRefusal('Service connection requires the caller input port')
-    const { io, signal: source } = await this.#services.io(service)
-    signal.throwIfAborted()
-    if (this.#machine.inspect(execution).outcome) throw new ServiceRefusal('Service connection recipient has ended')
-    if (this.#closed || [...this.#connections.values()].some(item => item.service === service)) throw new ServiceRefusal('Service output already has a consumer or connections are closed')
-    if (this.#connections.size >= 8) throw new ServiceRefusal('Service connection capacity reached')
     const lifetime = new AbortController()
-    const connection: Connection = { id: callId, service, execution, io, lifetime, signal: AbortSignal.any([lifetime.signal, source]), done: Promise.resolve(),
-      deadline: caller.limits.deadline, remaining: caller.limits.calls, ...(endpoint ? {endpoint} : {}) }
-    this.#connections.set(callId, connection)
-    this.#errors.delete(service)
-    connection.done = this.#receive(connection)
-    return { connection: callId, service, executionId: execution, ...(recipient ? {recipient} : {}) }
+    try {
+      const { io, signal: source } = await this.#services.io(service, lifetime.signal)
+      signal.throwIfAborted()
+      if (this.#machine.inspect(execution).outcome) throw new ServiceRefusal('Service connection recipient has ended')
+      if (this.#closed || [...this.#connections.values()].some(item => item.service === service)) throw new ServiceRefusal('Service output already has a consumer or connections are closed')
+      if (this.#connections.size >= 8) throw new ServiceRefusal('Service connection capacity reached')
+      const connection: Connection = { id: callId, service, execution, io, lifetime, signal: AbortSignal.any([lifetime.signal, source]), done: Promise.resolve(),
+        deadline: caller.limits.deadline, remaining: caller.limits.calls, ...(endpoint ? {endpoint} : {}) }
+      this.#connections.set(callId, connection)
+      this.#errors.delete(service)
+      connection.done = this.#receive(connection)
+      return { connection: callId, service, executionId: execution, ...(recipient ? {recipient} : {}) }
+    } catch (error) {lifetime.abort(); throw error}
   }
 
   authorize(recipient: Recipient, source: CallAuthority): Promise<InvocationAuthority | undefined> {

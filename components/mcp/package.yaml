@@ -1,6 +1,6 @@
 kind: component
 name: berry/mcp
-version: "4"
+version: "5"
 component:
   module: ./component.ts#MCPComponent
   profiles:

@@ -1,3 +1,4 @@
+import {schemaDocument} from '../../machine/control/tool-definition.ts'
 import {sdkConnection, type GeminiConnection, type GeminiConnectionFactory} from './connection.ts'
 import type {ActivityHandling, Behavior, Modality, LiveConnectConfig, LiveServerMessage, UsageMetadata} from '@google/genai'
 import {SessionResource, type ModelAccess} from '../../machine/models/resource.ts'
@@ -74,7 +75,7 @@ export class GeminiLiveResource extends SessionResource {
       ...(this.descriptor.session.continuation ? {sessionResumption: {},
         contextWindowCompression: {triggerTokens: '65536', slidingWindow: {targetTokens: '32768'}}} : {}),
       tools: prepared.tools.length ? [{functionDeclarations: prepared.tools.map(tool => ({name: tool.name, description: tool.description,
-        behavior: 'BLOCKING' as Behavior, parametersJsonSchema: tool.input ?? {type: 'object', properties: {}, additionalProperties: false}}))}] : []}
+        behavior: 'BLOCKING' as Behavior, parametersJsonSchema: tool.input ? schemaDocument(tool.input) : {type: 'object', properties: {}, additionalProperties: false}}))}] : []}
     const use = new GeminiUse(this.#connection, prepared, config, this.descriptor, this.#content, this.clock, signal, context)
     try {await use.open(); return use}
     catch (error) {await use.close(); throw error}

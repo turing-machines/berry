@@ -14,6 +14,7 @@ export type Target = Readonly<{
   id: string
   version: string
   kind: 'tool' | 'step'
+  selection?: string
   definition: ToolDefinition
   delegation?: ToolDelegation
   port?: PortDefinition

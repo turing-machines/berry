@@ -1,64 +1,46 @@
-import {address, type Json} from '../../machine/memory/value.ts'
+import type {Clock} from '../../machine/control/clock.ts'
+import type {HostChannel} from '../../server/channel.ts'
+import {address, encode, immutable, type Json} from '../../machine/memory/value.ts'
 import type {Tool, ToolResult} from '../../machine/control/tool.ts'
 import type {Binding} from '../../machine/control/step.ts'
-import {validateInput, type Schema, type ToolDefinition} from '../../machine/control/tool-definition.ts'
+import {validateInput, type ToolDefinition} from '../../machine/control/tool-definition.ts'
 import type {SecretResolver} from '../../machine/secrets.ts'
-import type {ProcessExecutor} from '../../machine/computer.ts'
+import type {Services} from '../../machine/services.ts'
+import {isObject} from '../../utils/object.ts'
 import {mcpConfiguration, mcpConfigurationSchema, mcpPolicy, type MCPConfiguration, type MCPOptions} from './configuration.ts'
-import {MCPConnectionResource} from './resource.ts'
+import {MCPConnectionResource, MCPUncertain, mcpToolDefinition} from './resource.ts'
 import type {OAuthClient} from '../../adapters/oauth/client.ts'
-import {catalogView, type CatalogQuery} from './catalog.ts'
 import {mcpOperation} from './operation.ts'
 import type {BindingContext} from '../contracts.ts'
 export type {MCPConfiguration, MCPOptions} from './configuration.ts'
 
-type Connection = {configuration: MCPConfiguration; dynamic: boolean; resource?: MCPConnectionResource}
-type Input = CatalogQuery & {action: 'servers' | 'connect' | 'list' | 'describe' | 'call' | 'disconnect'; server?: string; configuration?: MCPConfiguration; arguments?: string}
+type Connection = {configuration: MCPConfiguration; dynamic: boolean; request?: string; resource?: MCPConnectionResource; opening?: Promise<MCPConnectionResource>; error?: string; service?: string; unwatch?: () => void; incarnation?: number; maintenance?: Promise<void>}
+type Selection = {server: string; tool: string; catalog: string}
 
-const action = (name: Input['action'], properties: Record<string, Schema>, required: string[]): Schema => ({type:'object',
-  properties:{action:{const:name},...properties},required:['action',...required],additionalProperties:false})
-const server: Schema = {type:'string'}, catalog: Schema = {type:'string'}, remoteTool: Schema = {type:'string'}
-const gatewayInput: Schema = {oneOf:[
-  action('servers',{},[]),
-  action('list',{server,catalog,text:{type:'string',description:'Search Tool names, titles and descriptions; at most 256 bytes.'},
-    after:{type:'string',description:'Exact next value from the previous page. Keep text and catalog unchanged.'},
-    limit:{type:'integer',minimum:1,maximum:32,description:'Tool summaries per page; defaults to 16.'}},['server']),
-  action('describe',{server,catalog,tool:remoteTool},['server','catalog','tool']),
-  action('call',{server,catalog,tool:remoteTool,arguments:{type:'string',description:'Complete JSON object text matching the original remote schema. Use "{}" for no fields. Repeated member names are refused. Foreign $ref members remain text data, not machine graph references.'}},['server','catalog','tool','arguments']),
-]}
-const managementInput: Schema = {oneOf:[
-  action('connect',{configuration:mcpConfigurationSchema},['configuration']),
-  action('disconnect',{server},['server']),
-]}
-
-// Separate task and administration grants share one connection queue.
-// Each actual session owns its transport and catalog through MCPConnectionResource.
+// Component configuration owns connections. The common Tool reader selects
+// ready original contracts locally; models do not operate the MCP protocol.
 export class MCPConnections {
-  readonly #component: string
-  readonly #scope: string | undefined
-  get resources(): readonly MCPConnectionResource[] {return Object.freeze([...this.#connections.values()].flatMap(connection => connection.resource ? [connection.resource] : []))}
+  readonly #owner: Readonly<{component: string; id?: string; componentVersion?: number; ready?: () => Promise<void>; service?: () => Promise<{services: Services; id: string}>}>
   readonly version: string
   readonly tool: Tool
-  readonly management: Tool
   readonly #connections = new Map<string, Connection>()
   readonly #policy: MCPOptions['connect']
-  readonly #computer: ProcessExecutor | undefined
+  readonly #services: (() => Services) | undefined
   readonly #secrets: SecretResolver
   readonly #send: typeof fetch
   readonly #authorization: ReadonlyMap<string, OAuthClient>
   readonly #access: Pick<BindingContext, 'state' | 'content'>
   readonly #readOnly: Readonly<Record<string, readonly string[]>>
-  readonly #tails = new Map<string, Promise<unknown>>()
-  #queued = 0
-  #closed = false
+  readonly #barriers = new Map<string, Promise<unknown>>()
+  readonly #readers = new Map<string, Set<Promise<unknown>>>()
+  readonly #operations = new Set<Promise<unknown>>()
   readonly #lifetime = new AbortController()
+  #closed = false
 
-  // Reading the existing owners never initializes a transport or refreshes a
-  // grant. A retained OAuth grant, a live connection and permission to call are
-  // separate facts; none establishes provider health, credits or Tool success.
+  get resources(): readonly MCPConnectionResource[] {return [...this.#connections.values()].flatMap(connection => connection.resource ? [connection.resource] : [])}
   async observe(signal: AbortSignal): Promise<Json> {
     const connections = []
-    for (const {configuration, dynamic, resource} of this.#connections.values()) {
+    for (const {configuration, dynamic, resource, opening, error} of this.#connections.values()) {
       signal.throwIfAborted()
       const authorization = this.#authorization.get(configuration.id)
       let grant: Json = {kind: 'configured', status: 'unobserved'}
@@ -66,164 +48,232 @@ export class MCPConnections {
         try {grant = {kind: 'oauth', ...await authorization.inspect()}}
         catch {grant = {kind: 'oauth', status: 'unavailable'}}
       }
-      signal.throwIfAborted()
       connections.push({id: configuration.id, transport: configuration.transport, dynamic,
-        state: this.#closed ? 'closed' : resource?.connected ? 'connected' : resource ? 'closed' : 'configured',
-        authorization: grant, permittedTools: [...configuration.tools]})
+        state: this.#closed ? 'closed' : resource?.catalog ? 'ready' : opening ? 'connecting' : error ? 'unavailable' : 'configured',
+        authorization: grant, permittedTools: [...configuration.tools], tools: resource?.catalog?.tools.length ?? 0,
+        ...(error ? {reason: error} : {})})
     }
-    return {connections, scope: 'configured connections and retained authorization; no provider probe; permission names do not grant agent access'}
+    return {connections, scope: 'existing connection and authorization observations; no provider probe or permission grant'}
   }
 
-  scope(id: string, servers: readonly string[]): Binding {
-    const held = Object.freeze([...servers])
-    if (!id || !held.length || new Set(held).size !== held.length) throw new Error('MCP scope requires distinct configured server IDs')
-    const configurations = held.map(name => {
-      const connection = this.#connections.get(name)
-      if (!connection || connection.dynamic) throw new Error('MCP scope requires a configured connection: ' + name)
-      return connection.configuration
-    })
-    const definition = {...this.tool.definition, name: id,
-      description: 'Use only these host-granted MCP connections: ' + held.join(', ') + '. These are the exact server IDs: list the selected server with text matching the requested operation, then copy its exact catalog into describe and call. Use servers only when you need connection policy or state. Discovery preserves original schemas; arguments is complete JSON text. A changed catalog requires new discovery. Connection management is reserved to the host. A lost reply leaves uncertain effects; do not repeat the call merely to obtain a result.'
-        + ' list returns bounded Tool summaries; search with text and continue with after plus the original catalog. describe with the exact catalog and tool returns its complete original schema before call.',
-      input: gatewayInput}
-    definition.description += ' The machine retries qualified transient reads within Control limits and retains original dispatch/results. Stateless HTTP access can reconnect with the same exact catalog and credential grant; uncertain effects are never resubmitted.'
-    const execute: Tool['execute'] = async (args, call) => {
-      validateInput(definition, args)
-      const input = args as Input
-      if (input.action !== 'servers' && !held.includes(input.server ?? '')) return this.#refuse('Connection is outside this MCP capability; use action:servers for its admitted server IDs. Nothing was dispatched.')
-      const result = await this.tool.execute(args, call)
-      if (input.action !== 'servers' || result.isError) return result
-      const content = result.content as {servers: {id: string}[]}
-      return {isError: false, content: {connect: null, servers: content.servers.filter(server => held.includes(server.id))}}
-    }
-    return {id, version: address({implementation: 'mcp-scope-v2', component: this.#component, definition, configurations, computer: this.#computer?.version ?? null, secrets: this.#secrets.version,
-      recovery: {version: 1, readOnly: this.#readOnly}}),
-      tool: {definition, execute, recover: async (args, call) => {
-        validateInput(definition, args)
-        const input = args as Input
-        if (input.action === 'servers') return execute(args, call)
-        if (!held.includes(input.server ?? '')) return this.#refuse('Connection is outside this MCP capability; nothing was dispatched')
-        return this.tool.recover!(args, call)
-      }}}
-  }
-
-  constructor(owner: Readonly<{component: string; id?: string; ready?: () => Promise<void>}>, options: MCPOptions, computer: ProcessExecutor | undefined, secrets: SecretResolver, send: typeof fetch,
-    access: Pick<BindingContext, 'state' | 'content'>, authorization: ReadonlyMap<string, OAuthClient> = new Map(), readOnly: Readonly<Record<string, readonly string[]>> = {}) {
-    const {component} = owner
-    if (!component.trim()) throw new Error('MCP connections require their supplying component')
-    this.#component = component
-    this.#scope = owner.id
-    options = mcpPolicy(options)
+  constructor(owner: Readonly<{component: string; id?: string; componentVersion?: number; ready?: () => Promise<void>; service?: () => Promise<{services: Services; id: string}>}>, options: MCPOptions,
+    services: (() => Services) | undefined, secrets: SecretResolver, send: typeof fetch, access: Pick<BindingContext, 'state' | 'content'>,
+    authorization: ReadonlyMap<string, OAuthClient> = new Map(), readOnly: Readonly<Record<string, readonly string[]>> = {}) {
+    if (!owner.component.trim() || !access?.content.retain) throw new Error('MCP requires an owner and scoped State/Content retention')
+    this.#owner = owner; options = mcpPolicy(options)
     for (const configuration of options.servers ?? []) this.#connections.set(configuration.id, {configuration, dynamic: false})
-    this.#policy = options.connect
-    this.#computer = computer; this.#secrets = secrets; this.#send = send
-    this.#authorization = new Map(authorization)
-    this.#access = access; this.#readOnly = Object.freeze(Object.fromEntries(Object.entries(readOnly).map(([id, names]) => [id, Object.freeze([...names])])))
-    if (!access?.content.retain) throw new Error('Recoverable MCP requires scoped Content retention')
-    if (Object.keys(this.#readOnly).some(id => !this.#connections.has(id))) throw new Error('Read-only qualification requires an original configured MCP connection')
-    this.version = address({implementation: 'mcp-connections-v4', component, scope: owner.id ?? null, options, computer: computer?.version ?? null, secrets: secrets.version,
-      readOnly: this.#readOnly})
-    const definition: ToolDefinition = {name: component + '.gateway', title: 'MCP tools', description: 'Use configured MCP servers through original Tool contracts. Start with servers, then list a server: it returns bounded summaries, permitted flags and a complete-catalog token. Search with text; continue using next as after and the same text/catalog. Use describe with catalog and tool for one complete original schema before call. arguments is complete JSON text. A changed catalog requires fresh discovery and a new choice. Login, descriptions and annotations grant no operations. A lost response leaves uncertain effects; do not replay. Connection administration requires its separate Tool and host policy. No sampling, elicitation, automatic installation or remote UI authority is granted. Control retries transient discovery and supplying-component-qualified reads. Original dispatch and replies are retained. Configured stateless HTTP connections recover against the same exact catalog and grant. Server annotations alone never authorize effect replay.',
-      input: gatewayInput, output: {type:'object'}}
-    const management: ToolDefinition = {name: component + '.manage', title: 'Manage MCP connections', description:'Connect or disconnect an MCP server under the host\'s explicit connection policy. This is separate from ordinary catalog discovery and Tool calling. connect requires a complete configuration and an unused server ID; disconnect closes only the identified connection. Admission may launch a process or contact a server. Lost responses leave uncertain effects; do not replay to obtain confirmation.',input:managementInput,output:{type:'object'}}
-    const execute: Tool['execute'] = async (args, call) => {
-      const input = args as Input
-      call.signal.throwIfAborted()
-      if (this.#closed) return this.#refuse('MCP owner is closed; nothing was dispatched')
-      if (input.action === 'servers') return {isError: false, content: {connect: this.#policy ?? null, servers: [...this.#connections.values()].map(({configuration: server, dynamic, resource}) =>
-        ({id: server.id, transport: server.transport, tools: [...server.tools], dynamic, state: resource?.connected ? 'connected' : resource ? 'closed' : 'configured'}))}}
-      let proposed: MCPConfiguration | undefined
-      if (input.action === 'connect') {
-        try {proposed = mcpConfiguration(input.configuration)}
-        catch (error) {return this.#refuse(error instanceof Error ? error.message : 'Invalid connection configuration')}
-        if (!this.#policy?.transports.includes(proposed.transport) || proposed.tools.some(name => !this.#policy!.tools.includes('*') && !this.#policy!.tools.includes(name)))
-          return this.#refuse('Connection is outside the host connect grant; no server was started or contacted. Read action:servers for permitted transports and tool names.')
-      }
+    this.#policy = options.connect; this.#services = services; this.#secrets = secrets; this.#send = send; this.#access = access
+    this.#authorization = new Map(authorization); this.#readOnly = immutable(readOnly)
+    if (Object.keys(readOnly).some(id => !this.#connections.has(id))) throw new Error('Read-only qualification requires a configured MCP connection')
+    this.version = address({implementation: 'mcp-tools', component: owner.component, scope: owner.id ?? null,
+      options, secrets: secrets.version, readOnly})
+    const definition: ToolDefinition = {name: this.#owner.component + '.manage', description: 'Manage explicitly permitted MCP connections. Configured connections initialize with their component. refresh renews the local catalog; load_tool reads current contracts without agent preparation. Connection management never repeats a provider operation.',
+      input: {type: 'object', properties: {action: {type: 'string', enum: ['servers', 'connect', 'disconnect', 'refresh']}, server: {type: 'string'}, configuration: mcpConfigurationSchema}, required: ['action'], additionalProperties: false}, output: {type: 'object'}}
+    this.tool = {definition, execute: async (args, call) => {
+      validateInput(definition, args); call.signal.throwIfAborted()
+      const input = args as {action: string; server?: string; configuration?: MCPConfiguration}
+      if (input.action === 'servers') return {isError: false, content: await this.observe(call.signal)}
+      const proposed = input.action === 'connect' ? mcpConfiguration(input.configuration) : undefined
+      if (input.configuration !== undefined && !proposed) return this.#refuse('configuration belongs only to connect')
+      if (proposed && (!this.#policy?.transports.includes(proposed.transport) || proposed.tools.some(name => !this.#policy!.tools.includes('*') && !this.#policy!.tools.includes(name))))
+        return this.#refuse('Connection is outside the host connect grant; nothing was started or contacted')
       const id = proposed?.id ?? input.server ?? ''
-      if (!id || !proposed && !this.#connections.has(id)) return this.#refuse('Unknown MCP server; use action:servers for available IDs and connection policy')
-      if (this.#queued >= 8) return {...this.#refuse('MCP admission capacity reached; nothing was dispatched'),
-        retry: {kind: 'transient' as const}}
-      this.#queued++
-      const operation = (this.#tails.get(id) ?? Promise.resolve()).then(async () => {
-        const admission = AbortSignal.any([call.signal, this.#lifetime.signal])
-        const signal = AbortSignal.any([admission, AbortSignal.timeout(60000)])
-        signal.throwIfAborted()
-        if (this.#closed) return this.#refuse('MCP owner is closed; nothing was dispatched')
+      return this.#schedule(id, false, call.signal, async signal => {
         if (proposed) {
-          if (this.#connections.has(id)) return this.#refuse('MCP server ID is already held; disconnect it before selecting a replacement')
-          if (this.#connections.size >= 16) return this.#refuse('MCP connection capacity reached; disconnect a dynamic connection before admitting another')
-          this.#connections.set(id, {configuration: proposed, dynamic: true})
+          if (this.#connections.has(id) || this.#connections.size >= 16) return this.#refuse('Connection identity is already held or capacity is exhausted')
+          this.#connections.set(id, {configuration: proposed, dynamic: true, request: call.attempt?.id ?? call.id})
         }
         const connection = this.#connections.get(id)
-        if (!connection) return this.#refuse('MCP connection ended while this operation was waiting; nothing was dispatched')
-        if (input.action === 'disconnect') {await connection.resource?.close(); if (connection.dynamic) this.#connections.delete(id); return {isError: false, content: {server: id, disconnected: true}}}
-        const readOnly = Object.hasOwn(this.#readOnly, id) && this.#readOnly[id]!.includes(input.tool ?? '')
-        const perform = async (dispatch?: () => Promise<void>): Promise<ToolResult> => {
-          if (call.attempt && connection.configuration.transport === 'stdio' && !connection.resource?.connected)
-            return this.#refuse('The original MCP process is unavailable; a retry cannot launch its replacement')
-          if (input.action === 'call' && !connection.resource?.connected && !(!connection.dynamic && connection.configuration.transport === 'http')) return this.#refuse('MCP connection is no longer open; no server was restarted and no Tool was dispatched. Rediscover a configured server, or explicitly disconnect and connect a dynamic server, before selecting a new catalog.')
-          let resource: MCPConnectionResource
-          try {
-            // Check a supplying profile's service before external access. A
-            // retained original reply bypasses this path without activation.
-            await owner.ready?.()
-            signal.throwIfAborted()
-            resource = await this.#connect(connection, signal)
-            if (input.action === 'list' || input.action === 'connect' || input.action === 'describe') {
-              const catalog = await resource.discover(signal)
-              let view: Json
-              try {view = catalogView(catalog, input)}
-              catch (error) {return this.#refuse(error instanceof Error ? error.message : 'Invalid MCP catalog query')}
-              return {isError: false, content: {parts: [{text: JSON.stringify(view)}]}}
-            }
-          } catch (error) {
-            const retry = await connection.resource?.failure(error, signal, admission)
-            // A failed local launch/dynamic connection has no restart contract.
-            if (retry && input.action !== 'connect' && (connection.resource?.connected || !connection.dynamic && connection.configuration.transport === 'http')) return retry
-            await connection.resource?.close(); return this.#refuse('MCP discovery failed before Tool dispatch: ' + (error instanceof Error ? error.message : 'unknown transport failure') + '. No requested Tool was called; program startup or protocol initialization may already have occurred. Inspect the connection before explicitly disconnecting or reconnecting.')
-          }
-          return resource.call(input, signal, dispatch, readOnly, admission)
+        if (!connection) return this.#refuse('Unknown MCP connection')
+        if (input.action === 'disconnect') {
+          if (!connection.dynamic) return this.#refuse('Disable configured connections through component settings')
+          await connection.resource?.close(); if (connection.service) await this.#services?.().stop(connection.service); this.#connections.delete(id)
+          return {isError: false, content: {server: id, disconnected: true}}
         }
-        if (input.action !== 'call') return perform()
-        const result = await mcpOperation(this.#access, this.version, input as Json, {...call, signal: admission}, readOnly, perform)
-        if (!result) throw new Error('Original MCP dispatch has no retained reply; effects may have occurred. The machine will not repeat this effect.')
-        return result
+        try {await this.#refresh(connection, signal); return {isError: false, content: {server: id, ready: true}}}
+        catch (error) {return this.#failure(connection, error, signal, call.signal)}
       })
-      const tail = operation.finally(() => {this.#queued--})
-      const settled = tail.catch(() => {})
-      this.#tails.set(id, settled)
-      void settled.then(() => {if (this.#tails.get(id) === settled) this.#tails.delete(id)})
-      return tail
-    }
-    this.management = {definition: management, execute: (args, call) => {validateInput(management,args); return execute(args,call)}}
-    this.tool = {definition, execute: (args, call) => {validateInput(definition,args); return execute(args,call)}, recover: async (args, call) => {
-      validateInput(definition,args)
-      const input = args as Input
-      if (input.action === 'servers' || input.action === 'call') return this.tool.execute(args, call)
-      const connection = this.#connections.get(input.server ?? '')
-      if (['list', 'describe'].includes(input.action) && connection && !connection.dynamic && connection.configuration.transport === 'http') return this.tool.execute(args, call)
-      return undefined
     }}
   }
 
-  async #connect(connection: Connection, signal: AbortSignal): Promise<MCPConnectionResource> {
-    if (connection.resource?.connected) return connection.resource
-    if (connection.dynamic && connection.resource) throw new Error('Dynamic connection ended; it cannot be restarted by list or call')
-    // Retain the original owner until cleanup is confirmed. Rediscovery cannot
-    // overwrite the only handle to an old process or protocol transport.
-    await connection.resource?.close()
-    const id = this.#scope ? this.#scope + '.' + connection.configuration.id : connection.configuration.id
-    const resource = connection.resource = new MCPConnectionResource(this.#component, id, connection.configuration, this.#computer, this.#secrets, this.#send,
-      this.#authorization.get(connection.configuration.id), {reconnect: !connection.dynamic})
-    return resource.open(signal)
+  channel(clock: Clock): HostChannel {
+    const owner = this
+    return {name: 'mcp-connections-' + address([this.#owner.component, this.#owner.id ?? null]).slice(7, 31),
+      open: () => owner.open(), read: signal => owner.observe(signal),
+      send: async (input, signal) => {
+        if (!isObject(input) || input.action !== 'refresh' || typeof input.server !== 'string' || Object.keys(input).length !== 2) throw new Error('Expected an exact connection refresh')
+        signal.throwIfAborted(); await owner.refresh(input.server); return owner.observe(signal)
+      },
+      async *subscribe(signal) {let previous = ''; for (;;) {const value = await owner.observe(signal), encoded = encode(value); if (encoded !== previous) {previous = encoded; yield value} await clock.wait(1000, signal)}},
+    }
+  }
+  scope(id: string, servers: readonly string[], dynamic = false): Binding {
+    const held = Object.freeze([...servers])
+    const includes = (server: string) => held.includes(server) || dynamic && this.#connections.get(server)?.dynamic === true && !!this.#policy
+    if (!id || new Set(held).size !== held.length || held.some(name => !this.#connections.has(name))) throw new Error('MCP scope requires configured server IDs')
+    const version = address({implementation: 'mcp-tools', component: this.#owner.component, scope: this.#owner.id ?? null, id,
+      servers: held.map(server => this.#connections.get(server)!.configuration), secrets: this.#secrets.version,
+      readOnly: Object.fromEntries(held.map(server => [server, this.#readOnly[server] ?? []])), ...(dynamic ? {connect: this.#policy ?? null} : {})})
+    const definition: ToolDefinition = {name: id, description: 'Provider tools with locally captured original schemas. Use load_tool with this id to select an operation, then call it with business arguments. Account connection and agent permission are independent.', input: {type: 'object', additionalProperties: false}, output: {type: 'object'}}
+    const tool: Tool = {definition, execute: async () => this.#refuse('Select an operation through load_tool before invocation'), catalog: {
+      list: () => [...this.#connections.keys()].filter(includes).flatMap(server => {
+        const connection = this.#connections.get(server)!, catalog = connection.resource?.catalog
+        return catalog?.tools.filter(tool => connection.configuration.tools.includes('*') || connection.configuration.tools.includes(tool.name)).map(tool => ({
+          name: server + '/' + tool.name, selection: encode({server, tool: tool.name, catalog: catalog.contracts[tool.name]!}),
+          definition: mcpToolDefinition(server, tool)})) ?? []
+      }),
+      resolve: (key, selected) => {
+        let value: unknown
+        try {value = JSON.parse(key)} catch {return undefined}
+        if (!isObject(value) || Object.keys(value).sort().join(',') !== 'catalog,server,tool' || typeof value.server !== 'string' || !includes(value.server)
+          || typeof value.tool !== 'string' || !value.tool || typeof value.catalog !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(value.catalog)
+          || selected.name !== 'mcp_' + address([value.server, value.tool]).slice(7, 39) || !selected.input?.document) return undefined
+        const selection = value as Selection
+        const invoke = async (args: unknown, call: Parameters<Tool['execute']>[1]) => {
+          validateInput(selected, args)
+          const readOnly = this.#readOnly[selection.server]?.includes(selection.tool) === true
+          // The selected contract is part of the receipt identity. Recovering a
+          // completed result never needs to reconnect, refresh or start a process.
+          return this.#schedule(selection.server, readOnly, call.signal, async signal => {
+            const input = {...selection, arguments: args as Record<string, Json>}
+            const result = await mcpOperation(this.#access, address({version, key, selected}), input, call, readOnly, async dispatch => {
+              const connection = this.#connections.get(selection.server)
+              if (!connection) return this.#refuse('Original MCP connection is unavailable')
+              try {
+                const resource = await this.#connect(connection)
+                return await resource.call(input, signal, dispatch, readOnly, call.signal, selected)
+              } catch (error) {return this.#failure(connection, error, signal, call.signal)}
+            })
+            if (!result) throw new MCPUncertain('Original MCP dispatch has no retained reply; effects may have occurred. No automatic replay was attempted.')
+            return result
+          })
+        }
+        return {definition: selected, execute: invoke, recover: invoke}
+      },
+    }}
+    return {id, version, tool}
+  }
+
+  // Component activation and authorization completion prepare connections, not
+  // agent inference. Failure remains observable without disabling account UI.
+  async open(): Promise<void> {
+    await Promise.all([...this.#connections.values()].filter(connection => !connection.dynamic).map(async connection => {
+      try {await (await this.#connect(connection)).discover(this.#lifetime.signal); delete connection.error}
+      catch (error) {connection.error = error instanceof Error ? error.message : 'MCP connection is unavailable'}
+    }))
+  }
+  async refresh(id: string): Promise<void> {
+    return this.#renew(id, false)
+  }
+  // Credential/session replacement is distinct from tools/list refresh.
+  async reconnect(id: string): Promise<void> {
+    return this.#renew(id, true)
+  }
+  async #refresh(connection: Connection, signal: AbortSignal): Promise<void> {
+    const resource = await this.#connect(connection)
+    resource.invalidate()
+    await resource.discover(signal)
+    delete connection.error
+  }
+  async #renew(id: string, replace: boolean): Promise<void> {
+    const connection = this.#connections.get(id)
+    if (!connection) throw new Error('Unknown MCP connection')
+    await this.#schedule(id, false, this.#lifetime.signal, async signal => {
+      if (replace) {await connection.resource?.close(); delete connection.resource}
+      try {await this.#refresh(connection, signal)}
+      catch (error) {connection.error = error instanceof Error ? error.message : 'MCP connection is unavailable'}
+      return {isError: !!connection.error, content: {server: id}}
+    })
+  }
+  #connect(connection: Connection): Promise<MCPConnectionResource> {
+    if (this.#closed) return Promise.reject(new Error('MCP owner is closed'))
+    if (connection.resource?.connected) return Promise.resolve(connection.resource)
+    if (connection.opening) return connection.opening
+    return connection.opening = (async () => {
+      if (connection.dynamic && connection.resource) throw new Error('Dynamic connection ended; explicitly disconnect before replacement')
+      await connection.resource?.close(); if (connection.configuration.transport !== 'stdio') await this.#owner.ready?.()
+      this.#lifetime.signal.throwIfAborted()
+      const id = this.#owner.id ? this.#owner.id + '.' + connection.configuration.id : connection.configuration.id
+      const resource = connection.resource = new MCPConnectionResource(this.#owner.component, id, connection.configuration, connection.configuration.transport === 'stdio' ? signal => this.#process(connection, signal) : undefined, this.#secrets, this.#send,
+        this.#authorization.get(connection.configuration.id), {reconnect: !connection.dynamic})
+      return resource.open(AbortSignal.any([this.#lifetime.signal, AbortSignal.timeout(30000)]))
+    })().finally(() => {delete connection.opening})
+  }
+  async #process(connection: Connection, signal: AbortSignal) {
+    if ((!this.#services && !this.#owner.service) || connection.configuration.transport !== 'stdio') throw new Error('MCP stdio requires Services from its Computer dependency')
+    const managed = connection.configuration.service ? await this.#owner.service?.() : undefined
+    if (connection.configuration.service && !managed) throw new Error('The declared component service is unavailable')
+    const services = managed?.services ?? this.#services!(), {id, transport: _, tools: __, ...configuration} = connection.configuration
+    const name = this.#owner.component + ':' + (this.#owner.id ? this.#owner.id + ':' : '') + id
+    const component = this.#owner.componentVersion === undefined ? undefined : {id: this.#owner.component, version: this.#owner.componentVersion}
+    const record = managed ? (await services.record(managed.id))! : await services.start(name, 'process', {name, ...configuration}, !connection.dynamic,
+      'component:' + address({owner: this.#owner.component, scope: this.#owner.id ?? null, version: component?.version ?? null, server: connection.configuration, ...(connection.request ? {request: connection.request} : {})}),
+      this.#lifetime.signal, undefined, component, undefined, undefined, connection.dynamic ? undefined : {limit: 5, delay_ms: 500})
+    if (!record) throw new Error('Original component service is unavailable')
+    connection.service = record.id
+    if (!connection.dynamic && !connection.unwatch) {
+      let changed = false
+      connection.unwatch = services.watch(observed => {
+        if (observed.id !== connection.service || observed.status !== 'running' || this.#closed
+          || (observed.incarnation ?? 0) === connection.incarnation) return
+        changed = true
+        if (connection.maintenance) return
+        connection.maintenance = (async () => {
+          try {
+            while (changed && !this.#closed) {
+              changed = false
+              await connection.opening?.catch(() => {})
+              // Opening may already have acquired this incarnation. Observe
+              // the service's latest fact; never tear down that new session.
+              const current = await services.record(connection.service!)
+              if (current?.status !== 'running' || (current.incarnation ?? 0) === connection.incarnation && connection.resource?.connected) continue
+              await connection.resource?.close(); delete connection.resource
+              await (await this.#connect(connection)).discover(this.#lifetime.signal)
+              delete connection.error
+            }
+          } catch (error) {connection.error = error instanceof Error ? error.message : 'MCP connection is unavailable'}
+          finally {delete connection.maintenance}
+        })()
+      })
+    }
+    const lease = await services.io(record.id, signal, 'fresh')
+    connection.incarnation = lease.incarnation
+    return lease
+  }
+  #schedule(id: string, readOnly: boolean, admission: AbortSignal, run: (signal: AbortSignal) => Promise<ToolResult>): Promise<ToolResult> {
+    if (this.#closed) return Promise.resolve(this.#refuse('MCP owner is closed'))
+    if (this.#operations.size >= 8) return Promise.resolve({...this.#refuse('MCP request capacity reached; nothing was dispatched'), retry: {kind: 'transient'}})
+    const predecessors = [this.#barriers.get(id), ...(!readOnly ? this.#readers.get(id) ?? [] : [])]
+    const signal = AbortSignal.any([admission, this.#lifetime.signal, AbortSignal.timeout(60000)])
+    const operation = Promise.all(predecessors).then(() => {signal.throwIfAborted(); return run(signal)})
+    const settled = operation.then(() => {}, () => {})
+    this.#operations.add(settled)
+    if (readOnly) {
+      const readers = this.#readers.get(id) ?? new Set(); this.#readers.set(id, readers); readers.add(settled)
+    } else this.#barriers.set(id, settled)
+    void settled.then(() => {
+      this.#operations.delete(settled); this.#readers.get(id)?.delete(settled)
+      if (this.#barriers.get(id) === settled) this.#barriers.delete(id)
+    })
+    return operation
+  }
+  async #failure(connection: Connection, error: unknown, signal: AbortSignal, admission: AbortSignal): Promise<ToolResult> {
+    const retry = await connection.resource?.failure(error, signal, admission)
+    if (retry) return retry
+    // Do not turn a dispatched uncertain effect into a retry or a refusal.
+    if (error instanceof MCPUncertain) throw error
+    return this.#refuse(error instanceof Error ? error.message : 'MCP connection is unavailable')
   }
   #refuse(message: string): ToolResult {return {isError: true, content: {error: {type: 'mcp_refusal', message}}}}
   async close(): Promise<void> {
-    this.#closed = true
-    this.#lifetime.abort()
-    await Promise.all([...this.#tails.values()])
+    this.#closed = true; this.#lifetime.abort()
+    for (const connection of this.#connections.values()) connection.unwatch?.()
+    await Promise.all([...this.#operations, ...[...this.#connections.values()].flatMap(connection => [connection.opening?.catch(() => {}), connection.maintenance].filter((value): value is Promise<void | MCPConnectionResource> => !!value))])
     const results = await Promise.allSettled(this.resources.map(resource => resource.close()))
     const errors = results.flatMap(result => result.status === 'rejected' ? [result.reason] : [])
+    // Transport release joins its exact process use. Services owns shutdown
+    // and restore intent; dynamic services were already admitted as nonresident.
+    // A second management stop here can address an already closed Services owner.
     if (errors.length) throw new AggregateError(errors, 'MCP connection cleanup is unconfirmed')
   }
 }

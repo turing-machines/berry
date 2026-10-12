@@ -1,23 +1,27 @@
 import {Client} from '@modelcontextprotocol/sdk/client/index.js'
 import {randomUUID} from 'node:crypto'
+import {AsyncLocalStorage} from 'node:async_hooks'
 import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import {ListToolsResultSchema, CallToolResultSchema, ResultSchema, McpError, ErrorCode, ToolListChangedNotificationSchema, type Tool as MCPTool} from '@modelcontextprotocol/sdk/types.js'
-import {Ajv2020} from 'ajv/dist/2020.js'
-import {Ajv} from 'ajv'
-import {fullFormats} from 'ajv-formats/dist/formats.js'
-import {address, immutable, type Json} from '../../machine/memory/value.ts'
+import type {ToolDefinition} from '../../machine/control/tool-definition.ts'
+import {documentValidator} from '../../machine/control/schema-document.ts'
+import {address, encode, immutable, type Json} from '../../machine/memory/value.ts'
 import type {ToolResult, RetryRequest} from '../../machine/control/tool.ts'
 import {isObject} from '../../utils/object.ts'
 import type {SecretResolver} from '../../machine/secrets.ts'
 import {SecretGuard} from '../../adapters/secrets/environment.ts'
-import type {ProcessExecutor} from '../../machine/computer.ts'
+import type {ServiceIOUse} from '../../machine/services.ts'
 import {ProcessTransport} from './transport.ts'
-import {modelJson} from '../../adapters/models/json-text.ts'
 import {mcpConfiguration, type MCPConfiguration} from './configuration.ts'
 import {Resource, type ResourceInterface} from '../../machine/resource.ts'
 import type {OAuthClient} from '../../adapters/oauth/client.ts'
 
-export type MCPCatalog = {tools: MCPTool[]; public: Record<string, Json> & {catalog: string}}
+export class MCPUncertain extends Error {}
+export function mcpToolDefinition(server: string, tool: MCPTool): ToolDefinition {
+  return {name: 'mcp_' + address([server, tool.name]).slice(7, 39), title: (tool.title ?? tool.name).slice(0, 256),
+    description: tool.description ?? tool.name, input: {type: 'object', document: encode(tool.inputSchema)}, output: {type: 'object'}}
+}
+export type MCPCatalog = {contracts: Readonly<Record<string, string>>; tools: MCPTool[]; public: Record<string, Json> & {catalog: string}}
 const interfaces = Object.freeze([Object.freeze({name: 'berry.mcp.tools', version: 1})])
 
 class AccessFailure extends Error {
@@ -35,18 +39,6 @@ function httpRetry(response: Response, refresh: boolean): RetryRequest | undefin
     ...(Number.isFinite(delay) ? {after_ms: Math.max(0, Math.ceil(delay))} : {})}
 }
 
-function validator(schema: Record<string, unknown>) {
-  const draft = schema.$schema
-  const ajv = draft === undefined || draft === 'https://json-schema.org/draft/2020-12/schema'
-    ? new Ajv2020({strict: true, strictRequired: false, strictTypes: false, addUsedSchema: false})
-    : draft === 'http://json-schema.org/draft-07/schema#' ? new Ajv({strict: true, strictRequired: false, strictTypes: false, addUsedSchema: false})
-      : undefined
-  if (!ajv) throw new Error('Supported MCP schemas are JSON Schema 2020-12 (default) and draft-07; this schema declares another dialect')
-  for (const [name, format] of Object.entries(fullFormats)) ajv.addFormat(name, format)
-  const validate = ajv.compile(schema)
-  return (input: unknown) => validate(input) ? null : ajv.errorsText(validate.errors)
-}
-
 // One admitted connection owns the SDK client, transport, observed catalog and
 // credential scope. Its identity denotes this local connection incarnation,
 // not an upstream session ID, server incarnation or MCP Resource URI. Closing
@@ -54,14 +46,18 @@ function validator(schema: Record<string, unknown>) {
 export class MCPConnectionResource extends Resource {
   readonly configuration: MCPConfiguration
   readonly #client = new Client({name: 'berry', version: '0.1.0'}, {capabilities: {}})
-  readonly #computer: ProcessExecutor | undefined
+  readonly #process: ((signal: AbortSignal) => Promise<ServiceIOUse>) | undefined
   readonly #secrets: SecretResolver
   readonly #send: typeof fetch
   readonly #credentials = new Map<string, string>()
   readonly #authorization: OAuthClient | undefined
   readonly #reconnect: boolean
   #httpTransport: {sessionId?: string} | undefined
-  #requestSignal: AbortSignal | undefined
+  readonly #requests = new AsyncLocalStorage<AbortSignal>()
+  #snapshot: {revision: number; expires: number; catalog: MCPCatalog} | undefined
+  #discovering: Promise<MCPCatalog> | undefined
+  #refreshing: Promise<void> | undefined
+  readonly #validators = new Map<string, ReturnType<typeof documentValidator>>()
   #grant: string | undefined
   #revision = 0
   #connected = false
@@ -69,21 +65,29 @@ export class MCPConnectionResource extends Resource {
   #opening: Promise<this> | undefined
   #closing: Promise<void> | undefined
   readonly #lifetime = new AbortController()
-  constructor(component: string, id: string, configuration: MCPConfiguration, computer: ProcessExecutor | undefined, secrets: SecretResolver, send: typeof fetch, authorization?: OAuthClient, recovery?: Readonly<{reconnect: boolean}>) {
+  constructor(component: string, id: string, configuration: MCPConfiguration, process: ((signal: AbortSignal) => Promise<ServiceIOUse>) | undefined, secrets: SecretResolver, send: typeof fetch, authorization?: OAuthClient, recovery?: Readonly<{reconnect: boolean}>) {
     super(component, id, randomUUID())
     this.configuration = mcpConfiguration(configuration, true)
-    this.#computer = computer; this.#secrets = secrets; this.#send = send
+    this.#process = process; this.#secrets = secrets; this.#send = send
     this.#authorization = authorization
     this.#reconnect = recovery?.reconnect === true
-    this.#client.setNotificationHandler(ToolListChangedNotificationSchema, () => {this.#revision++})
+    this.#client.setNotificationHandler(ToolListChangedNotificationSchema, () => {this.invalidate(); this.#refresh()})
     this.#client.onclose = () => {this.#connected = false; this.#closed = true; this.#lifetime.abort()}
   }
   get interfaces(): readonly ResourceInterface[] {return interfaces}
   get connected(): boolean {return this.#connected && !this.#closed}
+  invalidate(): void {this.#revision++; this.#snapshot = undefined; this.#validators.clear()}
+  get catalog(): MCPCatalog | undefined {return this.connected ? this.#snapshot?.catalog : undefined}
+  #validate(schema: Record<string, unknown>) {
+    const key = address(schema)
+    let check = this.#validators.get(key)
+    if (!check) {check = documentValidator(JSON.stringify(schema)); this.#validators.set(key, check)}
+    return check
+  }
 
   async #authorize(capture = false, signal = this.#lifetime.signal): Promise<void> {
     const server = this.configuration, environment = server.transport === 'stdio' ? server.environment : server.headers
-    const destination = server.transport === 'stdio' ? 'process' : 'mcp:' + new URL(server.url).href
+    const destination = server.transport === 'stdio' ? 'process' : 'mcp:' + new URL((server as Extract<MCPConfiguration, {transport: 'http'}>).url).href
     if (server.transport === 'http' && server.authorization) {
       if (!this.#authorization) throw new Error('OAuth access is unavailable; connect this resource in component settings')
       const access = await this.#authorization.use(signal, capture ? undefined : this.#grant)
@@ -103,24 +107,19 @@ export class MCPConnectionResource extends Resource {
     signal = AbortSignal.any([signal, this.#lifetime.signal])
     signal.throwIfAborted()
     const server = this.configuration
-    if (server.transport === 'stdio' && !this.#computer?.directory) throw new Error('MCP stdio requires a process supplier with an explicit working-directory policy; no process was launched')
+    if (server.transport === 'stdio' && !this.#process) throw new Error('MCP stdio requires the configured process service')
     await this.#authorize(true, signal)
-    const transport = server.transport === 'stdio'
-      ? new ProcessTransport(this.#computer!, {command: server.command, ...(server.args ? {args: server.args} : {}),
-        cwd: await this.#computer!.directory!(server.cwd ?? '.'), timeout: null, bytes: 1048576, inputBytes: 1048576}, server.environment ?? [], signal)
-      : this.#httpTransport = new StreamableHTTPClientTransport(new URL(server.url), {reconnectionOptions: {maxRetries: 0, initialReconnectionDelay: 1000, maxReconnectionDelay: 1000, reconnectionDelayGrowFactor: 1},
-        fetch: (url, init) => this.#http(server, url, init)})
-    const request = new AbortController()
-    this.#requestSignal = AbortSignal.any([signal, request.signal])
+    const transport = server.transport === 'stdio' ? new ProcessTransport(this.#process!)
+      : this.#httpTransport = new StreamableHTTPClientTransport(new URL((server as Extract<MCPConfiguration, {transport: 'http'}>).url), {reconnectionOptions: {maxRetries: 0, initialReconnectionDelay: 1000, maxReconnectionDelay: 1000, reconnectionDelayGrowFactor: 1},
+        fetch: (url, init) => this.#http(server as Extract<MCPConfiguration, {transport: 'http'}>, url, init)})
     try {
-      await this.#client.connect(transport, {signal, timeout: 15000, maxTotalTimeout: 15000})
+      await this.#requests.run(signal, () => this.#client.connect(transport, {signal, timeout: 15000, maxTotalTimeout: 15000}))
       await this.#authorize(false, signal)
       signal.throwIfAborted()
       if (this.#closed) throw new Error('MCP transport closed during initialization')
       this.#connected = true
       return this
     } catch (error) {this.#closed = true; await this.#client.close(); await transport.close(); throw error}
-    finally {request.abort(); this.#requestSignal = undefined}
   }
 
   async discover(signal: AbortSignal): Promise<MCPCatalog> {
@@ -128,14 +127,23 @@ export class MCPConnectionResource extends Resource {
     signal.throwIfAborted()
     if (!this.connected) throw new Error('MCP connection is not open; no discovery was dispatched')
     await this.#authorize(false, signal)
+    if (this.#snapshot && this.#snapshot.revision === this.#revision && this.#snapshot.expires > Date.now()) return this.#snapshot.catalog
+    // Discovery belongs to the connection. One cancelled reader cannot cancel a
+    // peer's initialization. Every reader still has its own bounded admission.
+    const discovery = this.#discovering ??= this.#discover().finally(() => {this.#discovering = undefined})
+    return new Promise<MCPCatalog>((resolve, reject) => {
+      const aborted = () => reject(signal.reason)
+      signal.addEventListener('abort', aborted, {once: true})
+      discovery.then(resolve, reject).finally(() => signal.removeEventListener('abort', aborted))
+      if (signal.aborted) aborted()
+    })
+  }
+  async #discover(): Promise<MCPCatalog> {
+    const signal = AbortSignal.any([this.#lifetime.signal, AbortSignal.timeout(30000)])
     const server = this.configuration, revision = this.#revision, tools: MCPTool[] = [], cursors = new Set<string>()
     let cursor: string | undefined
     do {
-      const request = new AbortController()
-      this.#requestSignal = AbortSignal.any([signal, request.signal])
-      let result
-      try {result = await this.#client.request({method: 'tools/list', params: cursor ? {cursor} : {}}, ListToolsResultSchema, {signal, timeout: 15000, maxTotalTimeout: 15000})}
-      finally {request.abort(); this.#requestSignal = undefined}
+      const result = await this.#requests.run(signal, () => this.#client.request({method: 'tools/list', params: cursor ? {cursor} : {}}, ListToolsResultSchema, {signal, timeout: 15000, maxTotalTimeout: 15000}))
       tools.push(...result.tools)
       if (tools.length > 1024 || cursors.size >= 32) throw new Error('MCP catalog exceeds its bounded discovery allowance (1024 Tools, 32 pages)')
       cursor = result.nextCursor
@@ -146,18 +154,35 @@ export class MCPConnectionResource extends Resource {
     const description = immutable({server: server.id, connection: this.identity, configuration: address(server),
       tools, permitted: tools.filter(tool => this.#allowed(tool.name)).map(tool => tool.name), implementation: this.#client.getServerVersion() ?? null})
     if (Buffer.byteLength(JSON.stringify(description)) > 1048576) throw new Error('MCP catalog exceeds 1 MiB')
-    // A stateless HTTP catalog pins the configured access, credentials and exact
-    // contracts, independently of a replaceable local socket. Sessionful servers
-    // and processes still require a new choice after their session is replaced.
-    const token = this.#reconnect && server.transport === 'http'
-      ? address({...description, connection: this.#httpTransport?.sessionId ?? null,
-        access: {component: this.component, id: this.id, grant: this.#grant ?? null, credentials: [...this.#credentials]}})
-      : address(description)
-    return {tools, public: {...description, catalog: token} as MCPCatalog['public']}
+    // Configured access pins contracts and grants across process restoration.
+    // An HTTP session remains part of its credential/session scope. Retained
+    // dispatch receipts, not connection identity, fence uncertain effects.
+    const scope = {...description, tools: undefined, permitted: undefined, connection: this.#reconnect
+      ? server.transport === 'http' ? this.#httpTransport?.sessionId ?? null : null : this.identity,
+      access: {component: this.component, id: this.id, grant: this.#grant ?? null, credentials: [...this.#credentials]}}
+    const {tools: _tools, permitted: _permitted, ...authority} = scope
+    const contracts = Object.fromEntries(tools.map(tool => [tool.name, address({authority, tool})]))
+    const catalog = immutable({tools, contracts, public: {...description, catalog: address(contracts)}}) as MCPCatalog
+    // Notifications invalidate immediately. A finite freshness bound also covers
+    // peers without notifications and stateless HTTP transports without SSE.
+    this.#snapshot = {revision, expires: Date.now() + 60000, catalog}
+    this.#validators.clear()
+    return catalog
   }
 
-  async call(input: {tool?: string; catalog?: string; arguments?: string}, signal: AbortSignal,
-    dispatch?: () => Promise<void>, readOnly = false, admission = signal): Promise<ToolResult> {
+  #refresh(): void {
+    if (this.#refreshing || this.#closed) return
+    this.#refreshing = (async () => {
+      await this.#discovering?.catch(() => {})
+      // Coalesce notifications and bound a peer that changes during every list.
+      for (let attempt = 0; attempt < 3 && this.connected && !this.#snapshot; attempt++) {
+        try {await this.discover(this.#lifetime.signal)} catch {if (attempt === 2) return}
+      }
+    })().finally(() => {this.#refreshing = undefined})
+  }
+
+  async call(input: {tool: string; catalog: string; arguments: Record<string, Json>}, signal: AbortSignal,
+    dispatch?: () => Promise<void>, readOnly = false, admission = signal, definition?: ToolDefinition): Promise<ToolResult> {
     let catalog: MCPCatalog
     try {catalog = await this.discover(signal)}
     catch (error) {
@@ -166,31 +191,30 @@ export class MCPConnectionResource extends Resource {
       await this.close(); return this.#refuse('MCP discovery failed before Tool dispatch: ' + (error instanceof Error ? error.message : 'unknown transport failure') + '. No requested Tool was called; inspect the connection before explicitly reconnecting.')
     }
     const server = this.configuration
-    if (!input.tool || !input.catalog || input.arguments === undefined) return this.#refuse('call requires the exact server, catalog, tool and JSON arguments text from discovery')
-    if (input.catalog !== catalog.public.catalog) return this.#refuse('MCP catalog changed; no Tool was dispatched. List again and evaluate the changed contract before a new call.')
+    if (!input.tool || !input.catalog || input.arguments === undefined) return this.#refuse('The selected MCP contract is incomplete')
+    if (input.catalog !== catalog.contracts[input.tool]) return this.#refuse('MCP catalog changed; no Tool was dispatched. Select the current operation through load_tool before a new call.')
     const selected = catalog.tools.find(tool => tool.name === input.tool)
     if (!selected || !this.#allowed(selected.name)) return this.#refuse('MCP Tool is outside this server grant; no Tool was dispatched')
+    if (definition && address(definition) !== address(mcpToolDefinition(server.id, selected))) return this.#refuse('Selected MCP definition does not match its original contract; no Tool was dispatched')
     let argument: Record<string, Json>
     try {
-      const parsed = modelJson(input.arguments)
-      if (!isObject(parsed)) return this.#refuse('MCP arguments must encode a JSON object')
+      const parsed = input.arguments
+      if (!isObject(parsed)) return this.#refuse('MCP arguments must be a JSON object')
       argument = parsed as Record<string, Json>
-      const invalid = validator(selected.inputSchema)(argument)
+      const invalid = this.#validate(selected.inputSchema)(argument)
       if (invalid) return this.#refuse('MCP input refused before dispatch: ' + invalid)
     } catch (error) {return this.#refuse('MCP input schema cannot be enforced: ' + (error instanceof Error ? error.message : 'invalid schema'))}
-    let output: ReturnType<typeof validator> | undefined
-    try {if (selected.outputSchema) output = validator(selected.outputSchema)}
+    let output: ReturnType<typeof documentValidator> | undefined
+    try {if (selected.outputSchema) output = this.#validate(selected.outputSchema)}
     catch {return this.#refuse('MCP output schema is unsupported; no Tool was dispatched')}
     if (selected.execution?.taskSupport === 'required') return this.#refuse('This MCP Tool requires task execution, which is not supported by the finite call contract')
     signal = AbortSignal.any([signal, this.#lifetime.signal])
     signal.throwIfAborted()
     try {await this.#authorize(false, signal)}
     catch (error) {return this.#refuse((error instanceof Error ? error.message : 'MCP credential is unavailable') + '; no Tool was dispatched')}
-    const request = new AbortController()
-    this.#requestSignal = AbortSignal.any([signal, request.signal])
     try {
       await dispatch?.()
-      const result = immutable(await this.#client.request({method: 'tools/call', params: {name: selected.name, arguments: argument}}, ResultSchema, {signal, timeout: 60000, maxTotalTimeout: 60000})) as Json
+      const result = immutable(await this.#requests.run(signal, () => this.#client.request({method: 'tools/call', params: {name: selected.name, arguments: argument}}, ResultSchema, {signal, timeout: 60000, maxTotalTimeout: 60000}))) as Json
       const data = result as {isError?: boolean; structuredContent?: Json}
       const parsed = CallToolResultSchema.safeParse(result)
       const invalid = !parsed.success ? parsed.error.message : data.isError ? null : output?.(data.structuredContent)
@@ -201,13 +225,12 @@ export class MCPConnectionResource extends Resource {
         const retry = await this.failure(error, signal, admission)
         if (retry) return retry
       }
-      await this.close()
       if (error instanceof McpError && error.code !== ErrorCode.ConnectionClosed && error.code !== ErrorCode.RequestTimeout)
         return {isError: true, content: {parts: [{text: JSON.stringify({server: server.id, catalog: input.catalog, tool: selected.name,
           error: {code: error.code, message: error.message, ...(error.data === undefined ? {} : {data: error.data})},
           effects: 'The server returned a protocol error. This does not prove absence of side effects; no automatic replay was attempted.'})}]}}
-      throw new Error('MCP reply was not obtained after dispatch; effects may have occurred. Inspect the external system before an owner reconciles this call. No automatic replay was attempted.')
-    } finally {request.abort(); this.#requestSignal = undefined}
+      throw new MCPUncertain('MCP reply was not obtained after dispatch; effects may have occurred. Inspect the external system before an owner reconciles this call. No automatic replay was attempted.')
+    }
   }
   async failure(error: unknown, signal: AbortSignal, admission = signal): Promise<ToolResult | undefined> {
     admission.throwIfAborted()
@@ -228,8 +251,12 @@ export class MCPConnectionResource extends Resource {
     if (new URL(url).href !== target.href) throw new Error('MCP request leaves its configured endpoint')
     const headers = new Headers(init?.headers), values: string[] = []
     let oauthToken: string | undefined
+    // The SDK owns JSON-RPC correlation, while this async scope carries each
+    // HTTP request's cancellation. Cancellation notifications must still send.
+    const message = init?.method === 'POST' && typeof init.body === 'string' ? JSON.parse(init.body) : undefined
+    const requestSignal = message?.id !== undefined ? this.#requests.getStore() : undefined
     const signal = AbortSignal.any([...(init?.signal ? [init.signal] : []),
-      ...(init?.method === 'POST' && this.#requestSignal ? [this.#requestSignal] : []), this.#lifetime.signal, AbortSignal.timeout(60000)])
+      ...(requestSignal ? [requestSignal] : []), this.#lifetime.signal, AbortSignal.timeout(60000)])
     if (server.authorization) {
       if (!this.#authorization || !this.#grant) throw new Error('Original OAuth grant is unavailable')
       const selected = await this.#authorization.use(signal, this.#grant)
@@ -275,7 +302,8 @@ export class MCPConnectionResource extends Resource {
   close(): Promise<void> {
     this.#closed = true
     this.#connected = false
+    this.invalidate()
     this.#lifetime.abort()
-    return this.#closing ??= (async () => {await this.#opening?.catch(() => {}); await this.#client.close()})()
+    return this.#closing ??= (async () => {await this.#opening?.catch(() => {}); await this.#client.close(); await this.#discovering?.catch(() => {}); await this.#refreshing})()
   }
 }

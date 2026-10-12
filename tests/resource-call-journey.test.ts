@@ -58,17 +58,20 @@ test('a prepared agent loads a component connection, uses its MCP catalog and re
     execute: async args => {
       const input = args as GenerationInput, index = requests++
       const prior = input.turns.at(-1)?.results[0]?.outcome.content as any
-      const name = (description: string) => input.tools.find(tool => tool.description.startsWith(description))!.name
       let result: GenerationResult
       if (index === 0) {
-        assert.deepEqual(input.tools.map(tool => tool.name), ['load_tool'])
+        assert.equal(input.tools.length, 2)
+        assert.ok(input.tools.some(tool => tool.name === 'load_tool'))
+        assert.ok(input.tools.some(tool => tool.description.startsWith('Controlled media')),
+          'The ready operation is available before any interface read')
+        // Deliberately exercise explicit synchronous selection here; direct
+        // first-decision execution is covered by content-loading.test.ts.
         result = call('load_tool', {id: 'creative.mcp'})
-      } else if (index === 1) result = call(prior.value.name, {action: 'list', server: 'account'})
-      else if (index === 2) {
-        const listed = JSON.parse(prior.parts[0].text)
-        assert.deepEqual(listed.tools.filter((tool: {permitted: boolean}) => tool.permitted).map((tool: {name: string}) => tool.name), ['create_media'])
-        result = call(name('Use only'), {action: 'call', server: 'account', catalog: listed.catalog, tool: 'create_media', arguments: JSON.stringify({prompt: 'Original user request'})})
-      } else if (index === 3) {
+      } else if (index === 1) {
+        assert.deepEqual(prior.value.operations.map((tool: {name: string}) => tool.name), ['account/create_media'])
+        result = call('load_tool', {id: 'creative.mcp', operation: 'account/create_media'})
+      } else if (index === 2) result = call(prior.value.name, {prompt: 'Original user request'})
+      else if (index === 3) {
         mediaURL = JSON.parse(JSON.parse(prior.parts[0].text).result.content[0].text).url
         result = call('load_tool', {id: "web.download"})
       } else if (index === 4) result = call(prior.value.name, {url: mediaURL, filename: 'original.mp4'})
@@ -84,11 +87,12 @@ test('a prepared agent loads a component connection, uses its MCP catalog and re
     return {url, status: 200, headers: {'content-type': 'video/mp4'}, bytes}
   }}, new ComponentAccess(machine, clock, 'web'))]}, 4, {load: compositionLoader(catalog, grants, code)})
   let machine = await open()
+  await mcp.open()
   t.after(async () => {await mcp.close(); await machine.close(); await code.close(); await rm(directory, {recursive: true, force: true})})
   const source = {path: 'create.md', content: '---\nname: create\ndescription: Use a configured resource.\nmodel:\n  select:\n    operation: generation\ntools: []\n---\nCreate media from the user request through a permitted component.'}
   const workflow = {path: 'workflow.md', content: '---\nname: workflow\ndescription: Delegate media creation under the workflow grants.\nlanguage: javascript\ntools: [create]\n---\nexport default (input, tools) => tools.create(input)'}
   const root = await machine.prepare(buildComposition([workflow, source], 'workflow'), grants)
-  assert.equal(connections, 0, 'Preparing/disclosing the resource does not connect or generate')
+  assert.equal(connections, 1, 'Activation connects once; preparation and schema reads add no discovery or generation')
   const id = await machine.invoke(root, 'workflow', 'Original user request', {calls: 32, steps: 120, concurrency: 4, deadline: Date.now() + 30000})
   const outcome = await machine.run(id)
   assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
@@ -99,8 +103,8 @@ test('a prepared agent loads a component connection, uses its MCP catalog and re
   assert.ok(worker.parentCallId)
   assert.ok(worker.permissions.includes('creative.mcp'))
   const calls = worker.calls
-  assert.equal(calls.filter(call => call.target?.id === 'creative.mcp').length, 2)
-  assert.equal(calls.filter(call => call.target?.id === "web.download").length, 1)
+  assert.equal(calls.filter(call => call.target?.id === 'creative.mcp').length, 1)
+  assert.equal(calls.filter(call => call.target?.id === 'web.download').length, 1)
   await machine.close(); await mcp.close(); machine = await open()
   assert.deepEqual(await machine.run(id), outcome)
   assert.equal(generations, 1); assert.equal(downloads, 1); assert.equal(connections, 1)

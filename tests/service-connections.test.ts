@@ -29,6 +29,7 @@ import { models } from '../composition/models.ts'
 import { nativeClassification as classification, nativeOutput as answers } from './fixtures/classification.ts'
 import { importBundle } from '../machine/memory/bundle.ts'
 import { address } from '../machine/memory/value.ts'
+import type {ProcessHandle} from '../machine/computer.ts'
 
 const grants = ["machine.service.connect", "machine.service.write", "machine.service.start"]
 const clock = new SystemClock()
@@ -46,10 +47,19 @@ async function until<T>(read: () => T | Promise<T>, accept: (value: T) => boolea
 
 async function fixture(t: TestContext, store: Store = new MemoryStore(), catalog = new ModelCatalog([]), existingDirectory?: string, serviceGrants?: readonly string[]) {
   const directory = existingDirectory ?? await mkdtemp(join(tmpdir(), 'berry-service-connections-')), code = new JavaScript(), workspace = new Workspace(directory)
+  // The controlled peer is driven through its real process owner. It does not
+  // impersonate a second consumer of the application protocol's service IO.
+  const processes = new Map<string, ProcessHandle>()
+  class PeerComputer extends LocalComputerResource {
+    override async own(...args: Parameters<LocalComputerResource['own']>) {
+      const process = await super.own(...args); processes.set(args[0], process); return process
+    }
+  }
+  const computer = new PeerComputer('computer', {PATH: process.env.PATH ?? '',
+    ...(process.env.SystemRoot ? {SystemRoot: process.env.SystemRoot} : {})}, clock)
   let hosting!: Hosting
   const machine = await compose(store, machine => {
-    hosting = new Hosting(machine, clock, [new HttpServiceDriver(machine, clock), new ProcessServiceDriver(machine, clock, workspace, new LocalComputerResource('computer', {PATH: process.env.PATH ?? '',
-      ...(process.env.SystemRoot ? {SystemRoot: process.env.SystemRoot} : {})}, clock), serviceGrants)], serviceGrants)
+    hosting = new Hosting(machine, clock, [new HttpServiceDriver(machine, clock), new ProcessServiceDriver(machine, clock, workspace, computer, serviceGrants)], serviceGrants)
     return [...hosting.bindings, ...catalog.bindings,
       {id: 'launcher', version: '1', definition: {name: 'launcher', description: 'Start a process with declared IO.', input: {type: 'object'}, output: {type: 'object'}},
         step: ({state, input, results}) => state === null ? {state: true, consume: [], calls: [{target: "machine.service.start", args: input!}]}
@@ -62,7 +72,7 @@ async function fixture(t: TestContext, store: Store = new MemoryStore(), catalog
   const host = new Host(machine, {token: 's'.repeat(32), entry: {target: 'main', permissions: []},
     limits: {calls: 128, steps: 256, concurrency: 1, timeout: 15000}}, clock, [hosting.resource, hosting.scheduleResource])
   await host.listen()
-  t.after(async () => { await host.close(); await code.close(); await workspace.close(); await rm(directory, {recursive: true, force: true}) })
+  t.after(async () => { await host.close(); await computer.close(); await code.close(); await workspace.close(); await rm(directory, {recursive: true, force: true}) })
   let calls = 0
   const start = async (source: string, restore = false) => {
     const binding = hosting.bindings.find(item => item.id === "machine.service.start")!
@@ -89,7 +99,9 @@ async function fixture(t: TestContext, store: Store = new MemoryStore(), catalog
     // must wait for its newline; complete malformed frames still fail loudly.
     return bytes.slice(0, bytes.lastIndexOf('\n') + 1).split('\n').filter(Boolean).map(line => JSON.parse(line))
   }
-  return {directory, store, machine, hosting, host, start, prepare, connections, connect, replies}
+  return {directory, store, machine, hosting, host, start, prepare, connections, connect, replies,
+    input: (service: string, chars: string) => processes.get(service)!.write(chars, false, t.signal),
+    output: (service: string) => processes.get(service)!.read()}
 }
 
 test('the service witness waits for complete file frames without accepting malformed completed frames', async t => {
@@ -131,6 +143,7 @@ export default function(input) { return input.toUpperCase() }
   const outcome = await f.machine.run(launching)
   assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
   const id = (outcome.content as {id:string}).id
+  await assert.rejects(f.hosting.services.io(id, t.signal), /IO is unavailable/, 'A configured endpoint does not lend its consumed stream')
   const declaration = await f.machine.state!.get('machine.services', 'entries')
   assert.ok(importBundle(await f.machine.export(address(declaration.value))).memory.has(root), 'Service intent retains the installed recipient through a content edge')
   const request = async (owner: typeof f, content: string, requestId: string) => {
@@ -175,7 +188,7 @@ test('configured service authority uses only the export dependencies and is inde
 name: echo
 description: Pure finite endpoint.
 language: javascript
-tools: [load_tool: {allow: []}]
+tools: [{load_tool: {allow: []}}]
 input: {type: string}
 output: {type: string}
 ---
@@ -248,8 +261,8 @@ export default async function(input, tools) { return tools['machine.service.writ
   const nextRoot = await f.prepare('calculator', 'Number(input) * 2')
   const next = await f.machine.invoke(nextRoot, 'calculator', {service, count: 1}, limits())
   await until(f.connections, items => items.length === 1)
-  const handle = await f.hosting.services.io(service)
-  await handle.io.write('21\n', false, new AbortController().signal)
+  await assert.rejects(f.hosting.services.io(service, t.signal), /already has a consumer/)
+  await f.input(service, '21\n')
   assert.deepEqual(await f.machine.run(next), {status: 'completed', content: [42]})
 })
 
@@ -274,7 +287,7 @@ test('host reopening records disconnection and never replays a process launch or
 test('acknowledged service output frees the buffer while unacknowledged bytes remain readable', async t => {
   const f = await fixture(t)
   const service = await f.start(`process.stdin.on('data', data => process.stdout.write(data)); setInterval(() => {}, 1000)`)
-  const {io} = await f.hosting.services.io(service), signal = AbortSignal.timeout(10000)
+  const {io} = await f.hosting.services.io(service, t.signal), signal = AbortSignal.timeout(10000)
   const text = 'a'.repeat(60000)
   let total = 0, last = 0
   for (let index = 0; index < 22; index++) {
@@ -363,8 +376,7 @@ export default function(input) { if(input === 'bad') throw new Error('Observed c
   assert.equal(observed.io.connected, true)
   assert.match(observed.io.last_error, /Observed computation failure/)
   assert.ok(observed.io.last_error.includes(first.executionId))
-  const {io} = await f.hosting.services.io(service)
-  await io.write('retry\n', false, AbortSignal.timeout(2000))
+  await f.input(service, 'retry\n')
   const replies = await until(f.replies, values => values.filter(value => value.outcome).length === 2)
   assert.equal(replies.at(-1).outcome.status, 'completed')
   assert.deepEqual((start.tool.observe!('launch-1') as any).io, {connected: true})
@@ -413,13 +425,12 @@ test('uncertain finite admission produces neither a rejection nor a receipt and 
       })
     `)
     await f.connect(service, {root,entry:'answer',limits:{calls:8,steps:16,concurrency:1,timeout:5000}})
-    const {io} = await f.hosting.services.io(service)
     store.after = after; store.failAt = f.machine.revision
-    await io.write('go\n', false, AbortSignal.timeout(2000))
+    await f.input(service, 'go\n')
     await until(() => f.machine.available, value => !value)
     await until(f.connections, values => !values.length)
     assert.deepEqual(await f.replies(), [])
-    assert.match(((await io.read(AbortSignal.timeout(2000))).content as {stdout:string}).stdout, /READY/)
+    assert.match((await f.output(service)).stdout, /READY/)
     const records = await Array.fromAsync(store.read())
     assert.equal(records.some(record => JSON.parse(record).commit.events.some((event: any) =>
       event.type === 'execution.started' && event.requestId?.startsWith('input:'))), after)
@@ -534,16 +545,15 @@ test('unacknowledged port admission never releases source output, including a lo
     const service = await f.start(`process.stdin.on('data', data => process.stdout.write(data)); setInterval(() => {}, 1000)`)
     const root = await f.prepare(), execution = await f.machine.invoke(root, 'receiver', {service, count: 10}, limits())
     await until(() => f.machine.inspect(execution), view => view.waitingInput && view.calls[0]?.outcome?.status === 'completed')
-    const {io} = await f.hosting.services.io(service)
-    const previous = (await Array.fromAsync(store.read())).length
-    store.after = after; store.failAt = f.machine.revision
-    await io.write('"retained"\n', false, AbortSignal.timeout(2000))
+    const before = f.machine.revision
+    store.after = after; store.failAt = before
+    await f.input(service, '"retained"\n')
     await until(() => f.machine.available, value => !value)
-    const page = await io.read(AbortSignal.timeout(2000))
-    assert.ok((page.content as {stdout: string}).stdout.includes('retained'), 'Source bytes stay retained without a durable receipt')
-    const records = (await Array.fromAsync(store.read())).slice(previous)
-    assert.equal(records.length, Number(after))
-    assert.equal(records.some(record => record.includes('retained')), after)
+    const page = await f.output(service)
+    assert.ok(page.stdout.includes('retained'), 'Source bytes stay retained without a durable receipt')
+    const records = await Array.fromAsync(store.read())
+    assert.equal(records.slice(before).some(record => JSON.parse(record).commit.events.some((event: any) =>
+      event.type === 'port.message' && event.executionId === execution && event.message.direction === 'input')), after)
     await f.host.close()
   }
 })
@@ -592,12 +602,11 @@ test('malformed, incomplete and oversized process frames end observation without
   ] as const) {
     const service = await f.start(`process.stdin.once('data', () => process.stdout.write(${source}, () => process.exit(0)))`)
     await f.connect(service, {root, entry: 'answer', limits: {calls: 8, steps: 16, concurrency: 1, timeout: 10000}})
-    const {io} = await f.hosting.services.io(service)
-    await io.write('go', false, AbortSignal.timeout(2000))
+    await f.input(service, 'go')
     await until(f.connections, values => !values.length)
     const errors = (f.hosting.connections.observations() as {errors: {service: string; error: string}[]}).errors
     assert.match(errors.find(value => value.service === service)!.error, reason)
-    assert.ok((await io.read(AbortSignal.timeout(2000))).cursor > 0, 'Unadmitted source bytes remain observable')
+    assert.ok((await f.output(service)).cursor > 0, 'Unadmitted source bytes remain observable')
     assert.equal(f.machine.executions.filter(value => value.requestId?.startsWith('input:')).length, 0)
   }
 })

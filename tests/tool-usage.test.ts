@@ -21,6 +21,28 @@ const binding = (execute: Tool['execute'] = async () => result, overrides: Parti
   tool: {definition: {name: 'custom.process', description: 'Controlled metered operation'}, metering, execute, ...overrides}})
 const tool = (usage: Usage, value = binding()) => (usage.bindTool(value) as {tool: Tool}).tool
 
+test('a selected catalog Tool uses the same Usage admission and retains its original tariff', async t => {
+  const history = await History.open(new MemoryStore(), () => 'catalog-usage'), state = new State(history)
+  t.after(() => history.close())
+  const usage = new Usage(state, 0, '1')
+  let effects = 0
+  const selected = (binding(async () => {effects++; return result}) as {tool: Tool}).tool
+  const parent: Binding = {id: 'provider', version: 'original', tool: {definition: {name: 'provider', description: 'Operation catalog'},
+    execute: async () => {throw new Error('Select an operation')}, catalog: {
+      list: () => [{name: 'business', selection: 'original-business', definition: selected.definition}],
+      resolve: () => selected,
+    }}}
+  const admitted = new Bindings([usage.bindTool(parent)]).get({id: 'provider', version: 'original', kind: 'tool',
+    selection: 'original-business', definition: selected.definition})!
+  assert.ok('tool' in admitted.implementation)
+  assert.equal((await admitted.implementation.tool.execute({}, call('first'))).isError, false)
+  assert.equal((await admitted.implementation.tool.execute({}, call('denied'))).isError, true)
+  assert.equal(effects, 1)
+  assert.equal((await usage.read() as any).usd, '0.5')
+  const receipt = (await state.get('model-usage', address('first'))).value as any
+  assert.deepEqual(receipt.tariff, metering.descriptor)
+})
+
 test('account-funded Tools retain native quantities without local pricing or blocking unrelated monetary work', async t => {
   const history = await History.open(new MemoryStore(), () => 'account-tool'), state = new State(history)
   t.after(() => history.close())

@@ -145,7 +145,7 @@ function readInstallation(value: Json): Installation {
   for (const target of data.bindings) {
     if (!target || typeof target.id !== 'string' || !target.id || typeof target.version !== 'string' || !target.version
       || !['tool', 'step'].includes(target.kind) || targets.has(target.id)
-      || !hasKeys(target, ['definition', 'id', 'kind', 'version'], ['port', 'delegation'])) throw new Error('Invalid installed target')
+      || !hasKeys(target, ['definition', 'id', 'kind', 'version'], ['port', 'delegation', 'selection'])) throw new Error('Invalid installed target')
     targets.set(target.id, target)
     validateDefinition(target.definition)
     if (target.delegation !== undefined) {

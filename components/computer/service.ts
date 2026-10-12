@@ -132,7 +132,13 @@ export class ProcessServiceDriver implements HostedServiceDriver {
         if (result.reason || result.exitCode !== 0 || result.truncated) throw new Error(result.reason ?? (result.truncated ? 'Service output limit reached' : `Service exited with ${result.signal ?? result.exitCode}`))
       }).catch(error => {if (error instanceof OwnerUnavailable || error instanceof SandboxUncertain) throw new ServiceUncertain(error.message); throw error}).finally(cleanup),
         close: async () => {try {await terminal?.close(); await process.stop(); await process.done} finally {await cleanup?.()}}}
-      if (accepting && args.recipient && !process.finished) await this.#connection().attach(id, handle.io!, signal, args.recipient, args.authority!)
+      if (accepting && args.recipient && !process.finished) {
+        await this.#connection().attach(id, handle.io!, signal, args.recipient, args.authority!)
+        // The configured endpoint consumes this stream. Publish observations
+        // and lifecycle, not a second raw-IO capability over the same bytes.
+        const {io: _io, ...connected} = handle
+        return connected
+      }
       return handle
     } catch (error) {await terminal?.close(); await process.stop(); await process.done.catch(() => {}); await cleanup?.(); throw error}
   }

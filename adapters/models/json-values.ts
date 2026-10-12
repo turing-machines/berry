@@ -1,7 +1,7 @@
 import type { Schema } from '../../machine/control/tool-definition.ts'
 import { encode, type Json } from '../../machine/memory/value.ts'
 import { isObject } from '../../utils/object.ts'
-import type { ToolCodec } from './dialect.ts'
+import {objectToolCodec, type ToolCodec} from './dialect.ts'
 import { modelJson } from './json-text.ts'
 
 type JsonCodec = ToolCodec & Readonly<{ encode(value: Json): Json }>
@@ -47,7 +47,10 @@ function valueCodec(schema: Schema): JsonCodec {
     encode: value => value, decode: value => value }
 }
 
-export function jsonTool(schema: Schema): ToolCodec {
+export function jsonTool(schema: Schema, document = false): ToolCodec {
+  // Complete protocol documents already describe their values precisely. Native
+  // open-JSON encodings must not erase foreign constraints or reference scopes.
+  if (document) return objectToolCodec(schema)
   const codec = jsonValues(schema)
   if (codec.schema.type === 'object') return codec
   // Function APIs still require an object at the outer boundary.

@@ -351,6 +351,7 @@ test('terminal sign-in reuses the reviewed executable, obtains human input outsi
     void human.catch(()=>{})
   })
   const outcome=await binding.tool.execute({operation:'prompt',content:'Terminal authenticated'},{id:'terminal-auth',signal,port:channel.io})
+    .catch(async error=>{t.diagnostic(JSON.stringify({error:errorDiagnostic(error),trace:await f.trace(),events:channel.events}));throw error})
   await human
   assert.equal(outcome.isError,false)
   const trace=await f.trace()
@@ -624,7 +625,11 @@ test('ACP refuses a lost stdin-close receipt while the original terminal is stil
 })
 
 test('ACP terminal create, tail output, wait, kill and release share original durable processes and reject foreign or released handles',linux,async t=>{
-  const f=await fixture(t, {interaction: true, authentication: true, workspace: true, tools: false, attachments: false}),binding=f.resource.sessionBinding,signal=new AbortController().signal
+  const f=await fixture(t,{interaction:true,authentication:true,workspace:true,tools:false,attachments:false}),binding=f.resource.sessionBinding,signal=new AbortController().signal
+  const own = f.computer.own.bind(f.computer)
+  t.mock.method(f.computer, 'own', async (...args: Parameters<typeof own>) => {
+    try {return await own(...args)} catch (error) {t.diagnostic(JSON.stringify({owner: args[0], error: errorDiagnostic(error)})); throw error}
+  })
   assert.ok('tool' in binding)
   for(const content of ['terminal-tail','terminal-kill']) {
     const channel=port(signal)
@@ -658,8 +663,9 @@ for (const content of ['form','link']) test(`interactive ${content} decline and 
       if(action==='abort')controller.abort()
       else channel.send({type:'acp.interaction',request:value.request,answer:{action}})
     })
-    const pending:Promise<ToolResult>=binding.tool.execute({operation:'prompt',content},{id:'answer-'+action,signal:controller.signal,port:channel.io})
-      .catch(error=>{t.diagnostic(JSON.stringify({content,action,error:errorDiagnostic(error)}));throw error})
+    const pending: Promise<ToolResult>=binding.tool.execute({operation:'prompt',content},{id:'answer-'+action,signal:controller.signal,port:channel.io}).catch(async error=>{
+      t.diagnostic(JSON.stringify({action,error:errorDiagnostic(error),trace:await f.trace()}));throw error
+    })
     if(action==='abort')assert.equal(((await pending).content as {result:{stopReason:string}}).result.stopReason,'cancelled')
     else assert.match(JSON.stringify((await pending).content),new RegExp('Interaction: '+action))
     assert.equal(channel.events.some(item=>(item.content as {type:string}).type==='acp.interaction_completed'),false)

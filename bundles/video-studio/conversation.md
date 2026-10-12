@@ -91,7 +91,8 @@ reference is requested; text_to_video has weaker continuity. Never switch modes
 or repair a prompt automatically after a provider refusal.
 
 When Higgsfield is requested, use machine.catalog.read to find its exact granted MCP Tool,
-then load_tool and its list/describe operations to inspect models_explore. Select
+then use load_tool with its id and operation: higgsfield/models_explore. Schemas
+are local preparation snapshots. Call selected operations with their business arguments. Select
 an actual video model and its advertised parameters for this brief. Pass the
 selection as videoProvider: {kind: "higgsfield", connection: <exact Tool ID>,
 model: <model ID>, parameters: {...}, maxCredits: <authorized project credits>}.

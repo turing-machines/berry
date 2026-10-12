@@ -2,6 +2,7 @@ import { hasKeys, isObject } from '../utils/object.ts'
 import { address, immutable, type Json } from './memory/value.ts'
 import type { State } from './history/state.ts'
 import {Logger, logError} from '../utils/log.ts'
+import type {Clock} from './control/clock.ts'
 
 // Admission refusals precede host effects. IO/storage failures remain uncertain.
 export class ServiceRefusal extends Error {}
@@ -13,6 +14,7 @@ export type ServiceIO = Readonly<{
   acknowledge(cursor: number): void | Promise<void>
   write(chars: string, end: boolean, signal: AbortSignal): Promise<void>
 }>
+export type ServiceIOUse = Readonly<{io: ServiceIO; signal: AbortSignal; incarnation: number; recovered: boolean; done?: Promise<void>; close(): Promise<void>}>
 export type ServiceHandle = Readonly<{
   read(): Json | Promise<Json>
   close(): Promise<void>
@@ -41,6 +43,9 @@ export type Service = Readonly<{
   binding: string
   configuration: Json
   restore: boolean
+  restart?: Readonly<{limit: number; delay_ms: number}>
+  restarts?: number
+  incarnation?: number
   replaces?: string
   instanceId?: string
   component?: Readonly<{id: string; version: number}>
@@ -63,6 +68,11 @@ export function captureServiceDriver(driver: ServiceDriver): ServiceDriver {
 type Store = Pick<State, 'get' | 'set'>
 const serviceId = (requestId: string) => `service:${address(requestId).slice(7)}`
 type ServiceEnd = 'completed' | 'failed' | 'unknown'
+const processIdentity = (record: Service) => record.incarnation ? `${record.id}/incarnation/${record.incarnation}` : record.id
+function validRestart(value: unknown): value is NonNullable<Service['restart']> {
+  return isObject(value) && hasKeys(value, ['limit', 'delay_ms']) && Number.isSafeInteger(value.limit) && Number(value.limit) >= 1 && Number(value.limit) <= 8
+    && Number.isSafeInteger(value.delay_ms) && Number(value.delay_ms) >= 100 && Number(value.delay_ms) <= 30000
+}
 
 // One admitted use owns construction through joined release. The persistent
 // service intent stays in Services; the supplier still owns its actual resource.
@@ -70,12 +80,14 @@ class ServiceUse {
   readonly #lifetime = new AbortController()
   readonly signal: AbortSignal
   readonly #opening: Promise<void>
-  #handle: Readonly<Pick<ServiceHandle, 'read' | 'result' | 'io'>> | undefined
+  #handle: Readonly<Pick<ServiceHandle, 'read' | 'result' | 'io' | 'done'>> | undefined
   #release: (() => Promise<void>) | undefined
   #closing: Promise<void> | undefined
   #ended: ServiceEnd | undefined
 
-  constructor(owner: AbortSignal, open: (signal: AbortSignal) => Promise<ServiceHandle>, ended: (status: ServiceEnd, error?: unknown) => void) {
+  readonly recovered: boolean
+  constructor(owner: AbortSignal, open: (signal: AbortSignal) => Promise<ServiceHandle>, ended: (status: ServiceEnd, error?: unknown) => void, recovered = false) {
+    this.recovered = recovered
     this.signal = AbortSignal.any([owner, this.#lifetime.signal])
     this.#opening = Promise.resolve().then(async () => {
       this.signal.throwIfAborted()
@@ -83,7 +95,7 @@ class ServiceUse {
       this.#release = handle.close.bind(handle)
       // Capture methods, not the supplier's mutable fields or heap lifetime.
       const io = handle.io
-      this.#handle = Object.freeze({read: handle.read.bind(handle),
+      this.#handle = Object.freeze({read: handle.read.bind(handle), ...(handle.done ? {done: handle.done} : {}),
         ...(handle.result ? {result: handle.result.bind(handle)} : {}),
         ...(io ? {io: Object.freeze({bytes: io.bytes, read: io.read.bind(io),
           acknowledge: io.acknowledge.bind(io), write: io.write.bind(io)})} : {})})
@@ -128,10 +140,15 @@ export class Services {
   #queued = 0
   #closing: Promise<void> | undefined
   #fault: string | undefined
+  readonly #clock: Clock | undefined
+  readonly #restarting = new Map<string, {abort: AbortController; done: Promise<void>}>()
+  readonly #listeners = new Set<(record: Service) => void>()
+  readonly #consumers = new WeakMap<ServiceUse, AbortSignal>()
 
   get error(): string | undefined { return this.#fault }
 
-  constructor(state: Store, drivers: readonly ServiceDriver[], selected: (owner: NonNullable<Service['component']>) => boolean = () => false, log = Logger.silent()) {
+  constructor(state: Store, drivers: readonly ServiceDriver[], selected: (owner: NonNullable<Service['component']>) => boolean = () => false, log = Logger.silent(), clock?: Clock) {
+    this.#clock = clock
     this.#log = log.scope('service')
     drivers = drivers.map(captureServiceDriver)
     if (new Set(drivers.map(driver => driver.name)).size !== drivers.length) throw new Error('Invalid service drivers')
@@ -149,7 +166,9 @@ export class Services {
         if (!Array.isArray(saved.value) || saved.value.length > 64) throw new Error('Invalid retained services')
         this.#records = saved.value.map(value => {
           if (!isObject(value) || !hasKeys(value, ['id', 'name', 'driver', 'binding', 'configuration', 'restore', 'desired', 'status',
-            ...(value.reason === undefined ? [] : ['reason']), ...(value.result === undefined ? [] : ['result']), ...(value.replaces === undefined ? [] : ['replaces']), ...(value.instanceId === undefined ? [] : ['instanceId']), ...(value.component === undefined ? [] : ['component'])])
+            ...['restart', 'restarts', 'incarnation'].filter(key => value[key] !== undefined), ...(value.reason === undefined ? [] : ['reason']), ...(value.result === undefined ? [] : ['result']), ...(value.replaces === undefined ? [] : ['replaces']), ...(value.instanceId === undefined ? [] : ['instanceId']), ...(value.component === undefined ? [] : ['component'])])
+            || value.restart !== undefined && !validRestart(value.restart)
+            || [value.restarts, value.incarnation].some(number => number !== undefined && (!Number.isSafeInteger(number) || Number(number) < 0))
             || typeof value.id !== 'string' || typeof value.name !== 'string' || typeof value.driver !== 'string'
             || typeof value.binding !== 'string' || typeof value.restore !== 'boolean'
             || !['running', 'stopped'].includes(String(value.desired))
@@ -179,13 +198,13 @@ export class Services {
           }
           continue
         }
-        if (record.status === 'completed') continue
+        if (record.status === 'completed' || record.status === 'failed') {this.#restartLater(record); continue}
         if (!driver || driver.version !== record.binding) {
           await this.#save({ ...record, status: ['starting', 'running', 'unknown'].includes(record.status) ? 'unknown' : 'failed', reason: 'Service driver is unavailable or changed; no replacement was started' })
         } else if (['starting', 'running', 'unknown'].includes(record.status) && !driver.recoverable) {
           if (driver.recover) await this.#start(record, driver, true)
           else await this.#save({ ...record, status: 'unknown', reason: 'Previous host resource is unconfirmed; no replacement was started' })
-        } else if (record.restore && (record.status === 'stopped' || driver.recoverable && record.status !== 'failed')) {
+        } else if (record.restore && (record.status === 'stopped' || driver.recoverable)) {
           await this.#start(record, driver)
         } else if (driver.recoverable && record.status === 'running') {
           await this.#save({ ...record, status: 'stopped' })
@@ -201,7 +220,7 @@ export class Services {
     if (!this.#implementations.has(key)) this.#implementations.set(key, driver)
   }
 
-  async start(name: string, driverName: string, configuration: Json, restore: boolean, requestId: string, signal?: AbortSignal, instanceId?: string, component?: Service['component'], replace?: string, binding?: string): Promise<Service> {
+  async start(name: string, driverName: string, configuration: Json, restore: boolean, requestId: string, signal?: AbortSignal, instanceId?: string, component?: Service['component'], replace?: string, binding?: string, restart?: Service['restart']): Promise<Service> {
     configuration = immutable(configuration)
     component = component === undefined ? undefined : immutable(component)
     await this.open()
@@ -209,6 +228,7 @@ export class Services {
       this.#lifetime.signal.throwIfAborted()
       signal?.throwIfAborted()
       if (!name || name.length > 128 || !requestId || requestId.length > 256 || typeof restore !== 'boolean') throw new Error('Invalid service start')
+      if (restart !== undefined && (!restore || !validRestart(restart) || !this.#clock)) throw new ServiceRefusal('Restart policy requires restoration, a clock and bounded limits')
       const driver = binding === undefined ? this.#drivers.get(driverName) : this.#implementations.get(address([driverName, binding]))
       if (!driver) throw new Error('Unknown service driver')
       const id = serviceId(requestId)
@@ -217,11 +237,11 @@ export class Services {
         && record.component.version !== component.version && ['starting', 'running', 'unknown'].includes(record.status))))
         throw new ServiceRefusal('Component selection is unavailable or its previous service termination is unconfirmed; no replacement was started')
       if (instanceId !== undefined && !instanceId.trim()) throw new Error('Invalid service instance identity')
-      const definition = { name, driver: driverName, binding: driver.version, configuration, restore,
+      const definition = { name, driver: driverName, binding: driver.version, configuration, restore, ...(restart ? {restart} : {}),
         ...(replace === undefined ? {} : {replaces: replace}),
         ...(instanceId === undefined ? {} : {instanceId}), ...(component === undefined ? {} : {component}) }
       if (prior) {
-        const { id: _, desired: __, status: ___, reason: ____, result: _____, ...original } = prior
+        const { id: _, desired: __, status: ___, reason: ____, result: _____, restarts: ______, incarnation: _______, ...original } = prior
         if (address(original) !== address(definition)) throw new Error('Service request identity was already used with another definition')
         return prior
       }
@@ -240,7 +260,9 @@ export class Services {
       this.#lifetime.signal.throwIfAborted()
       signal?.throwIfAborted()
       const record: Service = { id, ...definition, desired: 'running', status: 'starting' }
-      return this.#start(record, driver)
+      const started = await this.#start(record, driver)
+      this.#restartLater(started)
+      return started
     })
   }
 
@@ -255,6 +277,7 @@ export class Services {
     // Revocation is durable before cleanup. A lost stop acknowledgement must
     // never restore a service the owner asked to stop.
     await this.#save({ ...record, desired: 'stopped' })
+    this.#restarting.get(id)?.abort.abort()
     const live = this.#live.get(id)
     if (!live && ['starting', 'running', 'unknown'].includes(record.status)) {
       return this.#save({ ...record, desired: 'stopped', status: 'unknown', reason: 'Stop requested; previous host resource termination is unconfirmed' })
@@ -292,13 +315,13 @@ export class Services {
     return this.#records.find(record => record.id === id)
   }
 
-  async list(): Promise<readonly Json[]> {
+  async list(): Promise<Json[]> {
     await this.open()
     return Promise.all(this.#records.map(async record => {
       const live = this.#live.get(record.id)
       try {
         const driver = this.#implementations.get(address([record.driver, record.binding]))
-        const observation = live ? await live.handle?.read() : driver?.version === record.binding ? await driver.inspect?.(record.id, record.configuration) : undefined
+        const observation = live ? await live.handle?.read() : driver?.version === record.binding ? await driver.inspect?.(processIdentity(record), record.configuration) : undefined
         return {...record, ...(observation === undefined ? {} : {observation})}
       }
       catch (error) { return { ...record, observation: { status: 'failed', reason: error instanceof Error ? error.message : 'Service observation failed' } } }
@@ -307,18 +330,54 @@ export class Services {
 
   // The caller retains this exact live handle, never a lookup that can redirect
   // a delayed write to a replacement process after restart.
-  async io(id: string): Promise<Readonly<{ io: ServiceIO; signal: AbortSignal }>> {
+  async io(id: string, consumer: AbortSignal, session: 'resume' | 'fresh' = 'resume'): Promise<ServiceIOUse> {
     await this.open()
-    const record = this.#records.find(item => item.id === id), live = this.#live.get(id)
-    if (this.#closing || this.#fault || record?.desired !== 'running' || record.status !== 'running'
-      || !live?.handle?.io || live.signal.aborted) throw new ServiceRefusal('Service IO is unavailable')
-    return { io: live.handle.io, signal: live.signal }
+    return this.#serialize(async () => {
+      let record = this.#records.find(item => item.id === id), live = this.#live.get(id)
+      const held = live && this.#consumers.get(live)
+      if (held && !held.aborted && held !== consumer) throw new ServiceRefusal('Service IO already has a consumer')
+      consumer.throwIfAborted()
+      // Byte transport recovery is not protocol-session recovery. A consumer
+      // that cannot resume asks here under the service's existing serialization.
+      if (session === 'fresh' && !this.#closing && !this.#fault && record?.desired === 'running'
+        && (record.status === 'stopped' || record.status === 'running' && live?.recovered && (!held || held.aborted))) {
+        record = await this.#restart(id, false)
+        live = this.#live.get(id)
+      }
+      if (this.#closing || this.#fault || record?.desired !== 'running' || record.status !== 'running'
+        || !live?.handle?.io || live.signal.aborted) throw new ServiceRefusal('Service IO is unavailable')
+      consumer.throwIfAborted()
+      this.#consumers.set(live, consumer)
+      const original = live, handle = live.handle, io = handle.io!, signal = AbortSignal.any([original.signal, consumer])
+      return {io: {bytes: io.bytes,
+        read: (request, after) => {signal.throwIfAborted(); return io.read(AbortSignal.any([signal, request]), after)},
+        write: (chars, end, request) => {signal.throwIfAborted(); return io.write(chars, end, AbortSignal.any([signal, request]))},
+        acknowledge: cursor => {signal.throwIfAborted(); return io.acknowledge(cursor)}},
+        signal, incarnation: record.incarnation ?? 0, recovered: original.recovered,
+        ...(handle.done ? {done: handle.done} : {}), close: () => this.#closing ? original.close() : this.#serialize(async () => {
+          // This lease can close only its original incarnation, never a replacement.
+          if (this.#consumers.get(original) !== consumer) throw new ServiceRefusal('Service IO ownership changed; the current consumer was not stopped')
+          try {await original.close()}
+          catch (error) {
+            if (this.#live.get(id) === original) await this.#save({...this.#records.find(item => item.id === id)!,
+              status: 'unknown', reason: 'Original service cleanup is unconfirmed'})
+            throw error
+          }
+          if (this.#live.get(id) === original) {
+            this.#live.delete(id)
+            const current = this.#records.find(item => item.id === id)!
+            await this.#save({...current, ...this.#result(handle), status: 'stopped'})
+          }
+        })}
+    })
   }
 
   close(): Promise<void> {
     if (this.#closing) return this.#closing
     this.#closing = Promise.resolve().then(async () => {
       await this.#tail.catch(() => {})
+      await Promise.all([...this.#restarting.values()].map(item => item.done))
+      this.#listeners.clear()
       const owned = new Map(this.#live), failures = new Map<string, unknown>()
       await Promise.all([...owned].map(async ([id, live]) => {
         try {await live.close(); this.#live.delete(id)} catch (error) {failures.set(id, error)}
@@ -350,16 +409,17 @@ export class Services {
       if (!recovery) await driver.validate(record.configuration)
       signal.throwIfAborted()
       dispatched = true
-      return recovery ? driver.recover!(record.id, record.configuration, signal, record.desired) : driver.start(record.id, record.configuration, signal)
+      return recovery ? driver.recover!(processIdentity(record), record.configuration, signal, record.desired) : driver.start(processIdentity(record), record.configuration, signal)
     }, (status, error) => {
       if (this.#closing) return
       void this.#serialize(async () => {
         const current = this.#records.find(item => item.id === record.id)!
-        if (current.desired !== 'running') return
-        await this.#save({...current, ...this.#result(use.handle), status,
+        if (current.desired !== 'running' || this.#live.get(record.id) !== use) return
+        const ended = await this.#save({...current, ...this.#result(use.handle), status,
           ...(error === undefined ? {} : {reason: error instanceof Error ? error.message : 'Service ended with failure'})})
+        this.#restartLater(ended)
       }).catch(error => { this.#fault = error instanceof Error ? error.message : 'Service recording failed' })
-    })
+    }, recovery)
     this.#live.set(record.id, use)
     try {
       await use.open()
@@ -391,9 +451,65 @@ export class Services {
     const receipt = await this.#state.set('machine.services', 'entries', this.#version, next)
     this.#records = next
     this.#version = receipt.version
+    for (const listener of this.#listeners) {try {listener(record)} catch { /* Observers cannot change service intent. */ }}
     this.#log.emit(record.status === 'failed' || record.status === 'unknown' ? 'warn' : 'info', 'service.updated', {
       targetId: record.id, outcome: record.status, revision: this.#version})
     return record
+  }
+
+  watch(listener: (record: Service) => void): () => void {
+    if (this.#closing || this.#listeners.size >= 64) throw new ServiceRefusal('Service observation is unavailable')
+    this.#listeners.add(listener)
+    return () => {this.#listeners.delete(listener)}
+  }
+
+  // Explicit protocol owners can replace a lost session only after joining its
+  // exact resource. Service identity stays stable; every incarnation is retained.
+  async restart(id: string): Promise<Service> {
+    await this.open()
+    return this.#serialize(() => this.#restart(id, false))
+  }
+  async #restart(id: string, automatic: boolean): Promise<Service> {
+    const record = this.#records.find(item => item.id === id)
+    if (!record || record.desired !== 'running' || record.status === 'unknown'
+      || record.component && !this.#selected(record.component)) throw new ServiceRefusal('Original service intent or termination is unavailable')
+    const driver = this.#implementations.get(address([record.driver, record.binding]))
+    if (!driver) throw new ServiceRefusal('Original service driver is unavailable')
+    const live = this.#live.get(id)
+    if (!live && ['starting', 'running'].includes(record.status)) throw new ServiceRefusal('Original live service is unavailable; no replacement was started')
+    try {await live?.close(); this.#live.delete(id)}
+    catch (error) {
+      await this.#save({...record, status: 'unknown', reason: 'Original service cleanup is unconfirmed; no replacement was started'})
+      throw error
+    }
+    this.#lifetime.signal.throwIfAborted()
+    const replacement = {...record, incarnation: (record.incarnation ?? 0) + 1,
+      ...(automatic ? {restarts: (record.restarts ?? 0) + 1} : {})}
+    const started = await this.#start(replacement, driver)
+    this.#restartLater(started)
+    return started
+  }
+  #restartLater(record: Service): void {
+    if (!record.restart || !this.#implementations.has(address([record.driver, record.binding])) || !this.#clock || this.#closing || this.#restarting.has(record.id) || record.desired !== 'running'
+      || !['completed', 'failed'].includes(record.status) || (record.restarts ?? 0) >= record.restart.limit
+      || record.component && !this.#selected(record.component)) return
+    const abort = new AbortController(), signal = AbortSignal.any([abort.signal, this.#lifetime.signal])
+    const done = Promise.resolve().then(async () => {
+      await this.#clock!.wait(Math.min(30000, record.restart!.delay_ms * 2 ** (record.restarts ?? 0)), signal)
+      await this.#serialize(async () => {
+        signal.throwIfAborted()
+        const current = this.#records.find(item => item.id === record.id)
+        if (!current || address(current) !== address(record)) return
+        await this.#restart(record.id, true)
+      })
+    }).catch(error => {
+      if (!signal.aborted) this.#log.emit('warn', 'service.restart_failed', {...logError(error), targetId: record.id})
+    }).finally(() => {
+      this.#restarting.delete(record.id)
+      const current = this.#records.find(item => item.id === record.id)
+      if (current && !signal.aborted) this.#restartLater(current)
+    })
+    this.#restarting.set(record.id, {abort, done})
   }
 
   #result(handle: Readonly<Pick<ServiceHandle, 'result'>> | undefined): {result?: Json} {

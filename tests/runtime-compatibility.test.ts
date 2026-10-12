@@ -11,10 +11,49 @@ import {FileStore} from '../adapters/stores/file.ts'
 import {History} from '../machine/history/history.ts'
 import {address} from '../machine/memory/value.ts'
 import {TestClock} from './helpers.ts'
-import {ComponentManager} from '../machine/components.ts'
+import {ComponentManager, readComponentDescriptor} from '../machine/components.ts'
 import {State} from '../machine/history/state.ts'
+import {distribution} from '../composition/distribution.ts'
 
 const candidate = address('controlled candidate artifact')
+
+test('an explicit component replacement retains the real MCP predecessor and its configuration without an alias', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-runtime-component-upgrade-')), path = join(directory, 'machine.sqlite')
+  t.after(() => rmSync(directory, {recursive: true, force: true}))
+  const predecessor = readComponentDescriptor(JSON.parse(readFileSync(new URL('./fixtures/mcp-component-v4.json', import.meta.url), 'utf8')))
+  const current = distribution.types.map(type => type.package), computer = current.find(pkg => pkg.id === 'computer')!
+  const replacement = current.find(pkg => pkg.id === 'mcp')!
+  assert.notEqual(replacement.revision, predecessor.revision)
+  let history = await History.open(new FileStore(path), () => 'retained-component-upgrade')
+  const original = new ComponentManager(new State(history), [computer, predecessor])
+  await original.select('computer', 0, {package: computer.id, revision: computer.revision, enabled: true})
+  const configuration = {servers: [{id: 'documents', transport: 'http', url: 'http://127.0.0.1:45123/mcp', tools: ['read']}]}
+  const selection = {package: predecessor.id, revision: predecessor.revision, enabled: true,
+    dependencies: {computer: 'computer'}, configuration}
+  const selected = await original.select('mcp', 0, selection)
+  const retained = Array.from({length: history.revision - history.generation}, (_, index) => history.at(history.generation + index))
+  await history.close()
+  await assert.rejects(RuntimeCompatibility.open(path), /Candidate cannot retain configured component mcp/)
+  history = await History.open(new FileStore(path), () => {throw Error('Must retain the machine')})
+  const oldOwner = new ComponentManager(new State(history), [computer, predecessor])
+  const disable = {id: 'mcp', version: selected.version, selection: {...selection, enabled: false}}
+  const disabled = await oldOwner.applyUpdate(disable, (await oldOwner.reviewUpdate(disable)).review)
+  await history.close()
+  const staged = await RuntimeCompatibility.open(path)
+  await staged.close()
+  history = await History.open(new FileStore(path), () => {throw Error('Must retain the machine')})
+  const newOwner = new ComponentManager(new State(history), current)
+  const change = {id: 'mcp', version: disabled.version, selection: {...selection, revision: replacement.revision}}
+  const updated = await newOwner.applyUpdate(change, (await newOwner.reviewUpdate(change)).review)
+  assert.equal((await newOwner.plan()).get('mcp')!.available, true)
+  assert.deepEqual(updated.selection!.configuration, configuration)
+  assert.deepEqual(updated.selection!.dependencies, selected.selection!.dependencies)
+  assert.deepEqual(retained.map(commit => history.at(commit.sequence)), retained)
+  await history.close()
+  const compatible = await RuntimeCompatibility.open(path)
+  assert.ok(compatible.inspect(candidate).verified.includes('configured-component-packages'))
+  await compatible.close()
+})
 
 test('a runtime missing an enabled exact component refuses before changing retained data', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-runtime-package-')), path = join(directory, 'machine.sqlite')

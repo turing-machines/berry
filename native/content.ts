@@ -3,12 +3,16 @@ import type { Content } from '../machine/content.ts'
 import { address, type Json } from '../machine/memory/value.ts'
 import { reference, type Reference } from '../machine/memory/memory.ts'
 import type { Target, Outcome, CallReceipt } from '../machine/control/call.ts'
-import { Context, type ContextTurn } from '../machine/context/context.ts'
+import { Context, type ContextTurn, type ContextRead } from '../machine/context/context.ts'
 import type {GenerationInput} from '../machine/models/generation.ts'
 import {isObject} from '../utils/object.ts'
 
 export type Dependency = Readonly<{ target: Target; permissions: readonly string[]; name?: string; async?: boolean; output?: boolean; limits?: ChildLimits }>
-export type ContentBindings = Readonly<{ content: Content; interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string> }>
+export type ContentSelectors = ReadonlyMap<string, (value: Json) => readonly Dependency[]>
+export type ContentBindings = Readonly<{ content: Content; interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string>; selectors?: ContentSelectors;
+  // Existing local supplier observations only. The requesting routine retains
+  // these exact contracts before inference; reading never opens a supplier.
+  catalogs?: (permissions: readonly string[]) => readonly Dependency[] }>
 
 // Names are provider-facing labels, never binding identity or authority.
 export function contentToolName(target: Target, asynchronous = false, output = false): string {
@@ -35,9 +39,9 @@ export function modelTools(tools: ReadonlyMap<string, Dependency>): ReadonlyMap<
   return result
 }
 
-export function contentTools(refs: readonly Reference[], bindings: ContentBindings, permissions: readonly string[]): readonly Dependency[] {
+export function contentTools(refs: readonly Reference[], bindings: ContentBindings, permissions: readonly string[], reads: readonly ContextRead[] = []): readonly Dependency[] {
   const tools = new Map<string, Dependency>()
-  for (const ref of refs) for (const dependency of bindings.interfaces.get(ref.$ref) ?? []) {
+  for (const ref of refs) for (const dependency of bindings.interfaces.get(ref.$ref) ?? selectedRead(reads.find(read => read.address === ref.$ref), bindings)) {
     if (!permissions.includes(dependency.target.id)) continue
     const name = contentToolName(dependency.target, dependency.async, dependency.output)
     if (tools.has(name) && address(tools.get(name)!.target) !== address(dependency.target)) throw new Error('Loaded interface name collision')
@@ -46,7 +50,7 @@ export function contentTools(refs: readonly Reference[], bindings: ContentBindin
   return [...tools.values()]
 }
 
-export function contentMessages(refs: readonly Reference[], input: GenerationInput, bindings: ContentBindings, permissions: readonly string[], sequence = 0) {
+export function contentMessages(refs: readonly Reference[], input: GenerationInput, bindings: ContentBindings, permissions: readonly string[], sequence = 0, reads: readonly ContextRead[] = []) {
   // Original exchanges remain exact. A held value needs another presentation
   // only after its complete copy leaves the selected window (including an
   // explicitly derived observation). Inspect the compiled view, not old turns
@@ -64,10 +68,10 @@ export function contentMessages(refs: readonly Reference[], input: GenerationInp
   const presented = new Set(messages.flatMap(content => isObject(content) && typeof content.address === 'string' && 'tools' in content ? [content.address] : []))
   return refs.flatMap(ref => {
     if (presented.has(ref.$ref)) return []
-    const value = bindings.content.get(ref.$ref)
+    const value = reads.find(read => read.address === ref.$ref)?.value ?? bindings.content.get(ref.$ref)
     const present = copies.some(copy => isObject(copy) && 'address' in copy && 'value' in copy
       && copy.address === ref.$ref && copy.value !== undefined && address(copy.value as Json) === ref.$ref)
-    const tools = contentTools([ref], bindings, permissions).map(dependency => ({ ...dependency.target.definition, name: dependency.name! }))
+    const tools = contentTools([ref], bindings, permissions, reads).map(dependency => ({ ...dependency.target.definition, name: dependency.name! }))
     return [{id: `content:${ref.$ref}:${sequence}`, content: {address: ref.$ref,
       ...(present ? {notice: 'The complete value is already present in the selected history. These are its currently granted callable interfaces.'} : {value}), tools}}]
   })
@@ -87,6 +91,30 @@ export function retainContentResult(context: Context, target: string, result: Ou
   if (!bindings.readers.has(target) || result.status !== 'completed') return context
   const receipt = result.content as {address: string; value: Json; retain: boolean}
   if (!receipt || typeof receipt.retain !== 'boolean' || address(receipt.value) !== receipt.address) throw new Error('Content read does not match its retained address')
+  if (bindings.selectors?.has(target) && !bindings.interfaces.has(receipt.address)) {
+    const read = {reader: target, address: receipt.address, value: receipt.value}
+    selectedRead(read, bindings)
+    return context.retain(reference(receipt.address), receipt.retain, read)
+  }
   bindings.content.get(receipt.address)
   return context.retain(reference(receipt.address), receipt.retain)
+}
+
+function selectedRead(read: ContextRead | undefined, bindings: Pick<ContentBindings, 'selectors'>): readonly Dependency[] {
+  if (!read) return []
+  const select = bindings.selectors?.get(read.reader)
+  if (!select || address(read.value) !== read.address) throw new Error('Selected Tool read has no captured owner')
+  return select(read.value)
+}
+
+// Code replay derives lazy interfaces only from its original completed reads.
+// An arbitrary result, argument or guessed name does not create a capability.
+export function readInterfaces(calls: readonly import('../machine/control/call.ts').Call[], selectors?: ContentSelectors): readonly Dependency[] {
+  return calls.flatMap(call => {
+    if (!call.target || !selectors?.has(call.target.id) || call.outcome?.status !== 'completed') return []
+    const receipt = call.outcome.content
+    if (!isObject(receipt) || typeof receipt.address !== 'string' || !('value' in receipt)) throw new Error('Invalid recorded Tool read')
+    return selectedRead({reader: call.target.id, address: receipt.address, value: receipt.value!}, {selectors})
+      .map(dependency => ({...dependency, name: contentToolName(dependency.target, dependency.async, dependency.output)}))
+  })
 }

@@ -16,6 +16,7 @@ export type Trajectory = Readonly<{
   portableThrough: number
   selection: Reference
   references: Reference
+  reads?: Reference
   originCalls: Reference
   inheritedCalls: Reference
   lastReportedUsage?: NonNullable<ContextState['lastReportedUsage']>
@@ -57,12 +58,13 @@ export async function readTrajectory(root: Reference, memory: ContentReader, ful
   const context = new Context({turns, offset, selection: {start: trajectory.omitted, ...selection,
     ...(derivation ? {derivation: {source: derivation.source.$ref, calls: derivation.calls}} : {})},
     ...(trajectory.lastReportedUsage ? {lastReportedUsage: trajectory.lastReportedUsage} : {}),
-    references, inheritedCalls}).state
+    references, ...(trajectory.reads ? {reads: await readDocument(trajectory.reads, memory) as NonNullable<ContextState['reads']>} : {}), inheritedCalls}).state
   return {root, trajectory, context, exchanges}
 }
 
 export function retainTrajectory(state: ContextState, previous: TrajectoryView | undefined, memory: ContentWriter): Reference {
   const context = new Context(state), saved = previous?.trajectory
+  for (const read of context.reads) memory.put(read.value)
   if (context.length < (saved?.length ?? 0)) throw new Error('Completed context exchanges cannot be removed')
   const exchanges = new Map(previous?.exchanges)
   let head = saved?.head ?? null, portableThrough = saved?.portableThrough ?? 0
@@ -93,6 +95,7 @@ export function retainTrajectory(state: ContextState, previous: TrajectoryView |
   const trajectory: Trajectory = immutable({head, base, length: context.length, omitted, portableThrough,
     selection: retainDocument({...selection, ...(derivation ? {derivation: {source: {$ref: derivation.source}, calls: derivation.calls}} : {})}, memory),
     ...(context.observation.last_reported_usage ? {lastReportedUsage: context.observation.last_reported_usage} : {}),
+    ...(context.reads.length ? {reads: retainDocument(context.reads, memory)} : {}),
     references: retainDocument(context.references, memory), originCalls: saved?.originCalls ?? retainDocument(context.inheritedCalls, memory),
     inheritedCalls: retainDocument([...inherited], memory)})
   return memory.put(trajectory)

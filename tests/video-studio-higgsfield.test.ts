@@ -12,12 +12,16 @@ import {ModelCatalog} from '../machine/models/catalog.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {evaluator} from '../adapters/code/evaluate.ts'
 import type {Binding} from '../machine/control/step.ts'
+import {TestClock} from './helpers.ts'
 
 // Runs the shipped worker, its authored provider module and Native's actual
 // captured load_tool interfaces. Only external services and media encoding are
 // controlled here; real transport/media qualification is a separate journey.
 for (const scenario of ['text', 'image', 'input-preview', 'final-input-preview', 'foreign-job', 'foreign-model', 'seedance', 'invalid-bool', 'invalid-parameter', 'missing-upload', 'unknown-upload', 'recovered-upload', 'mismatched-upload', 'unknown-submit', 'failed-job', 'collect-failure', 'credit-cap', 'preset', 'preset-quote-failure', 'preset-repeated', 'preset-contradictory', 'preset-unadvertised', 'preset-with-job'] as const)
 test(`Higgsfield film uses captured resources and original jobs: ${scenario}`, {timeout: 60000}, async t => {
+  // This witness checks retained jobs and effects, not real-time admission.
+  // Keep the existing outer timeout, with Control's clock owned by the fixture.
+  const clock = new TestClock()
   const names = ['main.md', 'higgsfield_clip.md', 'higgsfield_preflight.md', 'higgsfield.mjs', 'revise_shot.md']
   const sources = await Promise.all(names.map(async path => ({path, content: await readFile(new URL('../bundles/video-studio/' + path, import.meta.url), 'utf8')})))
   sources.push({path: 'witness.md', content: `---
@@ -56,21 +60,16 @@ export default async (input, tools) => {
       execute: async input => {calls.push(id); return {isError: false, content: await run(input)}}}})
     const file = async (value: string) => ({$ref: await machine.retain(value)})
     const wire = (value: any) => ({parts: [{text: JSON.stringify(value)}]})
-    const mcp = tool('studio-higgsfield.mcp', async input => {
-      assert.equal(input.server, 'higgsfield')
-      if (input.action === 'list') return wire({catalog: 'captured-catalog'})
-      assert.equal(input.catalog, 'captured-catalog')
-      if (input.action === 'describe') return wire({tool: {name: input.tool, ...(scenario === 'preset-unadvertised' ? {} : {
-        inputSchema: {properties: {params: {anyOf: [{properties: {declined_preset_id: {type: 'string'}}}]}}}})}, permitted: true})
-      assert.equal(input.action, 'call')
-      const args = JSON.parse(input.arguments); calls.push('provider:' + input.tool)
+    const names = ['models_explore', 'generate_video', 'job_status', 'media_upload', 'media_confirm']
+    const provider = async (name: string, args: any) => {
+      calls.push('provider:' + name)
       let output: any
-      if (input.tool === 'models_explore') output = model
-      else if (input.tool === 'media_upload') output = {uploads: [{method: 'PUT', media_id: 'uploaded-reference',
+      if (name === 'models_explore') output = model
+      else if (name === 'media_upload') output = {uploads: [{method: 'PUT', media_id: 'uploaded-reference',
         upload_url: 'https://upload.example.com/original', url: 'https://media.example.com/original.png', content_type: 'image/png'}]}
-      else if (input.tool === 'media_confirm') {
+      else if (name === 'media_confirm') {
         assert.equal(args.media_id, 'uploaded-reference'); output = {results: [{media_id: args.media_id, status: 'uploaded'}]}
-      } else if (input.tool === 'generate_video') {
+      } else if (name === 'generate_video') {
         assert.equal(args.params.model, model.id); assert.equal(args.params.use_unlim, false)
         if (seedance) {assert.equal(args.params.generate_audio, false); assert.equal(args.params.draft, false)}
         if (images) assert.deepEqual(args.params.medias, [{value: 'uploaded-reference', role: 'start_image'}])
@@ -92,7 +91,7 @@ export default async (input, tools) => {
           const id = 'original-job-' + requests.length; jobs.set(id, 0)
           output = {results: [{id, model: model.id, type: 'video', status: 'queued'}]}
         }
-      } else if (input.tool === 'job_status') {
+      } else if (name === 'job_status') {
         assert.ok(jobs.has(args.jobId), 'Only the original admitted job is observed')
         if (statusFailure) {statusFailure = false; throw Error('Original status observation failed')}
         const observed = jobs.get(args.jobId)!; jobs.set(args.jobId, observed + 1)
@@ -102,9 +101,17 @@ export default async (input, tools) => {
           status: scenario === 'failed-job' ? 'failed' : observed || scenario === 'final-input-preview' ? 'completed' : 'in_progress',
           ...(preview ? {results: {previewSource: 'input', rawUrl: 'https://image.example.com/input.png'}}
             : observed ? {results: {rawUrl: 'https://video.example.com/' + args.jobId}} : {})}}
-      } else throw Error('Unexpected provider operation: ' + input.tool)
+      } else throw Error('Unexpected provider operation: ' + name)
       return wire({result: {structuredContent: output, isError: false}})
-    })
+    }
+    const definition = (name: string) => ({name, description: 'Controlled provider operation', input: {type: 'object' as const, document: JSON.stringify({type: 'object', properties: {params: {type: 'object',
+      ...(scenario === 'preset-unadvertised' ? {} : {anyOf: [{properties: {declined_preset_id: {type: 'string'}}}]})}}})}, output: {type: 'object' as const}})
+    const mcp: Binding = {id: 'studio-higgsfield.mcp', version: 'controlled', tool: {
+      definition: {name: 'studio-higgsfield.mcp', description: 'Controlled provider catalog'},
+      execute: async () => {throw new Error('Select a provider operation')}, catalog: {
+        list: () => names.map(name => ({name: 'higgsfield/' + name, selection: name, definition: definition(name)})),
+        resolve: (name, selected) => names.includes(name) ? {definition: selected, execute: async args => ({isError: false, content: await provider(name, args)})} : undefined,
+      }}}
     const bindings = [...instanceTools(machine), mcp,
       ...(scenario === 'missing-upload' ? [] : [tool("web.upload", input => {
         assert.ok(input.file.$ref)
@@ -132,7 +139,7 @@ export default async (input, tools) => {
     const grants = bindings.map(binding => binding.id).concat('video_studio', 'revise_shot', 'higgsfield_clip', 'higgsfield_preflight')
     const {memory, root} = importBundle(buildComposition(sources, 'witness', [], grants))
     return loadComposition(ref => memory.get(ref), root, new ModelCatalog([]), bindings, grants, evaluator, false).bindings
-  }, 3)
+  }, 3, {clock})
   let machine = await open()
   t.after(async () => {await machine.close(); if (directory) await rm(directory, {recursive: true, force: true})})
   const plan = {title: 'Film', style: 'Restrained cinematic light', character: 'Amber motif', music: 'Instrumental cue',
@@ -142,7 +149,7 @@ export default async (input, tools) => {
     videoProvider: {kind: 'higgsfield', connection: 'studio-higgsfield.mcp', model: model.id, maxCredits: scenario === 'credit-cap' ? 3 : 20,
       parameters: seedance ? {mode: 't2v', generate_audio: scenario === 'invalid-bool' ? 'false' : false, draft: false}
         : {mode: 'pro', sound: scenario === 'invalid-parameter' ? true : 'off'}}}, machine.targets.map(target => target.id),
-  {calls: 600, steps: 1800, concurrency: 3, deadline: Date.now() + 45000})
+  {calls: 600, steps: 1800, concurrency: 3, deadline: clock.now() + 45000})
   const outcome = await machine.run(id)
   assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
   const value = outcome.content as any

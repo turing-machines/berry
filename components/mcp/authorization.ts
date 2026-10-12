@@ -10,7 +10,7 @@ import type {MCPOptions} from './configuration.ts'
 // owner knows only normalized OAuth tokens and the explicitly configured client.
 export type OAuthImportFormat = Readonly<{label: string; description: string; decode(value: string): OAuthImport}>
 export function mcpAuthorization(component: string, options: MCPOptions, credentials: ManagedCredentials, clock: Clock,
-  imports: ReadonlyMap<string, OAuthImportFormat> = new Map()) {
+  imports: ReadonlyMap<string, OAuthImportFormat> = new Map(), changed?: (id: string) => Promise<void>) {
   const clients = new Map<string, OAuthClient>()
   for (const server of options.servers ?? []) if (server.transport === 'http' && server.authorization) {
     const {secret, ...configuration} = server.authorization
@@ -36,7 +36,7 @@ export function mcpAuthorization(component: string, options: MCPOptions, credent
       if (!isObject(value) || typeof value.connection !== 'string' || !clients.has(value.connection)
         || Object.keys(value).some(key => !['action', 'connection', 'redirectUri', 'store', 'credential', 'version'].includes(key))) throw new Error('Select a configured OAuth connection')
       const client = clients.get(value.connection)!
-      if (value.action === 'disconnect') {await client.disconnect(signal); return channel.read(signal)}
+      if (value.action === 'disconnect') {await client.disconnect(signal); await changed?.(value.connection); return channel.read(signal)}
       let store: CredentialStoreSelection | undefined
       if (value.store !== undefined) {
         if (!isObject(value.store) || !hasKeys(value.store, ['identity', 'revision', 'store'])
@@ -51,6 +51,7 @@ export function mcpAuthorization(component: string, options: MCPOptions, credent
         try {imported = format.decode(value.credential)} catch {throw new Error('Credential does not match the selected import format')}
         await client.discoverResource(signal)
         await client.import(imported, value.version as string | null, store, signal)
+        await changed?.(value.connection)
         return channel.read(signal)
       }
       if (value.action !== 'connect' || typeof value.redirectUri !== 'string' || imports.has(value.connection)
@@ -65,6 +66,7 @@ export function mcpAuthorization(component: string, options: MCPOptions, credent
       const client = clients.get(parameters.connection ?? '')
       if (!client) throw new Error('Unknown OAuth connection')
       await client.complete(parameters, AbortSignal.any([signal, stop.signal]))
+      await changed?.(parameters.connection!)
     },
     async *subscribe(originalSignal) {
       if (subscribers >= 4) throw new Error('OAuth settings permit at most four observers')

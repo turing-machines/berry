@@ -24,24 +24,20 @@ async function connection(tools, profile) {
   if (profile?.kind !== 'higgsfield' || typeof profile.connection !== 'string' || !profile.connection
     || typeof profile.model !== 'string' || !profile.model || !Number.isFinite(profile.maxCredits) || profile.maxCredits <= 0)
     throw new Error('Higgsfield needs an explicit captured connection, model and finite project credit allowance');
-  const loaded = await tools.load_tool({id: profile.connection});
-  const call = tools[loaded.value.name];
-  const server = 'higgsfield';
-  const catalog = document(await call({action: 'list', server, limit: 1})).catalog;
-  if (typeof catalog !== 'string') throw new Error('Higgsfield discovery returned no original catalog');
-  const described = new Map();
-  const describe = async name => {
-    if (!described.has(name)) {
-      const contract = document(await call({action: 'describe', server, catalog, tool: name}));
-      if (!contract.permitted || contract.tool?.name !== name) throw new Error('Higgsfield operation is outside the selected tool policy: ' + name);
-      described.set(name, contract.tool);
+  const selected = new Map();
+  const load = async name => {
+    if (!selected.has(name)) {
+      const loaded = await tools.load_tool({id: profile.connection, operation: 'higgsfield/' + name});
+      if (!loaded.value?.name || !loaded.value.definition) throw new Error('Higgsfield operation is unavailable in the captured permissions: ' + name);
+      selected.set(name, {call: tools[loaded.value.name], definition: JSON.parse(loaded.value.definition)});
     }
-    return described.get(name);
+    return selected.get(name);
   };
-  const invoke = async (name, parameters) => {
-    await describe(name);
-    return result(document(await call({action: 'call', server, catalog, tool: name, arguments: JSON.stringify(parameters)})));
+  const describe = async name => {
+    const {definition} = await load(name);
+    return {name, inputSchema: definition.input?.document ? JSON.parse(definition.input.document) : definition.input};
   };
+  const invoke = async (name, parameters) => result(document(await (await load(name)).call(parameters)));
   return {invoke, describe};
 }
 

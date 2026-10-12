@@ -288,7 +288,7 @@ export class HostComponents implements MachineComponents {
   get code(): JavaScript {if (!this.#code) throw new Error('Host bootstrap is not open'); return this.#code}
   get files() {return this.#workspace ? workspaceBuildInput(this.#workspace) : undefined}
 
-  async #construct(id: string, plan: ReadonlyMap<string, ComponentPlan>, instances: Map<string, Component<ComponentContribution>>, machine: Machine, grants: readonly string[], implementations: ReadonlyMap<string, ComponentConstructor>, secrets: Secrets, accountConnection?: ComponentHost['accountConnection']): Promise<Component<ComponentContribution>> {
+  async #construct(id: string, plan: ReadonlyMap<string, ComponentPlan>, instances: Map<string, Component<ComponentContribution>>, machine: Machine, grants: readonly string[], implementations: ReadonlyMap<string, ComponentConstructor>, secrets: Secrets, accountConnection?: ComponentHost['accountConnection'], services?: ComponentHost['services']): Promise<Component<ComponentContribution>> {
     if (instances.has(id)) return instances.get(id)!
     const entry = plan.get(id)
     if (!entry?.available || !entry.record.selection) throw new Error('Component dependency is unavailable: ' + id)
@@ -296,10 +296,10 @@ export class HostComponents implements MachineComponents {
     const Type = implementations.get(id) ?? this.#types.find(type => type.package.id === selected.package.id && type.package.revision === selected.package.revision)
     if (!Type) throw new Error('Shipped component implementation is unavailable: ' + selected.package.id)
     const dependencies = new Map<string, Component<ComponentContribution>>()
-    for (const [role, dependency] of Object.entries(selected.dependencies)) dependencies.set(role, await this.#construct(dependency, plan, instances, machine, grants, implementations, secrets, accountConnection))
+    for (const [role, dependency] of Object.entries(selected.dependencies)) dependencies.set(role, await this.#construct(dependency, plan, instances, machine, grants, implementations, secrets, accountConnection, services))
     const component = new Type({...this.#context!, ...(selected.package.contracts?.includes('secret-store-v1') && this.#options?.keyProtection ? {keyProtection: this.#options.keyProtection} : {}), secrets: secrets.consumer(entry.record),
       ...(selected.package.credentials?.some(field => field.managed) ? {credentials: secrets.managed(entry.record)} : {}),
-      ...(accountConnection ? {accountConnection} : {}), permissions: grants, access: new ComponentAccess(machine, this.#clock, id, grants)}, entry.record, dependencies)
+      ...(accountConnection ? {accountConnection} : {}), permissions: grants, ...(services ? {services} : {}), access: new ComponentAccess(machine, this.#clock, id, grants)}, entry.record, dependencies)
     const expected = new Set(dependencies.values())
     if (component.id !== id || component.dependencies.length !== expected.size || component.dependencies.some(dependency => !expected.has(dependency as Component<ComponentContribution>))) {
       await component.close()
@@ -370,6 +370,8 @@ export class HostComponents implements MachineComponents {
     catch (error) {accountFailure = error instanceof Error ? error.message : 'Account access could not be opened'}
     if (account) attachment.own(account)
     attachment.signal.throwIfAborted()
+    let hosting: Hosting | undefined
+    const services = () => {if (!hosting) throw new Error('Component Services are not available'); return hosting.services}
     let plan = await manager.plan()
     const observations: ComponentObservation[] = [...plan].map(([id, entry]) => ({id, revision: entry.record.selection?.package.revision ?? null,
       appliedVersion: entry.record.version, status: entry.available ? 'pending' : 'unavailable', ...(entry.reason ? {reason: entry.reason} : {})}))
@@ -392,7 +394,7 @@ export class HostComponents implements MachineComponents {
       const storage = (id: string) => plan.get(id)?.record.selection?.package.contracts?.includes('secret-store-v1') === true
       const construct = async (stores: boolean) => {
         for (const [id, entry] of plan) if (entry.available && (implementations.has(id) || this.#types.some(type => type.package.id === entry.record.selection?.package.id)) && storage(id) === stores) {
-          try {await this.#construct(id, plan, instances, machine, grants, implementations, secrets, account?.accountConnection.bind(account))} catch (error) {failed(id, error)}
+          try {await this.#construct(id, plan, instances, machine, grants, implementations, secrets, account?.accountConnection.bind(account), services)} catch (error) {failed(id, error)}
         }
       }
       await construct(true)
@@ -571,7 +573,7 @@ export class HostComponents implements MachineComponents {
           const before = contributions.length
           let published = false
           try {
-            for (const id of fresh) await this.#construct(id, plan, instances, machine, grants, implementations, secrets, account?.accountConnection.bind(account))
+            for (const id of fresh) await this.#construct(id, plan, instances, machine, grants, implementations, secrets, account?.accountConnection.bind(account), services)
             scope.add(fresh.map(id => instances.get(id)!))
             for (const item of scope.inspect().filter(item => fresh.includes(item.id))) await activate(registration(instances.get(item.id)!), true)
             signal.throwIfAborted()
@@ -684,7 +686,6 @@ export class HostComponents implements MachineComponents {
       held.channels.push(ui.resource)
       add(instanceTools(machine, ui?.instanceScope))
       const drivers = contributions.flatMap(({value}) => value.drivers ?? [])
-      let hosting: Hosting | undefined
       if (wants(hostingNames) || drivers.length || [...plan.values()].some(item => item.record.selection?.package.release && !item.record.selection.package.execution)) {
         hosting = new Hosting(machine, this.#clock,
           [new HttpServiceDriver(machine, this.#clock), ...drivers], grants, ui?.instanceScope,
@@ -784,7 +785,13 @@ export class HostComponents implements MachineComponents {
         const declaration = pkg ?? this.#packages.find(item => item.id === id)
         if (declaration) held.unavailable.push(...componentCapabilities(declaration, id))
       }
-      if (!drivers.some(driver => driver.definition?.name === "machine.service.start")) held.unavailable.push("machine.service.start")
+      if (!drivers.some(driver => driver.definition?.name === 'machine.service.start')) held.unavailable.push('machine.service.start')
+      // Component channels own their runtime activation even without an HTTP
+      // observer. All drivers and declared services are assembled at this point;
+      // opening the client later borrows these same idempotent channel owners.
+      const componentChannels = new Set(contributions.flatMap(item => [...item.value.channels ?? [], ...item.attached?.value.channels ?? []]).map(channel => channel.name))
+      for (const [id, component] of packages) if (available(id)) for (const channel of packageScope.get(component).channels ?? []) componentChannels.add(channel.name)
+      await Promise.all(held.channels.filter(channel => componentChannels.has(channel.name)).map(channel => channel.open?.()))
       attachment.signal.throwIfAborted()
       return bindings
     }

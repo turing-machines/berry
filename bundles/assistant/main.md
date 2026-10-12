@@ -79,7 +79,6 @@ tools:
   - computer.edit_text
   - computer.exec
   - machine.secret.list
-  - mcp.gateway
   - computer.write_stdin
   - browser.navigate
   - browser.navigate_back

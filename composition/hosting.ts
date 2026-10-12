@@ -67,8 +67,8 @@ export class Hosting {
     selected?: (owner: NonNullable<Service['component']>) => boolean, log = Logger.silent()) {
     if (!machine.state) throw new Error('Hosting requires persistent state')
     drivers = drivers.map(captureDriver)
-    this.services = new Services(machine.state, drivers, selected, log.with({machineId: machine.id}))
-    const connectName = "machine.service.connect"
+    this.services = new Services(machine.state, drivers, selected, log.with({machineId: machine.id}), clock)
+    const connectName = 'machine.service.connect'
     this.connections = new ServiceConnections(machine, this.services, connectName, clock)
     for (const driver of drivers) driver.connect?.(this.connections)
     this.schedules = new Schedules(machine, clock, log)
