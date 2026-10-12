@@ -23,7 +23,7 @@ const top = async () => {for (let n = 0; n < 3; n++) await wheel(-100000)}
 const card = async title => {
   const iframe = feed.locator(`iframe[title="${title}"]`)
   for (let n = 0; n < 50; n++) {
-    const box = await iframe.count() ? await iframe.boundingBox() : null
+    const box = await iframe.isVisible() ? await iframe.boundingBox() : null
     if (box) {
       if (Math.abs(box.y - 110) > 20) {await wheel(box.y - 110); continue}
       return {frame: await (await iframe.elementHandle()).contentFrame(), iframe}

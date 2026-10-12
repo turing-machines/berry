@@ -12,6 +12,7 @@ import {SecretVault} from '../../components/secrets/vault.ts'
 import {Secrets} from '../../machine/secrets.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
 import {startupView} from '../../tests/fixtures/client-navigation.ts'
+import {inspectCardRevisit} from './feed-retention.ts'
 
 export default async function run(session: DesktopSession) {
   const {page,expect}=session, peer=await accountService(), token=randomUUID()+randomUUID()
@@ -33,10 +34,19 @@ export default async function run(session: DesktopSession) {
   await page.addInitScript(()=>addEventListener('error',event=>{void (window as any).showcaseBrowserError(event.message)}))
   const feed=page.getByTestId('conversation-history')
   const wheel=async(delta:number)=>{const box=await feed.boundingBox();assert.ok(box);await page.mouse.move(box.x+25,box.y+100);await page.mouse.wheel(0,delta);await delay(300)}
-  const top=async()=>{for(let n=0;n<3;n++)await wheel(-100000)}
+  const top=async()=>{
+    await expect(page.getByRole('textbox',{name:'Message',exact:true})).toBeEditable()
+    await expect.poll(()=>feed.evaluate(node=>node.scrollHeight-node.clientHeight)).toBeGreaterThan(0)
+    // Reload restores the saved reading position asynchronously. Start the
+    // forward scan only after real upward gestures reach the first live row.
+    await expect.poll(async()=>{
+      await wheel(-100000)
+      return feed.evaluate(node=>node.scrollTop<=1 && [...node.querySelectorAll<HTMLElement>('[data-index="0"]')].some(row=>getComputedStyle(row).visibility==='visible'))
+    },{timeout:15000}).toBe(true)
+  }
   const reach=async(locator:Locator)=>{
     for(let n=0;n<60;n++){
-      const box=await locator.count()?await locator.boundingBox():null
+      const box=await locator.isVisible()?await locator.boundingBox():null
       if(box){if(Math.abs(box.y-110)>20){await wheel(box.y-110);continue}return}
       await wheel(400)
     }
@@ -73,6 +83,11 @@ export default async function run(session: DesktopSession) {
     const geometry=await picture.frame.evaluate(()=>({height:innerHeight,content:document.body.getBoundingClientRect().height,width:innerWidth,clientWidth:document.documentElement.clientWidth}))
     assert.ok(geometry.content<=geometry.height+1,'Image loading must resize the row without clipping its content')
     await shot('image-card')
+    const revisit=await inspectCardRevisit(page)
+    await session.evidence.json('card-revisit',revisit)
+    assert.ok(revisit.away && revisit.sameDocument && !revisit.detached,'Returning to a recently viewed card must preserve its live document')
+    assert.ok(revisit.samples.length>5 && revisit.samples.every(sample=>Math.abs(sample.height-revisit.height)<1),'A warm card must never shrink to a loading height')
+    assert.ok(revisit.retained<=48 && revisit.hiddenInert,'Retained rows stay bounded, unmeasured and inaccessible')
     const before=await feed.evaluate(node=>node.scrollTop),box=await picture.locator.boundingBox();assert.ok(box)
     await page.mouse.move(box.x+box.width/2,box.y+100)
     for(let n=0;n<24;n++){await page.mouse.wheel(0,7.5);await delay(35)}
@@ -81,7 +96,7 @@ export default async function run(session: DesktopSession) {
     await expect(input).toBeEditable()
     await input.fill('');await input.pressSequentially('Retained form 123')
     for(let n=0;n<4;n++)await wheel(1000)
-    assert.equal(form.frame.isDetached(),true,'The test must release the virtual form row')
+    assert.equal(form.frame.isDetached(),false,'Scrolling away must retain the recently used form document')
     await top()
     const restored=await card('06 · Поля формы')
     await expect(restored.frame.getByLabel('Название проекта',{exact:true})).toHaveValue('Retained form 123')
@@ -115,7 +130,7 @@ export default async function run(session: DesktopSession) {
     assert.equal(f.requests(),requests,'Local state and reload must not start inference')
     assert.deepEqual(await f.ui.surfaces.list(),publications,'Presentation changes must preserve publication history')
     assert.deepEqual(errors,[])
-    await session.evidence.json('result',{svg:true,video:true,cardScroll:true,draft:true,reload:true,overlays:true,html:true,a2ui:true,requests,geometry,errors,browserErrors})
+    await session.evidence.json('result',{svg:true,video:true,cardScroll:true,cardRevisit:true,draft:true,reload:true,overlays:true,html:true,a2ui:true,requests,geometry,errors,browserErrors})
   }finally{
     try{await session.evidence.save('showcase.bundle',await f.machine.export(),'application/json');await session.capture()}
     finally{await session.close();await f.close();await account.close();vault.close();await peer.close()}

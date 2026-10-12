@@ -12,8 +12,8 @@ export default scenario({id:'feed-showcase',version:'1',boundary:'desktop',model
     const unknown=records.filter(record=>record?.name==='client.failure' && record.attributes.errorType==='UnknownError')
     const browserErrors=result.browserErrors as string[]
     const classified=unknown.length===0 && (!browserErrors.length || layouts.length>0)
-    return {status:classified && ['svg','video','cardScroll','draft','reload','overlays','html','a2ui'].every(key=>result[key]===true)?'pass':'fail',
+    return {status:classified && ['svg','video','cardScroll','cardRevisit','draft','reload','overlays','html','a2ui'].every(key=>result[key]===true)?'pass':'fail',
       explanation:'Real packaged controls and precision gestures preserve content and draft state without new inference or publication changes.',
-      evidence:['desktop/result','desktop/svg-gallery.png','desktop/image-card.png','desktop/retained-form.png','desktop/html.png','desktop/showcase.bundle','desktop/logs/desktop.jsonl']}
+      evidence:['desktop/result','desktop/card-revisit','desktop/svg-gallery.png','desktop/image-card.png','desktop/retained-form.png','desktop/html.png','desktop/showcase.bundle','desktop/logs/desktop.jsonl']}
   }}],
 })

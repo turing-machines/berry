@@ -1,6 +1,6 @@
 import {metrics} from '../ui/tokens.ts'
-import {useCallback, useImperativeHandle, useLayoutEffect, useRef, useState} from 'react'
-import {Virtuoso, type VirtuosoHandle} from 'react-virtuoso'
+import {Children, cloneElement, isValidElement, useCallback, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentProps, type ReactElement} from 'react'
+import {Virtuoso, type ListProps, type VirtuosoHandle} from 'react-virtuoso'
 import {useTheme} from '../ui/theme.tsx'
 import {readingAnchor, useReadingGesture} from './reading'
 import type {ConversationListProps} from './conversation-list.types.ts'
@@ -21,7 +21,37 @@ function Header({context}: {context?: Context}) {
 function Footer({context}: {context?: Context}) {
   return <div style={{...column, paddingBottom: context?.inset}}>{context?.empty}{context?.footer}</div>
 }
-const components = {Header, Footer}
+type RowProps = ComponentProps<'div'> & {'data-index'?: number | undefined; 'data-retained'?: boolean | undefined}
+type RetainedRow = {element: ReactElement<RowProps>; index: number; used: number}
+
+// Scrolling is not closing an interface. Keep a bounded set of recently viewed
+// rows in this same DOM parent, in their original order. Reparenting an iframe
+// (even without a React remount) would reload its document and lose local state.
+// Hidden rows take no space and have no measurement index, focus or hit targets.
+// The virtualizer remains the only owner of visible row sizes and scroll offsets.
+function RetainedList({children, style, context: _, ...props}: ListProps & {context?: Context}) {
+  const committed = useRef({tick: 0, rows: new Map<string, RetainedRow>()})
+  const tick = committed.current.tick + 1, rows = new Map(committed.current.rows), visible = new Set<string>()
+  for (const child of Children.toArray(children)) {
+    if (!isValidElement<RowProps>(child) || child.key === null || child.props['data-index'] === undefined) continue
+    const key = String(child.key)
+    visible.add(key)
+    rows.set(key, {element: child, index: child.props['data-index'], used: tick})
+  }
+  const inactive = [...rows].filter(([key]) => !visible.has(key)).sort((a, b) => b[1].used - a[1].used)
+  for (const [key] of inactive.slice(48)) rows.delete(key)
+  useLayoutEffect(() => {committed.current = {tick, rows}})
+  return <div {...props} style={{...style, position: 'relative'}}>
+    {[...rows].sort((a, b) => a[1].index - b[1].index).map(([key, {element}]) => cloneElement(element, visible.has(key) ? {
+      'data-retained': undefined,
+    } : {
+      'data-index': undefined, 'data-retained': true, 'aria-hidden': true, inert: true,
+      style: {...element.props.style, position: 'absolute', top: 0, left: 0, width: '100%', height: 0,
+        overflow: 'hidden', visibility: 'hidden', pointerEvents: 'none'},
+    }))}
+  </div>
+}
+const components = {Header, Footer, List: RetainedList}
 
 function HistoryWindow({ref, conversation, state, inset, header, footer, empty, renderItem, onAtBottom}: ConversationListProps) {
   const {color} = useTheme()
@@ -105,7 +135,7 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
     style={{flex: 1, minHeight: 0, background: color.ground, overflowAnchor: 'none', overscrollBehavior: 'contain', scrollbarGutter: 'stable'}}
     defaultItemHeight={120} initialTopMostItemIndex={initial} followOutput={follow ? 'auto' : false}
     skipAnimationFrameInResizeObserver
-    atBottomThreshold={3} increaseViewportBy={{top: 500, bottom: 300}}
+    atBottomThreshold={3} increaseViewportBy={{top: 1000, bottom: 1000}}
     isScrolling={value => {scrolling.current = value}}
     totalListHeightChanged={() => {
       // Follow only explicit end intent. Virtuoso already compensates measured

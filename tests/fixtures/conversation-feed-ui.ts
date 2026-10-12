@@ -101,7 +101,7 @@ export async function conversationFeedJourney(page: Page, expect: typeof Expect,
         const view = node.getBoundingClientRect()
         const row = [...node.querySelectorAll<HTMLElement>('[data-message-id]')].find(row => {
           const box = row.getBoundingClientRect()
-          return box.bottom > view.top + 60 && box.top < view.bottom - 60
+          return getComputedStyle(row).visibility === 'visible' && box.bottom > view.top + 60 && box.top < view.bottom - 60
         })!
         return {id: row.dataset.messageId!, top: row.getBoundingClientRect().top}
       })
@@ -112,6 +112,9 @@ export async function conversationFeedJourney(page: Page, expect: typeof Expect,
       wheelSamples.push({direction, before: marker.top, after, requested})
     }
   }
+  const retained = await feed.locator('[data-retained="true"]').count()
+  assert.ok(retained > 0 && retained <= 48, 'Recent row retention is bounded while traversing long history')
+  await save('retained-row-count', retained)
   await save('precision-wheel', wheelSamples)
   for (const direction of [-1, 1]) {
     const samples = wheelSamples.filter(sample => sample.direction === direction)
@@ -126,7 +129,7 @@ export async function conversationFeedJourney(page: Page, expect: typeof Expect,
   await page.waitForTimeout(200)
   const anchor = await feed.evaluate(node => {
     const top = node.getBoundingClientRect().top
-    const row = [...node.querySelectorAll<HTMLElement>('[data-message-id]')].find(row => row.getBoundingClientRect().bottom > top + 1)!
+    const row = [...node.querySelectorAll<HTMLElement>('[data-message-id]')].find(row => getComputedStyle(row).visibility === 'visible' && row.getBoundingClientRect().bottom > top + 1)!
     return {id: row.dataset.messageId!, offset: top - row.getBoundingClientRect().top}
   })
   for (let i = 0; i < 4; i++) {
@@ -144,7 +147,7 @@ export async function conversationFeedJourney(page: Page, expect: typeof Expect,
   // measurement must preserve the visible message, even with native anchoring off.
   await feed.evaluate(node => {
     const top = node.getBoundingClientRect().top
-    const row = [...node.querySelectorAll<HTMLElement>('[data-message-id]')].filter(row => row.getBoundingClientRect().bottom < top).at(-1)!
+    const row = [...node.querySelectorAll<HTMLElement>('[data-message-id]')].filter(row => getComputedStyle(row).visibility === 'visible' && row.getBoundingClientRect().bottom < top).at(-1)!
     if (!row) throw new Error('The reflow witness needs an overscanned row')
     row.dataset.reflowWitness = 'true'; row.style.paddingBottom = '160px'
   })
