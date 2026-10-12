@@ -115,7 +115,7 @@ test('packaged A2UI uses ordinary grants, retained publication, exact action ret
   assert.equal((await f.machine.run(receipt.executionId!)).status,'completed')
   assert.equal((await f.ui.surfaces.accept(source,'save',input,'same-event')).executionId,receipt.executionId)
   assert.deepEqual((await f.machine.state!.get('user','ui-notes')).value,[input])
-  await assert.rejects(f.ui.surfaces.accept(source,'set_state',input,'escape'),/not granted/)
+  await assert.rejects(f.ui.surfaces.accept(source,"machine.state.write",input,'escape'),/not granted/)
   await f.machine.selectInstallation('declarative-notes',0,f.root)
   assert.ok((await f.ui.offers()).some(item=>item.name==='notes' && item.available))
   const offered=await f.ui.launch(f.root,'notes','launch-a2ui')

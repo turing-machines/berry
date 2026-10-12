@@ -10,6 +10,7 @@ import { Bindings, UnavailableBinding } from './control/bindings.ts'
 import {UnavailableTool} from './control/unavailable.ts'
 import { targetOf, type Binding } from './control/step.ts'
 import type { Target } from './control/call.ts'
+import {callablePresentation, type CallablePresentation} from './control/callable-presentation.ts'
 import type {ExecutionView} from './control/execution.ts'
 import { validateDefinition } from './control/tool-definition.ts'
 import { validatePort } from './ports/port.ts'
@@ -30,7 +31,8 @@ export function installedExport(installation: Readonly<{exports: readonly Entry[
 export type BoundComposition = Readonly<{ bindings: readonly Binding[]; exports: readonly Entry[]; captures?: readonly Json[] }>
 export type CompositionDescription = Readonly<{entry?: string; resources?: readonly ContentResource[]; interfaces?: readonly InterfaceOffer[]}>
 export type CompositionRequirements = Readonly<{
-  permissions: readonly Readonly<{id: string; title: string; description: string; available: boolean; reason?: string; delegation?: ToolDelegation}>[]
+  permissions: readonly Readonly<{id: string; title: string; description: string; available: boolean; optional?: true; reason?: string; delegation?: ToolDelegation;
+    presentation?: CallablePresentation}>[]
   problems: readonly string[]
   exports: readonly string[]
   requirements?: readonly Readonly<{name: string; binding: string}>[]
@@ -64,6 +66,21 @@ export type Installation = Readonly<{
 type Installed = Readonly<{ root: string; installation: Installation; package?: PackageDefinition; agents: AgentDeclarations; description: CompositionDescription; available: boolean; reason?: string }>
 type Observed = Readonly<{ installation: Installation; package?: PackageDefinition; description?: CompositionDescription; reason?: string; warning?: string }>
 type RetainedExport = Readonly<{prepared: Installed; entry: Entry; agent?: AgentDeclaration & Readonly<{id: string}>}>
+// Several packages can export the same exact callable. Presentation names all
+// known owners; it never chooses one as authority or changes the Target.
+export function preparedCallablePresentation(target: Target, preparations: readonly Installed[]): CallablePresentation {
+  const presentation = callablePresentation(target)
+  if (presentation.category !== 'compositions') return presentation
+  const key = address(target)
+  const packages = preparations.flatMap(item => item.package
+    && item.installation.bindings.some(binding => address(binding) === key)
+    && item.installation.exports.some(entry => {
+      const exported = item.installation.bindings.find(binding => binding.id === entry.target)
+      return entry.target === target.id || exported?.kind === 'step' && exported.version === target.version
+        && target.id.startsWith(target.version + '/') && exported.id.startsWith(target.version + '/')
+    }) ? [`${item.package.name}@${item.package.version}`] : [])
+  return {...presentation, group: [...new Set(packages)].sort(compare).join(', ') || presentation.group}
+}
 type Candidate = {memory: Memory; id: string; installed: Installation; content: ReturnType<typeof packageContent>;
   bound: BoundComposition; projection: {description: CompositionDescription}; publish(): void}
 
@@ -489,7 +506,12 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
     const needs = inspected ?? (!packaged.package.agents && !selected ? {permissions: [], problems: [], exports: []} : undefined)
     if (!needs) throw new Error('This machine cannot inspect the composition’s installation requirements')
     const missing = Object.entries(packaged.package.agents ?? {}).filter(([, agent]) => !needs.exports.includes(agent.entry))
-    return immutable({root, package: packaged.package, permissions: needs.permissions, exports: needs.exports,
+    const permissions = needs.permissions.map(choice => {
+      const target = this.#bindings.targets.find(target => target.id === choice.id)
+      return target && choice.presentation?.category === 'compositions'
+        ? {...choice, presentation: preparedCallablePresentation(target, this.entries)} : choice
+    })
+    return immutable({root, package: packaged.package, permissions, exports: needs.exports,
       ...(needs.requirements ? {requirements: needs.requirements} : {}),
       problems: [...needs.problems, ...missing.map(([id, agent]) => `Agent ${id} requires an exported entry: ${agent.entry}`)]})
   }

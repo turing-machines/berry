@@ -163,7 +163,7 @@ test('a chain started at a classifier with an output port transfers to a publish
 })
 
 // A transfer to a Tool is itself a call. A live chain decided "accepted" with
-// its last call and then failed at install_agent with "Shared call allowance
+// its last call and then failed at machine.package.select with "Shared call allowance
 // exhausted", losing the decision. A position whose transfer may name a Tool
 // keeps one call for it and checkpoints before deciding.
 test('a position keeps a call for a transfer to a Tool and checkpoints before deciding without one', async t => {

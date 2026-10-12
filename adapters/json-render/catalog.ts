@@ -6,6 +6,7 @@ import {immutable, type Json} from '../../machine/memory/value.ts'
 import {isReference} from '../../machine/memory/memory.ts'
 import {isObject, hasKeys} from '../../utils/object.ts'
 import {readContent} from '../../machine/ports/content.ts'
+import {actionName} from '../../machine/ui/content.ts'
 
 type Component = {description:string;slots:string[];events:string[];schema:Record<string,Json>}
 export type CatalogSpec = {root:string;elements:Record<string,{type:string;props:Record<string,Json>;children?:string[];on?:Record<string,Json>;visible?:Json}>;state:Record<string,Json>}
@@ -37,7 +38,7 @@ Respond with a short explanation followed by ONE \`\`\`spec fence containing jso
 {"op":"add","path":"/root","value":"main"}
 {"op":"add","path":"/state","value":{}}
 {"op":"add","path":"/elements/main","value":{"type":"Card","props":{"title":"Example"},"children":[]}}
-Start with a valid small tree and state. Add complete children before attaching them for progressive preview. The host admits the complete response; preview controls are inert. Never call show_ui for the same inline spec.
+Start with a valid small tree and state. Add complete children before attaching them for progressive preview. The host admits the complete response; preview controls are inert. Never call machine.ui.publish for the same inline spec.
 
 Tree and state
 Elements contain type, props and optional children (element IDs), visible and on. Every child ID must exist; avoid cycles. Two-way values use {"$bindState":"/form/name"}; display values use {"$state":"/path"}. Initialize every referenced state path with a value of the type expected by its component.
@@ -47,16 +48,16 @@ Do not use keys "/tab" or "/form/note" in that object. A later patch uses path "
 Visibility accepts a boolean or {"$state":"/tab","eq":"details"}. Tabs update their bound value; use visible on child panels to select the active panel.
 
 Actions and durable effects
-Machine events use on:{press:{action:"submit",params:{action:"set_instance_state",input:{"$state":"/form"}}}}. params.input must resolve to the exact schema of that action; set_instance_state requires {key,version,value}, so the example /form must contain all three fields.
+Machine events use on:{press:{action:"submit",params:{action:"machine.instance.state.write",input:{"$state":"/form"}}}}. params.input must resolve to the exact schema of that action; machine.instance.state.write requires {key,version,value}, so the example /form must contain all three fields.
 For inline output, params.action names an already granted Tool with ONE accepted invocation per action, one call, two steps and a 30-second timeout. A visible button does not prove that it was submitted or that its Tool succeeded.
-get/set_instance_state and send_instance_input bind this source instance, never the selected conversation. Read current durable state before preparing a write. Version 0 from get_instance_state/get_state means the key does not exist and is valid for the first submitted write; bind it directly without creating a placeholder record.
+get/machine.instance.state.write and machine.instance.send bind this source instance, never the selected conversation. Read current durable state before preparing a write. Version 0 from machine.instance.state.read/machine.state.read means the key does not exist and is valid for the first submitted write; bind it directly without creating a placeholder record.
 Local actions setState, pushState, removeState and validateForm edit only local state. Editing fields or changing tabs performs no machine work. Draft Save/Load preserves local form state; domain data requires a bound action.
 ${descriptor.components.AgentPermissions ? `
 Conversation permissions
-When the user needs Tool access in this conversation, offer AgentPermissions with reason and suggestedTools using exact IDs observed in get_machine. The installed component reads current choices from Berry and applies the user's confirmation directly, without navigating settings. Suggestions do not preselect or grant new access. Do not bind a grant Tool or claim success from the rendered card. A busy response keeps its accepted permissions; the new selection applies after it finishes, preserving the conversation. Provider login and machine availability are separate from an agent grant.
+When the user needs Tool access in this conversation, offer AgentPermissions with reason and suggestedTools using exact IDs observed in machine.catalog.read. The installed component reads current choices from Berry and applies the user's confirmation directly, without navigating settings. Suggestions do not preselect or grant new access. Do not bind a grant Tool or claim success from the rendered card. A busy response keeps its accepted permissions; the new selection applies after it finishes, preserving the conversation. Provider login and machine availability are separate from an agent grant.
 ` : ''}
 Explicit publication
-For repeated actions, prepared exports, custom labels or revision replacement, use show_ui({format:"json-render",document:{catalogId,catalogVersion,spec},title,fallback,actions,previous?}) with the exact catalog identity above and explicit action limits. Both producers use the same validator, retention and outbox. Keep the returned surface/revision for subsequent inspection or replacement.
+For repeated actions, prepared exports, custom labels or revision replacement, use machine.ui.publish({format:"json-render",document:{catalogId,catalogVersion,spec},title,fallback,actions,previous?}) with the exact catalog identity above and explicit action limits. Both producers use the same validator, retention and outbox. Keep the returned surface/revision for subsequent inspection or replacement.
 
 Supported profile and final checks
 This finite profile rejects repeat, computed expressions, arbitrary functions, remote catalogs, action chains and confirmation flags.
@@ -67,7 +68,7 @@ const stateReference={type:'object',properties:{$state:pathSchema},required:['$s
 const objectSchema=(properties:Record<string,Json>,required=Object.keys(properties)):Json=>({type:'object',properties,required,additionalProperties:false})
 const actionVariant=(action:string,params:Json):Json=>objectSchema({action:{const:action},params})
 const actionSchema:Json={oneOf:[
-  actionVariant('submit',objectSchema({action:{type:'string',pattern:'^[a-zA-Z][a-zA-Z0-9_-]{0,63}$'},input:{}})),
+  actionVariant('submit',objectSchema({action:{type:'string',pattern:actionName.source},input:{}})),
   actionVariant('setState',objectSchema({statePath:pathSchema,value:{}})),
   actionVariant('pushState',objectSchema({statePath:pathSchema,value:{},clearStatePath:pathSchema},['statePath','value'])),
   actionVariant('removeState',objectSchema({statePath:pathSchema,index:{type:'integer',minimum:0}})),
@@ -142,7 +143,7 @@ function readDocument(bytes:Uint8Array):{spec:CatalogSpec;actions:string[]} {
         if(!isObject(binding) || Object.keys(binding).some(key=>!['action','params','preventDefault'].includes(key)) || !isObject(binding.params))fail('invalid action binding')
         const params=binding.params as Record<string,Json>
         if(binding.action==='submit'){
-          if(!hasKeys(params,['action','input']) || typeof params.action!=='string' || !/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(params.action))fail('invalid submitted action')
+          if(!hasKeys(params,['action','input']) || typeof params.action!=='string' || !actionName.test(params.action))fail('invalid submitted action')
           actions.add(params.action as string)
         }else if(['setState','pushState','removeState','validateForm'].includes(String(binding.action))){
           pointer(params.statePath)

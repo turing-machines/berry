@@ -9,11 +9,11 @@ import {sandboxConfiguration} from '../sandbox/contract.ts'
 import {isObject} from '../../utils/object.ts'
 import {address, immutable} from '../../machine/memory/value.ts'
 
-export const computerNames = ['exec', 'write_stdin', 'create_directory', 'delete_path', 'list_directory', 'read_text_file', 'read_media_file', 'write_file', 'edit_file', 'import_directory', 'export_directory']
+export const computerNames = ['exec', 'write_stdin', 'create_directory', 'delete', 'list_directory', 'read_text', 'read_media', 'write_text', 'edit_text', 'retain_directory', 'export_directory', 'inspect_directory'].map(operation => '{id}.' + operation)
 
 export class LocalComputerComponent extends Component<ComponentContribution> {
-  static readonly package = {secretUses: ['process'], id: 'computer', revision: '2', optionalDependencies: ['docker-process-sandbox-v1'],
-    presentation: {name: 'Berry Local Computer', description: 'Local command execution, persistent terminals and workspace access.', publisher: 'Berry', version: '2', family: 'computer'}, dependencies: [], capabilities: computerNames}
+  static readonly package = {secretUses: ['process'], id: 'computer', revision: '3', optionalDependencies: ['docker-process-sandbox-v1'],
+    presentation: {name: 'Berry Local Computer', description: 'Local command execution, persistent terminals and workspace access.', publisher: 'Berry', version: '3', family: 'computer'}, dependencies: [], capabilities: computerNames}
   readonly #host: ComponentHost
   readonly #sandbox: Component<ComponentContribution> | undefined
   readonly #requiredSandbox: ReturnType<typeof sandboxConfiguration> | undefined

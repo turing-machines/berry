@@ -5,10 +5,10 @@ language: javascript
 conversation: true
 tools:
   - acp.prompt: {async: true}
-  - read_call
-  - send_call
-  - cancel_call
-  - request_user_input: {output: true}
+  - machine.call.read
+  - machine.call.send
+  - machine.call.cancel
+  - machine.user.request: {output: true}
 port:
   input: true
   output: true
@@ -85,7 +85,7 @@ export default async function(_, tools, context) {
     try {
       let after = 0;
       for (;;) {
-        const page = await tools.read_call({call: receipt.callId, after, limit: 8, wait: 5000});
+        const page = await tools["machine.call.read"]({call: receipt.callId, after, limit: 8, wait: 5000});
         after = page.cursor;
         for (const record of page.records) {
           if (record.direction !== 'output') continue;
@@ -110,7 +110,7 @@ export default async function(_, tools, context) {
             throw new Error('The native operation exceeds the supported permission presentation bounds');
           const options = event.options.map((option, index) => ({id: 'choice_' + index,
             label: (option.kind === 'allow_once' ? 'Allow once: ' : 'Reject once: ') + option.name}));
-          const source = await tools.request_user_input({question, options, multiple: false, allowText: false});
+          const source = await tools["machine.user.request"]({question, options, multiple: false, allowText: false});
           for (;;) {
             const next = await Promise.race([receive().then(value => ({message: value})),
               work.then(() => ({ended: true}), () => ({ended: true}))]);
@@ -123,10 +123,10 @@ export default async function(_, tools, context) {
               continue;
             }
             if (response.source?.surface !== source.surface || response.source?.revision !== source.revision) continue;
-            if (response.status === 'declined') {await tools.cancel_call({call: receipt.callId}); break;}
+            if (response.status === 'declined') {await tools["machine.call.cancel"]({call: receipt.callId}); break;}
             const index = options.findIndex(option => response.selected?.length === 1 && option.id === response.selected[0]);
             if (index < 0) continue;
-            await tools.send_call({call: receipt.callId, content: {type: 'acp.permission', request: event.request,
+            await tools["machine.call.send"]({call: receipt.callId, content: {type: 'acp.permission', request: event.request,
               option: event.options[index].optionId}});
             break;
           }
@@ -145,7 +145,7 @@ export default async function(_, tools, context) {
       reply(message, 'The native turn could not be completed with confirmed continuity. See Activity for the original events. No prompt was retried.');
     } finally {
       if (!finished) {
-        try {await tools.cancel_call({call: receipt.callId});} catch (_) {}
+        try {await tools["machine.call.cancel"]({call: receipt.callId});} catch (_) {}
         try {await work;} catch (_) {}
       }
     }

@@ -108,7 +108,7 @@ test('native session prompts delegate with separate preparations, retained exact
   const secondDescriptor = {...descriptor, provider: 'controlled-secondary', connection: 'controlled-secondary-text', id: 'controlled-analyst'}
   const second = new OpenAIRealtimeResource(secondDescriptor, 'controlled-placeholder', clock, {identity: 'controlled-second-model'}, server.endpoint, cert)
   const catalog = new ModelCatalog([resource, second], [descriptor.connection], {bind: (...args) => usage.bind(...args)})
-  const grants = [descriptor.connection, secondDescriptor.connection, 'read_call', 'send_call']
+  const grants = [descriptor.connection, secondDescriptor.connection, "machine.call.read", "machine.call.send"]
   const machine = await compose(new MemoryStore(), owner => {
     usage = new Usage(owner.state!, 0, '1')
     return [...catalog.bindings, ...new Communication(owner, clock, grants).bindings]
@@ -154,7 +154,7 @@ ANALYST: Return your independent answer.
   assert.equal(totals.completed, 3)
   assert.equal(totals.unknown, 0)
   assert.equal(totals.usd, '0.001704')
-  const sends = machine.executions.flatMap(execution => execution.calls).filter(call => call.target?.id === 'send_call')
+  const sends = machine.executions.flatMap(execution => execution.calls).filter(call => call.target?.id === "machine.call.send")
   for (const send of sends) {
     const receipt = await machine.state!.get('model-usage', address(send.id))
     if (!receipt.value) continue
@@ -259,7 +259,7 @@ test('known spending and response limits stop later inference in the original se
 
 test('session preparation captures required communication authority and refuses unsupported conversation semantics before opening', async t => {
   const f = await fixture(t)
-  const grants = [descriptor.connection, 'read_call', 'send_call']
+  const grants = [descriptor.connection, "machine.call.read", "machine.call.send"]
   const machine = await compose(new MemoryStore(), owner => [...f.catalog.bindings, ...new Communication(owner, clock, grants).bindings],
     2, {clock, load: compositionLoader(f.catalog, grants)})
   t.after(() => machine.close())
@@ -273,7 +273,7 @@ model:
 Keep this prompt in one bounded session.
 `
   const bytes = buildComposition([{path: 'bounded.md', content: source}], 'bounded')
-  await assert.rejects(machine.prepare(bytes, [descriptor.connection]), /not granted: (read_call|send_call)/)
+  await assert.rejects(machine.prepare(bytes, [descriptor.connection]), /not granted: (machine\.call\.read|machine\.call\.send)/)
   const unsupported = source.replace('model:', 'conversation: true\nport:\n  input: true\n  output: true\n  limits: {messages: 10, bytes: 10000, pending: 2}\nmodel:')
   await assert.rejects(machine.prepare(buildComposition([{path: 'bounded.md', content: unsupported}], 'bounded'), grants), /bounded session routine supports/)
   assert.equal(f.records.length, 0)

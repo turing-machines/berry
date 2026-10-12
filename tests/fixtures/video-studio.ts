@@ -24,9 +24,9 @@ export async function videoStudioFixture(directory: string, media: {film: string
   assert.ok(ffmpegPackage, 'The installed FFmpeg implementation must be published in the distribution')
   const workspace = join(directory, 'workspace'), state = join(directory, 'machine.sqlite'), declaration = join(directory, 'assembly.yaml')
   await mkdir(workspace, {recursive: true})
-  const grants = ['get_machine', 'get_instance_state', 'set_instance_state', 'get_context', 'read_file', 'inspect_file',
+  const grants = ["machine.catalog.read", "machine.instance.state.read", "machine.instance.state.write", "machine.context.read", 'files.read',
     ...Object.values(videoStudioConnections), 'openrouter-jev', 'openrouter-gpt-6-luna', 'openrouter-gpt-6-luna-stream']
-  await writeFile(declaration, stringify({entry: null, capabilities: ['get_instance_state', 'set_instance_state', 'get_context'],
+  await writeFile(declaration, stringify({entry: null, capabilities: ["machine.instance.state.read", "machine.instance.state.write", "machine.context.read"],
     packages: {'berry/vault': {version: '1'}, 'berry/local-computer': {version: '2'}, 'berry/retained-files': {version: '2'}, 'berry/openrouter': {version: '2'},
       [ffmpegPackage.slice(0, ffmpegPackage.lastIndexOf('@'))]: {version: ffmpegPackage.slice(ffmpegPackage.lastIndexOf('@') + 1), dependencies: {computer: 'computer'}, config: {ffmpeg: process.execPath, ffprobe: process.execPath}}},
     permissions: [], models: {preference: ['openrouter-gpt-6-luna-stream', 'openrouter-gpt-6-luna']},

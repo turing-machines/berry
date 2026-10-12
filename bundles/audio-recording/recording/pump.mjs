@@ -4,12 +4,12 @@ export default async function (input, tools, context) {
   const stop = async reason => {
     if (state.stop) return;
     state.stop = {reason, outcome: null};
-    try {state.stop.outcome = {status: 'completed', content: await tools.send_call({call, content: {stop: true}})};}
+    try {state.stop.outcome = {status: 'completed', content: await tools["machine.call.send"]({call, content: {stop: true}})};}
     catch (error) {if (!error.outcome) throw error; state.stop.outcome = error.outcome;}
   };
   const work = [];
   for (let index = 0; index < configuration.parallelism; index++) {
-    const page = await tools.read_call({call, after: state.cursor, limit: 1, wait: 30000});
+    const page = await tools["machine.call.read"]({call, after: state.cursor, limit: 1, wait: 30000});
     state.cursor = page.cursor;
     if (page.outcome !== null) state.sourceOutcome = page.outcome;
     if (page.remaining > configuration.maxPending) await stop('retained-backlog');

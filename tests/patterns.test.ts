@@ -58,8 +58,8 @@ test('both shipping assemblies retain the selector and its content closure', asy
       const source = composition.routines.find(item => item.definition.name === name)!
       assert.ok(toolNames(source).includes('choose_pattern'), name)
     }
-    for (const [name, required] of Object.entries({develop: ['import_directory', 'export_directory'],
-      verify: ['start_service', 'stop_service']})) {
+    for (const [name, required] of Object.entries({develop: ["computer.retain_directory", "computer.export_directory"],
+      verify: ["machine.service.start", "machine.service.stop"]})) {
       const source = composition.routines.find(item => item.definition.name === name)!
       for (const tool of required) {
         assert.ok(toolNames(source).includes(tool), `${path}: ${name} must offer ${tool} to perform its assigned work`)

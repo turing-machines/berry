@@ -55,7 +55,7 @@ test('nested settings, complete update validation, CAS and removals share the in
 test('credential management returns only metadata and selected model custody never falls back to a different account', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-component-credentials-')), workspace = join(directory, 'workspace'), state = join(directory, 'state')
   await mkdir(workspace)
-  const host = await new HostComponents({workspace, state, environment: {}}, undefined, {packages: [{package: 'berry/vault@1'}], capabilities: ['word-count']}).open()
+  const host = await new HostComponents({workspace, state, environment: {}}, undefined, {packages: [{package: 'berry/vault@1'}], capabilities: ['machine.state.read']}).open()
   const store = new MemoryStore(), machine = await compose(store, [], 1)
   t.after(async () => {await host.close(); await machine.close(); await rm(directory, {recursive: true, force: true})})
   await host.bind(machine, [], {version: 'fixture', entries: () => []})
@@ -175,7 +175,7 @@ test('HTTP-only MCP activates without Computer while a process transport refuses
     configuration: {connect: {transports: ['http'], tools: []}}}}, new Map())
   const httpScope = new ComponentScope([http])
   await httpScope.open()
-  assert.equal(httpScope.get(http).bindings?.[0]?.id, 'mcp')
+  assert.deepEqual(httpScope.get(http).bindings?.map(binding=>binding.id), ['remote-mcp.gateway','remote-mcp.manage'])
   await httpScope.close()
   const process = new MCPComponent(host, {id: 'process-mcp', version: 1, selection: {package: MCPComponent.package, enabled: true, dependencies: {},
     configuration: {connect: {transports: ['stdio'], tools: []}}}}, new Map())
@@ -183,11 +183,13 @@ test('HTTP-only MCP activates without Computer while a process transport refuses
   await processScope.open()
   const binding = processScope.get(process).bindings?.[0]
   assert.ok(binding && 'tool' in binding)
-  assert.equal(binding.id, 'mcp')
+  assert.equal(binding.id, 'process-mcp.gateway')
+  const management=processScope.get(process).bindings?.find(binding=>binding.id==='process-mcp.manage')
+  assert.ok(management && 'tool' in management)
   const call = {id: 'missing-executor-fixture', signal: AbortSignal.timeout(1000)}
   const inspected = await binding.tool.execute({action: 'servers'}, call)
   assert.equal(inspected.isError, false, 'Configured connections remain inspectable without an executor')
-  const refused = await binding.tool.execute({action: 'connect', configuration: {id: 'local', transport: 'stdio', command: 'never-executed-fixture', tools: []}}, call)
+  const refused = await management.tool.execute({action: 'connect', configuration: {id: 'local', transport: 'stdio', command: 'never-executed-fixture', tools: []}}, call)
   assert.equal(refused.isError, true)
   assert.match(JSON.stringify(refused.content), /explicit working-directory policy; no process was launched/)
   await processScope.close()

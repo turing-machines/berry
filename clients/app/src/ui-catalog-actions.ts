@@ -5,22 +5,24 @@ import {readResolvedSurface, type ResolvedSurface} from '../../../server/observa
 import type {Part} from '../../../machine/ports/content.ts'
 import {hasKeys, isObject} from '../../../utils/object.ts'
 import {readUIReference} from './ui-reference.ts'
+import type {Destination} from '../../shared/destination.ts'
 
 type Identity = {machineId: string; generation: number}
 type CatalogContext = {api: Api; source: SurfaceReference; opened: boolean; value: ResolvedSurface | undefined;
   machine: Identity | undefined; current(): Identity | undefined;
   onInstance: ((id: string, kind?: 'instance' | 'execution') => void) | undefined;
-  onFile: ((part: Exclude<Part, {text: string}>) => void) | undefined}
+  onFile: ((part: Exclude<Part, {text: string}>) => void) | undefined;
+  onConversationAccess: ((target: Extract<Destination, {kind: 'instance'}>) => void) | undefined}
 
 // Integration of trusted installed catalog controls with application services.
 // Generic surface publication, rendering and action delivery own no grant policy.
 export function catalogAction(command: unknown, context: CatalogContext): Promise<Json> | undefined {
-  if (!isObject(command) || !['conversation_settings', 'configure_conversation', 'open_reference'].includes(String(command.operation))) return
+  if (!isObject(command) || !['conversation_settings', 'configure_conversation', 'open_conversation_access', 'open_reference'].includes(String(command.operation))) return
   return apply(command, context)
 }
 async function apply(command: unknown, context: CatalogContext): Promise<Json> {
   const {api, source, onInstance, onFile} = context
-  if (isObject(command) && (command.operation === 'conversation_settings' || command.operation === 'configure_conversation')) {
+  if (isObject(command) && ['conversation_settings', 'configure_conversation', 'open_conversation_access'].includes(String(command.operation))) {
     const write = command.operation === 'configure_conversation'
     if (!hasKeys(command, write ? ['operation', 'version', 'permissions'] : ['operation'])
       || !context.opened || context.value?.format !== 'json-render' || !context.value.current || !context.machine)
@@ -34,6 +36,11 @@ async function apply(command: unknown, context: CatalogContext): Promise<Json> {
     if (context.current() !== expected || observed.machineId !== expected.machineId || observed.generation !== expected.generation
       || !resolved.current || resolved.format !== 'json-render' || !resolved.instanceId || resolved.instanceId !== context.value!.instanceId)
       throw new Error('This settings card no longer belongs to the current conversation')
+    if (command.operation === 'open_conversation_access') {
+      if (!context.onConversationAccess) throw new Error('The tool chooser is unavailable in this view')
+      context.onConversationAccess({...expected, kind: 'instance', id: resolved.instanceId})
+      return {opened: true}
+    }
     return write ? api.configureConversation(resolved.instanceId, Number(command.version), command.permissions as string[], signal, expected)
       : api.conversationSettings(resolved.instanceId, signal)
   }

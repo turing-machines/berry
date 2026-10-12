@@ -45,7 +45,7 @@ documents explicit response creation and client-executed function calls. Newer
 Live delegation protocols and Gemini Live are separate profiles; this adapter
 does not claim their semantics.
 
-Native prompts use ordinary frontmatter. Required `read_call` and `send_call`
+Native prompts use ordinary frontmatter. Required `machine.call.read` and `machine.call.send`
 connections are captured at preparation and must fit the saved ceiling; they are
 not offered as model tools unless the author separately declares them.
 

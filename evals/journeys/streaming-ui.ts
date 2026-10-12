@@ -68,8 +68,8 @@ export default async function run(session:DesktopSession){
     assert.deepEqual(publications,[original])
     const calls=f.machine.executions.flatMap(execution=>f.machine.inspect(execution.id).calls)
     await session.evidence.json('result',{modelCalls:calls.filter(call=>call.target?.id==='model').length,
-      publicationCalls:calls.filter(call=>call.target?.id==='show_ui').length,publications:publications.length,
-      effects:calls.filter(call=>call.target?.id==='set_state').length,errors,stablePreview:true})
+      publicationCalls:calls.filter(call=>call.target?.id==='machine.ui.publish').length,publications:publications.length,
+      effects:calls.filter(call=>call.target?.id==='machine.state.write').length,errors,stablePreview:true})
   }finally{
     f.advance();f.resume()
     try{await f.machine.cancel(id);await running;await session.evidence.save('streaming-history.bundle',await f.machine.export(),'application/json');await session.capture()}

@@ -44,7 +44,7 @@ export async function analyseInteractionTrace(bytes: Uint8Array, since: number) 
       const name = call.target?.definition.name ?? null
       if (event.outcome.status !== 'completed') failures.push({callId: call.id, executionId: call.executionId,
         target: name, at: event.at, status: event.outcome.status, input: call.args})
-      if (name && ['get_machine', 'list_executions', 'inspect_execution', 'get_context'].includes(name))
+      if (name && ["machine.catalog.read", "machine.execution.list", "machine.execution.inspect", "machine.context.read"].includes(name))
         reads.push({callId: call.id, executionId: call.executionId, target: name, at: call.at, input: call.args, status: event.outcome.status})
       if (event.outcome.status === 'cancelled') {
         cancelled.at = event.at

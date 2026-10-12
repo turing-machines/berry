@@ -42,7 +42,7 @@ export default scenario({id: 'cloud-assistant-local', version: '1', boundary: 'd
   graders: [{id: 'funded-local-application', version: '1', required: true, async assess(evidence) {
     const result = await evidence.json<any>('desktop/result'), cloud = await evidence.json<any>('cloud-accounting')
     const calls = await evidence.json<any>('desktop/calls')
-    const execId = calls.calls.find((call: any) => call.name === 'exec')?.id
+    const execId = calls.calls.find((call: any) => call.name === "computer.exec")?.id
     const history = importBundle(await evidence.bytes('desktop/history.bundle'), {bytes: 67108864, values: 200000})
     const values = [...history.memory.closure(history.root)].map(ref => history.memory.get(ref))
     const events = values.flatMap((value: any) => value && typeof value === 'object' && Array.isArray(value.events) ? value.events : [])

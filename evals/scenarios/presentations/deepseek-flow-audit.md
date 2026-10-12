@@ -38,7 +38,7 @@ not a machine replay failure. The historical candidate has not been patched.
 | Boundary | Evidence and cause | Repair |
 | --- | --- | --- |
 | Builder coordination | After capacity replanning, the coordinator required every future component before reusing the first stage. An unbuilt exporter repeatedly sent C1 back to implementation. | Availability checks follow the current change and its transitive dependencies. Record completed implementation identities separately from acceptance; later unchanged ready stages return to verification after replanning. Changed contracts/candidates invalidate reuse. |
-| Stage capabilities | C1 was instructed to capture a program directory, but its routine did not offer `import_directory`. The focused assembly also omitted its grant. | Offer directory import/export to implementation and grant them in the focused assembly. Both shipped assembly closures are checked. |
+| Stage capabilities | C1 was instructed to capture a program directory, but its routine did not offer `computer.retain_directory`. The focused assembly also omitted its grant. | Offer directory import/export to implementation and grant them in the focused assembly. Both shipped assembly closures are checked. |
 | Observation capabilities | Plans assigned service stop/start to the verifier without offering those Tools. A replacement also has a new service identity. | Offer lifecycle Tools. An observer may report the complete replacement service set; validate current candidate bindings before adopting it. The new identity invalidates old runtime acceptance. Invalid replacement reports remain retained and cannot certify another revision. |
 | Platform evidence | Owned-child inspection deliberately hid file reads, writes, builds and nested inspection by Tool name. Some reviews received only a completed status where the actual read was the evidence. | Owned-child and prepared-invocation inspection expose the same complete non-inference call evidence and media projection. `evidence: false` now works on both paths. Original History remains exact. |
 | Observation retention | A malformed call citation prevented the report from entering reusable observations. Repair could not cite the effect already performed. | Retain reports and real calls even when references are invalid; diagnostics explain `calls[].id`. A corrected report can reuse that exact call without repeating the effect. Unknown references remain refused. |
@@ -56,7 +56,7 @@ second mistake. The distinct root contracts remain intact.
 The six refused review inputs measured 127,173, 83,089, 83,563, 66,346, 69,647 and
 104,435 UTF-8 JSON bytes against the adapter's estimated 64,000-byte allowance.
 They are not negative Jev judgments. Admission correctly prevented dispatch.
-Two `exec` outcomes had exit code 1 even though the Tool calls completed: both
+Two `computer.exec` outcomes had exit code 1 even though the Tool calls completed: both
 were the defective authored export checker. The full results were examined.
 
 Approximately 28.6 minutes of cumulative call duration belonged to generation.

@@ -41,7 +41,7 @@ try {
   assert.equal(status, 0)
   assert.equal(saved, 'Cedar café')
   assert.equal(writes, 1)
-  const result = await browser.tools.find(tool => tool.definition.name === 'browser_snapshot')!.execute({}, { id: 'verify', signal: AbortSignal.timeout(10000) })
+  const result = await browser.tools.find(tool => tool.definition.name === "browser.snapshot")!.execute({}, { id: 'verify', signal: AbortSignal.timeout(10000) })
   assert.match(JSON.stringify(result.content), /Saved: Cedar café/)
   console.log('PASS browser dock: streamed pixels, keyboard, tabs, hide/reopen, narrow layout and shared tool observation')
 } finally {

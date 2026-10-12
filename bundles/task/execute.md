@@ -16,7 +16,7 @@ output:
 tools:
   - task_work:
       output: true
-  - inspect_agent
+  - machine.execution.observe
 ---
 export default async function(input, tools, context) {
   const work = tools.task_work(input)
@@ -27,7 +27,7 @@ export default async function(input, tools, context) {
   const calls = []
   let after = 0
   while (true) {
-    const page = await tools.inspect_agent({target: executionId, after, evidence: true})
+    const page = await tools["machine.execution.observe"]({execution: executionId, after, evidence: true})
     if (page.executionId !== executionId) throw new Error(`Task observation changed execution identity. Expected=${executionId}; received=${page.executionId}. Do not merge records from different workers or repeat completed work to obtain another receipt.`)
     calls.push(...page.calls)
     if (!page.more) break

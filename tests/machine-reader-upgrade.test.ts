@@ -16,25 +16,25 @@ test('an existing machine can authorize the newly supplied reader without granti
   await writeFile(join(directory, 'assembly.yaml'), "capabilities: []\npackages: {}\npermissions: []\nentry: null\nlimits:\n  calls: 16\n  steps: 64\n  concurrency: 1\n  timeout: 30000\n")
   const bytes = await buildAssembly(join(directory, 'assembly.yaml'))
   const noNetwork: typeof fetch = async () => {throw new Error('No external work in this witness')}
-  const program = buildComposition([{path: 'read.md', content: '---\nname: read\ndescription: Read public machine metadata\nlanguage: javascript\ntools: [get_machine]\n---\nexport default (_, tools) => tools.get_machine({})'}], 'read', [], ['get_machine'])
+  const program = buildComposition([{path: 'read.md', content: "---\nname: read\ndescription: Read public machine metadata\nlanguage: javascript\ntools: [machine.catalog.read]\n---\nexport default (_, tools) => tools[\"machine.catalog.read\"]({})"}], 'read', [], ["machine.catalog.read"])
   const store = new MemoryStore(), host = await new HostComponents(undefined, undefined, assemblyConfiguration(bytes)).open()
   const original = await openAssembly(store, bytes, host, {}, noNetwork, runtime)
   let journal: string[]
   try {
-    assert.ok(original.machine.targets.some(target => target.id === 'get_machine'), 'Availability must permit ordinary permission review')
-    assert.ok(!(await host.permissions(original.machine)).includes('get_machine'), 'Discovery does not grant use')
-    await assert.rejects(original.machine.prepare(program, ['get_machine']), /exceeds the machine grant/)
+    assert.ok(original.machine.targets.some(target => target.id === "machine.catalog.read"), 'Availability must permit ordinary permission review')
+    assert.ok(!(await host.permissions(original.machine)).includes("machine.catalog.read"), 'Discovery does not grant use')
+    await assert.rejects(original.machine.prepare(program, ["machine.catalog.read"]), /exceeds the machine grant/)
     const administration = host.channels(original.machine).find(channel => channel.name === 'components')!
     const before = await administration.read(AbortSignal.timeout(10000)) as any
-    await administration.send({action: 'permissions', version: before.permissions.selected.version, permissions: ['get_machine']}, AbortSignal.timeout(10000))
-    const liveRoot = await original.machine.prepare(program, ['get_machine'])
+    await administration.send({action: 'permissions', version: before.permissions.selected.version, permissions: ["machine.catalog.read"]}, AbortSignal.timeout(10000))
+    const liveRoot = await original.machine.prepare(program, ["machine.catalog.read"])
     assert.ok(original.machine.installations.some(item => item.root === liveRoot), 'Explicit authorization applies without reopening')
     journal = await Array.fromAsync(store.read())
   } finally {await host.close(); await original.machine.close()}
   const reopenedHost = await new HostComponents(undefined, undefined, assemblyConfiguration(bytes)).open()
   const reopened = await openAssembly(new MemoryStore(journal!), bytes, reopenedHost, {}, noNetwork, runtime)
   try {
-    const root = await reopened.machine.prepare(program, ['get_machine'])
+    const root = await reopened.machine.prepare(program, ["machine.catalog.read"])
     const id = await reopened.machine.invoke(root, 'read', null, {calls: 4, steps: 12, concurrency: 1, deadline: Date.now() + 30000})
     const result = await reopened.machine.run(id)
     assert.equal(result.status, 'completed')
@@ -48,15 +48,16 @@ for (const revision of [2, 3] as const) test(`removed reader v${revision} is not
   const expected = JSON.parse(await readFile(new URL(`./fixtures/machine-reader-v${revision}.json`, import.meta.url), 'utf8'))
   const limits = {calls: 4, steps: 12, concurrency: 1, deadline: Date.now() + 30000}
   const noNetwork: typeof fetch = async () => {throw new Error('No external work in this witness')}
-  await writeFile(join(directory, 'assembly.yaml'), "capabilities:\n  - get_machine\npackages: {}\npermissions:\n  - get_machine\nentry: null\nlimits:\n  calls: 16\n  steps: 64\n  concurrency: 1\n  timeout: 30000\n")
+  await writeFile(join(directory, 'assembly.yaml'), 'capabilities:\n  - machine.catalog.read\npackages: {}\npermissions:\n  - machine.catalog.read\nentry: null\nlimits:\n  calls: 16\n  steps: 64\n  concurrency: 1\n  timeout: 30000\n')
   const bytes = await buildAssembly(join(directory, 'assembly.yaml'))
-  const program = buildComposition([{path: 'read.md', content: '---\nname: read\ndescription: Read the selected contract\nlanguage: javascript\ninput: {type: object}\ntools: [get_machine]\n---\nexport default (input, tools) => tools.get_machine(input)'}], 'read', [], ['get_machine'])
+  const program = buildComposition([{path: 'read.md', content: "---\nname: read\ndescription: Read the selected contract\nlanguage: javascript\ninput: {type: object}\ntools: [machine.catalog.read]\n---\nexport default (input, tools) => tools[\"machine.catalog.read\"](input)"}], 'read', [], ["machine.catalog.read"])
+  const predecessor = buildComposition([{path: 'read.md', content: '---\nname: read\ndescription: Read the selected contract\nlanguage: javascript\ninput: {type: object}\ntools: [machine.catalog.read]\n---\nexport default (input, tools) => tools.get_machine(input)'}], 'read', [], ['machine.catalog.read'])
   let store = new MemoryStore()
   const original = await openAssembly(store, bytes, {bind: async () => {
     return [{id: expected.id, version: expected.version, tool: {definition: expected.definition,
       execute: async () => {throw new Error('Historical implementation must never execute')}}} satisfies Binding]
   }}, {}, noNetwork, runtime)
-  const root = await original.machine.prepare(program, ['get_machine'])
+  const root = await original.machine.prepare(predecessor, ['machine.catalog.read'])
   await original.machine.selectInstallation('reader', 0, root)
   const selected = original.machine.selections, prepared = original.machine.installations[0]!.installation
   const journal = await Array.fromAsync(store.read())
@@ -68,9 +69,16 @@ for (const revision of [2, 3] as const) test(`removed reader v${revision} is not
     const machine = upgraded.machine
     assert.deepEqual(machine.selections, selected)
     assert.deepEqual(machine.installations.find(item => item.root === root)!.installation, prepared)
-    assert.equal(machine.installations.find(item => item.root === root)!.available, false)
-    assert.notDeepEqual(machine.targets.find(target => target.id === 'get_machine'), expected)
-    const fresh = await machine.prepare(program, ['get_machine'])
+    assert.match(machine.installations.find(item => item.root === root)!.reason!, /Unavailable resources: machine.catalog.read/)
+    const refused = await machine.invoke(root, 'read', {}, limits)
+    assert.match(JSON.stringify(await machine.run(refused)), /resource_unavailable/)
+    assert.notDeepEqual(machine.targets.find(target => target.id === "machine.catalog.read"), expected)
+    assert.deepEqual(machine.targets.find(target => target.id === 'machine.catalog.read'), expected, 'The original unavailable Target remains exact')
+    const administration = host.channels(machine).find(channel => channel.name === 'components')!
+    const before = await administration.read(AbortSignal.timeout(10000)) as any
+    await administration.send({action: 'permissions', version: before.permissions.selected.version,
+      permissions: ['machine.catalog.read', 'machine.catalog.read']}, AbortSignal.timeout(10000))
+    const fresh = await machine.prepare(program, ["machine.catalog.read"])
     assert.notEqual(fresh, root)
     const next = await machine.invoke(fresh, 'read', {select: ['$.machine', '$.machine.software.agents']}, limits)
     const current = await machine.run(next)

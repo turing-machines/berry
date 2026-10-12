@@ -16,7 +16,7 @@ import {isObject} from '../../utils/object.ts'
 
 // Finite operator-selected provider probes. The files are an evaluation handoff,
 // not a product queue. Every operation uses ordinary preparation and Control.
-type Probe = {id: string; tool: 'higgsfield.mcp' | 'download_file' | 'exec'; input: Json; expect?: 'refused'}
+type Probe = {id: string; tool: 'higgsfield.mcp' | "web.download" | "computer.exec"; input: Json; expect?: 'refused'}
 export default scenario({id: 'higgsfield-tools', version: '4', boundary: 'api', modelMode: 'none',
   description: 'Selected real Higgsfield tools through an isolated machine, with original results, retained media and inert restart.',
   timeoutMs: 3600000, evidenceBytes: 536870912,
@@ -75,7 +75,7 @@ export default scenario({id: 'higgsfield-tools', version: '4', boundary: 'api', 
       }
     }
     const assembly = join(context.directory, 'assembly.yaml'), authorization = 'trial-higgsfield-tools'
-    const tools: Probe['tool'][] = ['higgsfield.mcp', 'download_file', ...(context.input.localUpload === true ? ['exec' as const] : [])]
+    const tools: Probe['tool'][] = ['higgsfield.mcp', "web.download", ...(context.input.localUpload === true ? ["computer.exec" as const] : [])]
     await writeFile(assembly, JSON.stringify({entry: null, permissions: tools,
       capabilities: tools, limits: {calls: 12, steps: 32, concurrency: 1, timeout: 300000},
       packages: {'berry/vault': {version: '1'}, 'berry/web': {version: '3'}, ...(context.input.localUpload === true ? {'berry/local-computer': {version: '2'}} : {}),
@@ -125,8 +125,8 @@ export default scenario({id: 'higgsfield-tools', version: '4', boundary: 'api', 
         configuration: {authorization, authentication: 'cli', tools: policy.tools}}})
     await driver.reopen()
     mcp = await prepare('higgsfield.mcp')
-    const download = await prepare('download_file')
-    const exec = context.input.localUpload === true ? await prepare('exec') : undefined
+    const download = await prepare("web.download")
+    const exec = context.input.localUpload === true ? await prepare("computer.exec") : undefined
     await mkdir(join(context.directory, 'probes'))
     const probes: {probe: Probe; root: string; execution: string; outcome: Json; calls: Json; passed: boolean}[] = []
     const files: {reference: string; sha256: string; filename: string; bytes: number; mediaType: string; decoded: boolean}[] = []
@@ -140,7 +140,7 @@ export default scenario({id: 'higgsfield-tools', version: '4', boundary: 'api', 
       assert.match(probe.id, /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/)
       assert.ok(!probes.some(item => item.probe.id === probe.id), 'Each original probe intent is unique')
       assert.ok(tools.includes(probe.tool))
-      const root = probe.tool === 'higgsfield.mcp' ? mcp : probe.tool === 'download_file' ? download : exec!
+      const root = probe.tool === 'higgsfield.mcp' ? mcp : probe.tool === "web.download" ? download : exec!
       const execution = await driver.invoke(root, 'probe', probe.input, probe.id)
       const result = await driver.wait(execution)
       const calls = await driver.api.calls(execution, signal)
@@ -154,13 +154,13 @@ export default scenario({id: 'higgsfield-tools', version: '4', boundary: 'api', 
           providerError = wire.result?.isError === true
         }
       }
-      const processSuccess = probe.tool !== 'exec' || isObject(content) && content.exitCode === 0
+      const processSuccess = probe.tool !== "computer.exec" || isObject(content) && content.exitCode === 0
       const success = result.outcome?.status === 'completed' && !failedCall && !providerError && processSuccess
       const passed = probe.expect === 'refused' ? !success : success
       await context.evidence.json(name + '/result', result)
       await writeJson(join(context.directory, name + '.result.json'), {probe, result, passed})
       probes.push({probe, root, execution, outcome: result.outcome as Json, calls: calls as Json, passed})
-      if (probe.tool !== 'download_file' || !success) continue
+      if (probe.tool !== "web.download" || !success) continue
       const reference = (content as {file?: {$ref: string}})?.file?.$ref
       assert.ok(reference, 'A successful download must retain an ordinary Content file')
       const manifest = readManifest(await driver.api.value(reference, signal))

@@ -123,3 +123,40 @@ test('a transferred invocation recovers an interrupted background effect as unkn
   assert.deepEqual(await restored.control.run(id), done('unknown'))
   assert.equal(dispatches, 1)
 })
+
+test('a Tool receives its original caller permissions during dispatch and recovery after a narrowed transfer', async t => {
+  let dispatches = 0, recovered = '', original = ''
+  const permissions = ['effect', 'B']
+  const bindings: Binding[] = [{id: 'effect', version: '1', tool: {
+    definition: {name: 'effect', description: 'Retain an external operation receipt'},
+    execute: async (_, call) => {
+      assert.deepEqual(call.permissions, permissions)
+      original = call.id; dispatches++
+      return new Promise(() => {})
+    },
+    recover: async (_, call) => {
+      assert.deepEqual(call.permissions, permissions, 'Recovery observes the admitted caller, not the later empty position')
+      recovered = call.id
+      return {isError: false, content: 'Original receipt'}
+    },
+  }}, node('A', ({state, permissions: actual}) => {
+    assert.deepEqual(actual, permissions)
+    return state === null ? {state: 1, consume: [], calls: [{target: 'effect', async: true, permissions: []}], again: true}
+      : {state: null, consume: [], calls: [], result: done(null), next: {target: 'B', permissions: []}}
+  }), node('B', ({notifications = [], permissions: actual}) => {
+    assert.deepEqual(actual, [])
+    return {state: null, consume: notifications.map(item => item.id), calls: [],
+      ...(notifications.length ? {result: notifications[0]!.outcome} : {})}
+  })]
+  const first = await setup(bindings); t.after(() => first.control.close())
+  const id = await first.control.start('A', null, permissions, limits)
+  for (let i = 0; i < 4; i++) {await first.control.pump(); await flush()}
+  assert.equal(first.control.view(id).position?.target.id, 'B')
+  assert.equal(dispatches, 1)
+  await first.control.close()
+  const next = await setup(bindings, new MemoryStore(await Array.fromAsync(first.store.read())))
+  t.after(() => next.control.close())
+  assert.deepEqual(await next.control.run(id), done('Original receipt'))
+  assert.equal(recovered, original)
+  assert.equal(dispatches, 1, 'Recovery does not repeat the external operation')
+})

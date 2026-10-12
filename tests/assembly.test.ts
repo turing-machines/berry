@@ -9,8 +9,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { stringify } from 'yaml'
 import { buildAssembly, openAssembly, checkAssembly, startAssembly } from '../composition/assembly.ts'
 import { JavaScript } from '../adapters/code/javascript.ts'
-import { WordCount } from '../bundles/text/word-count.ts'
-import { definition, report } from '../bundles/text/report.ts'
+import { WordCount } from '../evals/fixtures/word-count.ts'
+import { definition, report } from './fixtures/text-report.ts'
 import { compose } from '../composition/compose.ts'
 import type { Binding } from '../machine/control/step.ts'
 import { History } from '../machine/history/history.ts'
@@ -174,7 +174,9 @@ test('assembly paths remain relative; model preference retains ports without exp
   assert.ok(machine.targets.some(target => target.definition.name === 'language-report'))
   const generation = assembly.bindings.find(binding => binding.id === 'openrouter-haiku-stream')!
   assert.deepEqual(generation.port, { input: false, output: true, limits: { messages: 8192, bytes: 8388608, pending: 1 } })
-  assert.deepEqual(assembly.entry!.permissions, ['openrouter-haiku-stream', 'word-count'])
+  const reader=machine.targets.find(target=>target.definition.name==='load_tool')!
+  assert.ok(reader,'The captured Tool reader is part of the prepared native program')
+  assert.deepEqual(assembly.entry!.permissions, ['openrouter-haiku-stream',reader.id,'word-count'].sort())
   await assert.rejects(() => f.load(), /unavailable/)
   f.write({ ...data, capabilities: ['word-count', 'text-report'], entry: 'text-report',
     permissions: [...data.permissions, 'text-report'] })

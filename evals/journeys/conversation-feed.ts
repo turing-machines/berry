@@ -68,14 +68,17 @@ export async function inspectConversationFeed(page: FeedPage, records: HistoryPa
   }
   await page.evaluate(() => {
     Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: async (text: string) => {
-      (window as unknown as {berryCopiedText: string}).berryCopiedText = text
+      window.dispatchEvent(new CustomEvent('berry:clipboard', {detail: text}))
     }}})
   })
   const seen = new Map<string, string>(), copied = new Map<string, string>(), checkedSurfaces = new Set<string>()
   const feed = page.getByTestId('conversation-history')
   const settle = () => page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
   const inspect = async () => {
-    const rows = await page.getByTestId('conversation-message').evaluateAll(nodes => nodes.map(node => ({
+    // The virtual list temporarily mounts hidden rows to measure them. Those
+    // are not rendered answers; inspect them when they enter the visible window.
+    const rows = await page.getByTestId('conversation-message').evaluateAll(nodes => nodes.filter(node =>
+      getComputedStyle(node).visibility === 'visible').map(node => ({
       id: (node as HTMLElement).dataset.messageId!, text: (node as HTMLElement).innerText,
     })))
     for (const {id, text} of rows) {
@@ -84,13 +87,20 @@ export async function inspectConversationFeed(page: FeedPage, records: HistoryPa
       const message = page.locator('[data-message-id=' + JSON.stringify(id) + ']')
       const expected = answers.get(id)
       if (expected !== undefined && !copied.has(id)) {
-        assert.ok(text.includes(expected), 'Retained answer is absent from its message: ' + id)
+        assert.ok(text.includes(expected), 'Retained answer is absent from its message: ' + JSON.stringify({id, expected, text}))
         assert.ok(!/"(?:inputResponse|interactionResponse|rawInput|toolCallId|surface)"\s*:/u.test(text), 'Service payload leaked into the answer: ' + id)
         // Activating a mounted row must not scroll it into view and evict the
         // next virtualized row from the snapshot being inspected.
-        await message.getByRole('button', {name: 'Copy message', exact: true}).evaluate(node => node.click())
-        const copy = await page.evaluate(() => (window as unknown as {berryCopiedText: string}).berryCopiedText)
-        assert.equal(copy, expected, 'Copy must contain the displayed answer, without a protocol envelope')
+        const copy = await message.getByRole('button', {name: 'Copy message', exact: true}).evaluate(node => new Promise<string>((resolve, reject) => {
+          const copied = (event: Event) => {clearTimeout(timeout); resolve((event as CustomEvent<string>).detail)}
+          const timeout = setTimeout(() => {
+            window.removeEventListener('berry:clipboard', copied)
+            reject(new Error('Copy message did not write the clipboard: ' + node.closest('[data-message-id]')?.getAttribute('data-message-id')))
+          }, 5000)
+          window.addEventListener('berry:clipboard', copied, {once: true})
+          node.click()
+        }))
+        assert.equal(copy, expected, 'Copy must contain the displayed answer, without a protocol envelope: ' + id)
         copied.set(id, copy)
       }
       if (surfaces.has(id)) {

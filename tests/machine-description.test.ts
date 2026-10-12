@@ -19,7 +19,7 @@ async function fixture(t: TestContext, platform = 'linux', mode: 'local' | 'host
     ['composition.workspace', '/work'], ['SECRET', 'do-not-disclose']])
   const read: Binding = {id: 'reader', version: '1', definition: {name: 'reader', description: 'Read metadata'},
     step: input => input.results.length ? {state: null, calls: [], consume: [input.results[0]!.id], result: input.results[0]!.outcome}
-      : {state: null, consume: [], calls: [{target: 'get_machine', args: input.input ?? {}, permissions: []}]}}
+      : {state: null, consume: [], calls: [{target: "machine.catalog.read", args: input.input ?? {}, permissions: []}]}}
   const machine = await compose(new MemoryStore(), machine => [read, machineTool(machine, {
     host: {platform, architecture: 'x64', mode}, environment,
     components: async () => {reads++; if (fault) throw new Error('private-source-secret'); return selections},
@@ -30,7 +30,7 @@ async function fixture(t: TestContext, platform = 'linux', mode: 'local' | 'host
   t.after(() => machine.close())
   return {machine, environment, detailReads, get reads() {return reads}, set observations(value: ComponentObservation[]) {observations = value},
     set selections(value: ComponentRecord[]) {selections = value}, set fault(value: boolean) {fault = value},
-    async run(args: Json = {select: ['$.machine']}, grants = ['get_machine']) {
+    async run(args: Json = {select: ['$.machine']}, grants = ["machine.catalog.read"]) {
       const id = await machine.start('reader', args, grants, {calls: 4, steps: 8, concurrency: 2, deadline: Date.now() + 5000})
       return {id, outcome: await machine.run(id)}
     }}
@@ -47,11 +47,11 @@ test('one recorded projection serves all selected paths and never lends host gra
   assert.equal(snapshot.tools.items.find((item: any) => item.id === 'dangerous').permission, 'not-granted')
   assert.deepEqual(snapshot.tools.items.find((item: any) => item.id === 'dangerous').delegation,
     {permissions: ['read', 'write'], defaults: ['read']}, 'Broker scope is observed independently of permission to invoke it')
-  assert.equal(snapshot.tools.items.find((item: any) => item.id === 'get_machine').permission, 'granted-name', 'Read uses the owning execution, not empty child permissions')
+  assert.equal(snapshot.tools.items.find((item: any) => item.id === "machine.catalog.read").permission, 'granted-name', 'Read uses the owning execution, not empty child permissions')
   assert.equal(snapshot.software.harnesses.source.status, 'unavailable')
   assert.equal(snapshot.software.harnesses.source.complete, false)
   assert.doesNotMatch(JSON.stringify(result), /do-not-disclose/)
-  assert.deepEqual(f.machine.inspect(id).calls.map(call => call.target?.id), ['get_machine'])
+  assert.deepEqual(f.machine.inspect(id).calls.map(call => call.target?.id), ["machine.catalog.read"])
   const original = JSON.stringify(result)
   f.observations = [{id: 'new', revision: '1', appliedVersion: 1, status: 'ready', resources: []}]
   await f.run()
@@ -72,11 +72,11 @@ test('internal calls cannot displace their coordinating work from the root overv
       if(input.state===null)return {state:0,consume,calls:Array.from({length:40},()=>({target:'leaf'}))}
       if(input.state===41)return {state:41,consume,calls:[],result:input.results[0]!.outcome}
       const count=Number(input.state)+input.results.length
-      return {state:count===40?41:count,consume,calls:count===40?[{target:'get_machine',args:{select:['$.machine.work']}}]:[]}
+      return {state:count===40?41:count,consume,calls:count===40?[{target:"machine.catalog.read",args:{select:['$.machine.work']}}]:[]}
     }},
   ],4)
   t.after(()=>machine.close())
-  const id=await machine.start('coordinator','Original project',['leaf','get_machine'],{calls:64,steps:128,concurrency:4,deadline:Date.now()+10000})
+  const id=await machine.start('coordinator','Original project',['leaf',"machine.catalog.read"],{calls:64,steps:128,concurrency:4,deadline:Date.now()+10000})
   const outcome=await machine.run(id)
   assert.equal(outcome.status,'completed',JSON.stringify(outcome))
   const work=(outcome.content as any).values['$.machine.work']
@@ -103,7 +103,7 @@ test('machine discovery finds configured connections before use and exposes deta
   const result = await f.run({query: {path, id: 'film-account', details: true}})
   assert.equal((result.outcome.content as any).values[path].items[0].details[0].value.connections[0].authorization.status, 'ready')
   assert.doesNotMatch(JSON.stringify(result.outcome), /PRIVATE_CUSTODY_REFERENCE/)
-  assert.deepEqual(f.machine.inspect(result.id).calls.map(call => call.target?.id), ['get_machine'])
+  assert.deepEqual(f.machine.inspect(result.id).calls.map(call => call.target?.id), ["machine.catalog.read"])
   const summary = (await f.run({})).outcome.content as any
   assert.equal(summary.values['$.machine.summary'].components.items[0].title, 'Studio Provider')
   assert.deepEqual(f.detailReads, [false, true, false], 'Public custody detail is read only when requested, never for the default prompt')
@@ -121,8 +121,8 @@ test('search traverses the full projection with bounded pages and invalidates ch
   assert.equal(page.items.length, 100); assert.equal(page.total, 5000); assert.equal(page.complete, false)
   const second = (await f.run({query: {...query, cursor: page.next}})).outcome.content as any
   assert.equal(second.values[path].items[0].id, '00100')
-  for (const [request, grants] of [[{...query, text: 'different', cursor: page.next}, ['get_machine']],
-    [{...query, cursor: page.next}, ['get_machine', 'dangerous']]] as const) {
+  for (const [request, grants] of [[{...query, text: 'different', cursor: page.next}, ["machine.catalog.read"]],
+    [{...query, cursor: page.next}, ["machine.catalog.read", 'dangerous']]] as const) {
     const result = (await f.run({query: request}, [...grants])).outcome
     assert.equal(result.status, 'failed'); assert.match(String(result.content), /cursor is stale/)
   }
@@ -140,12 +140,32 @@ test('Tool schema discovery is explicit and never turns metadata permission into
   const result = await f.run({query: {path, id: 'dangerous', permission: 'not-granted', details: true}})
   const row = (result.outcome.content as any).values[path].items[0]
   assert.equal(row.definition.description, 'Does work'); assert.equal(row.permission, 'not-granted')
-  assert.deepEqual(f.machine.inspect(result.id).calls.map(call => call.target?.id), ['get_machine'])
+  assert.deepEqual(f.machine.inspect(result.id).calls.map(call => call.target?.id), ["machine.catalog.read"])
   assert.equal((await f.run({select: ['$.machine'], query: {path}})).outcome.status, 'failed')
   assert.equal((await f.run({query: {path: '$.machine.resources.other', permission: 'granted-name'}})).outcome.status, 'failed')
   const reads = f.reads
   assert.equal((await f.run({query: {path, text: 'x'.repeat(513)}})).outcome.status, 'failed')
   assert.equal(f.reads, reads, 'Invalid queries refuse before reading component owners')
+})
+
+test('callable discovery distinguishes execution kind, owner category and contextual callbacks', async t => {
+  const f = await fixture(t), path = '$.machine.tools'
+  f.machine.supply([{id: 'machine.ui.reply', version: '1', tool: {
+    definition: {name: 'machine.ui.reply', visibility: 'contextual', description: 'Admitted callback'},
+    execute: async () => {throw new Error('Discovery cannot invoke this callback')},
+  }}, {id: 'machine.service.serve', version: '1', definition: {name: 'machine.service.serve', description: 'A platform Step'},
+    step: () => {throw new Error('Discovery cannot invoke the service Step')}}])
+  const rows = async (query: Record<string, Json>) => {
+    const result = (await f.run({query: {path, ...query}})).outcome
+    assert.equal(result.status, 'completed', JSON.stringify(result))
+    return (result.content as any).values[path].items as {id: string; kind: string; category: string; group: string}[]
+  }
+  assert.deepEqual((await rows({kind: 'step'})).map(row => [row.id, row.category]), [['machine.service.serve', 'platform'], ['reader', 'compositions']])
+  assert.deepEqual((await rows({category: 'platform'})).map(row => [row.id, row.kind, row.group]),
+    [['machine.catalog.read', 'tool', 'catalog'], ['machine.service.serve', 'step', 'service']])
+  assert.deepEqual((await rows({category: 'internal'})).map(row => row.id), ['machine.ui.reply'])
+  assert.deepEqual((await rows({category: 'components', kind: 'tool'})).map(row => row.id), ['dangerous'])
+  assert.equal((await f.run({query: {path: '$.machine.agents', kind: 'step'}})).outcome.status, 'failed')
 })
 
 test('page byte bounds retain whole rows and oversized detail refuses without a stuck cursor', async t => {
@@ -182,6 +202,10 @@ test('agents are a root section of individual declarations, including pending se
   await f.machine.selectInstallation('other-team', 0, prepared)
   const library = await f.machine.prepare(packageBundle(content, {name: 'test/library', version: '1'}), [])
   await f.machine.selectInstallation('library', 0, library)
+  const callable = f.machine.installations.find(item => item.root === prepared)!.installation.exports[0]!.target
+  const catalog = (await f.run({query: {path: '$.machine.tools', id: callable}})).outcome.content as any
+  assert.deepEqual(catalog.values['$.machine.tools'].items.map((item: any) => [item.category, item.group, item.permission]),
+    [['compositions', 'test/agents@1, test/library@1', 'not-granted']], 'Shared exact code names both packages without creating a grant')
   const pending = await f.machine.admit(packageBundle(content, {name: 'test/pending', version: '1'}, declarations))
   await f.machine.selectInstallation('pending', 0, pending, [])
   const {outcome} = await f.run({select: ['$.machine.agents', '$.machine.software.agents', '$.machine.software.applications']})
@@ -208,7 +232,7 @@ test('default prompt summary remains small as catalogs grow and excludes denied 
       component: 'catalog', id: String(index).padStart(5, '0'), identity: 'full-resource-identity'.repeat(40), interfaces: [{name: 'test.custom', version: 1}],
     }))},
   ]
-  const {outcome} = await f.run({}, ['get_machine', 'dangerous'])
+  const {outcome} = await f.run({}, ["machine.catalog.read", 'dangerous'])
   assert.equal(outcome.status, 'completed', JSON.stringify(outcome).slice(0, 300))
   const result = outcome.content as any, summary = result.values['$.machine.summary']
   assert.deepEqual(Object.keys(result.values), ['$.machine.summary'])

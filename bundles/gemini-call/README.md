@@ -25,7 +25,7 @@ The explicit [assembly](../../examples/machines/gemini-call/machine.yaml) select
 - WebRTC Audio revision 6 as `rtc`, with `maxSeconds` and `taskMaxSeconds` of
   1,860 and one concurrent native connection;
 - this bundle and the existing Vault component;
-- ordinary `read_call`, `send_call`, `cancel_call` and `webrtc-audio.open_audio` authority.
+- ordinary `machine.call.read`, `machine.call.send`, `machine.call.cancel` and `webrtc-audio.open_audio` authority.
 
 It declares no startup entry. Existing Home, installed selections and permission
 ceilings are not changed by publishing the package. A receiving machine must

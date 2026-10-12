@@ -39,12 +39,11 @@ interfaces:
           concurrency: 1
           timeout: 30000
 requires:
-  - get_machine
-  - get_instance_state
-  - set_instance_state
-  - get_context
-  - read_file
-  - inspect_file
+  - machine.catalog.read
+  - machine.instance.state.read
+  - machine.instance.state.write
+  - machine.context.read
+  - files.read
   - image.sunburst
   - image.flare
   - video.clip

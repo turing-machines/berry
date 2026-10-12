@@ -7,14 +7,14 @@ const goal = 'Check delivered_sample. Preserve this exact request.'
 
 test('a builder position reads the exact original conversation through the ordinary retained reader', async t => {
   const run = await builderMachine(t, {
-    develop: (_round, text) => text.includes('"tool_calls"') ? {answer: candidate(null)} : {call: 'get_context'},
+    develop: (_round, text) => text.includes('"tool_calls"') ? {answer: candidate(null)} : {call: "machine.context.read"},
     verify: () => ({answer: observation('passed', 'Observed.')}),
     conclude: () => ({answer: {done: true, summary: 'Checked.', problems: []}}),
     evaluate: ['complete'],
   })
   await run.ask(goal)
   const work = run.machine.executions.find(item => item.target.definition.name === 'develop')!
-  const read = run.machine.inspect(work.id).calls.find(call => call.target?.definition.name === 'get_context')!
+  const read = run.machine.inspect(work.id).calls.find(call => call.target?.definition.name === "machine.context.read")!
   const context = read.outcome!.content as any
   assert.deepEqual(context.messages.map((message: any) => message.content), [goal])
   assert.deepEqual(context.calls.find((call: any) => call.childId === work.id).target, {id: work.target.id, name: 'develop'},
@@ -37,8 +37,8 @@ test('a position continued through resume reads the original conversation throug
     // Round one spends its allowance listing; its final, tool-free call answers with no report, and
     // the correction that would follow has no call left: the checkpoint is the builder's own input.
     develop: (round, text, request) => {
-      if (round === 1) return request.tool_choice === 'none' ? {answer: 'The report is not ready.'} : {call: 'list_directory', args: {path: '.'}}
-      return text.includes('"role":"tool"') ? {answer: candidate({id: 'sample', version: 0, root})} : {call: 'get_context'}
+      if (round === 1) return request.tool_choice === 'none' ? {answer: 'The report is not ready.'} : {call: "computer.list_directory", args: {path: '.'}}
+      return text.includes('"role":"tool"') ? {answer: candidate({id: 'sample', version: 0, root})} : {call: "machine.context.read"}
     },
     verify: () => ({answer: observation('passed', 'Observed.')}),
     evaluate: ['accepted'],
@@ -51,7 +51,7 @@ test('a position continued through resume reads the original conversation throug
   assert.deepEqual((develop.outcome!.content as {position: string; input: unknown}).position, 'develop', 'The builder ran out before a valid report')
   const resume = conversation.calls.find(call => call.target?.definition.name === 'resume')!
   const continued = run.machine.inspect(resume.childId!).calls.find(call => call.target?.definition.name === 'develop')!
-  const read = run.machine.inspect(continued.childId!).calls.find(call => call.target?.definition.name === 'get_context')!
+  const read = run.machine.inspect(continued.childId!).calls.find(call => call.target?.definition.name === "machine.context.read")!
   const context = read.outcome!.content as {messages: {content: unknown}[]; callId: string; calls: {id: string}[]}
   assert.equal(read.outcome!.status, 'completed', JSON.stringify(read.outcome))
   assert.deepEqual(context.messages.map(message => message.content), [goal], 'The continued position reads the conversation, not the code that re-invoked it')

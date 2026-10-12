@@ -1,0 +1,10 @@
+kind: agent
+name: example/text-report
+version: "1"
+title: Text report
+description: Count the supplied words with an ordinary authored library.
+entry: text-report
+imports:
+  - name: word-count
+    manifest: ../../bundles/text/count/package.yaml
+    export: word-count

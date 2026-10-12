@@ -256,9 +256,11 @@ export class Executions {
   }
 
   async observe(id: string, options: Readonly<{ signal: AbortSignal; wait?: number; after?: number; limit?: number;
-    details?: boolean | Readonly<{exclude: readonly string[]}>; chain?: boolean }>) {
+    details?: boolean | Readonly<{exclude: readonly string[]}>; chain?: boolean; output?: boolean; sequence?: number }>) {
     const wait = options.wait ?? 0
     if (!Number.isSafeInteger(wait) || wait < 0 || wait > 30000) throw new Error('Invalid observation wait')
+    if (options.sequence !== undefined && (!Number.isSafeInteger(options.sequence) || options.sequence < 1 || options.output !== true || options.chain))
+      throw new Error('An output position requires a positive sequence and explicit single-execution output observation')
     if (options.chain && (this.first(id) !== id || this.view(id).parentCallId !== null)) throw new Error('Conversation activity requires an initial root')
     let execution = this.view(options.chain ? this.latest(id) : id)
     const calls = () => {
@@ -298,7 +300,9 @@ export class Executions {
     this.#page(after, limit, size)
     const selected = observed.slice(after, after + limit).map(readCall), cursor = after + selected.length
     const detailed = (name: string) => options.details === true || typeof options.details === 'object' && !options.details.exclude.includes(name)
-    const output = execution.ports[execution.id]?.records.findLast(record => record.direction === 'output' && record.kind === 'message')
+    const output = execution.ports[execution.id]?.records.findLast(record => record.direction === 'output' && record.kind === 'message'
+      && (options.sequence === undefined || record.sequence === options.sequence))
+    if (options.sequence !== undefined && !output) throw new Error(`Output position is unavailable in this execution: execution=${id}, sequence=${options.sequence}. Copy both values from the same execution.output notice; another execution or the latest instance tip does not identify this retained output.`)
     return immutable({ executionId: id, entry: execution.target.definition.name,
       ...(execution.position ? {position: {target: execution.position.target, input: execution.position.input, offset: execution.position.offset}} : {}),
       ...(execution.input === null || options.details === false ? {} : { input: await this.#history.value(execution.input) }),
@@ -318,7 +322,7 @@ export class Executions {
         ...(options.details !== false && call.outcome && (detailed(call.target?.definition.name ?? '') || call.target?.kind === 'step' || call.outcome.status !== 'completed') ? { outcome: call.outcome } : {}),
         ...(progress ? {progress: {sequence: progress.sequence, content: await this.#history.value(progress.content)}} : {}),
       })})),
-      ...(output && options.details !== false ? { output: await this.#history.value(output.content) } : {}) })
+      ...(output && (options.output === true || options.details !== false) ? { output: await this.#history.value(output.content), outputSequence: output.sequence } : {}) })
   }
 
   #page(after: number, limit: number, size: number): void {

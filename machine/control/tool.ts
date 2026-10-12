@@ -56,7 +56,10 @@ export interface Tool {
   // Thrown Error messages/codes/causes become bounded recorded diagnostics.
   // Sanitize external SDK errors here, as with ordinary ToolResult content.
   // Throwing leaves effects unknown; only an explicit result describes success/failure.
-  execute(args: unknown, call: Readonly<{ id: string; attempt?: Readonly<{id: string; number: number}>; signal: AbortSignal; port?: Port; memory?: ContentReader }>): Promise<ToolResult>
+  execute(args: unknown, call: Readonly<{ id: string; attempt?: Readonly<{id: string; number: number}>; signal: AbortSignal; port?: Port; memory?: ContentReader;
+    // Original caller authority, before any later transfer. Absence from a
+    // direct host is not permission to use an ambient installation ceiling.
+    permissions?: readonly string[] }>): Promise<ToolResult>
   // Reconcile an accepted dispatch after its owner process was lost. Only this
   // adapter can establish a result or safely repeat an idempotent operation.
   // Undefined preserves uncertainty. Never called for terminal calls; returning

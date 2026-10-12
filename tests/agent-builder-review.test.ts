@@ -16,7 +16,7 @@ const signal = () => AbortSignal.timeout(15000)
 
 test('a declared instance view reads standard AG-UI facts without invoking, crossing instances or exposing provider context', async t => {
   const f = await instanceUIFixture(); t.after(f.close)
-  const root = await f.machine.prepare(packageBundle(buildComposition(f.sources, 'notebook', ['save', 'read_notes'], ['get_instance_context', 'get_state', 'set_state'], [], f.resources,
+  const root = await f.machine.prepare(packageBundle(buildComposition(f.sources, 'notebook', ['save', 'read_notes'], ["machine.instance.read", "machine.state.read", "machine.state.write"], [], f.resources,
     [{...f.offer, events: 'ag-ui'}]), {name:'test/notebook-observation', version:'1'}, {notebook:{title:'Notebook', description:'Observed notes', entry:'notebook'}}), f.grants)
   const start = (id: string) => f.machine.invoke(root, 'notebook', undefined, {calls:64, steps:192, concurrency:2, deadline:Date.now()+120000}, id)
   const a = await start('a'), b = await start('b')

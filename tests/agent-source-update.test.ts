@@ -22,7 +22,7 @@ description: Keep the conversation and use explicitly granted tools.
 ${implementation === 'model' ? 'model: {select: {operation: generation}}' : 'language: javascript'}
 conversation: true
 port: {input: true, output: true, limits: {messages: 64, bytes: 65536, pending: 8}}
-tools: [{load_tool: {allow: granted}}]
+tools: []
 ---
 ${instructions}`}], 'main'), {name: 'test/source-update', version: '1'},
 {assistant: {title: 'Assistant', description: 'Retained conversation.', entry: 'main',

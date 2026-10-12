@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {wordCountFixture} from '../fixtures/word-count-component.ts'
 import {randomBytes} from 'node:crypto'
 import {readFile, writeFile} from 'node:fs/promises'
 import {dirname, isAbsolute, join} from 'node:path'
@@ -27,16 +28,16 @@ export default scenario({id: 'harness-native', version: '4', boundary: 'api', mo
     if (!['codex', 'claude'].includes(String(profile)) || typeof executable !== 'string' || !isAbsolute(executable)
       || typeof nativeHome !== 'string' || !isAbsolute(nativeHome)) throw new Error('Select an exact observed native executable and its authorized account home')
     const clock = new SystemClock(), declaration = join(context.workspace, 'assembly.yaml')
-    const scopes = context.input.scopes === true, extra = scopes ? ['read_text_file', 'word-count'] : ['read_text_file']
-    await writeFile(declaration, 'packages: {berry/local-computer: {version: "2"}}\ncapabilities: ' + JSON.stringify([...extra,
-      'read_call','send_call','cancel_call','request_user_input','request_user_interaction','request_user_terminal','submit_user_input','unpublish_ui',
-      'show_ui','send_instance_input','get_instance_context','get_instance_state','set_instance_state','get_machine','list_executions'])
-      + '\nentry: null\npermissions: ' + JSON.stringify([...extra,'get_machine','list_executions']) + '\nlimits: {calls: 256, steps: 2048, concurrency: 4, timeout: 300000}\n')
+    const scopes = context.input.scopes === true, extra = scopes ? ["computer.read_text", 'word-count'] : ["computer.read_text"]
+    await writeFile(declaration, 'packages: {berry/local-computer: {version: "2"}' + (scopes?', word-count-fixture: {version: "1"}':'') + '}\ncapabilities: ' + JSON.stringify([...extra,
+      "machine.call.read","machine.call.send","machine.call.cancel","machine.user.request","machine.user.terminal","machine.user.respond","machine.ui.unpublish",
+      "machine.ui.publish","machine.instance.send","machine.instance.read","machine.instance.state.read","machine.instance.state.write","machine.catalog.read","machine.execution.list"])
+      + '\nentry: null\npermissions: ' + JSON.stringify([...extra,"machine.catalog.read","machine.execution.list"]) + '\nlimits: {calls: 256, steps: 2048, concurrency: 4, timeout: 300000}\n')
     const bytes = await buildAssembly(declaration), configuration = assemblyConfiguration(bytes)
     const path = dirname(executable) + (process.platform === 'win32' ? ';' : ':') + (process.env.PATH ?? '')
     let storage = new MemoryStore()
     const open = async () => {
-      const host = await new HostComponents({workspace: context.workspace, state: join(context.directory, 'machine.sqlite'), environment: {PATH: path,...Object.fromEntries(['SystemRoot','TEMP','TMP','APPDATA','LOCALAPPDATA'].flatMap(name=>process.env[name] ? [[name,process.env[name]!]] : []))}}, undefined, configuration, undefined, undefined, undefined, context.log).open()
+      const host = await new HostComponents({workspace: context.workspace, state: join(context.directory, 'machine.sqlite'), environment: {PATH: path,...Object.fromEntries(['SystemRoot','TEMP','TMP','APPDATA','LOCALAPPDATA'].flatMap(name=>process.env[name] ? [[name,process.env[name]!]] : []))}}, undefined, configuration, scopes?[wordCountFixture()]:[], undefined, undefined, context.log).open()
       const {machine, assembly} = await openAssembly(storage, bytes, host, {}, fetch, host.code, undefined, undefined, undefined, context.log)
       const manager = new ComponentManager(machine.state!, distribution.types.map(type => type.package)), authority = new MachinePermissions(machine.state!)
       const discovery = new HarnessDiscovery(machine, manager, authority, clock, context.workspace, {}, async () => ({sources: [new LocalExecutableSource(context.workspace, {PATH: path}, nativeHome)], unavailable: []}))
@@ -57,7 +58,7 @@ export default scenario({id: 'harness-native', version: '4', boundary: 'api', mo
     await reopen()
     const selection = owner.machine.selections.find(item => item.id === receipt.installation)!
     const prepared = owner.machine.installations.find(item => item.root === selection.preparation)!, original = prepared.installation
-    const permissions = [...original.permissions, 'read_text_file']
+    const permissions = [...original.permissions, "computer.read_text"]
     const source = await readFile('bundles/acp/conversation.md', 'utf8')
     const resourceTool = {path: 'call_tool.md', content: await readFile('bundles/acp/call_tool.md', 'utf8')}
     const root = await owner.machine.prepare(packageBundle(buildComposition([{path:'conversation.md',content:source}, resourceTool], 'conversation', [], ['acp.session', ...permissions]),
@@ -69,10 +70,10 @@ export default scenario({id: 'harness-native', version: '4', boundary: 'api', mo
     await writeFile(join(context.workspace, file), marker + '\n')
     const replies: string[] = []
     const answered = new Set<string>()
-    const observationPermissions = [...new Set([...original.permissions, ...extra, 'get_machine', 'list_executions'])]
+    const observationPermissions = [...new Set([...original.permissions, ...extra, "machine.catalog.read", "machine.execution.list"])]
     const observationRoot = await (async () => {
-      const source = '---\nname: observe\ndescription: Read the common native work observation.\nlanguage: javascript\ntools: [get_machine, list_executions]\n---\n'
-        + 'export default async function (_, tools) { return {machine: await tools.get_machine({select:["$.machine.summary","$.machine.agents","$.machine.work"]}), communication: await tools.list_executions({limit:32})} }'
+      const source = "---\nname: observe\ndescription: Read the common native work observation.\nlanguage: javascript\ntools: [machine.catalog.read, machine.execution.list]\n---\n"
+        + "export default async function (_, tools) { return {machine: await tools[\"machine.catalog.read\"]({select:[\"$.machine.summary\",\"$.machine.agents\",\"$.machine.work\"]}), communication: await tools[\"machine.execution.list\"]({limit:32})} }"
       return owner.machine.prepare(buildComposition([{path:'observe.md',content:source}], 'observe', [], observationPermissions), observationPermissions)
     })()
     const observeWork = async (executions: string[], label: string) => {
@@ -97,7 +98,7 @@ export default scenario({id: 'harness-native', version: '4', boundary: 'api', mo
     const answerPermissions = async (execution: string, tool: string, scope: string) => {
       const machine = owner.machine
       for (const call of machine.inspect(execution).calls) {
-        if (call.target?.id !== 'request_user_input' || call.outcome?.status !== 'completed' || answered.has(call.id)) continue
+        if (call.target?.id !== "machine.user.request" || call.outcome?.status !== 'completed' || answered.has(call.id)) continue
         const request = await machine.value(call.args!) as unknown as InputRequest
         assert.ok(request.question.includes(scope) && request.question.includes(tool), 'Only the exact fixture operation can be authorized')
         const choices = request.options.filter(option => option.label.startsWith('Allow once: '))
@@ -111,7 +112,7 @@ export default scenario({id: 'harness-native', version: '4', boundary: 'api', mo
       }
     }
     const delegatedCalls = (id: string): Awaited<ReturnType<typeof owner.machine.inspect>>['calls'] => owner.machine.inspect(id).calls.flatMap(call => [call, ...(call.childId ? delegatedCalls(call.childId) : [])])
-    const readPrompt = (file: string) => `Use only the Berry MCP call_tool to first inspect id "read_text_file" (omit arguments), then call the same id with arguments set to the JSON string ${JSON.stringify(JSON.stringify({path:file}))}. Do not use native file or terminal tools, inspect other paths or delegate. Remember the file's marker and reply with that marker only.`
+    const readPrompt = (file: string) => `Use only the Berry MCP call_tool to first inspect id "computer.read_text" (omit arguments), then call the same id with arguments set to the JSON string ${JSON.stringify(JSON.stringify({path:file}))}. Do not use native file or terminal tools, inspect other paths or delegate. Remember the file's marker and reply with that marker only.`
     if (scopes) {
       const counterPermissions = [...original.permissions, 'word-count']
       const counterRoot = await owner.machine.prepare(packageBundle(buildComposition([{path:'conversation.md',
@@ -120,7 +121,7 @@ export default scenario({id: 'harness-native', version: '4', boundary: 'api', mo
       await owner.machine.selectInstallation('native-counter',0,counterRoot)
       const counter = await agents.open(agentId('native-counter','conversation'))
       const phrase = 'one two berry-' + randomBytes(8).toString('hex') + ' four five'
-      const jobs = [{id, tool:'read_text_file', scope:file,
+      const jobs = [{id, tool:"computer.read_text", scope:file,
         prompt:readPrompt(file)},
       {id:counter, tool:'word-count', scope:phrase,
         prompt:`Use only the Berry MCP call_tool to inspect id "word-count" (omit arguments), then call that id with arguments set to the JSON string ${JSON.stringify(JSON.stringify(phrase))}. Do not use native file/terminal tools or any other tool. Reply with the resulting number only.`}]
@@ -172,7 +173,7 @@ export default scenario({id: 'harness-native', version: '4', boundary: 'api', mo
         const completed = records.filter(record => record.direction === 'output' && (record.content as {type?: string})?.type === 'response.completed')
         const failed = records.filter(record => record.direction === 'output' && (record.content as {type?: string})?.type === 'response.failed')
         assert.equal(failed.length, 0, 'Original native turn failed; it will not be repeated')
-        await answerPermissions(id,'read_text_file',file)
+        await answerPermissions(id,"computer.read_text",file)
         if (completed.length > completedCount && machine.inspect(id).waitingInput) {
           replies.push(completed.slice(completedCount).map(record => (record.content as {response:{content:string}}).response.content).join('\n'))
           completedCount = completed.length
@@ -184,7 +185,7 @@ export default scenario({id: 'harness-native', version: '4', boundary: 'api', mo
       }
       await context.evidence.json('turn-' + index, {reply: replies[index], marker})
       assert.ok(replies[index]!.includes(marker), 'Native reply did not complete the connection check; no second turn will be sent')
-      const delegated = delegatedCalls(id).filter(call => call.target?.id === 'read_text_file')
+      const delegated = delegatedCalls(id).filter(call => call.target?.id === "computer.read_text")
       assert.equal(delegated.length, 1, 'The native harness must call the captured Berry Tool exactly once')
       assert.equal(delegated[0]!.outcome?.status, 'completed')
       assert.ok(JSON.stringify(delegated[0]!.outcome).includes(marker))

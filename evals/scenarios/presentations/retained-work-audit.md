@@ -41,7 +41,7 @@ identities; they are not automatically exposed to another position's code.
 | Six UI source rejections occurred before the stage was replanned. The initial change deferred export while its obligation demanded a complete interface. | The reviewer now receives the actual owning change. A contradictory derived stage/check returns to planning while preserving the user's required feature. A source rejection followed by unchanged source returns to planning; an unchanged rejected subject after planning stops before another paid review. |
 | Implementing workers repeatedly surveyed revision directories and sometimes resumed older copies, reintroducing already addressed defects. | Each next worker receives the preceding exact receipt and summary with current source/revision/data locations. Hints must be checked against retained prepared bytes. A directory, package label or service replacement cannot establish a source repair. |
 | Runtime review refused 174,647 bytes and then 144,497 bytes against a 128,000-byte allowance. Replanning repeated broad discovery and retained the same creation obligation. | Capacity repair now follows attributed fields and phase. Whole source module partitioning cannot repair oversized `observation.calls`. Independent behavioral criteria may reuse complete causal observations from one journey; source/evidence summaries and success-only slices remain prohibited. Rewording a report with the same obligation and observed call set cannot retry an unchanged refused review. An indivisible oversized check remains blocked. |
-| The verifier reported that it could not correlate UI creation with the exact native result. It also sent detail arguments to the traffic-list Tool at `3172/0`. | The focused assembly and verifier now grant existing `list_executions` and `browser_network_request`. Discovery follows ordinary authority and cursors; inspection reads the matched full execution. An application should retain its real execution receipt beside the request/result. No new tracing registry, invocation or permission bypass is added. |
+| The verifier reported that it could not correlate UI creation with the exact native result. It also sent detail arguments to the traffic-list Tool at `3172/0`. | The focused assembly and verifier now grant existing `machine.execution.list` and `browser.network_request`. Discovery follows ordinary authority and cursors; inspection reads the matched full execution. An application should retain its real execution receipt beside the request/result. No new tracing registry, invocation or permission bypass is added. |
 
 The new checks preserve earlier accepted requirements only when their full
 subjects remain current. They cannot accept a changed preparation, silently
@@ -52,7 +52,7 @@ waive a feature, manufacture visual evidence, or infer a result from an HTTP 200
 These observations were examined rather than counted as successful work merely
 because the enclosing Tool completed:
 
-- Five `exec` results had a nonzero process exit. Two scripts had JavaScript
+- Five `computer.exec` results had a nonzero process exit. Two scripts had JavaScript
   syntax errors (`1005/0`, `1954/1`); two UI source checks used missing or
   file-specific text/selector assumptions (`1338/2`, `1353/0`); the first PPTX
   check resolved a relationship against the wrong package location (`2967/0`).
@@ -64,7 +64,7 @@ because the enclosing Tool completed:
   address, and a stale browser element were correctly refused. Guidance keeps
   exact receipts and fresh observations authoritative; admission is not relaxed
   to accept guessed identities.
-- `web_fetch` refused a loopback URL as designed. Local application inspection
+- `web.fetch` refused a loopback URL as designed. Local application inspection
   belongs to the granted browser or process capabilities, not public-web access.
 - Two client transport resets were retained during final observation. The trace
   does not establish their underlying socket cause. Existing bounded observation

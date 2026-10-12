@@ -1,3 +1,4 @@
+import {offeredTools} from './fixtures/model-calls.ts'
 import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import {AnthropicComponent} from '../components/anthropic/component.ts'
 import { test } from 'node:test'
@@ -376,9 +377,9 @@ test('an explicit composition update retains chat, grants only the new host sele
   const records = await Array.fromAsync(first.store.read())
   await first.control.close()
   let browserEffects = 0
-  const browser = tool(async () => { browserEffects++; return { isError: false, content: 'Page' } }, 'browser_snapshot')
-  const updated = composeRoutines([parseRoutine(source().replace('[echo]', '[browser_snapshot]'))], f.catalog,
-    [browser], ['openrouter-haiku', 'browser_snapshot']).routines[0]!
+  const browser = tool(async () => { browserEffects++; return { isError: false, content: 'Page' } }, "browser.snapshot")
+  const updated = composeRoutines([parseRoutine(source().replace('[echo]', "[browser.snapshot]"))], f.catalog,
+    [browser], ['openrouter-haiku', "browser.snapshot"]).routines[0]!
   const bindings = [...f.catalog.bindings, browser, updated.binding]
   const second = await setup(bindings, new MemoryStore(records))
   await assert.rejects(async () => await second.control.resume(id, limits), /continuation/)
@@ -396,7 +397,8 @@ test('an explicit composition update retains chat, grants only the new host sele
     await reopened.control.send(next, { id: 'next', content: 'Name our project and available browser tool.' })
     await until(reopened.control, async () => (await answers(reopened.control, next)).length === 1)
     assert.match(JSON.stringify(f.requests[1]), /Cedar/)
-    assert.deepEqual(f.requests[1].tools.map((t: any) => t.function.name), ['browser_snapshot'])
+    const names = f.requests[1].tools.map((t: any) => t.function.name)
+    assert.deepEqual(names, [offeredTools(names).name('browser.snapshot')])
     assert.equal(browserEffects, 0)
     assert.equal(f.effects(), 0)
   } finally { await reopened.control.close() }

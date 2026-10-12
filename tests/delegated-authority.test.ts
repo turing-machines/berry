@@ -108,8 +108,8 @@ test('a Tool cannot infer delegation from its name, arguments or an invalid gran
   const machine = await compose(new MemoryStore(), machine => [
     {id: 'entry', version: '1', definition: {name: 'entry', description: 'Request an ordinary Tool'},
       step: ({calls, results}) => calls.length ? {state: null, consume: results.map(item => item.id), calls: [], result: results[0]!.outcome}
-        : {state: null, consume: [], calls: [{target: 'start_agent', args: {delegation: {permissions: ['read'], defaults: ['read']}}}]}},
-    {id: 'start_agent', version: '1', tool: {definition: {name: 'start_agent', description: 'An ordinary Tool with no delegation'},
+        : {state: null, consume: [], calls: [{target: "machine.package.start", args: {delegation: {permissions: ['read'], defaults: ['read']}}}]}},
+    {id: "machine.package.start", version: '1', tool: {definition: {name: "machine.package.start", description: 'An ordinary Tool with no delegation'},
       execute: async (_args, call) => {
         await assert.rejects(new InvocationAccess(machine).authorize(root, 'work', {kind: 'delegation', call: call.id}), /no independent delegation authority/)
         return {isError: false, content: 'refused'}
@@ -117,7 +117,7 @@ test('a Tool cannot infer delegation from its name, arguments or an invalid gran
   ], 1, {clock, load: compositionLoader(new ModelCatalog([]), [], code)})
   t.after(async () => {await machine.close(); await code.close()})
   root = await machine.prepare(buildComposition([{path: 'work.md', content: '---\nname: work\ndescription: Empty work\nlanguage: javascript\n---\nexport default () => null'}], 'work'), [])
-  const id = await machine.start('entry', undefined, ['start_agent'], {calls: 2, steps: 6, concurrency: 1, deadline: 11000})
+  const id = await machine.start('entry', undefined, ["machine.package.start"], {calls: 2, steps: 6, concurrency: 1, deadline: 11000})
   assert.deepEqual(await machine.run(id), {status: 'completed', content: 'refused'})
   const invalid: Binding = {id: 'broker', version: '1', tool: {definition: {name: 'broker', description: 'Invalid delegation'},
     delegation: {permissions: ['read'], defaults: ['write']}, execute: async () => assert.fail('Invalid registration must refuse')}}

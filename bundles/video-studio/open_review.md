@@ -4,8 +4,8 @@ description: Read the current project for this instance's graphical review, incl
 language: javascript
 input: {type: object, properties: {}, additionalProperties: false}
 tools:
-  - get_instance_state
+  - machine.instance.state.read
 ---
 export default async function (_input, tools) {
-  return tools.get_instance_state({key: 'project'})
+  return tools["machine.instance.state.read"]({key: 'project'})
 }

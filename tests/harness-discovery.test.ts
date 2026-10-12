@@ -118,35 +118,35 @@ test('adding a discovered agent activates its new dependency closure without reo
 test('native agent access is explicitly reviewed within the saved machine ceiling and retained conversations keep their grants', linux, async t => {
   const f = await fixture(t, new MemoryStore(), [], true)
   const ceiling = await f.owner.authority.read()
-  await f.owner.authority.select(ceiling.version, [...ceiling.permissions, 'read_text_file'])
+  await f.owner.authority.select(ceiling.version, [...ceiling.permissions, "computer.read_text"])
   await f.reopen()
   const initial = await f.review()
   assert.deepEqual(initial.access, [])
-  assert.ok(initial.tools?.some(tool => tool.id === 'read_text_file'))
-  assert.ok(!initial.permissions.includes('read_text_file'))
+  assert.ok(initial.tools?.some(tool => tool.id === "computer.read_text"))
+  assert.ok(!initial.permissions.includes("computer.read_text"))
   await assert.rejects(f.owner.discovery.send({action: 'review', candidate: initial.candidate, access: ['not-granted']}, signal()), /currently available tools/)
-  const review = readHarnessReview(await f.owner.discovery.send({action: 'review', candidate: initial.candidate, access: ['read_text_file']}, signal()))
-  assert.ok(review.permissions.includes('read_text_file'))
-  await assert.rejects(f.owner.discovery.send({action: 'add', candidate: review.candidate, review: initial.review, access: ['read_text_file']}, signal()), /review/i)
-  await f.owner.discovery.send({action: 'add', candidate: review.candidate, review: review.review, access: ['read_text_file']}, signal())
+  const review = readHarnessReview(await f.owner.discovery.send({action: 'review', candidate: initial.candidate, access: ["computer.read_text"]}, signal()))
+  assert.ok(review.permissions.includes("computer.read_text"))
+  await assert.rejects(f.owner.discovery.send({action: 'add', candidate: review.candidate, review: initial.review, access: ["computer.read_text"]}, signal()), /review/i)
+  await f.owner.discovery.send({action: 'add', candidate: review.candidate, review: review.review, access: ["computer.read_text"]}, signal())
   const before = f.owner.machine.selections.find(item => item.id === review.installation)!.preparation!
   const original = f.owner.machine.installations.find(item => item.root === before)!
-  assert.ok(original.installation.permissions.includes('read_text_file'))
+  assert.ok(original.installation.permissions.includes("computer.read_text"))
   const update = readHarnessReview(await f.owner.discovery.send({action: 'review-update', candidate: review.candidate, access: []}, signal()))
-  assert.ok(!update.permissions.includes('read_text_file'))
+  assert.ok(!update.permissions.includes("computer.read_text"))
   await f.owner.discovery.send({action: 'update', candidate: review.candidate, review: update.review, access: []}, signal())
   await f.reopen()
   const selected = f.owner.machine.selections.find(item => item.id === review.installation)!
   assert.notEqual(selected.preparation, before)
-  assert.ok(!f.owner.machine.installations.find(item => item.root === selected.preparation)!.installation.permissions.includes('read_text_file'))
+  assert.ok(!f.owner.machine.installations.find(item => item.root === selected.preparation)!.installation.permissions.includes("computer.read_text"))
   assert.ok(f.owner.machine.installations.find(item => item.root === before)!.available, 'Review does not rewrite accepted work')
   assert.deepEqual(await f.trace(), [], 'Review, permission changes and reconstruction do not submit a prompt')
 })
 
 test('an external conversation reads fresh machine facts through its captured Tool without widening permissions', linux, async t => {
   const f = await fixture(t, new MemoryStore(), [], true), review = await f.review()
-  assert.ok(review.permissions.includes('get_machine'))
-  assert.ok(!(await f.owner.authority.read()).permissions.includes('get_machine'), 'Review itself grants nothing')
+  assert.ok(review.permissions.includes("machine.catalog.read"))
+  assert.ok(!(await f.owner.authority.read()).permissions.includes("machine.catalog.read"), 'Review itself grants nothing')
   const receipt = await f.add(review) as {agent: string}
   const machine = f.owner.machine, agents = new Agents(machine, {limits: f.owner.assembly.limits}, clock)
   const id = await agents.open(receipt.agent), permissions = await f.owner.authority.read()
@@ -167,10 +167,10 @@ test('an external conversation reads fresh machine facts through its captured To
     assert.fail('External machine read did not complete')
   }
   assert.ok(!(await read(1)).some(row => row.id === 'fresh-resource'))
-  await f.owner.manager.select('fresh-resource', 0, {package: 'mcp', revision: '4', enabled: false, configuration: {}})
+  await f.owner.manager.select('fresh-resource', 0, {package: 'mcp', revision: '5', enabled: false, configuration: {}})
   assert.ok((await read(2)).some(row => row.id === 'fresh-resource'), 'Second question reads the selected configuration without reconnecting the agent')
   assert.deepEqual(await f.owner.authority.read(), permissions)
-  assert.ok((await f.trace()).filter(row => row.type === 'mcp-tools').every(row => row.names.includes('get_machine')))
+  assert.ok((await f.trace()).filter(row => row.type === 'mcp-tools').every(row => row.names.includes("machine.catalog.read")))
   assert.equal((await f.trace()).filter(row => row.type === 'prompt').length, 2)
   await machine.cancel(id)
 })
@@ -194,7 +194,7 @@ test('discovery and review remain inert; Add atomically selects existing owners 
   assert.ok(component)
   assert.equal(component.version, selected.version)
   assert.equal((await f.owner.authority.read()).version, selected.version, 'All three selections share one History acceptance')
-  assert.deepEqual(selected.connections, {'acp.session': component.id + '.converse'})
+  assert.deepEqual(selected.connections, {'acp.session': component.id + '.session'})
   assert.deepEqual(await f.trace(), [], 'Saving and listing never execute the discovered file')
   assert.equal((await f.scan()).candidates.find(item => item.id === review.candidate)!.installed, receipt.agent)
   await assert.rejects(f.add(review), /already been added/)
@@ -238,7 +238,7 @@ test('discovery and review remain inert; Add atomically selects existing owners 
 })
 
 test('a retained machine can review and add a harness without new UI operations in its initial catalog or grants', linux, async t => {
-  const missing = ['request_user_interaction', 'submit_user_interaction', 'request_user_terminal']
+  const missing = ["machine.user.request", "machine.user.respond", "machine.user.terminal"]
   const f = await fixture(t, new MemoryStore(), missing)
   const source = await f.owner.machine.state!.get('machine.configuration', 'source')
   const authority = await f.owner.authority.read()
@@ -247,7 +247,7 @@ test('a retained machine can review and add a harness without new UI operations 
   const review = await f.review()
   assert.deepEqual(await f.owner.authority.read(), authority, 'Review must not grant the advertised operations')
   assert.deepEqual(await f.owner.machine.state!.get('machine.configuration', 'source'), source)
-  for (const id of ['request_user_interaction', 'request_user_terminal']) {
+  for (const id of ["machine.user.request", "machine.user.terminal"]) {
     assert.ok(review.permissions.includes(id))
     assert.ok(f.owner.machine.targets.some(target => target.id === id))
   }
@@ -258,7 +258,7 @@ test('a retained machine can review and add a harness without new UI operations 
   await f.reopen()
   const agent = new Agents(f.owner.machine, {limits: f.owner.assembly.limits}, clock).list().find(agent => agent.id === receipt.agent)
   assert.equal(agent?.available, true, JSON.stringify(new Agents(f.owner.machine, {limits: f.owner.assembly.limits}, clock).pending()))
-  for (const id of ['request_user_interaction', 'request_user_terminal']) assert.ok((await f.owner.authority.read()).permissions.includes(id))
+  for (const id of ["machine.user.request", "machine.user.terminal"]) assert.ok((await f.owner.authority.read()).permissions.includes(id))
   assert.deepEqual(await f.owner.machine.state!.get('machine.configuration', 'source'), source)
 })
 
@@ -287,7 +287,7 @@ test('a failed refresh preserves the age of retained harness observations', linu
 test('changed native bytes and changed host authority invalidate an Add without partial selection', linux, async t => {
   const f = await fixture(t), review = await f.review()
   const grants = await f.owner.authority.read()
-  await f.owner.authority.select(grants.version, ['read_call'])
+  await f.owner.authority.select(grants.version, ["machine.call.read"])
   await assert.rejects(f.add(review), /review|stale/)
   assert.equal((await f.owner.manager.list()).some(item => item.selection?.package.id === 'harness'), false)
   assert.deepEqual(f.owner.machine.selections, [])
@@ -376,28 +376,27 @@ test('runtime update review refuses changed bytes or revoked access without repl
   await f.scan()
   const current = readHarnessReview(await f.owner.discovery.send({action: 'review-update', candidate: added.candidate}, signal()))
   const authority = await f.owner.authority.read()
-  await f.owner.authority.select(authority.version, authority.permissions.filter(item => item !== 'send_call'))
+  await f.owner.authority.select(authority.version, authority.permissions.filter(item => item !== "machine.call.send"))
   await assert.rejects(f.owner.discovery.send({action: 'update', candidate: added.candidate, review: current.review}, signal()), /no longer granted/)
   assert.deepEqual(f.owner.machine.selections, before)
   assert.deepEqual(await f.owner.manager.list(), components)
   assert.deepEqual(await f.trace(), [])
 })
 
-for (const version of ['1','2','3','4','5','6','7']) test(`reviewed version-${version} presentation upgrade preserves the old preparation and never silently restores revoked access`, linux, async t => {
+for (const version of ['1','2','3','4','5','6','7','8','9']) test(`reviewed version-${version} presentation upgrade preserves the original preparation and never silently restores revoked access`, linux, async t => {
   const f = await fixture(t), added = await f.review()
   await f.add(added); await f.reopen()
   const selected = f.owner.machine.selections[0]!, prepared = f.owner.machine.installations.find(item => item.root === selected.preparation)!
-  const presentation = ['show_ui', 'send_instance_input', 'get_instance_context', 'get_instance_state', 'set_instance_state']
-  const prior = (id: string) => id!=='get_machine' && id!=='get_instance_context' && (version!=='1' || !presentation.includes(id))
+  const presentation = ["machine.ui.publish", "machine.instance.send", "machine.instance.read", "machine.instance.state.read", "machine.instance.state.write"]
+  const prior = (id: string) => id!=="machine.catalog.read" && id!=="machine.instance.read" && (version!=='1' || !presentation.includes(id))
   const connection = prepared.installation.connections!['acp.session']!
-  const predecessor = connection.replace(/\.converse$/, '.delegate')
-  const permissions = prepared.installation.permissions.filter(prior).map(id => id === connection ? predecessor : id)
+  const permissions = prepared.installation.permissions.filter(prior)
   const source = await readFile(new URL('./fixtures/acp-delegated-conversation.md', import.meta.url), 'utf8')
   const ceiling = await f.owner.authority.read()
-  await f.owner.authority.select(ceiling.version, ceiling.permissions.filter(prior).map(id => id === connection ? predecessor : id))
+  await f.owner.authority.select(ceiling.version, ceiling.permissions.filter(prior))
   await f.reopen()
   const original = await f.owner.machine.prepare(packageBundle(buildComposition([{path:'conversation.md',content:source}], 'conversation', [], ['acp.session', ...permissions]),
-    {name:prepared.package!.name, version}, prepared.package!.agents), permissions, {'acp.session': predecessor})
+    {name:prepared.package!.name, version}, prepared.package!.agents), permissions, {'acp.session': connection})
   await f.owner.machine.selectInstallation(selected.id, selected.version, original)
   await f.reopen()
   const agents = new Agents(f.owner.machine, {limits:f.owner.assembly.limits}, clock)
@@ -407,14 +406,13 @@ for (const version of ['1','2','3','4','5','6','7']) test(`reviewed version-${ve
   const before = await f.owner.authority.read()
   const review = readHarnessReview(await f.owner.discovery.send({action:'review-update', candidate:candidate.id}, signal()))
   assert.deepEqual(await f.owner.authority.read(), before, 'Review itself grants nothing')
-  for(const id of [...presentation, 'get_machine'])assert.ok(review.permissions.includes(id))
+  for(const id of [...presentation, "machine.catalog.read"])assert.ok(review.permissions.includes(id))
   assert.ok(review.permissions.includes(connection), 'File delivery is an explicit reviewed grant')
-  assert.ok(!review.permissions.includes(predecessor))
   await f.owner.discovery.send({action:'update', candidate:candidate.id, review:review.review}, signal())
   await f.reopen()
   const next = f.owner.machine.selections.find(item => item.id === selected.id)!
   assert.notEqual(next.preparation, original)
-  assert.equal(f.owner.machine.installations.find(item => item.root === next.preparation)?.package?.version, '9')
+  assert.equal(f.owner.machine.installations.find(item => item.root === next.preparation)?.package?.version, '10')
   assert.deepEqual(f.owner.machine.installations.find(item => item.root === next.preparation)?.installation.connections,
     {'acp.session': connection}, 'The new selection must use the file-capable binding')
   assert.deepEqual(f.owner.machine.inspect(instance).target, target)
@@ -443,7 +441,7 @@ for(const format of ['json-render','a2ui']) test(`discovered native agent publis
   const observed = (await f.trace()).find(item=>item.type==='catalog-ui')
   const records = await f.owner.machine.read(id,0,128)
   assert.ok(records.records.some(record=>JSON.stringify(record.content).includes(observed.source.surface)))
-  const publications = f.owner.machine.inspect(id).calls.filter(call=>call.target?.id==='show_ui')
+  const publications = f.owner.machine.inspect(id).calls.filter(call=>call.target?.id==="machine.ui.publish")
   assert.equal(publications.length,1);assert.equal(publications[0]!.outcome?.status,'completed')
   assert.ok(f.owner.machine.inspect(id).calls.some(call=>call.target?.definition.name==='load'))
   await f.reopen();await running.catch(()=>{})
@@ -462,8 +460,8 @@ for(const format of ['json-render','a2ui']) test(`discovered native agent publis
   const refused=await ui.send!({...request,requestId:'second-native-form-action'},signal()) as {refused:string}
   assert.match(refused.refused,/allowance|exhaust|uses/i)
   await f.owner.machine.send(id,{id:'large-permission',content:'permission-large'})
-  await wait(async()=>f.owner.machine.inspect(id).calls.some(call=>call.target?.id==='request_user_interaction' && call.outcome?.status==='completed'))
-  const approval=f.owner.machine.inspect(id).calls.find(call=>call.target?.id==='request_user_interaction')!
+  await wait(async()=>f.owner.machine.inspect(id).calls.some(call=>call.target?.id==="machine.user.request" && call.outcome?.status==='completed'))
+  const approval=f.owner.machine.inspect(id).calls.find(call=>call.target?.id==="machine.user.request")!
   const question=await f.owner.machine.value(approval.args!) as {details:string;fields:{choices:{value:string;label:string}[]}[]}
   assert.ok(question.details.length>2000)
   assert.equal(JSON.parse(question.details).rawInput.content,'Exact proposed content: '+'🍓'.repeat(1500)+' end-of-operation')

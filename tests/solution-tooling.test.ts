@@ -63,8 +63,8 @@ test('a solution delivers its MCP helper and dependency through exact packages, 
   const directory = await mkdtemp(join(tmpdir(), 'berry-solution-tooling-')), workspace = join(directory, 'workspace'), state = join(directory, 'state.sqlite')
   await mkdir(workspace)
   const declaration = join(directory, 'assembly.yaml')
-  await writeFile(declaration, stringify({capabilities: ['word-count'], packages: {"berry/local-computer": {version: "2"}}, entry: null,
-    permissions: ['word-count'], limits: {calls: 8, steps: 16, concurrency: 2, timeout: 15000}}))
+  await writeFile(declaration, stringify({capabilities: ['machine.state.read'], packages: {"berry/local-computer": {version: "2"}}, entry: null,
+    permissions: ['machine.state.read'], limits: {calls: 8, steps: 16, concurrency: 2, timeout: 15000}}))
   const assembly = await buildAssembly(declaration)
   const open = async () => {
     const host = await new HostComponents({workspace, state, environment: {}}, undefined, assemblyConfiguration(assembly)).open()

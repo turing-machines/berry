@@ -22,7 +22,7 @@ document.querySelector('#save').onclick=async()=>{try{
  output.textContent=JSON.stringify(result);window.lastResult=result;
 }catch(error){output.textContent=error.message}};
 document.querySelector('#deny').onclick=async()=>{try{
- output.textContent=JSON.stringify(await app.callServerTool({name:'set_state',arguments:{key:'escape',value:true,version:0}}));
+ output.textContent=JSON.stringify(await app.callServerTool({name:'machine.state.write',arguments:{key:'escape',value:true,version:0}}));
 }catch(error){output.textContent=error.message}};
 </script></html>`
 export async function mcpAppFixture(){
@@ -31,8 +31,8 @@ export async function mcpAppFixture(){
   const resources=[{uri:'file:///app.json',mimeType:'application/json',blob:Buffer.from(JSON.stringify({resourceUri:'ui://notes/index.html',toolInput:{arguments:{note:'initial data'}},toolResult:{content:[{type:'text',text:'Initial tool data'}],structuredContent:{note:'initial data'}}})).toString('base64')},{uri:'ui://notes/index.html',mimeType:'text/html;profile=mcp-app',blob:Buffer.from(appHTML).toString('base64')},
     {uri:'ui://notes/sdk.js',mimeType:'application/javascript',blob:readFileSync(new URL('../../clients/app/node_modules/@modelcontextprotocol/ext-apps/dist/src/app-with-deps.js',import.meta.url)).toString('base64')}]
   const config={...f.configuration,title:'MCP notes',format:'mcp-app',index:'file:///app.json',actions:[f.configuration.actions[0]!]}
-  const root=await f.machine.prepare(buildComposition(sources,'save',['read_notes'],['get_state','set_state'],[],resources,
-    [{name:'notes',title:config.title,fallback:config.fallback,format:'mcp-app',index:config.index,entry:'save',actions:config.actions.map(({root,...action})=>action)}]),['get_state','set_state'])
+  const root=await f.machine.prepare(buildComposition(sources,'save',['read_notes'],["machine.state.read","machine.state.write"],[],resources,
+    [{name:'notes',title:config.title,fallback:config.fallback,format:'mcp-app',index:config.index,entry:'save',actions:config.actions.map(({root,...action})=>action)}]),["machine.state.read","machine.state.write"])
   const publish=async()=>{
     const source=await f.ui.launch(root,'notes','mcp-notes')
     const executionId=await f.machine.start('publisher',[source],f.entry.permissions,{calls:16,steps:48,concurrency:1,deadline:f.clock.now()+30000})

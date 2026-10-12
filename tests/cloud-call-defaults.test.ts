@@ -97,7 +97,7 @@ test('fresh default keeps voice inert until ordinary sign-in and separate exact 
   await f.account().send({action: 'select-server', version: account.server.version, origin: peer.origin}, signal())
   await f.close(); opened = await f.open(bytes)
   const permissions = new MachinePermissions(opened.machine.state!), before = await permissions.read()
-  assert.ok(before.permissions.includes('webrtc-audio.open_audio') && before.permissions.includes('cancel_call'))
+  assert.ok(before.permissions.includes('webrtc-audio.open_audio') && before.permissions.includes("machine.call.cancel"))
   assert.ok(!before.permissions.some(id => id.includes(live.revision.slice(7))))
   const signed = await f.account().send({action: 'signin', email: peer.email, password: peer.state.password}, signal()) as any
   assert.equal(signed.phase, 'connected', JSON.stringify({message: signed.message, feedback: signed.feedback, errors: peer.state.errors,
@@ -126,7 +126,7 @@ test('fresh default keeps voice inert until ordinary sign-in and separate exact 
     const api = f.client(await server.listen(), token)
     const proposal = await reviewPendingAgent(api, {installation: pending.selection.id, version: pending.selection.version}, signal())
     assert.ok(proposal.prepared && proposal.review)
-    assert.deepEqual(proposal.prepared.installation.permissions, ['webrtc-audio.open_audio', 'read_call', 'send_call', 'cancel_call', voice.descriptor.connection].sort())
+    assert.deepEqual(proposal.prepared.installation.permissions, ['webrtc-audio.open_audio', "machine.call.read", "machine.call.send", "machine.call.cancel", voice.descriptor.connection].sort())
     assert.deepEqual(opened.machine.selections.find(item => item.id === pending.selection.id), pending.selection, 'Review prepares but does not select or launch')
     assert.equal(await pendingAgentSetupStatus(api, proposal, signal()), 'pending')
     await api.applyInstallation(proposal.selection.id, proposal.selection.version, proposal.prepared.root, proposal.review.review, signal())
@@ -148,7 +148,7 @@ test('fresh voice defaults never add selections, authority or limits to an exist
   const f = await fixture(t), current = parse(await readFile(resolve('assemblies/assistant/machine.yaml'), 'utf8'))
   const oldLimits = {calls: 1024, steps: 3072, concurrency: 2, timeout: 86400000}
   const predecessor = {...current, limits: oldLimits,
-    // cancel_call is also a Builder capability; only voice-specific authority
+    // machine.call.cancel is also a Builder capability; only voice-specific authority
     // is absent here. Reopening still must retain the entire original grant set.
     permissions: current.permissions.filter((id: string) => id !== 'webrtc-audio.open_audio'),
     capabilities: current.capabilities.filter((id: string) => id !== 'webrtc-audio.open_audio'),

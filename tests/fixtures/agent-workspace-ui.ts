@@ -11,6 +11,7 @@ export async function agentWorkspaceUI(page: Page, expect: typeof Expect, finish
   await composer.press('Enter')
   const feed = main.getByTestId('conversation-history')
   const chip = feed.frameLocator('iframe[title="Site workshop"]').getByTestId('catalog-reference')
+  await chip.waitFor({state: 'visible'})
   await expect(chip).toContainText('Site workshop')
   await expect(chip).toContainText('Create the cinematic website')
   await expect(page.getByTestId('related-work')).toHaveCount(0)

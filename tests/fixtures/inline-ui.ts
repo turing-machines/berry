@@ -32,7 +32,7 @@ export async function inlineUIFixture(code: CodeRuntime & {close(): Promise<void
     else message={role:'assistant',content:'Here is an interactive note form.',tool_calls:[{id:'make-form',type:'function',function:{name:'form',arguments:'{"input":"{}"}'}}]}
     return Response.json({choices:[{message,finish_reason:message.tool_calls?'tool_calls':'stop'}],usage:{prompt_tokens:30,completion_tokens:15}})
   },['openrouter-haiku'])
-  const grants=['openrouter-haiku','show_ui','get_state','set_state']
+  const grants=['openrouter-haiku',"machine.ui.publish","machine.state.read","machine.state.write"]
   let ui!:UIHost
   const machine=await compose(new MemoryStore(),machine=>{
     ui=new UIHost(machine,clock,[htmlRenderer,a2uiRenderer])
@@ -56,8 +56,8 @@ export async function inlineUIFixture(code: CodeRuntime & {close(): Promise<void
   };
   </script></body></html>`
   const publication={title:'Conversation form',fallback:'Add a note and save it in the machine.',format:'html',document,
-    actions:[{name:'load',tool:'get_state',uses:8,limits:{calls:1,steps:3,concurrency:1,timeout:30000}},
-      {name:'save',tool:'set_state',uses:8,limits:{calls:1,steps:3,concurrency:1,timeout:30000}}]}
+    actions:[{name:'load',tool:"machine.state.read",uses:8,limits:{calls:1,steps:3,concurrency:1,timeout:30000}},
+      {name:'save',tool:"machine.state.write",uses:8,limits:{calls:1,steps:3,concurrency:1,timeout:30000}}]}
   const sources=[{path:'main.md',content:`---
 name: inline
 description: Inline form conversation.
@@ -73,13 +73,13 @@ description: Publish an interactive conversation component.
 language: javascript
 input: {type: object}
 output: {type: object}
-tools: [show_ui: {output: true}, get_state, set_state]
+tools: [machine.ui.publish: {output: true}, machine.state.read, machine.state.write]
 port: {input: false, output: true, limits: {messages: 8, bytes: 65536, pending: 1}}
 ---
 export default async (_, tools) => {
-  return tools.show_ui(${JSON.stringify(publication)});
+  return tools["machine.ui.publish"](${JSON.stringify(publication)});
 }`}]
-  const chatRoot=await machine.prepare(packageBundle(buildComposition(sources,'inline',[],['show_ui','get_state','set_state']), {name:'test/inline',version:'1'}, {inline:{title:'Inline form',description:'Conversation with an interactive form',entry:'inline'}}),grants)
+  const chatRoot=await machine.prepare(packageBundle(buildComposition(sources,'inline',[],["machine.ui.publish","machine.state.read","machine.state.write"]), {name:'test/inline',version:'1'}, {inline:{title:'Inline form',description:'Conversation with an interactive form',entry:'inline'}}),grants)
   const entry=machine.installations.find(item=>item.root===chatRoot)!.installation.exports[0]!
   await machine.selectInstallation('inline',0,chatRoot)
   const limits={calls:40,steps:128,concurrency:2,timeout:180000}

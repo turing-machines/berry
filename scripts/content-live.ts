@@ -44,7 +44,7 @@ try {
     const workspace = new Workspace(directory)
     const tools = new Development(developmentAccess(machine), grants, { calls: 12, steps: 24, concurrency: 2, timeout: 60000 },
       new SystemClock(), undefined, workspaceBuildInput(workspace)).bindings
-    const build = tools.find(tool => tool.id === 'build_agent')!
+    const build = tools.find(tool => tool.id === "machine.package.build")!
     assert.ok('tool' in build)
     writeFileSync(join(directory, 'main.md'), readFileSync('bundles/loading/main.md', 'utf8').replace('max_output_tokens: 512', 'max_output_tokens: 4096'))
     writeFileSync(join(directory, 'package.yaml'), stringify({exports: ['report_assistant'],

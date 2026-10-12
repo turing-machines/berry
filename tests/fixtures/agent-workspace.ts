@@ -25,7 +25,7 @@ export async function agentWorkspaceFixture() {
   const clock = new SystemClock(), held = Promise.withResolvers<void>()
   let notices = 0, starts = 0, communication!: Communication, ui!: UIHost
   const grants = [...communicationNames, 'hold']
-  const guideGrants = [...grants, 'show_ui']
+  const guideGrants = [...grants, "machine.ui.publish"]
   const memory = new Memory()
   const file = await retainFile(async value => memory.put(value), (async function* () {yield Buffer.from('Workspace file.')})(),
     {mediaType: 'text/plain', filename: 'workspace.txt'})
@@ -45,9 +45,9 @@ export async function agentWorkspaceFixture() {
       if (result) {
         const receipt = result.outcome.content
         if (isObject(receipt) && typeof receipt.executionId === 'string') return {state: {peer: receipt.executionId},
-          consume: [result.id], calls: [{target: 'subscribe_execution', args: {execution: receipt.executionId, output: true, settled: true, messages: 1,
+          consume: [result.id], calls: [{target: "machine.execution.subscribe", args: {execution: receipt.executionId, output: true, settled: true, messages: 1,
             filter: {type: 'object', properties: {type: {const: 'response.completed'}}, required: ['type']}}},
-            {target: 'show_ui', output: true, args: chip('Site workshop', 'Create the cinematic website', {kind: 'instance', id: saved.peer ?? receipt.executionId})}],
+            {target: "machine.ui.publish", output: true, args: chip('Site workshop', 'Create the cinematic website', {kind: 'instance', id: saved.peer ?? receipt.executionId})}],
           updates: [response(result.id, 'Delegated. Open the linked workspace to follow progress.')]}
         return {state: saved, consume: [result.id], calls: [], ...(messages.length ? {again: true} : {wait: true})}
       }
@@ -60,7 +60,7 @@ export async function agentWorkspaceFixture() {
       }
       const again = message.content === 'Continue website' && typeof saved.peer === 'string'
       if (message.content === 'Delegate website' || again) return {state: saved, consume: [], consumeMessages: [message.id],
-        calls: [{target: again ? 'send_message' : 'start_execution', args: again
+        calls: [{target: again ? "machine.execution.send" : "machine.execution.start", args: again
           ? {execution: saved.peer!, instance: true, content: 'Revise the website'}
           : {target: agentId('maker', 'maker'), input: 'Create the cinematic website'}}]}
       if (message.content === 'Show media') return {state: saved, consume: [], consumeMessages: [message.id],calls: [],wait:true,

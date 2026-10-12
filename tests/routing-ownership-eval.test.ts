@@ -6,7 +6,7 @@ const fixture = () => {
   const call = (id: string, name: string, childId: string | null = null) => ({id, childId,
     target: {definition: {name}}, outcome: {status: 'completed', content: {executionId: 'recipient'}}})
   const original = call('original', 'route_request', 'route'), repeated = call('repeated', 'route_request', 'observation')
-  const choice = call('choice', 'route_choice'), delivery = call('delivery', 'start_execution'), read = call('read', 'get_context')
+  const choice = call('choice', 'route_choice'), delivery = call('delivery', "machine.execution.start"), read = call('read', "machine.context.read")
   const executions = [{id: 'caller', calls: [original, repeated]}, {id: 'route', calls: [choice, delivery]}, {id: 'observation', calls: [read]}]
   return {call, repeated, executions, calls: executions.flatMap(item => item.calls)}
 }
@@ -23,7 +23,7 @@ test('routing grade rejects a changed repeated receipt', () => {
   assert.throws(() => assertRoutingOwnership(f.executions, f.calls), /original exact receipt/)
 })
 test('routing grade rejects a second delivery even when its destination is unchanged', () => {
-  const f = fixture(), delivery = f.call('delivery-again', 'send_message')
+  const f = fixture(), delivery = f.call('delivery-again', "machine.execution.send")
   f.executions[2]!.calls.push(delivery); f.calls.push(delivery)
   assert.throws(() => assertRoutingOwnership(f.executions, f.calls), /One original delivery/)
 })

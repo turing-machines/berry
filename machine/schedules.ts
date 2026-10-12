@@ -7,7 +7,7 @@ import {InvocationAccess, readInvocationAuthority, type InvocationAuthority, typ
 import {Logger} from '../utils/log.ts'
 
 export const scheduleDefinition: ToolDefinition = {
-  name: 'create_schedule', description: 'Schedule bounded work from an installed public export. Each occurrence has a durable receipt. Overlapping work is skipped; pause stops future occurrences without cancelling accepted work. Idle waiting uses no model. A host must be running to deliver occurrences.',
+  name: "machine.schedule.create", description: 'Schedule bounded work from an installed public export. Each occurrence has a durable receipt. Overlapping work is skipped; pause stops future occurrences without cancelling accepted work. Idle waiting uses no model. A host must be running to deliver occurrences.',
   input: {type: 'object', properties: {
     name: {type: 'string', description: 'Nonempty user-facing schedule name, at most 128 characters. The returned schedule ID, not this label, identifies it for inspection or pause.'}, root: {type: 'string', description: 'Exact available prepared root exporting the scheduled routine. Copy it from preparation; a content root or filesystem path does not identify the accepted binding.'}, entry: {type: 'string', description: 'Exact public export name in that prepared root.'}, input: {description: 'Exact JSON input passed to every occurrence. It must match the selected export schema; no automatic interpolation or per-occurrence rewriting is performed.'},
     start: {type: 'integer', minimum: 0, description: 'First occurrence as Unix time in milliseconds.'},

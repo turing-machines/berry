@@ -95,7 +95,9 @@ test('a deterministic conversation uses ordinary Agents, frozen tools, ports and
   await machine.send(id, {id: 'two', content: 'Second'})
   await wait(2)
   assert.deepEqual(effects, ['First', 'Second'])
-  assert.deepEqual(machine.inspect(id).permissions, ['echo'])
+  const reader = machine.installations.find(item => item.root === prepared)!.installation.bindings.find(item => item.definition.name === 'load_tool')!
+  assert.deepEqual(machine.inspect(id).permissions, ['echo', reader.id].sort())
+  assert.deepEqual(effects, ['First', 'Second'], 'Exposing the captured reader performs no effects')
   assert.equal((await agents.instances()).items.length, 1)
   assert.equal((await machine.read(id)).records.filter(item => item.direction === 'output').length, 2)
   await machine.cancel(id)

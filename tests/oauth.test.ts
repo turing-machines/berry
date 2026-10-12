@@ -303,26 +303,27 @@ test('two ACP conversations reuse a connected OAuth service through captured Ber
   const profiles = [{id: 'controlled', title: 'Independent ACP peer', commands: {linux: ['controlled-acp']}, args: []}]
   const discovered = await discoverRuntimes(profiles, scope, signal())
   const runtime = await inspectRuntime(discovered.candidates[0]!, scope, profiles, signal())
-  const config = readACPConfiguration({runtime, cwd: workspace.root, home, seconds: 30})
+  const config = readACPConfiguration({runtime, cwd: workspace.root, home, seconds: 30,
+    session: {interaction: true, authentication: true, workspace: true, tools: true, attachments: true}})
   const computer = new LocalComputerResource('computer', {PATH: process.env.PATH!}, clock, undefined, undefined, join(f.directory, 'owners'), workspace)
-  const permissions = ['acp.converse', 'creative.mcp', 'read_call', 'send_call', 'cancel_call', 'request_user_input', 'request_user_interaction', 'request_user_terminal', 'unpublish_ui',
-    'show_ui', 'get_instance_context', 'send_instance_input', 'get_instance_state', 'set_instance_state', 'get_machine']
+  const permissions = ['acp.session', 'creative.mcp', "machine.call.read", "machine.call.send", "machine.call.cancel", "machine.user.request", "machine.user.terminal", "machine.ui.unpublish",
+    "machine.ui.publish", "machine.instance.read", "machine.instance.send", "machine.instance.state.read", "machine.instance.state.write", "machine.catalog.read"]
   let resource!: ACPResource, ui!: UIHost
   const runs: Promise<unknown>[] = []
   const machine = await compose(new MemoryStore(), machine => {
     resource = new ACPResource('acp', computer, config, workspace.root, machine.state!, undefined, clock, workspace, machine.retain.bind(machine))
     ui = new UIHost(machine, clock)
-    return [resource.conversationBinding, connections.scope('creative.mcp', ['remote']),
+    return [resource.sessionBinding, connections.scope('creative.mcp', ['remote']),
       machineTool(machine, {host: {platform: 'linux', architecture: 'x64', mode: 'local'}, environment: new Map(), components: async () => [], observations: () => [], harnesses: async () => undefined, now: () => clock.now()}),
       ...new Communication(machine, clock, permissions).bindings, ...ui.bindings, ...instanceTools(machine, ui.instanceScope)]
   }, 8, {clock, load: compositionLoader(new ModelCatalog([]), permissions, code)})
   t.after(async () => {await machine.close(); await resource.close(); await Promise.allSettled(runs); await ui.close(); await connections.close(); await computer.close(); await workspace.close(); await code.close()})
   const sources = await Promise.all(['conversation', 'call_tool'].map(async name => ({path: name + '.md', content: await readFile(new URL('../bundles/acp/' + name + '.md', import.meta.url), 'utf8')})))
-  const packageBytes = packageBundle(buildComposition(sources, 'conversation', [], permissions.filter(id => id !== 'creative.mcp' && id !== 'acp.converse').concat('acp.session')),
+  const packageBytes = packageBundle(buildComposition(sources, 'conversation', [], permissions.filter(id => id !== 'creative.mcp' && id !== 'acp.session').concat('acp.session')),
     {name: 'test/connected-harness', version: '1'}, {conversation: {entry: 'conversation', title: 'Connected harness', description: 'Controlled OAuth witness'}})
   for (const name of ['alpha', 'beta', 'ungranted']) {
     const granted = permissions.filter(id => name !== 'ungranted' || id !== 'creative.mcp')
-    const root = await machine.prepare(packageBytes, granted, {'acp.session': 'acp.converse'})
+    const root = await machine.prepare(packageBytes, granted, {'acp.session': 'acp.session'})
     await machine.selectInstallation(name, 0, root)
   }
   const agents = new Agents(machine, {limits: {calls: 128, steps: 1024, concurrency: 4, timeout: 45000}}, clock)

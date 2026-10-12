@@ -17,6 +17,7 @@ import {buildComposition} from '../native/build.ts'
 import {Site} from '../server/site.ts'
 import type {ComponentSnapshot} from '../machine/components.ts'
 import type {SecretsSnapshot} from '../machine/secrets.ts'
+import {testLog} from './diagnostics.ts'
 
 function rewritePackage(bytes: Uint8Array, edit: (source: string) => string): Uint8Array {
   const bundle = importBundle(bytes), revised = new Memory(), rewritten = new Map<string, string>()
@@ -83,7 +84,7 @@ test('a scoped site seeks only the selected retained file chunks and denies othe
 for (const computer of [true, false]) test(`the actual solution review preserves earlier drivers and restores without inference: prior Computer ${computer}`, {timeout: 60000}, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-video-review-')), workspace = join(directory, 'workspace'), state = join(directory, 'machine.sqlite')
   await mkdir(workspace)
-  const grants = ['get_instance_state', 'set_instance_state', 'inspect_services', 'replace_service', 'video.review']
+  const grants = ["machine.instance.state.read", "machine.instance.state.write", "machine.service.inspect", "machine.service.replace", 'video.review']
   const declaration = join(directory, 'assembly.yaml')
   await writeFile(declaration, stringify({entry: null, capabilities: grants.filter(id => !id.startsWith('video.')),
     packages: {'berry/vault': {version: '1'}, ...(computer ? {'berry/local-computer': {version: '2'}} : {})}, permissions: grants.filter(id => !id.startsWith('video.')),
@@ -91,7 +92,8 @@ for (const computer of [true, false]) test(`the actual solution review preserves
   const assembly = await buildAssembly(declaration)
   const open = async () => {
     const host = await new HostComponents({workspace, state, environment: {}}, undefined, assemblyConfiguration(assembly)).open()
-    try {return {host, ...await openAssembly(new FileStore(state), assembly, host, {}, async () => {throw new Error('Unexpected model request')}, host.code)}}
+    try {return {host, ...await openAssembly(new FileStore(state), assembly, host, {}, async () => {throw new Error('Unexpected model request')}, host.code,
+      undefined, undefined, undefined, testLog())}}
     catch (error) {await host.close(); throw error}
   }
   let owner = await open()
@@ -100,9 +102,9 @@ for (const computer of [true, false]) test(`the actual solution review preserves
   const channel = (name: string) => owner.host.channels(owner.machine).find(channel => channel.name === name)!
   const reopen = async () => {await owner.host.close(); await owner.machine.close(); owner = await open()}
   const predecessor = await owner.machine.prepare(buildComposition([{path: 'replace.md', content:
-    '---\nname: replace\ndescription: Replace through the original accepted driver set.\nlanguage: javascript\ntools: [replace_service]\n---\nexport default (input, tools) => tools.replace_service(input)'}], 'replace', [], ['replace_service']), ['replace_service'])
+    "---\nname: replace\ndescription: Replace through the original accepted driver set.\nlanguage: javascript\ntools: [machine.service.replace]\n---\nexport default (input, tools) => tools[\"machine.service.replace\"](input)"}], 'replace', [], ["machine.service.replace"]), ["machine.service.replace"])
   const original = owner.machine.installations.find(item => item.root === predecessor)!.installation
-  if (!computer) await channel('components').send({id: 'computer', version: 0, selection: {package: 'computer', revision: '2', enabled: true}}, signal())
+  if (!computer) await channel('components').send({id: 'computer', version: 0, selection: {package: 'computer', revision: '3', enabled: true}}, signal())
   const secrets = await channel('secrets').read(signal()) as SecretsSnapshot, vault = secrets.stores.find(store => store.id === 'vault')!
   await channel('secrets').send({action: 'create', store: vault.id, identity: vault.identity, revision: vault.revision,
     name: 'unused-video-test', value: 'controlled-unused', uses: ['video:video-tools'], hint: 'Unused isolated review credential'}, signal())
@@ -121,25 +123,28 @@ for (const computer of [true, false]) test(`the actual solution review preserves
   const file = (await retainFile(value => owner.machine.retain(value), (async function* () {yield Buffer.from('retained-controlled-mp4')})(), {mediaType: 'video/mp4', filename: 'film.mp4'})).file
   const project = {plan: {title: '</script><img src=x onerror=alert(1)>'}, edits: [{file, seconds: 47}], shots: [{file, seconds: 7, caption: 'Source'}],
     reviews: [{verdict: 'revise', observations: 'Controlled remaining defect'}]}
-  const consumer = buildComposition([{path: 'open_review.md', content: await readFile(new URL('./fixtures/legacy-video-review.md', import.meta.url), 'utf8')},
+  const consumer = buildComposition([{path: 'open_review.md', content: await readFile(new URL('./fixtures/media-review.md', import.meta.url), 'utf8')},
     {path: 'witness.md', content: `---
 name: witness
 description: Exercise the authored review through ordinary instance State and Services.
 language: javascript
-tools: [set_instance_state, get_instance_state, open_review]
+tools: [machine.instance.state.write, machine.instance.state.read, open_review]
 ---
 export default async function (input, tools) {
-  const saved = await tools.set_instance_state({key: 'project', version: 0, value: input});
+  const saved = await tools["machine.instance.state.write"]({key: 'project', version: 0, value: input});
   const first = await tools.open_review({});
   const same = await tools.open_review({});
   input.edits.push({...input.edits[0], seconds: 46});
-  await tools.set_instance_state({key: 'project', version: saved.version, value: input});
+  await tools["machine.instance.state.write"]({key: 'project', version: saved.version, value: input});
   const next = await tools.open_review({});
   return {first, same, next};
 }`}], 'witness', [], grants)
   const prepared = await owner.machine.prepare(consumer, grants)
   const id = await owner.machine.invoke(prepared, 'witness', project, {calls: 64, steps: 128, concurrency: 2, deadline: Date.now() + 30000})
   const outcome = await owner.machine.run(id)
+  if (outcome.status !== 'completed') t.diagnostic(JSON.stringify({computer, outcome,
+    calls: owner.machine.inspect(id).calls.map(call => ({id: call.id, target: call.target?.id, outcome: call.outcome})),
+    services: await channel('services').read(signal())}))
   assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
   const result = outcome.content as any
   assert.equal(result.first.id, result.same.id, 'Opening unchanged work reuses its original service')

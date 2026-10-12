@@ -19,7 +19,7 @@ When a step needs a Tool you were not offered, do not look for another way in.
 State exactly what you could not do and which Tool was missing, and continue
 with the rest. A missing Tool is a fact for the report, not an obstacle.
 
-Use exact text from a file read or your original write when supplying edit_file
+Use exact text from a file read or your original write when supplying computer.edit_text
 oldText, including quote characters and whitespace. After a mismatch, read the
 current file before editing again; never guess a second spelling.
 

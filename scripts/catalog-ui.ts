@@ -23,7 +23,7 @@ try{
   assert.equal(status,0)
   const record=await fixture.machine.state!.get('user','catalog-record')
   assert.ok(record.version>0)
-  assert.equal(fixture.machine.executions.flatMap(execution=>fixture.machine.inspect(execution.id).calls).filter(call=>call.target?.definition.name==='set_state').length,1,'Lost acknowledgement and restart do not repeat the effect')
+  assert.equal(fixture.machine.executions.flatMap(execution=>fixture.machine.inspect(execution.id).calls).filter(call=>call.target?.definition.name==="machine.state.write").length,1,'Lost acknowledgement and restart do not repeat the effect')
   assert.deepEqual(record.value,{note:'one retained event'})
   assert.equal(fixture.machine.installations.length,0)
   assert.equal(fixture.machine.executions.length,2)

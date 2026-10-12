@@ -32,7 +32,7 @@ export default scenario({id:'interaction-interruption',version:'1',boundary:'api
     assert.ok(Number(budget)>0&&Number(budget)<=1)
     const clock=new SystemClock(),code=new JavaScript(),work=Promise.withResolvers<void>(),status=Promise.withResolvers<void>()
     const connections=[modelDefaults.generation.stream,modelDefaults.generation.request]
-    const grants=[...connections,'render_clip','inspect_progress','get_context']
+    const grants=[...connections,'render_clip','inspect_progress',"machine.context.read"]
     let native!:CompositionLoader,usage!:Usage,communication!:Communication,rendering=false,reading=false,dispatches=0,count=0
     const requests:{model:string;status:number}[]=[]
     const load:CompositionLoader=(...args)=>native(...args)

@@ -16,8 +16,8 @@ import type {Account} from '../../server/account.ts'
 export default async function run(session: DesktopSession) {
   await session.connectLocal()
   const {signal, expect} = session
-  const grants = ['start_service']
-  const source = `---\nname: reset_service\ndescription: Finite reset cleanup witness.\nlanguage: javascript\ninput: {type: object}\noutput: {type: object}\ntools: [start_service]\n---\nexport default (input, tools) => tools.start_service(input)`
+  const grants = ["machine.service.start"]
+  const source = `---\nname: reset_service\ndescription: Finite reset cleanup witness.\nlanguage: javascript\ninput: {type: object}\noutput: {type: object}\ntools: [machine.service.start]\n---\nexport default (input, tools) => tools["machine.service.start"](input)`
   const root = (await session.api.prepare(await session.api.admit(buildComposition([{path: 'reset_service.md', content: source}], 'reset_service', [], grants), signal), grants, signal)).root
   const execution = await session.api.invoke(root, 'reset_service', 'reset-service-1', signal,
     {name: 'Finite reset witness', command: process.execPath, args: ['-e', 'setTimeout(()=>console.log("completed once"),250)'], restore: false})

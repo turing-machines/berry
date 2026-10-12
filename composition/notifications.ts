@@ -10,7 +10,7 @@ import {isObject} from '../utils/object.ts'
 type Notice = {id: string; title: string; text: string; createdAt: number; execution: string; call: string;
   dismissed: boolean; presentation: 'pending' | 'claimed'}
 const namespace = 'notifications'
-const definition: ToolDefinition = {name: 'notify', description: 'Publish an exact title and text in the user notification feed without generation or input to an agent. The receipt proves durable publication, not that the person saw it. A connected supported client may request one OS presentation attempt. To remind later, schedule an ordinary export that calls notify; this Tool has no timer and never runs a model.',
+const definition: ToolDefinition = {name: "machine.notification.publish", description: 'Publish an exact title and text in the user notification feed without generation or input to an agent. The receipt proves durable publication, not that the person saw it. A connected supported client may request one OS presentation attempt. To remind later, schedule an ordinary export that calls machine.notification.publish; this Tool has no timer and never runs a model.',
   input: {type: 'object', properties: {title: {type: 'string'}, text: {type: 'string'}}, required: ['title', 'text'], additionalProperties: false}, output: {type: 'object'}}
 
 // Presentation facts use State, while recurrence remains exclusively Schedules.

@@ -62,11 +62,11 @@ ports and Job Object; Playwright addresses that instance. Windows itself does
 not require serial trials. The two History timing benchmarks and Docker infrastructure cases declare
 `exclusive` and run with no peer trials. Other API and Windows tasks overlap.
 
-The supervisor holds `eval-laptop` and the shared Windows lease for its complete
-bounded batch. This keeps other worktrees outside that resource allocation;
-the batch's independent trials can overlap within it. It waits at most one hour
-for the laptop within the total night deadline and retains all
-outcomes. An ordinary failed task does not skip the next independent task.
+The supervisor reserves its own prepared campaign, preventing duplicate launches
+of that campaign without excluding other worktrees. Independent Windows
+applications retain cache use leases and overlap under the workload host.
+An explicitly selected shared resource still has a bounded wait within the night
+deadline. All outcomes are retained. An ordinary failed task does not skip the next independent task.
 After the core is admitted, `repeat` families receive fresh deterministic seeds
 and isolated machines. Several variants can run concurrently. These are new tasks;
 original admissions, inputs, failures and unknown effects are never replayed or

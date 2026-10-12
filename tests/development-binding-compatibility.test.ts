@@ -30,9 +30,9 @@ const developer = buildComposition([{path: 'developer.md', content: `---
 name: developer
 description: Exercise retained delegation
 language: javascript
-tools: [prepare_agent]
+tools: [machine.package.prepare]
 ---
-export default async (input, tools) => tools.prepare_agent(input)`}], 'developer', [], ['prepare_agent'])
+export default async (input, tools) => tools["machine.package.prepare"](input)`}], 'developer', [], ["machine.package.prepare"])
 
 test('exact Targets coexist without changing current lookup or falling back to another version', () => {
   const current = tool('supplier', '2'), old = tool('supplier', '1')
@@ -61,11 +61,11 @@ for (const captured of [false, true]) test(captured
   t.after(() => machine.close())
   await new MachinePermissions(machine.state!).initialize(ceiling)
   const content = await machine.admit(child)
-  const original = await machine.prepare(developer, ['prepare_agent'])
+  const original = await machine.prepare(developer, ["machine.package.prepare"])
   const id = await machine.invoke(original, 'developer', {root: content, permissions: ['base.read']}, limits())
   assert.equal((await machine.run(id)).status, 'completed')
   const before = machine.inspect(id), preparation = machine.installations.find(item => item.root === original)!.installation
-  const oldTarget = preparation.bindings.find(target => target.id === 'prepare_agent')!
+  const oldTarget = preparation.bindings.find(target => target.id === "machine.package.prepare")!
   if (!captured) await assert.rejects(machine.value(oldTarget.version), /Unknown value/)
   await machine.close()
 
@@ -94,7 +94,7 @@ for (const captured of [false, true]) test(captured
   assert.deepEqual(await machine.value(oldTarget.version), {
     implementation: 'development-v1', grants: ['base.read'], limits: allowance, defaults: ['base.read'],
   })
-  const currentTarget = machine.targets.find(target => target.id === 'prepare_agent')!
+  const currentTarget = machine.targets.find(target => target.id === "machine.package.prepare")!
   assert.notDeepEqual(currentTarget, oldTarget)
   assert.ok(machine.hasTarget(oldTarget))
   await machine.close()
@@ -103,11 +103,11 @@ for (const captured of [false, true]) test(captured
   await open()
   assert.deepEqual(machine.installations.find(item => item.root === original)!.installation, preparation)
   assert.deepEqual(machine.inspect(id), before, 'Original execution and results remain byte-equivalent')
-  assert.deepEqual(machine.targets.find(target => target.id === 'prepare_agent'), currentTarget)
+  assert.deepEqual(machine.targets.find(target => target.id === "machine.package.prepare"), currentTarget)
   const denied = await machine.invoke(original, 'developer', {root: content, permissions: ['future.read']}, limits())
   assert.match(JSON.stringify(await machine.run(denied)), /exceed the development grant/)
   assert.deepEqual(machine.inspect(denied).calls[0]!.target, oldTarget, 'Native code must dispatch the exact accepted version')
-  const fresh = await machine.prepare(developer, ['prepare_agent'])
+  const fresh = await machine.prepare(developer, ["machine.package.prepare"])
   assert.notEqual(fresh, original)
   const accepted = await machine.invoke(fresh, 'developer', {root: content, permissions: ['future.read']}, limits())
   assert.equal((await machine.run(accepted)).status, 'completed')
@@ -119,7 +119,7 @@ for (const captured of [false, true]) test(captured
   assert.ok(machine.installations.find(item => item.root === original)!.available)
   assert.ok(machine.installations.find(item => item.root === fresh)!.available)
   assert.deepEqual(machine.inspect(id), before)
-  assert.deepEqual(machine.targets.find(target => target.id === 'prepare_agent'), currentTarget)
+  assert.deepEqual(machine.targets.find(target => target.id === "machine.package.prepare"), currentTarget)
   await machine.close()
 
   selected = ceiling.filter(id => id !== 'base.read')

@@ -8,9 +8,9 @@ input:
     operation:
       type: string
       enum:
-        - web_search
-        - web_fetch
-        - web_preview
+        - serper.search
+        - web.fetch
+        - web.preview
     args:
       type: object
   required:
@@ -18,9 +18,9 @@ input:
     - args
   additionalProperties: false
 tools:
-  - web_search
-  - web_fetch
-  - web_preview
+  - serper.search
+  - web.fetch
+  - web.preview
 ---
 export default async function(input, tools) {
   return tools[input.operation](input.args)

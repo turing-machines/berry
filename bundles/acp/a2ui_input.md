@@ -22,10 +22,10 @@ input:
               properties:
                 content: {type: string}
     metadata: {type: object}
-tools: [send_instance_input]
+tools: [machine.instance.send]
 ---
 export default async function(input, tools) {
   const content = input.message.action.context.content;
   if (!content.trim() || content.length > 65536) throw new Error('A form reply requires nonempty text within the conversation allowance');
-  return await tools.send_instance_input({content});
+  return await tools["machine.instance.send"]({content});
 }

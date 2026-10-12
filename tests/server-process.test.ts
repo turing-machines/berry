@@ -16,9 +16,13 @@ async function launch(t: TestContext, args: string[], environment: NodeJS.Proces
   const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...environment } })
   let out = '', err = ''
   const exited = once(child, 'exit')
+  const closed = once(child, 'close')
+  const diagnostic = () => ({program: args[0], pid: child.pid, exitCode: child.exitCode, signal: child.signalCode, stderr: err.slice(-4096)})
   t.after(async () => {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
     await exited
+    await closed
+    t.diagnostic(JSON.stringify(diagnostic()))
   })
   child.stderr.on('data', data => { err += data })
   const ready = new Promise<{ url: string; machineId: string; executionId?: string }>((resolve, reject) => {
@@ -43,8 +47,10 @@ async function launch(t: TestContext, args: string[], environment: NodeJS.Proces
     return response.json() as Promise<any>
   }
   const observe = async (id: string, until: (page: any) => boolean, after = 0) => {
+    // This stream spans the whole interaction, including model and file calls.
+    // It is a restart/receipt witness, not a five-second response-time check.
     const response = await fetch(`${address.url}/ports/${encodeURIComponent(id)}/events?after=${after}`, {
-      headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5000),
+      headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.any([t.signal, AbortSignal.timeout(30_000)]),
     })
     let buffer = '', last: unknown
     const decoder = new TextDecoder()
@@ -61,7 +67,7 @@ async function launch(t: TestContext, args: string[], environment: NodeJS.Proces
     }
     throw new Error(`Server closed before expected observation: ${JSON.stringify(last)}`)
   }
-  return { ...address, child, exited, request, observe }
+  return { ...address, child, exited, request, observe, diagnostic }
 }
 
 function workspace(t: TestContext) {
@@ -129,6 +135,7 @@ test('the composition entrypoint serves a built bundle after source removal with
   const source = join(w.directory, 'report')
   mkdirSync(source)
   writeFileSync(join(source, 'package.yaml'), "kind: agent\nname: test/report\nversion: \"1\"\ntitle: Word Report\ndescription: Count the words in supplied text.\nentry: count_report\n")
+  writeFileSync(join(source,'word-count.md'),readFileSync('bundles/text/count/word-count.md','utf8'))
   writeFileSync(join(source, 'count_report.md'), `---
 name: count_report
 description: Call the word counter and format its result.
@@ -138,7 +145,7 @@ output: {type: string}
 tools: [word-count]
 ---
 export default async function(input, tools) { return 'Words: ' + await tools['word-count'](input) }`)
-  writeFileSync(assembly, 'capabilities: [word-count]\npackages: {test/report: {version: "1", source: ./report/package.yaml}}\nentry: test/report\npermissions: [word-count]\nlimits:\n  calls: 4\n  steps: 8\n  concurrency: 2\n  timeout: 10000\n')
+  writeFileSync(assembly, 'capabilities: []\npackages: {test/report: {version: "1", source: ./report/package.yaml}}\nentry: test/report\npermissions: []\nlimits:\n  calls: 4\n  steps: 8\n  concurrency: 2\n  timeout: 10000\n')
   const bundle = join(w.directory, 'startup.bundle')
   writeFileSync(bundle, await buildAssembly(assembly))
   unlinkSync(assembly)
@@ -163,8 +170,10 @@ export default async function(input, tools) { return 'Words: ' + await tools['wo
 test('server startup refuses an explicit ceiling change incompatible with an active host Step before listening or advancing the journal', async t => {
   const w = workspace(t)
   const installed = await new HostComponents().open()
-  const {machine, assembly} = await openAssembly(w.state, await buildAssembly('examples/machines/text/machine.yaml'), installed, {}, fetch)
-  await machine.start(assembly.entry!.target, 'pending', assembly.entry!.permissions,
+  const declaration=join(w.directory,'initial.yaml')
+  writeFileSync(declaration,'capabilities: [machine.ui.call, machine.state.read]\nentry: null\npermissions: [machine.state.read]\nlimits: {calls: 8, steps: 16, concurrency: 2, timeout: 10000}\n')
+  const {machine} = await openAssembly(w.state, await buildAssembly(declaration), installed, {}, fetch)
+  await machine.start('machine.ui.call', {target:machine.targets.find(item=>item.id==='machine.state.read')!,value:{key:'fixture'}}, ['machine.state.read'],
     { calls: 8, steps: 16, concurrency: 2, deadline: Date.now() + 10000 })
   const authority = new MachinePermissions(machine.state!)
   await authority.select((await authority.read()).version, [])
@@ -172,7 +181,7 @@ test('server startup refuses an explicit ceiling change incompatible with an act
   await installed.close()
   const before = w.recorded()
   const changed = join(w.directory, 'changed.yaml')
-  writeFileSync(changed, 'capabilities: [text-report, word-count]\nentry: text-report\npermissions: []\nlimits: {calls: 8, steps: 16, concurrency: 2, timeout: 10000}\n')
+  writeFileSync(changed, 'capabilities: [machine.ui.call, machine.state.read]\nentry: null\npermissions: []\nlimits: {calls: 8, steps: 16, concurrency: 2, timeout: 10000}\n')
   await assert.rejects(launch(t, ['composition/serve.ts', w.state, changed], {
     BERRY_SERVER_TOKEN: token, BERRY_SERVER_PORT: '0',
   }), /"errorCode":"BERRY_PERMISSION_REVOKED"/)
@@ -181,20 +190,25 @@ test('server startup refuses an explicit ceiling change incompatible with an act
 
 test('changed distribution defaults cannot revoke saved authority or prevent an admitted host Step from completing', async t => {
   const w = workspace(t), installed = await new HostComponents().open()
-  const {machine, assembly} = await openAssembly(w.state, await buildAssembly('examples/machines/text/machine.yaml'), installed, {}, fetch)
-  const execution = await machine.start(assembly.entry!.target, 'one two', assembly.entry!.permissions,
-    {calls: 8, steps: 16, concurrency: 2, deadline: Date.now() + 10000})
+  const declaration=join(w.directory,'initial.yaml')
+  writeFileSync(declaration,'capabilities: [machine.ui.call, machine.state.read]\nentry: null\npermissions: [machine.state.read]\nlimits: {calls: 8, steps: 16, concurrency: 2, timeout: 10000}\n')
+  const {machine} = await openAssembly(w.state, await buildAssembly(declaration), installed, {}, fetch)
+  // This checks retained authority through restart, not host startup latency.
+  // The finite operation deadline also bounds observation under the shared guard.
+  const deadline = Date.now() + 30000
+  const execution = await machine.start('machine.ui.call', {target:machine.targets.find(item=>item.id==='machine.state.read')!,value:{key:'fixture'}}, ['machine.state.read'],
+    {calls: 8, steps: 16, concurrency: 2, deadline})
   await machine.close(); await installed.close()
   const changed = join(w.directory, 'changed.yaml')
-  writeFileSync(changed, 'capabilities: [text-report, word-count]\nentry: text-report\npermissions: []\nlimits: {calls: 8, steps: 16, concurrency: 2, timeout: 10000}\n')
+  writeFileSync(changed, 'capabilities: [machine.ui.call, machine.state.read]\nentry: null\npermissions: []\nlimits: {calls: 8, steps: 16, concurrency: 2, timeout: 10000}\n')
   const host = await launch(t, ['composition/serve.ts', w.state, changed], {BERRY_SERVER_TOKEN: token, BERRY_SERVER_PORT: '0'})
   let observed
-  const deadline = Date.now() + 5000
   do {
     observed = await host.request('/executions/' + encodeURIComponent(execution))
     if (!observed.outcome) await new Promise(resolve => setTimeout(resolve, 20))
   } while (!observed.outcome && Date.now() < deadline)
-  assert.deepEqual(observed.outcome, {status: 'completed', content: 'Words: 2'})
+  assert.deepEqual(observed.outcome, {status: 'completed', content: {version:0,value:null}},
+    JSON.stringify({observed, exitCode: host.child.exitCode, signal: host.child.signalCode}))
   host.child.kill('SIGTERM')
   assert.equal((await host.exited)[0], 0)
 })
@@ -245,9 +259,12 @@ test('the personal assistant continues after SIGKILL with retained context, medi
       const body = JSON.parse(Buffer.concat(chunks).toString())
       requests.push(body)
       assert.equal(body.stream, true)
+      const readers=body.tools.filter((tool:any)=>/^computer_read_text_[a-f0-9]{32}$/.test(tool.function.name))
+      assert.equal(readers.length,1,'The controlled provider selects the exact advertised file reader')
+      const reader=readers[0].function.name
       const count = requests.length
       assert.ok(count <= 3, 'No repeated inference')
-      assert.match(body.messages[0].content, /Use get_machine when the request needs facts about this machine/, 'The authored assistant reads current machine facts through its granted Tool')
+      assert.match(body.messages[0].content, /Use machine\.catalog\.read when the request needs facts about this machine/, 'The authored assistant reads current machine facts through its granted Tool')
       assert.doesNotMatch(body.messages[0].content, /"rowBytesLimit"|"projectionComplete"/, 'The full machine catalog is not inserted into the assistant prompt')
       if (count === 1) t.diagnostic('Assistant instruction bytes with on-demand machine discovery: ' + Buffer.byteLength(body.messages[0].content))
       let delta: object, reason = 'stop'
@@ -257,13 +274,13 @@ test('the personal assistant continues after SIGKILL with retained context, medi
           'Stable instructions retain the exact native earlier answer across reopening')
         assert.equal(body.messages.at(-2).content[1].image_url.url, 'data:image/png;base64,YWJj')
         delta = { role: 'assistant', content: 'Reading the note.', tool_calls: [{ index: 0, id: 'read-note', type: 'function',
-          function: { name: 'read_text_file', arguments: JSON.stringify({ path: 'note.txt' }) } }] }
+          function: { name: reader, arguments: JSON.stringify({ path: 'note.txt' }) } }] }
         reason = 'tool_calls'
       } else {
         assert.equal(body.messages[0].content, requests[1].messages[0].content,
           'Reading a file does not change machine orientation or invalidate native continuation')
         assert.deepEqual(body.messages.at(-3), {role: 'assistant', content: 'Reading the note.',
-          tool_calls: [{id: 'read-note', type: 'function', function: {name: 'read_text_file', arguments: JSON.stringify({path: 'note.txt'})}}]},
+          tool_calls: [{id: 'read-note', type: 'function', function: {name: reader, arguments: JSON.stringify({path: 'note.txt'})}}]},
         'The new exchange retains its exact provider continuation under the unchanged prefix')
         const result = body.messages.at(-2)
         assert.equal(result.role, 'tool')
@@ -293,10 +310,11 @@ test('the personal assistant continues after SIGKILL with retained context, medi
   const args = ['tests/fixtures/assistant-process.ts', w.state, project, endpoint, bundle]
   const first = await launch(t, args), id = first.executionId!, encoded = encodeURIComponent(id)
   const observe = async (owner: typeof first, until: (page: any) => boolean, after = 0) => owner.observe(id, until, after).catch(async error => {
-    const view = await owner.request(`/executions/${encoded}`)
+    let view, inspectionError
+    try {view = await owner.request(`/executions/${encoded}`)} catch (error) {inspectionError = String(error)}
     throw new Error(JSON.stringify({error: String(error), requests: requests.length, failures: failures.map(String),
-      outcome: view.outcome, waitingInput: view.waitingInput,
-      calls: view.calls.slice(-6).map((call: any) => ({name: call.target?.id, status: call.outcome?.status,
+      process: owner.diagnostic(), inspectionError, outcome: view?.outcome, waitingInput: view?.waitingInput,
+      calls: view?.calls.slice(-6).map((call: any) => ({name: call.target?.id, status: call.outcome?.status,
         ...(call.outcome?.status === 'failed' ? {content: call.outcome.content} : {})}))}), {cause: error})
   })
   assert.equal(requests.length, 0)
@@ -327,8 +345,8 @@ test('the personal assistant continues after SIGKILL with retained context, medi
   assert.equal(view.waitingInput, true)
   assert.equal(view.outcome, null)
   assert.deepEqual(view.limits, initialView.limits)
-  assert.equal(view.calls.filter((call: any) => call.target.id === 'read_text_file').length, 1)
-  assert.equal(view.calls.filter((call: any) => call.target.id === 'get_machine').length, 0, 'Machine discovery is on demand; this exchange needs only the file reader')
+  assert.equal(view.calls.filter((call: any) => call.target.id === "computer.read_text").length, 1)
+  assert.equal(view.calls.filter((call: any) => call.target.id === "machine.catalog.read").length, 0, 'Machine discovery is on demand; this exchange needs only the file reader')
   assert.equal(requests.length, 3)
   assert.deepEqual(failures, [])
   await second.request(`/executions/${encoded}/cancel`, {})

@@ -18,9 +18,9 @@ for (const subject of permissionSubjects) test(`the actual ${subject} supplies c
   })
   const host = new Host(f.machine, {limits: f.limits, entry: f.entry, executionId: f.id, token: 'controlled-authored-permission-instructions'}, f.clock)
   t.after(async () => {await host.close(); await f.close()})
-  const published = f.ui.bindings.find(item => item.id === 'show_ui')!
+  const published = f.ui.bindings.find(item => item.id === "machine.ui.publish")!
   const installed = f.machine.installations.find(item => item.root === f.root)!
-  assert.equal(address(installed.installation.bindings.find(item => item.id === 'show_ui')), address(targetOf(published)))
+  assert.equal(address(installed.installation.bindings.find(item => item.id === "machine.ui.publish")), address(targetOf(published)))
   assert.ok('tool' in published && published.tool.content)
   const content = published.tool.content, index = content.get(content.root) as any
   const json = index.formats.find((format: any) => format.format === 'json-render')
@@ -37,7 +37,7 @@ for (const subject of permissionSubjects) test(`the actual ${subject} supplies c
   assert.match(prompt, /operation, not a request to regenerate, inspect, replace or republish this card/)
   assert.match(prompt, /its earlier document remains visible and inert/)
   assert.match(prompt, /Stream ordinary forms and cards directly in your response/)
-  assert.match(prompt, /Do not\s+call show_ui for that response/)
+  assert.match(prompt, /Do not\s+call machine.ui.publish for that response/)
   assert.ok(requests[0].tools.some((item: any) => item.function.name === 'load_tool'))
   assert.ok(requests[0].tools.some((item: any) => item.function.name === 'load'), 'The conversation can read the installed catalog guide')
   assert.equal(f.machine.inspect(f.id).permissions.includes('higgsfield.mcp'), false)
@@ -48,7 +48,7 @@ for(const action of [false,true]) test(`a captured UI grant admits one streamed 
   let requests = 0
   const text = 'Choose access.\n```spec\n'+[
     {op: 'add', path: '/root', value: 'access'}, {op: 'add', path: '/state', value: {}},
-    {op: 'add', path: '/elements/access', value: action ? {type:'Button',props:{label:'Send'},on:{press:{action:'submit',params:{action:'send_instance_input',input:{content:'Chosen in UI'}}}}}
+    {op: 'add', path: '/elements/access', value: action ? {type:'Button',props:{label:'Send'},on:{press:{action:'submit',params:{action:"machine.instance.send",input:{content:'Chosen in UI'}}}}}
       : {type: 'AgentPermissions', props: {suggestedTools: ['higgsfield.mcp'], reason: 'Website imagery'}}},
   ].map(value => JSON.stringify(value)).join('\n')+'\n```'
   const f = await permissionConversation('agent-builder', 'controlled-unused', '2', new JavaScript(), async () => {
@@ -63,7 +63,7 @@ for(const action of [false,true]) test(`a captured UI grant admits one streamed 
   await f.agents.sendInput(f.id, {id: 'status', content: 'Хигсфилд подключен к тебе?'}, {...f.limits, deadline: Date.now()+30000})
   for (let i = 0; i < 1000 && !f.machine.inspect(f.id).outcome && (!requests || f.machine.inspect(f.id).status !== 'idle'); i++) await delay(5)
   assert.equal(requests, 1)
-  assert.ok(!f.machine.inspect(f.id).calls.some(call => ['show_ui','load_tool'].includes(call.target?.definition.name ?? '')))
+  assert.ok(!f.machine.inspect(f.id).calls.some(call => ['machine.ui.publish','load_tool'].includes(call.target?.definition.name ?? '')))
   const output = (await f.machine.read(f.id, 0, 128)).records.find(record => record.direction === 'output'
     && isObject(record.content) && record.content.type === 'response.completed')!
   assert.ok(output)
@@ -71,7 +71,7 @@ for(const action of [false,true]) test(`a captured UI grant admits one streamed 
   assert.ok(isObject(result) && isObject(result.source), 'A dynamic captured UI grant must publish its valid inline response')
   const publication=await f.ui.surfaces.resolve(result.source as unknown as {surface:string;revision:number})
   assert.equal(publication.actions.length,action?1:0)
-  if(action) assert.equal(publication.actions[0]!.definition.name,'send_instance_input')
+  if(action) assert.equal(publication.actions[0]!.definition.name,"machine.instance.send")
   assert.deepEqual(f.effects, [])
   assert.equal((await f.agents.settings(f.id)).appliedPermissions.includes('higgsfield.mcp'), false)
   assert.equal(requests, 1, 'Projection and permission observation must not resume the model')

@@ -10,7 +10,7 @@ import type {Binding, CallRequest} from '../machine/control/step.ts'
 import type {Json} from '../machine/memory/value.ts'
 
 const budget = () => ({calls: 64, steps: 128, concurrency: 4, deadline: Date.now() + 30000})
-const keys = ['get_instance_context', 'get_instance_state', 'set_instance_state']
+const keys = ["machine.instance.read", "machine.instance.state.read", "machine.instance.state.write"]
 const grants = ['bridge', 'leaf', ...keys]
 const bridge = (name: string, target?: string): Binding => ({id: name, version: '1',
   definition: {name, description: 'Forward an exact granted operation.', input: {}, output: {}},
@@ -29,9 +29,9 @@ const root: Binding = {id: 'root', version: '1',
     return next.index < operations.length ? {state: next, consume, consumeMessages, calls: [{target: 'bridge', args: operations[next.index] as Json}]}
       : {state: next, consume, consumeMessages, calls: [], result: {status: 'completed', content: next.values}}
   }}
-const identity = {target: 'get_instance_context', args: {}}
-const read = {target: 'get_instance_state', args: {key: 'notes'}}
-const write = (value: Json) => ({target: 'set_instance_state', args: {key: 'notes', version: 0, value}})
+const identity = {target: "machine.instance.read", args: {}}
+const read = {target: "machine.instance.state.read", args: {key: 'notes'}}
+const write = (value: Json) => ({target: "machine.instance.state.write", args: {key: 'notes', version: 0, value}})
 
 async function fixture(t: TestContext) {
   const directory = mkdtempSync(join(tmpdir(), 'berry-instance-state-'))
@@ -71,10 +71,10 @@ test('headless nested calls share their root state, isolate other roots and pres
 test('instance state rejects forged scope arguments, missing write authority and stale versions', async t => {
   const f = await fixture(t)
   for (const args of [{key: 'notes', instanceId: 'another'}, {key: 'notes', namespace: 'user'}]) {
-    const id = await f.machine.start('root', {initial: [{target: 'get_instance_state', args}], resumed: []}, grants, budget())
+    const id = await f.machine.start('root', {initial: [{target: "machine.instance.state.read", args}], resumed: []}, grants, budget())
     assert.equal((await f.machine.run(id)).status, 'failed')
   }
-  const denied = await f.machine.start('root', {initial: [write('Forbidden')], resumed: [read]}, grants.filter(id => id !== 'set_instance_state'), budget())
+  const denied = await f.machine.start('root', {initial: [write('Forbidden')], resumed: [read]}, grants.filter(id => id !== "machine.instance.state.write"), budget())
   assert.equal((await f.machine.run(denied)).status, 'failed')
   assert.deepEqual((await f.machine.run(await f.resume(denied))).content, [{version: 0, value: null}])
   const conflict = await f.machine.start('root', {initial: [write('Original'), write('Overwrite')], resumed: [read]}, grants, budget())
@@ -83,7 +83,7 @@ test('instance state rejects forged scope arguments, missing write authority and
   assert.match(JSON.stringify(failed.content), /conflict/)
   const retained = await f.machine.run(await f.resume(conflict))
   assert.equal((retained.content as any[])[0].value, 'Original')
-  const binding = instanceTools(f.machine).find(item => item.id === 'get_instance_state')!
+  const binding = instanceTools(f.machine).find(item => item.id === "machine.instance.state.read")!
   assert.ok('tool' in binding)
   await assert.rejects(binding.tool.execute({key: 'notes'}, {id: 'forged', signal: new AbortController().signal}), /Unknown|call/i)
 })

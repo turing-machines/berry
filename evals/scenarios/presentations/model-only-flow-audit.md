@@ -31,10 +31,10 @@ eight-slide deck, edited it manually and through the native agent, exported eigh
 editable PPTX files, used Undo/Redo, reloaded, restarted the isolated host and
 edited again.
 
-The five failed calls were ordinary corrected mistakes: one `read_text_file` limit
+The five failed calls were ordinary corrected mistakes: one `computer.read_text` limit
 above its maximum (refused before dispatch), two stale browser element references,
-one `get_context` selection of a nonexistent path and one `inspect_agent` of a
-program-directory root. No `exec` result had a nonzero exit.
+one `machine.context.read` selection of a nonexistent path and one `machine.package.inspect` of a
+program-directory root. No `computer.exec` result had a nonzero exit.
 
 ## Defects behind the passing grades
 
@@ -43,13 +43,13 @@ which is now `bundles/agent-builder-old`.
 
 | Boundary | Evidence and cause | Repair |
 | --- | --- | --- |
-| Composition: delivery | The final machine lists only `assistant` and `agent_builder`. All three implementation reports returned `selections: []` although the goal says "Install the finished agent". The coordinator composed `install_agent {id: <content root>, root: <content root>, version: 0}`. A content root selects data without a preparation, so no launcher entry exists. The coordinator reported `done: true` and Jev accepted "built and installed" from the coordinator's own sentence. | `implement_change` must propose the selection with the exact prepared root whenever installation is requested, and labels each artifact root `prepared`, `content` or `program`. The coordinator copies that proposal and does not compose identities. |
-| Composition: delivery order | `install_agent` ran before the accepted delivery review. The instructions asked for a delivery review before installation while the goal asks for installation, and Jev answered `observe` when the entry was not installed yet. The earlier API trial `/tmp/berry-eval-2mgrUL` shows the same circle for a revision. | Delivery is a native classifier gate. `deliver_candidate` (Jev) transfers `$.input.selection` to `install_agent` only from its accepted alternative; every other decision returns without effect. No model is offered `install_agent`. The decision text states that a pending installation is the expected state. |
+| Composition: delivery | The final machine lists only `assistant` and `agent_builder`. All three implementation reports returned `selections: []` although the goal says "Install the finished agent". The coordinator composed `machine.package.select {id: <content root>, root: <content root>, version: 0}`. A content root selects data without a preparation, so no launcher entry exists. The coordinator reported `done: true` and Jev accepted "built and installed" from the coordinator's own sentence. | `implement_change` must propose the selection with the exact prepared root whenever installation is requested, and labels each artifact root `prepared`, `content` or `program`. The coordinator copies that proposal and does not compose identities. |
+| Composition: delivery order | `machine.package.select` ran before the accepted delivery review. The instructions asked for a delivery review before installation while the goal asks for installation, and Jev answered `observe` when the entry was not installed yet. The earlier API trial `/tmp/berry-eval-2mgrUL` shows the same circle for a revision. | Delivery is a native classifier gate. `deliver_candidate` (Jev) transfers `$.input.selection` to `machine.package.select` only from its accepted alternative; every other decision returns without effect. No model is offered `machine.package.select`. The decision text states that a pending installation is the expected state. |
 | Composition: classifier input | `review_requirement` declared `input: {type: object}`. The coordinator sent `{assignment}`, `{criterion, observations}` and other invented shapes, and asked the Tool-less classifier to "perform a full source review ... read from the exact prepared roots". Jev correctly returned `observe`. | The classifier declares phase, goal, requirement, observation, material and candidate identities with descriptions, and states that it cannot open a root, path, service or execution. |
 | Composition: evidence | Seventeen accepted reviews judged the coordinator's paraphrase of the observer's reports, not the reports. The source requirement was accepted on a description of modules the coordinator could not read. After one `observe`, the creation requirement was resubmitted without "typography and colors" and accepted. | The coordinator copies `verify_requirement` result objects unchanged as `observation`, sends source-level requirements to the observer as a source inspection, acts directly on demonstrated defects, and may not reword a requirement to drop what the user asked. Whole-goal coverage is assessed once, at the gate, instead of in many small reviews of the same report. |
-| Machine: Tool feedback | The `install_agent` receipt for a content-only selection differed from an agent installation only by an absent `preparation` field. | The receipt states `launcher`: the entry Agents now lists, or null. The Tool description says how to install an agent. |
-| Machine: context reader | `get_context` returned each admitted call with its complete Tool definition. The last observer read carried 20,094 characters of repeated definitions beside 91,347 characters of actual turns. | Admitted calls are identified as `{id, target: {id, name}, childId}`. |
-| Composition: observer identity | Observers looked for their own execution identity through `get_context` and failed, in this trial and in the API trial. | The observer contract names the exact place: `execution.execution` in the Runtime observation of each request. |
+| Machine: Tool feedback | The `machine.package.select` receipt for a content-only selection differed from an agent installation only by an absent `preparation` field. | The receipt states `launcher`: the entry Agents now lists, or null. The Tool description says how to install an agent. |
+| Machine: context reader | `machine.context.read` returned each admitted call with its complete Tool definition. The last observer read carried 20,094 characters of repeated definitions beside 91,347 characters of actual turns. | Admitted calls are identified as `{id, target: {id, name}, childId}`. |
+| Composition: observer identity | Observers looked for their own execution identity through `machine.context.read` and failed, in this trial and in the API trial. | The observer contract names the exact place: `execution.execution` in the Runtime observation of each request. |
 | Application | In the evaluator's embedded view the three-pane layout collapsed to one long column: the authored breakpoint was 1100 CSS pixels and the observer's standalone viewport was 1264 pixels wide. The retained screenshots show slide thumbnails stacked full width with the canvas and chat below the fold. | Shared application guidance states the embedded width and requires primary panes to stay side by side at about 900 CSS pixels. This remains guidance; no automated grade measures layout. |
 | Evaluator | `presentation-development` accepted the reported `done: true` and never read the machine's agent list. | The grader also requires an installed agent beyond the preinstalled ones in the final `desktop/machine` evidence, observed after the external restart. Regrading this unchanged trial with the new grader fails that grade: `/tmp/berry-eval-assess-5ICDuh`. The original experiment's recorded result is not rewritten. |
 
@@ -79,9 +79,9 @@ observations ran. Nothing in the composition made an observation of the final
 candidate cover every requirement or leave the delivery in its initial state.
 
 The failed calls of this trial were one lost provider connection, which the
-native retry recovered, one `get_context` selection of a nonexistent path, one
-stale browser reference and one `inspect_agent` of an unprepared build root.
-Four `exec` results had a nonzero exit; all were defects of authored probe
+native retry recovered, one `machine.context.read` selection of a nonexistent path, one
+stale browser reference and one `machine.package.inspect` of an unprepared build root.
+Four `computer.exec` results had a nonzero exit; all were defects of authored probe
 scripts.
 
 ## A builder written from scratch
@@ -97,14 +97,14 @@ The lessons of the two trials, and what the new structure does about each:
 | --- | --- |
 | The value came from the builder and the independent observer; the coordinator added paraphrase between them. | No coordinating model. `develop`, `verify` and `evaluate` are positions of one invocation connected by `next`. |
 | A classifier judging a retelling of the evidence adds nothing. | The machine passes the observer's report to the classifier through `next.input`. |
-| Installation order and identity were model policy. | `install_agent` is the accepted alternative of the classifier and receives the builder's proposed selection unchanged. |
+| Installation order and identity were model policy. | `machine.package.select` is the accepted alternative of the classifier and receives the builder's proposed selection unchanged. |
 | One thin observation was accepted. | The observer returns one coverage row per explicit requirement; the classifier checks the goal against the rows and returns to the observer for a missing or unobserved one. |
 | The delivery carried the observer's test data and was never opened as a new user. | The observer uses a disposable copy or removes its records, and opens the delivery once as a first-time user. |
 | An export was checked by counting its parts. | The observer reads a document through its own declared structure, as its consumer does. |
 | Twenty scoped reviews and a planner cost time without changing an outcome. | Removed. One classifier decision per round. |
 
 ```text
-develop --> verify --> evaluate --+-- accepted --> install_agent(selection)
+develop --> verify --> evaluate --+-- accepted --> machine.package.select(selection)
    ^           ^                  +-- revise   --> develop
    |           |                  +-- observe  --> verify
    +-----------+                  +-- complete / blocked --> conclude
@@ -145,10 +145,10 @@ that row passed from a snapshot that showed the names under another role.
 
 | Boundary | Evidence and cause | Repair |
 | --- | --- | --- |
-| Composition: builder time | The application was written, built and serving after six minutes. The next seventeen went into a browser driver the builder wrote for itself over `exec`: finding a Chrome executable on the host, headless start-up failures and reruns. It had been told to check "the actual path where you can reach it" and had no browser Tool. | The builder has the browser Tools and is told to read the accessibility snapshot and one screenshot of its own interface, once, and not to write browser automation of its own. The observer still cannot author. |
+| Composition: builder time | The application was written, built and serving after six minutes. The next seventeen went into a browser driver the builder wrote for itself over `computer.exec`: finding a Chrome executable on the host, headless start-up failures and reruns. It had been told to check "the actual path where you can reach it" and had no browser Tool. | The builder has the browser Tools and is told to read the accessibility snapshot and one screenshot of its own interface, once, and not to write browser automation of its own. The observer still cannot author. |
 | Composition: named controls | A row for "buttons named Slide 1 ..." passed although the snapshot showed `listitem`. | The observer checks both the role and the exact name in the accessibility snapshot when the goal names a control by kind and label. The builder checks the same before reporting. The authoring guide says to keep the native role of interactive elements. |
 | Composition: delivered state | The builder left one sample deck in the delivery data and said so in its limitations; the observer opened the delivery, saw it and passed. | A sample record in the delivery data is a defect for the builder and a failed row for the observer. |
-| Machine: Tool feedback | `start_service` refused `server/main.mjs` with "Program entry is absent from the retained directory" after the builder had captured the `server` directory itself. | The refusal names the missing segment, lists what the snapshot holds at that level and states that an entry does not repeat the captured directory's name. |
+| Machine: Tool feedback | `machine.service.start` refused `server/main.mjs` with "Program entry is absent from the retained directory" after the builder had captured the `server` directory itself. | The refusal names the missing segment, lists what the snapshot holds at that level and states that an entry does not repeat the captured directory's name. |
 | Provider | Three generations failed on a lost connection (two closed sockets before any response, one reset mid-stream). The native retry recovered all three, and each record now carries its transport cause. | None needed beyond the repairs already made. |
 | Evaluator: waits | Every wait in the journey used the remaining trial allowance as its timeout. A control that will never appear held the trial for the rest of its two hours. | Waits are bounded: two minutes for a control, ten for a step that needs inference. A missing control fails its step and names the locator. |
 | Evaluator: interruption | Interrupting the trial killed the session before it exported History. | An unsealed desktop session now retains the isolated machine's SQLite files as private evidence. They are not a validated export: the gap stays recorded and no grader reads them. |
@@ -273,7 +273,7 @@ field of the delivered application lay over the button at the embedded width.
 The authoring guide now forbids overlapping panes and the observer clicks
 named controls with the mouse. `/tmp/berry-eval-W1A9e9` (820 seconds) ended
 the builder after three leaked DSML responses in a row, each a call of the
-unoffered `install_agent`; leaked markup is now a refused call the model reads
+unoffered `machine.package.select`; leaked markup is now a refused call the model reads
 as a result. `/tmp/berry-eval-AoRCJ6` (2,519 seconds, 818 calls, 348
 generations, 95% cached) delivered through two revise rounds and one
 checkpoint at 512 calls, continued by `resume` at the observer; the two leaks
@@ -312,11 +312,11 @@ copy (602 calls). What it showed:
 
 | Evidence | Repair |
 | --- | --- |
-| The builder decided "now the mandatory install" and spent twelve generations on substitute calls (`get_instance_state` with invented keys, `load` of its own routine graph): the route constrains calls to offered names, so its intent to call the unoffered `install_agent` never surfaced as a refusal. | `check_installation` validates a selection by the rules of installation and changes nothing; `develop` settles its selection with it and `verify` validates the proposal with it. |
+| The builder decided "now the mandatory install" and spent twelve generations on substitute calls (`machine.instance.state.read` with invented keys, `load` of its own routine graph): the route constrains calls to offered names, so its intent to call the unoffered `machine.package.select` never surfaced as a refusal. | `machine.package.check` validates a selection by the rules of installation and changes nothing; `develop` settles its selection with it and `verify` validates the proposal with it. |
 | An observer's disposable service ended as `unknown`, "Original process owner is unavailable". Its owner directory held a stranded `journal.json.next` newer than `journal.json`: Windows refused the replace while another process had the journal open. Reproduced with the packaged runtime: 5,531 EPERM against 488 replaces under two readers. One failed write then refused every later one and the owner stopped its subject. | The replace waits for the handle within about 1.3 seconds; a failed write is repaired by the next; a live owner answers status from what it observes. |
-| Eight of thirteen `start_service` receipts had no `ready`: the receipt's read used the backend's copy of the output cursor while the service connection's acknowledgement was in flight, and the owner refused the stale cursor. | A read without a cursor is at the owner's own cursor. |
+| Eight of thirteen `machine.service.start` receipts had no `ready`: the receipt's read used the backend's copy of the output cursor while the service connection's acknowledgement was in flight, and the owner refused the stale cursor. | A read without a cursor is at the owner's own cursor. |
 | An observer copied the 150-character path of the packaged `node.exe`, with its 64-character hash, into 35 commands and dropped ten characters once. | `env.host.runtime` is `node` when the configured PATH resolves that name to the host's executable. |
-| Builder and observer asked `inspect_agent` for a service's program root to compare it with the workspace and were refused. | A retained directory root is listed with file sizes and SHA-256 digests. |
+| Builder and observer asked `machine.package.inspect` for a service's program root to compare it with the workspace and were refused. | A retained directory root is listed with file sizes and SHA-256 digests. |
 | The conversation showed call IDs. | Its instructions keep identifiers and machine terms out of what it tells the user. |
 
 `/tmp/berry-eval-FddDTK` on the build with these repairs passed in 2,493
@@ -337,7 +337,7 @@ reader was given.
 chain ran develop, verify, evaluate (revise), develop, verify and reached its
 allowance at the classifier; the continuation ran evaluate (observe), verify,
 evaluate (accepted, probability 0.58) and the installation of the checked
-selection. All 13 start receipts carried `ready: true` and all 7 `write_stdin`
+selection. All 13 start receipts carried `ready: true` and all 7 `computer.write_stdin`
 reads completed. In both passing trials the builder's first call selected
 `$.input` and `$.parent.input` together and lost both because its caller is a
 conversation; a selection of several paths now returns what exists and names
@@ -349,10 +349,10 @@ the rest. Two consecutive passes are not a reliability figure.
 | --- | --- |
 | A lost provider connection exhausted its three retries in 23 seconds and ended a development run (`/tmp/berry-eval-Zob1gI`); the outage lasted at least 34 seconds. | The same three retries wait 5, 10 and 20 seconds when there is no HTTP response. HTTP and rate-limit waits are unchanged. |
 | The recorded failure said only "OpenRouter connection failed". | A failure before any response keeps its sanitized transport cause as `diagnostic`. |
-| `start_agent` answered "Unknown value: sha256:..." for an address that is no composition root. | The development Tools name the kinds of address they accept and state that nothing was prepared or started. |
-| The `get_context` parameter description offered `$.parent.input.goal` as its example; workers copied it and failed whenever the caller had no input. | The example names paths that exist and says when a parent input exists. |
-| The receipt of a content-only installation looked like an agent installation. | `launcher` in every `install_agent` receipt. |
-| Every `get_context` read repeated complete Tool definitions for each admitted call. | Calls are identified by ID, target ID and name. |
+| `machine.package.start` answered "Unknown value: sha256:..." for an address that is no composition root. | The development Tools name the kinds of address they accept and state that nothing was prepared or started. |
+| The `machine.context.read` parameter description offered `$.parent.input.goal` as its example; workers copied it and failed whenever the caller had no input. | The example names paths that exist and says when a parent input exists. |
+| The receipt of a content-only installation looked like an agent installation. | `launcher` in every `machine.package.select` receipt. |
+| Every `machine.context.read` read repeated complete Tool definitions for each admitted call. | Calls are identified by ID, target ID and name. |
 | A `description` containing `BILLING: ` without quotes failed the build with "Nested mappings are not allowed in compact mappings" (`/tmp/berry-eval-l1gIXK`). | The YAML diagnostic explains that a plain value with a colon and a space is read as a mapping and names the two repairs. |
 
 ## Witnesses
@@ -363,7 +363,7 @@ the rest. Two consecutive passes are not a reliability figure.
   the candidate and its observation to the builder with nothing installed;
   observe returns to the observer; blocked and complete end in a report.
 - `tests/agent-builder.test.ts` asserts the structure: five model routines, the
-  three connections, no routine offered `install_agent`, and that the retained
+  three connections, no routine offered `machine.package.select`, and that the retained
   previous builder and the shared library still compile.
 - `tests/agent-builder-ui.test.ts` creates and revises an agent through the
   shared conversation client on the default assembly and reopens the machine.

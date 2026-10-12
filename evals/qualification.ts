@@ -196,7 +196,7 @@ export async function qualify(options: {root: string; suite: string; directory?:
       const experiment = join(directory, 'experiment'); report.experiment = experiment
       const result = await runExperiment({root, source, directory: experiment,
         scenario: remaining[0]!.item.scenario, cases: remaining.map(({item}) => item), controlledOnly: true, stopOnFailure: true,
-        signal: options.signal, hostSecrets: options.hostSecrets ?? [], resource: 'eval-laptop',
+        signal: options.signal, hostSecrets: options.hostSecrets ?? [],
         ...(options.browserDirectory ? {browserDirectory: options.browserDirectory} : {}),
         ...(report.artifact ? {desktop: {directory: report.artifact.directory, node: options.windowsNode ?? 'C:\\Berry\\resources\\runtime\\node\\node.exe'}} : {})})
       for (const [index, trial] of result.trials.entries()) if (trial.status === 'pass' && trial.assessment)

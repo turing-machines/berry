@@ -50,7 +50,7 @@ export async function videoStudioProcessing(directory: string, ffmpeg: string, f
     const tool = (id: string, execute: (input: any) => any): Binding => ({id, version: 'controlled',
       tool: {definition: {name: id, description: 'Controlled paid boundary'}, execute: async input => {calls.push(id); return {isError: false, content: await execute(input)}}}})
     const bound = await contribution.bind!(new ComponentAccess(machine, clock, 'video'))
-    const bindings = [...bound.value.bindings, ...instanceTools(machine), ...retainedFileTools(workspace, machine.retain.bind(machine)),
+    const bindings = [...bound.value.bindings, ...instanceTools(machine), ...retainedFileTools('files', workspace, machine.retain.bind(machine)),
       tool('higgsfield_clip', () => {throw Error('Unexpected provider change')}),
       tool('higgsfield_preflight', () => {throw Error('Unexpected provider preflight')}),
       tool('video.music', () => ({assets: [{file: music}]})), tool('video.clip', () => ({assets: [{file: clip}]})),

@@ -29,7 +29,7 @@ tools: [lookup]
 Call lookup to obtain the observation. Speak one brief sentence using its result.
 ```
 
-The host must supply/grant `gemini-live-audio`, `read_call`, `send_call` and the
+The host must supply/grant `gemini-live-audio`, `machine.call.read`, `machine.call.send` and the
 required external tools. Installation IDs qualify the connection name. Preparation
 is authoritative. The native routine returns the transcript after joined close;
 its model-call evidence retains the speech and original SDK messages in Content.

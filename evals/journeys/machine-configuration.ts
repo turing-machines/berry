@@ -15,11 +15,11 @@ export default async function run(session: DesktopSession) {
   const reopen = async () => {await session.close(); await session.launch(); await session.attachLocal()}
   const initial = await read()
   assert.ok(initial.configuration.packages.some(item => item.package === 'berry/serper@1'))
-  const source = '---\nname: partial_witness\ndescription: Available work with an optional search component\nlanguage: javascript\ntools: [web_search]\n---\nexport default (input, tools) => input === "search" ? tools.web_search({query: "must never dispatch"}) : "available result"\n'
-  const content = await session.api.admit(packageBundle(buildComposition([{path: 'agent.md', content: source}], 'partial_witness', [], ['web_search']),
+  const source = "---\nname: partial_witness\ndescription: Available work with an optional search component\nlanguage: javascript\ntools: [serper.search]\n---\nexport default (input, tools) => input === \"search\" ? tools[\"serper.search\"]({query: \"must never dispatch\"}) : \"available result\"\n"
+  const content = await session.api.admit(packageBundle(buildComposition([{path: 'agent.md', content: source}], 'partial_witness', [], ["serper.search"]),
     {name: 'test/configuration-witness', version: '1'},
     {partial_witness: {title: 'partial_witness', description: 'Available work with an optional search component', entry: 'partial_witness'}}), session.signal)
-  const prepared = await session.api.prepare(content, ['web_search'], session.signal)
+  const prepared = await session.api.prepare(content, ["serper.search"], session.signal)
   await select('partial-witness', 0, {package: content, preparation: prepared.root})
   const selection = (await session.api.installations(session.signal)).find(item => item.id === 'partial-witness')!
   const run = async (input: string, request: string) => {
@@ -37,7 +37,7 @@ export default async function run(session: DesktopSession) {
   assert.deepEqual(removed.configuration.packages.find(item => item.package === 'berry/playwright-browser@1')!.config, {headless: false})
   const agent = (await session.api.info(session.signal)).agents.find(item => item.name === 'partial_witness')!
   assert.equal(agent.available, true)
-  assert.match(agent.reason!, /Work may be incomplete.*web_search/)
+  assert.match(agent.reason!, /Work may be incomplete.*serper\.search/)
   assert.deepEqual(agent.selection, selection)
   await allAgents(session.page)
   await session.expect(session.page.getByText('Some tools need attention', {exact: true}).first()).toBeVisible()
@@ -48,7 +48,7 @@ export default async function run(session: DesktopSession) {
   assert.deepEqual((await run('ready', 'after-removal')).outcome, before.outcome)
   const refused = await run('search', 'missing-search')
   assert.equal(refused.calls.length, 1)
-  assert.equal(refused.calls[0]!.target!.id, 'web_search')
+  assert.equal(refused.calls[0]!.target!.id, "serper.search")
   assert.match(JSON.stringify(refused.outcome), /resource_unavailable/)
   const components = await session.api.resource('components', session.signal) as ComponentSnapshot
   assert.equal(components.selections.find(item => item.id === 'serper')!.selection, null)

@@ -6,20 +6,19 @@ catalog: true
 conversation: true
 tools:
   - acp.session: {async: true}
-  - read_call
-  - send_call
-  - cancel_call
-  - request_user_input: {output: true}
-  - request_user_interaction: {output: true}
-  - request_user_terminal: {output: true}
-  - unpublish_ui
+  - machine.call.read
+  - machine.call.send
+  - machine.call.cancel
+  - machine.user.request: {output: true}
+  - machine.user.terminal: {output: true}
+  - machine.ui.unpublish
 port:
   input: true
   output: true
   limits: {messages: 4096, bytes: 8388608, pending: 16}
 ---
 export default async function(_, tools, context) {
-  const controls = new Set(['acp.session', 'read_call', 'send_call', 'cancel_call', 'request_user_input', 'request_user_interaction', 'request_user_terminal', 'unpublish_ui']);
+  const controls = new Set(['acp.session', 'machine.call.read', 'machine.call.send', 'machine.call.cancel', 'machine.user.request', 'machine.user.terminal', 'machine.ui.unpublish']);
   const catalog = context.catalog().filter(item => !controls.has(item.name));
   const offered = new Set(catalog.map(item => item.name));
   let session, configuration, blocked = false, pending, opening = true;
@@ -54,10 +53,10 @@ export default async function(_, tools, context) {
         const called = tools[event.name](event.args);
         void called.catch(() => {});
         try {original.call = (await context.receipt(called)).callId;} catch (_) {}
-        if (original.cancel && original.call) {try {await tools.cancel_call({call: original.call});} catch (_) {}}
+        if (original.cancel && original.call) {try {await tools["machine.call.cancel"]({call: original.call});} catch (_) {}}
         let outcome;
         try {outcome = {status: 'completed', content: await called};} catch (error) {outcome = error.outcome;}
-        await tools.send_call({call: receipt.callId, content: {type: 'acp.tool_result', request: event.request, call: original.call, outcome}});
+        await tools["machine.call.send"]({call: receipt.callId, content: {type: 'acp.tool_result', request: event.request, call: original.call, outcome}});
       })().catch(() => {callbackFailure = true;}).finally(() => {original.done = true;});
     };
     let fragment = '', streamed = '', segment = 0;
@@ -114,7 +113,7 @@ export default async function(_, tools, context) {
     try {
       let after = 0;
       for (;;) {
-        const page = await tools.read_call({call: receipt.callId, after, limit: 8,
+        const page = await tools["machine.call.read"]({call: receipt.callId, after, limit: 8,
           wait: [...delegated.values()].some(item => !item.done) ? 250 : 5000});
         after = page.cursor;
         for (const record of page.records) {
@@ -123,7 +122,7 @@ export default async function(_, tools, context) {
           if (event.type === 'acp.tool_request') delegate(event);
           if (event.type === 'acp.tool_cancel') {
             const original = delegated.get(event.request);
-            if (original) {original.cancel = true;if (original.call) {try {await tools.cancel_call({call: original.call});} catch (_) {}}}
+            if (original) {original.cancel = true;if (original.call) {try {await tools["machine.call.cancel"]({call: original.call});} catch (_) {}}}
           }
           if (event.type === 'acp.session') session = event.session;
           if (event.type === 'acp.update' && event.native.update.sessionUpdate === 'available_commands_update') {
@@ -163,14 +162,14 @@ export default async function(_, tools, context) {
           flush();
           const interaction = event.type === 'acp.interaction';
           let source, options;
-          if (interaction) source = await tools[event.presentation.kind==='terminal' ? 'request_user_terminal' : 'request_user_interaction'](event.presentation);
+          if (interaction) source = await tools[event.presentation.kind==='terminal' ? 'machine.user.terminal' : 'machine.user.request'](event.presentation);
           else {
             const question = 'Native harness permission (one operation only):\n' + JSON.stringify(event.native.toolCall, null, 2);
             if (question.length > 2000 || event.options.some(option => option.name.length > 200))
               throw new Error('The native operation exceeds the supported permission presentation bounds');
             options = event.options.map((option, index) => ({id: 'choice_' + index,
               label: (option.kind === 'allow_once' ? 'Allow once: ' : 'Reject once: ') + option.name}));
-            source = await tools.request_user_input({question, options, multiple: false, allowText: false});
+            source = await tools["machine.user.request"]({question, options, multiple: false, allowText: false});
           }
           try {for (;;) {
             const next = await Promise.race([receive().then(value => ({message: value})),
@@ -186,16 +185,16 @@ export default async function(_, tools, context) {
             if (response.source?.surface !== source.surface || response.source?.revision !== source.revision) continue;
             if (interaction) {
               const {source: _, ...answer} = response;
-              await tools.send_call({call: receipt.callId, content: {type: 'acp.interaction', request: event.request, answer}});
+              await tools["machine.call.send"]({call: receipt.callId, content: {type: 'acp.interaction', request: event.request, answer}});
               break;
             }
-            if (response.status === 'declined') {await tools.cancel_call({call: receipt.callId}); break;}
+            if (response.status === 'declined') {await tools["machine.call.cancel"]({call: receipt.callId}); break;}
             const index = options.findIndex(option => response.selected?.length === 1 && option.id === response.selected[0]);
             if (index < 0) continue;
-            await tools.send_call({call: receipt.callId, content: {type: 'acp.permission', request: event.request,
+            await tools["machine.call.send"]({call: receipt.callId, content: {type: 'acp.permission', request: event.request,
               option: event.options[index].optionId}});
             break;
-          }} finally {await tools.unpublish_ui(source);}
+          }} finally {await tools["machine.ui.unpublish"](source);}
         }
         if (page.outcome && !page.more) break;
       }
@@ -223,10 +222,10 @@ export default async function(_, tools, context) {
       reply(message, refused ? notice : 'The native turn could not be completed with confirmed continuity. See Activity for the original events. No prompt was retried.');
     } finally {
       if (!finished) {
-        try {await tools.cancel_call({call: receipt.callId});} catch (_) {}
+        try {await tools["machine.call.cancel"]({call: receipt.callId});} catch (_) {}
         for (const original of delegated.values()) {
           original.cancel = true;
-          if (original.call) {try {await tools.cancel_call({call: original.call});} catch (_) {}}
+          if (original.call) {try {await tools["machine.call.cancel"]({call: original.call});} catch (_) {}}
         }
         await Promise.all([...delegated.values()].map(item => item.work));
         try {await work;} catch (_) {}

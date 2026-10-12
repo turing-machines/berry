@@ -53,10 +53,10 @@ test('conversation projection preserves current-input provenance outside recent 
 test('the current context reader reopens exact selected preparations without an alternate implementation', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-context-upgrade-')), runtime = new JavaScript()
   t.after(async () => {await runtime.close(); await rm(directory, {recursive: true, force: true})})
-  await writeFile(join(directory, 'assembly.yaml'), "capabilities:\n  - get_context\npackages: {}\npermissions:\n  - get_context\nentry: null\nlimits:\n  calls: 16\n  steps: 64\n  concurrency: 1\n  timeout: 30000\n")
+  await writeFile(join(directory, 'assembly.yaml'), "capabilities:\n  - machine.context.read\npackages: {}\npermissions:\n  - machine.context.read\nentry: null\nlimits:\n  calls: 16\n  steps: 64\n  concurrency: 1\n  timeout: 30000\n")
   const bytes = await buildAssembly(join(directory, 'assembly.yaml'))
   const noNetwork: typeof fetch = async () => {throw new Error('No inference in this witness')}
-  const program = buildComposition([{path: 'read.md', content: '---\nname: read\ndescription: Read accepted input\nlanguage: javascript\ntools: [get_context]\n---\nexport default (_, tools) => tools.get_context({select:["$.input"]})'}], 'read', [], ['get_context'])
+  const program = buildComposition([{path: 'read.md', content: "---\nname: read\ndescription: Read accepted input\nlanguage: javascript\ntools: [machine.context.read]\n---\nexport default (_, tools) => tools[\"machine.context.read\"]({select:[\"$.input\"]})"}], 'read', [], ["machine.context.read"])
   const store = new MemoryStore()
   let expected: ReturnType<typeof targetOf> | undefined
   const original = await openAssembly(store, bytes, {bind: async machine => {
@@ -65,7 +65,7 @@ test('the current context reader reopens exact selected preparations without an 
     expected = targetOf(reader)
     return [reader]
   }}, {}, noNetwork, runtime)
-  const root = await original.machine.prepare(program, ['get_context'])
+  const root = await original.machine.prepare(program, ["machine.context.read"])
   await original.machine.selectInstallation('reader', 0, root)
   const selection = original.machine.selections, prepared = original.machine.installations[0]!.installation
   const journal = await Array.fromAsync(store.read())
@@ -77,8 +77,8 @@ test('the current context reader reopens exact selected preparations without an 
     assert.deepEqual(machine.selections, selection)
     assert.deepEqual(machine.installations.find(item => item.root === root)!.installation, prepared)
     assert.equal(machine.installations.find(item => item.root === root)!.available, true)
-    assert.deepEqual(machine.targets.find(target => target.id === 'get_context'), expected)
-    const fresh = await machine.prepare(program, ['get_context'])
+    assert.deepEqual(machine.targets.find(target => target.id === "machine.context.read"), expected)
+    const fresh = await machine.prepare(program, ["machine.context.read"])
     assert.equal(fresh, root)
     for (const preparation of [root, fresh]) {
       const id = await machine.invoke(preparation, 'read', {text: 'Original retained input'},
@@ -87,7 +87,7 @@ test('the current context reader reopens exact selected preparations without an 
       assert.equal(outcome.status, 'completed')
       assert.deepEqual((outcome.content as any).values['$.input'], {text: 'Original retained input'})
       assert.deepEqual(machine.inspect(id).calls[0]!.target,
-        preparation === root ? expected : machine.targets.find(target => target.id === 'get_context'))
+        preparation === root ? expected : machine.targets.find(target => target.id === "machine.context.read"))
     }
     assert.deepEqual(machine.selections, selection)
   } finally {await host.close(); await upgraded.machine.close()}

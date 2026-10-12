@@ -16,7 +16,7 @@ import type {Json} from '../../machine/memory/value.ts'
 export const spec={root:'root',state:{form:{key:'inline-record',version:0,value:{note:''}}},elements:{
   root:{type:'Card',props:{title:'Inline note'},children:['note','save']},
   note:{type:'Input',props:{label:'Note',name:'note',value:{$bindState:'/form/value/note'}}},
-  save:{type:'Button',props:{label:'Save note'},on:{press:{action:'submit',params:{action:'set_state',input:{$state:'/form'}}}}},
+  save:{type:'Button',props:{label:'Save note'},on:{press:{action:'submit',params:{action:"machine.state.write",input:{$state:'/form'}}}}},
 }}
 export const inlineText='Here is your note.\n```spec\n'+Object.entries(spec).map(([key,value])=>JSON.stringify({op:'add',path:'/'+key,value})).join('\n')+'\n```\nSaved in the machine when you submit.'
 const port={input:false,output:true,limits:{messages:128,bytes:1048576,pending:1}}
@@ -41,7 +41,7 @@ export async function uiResponseFixture(options:{text?:string;chunks?:readonly s
       await Promise.race([resume.promise,new Promise<void>((_,reject)=>call.signal.addEventListener('abort',()=>reject(call.signal.reason),{once:true}))])
       return {isError:false,content:{status:options.status??'completed',text,calls:[],continuation:null,usage:null,metadata:null}}
     }}
-  const catalog=new ModelCatalog([new ControlledGeneration(descriptor, generation, {identity: 'controlled-model'})]),grants=options.granted===false?['model','set_state']:['model','show_ui','set_state']
+  const catalog=new ModelCatalog([new ControlledGeneration(descriptor, generation, {identity: 'controlled-model'})]),grants=options.granted===false?['model','machine.state.write']:['model','machine.ui.publish','machine.state.write']
   let ui!:UIHost
   const machine=await compose(new MemoryStore(),machine=>{ui=new UIHost(machine,clock,[jsonRenderer]);return [...catalog.bindings,...ui.bindings,...instanceTools(machine,ui.instanceScope),...stateTools(machine.state!,'user')]},2,
     {load:compositionLoader(catalog,grants)})
@@ -50,11 +50,12 @@ name: ${name}
 description: Compose a form as ordinary model output.
 model: {select: {operation: generation, interaction: stream}}
 ${options.conversation?'conversation: true':''}
-tools: ${options.granted===false?'[set_state]':'[show_ui, set_state]'}
+tools: ${options.granted===false?'[machine.state.write]':'[machine.ui.publish, machine.state.write]'}
 port: ${JSON.stringify(options.conversation?{...port,input:true}:port)}
 ---
 Return the requested inline spec under the installed UI contract.`})
-  const root=await machine.prepare(buildComposition([source('first'),source('second')],'first',['second'],options.granted===false?['set_state']:['show_ui','set_state']),grants)
+  const permissions=options.granted===false?grants.filter(id=>id!=='machine.ui.publish'):grants
+  const root=await machine.prepare(buildComposition([source('first'),source('second')],'first',['second'],options.granted===false?["machine.state.write"]:["machine.ui.publish","machine.state.write"]),permissions)
   const entry=machine.installations.find(item=>item.root===root)!.installation.exports[0]!
   const limits={calls:8,steps:24,concurrency:1,timeout:options.timeoutMs??30000}
   const start=(name='first')=>machine.invoke(root,name,'Create a note',{...limits,deadline:clock.now()+limits.timeout})

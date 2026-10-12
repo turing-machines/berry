@@ -101,7 +101,7 @@ test('a reviewed component change reports both agents, refuses stale confirmatio
 
 test('component review retains indirect consumers without knowing their language or Tool names', async t => {
   const runtime = new JavaScript()
-  const names = ['vendor.delegate', 'build_agent']
+  const names = ['vendor.delegate', "machine.package.build"]
   const machine = await compose(new MemoryStore(), names.map(id => ({id, version: '1', tool: {
     definition: {name: id, description: 'A controlled indirect consumer'},
     execute: async () => {throw new Error('Review must not execute the consumer')},

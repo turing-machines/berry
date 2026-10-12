@@ -213,7 +213,7 @@ test('two bundle roots select different startup entries on the same machine impl
 test('CLI archive export is atomic and bounded; restore requires empty offline storage', async t => {
   const dir = directory(t), state = join(dir, 'state.sqlite'), exported = join(dir, 'history.bundle'), restored = join(dir, 'restored.sqlite')
   const host = await machineClient(t, state, 'examples/machines/text/machine.yaml')
-  const receipt = {executionId: await host.machine.start('text-report', 'One two three', ['word-count'],
+  const receipt = {executionId: await host.machine.start(host.assembly.entry!.target, 'One two three', host.assembly.entry!.permissions,
     {...limits, deadline: Date.now() + limits.timeout}, 'archive')}
   const completed = await host.run('wait', receipt.executionId)
   assert.deepEqual(completed.outcome, {status: 'completed', content: 'Words: 3'})

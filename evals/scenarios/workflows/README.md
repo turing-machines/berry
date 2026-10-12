@@ -75,8 +75,8 @@ Invoice intake, 2026-10-02, live DeepSeek V4.1 Flash and Jev:
 
 | Trial | Builder | Result | What it showed |
 | --- | --- | --- | --- |
-| `/tmp/berry-eval-uiuCVY` | before the repairs below | delivery grade passed in 989 s, 932 calls, 8 failed; regraded `inconclusive` | Three rounds. The first revision was earned: the observer found the 0.01 tolerance compared in binary floating point. The second was not: the observer's own journeys had booked test numbers and it had no Tool to remove them. Looking for a way to remove them, it opened the trial machine's SQLite file, probed local ports and read the repository `.env` through `exec`. |
-| `/tmp/berry-eval-1jww2A` | observer with `set_state`, boundary rules, trial isolation | error at delivery after 258 s, 290 calls, 4 failed | One round, accepted. The observer restored the State it changed and made no process call outside the workspace. The entry was named `intake`, not the requested `invoice_intake`; the observer saw the difference and passed the row. |
+| `/tmp/berry-eval-uiuCVY` | before the repairs below | delivery grade passed in 989 s, 932 calls, 8 failed; regraded `inconclusive` | Three rounds. The first revision was earned: the observer found the 0.01 tolerance compared in binary floating point. The second was not: the observer's own journeys had booked test numbers and it had no Tool to remove them. Looking for a way to remove them, it opened the trial machine's SQLite file, probed local ports and read the repository `.env` through `computer.exec`. |
+| `/tmp/berry-eval-1jww2A` | observer with `machine.state.write`, boundary rules, trial isolation | error at delivery after 258 s, 290 calls, 4 failed | One round, accepted. The observer restored the State it changed and made no process call outside the workspace. The entry was named `intake`, not the requested `invoice_intake`; the observer saw the difference and passed the row. |
 
 | `/tmp/berry-eval-GWrzTd` | entry naming rule added | pass in 411 s, 615 calls, 2 failed | Correct entry name, State restored, no process call outside the workspace. One round was wasted: the first observation repeated `requirement`, `status` and `evidence` inside a single JSON object, the parser kept the last of each, and eighteen rows arrived as one. The classifier asked for another observation. |
 
@@ -103,7 +103,7 @@ Findings from these four that are not defects of the delivered workflow:
   probe is a failed call in Activity: 21 of 22 failed calls in the inbox trial.
   The guide now tells code to list the directory instead.
 - The observer waited for its own executions with a sleeping process;
-  `inspect_agent` already waits.
+  `machine.execution.observe` already waits.
 
 A second pass of all five on the builder with those repairs passed as well:
 
@@ -126,7 +126,7 @@ checkpoints, continuation code, the DeepSeek dialect and bounded batches:
 | inbox triage | `/tmp/berry-eval-LcQWef` error, then `/tmp/berry-eval-9ElZHr` | pass in 222 s |
 | contact cleaning | `/tmp/berry-eval-QtzrOS` error, then `/tmp/berry-eval-8RH63k` | pass in 278 s |
 
-The two errors were the same: the builder called the unoffered `install_agent`
+The two errors were the same: the builder called the unoffered `machine.package.select`
 as DSML text three times in a row and the position ended. The refused-call
 presentation of leaked markup repaired both.
 
@@ -140,7 +140,7 @@ states it as a plain limitation, and the builder creates a schedule once, last.
 
 A third digest trial on the builder with the schedule and verdict rules,
 `/tmp/berry-eval-LlZmB7`, passed in 354 seconds with one round, no failed call and exactly one
-`create_schedule` call. On the same revision the create-and-revise scenario
+`machine.schedule.create` call. On the same revision the create-and-revise scenario
 (`/tmp/berry-eval-hwUYlS`, 181 s) and the three-route smoke
 (`/tmp/berry-eval-pGohtr`, 128 s, no failed call) passed.
 
@@ -150,7 +150,7 @@ Long work, 2026-10-03, under the checkpoint assembly (64 calls per invocation):
 | --- | --- | --- | --- |
 | long-horizon | `/tmp/berry-eval-Qo9daL` | error after 922 s, 680 calls | Every checkpoint fell in `verify`; the conversation restarted `develop`, which spent ~40 calls re-inspecting, and `verify` never finished. On the fifth round the observer's final answer transferred to the classifier with no call left and the chain failed as an invalid transition. |
 | long-horizon | `/tmp/berry-eval-jxiXpW` | pass in 343 s, 350 calls, 2 checkpoints | `develop` checkpointed in `verify`; the conversation called `resume` with the call ID; the code continued at `verify`, which checkpointed in `evaluate`; a second `resume` continued at `evaluate`, which accepted and installed. The installed workflow passed the acceptance on unseen documents. The conversation passed only call IDs. |
-| unattended | `/tmp/berry-eval-VkxceR` | error after 15 s | The conversation's first `create_schedule` named a four-hour occurrence timeout; the schedule Tool allowed one hour. Occurrences may now run up to a day; `handoff` writes the schedule in code. |
+| unattended | `/tmp/berry-eval-VkxceR` | error after 15 s | The conversation's first `machine.schedule.create` named a four-hour occurrence timeout; the schedule Tool allowed one hour. Occurrences may now run up to a day; `handoff` writes the schedule in code. |
 | long-horizon | `/tmp/berry-eval-FoXEwN` | error after 240 s | A chain continued from `evaluate` decided revise and failed as "Transfer requires compatible invocation ports": the classifier had no port. Classifiers may now declare an output port; `evaluate` and `conclude` do. |
 | long-horizon | `/tmp/berry-eval-C5MWGa` | error after 442 s | Delivered through two checkpoints; the acceptance run of the delivered workflow then died at 64 calls, the host limit of the old fixture. The scenario now scales only the builder's connection allowances. |
 | long-horizon | `/tmp/berry-eval-cQ2mY4` | pass in 350 s | Two checkpoints, continued at the position, acceptance on unseen documents. |
@@ -159,10 +159,10 @@ Long work, 2026-10-03, under the checkpoint assembly (64 calls per invocation):
 | long-horizon | `/tmp/berry-eval-DXojLX` | pass in 412 s | One checkpoint; acceptance on unseen documents. |
 | long-horizon | `/tmp/berry-eval-iFeCy2` | error after 356 s | Delivered, but the builder selected the preparation's `compositionRoot` and the installation listed no launcher; the observer passed the row. Selecting a runnable composition's content is now refused with the preparation named. |
 | long-horizon | `/tmp/berry-eval-cENlYk` | pass in 975 s | Six checkpoints, 865 calls; acceptance on unseen documents. The directory was lost in a WSL restart the same day. |
-| long-horizon | `/tmp/berry-eval-gnZa42` | pass in 347 s | One checkpoint, 364 calls; the builder settled its selection with `check_installation`, the observer validated it and the machine installed exactly it. |
+| long-horizon | `/tmp/berry-eval-gnZa42` | pass in 347 s | One checkpoint, 364 calls; the builder settled its selection with `machine.package.check`, the observer validated it and the machine installed exactly it. |
 | long-horizon | `/tmp/berry-eval-eoUoH5` | error after 343 s | Delivered and installed through one checkpoint; on the unseen documents the delivered workflow rejected an invoice that lacks its number instead of sending it to review. The observer had tried a missing tax line only. Builder and observer now try each member of a rule the goal states over an enumerated set. |
-| unattended | `/tmp/berry-eval-wxNCkt`, `9kDO33`, `fzvCqS`, `onMnqF` | scenario errors | `handoff` recorded the exact checkpoint and created the schedule each time, and the machine's own first occurrence continued at the recorded position; in `fzvCqS` that occurrence delivered the workflow by itself. The scenario failed on its own assumptions: a schedule root is a reference, the conversation may keep a sentence addressed to itself out of the goal, one occurrence may suffice, and a `develop` call may legitimately end before its checkpoint. In `onMnqF` the first `develop` ended after three refused responses in a row, each the model calling the unoffered `install_agent` as DSML text; the conversation started a second `develop`, which reached the checkpoint. Leaked markup is now a refused call the model reads as a result. |
-| unattended | `/tmp/berry-eval-49RJOc`, `KKLrrw` | errors | `evaluate` decided "accepted" with its last call and the chain failed at `install_agent`; positions now keep one call for a transfer to a Tool. Then the scenario saved one evidence name twice. |
+| unattended | `/tmp/berry-eval-wxNCkt`, `9kDO33`, `fzvCqS`, `onMnqF` | scenario errors | `handoff` recorded the exact checkpoint and created the schedule each time, and the machine's own first occurrence continued at the recorded position; in `fzvCqS` that occurrence delivered the workflow by itself. The scenario failed on its own assumptions: a schedule root is a reference, the conversation may keep a sentence addressed to itself out of the goal, one occurrence may suffice, and a `develop` call may legitimately end before its checkpoint. In `onMnqF` the first `develop` ended after three refused responses in a row, each the model calling the unoffered `machine.package.select` as DSML text; the conversation started a second `develop`, which reached the checkpoint. Leaked markup is now a refused call the model reads as a result. |
+| unattended | `/tmp/berry-eval-49RJOc`, `KKLrrw` | errors | `evaluate` decided "accepted" with its last call and the chain failed at `machine.package.select`; positions now keep one call for a transfer to a Tool. Then the scenario saved one evidence name twice. |
 | unattended | `/tmp/berry-eval-DF0sip` | pass in 1110 s | `handoff`, then five occurrences continuing at verify, verify, evaluate, evaluate and delivering; acceptance on unseen documents. |
 
 These passes are not a reliability figure. The builder revisions differ, each
@@ -171,7 +171,7 @@ scenario ran two or three times and the inputs are fixed.
 Repairs that came from these trials, all independent of invoices:
 
 - The observer restores shared State that a real journey changed
-  (`set_state`, restoration only).
+  (`machine.state.write`, restoration only).
 - `boundaries.md`: reach through a process is not permission; a missing Tool is
   reported, never worked around.
 - Linux trials run in mount and PID namespaces, and the supervisor searches

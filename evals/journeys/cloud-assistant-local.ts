@@ -81,7 +81,7 @@ export default async function run(session: DesktopSession, input: {origin: strin
   await expect(page.getByText(/391/).last()).toBeVisible({timeout: 120000})
   const calls = await session.api.calls(executionId, session.signal)
   assert.equal(calls.more, false)
-  const executed = calls.calls.filter(call => call.name === 'exec')
+  const executed = calls.calls.filter(call => call.name === "computer.exec")
   assert.equal(executed.length, 1); assert.equal(executed[0]!.status, 'completed')
   const generated = calls.calls.filter(call => call.name === 'generate')
   assert.equal(generated.length, 2)

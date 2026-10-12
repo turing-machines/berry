@@ -6,7 +6,7 @@ description: Publish an explicitly selected whole workspace text file through
 exports:
   - publish_file
 requires:
-  - read_text_file
+  - computer.read_text
 imports:
   - name: publish_document
     manifest: ../publication/package.yaml

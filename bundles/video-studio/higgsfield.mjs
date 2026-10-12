@@ -85,7 +85,7 @@ function selectedRequest(profile, model, seconds, reference) {
 export async function higgsfieldPreflight(tools, profile, shots, images) {
   const {invoke, describe} = await connection(tools, profile);
   for (const name of ['models_explore', 'generate_video', 'job_status', ...(images ? ['media_upload', 'media_confirm'] : [])]) await describe(name);
-  for (const id of ['download_file', ...(images ? ['upload_file'] : [])]) await tools.load_tool({id});
+  for (const id of ["web.download", ...(images ? ["web.upload"] : [])]) await tools.load_tool({id});
   const discovered = await invoke('models_explore', {action: 'get', model_id: profile.model});
   const model = discovered.model ?? discovered;
   for (const shot of shots) selectedRequest(profile, model, shot.seconds, images);
@@ -122,11 +122,11 @@ export async function higgsfieldClip(tools, project, save, args) {
       // PUT receipt or allocating another media ID.
       if (typeof operation.upload?.url !== 'string' || !operation.upload.media_id)
         throw new Error('The original reference upload has no observable provider object');
-      const expected = await tools.read_file({file: operation.reference});
+      const expected = await tools['files.read']({file: operation.reference, length: 0});
       if (typeof expected.sha256 !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(expected.sha256)
         || !Number.isSafeInteger(expected.bytes) || expected.bytes <= 0)
         throw new Error('The original reference has no complete retained file identity');
-      const downloader = await tools.load_tool({id: 'download_file'});
+      const downloader = await tools.load_tool({id: "web.download"});
       const observed = await tools[downloader.value.name]({url: operation.upload.url, filename: expected.filename});
       if (observed.sha256 !== expected.sha256 || observed.bytes !== expected.bytes)
         throw new Error('The original provider upload does not match the retained reference; do not repeat the upload or generate video');
@@ -135,13 +135,13 @@ export async function higgsfieldClip(tools, project, save, args) {
       await save();
     }
     if (operation.reference && !operation.mediaId && operation.phase === 'prepared') {
-      const metadata = await tools.read_file({file: operation.reference});
+      const metadata = await tools['files.read']({file: operation.reference, length: 0});
       if (!['image/png', 'image/jpeg', 'image/webp'].includes(metadata.mediaType)) throw new Error('The starting frame must be a retained raster image');
       const upload = (await invoke('media_upload', {filename: metadata.filename, content_type: metadata.mediaType, method: 'upload_url'})).uploads;
       if (!Array.isArray(upload) || upload.length !== 1 || upload[0].method !== 'PUT' || upload[0].content_type !== metadata.mediaType)
         throw new Error('Higgsfield returned an unsupported upload contract');
       operation.phase = 'uploading'; operation.upload = upload[0]; await save();
-      const uploader = await tools.load_tool({id: 'upload_file'});
+      const uploader = await tools.load_tool({id: "web.upload"});
       const receipt = await tools[uploader.value.name]({url: upload[0].upload_url, file: operation.reference});
       if (receipt.status !== 200 || !receipt.accepted) throw new Error('Higgsfield reference upload was not confirmed as HTTP 200');
       operation.uploadReceipt = receipt; operation.phase = 'uploaded'; await save();
@@ -202,7 +202,7 @@ export async function higgsfieldClip(tools, project, save, args) {
   // output may enter the editor, never that intermediate input preview.
   if (job.type !== 'video' || job.results?.previewSource === 'input' || job.results?.exrUrl || typeof job.results?.rawUrl !== 'string')
     throw new Error('Higgsfield returned no final video output for this original job');
-  const downloader = await tools.load_tool({id: 'download_file'});
+  const downloader = await tools.load_tool({id: "web.download"});
   const asset = await tools[downloader.value.name]({url: job.results.rawUrl, filename: operation.jobId + '.mp4'});
   if (asset.mediaType !== 'video/mp4') throw new Error('The original completed job did not download as an MP4');
   return {assets: [{file: asset.file}], provider: {kind: 'higgsfield', connection: profile.connection, model: operation.model,

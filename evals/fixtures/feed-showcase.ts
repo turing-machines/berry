@@ -91,7 +91,7 @@ export function showcaseCards(instanceId: string): ShowcaseCard[] {
     drawer: {type: 'Drawer', props: {title: 'Пример панели', description: 'Дополнительное содержимое.', openPath: '/drawer'}, children: ['drawerText']},
     drawerText: {type: 'Text', props: {text: 'Это Drawer того же каталога.'}},
   }, {dialog: false, drawer: false}, ['tooltip', 'popover', 'dialogButton', 'dialog', 'drawerButton', 'drawer'])
-  card('09 · Права агента', {access: {type: 'AgentPermissions', props: {reason: 'Демонстрационные инструменты агента: локальная заметка и искусственная проверка результата.', suggestedTools: ['set_state', 'demo_check']}}})
+  card('09 · Права агента', {access: {type: 'AgentPermissions', props: {reason: 'Демонстрационные инструменты агента: локальная заметка и искусственная проверка результата.', suggestedTools: ['machine.state.write', 'demo_check']}}})
   card('10 · Ссылка на работу агента', {reference: {type: 'ReferenceChip', props: {title: 'UI Showcase', detail: 'Открыть этот же демонстрационный экземпляр. Новая работа не запускается.', reference: {kind: 'instance', id: instanceId}}}})
   const seen = new Set(cards.flatMap(card => Object.values(card.spec.elements).map(element => element.type)))
   assert.deepEqual([...seen].sort(), Object.keys(descriptor.components).sort(), 'The showcase must cover the complete installed catalog')

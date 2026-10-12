@@ -50,9 +50,9 @@ export async function analyseRoutingJourney(trial: string) {
         chipMs: firstChip ? firstChip.at - admission.started : null, models: modelTimes},
       routes: selected.filter(call => call.target?.definition.name === 'route_request').map(call => ({id: call.id, input: read(call.args), outcome: call.outcome})),
       choices: selected.filter(call => call.target?.definition.name === 'route_choice').map(call => ({id: call.id, input: read(call.args), outcome: call.outcome})),
-      deliveries: selected.filter(call => ['start_execution', 'send_message'].includes(call.target?.definition.name ?? '')).map(call => ({id: call.id, name: call.target!.definition.name, outcome: call.outcome})),
+      deliveries: selected.filter(call => ["machine.execution.start", "machine.execution.send"].includes(call.target?.definition.name ?? '')).map(call => ({id: call.id, name: call.target!.definition.name, outcome: call.outcome})),
       chips: messages.filter(message => message.content?.type === 'ui.presentation').map(message => ({id: message.id, sequence: message.sequence, content: message.content})),
-      presentations: selected.filter(call => call.target?.definition.name === 'show_ui').map(call => ({id: call.id, outcome: call.outcome})),
+      presentations: selected.filter(call => call.target?.definition.name === "machine.ui.publish").map(call => ({id: call.id, outcome: call.outcome})),
       answers: messages.filter(message => message.content?.type === 'response.completed').map(message => message.content.response.content)}
   }))}
 }

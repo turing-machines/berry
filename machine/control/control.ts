@@ -334,7 +334,7 @@ export class Control {
     validateInput(binding.target.definition, input)
     const at = this.#clock.now()
     validateLimits(limits, at)
-    const state = await binding.resume({ state: retained, input, outcome, memory: content.memory,
+    const state = await binding.resume({ state: retained, input, outcome, memory: content.memory, permissions: granted,
       budget: Object.freeze({ calls: limits.calls, steps: limits.steps, time_ms: limits.deadline - at }),
       calls: previous.calls.slice(previous.position?.offset ?? 0),
       background: previous.calls.slice(0, previous.position?.offset ?? 0),
@@ -491,6 +491,7 @@ export class Control {
       }))
       const usage = this.#usage.get(execution.allowance)!
       const proposed = immutable(await binding.interrupt({
+        permissions: executionPermissions(execution),
         state: execution.state === null ? null : await retained.memory.get(execution.state),
         input: inputRef === null ? undefined : await retained.memory.get(inputRef), memory: retained.memory, outcome,
         calls: calls.slice(offset), background: calls.slice(0, offset), messages,
@@ -620,7 +621,7 @@ export class Control {
       let proposal: Step | Promise<Step>
       const observed = (outcome: string) => this.#log.emit(outcome === 'completed' ? 'debug' : 'warn', 'step.proposed', {
         executionId: execution.id, targetId: address(target), durationMs: this.#log.elapsed(started), outcome})
-      try {proposal = computed ? computed() : configured.implementation.step(Object.freeze({ state, input, memory: retained.memory, calls: execution.calls.slice(offset),
+      try {proposal = computed ? computed() : configured.implementation.step(Object.freeze({ state, input, memory: retained.memory, permissions, calls: execution.calls.slice(offset),
         background: execution.calls.slice(0, offset),
         notifications: execution.inbox.filter(id => execution.calls.slice(0, offset).some(call => call.id === id)).map(id => ({id, outcome: execution.calls.find(call => call.id === id)!.outcome!})),
         observation: executionObservation(execution, target => {
@@ -804,6 +805,8 @@ export class Control {
       const tool = binding.implementation.tool
       const retained = this.#retained(call.args === null ? [] : [call.args])
       if (execution.limits.deadline > this.#clock.now() && call.args !== null) await retained.memory.get(call.args)
+      const authority = execution.position && execution.calls.findIndex(item => item.id === call.id) < execution.position.offset
+        ? executionPermissions(await this.queries.atCall(call.id)) : executionPermissions(execution)
       // Loading cold operands can outlive host withdrawal. Retain the original
       // dispatch fact, but never begin an operation from that closed owner.
       controller.signal.throwIfAborted()
@@ -816,7 +819,7 @@ export class Control {
         this.#inFlight.delete(call.id)
         return
       }
-      work = (observing ? tool.recover! : tool.execute)(args, { id: call.id, signal: controller.signal, memory: retained.reader,
+      work = (observing ? tool.recover! : tool.execute)(args, { id: call.id, signal: controller.signal, memory: retained.reader, permissions: authority,
         ...(call.attempts?.length ? {attempt: {id: call.retry!.operation, number: call.attempts.length}} : {}),
         ...(call.target.port ? { port: this.#port(call.id, controller.signal, call.attempts?.length) } : {}) })
     } catch (error) { work = Promise.reject(error) }

@@ -30,7 +30,7 @@ not establish support for another profile's props, functions or rendering.
 The normal host still selects Berry forms. Other catalogs are an extension point,
 not an assertion that the complete Basic Catalog is installed. The separate
 json-render/shadcn adapter supplies a richer ready-made web component library.
-`show_ui` exposes installed catalog documentation through ordinary `load`,
+`machine.ui.publish` exposes installed catalog documentation through ordinary `load`,
 with exact descriptions and schemas owned by the renderer registration.
 
 ## Profile
@@ -40,7 +40,7 @@ Use native interface `format: a2ui`, an `index` referencing a packaged
 prepared handler declarations. The renderer pins contract version
 `a2ui-0.9.1-berry-forms-1` in the publication. A document is a finite JSONL
 sequence ending with one complete active surface; a change publishes another
-ordinary Berry revision through `update_ui` or `show_ui`. No live protocol
+ordinary Berry revision through `machine.ui.update` or `machine.ui.publish`. No live protocol
 stream is implicitly opened.
 
 The catalog has Text, Column, Row, Card, Divider, TextField, CheckBox, ChoicePicker and Button.

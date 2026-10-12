@@ -32,7 +32,7 @@ publications pin that version and refuse a missing or changed renderer.
 
 ## Authoring
 
-Read the selected catalog address in `show_ui` through ordinary `load`. One read
+Read the selected catalog address in `machine.ui.publish` through ordinary `load`. One read
 includes the document grammar and every component schema; the shared `gen_ui`
 and `ui.catalogs` instructions describe selection without copying those schemas.
 There is no catalog-specific load Tool or authority expansion. Host Tool content
@@ -61,7 +61,7 @@ objects remain literal data; validation does not dereference them. Drafts, previ
 inertness and historical publication rules are unchanged.
 
 `UIResponses` follows recorded output connections to the exact admitted native
-generation, checks its captured `show_ui` capability/version and permissions,
+generation, checks its captured `machine.ui.publish` capability/version and permissions,
 and derives UI without changing model providers or Control. Complete responses
 use the same publication path as explicit Tool documents. A completed generation
 and exact native output are required; cancelled/refused/malformed output cannot
@@ -100,19 +100,19 @@ editing a field writes only renderer state. Instance State needs the ordinary
 `access.state: instance` delegation. UI declarations confer no permissions.
 An unbound declared action is refused before publication. Local state operations
 do not invoke the machine. A question returning one answer to its agent still
-uses `request_user_input`, which emits its controls directly through an explicitly
+uses `machine.user.request`, which emits its controls directly through an explicitly
 forwarded output port.
 
 Explicit document authoring is one call:
 
 ```javascript
-show_ui({format: 'json-render', title: 'Planner', fallback: 'Shopping planner',
+machine.ui.publish({format: 'json-render', title: 'Planner', fallback: 'Shopping planner',
   document: {catalogId, catalogVersion, spec}, actions: []})
 ```
 
 The host serializes and validates the document through this adapter. Resource
 files and a separate publication API are not part of generated UI. Compositions
-that review before display pass this same document to show_ui after acceptance.
+that review before display pass this same document to machine.ui.publish after acceptance.
 
 ## Finite profile and boundaries
 
@@ -169,12 +169,21 @@ One validator and renderer implementation consumes immutable catalog artifacts.
 The current catalog supplies newly prepared agents. A trusted distribution may
 also carry captured catalog artifacts under `dist/captured/<version>/`; those
 snapshots do not become current-name selections. `UIHost` reconstructs their
-complete `show_ui` Targets, and HostComponents offers a retained binding only
+complete `machine.ui.publish` Targets, and HostComponents offers a retained binding only
 when the whole original Target occurs in an accepted preparation. Publications,
 completed inline responses and inert previews select their original renderer.
 Removing its artifacts refuses that renderer; it does not substitute the current
 catalog or rewrite a preparation. Changed stream implementations are unsupported
 unless their protocol is separately qualified.
+
+A standalone `AgentPermissions` publication is the narrow presentation exception:
+after validation against its intact original catalog, it uses the installed access
+card's client and styles when its component descriptor matches exactly. It must
+contain only that component, with no state, event bindings, visibility condition
+or children. This keeps existing conversation access controls visually current.
+The original document, publication, Tool identities and explicit grant operations
+are unchanged. Authored applications, stateful cards and inert previews retain
+their captured renderer; missing or altered captured catalogs still refuse.
 
 `npm run desktop` carries the installed catalog resources during its build and
 refuses a prebuilt candidate that omits one. For a separate distribution build,

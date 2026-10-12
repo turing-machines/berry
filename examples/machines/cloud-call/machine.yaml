@@ -1,8 +1,8 @@
 permissions:
   - webrtc-audio.open_audio
-  - read_call
-  - send_call
-  - cancel_call
+  - machine.call.read
+  - machine.call.send
+  - machine.call.cancel
 limits:
   calls: 8192
   steps: 24576
@@ -10,9 +10,9 @@ limits:
   timeout: 1860000
 capabilities:
   - webrtc-audio.open_audio
-  - read_call
-  - send_call
-  - cancel_call
+  - machine.call.read
+  - machine.call.send
+  - machine.call.cancel
 packages:
   berry/vault:
     version: "1"

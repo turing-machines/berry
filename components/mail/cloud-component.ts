@@ -6,9 +6,9 @@ import type {ComponentRecord} from '../../machine/components.ts'
 import type {ComponentContribution} from '../contracts.ts'
 
 export class CloudMailComponent extends MailComponent {
-  static readonly package = {id: 'cloud-mail', revision: '2',
-    presentation: {name: 'Berry Account Mail', description: 'Use account-owned Berry mailboxes with independent read and send access for this machine.', publisher: 'Berry', version: '2', family: 'mail'},
-    dependencies: [], capabilities: ['{id}.mail'], defaults: {mailboxes: [], profile: ''}, configuration: {
+  static readonly package = {id: 'cloud-mail', revision: '3',
+    presentation: {name: 'Berry Account Mail', description: 'Use account-owned Berry mailboxes with independent read and send access for this machine.', publisher: 'Berry', version: '3', family: 'mail'},
+    dependencies: [], capabilities: ['{id}.exchange'], defaults: {mailboxes: [], profile: ''}, configuration: {
       type: 'object' as const, properties: {
         mailboxes: {type: 'array' as const, maxItems: 16, items: {type: 'string' as const}, description: 'Optional distinct mailbox IDs. Empty selects all mailboxes Cloud currently permits this machine to use.'},
         profile: {type: 'string' as const, description: 'Optional exact sending profile revision. Required when more than one funded profile is available for a mailbox domain.'}},
@@ -18,7 +18,7 @@ export class CloudMailComponent extends MailComponent {
   readonly #resources: CloudMailResource[] = []
   get resources() {return Object.freeze([...this.#resources])}
   constructor(host: ComponentHost, installation: ComponentRecord) {
-    super(installation.id, installation.id + '.mail'); this.#host = host
+    super(installation.id); this.#host = host
     this.#settings = installation.selection!.configuration as unknown as {mailboxes: string[]; profile: string}
     if (new Set(this.#settings.mailboxes).size !== this.#settings.mailboxes.length) throw new Error('Mailbox selection must contain distinct IDs')
   }

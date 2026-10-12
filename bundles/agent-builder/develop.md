@@ -48,7 +48,7 @@ output:
               - prepared
               - content
               - program
-            description: prepared is the root returned by prepare_agent or start_agent, the only kind that installs an agent or serves as a service recipient. content is a build_agent or import_package root. program is an import_directory snapshot used as start_service.program.
+            description: prepared is the root returned by machine.package.prepare or machine.package.start, the only kind that installs an agent or serves as a service recipient. content is a machine.package.build or machine.package.import root. program is an computer.retain_directory snapshot used as machine.service.start.program.
         required:
           - root
           - kind
@@ -60,7 +60,7 @@ output:
         type: string
     schedules:
       type: array
-      description: IDs of the candidate's schedules left active for delivery, copied from create_schedule receipts.
+      description: IDs of the candidate's schedules left active for delivery, copied from machine.schedule.create receipts.
       items:
         type: string
     selection:
@@ -122,56 +122,57 @@ output:
     - limitations
   additionalProperties: false
 tools:
-  - get_context
-  - get_machine
-  - load_tool:
-      allow: granted
-  - web_search
-  - web_fetch
-  - web_preview
+  - machine.context.read
+  - machine.catalog.read
+  - serper.search
+  - web.fetch
+  - web.preview
   - load
   - choose_pattern
   - gen_ui
-  - get_state
-  - set_state
-  - get_instance_state
-  - set_instance_state
-  - inspect_agent
-  - inspect_services
-  - list_directory
-  - read_text_file
-  - read_media_file
-  - create_directory
-  - delete_path
-  - write_file
-  - edit_file
-  - exec
-  - write_stdin
-  - build_agent
-  - import_package
-  - import_directory
-  - export_directory
-  - prepare_agent
-  - check_installation
-  - start_agent
-  - serve
-  - start_service
-  - replace_service
-  - connect_service
-  - stop_service
-  - create_schedule
-  - inspect_schedules
-  - pause_schedule
-  - browser_navigate
-  - browser_snapshot
-  - browser_click
-  - browser_type
-  - browser_press_key
-  - browser_select_option
-  - browser_file_upload
-  - browser_handle_dialog
-  - browser_take_screenshot
-  - browser_console_messages
+  - machine.state.read
+  - machine.state.write
+  - machine.instance.state.read
+  - machine.instance.state.write
+  - machine.package.inspect
+  - machine.preparation.inspect
+  - machine.execution.observe
+  - computer.inspect_directory
+  - machine.service.inspect
+  - computer.list_directory
+  - computer.read_text
+  - computer.read_media
+  - computer.create_directory
+  - computer.delete
+  - computer.write_text
+  - computer.edit_text
+  - computer.exec
+  - computer.write_stdin
+  - machine.package.build
+  - machine.package.import
+  - computer.retain_directory
+  - computer.export_directory
+  - machine.package.prepare
+  - machine.package.check
+  - machine.package.start
+  - machine.service.serve
+  - machine.service.start
+  - machine.service.replace
+  - machine.service.connect
+  - machine.service.stop
+  - machine.schedule.create
+  - machine.schedule.inspect
+  - machine.schedule.pause
+  - browser.navigate
+  - browser.snapshot
+  - browser.click
+  - browser.type
+  - browser.press_key
+  - browser.select_option
+  - browser.file_upload
+  - browser.handle_dialog
+  - browser.take_screenshot
+  - browser.console_messages
 next:
   to: verify
   input:
@@ -187,9 +188,9 @@ in a loop that the machine runs:
    observation, ask the observer for more, or stop.
 
 You do not declare acceptance, and installing is not a Tool of yours:
-install_agent is offered to no position of this loop. That is its design and
+machine.package.select is offered to no position of this loop. That is its design and
 not a limitation to report. Where the goal says to install or update, your
-part is check_installation: it validates the selection by the rules of
+part is machine.package.check: it validates the selection by the rules of
 installation and returns it as selection, you put that selection in your
 report unchanged, and the machine installs it itself when the decision
 accepts. Your report
@@ -210,13 +211,14 @@ name in that agent's title, and describe its purpose in description. The entry
 field points to the technical routine; its frontmatter name may differ. Keep
 the package name stable during updates even when the implementation changes.
 Declare kind: agent and its title, description and entry directly in package.yaml.
-Call get_context with {} once to read the user's conversation: earlier messages,
+Call machine.context.read with {} once to read the user's conversation: earlier messages,
 earlier development results and their receipts. Use them to find existing work
 to revise; they do not replace the goal. Resolve a follow-up against those
 original messages before asking the user to repeat a task already retained there.
-Use get_machine for current machine and execution observations. inspect_agent
-reads prepared artifacts and authorized candidate runs; it does not inspect
-your current routine merely because its execution ID appears in feedback.
+Use machine.catalog.read for current machine and execution observations. Read
+package content with machine.package.inspect and an accepted preparation with
+machine.preparation.inspect. Use machine.execution.observe for authorized candidate
+runs; your current execution ID in feedback does not confer inspection authority.
 
 In a repair round input.observation lists what the observer found. Repair every
 row marked failed, preserving what already passed. When no row is failed, the
@@ -278,8 +280,8 @@ are.
 ## Build the real thing
 
 Write sources in the workspace, then make them exact and retained: author a
-manifest, build_agent, prepare_agent, and for a process capture its program
-directory with import_directory and start it with start_service. Copy every
+manifest, machine.package.build, machine.package.prepare, and for a process capture its program
+directory with computer.retain_directory and start it with machine.service.start. Copy every
 identity from its receipt; never reconstruct a root, version or service ID.
 
 Lay the workspace out by deliverable, under one directory named after it:
@@ -287,7 +289,7 @@ Lay the workspace out by deliverable, under one directory named after it:
 <name>/probe-<n> for each disposable location you use to test. Make the port
 and data location service arguments, so that a probe and an observer can run a
 disposable copy without touching the delivery data. Delete every probe
-directory with delete_path when its test is done; delete a sample you put into
+directory with computer.delete when its test is done; delete a sample you put into
 the delivery data the same way. Nothing else belongs at the workspace root:
 no directories named after ports, no loose scripts, no second copy of the
 program. The observer fails a delivery whose workspace holds your leftovers.
@@ -308,7 +310,7 @@ advertises. Take one screenshot for the layout. Use these Tools as offered; do
 not write a browser automation of your own. For every file format the candidate
 writes, run one produced file through a strict parser of that format; a format
 you generate by hand is wrong until a real parser accepts it. For a workflow,
-start its prepared entry with start_agent on inputs that reach every branch,
+start its prepared entry with machine.package.start on inputs that reach every branch,
 including the boundary values of each exact rule the goal states. A rule the
 goal states over a set it enumerates, such as every required field or each
 category, holds only when each member was tried: one input per member, built
@@ -325,7 +327,7 @@ folders. A sample record left in the delivery data is a defect, not a
 demonstration.
 
 Effects that failed or are uncertain must be observed before any retry. Continue
-a running exec through write_stdin instead of starting it again.
+a running exec through computer.write_stdin instead of starting it again.
 
 ## Report the candidate
 
@@ -334,12 +336,12 @@ services carries the running delivery services and schedules the active
 delivery schedules; use an empty list when the goal requires no recurring work.
 Create a schedule only for recurring work the goal asks for. It runs an export
 of a prepared root and can be paused but not removed. Test that export with
-start_agent; create its requested schedule once, as the last step, with times
+machine.package.start; create its requested schedule once, as the last step, with times
 taken from the Runtime observation. A schedule made for probing stays in the
 delivery as a paused duplicate.
 
 When the goal asks to install or update an agent, selection is mandatory: the
-prepared root, a stable ID and the version, as check_installation returned
+prepared root, a stable ID and the version, as machine.package.check returned
 them in selection. For a revision of an installed agent find the existing selection ID and
 its current version in the earlier receipt or by inspecting the installation. State limitations plainly. An empty
 list means you know of none.

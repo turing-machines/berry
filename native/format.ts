@@ -70,8 +70,8 @@ parent's own admitted audio use; a shared root or a service ID is insufficient.
 The duration is positive, in 10 ms increments, at most the catalog input limit.
 Instructions and tools still belong to this prompt. Tools may run concurrently
 with audio but remain ordinary bounded child calls. Provider cancellation signals
-only those exact calls, without rollback. The compiler requires granted read_call,
-send_call and cancel_call. The routine emits original session events and accepts
+only those exact calls, without rollback. The compiler requires granted machine.call.read,
+machine.call.send and machine.call.cancel. The routine emits original session events and accepts
 {type:close}. It does not restore provider context after loss or spend without a
 bounded input allowance. A session's end may retain unknown unreported input cost.
 input_modalities/output_modalities/supported_parameters are arrays of catalog
@@ -107,7 +107,7 @@ caller's limits and the timeout by the caller's remaining time, in milliseconds.
 A Tool name grants no additional authority by itself.
 presentation: {when: accepted|completed, value: expression} declares a Gen UI
 publication for that exact call. It requires the caller output port and an explicit
-show_ui catalog grant. Async accepted calls publish without waiting for completion;
+machine.ui.publish catalog grant. Async accepted calls publish without waiting for completion;
 completed requires a synchronous connection and its successful durable outcome.
 Rejected calls publish nothing.
 value uses the same Native value expressions over {input,call,output,catalogs}:
@@ -195,7 +195,7 @@ composition guide before authoring it. Configuration cannot alter authority,
 connections, ports, contracts or deadlines.
 
 Build, bind, run and install
-Write package.yaml and ordinary source files, then call build_agent with its
+Write package.yaml and ordinary source files, then call machine.package.build with its
 workspace manifest path and optional file version. The manifest directory bounds
 source discovery. Declare kind: agent, name, version, title, description and entry
 at the root. One package describes one agent; entry names its local callable
@@ -212,38 +212,41 @@ authored runtime file. Requirements are derived from source, never a second list
 Imports select an exact source manifest, bundle or retained root, with an optional
 public export. Loading never downloads or executes dependencies.
 
-On-demand Tool schemas: declare load_tool: {allow: [exact_tool_id, ...]} in tools.
-Use allow: granted only when this source intentionally needs the whole preparation's
-granted external Tool pool. Bare load_tool is invalid. An allow list contains exact
-binding IDs, not source names or wildcard patterns, and never grants missing access.
-Each source, including an imported routine or instruction, retains its own reader;
-a worker cannot load a sibling's capabilities merely because their caller has both.
-This native reader accepts {id: exact_tool_id, async?: boolean, output?: boolean},
-using the intersection of its authored selection and the captured preparation grant.
+Workflow Tool authority comes from the user's preparation grants. Code and
+tool-capable request/stream generation routines receive load_tool automatically,
+including nested routines and imported compositions. Do not declare load_tool or
+allow: granted to opt in. An optional tools connection
+load_tool: {allow: [exact_tool_id, ...]} restricts external Tool access for that
+routine and all work it delegates; [] removes external Tool access. This list
+contains exact binding IDs, not source names or wildcard patterns, and cannot
+grant missing access. Reusable instruction text has no separate authority boundary.
+One workflow reader accepts {id: exact_tool_id, async?: boolean, output?: boolean},
+using captured Targets and the actual caller's admitted permissions.
 It returns immutable content whose callable interface is offered on the
-next model decision. Use get_machine for current discovery; discovery grants no
+next model decision. Use machine.catalog.read for current discovery; discovery grants no
 access, and loading never invokes the Tool. async:true uses ordinary Control
 receipts and completion notifications. output:true explicitly connects a publishing
-Tool's output to the caller, including show_ui; it grants no input channel.
+Tool's output to the caller, including machine.ui.publish; it grants no input channel.
 The complete captured Targets survive
 restart; later host permissions cannot widen an accepted preparation. A changed
 resource implementation requires ordinary preparation review. A newly prepared
-JavaScript routine declaring the native load_tool can call tools[result.value.name]
+JavaScript routine can call tools[result.value.name]
 with the input specified by JSON.parse(result.value.definition). Only its exact
-captured interfaces are callable; context.catalog() still lists declared Tools.
-Predecessor constructions without an explicit source scope refuse instead of
-adopting current authority. Native model sessions do not support this reader.
+captured interfaces are callable; context.catalog() lists static Tools and the
+workflow reader, not every external schema. Classification and fixed model
+sessions keep their protocol-specific call surfaces. Superseded preparations
+refuse instead of adopting new authority; source updates require explicit preparation.
 
-Build returns retained content without preparation or installation. prepare_agent binds
-exact resources and grants; start_agent invokes a prepared export and returns its
+Build returns retained content without preparation or installation. machine.package.prepare binds
+exact resources and grants; machine.package.start invokes a prepared export and returns its
 executionId. An existing preparation retains its accepted permissions. Explicit
 permissions must include required model connections; omission uses host defaults.
-When multiple public agents share an entry, start_agent must select their agent ID
-to retain the intended identity. install_agent selects package membership after
+When multiple public agents share an entry, machine.package.start must select their agent ID
+to retain the intended identity. machine.package.select selects package membership after
 acceptance; its agents array names the declared public agents. Copy roots, versions
 and execution IDs unchanged.
 Read/inspect never starts work; invocation receipt never proves application success.
-A running process uses start_service, not start_agent. A service recipient uses an
+A running process uses machine.service.start, not machine.package.start. A service recipient uses an
 exact prepared finite export. A conversational or graphical application can compose
 both mechanisms; neither implies that a server or interface has started.
 
@@ -259,7 +262,7 @@ An explicit provider/id can resolve to a session model, or use
 select: {operation: generation, interaction: session}. Instructions stay in the
 body and model settings/tools in frontmatter. Each prompt opens its own bounded
 provider context. Tools and delegated prompts run through ordinary Control calls.
-The read_call and send_call connections are captured execution dependencies and
+The machine.call.read and machine.call.send connections are captured execution dependencies and
 must fit the saved ceiling; they are not implicitly offered to the model.
 The explicit-trigger profile supports finite input, text responses and synchronous tools. It
 rejects conversation resume, routine ports, structured output, runtime instruction

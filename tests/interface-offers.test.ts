@@ -42,9 +42,9 @@ test('interface declarations are exact bundle content and graphics need no synth
 test('selected revisions change discovery while retained interface actions stay bound to their original roots', async t => {
   const f = await presentationFixture(); t.after(f.close)
   const original = {...offer, entry: 'save', actions: f.configuration.actions.map(({root,...action})=>action)}
-  const bytes = buildComposition(f.sources, 'save', ['read_notes'], ['get_state', 'set_state'], [], resources, [original])
+  const bytes = buildComposition(f.sources, 'save', ['read_notes'], ["machine.state.read", "machine.state.write"], [], resources, [original])
   await assert.rejects(f.machine.prepare(bytes, []), /requirement|granted|unavailable/)
-  const root = await f.machine.prepare(bytes, ['get_state', 'set_state'])
+  const root = await f.machine.prepare(bytes, ["machine.state.read", "machine.state.write"])
   const selected = await f.machine.selectInstallation('notes', 0, root)
   const source = await f.ui.launch(root, 'notes', 'launcher')
   const exact = await f.ui.surfaces.resolve(source)
@@ -69,7 +69,7 @@ test('missing assets, duplicate identities and non-public or conversational hand
   const {root: _, ...action} = f.configuration.actions[0]!
   const attempts = [[{...offer, index: 'file:///missing.html'}], [offer, offer], [{...offer, entry: 'absent'}],
     [{...offer, actions: [{...action, entry: 'absent'}]}], [{...offer, actions: [action, action]}], [{...offer, actions: [{...action, uses: 0}]}]]
-  for (const declarations of attempts) assert.throws(() => buildComposition(f.sources, 'save', ['read_notes'], ['get_state', 'set_state'], [], resources, declarations))
+  for (const declarations of attempts) assert.throws(() => buildComposition(f.sources, 'save', ['read_notes'], ["machine.state.read", "machine.state.write"], [], resources, declarations))
   assert.throws(() => readInterfaces([{...offer, format: '../html'}]), /Invalid interface/i)
   const chat = {path: 'chat.md', content: `---
 name: chat
@@ -94,7 +94,7 @@ test('receiving a forged interface declaration revalidates it independently of t
   memory.prepare(Array.from(graph.memory.closure(graph.root), ref => graph.memory.get(ref))).publish()
   const root = memory.put({...graph.memory.get(graph.root) as object, interfaces: [{...offer, actions: f.configuration.actions.map(({root,...action})=>action)}]})
   const before = f.machine.installations.length
-  await assert.rejects(f.machine.prepare(exportBundle(memory, root), ['get_state', 'set_state']), /finite public/)
+  await assert.rejects(f.machine.prepare(exportBundle(memory, root), ["machine.state.read", "machine.state.write"]), /finite public/)
   assert.equal(f.machine.installations.length, before)
 })
 
@@ -108,8 +108,8 @@ test('the development build and prepare tools preserve declared interfaces witho
     assert.equal(result.isError, false, JSON.stringify(result))
     return result.content as any
   }
-  const built = await call('build_agent', builds.capture({sources: [], resources: [{uri: 'file:///index.html', mimeType: 'text/html', text: html}], interfaces: [offer]}))
-  const prepared = await call('prepare_agent', {root: built.root})
+  const built = await call("machine.package.build", builds.capture({sources: [], resources: [{uri: 'file:///index.html', mimeType: 'text/html', text: html}], interfaces: [offer]}))
+  const prepared = await call("machine.package.prepare", {root: built.root})
   assert.deepEqual(prepared.interfaces, [offer]); assert.deepEqual(prepared.exports, [])
   assert.equal(f.machine.executions.length, 0)
 })

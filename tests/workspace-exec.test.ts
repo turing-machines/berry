@@ -22,7 +22,7 @@ function port(emit: (message: Parameters<Port['emit']>[0]) => number | Promise<n
 async function fixture(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), 'berry-exec-'))
   const processes = new Processes(new Workspace(root), clock, new LocalComputerResource('computer', { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) }, clock))
-  const exec = processTools(processes)[0]!
+  const exec = processTools('computer', processes)[0]!
   t.after(async () => { await processes.close(); await rm(root, { recursive: true, force: true }) })
   const run = (code: string, options: { signal?: AbortSignal; port?: Port; timeout?: number } = {}) => exec.execute({
     command: process.execPath, args: ['-e', code], ...(options.timeout ? { timeout: options.timeout } : {}),
@@ -148,7 +148,7 @@ test('port publication failure stops the process and rejects success', async t =
 
 test('unconfirmed cleanup refuses later commands before effects and retains its diagnostic', { skip: process.platform === 'win32' }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'berry-cleanup-')), workspace = new Workspace(root)
-  const processes = new Processes(workspace, clock, new LocalComputerResource('computer', { PATH: '/usr/bin:/bin' }, clock)), exec = processTools(processes)[0]!
+  const processes = new Processes(workspace, clock, new LocalComputerResource('computer', { PATH: '/usr/bin:/bin' }, clock)), exec = processTools('computer', processes)[0]!
   let escaped = 0
   t.after(async () => {
     if (escaped) { try { process.kill(escaped, 'SIGKILL') } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error } }
@@ -172,13 +172,13 @@ test('unconfirmed cleanup refuses later commands before effects and retains its 
 
 test('recorded exec progress survives recovery without repeating a possibly executed command', async t => {
   const f = await fixture(t)
-  const binding: Binding = { id: 'exec', version: f.processes.version, tool: f.exec, port: commandPort }
-  const main = program(({ state, results }) => state === null ? { state: 'waiting', consume: [], calls: [{ target: 'exec', args: {
+  const binding: Binding = { id: "computer.exec", version: f.processes.version, tool: f.exec, port: commandPort }
+  const main = program(({ state, results }) => state === null ? { state: 'waiting', consume: [], calls: [{ target: "computer.exec", args: {
     command: process.execPath, args: ['-e', `require('node:fs').appendFileSync('effects', 'x'); console.log('accepted'); setInterval(() => {}, 1000)`],
   } }] } : { state: 'done', consume: results.map(result => result.id), calls: [],
     result: { status: 'completed', content: results.map(result => result.outcome.status) } })
   const first = await setup([main, binding])
-  const id = await first.control.start('main', undefined, ['exec'], { calls: 1, steps: 3, concurrency: 1, deadline: 10000 })
+  const id = await first.control.start('main', undefined, ["computer.exec"], { calls: 1, steps: 3, concurrency: 1, deadline: 10000 })
   await first.control.pump()
   const call = first.control.view(id).calls[0]!.id
   await waitFor(async () => (await first.control.read(call)).records.length > 0)
@@ -187,7 +187,7 @@ test('recorded exec progress survives recovery without repeating a possibly exec
   await f.processes.close()
   const observed = await readFile(join(f.root, 'effects'), 'utf8')
   const freshProcesses = new Processes(new Workspace(f.root), clock, new LocalComputerResource('computer', { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' }, clock))
-  const fresh = processTools(freshProcesses)[0]!
+  const fresh = processTools('computer', freshProcesses)[0]!
   t.after(async () => await freshProcesses.close())
   let dispatches = 0
   const recovered = await setup([main, { ...binding, tool: { definition: fresh.definition, execute(args, call) {

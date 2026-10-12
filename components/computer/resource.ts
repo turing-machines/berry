@@ -87,11 +87,11 @@ export class LocalComputerResource extends ProcessResource implements ProcessExe
   }
   override get interfaces(): readonly ResourceInterface[] {return this.#interfaces}
   get bindings(): readonly Binding[] {
-    return [...(this.commands ? processTools(this.commands).map(tool => ({id: tool.definition.name, version: this.commands!.version, tool,
-      ...(tool.definition.name === 'exec' ? {port: commandPort} : {})})) : []),
-      ...(this.#workspace ? fileTools(this.#workspace).map(tool => ({id: tool.definition.name, version: this.#workspace!.version, tool})) : [])]
+    return [...(this.commands ? processTools(this.component, this.commands).map(tool => ({id: tool.definition.name, version: this.commands!.version, tool,
+      ...(tool.definition.name === `${this.component}.exec` ? {port: commandPort} : {})})) : []),
+      ...(this.#workspace ? fileTools(this.component, this.#workspace).map(tool => ({id: tool.definition.name, version: this.#workspace!.version, tool})) : [])]
   }
-  bind(content: ComponentContent): BoundComponent {return {bindings: this.#workspace ? directoryTools(this.#workspace, content) : []}}
+  bind(content: ComponentContent): BoundComponent {return {bindings: this.#workspace ? directoryTools(this.component, this.#workspace, content) : []}}
   async close(): Promise<void> {
     this.#closed = true
     await this.commands?.close()

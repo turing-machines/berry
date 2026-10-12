@@ -5,10 +5,10 @@ description: Choose ready-made input controls, declarative components or custom 
 Generated UI is content used by the existing agent. Conversation, a page and an
 embedded region are placements. Publishing UI does not create an agent.
 
-For a question with answer choices, use request_user_input:
+For a question with answer choices, use machine.user.request:
 {question:"Which format?",options:[{id:"short",label:"Short"},{id:"detailed",label:"Detailed"}],multiple:false,allowText:true}
 The Tool displays controls through its explicitly forwarded output port. Finish
-this turn without calling show_ui. The user chooses in
+this turn without calling machine.ui.publish. The user chooses in
 host-owned controls. Their inputResponse contains the exact source, question,
 selected IDs/labels and optional text; declined means no answer was supplied.
 For multiple selections set multiple:true. Empty options with allowText:true
@@ -16,9 +16,9 @@ requests free text. A question accepts one submission. Ask a new question when
 another answer is required. Reading this guide grants no Tools or input port.
 
 For forms, tables, tabs, cards and compositions of controls, read the installed
-catalog guide from the exact load address in show_ui's Tool description.
+catalog guide from the exact load address in machine.ui.publish's Tool description.
 ONE selected guide contains the document grammar and all component schemas.
-Publish the structured document with show_ui and inspect its validation result
+Publish the structured document with machine.ui.publish and inspect its validation result
 before finishing the answer. Correct refused fields using the catalog; never
 assume a catalog or version or print the document instead of publishing it.
 The general component guide is [[ui.catalogs]]. For the A2UI wire profile, use [[ui.a2ui]].

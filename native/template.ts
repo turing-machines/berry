@@ -33,7 +33,7 @@ values use canonical JSON, without description-based rewriting or HTML escaping.
 Substitution is single-pass: inserted text cannot expand more tags, source includes
 or references. Escape an authored example with a backslash before its opening
 braces. User messages, Tool results, loaded content and code bodies are not templates.
-Caller/call paths derive a get_context dependency; state derives get_instance_state.
+Caller/call paths derive a machine.context.read dependency; state derives machine.instance.state.read.
 The receiver must provide and grant those exact external readers. The compiler
 records dependencies; it does not grant them or offer them to the model. No extra
 scope, reads or variable declaration is needed. Every read is an ordinary recorded
@@ -51,7 +51,7 @@ versioned State writes or carried in next.input; no new global mutable store exi
 Machine observations
 Use {{ $.machine }} for a bounded machine overview, or a singular field such as
 {{ $.machine.environments.host.platform }} or {{ $.machine.resources.devices }}.
-All machine selections in one decision share one get_machine read. This ordinary
+All machine selections in one decision share one machine.catalog.read read. This ordinary
 reader must be granted; it exposes cached public metadata, never credentials or
 permission to operate a resource. Lists carry total/complete; source observations
 carry age and scope. Missing/failed discovery is not evidence of absence. Observed
@@ -95,9 +95,9 @@ export class InstructionTemplate {
     if (paths.size > 128) throw new Error('Runtime templates exceed 128 distinct selections')
     this.paths = paths
     this.reads = Object.freeze([
-      ...(context.length ? [{target: 'get_context', args: {select: [...new Set(context)]}}] : []),
-      ...(machine.length ? [{target: 'get_machine', args: {select: [...new Set(machine)]}}] : []),
-      ...[...keys].map(key => ({target: 'get_instance_state', args: {key}})),
+      ...(context.length ? [{target: "machine.context.read", args: {select: [...new Set(context)]}}] : []),
+      ...(machine.length ? [{target: "machine.catalog.read", args: {select: [...new Set(machine)]}}] : []),
+      ...[...keys].map(key => ({target: "machine.instance.state.read", args: {key}})),
     ])
     this.dependencies = Object.freeze([...new Set(this.reads.map(read => read.target))])
     this.dynamic = [...paths.values()].some(path => ['calls', 'state', 'machine'].includes(String(path.keys[0])))
@@ -118,14 +118,14 @@ export class InstructionTemplate {
       let value: unknown
       if (path.keys[0] === 'input') value = path.select(input, 1)
       else if (path.keys[0] === 'state') {
-        const index = this.reads.findIndex(read => read.target === 'get_instance_state' && (read.args as {key: string}).key === path.keys[1])
+        const index = this.reads.findIndex(read => read.target === "machine.instance.state.read" && (read.args as {key: string}).key === path.keys[1])
         const result = results[index] as {version?: unknown; value?: Json} | undefined
         if (!result || !Number.isSafeInteger(result.version) || (result.version as number) < 0 || !Object.hasOwn(result, 'value'))
           throw new Error('State reader did not return a versioned value')
         if (result.version === 0) throw new Error('Runtime template state key is not set: ' + expression)
         value = path.select(result, 2)
       } else {
-        const reader = path.keys[0] === 'machine' ? 'get_machine' : 'get_context'
+        const reader = path.keys[0] === 'machine' ? "machine.catalog.read" : "machine.context.read"
         const result = results[this.reads.findIndex(read => read.target === reader)] as {values?: Record<string, Json>; unavailable?: Record<string, string>} | undefined
         if (result?.values && Object.hasOwn(result.values, expression)) value = result.values[expression]
         // The reader names what it could not resolve; a template has no use for a partial read.

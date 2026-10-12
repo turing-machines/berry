@@ -47,7 +47,7 @@ const replier: Binding = {id: 'replier', version: '1', definition: {name: 'repli
     if (results.length) return {state, calls: [], consume: results.map(result => result.id), result: {status: 'completed', content: results[0]!.outcome}}
     const message = messages[0]
     if (!message) return {state, calls: [], consume: [], wait: true}
-    return {state: message.id, calls: [{target: 'send_message', args: {execution: message.source!.instance, instance: true, correlation: message.id, content: 'Explicit answer'}}],
+    return {state: message.id, calls: [{target: "machine.execution.send", args: {execution: message.source!.instance, instance: true, correlation: message.id, content: 'Explicit answer'}}],
       consume: [], consumeMessages: [message.id]}
   },
 }
@@ -59,7 +59,7 @@ async function fixture(store: Store = new MemoryStore(), capacity = 1, configure
   controls.set(machine, control)
   const communication = new Communication(machine, clock, [...communicationNames, 'worker', 'driver', 'replier'], configured ?? {version: 'test', entries: () => [
     {name: 'worker', target: 'worker', permissions: []}, {name: 'driver', target: 'driver', permissions: [...communicationNames]},
-    {name: 'replier', target: 'replier', permissions: ['send_message']},
+    {name: 'replier', target: 'replier', permissions: ["machine.execution.send"]},
   ]})
   bindings.prepare([driver, worker, replier, {...worker, id: 'private', definition: {name: 'private', description: 'Private work'}}, ...communication.bindings])()
   return {machine, communication, clock}
@@ -84,13 +84,13 @@ test('communication captures the configured reader without replacing its live ow
   const before = communication.delegated(['worker']).configurations
   configured.version = 'replacement'
   configured.entries = () => [{name: 'worker', target: 'worker', permissions: ['private']}]
-  const started = await call(machine, 'start_execution', {target: 'worker', input: 'Original delegation'})
+  const started = await call(machine, "machine.execution.start", {target: 'worker', input: 'Original delegation'})
   assert.equal(started.result.status, 'completed')
   const opened = machine.inspect((started.result.content as {executionId: string}).executionId)
   assert.deepEqual(opened.permissions, [], 'Replacing a supplier method cannot widen an accepted configured delegation')
   assert.deepEqual(communication.delegated(['worker']).configurations, before)
   configured.available = false
-  const listed = await call(machine, 'list_executions', {})
+  const listed = await call(machine, "machine.execution.list", {})
   assert.deepEqual((listed.result.content as {targets: Json[]}).targets, [], 'The captured method still observes its original owner')
 })
 
@@ -99,12 +99,12 @@ test('separate consumers discover, send media, retain provenance and correlate e
   try {
     const peer = await machine.start('worker', 'food diary', [], limits)
     const hidden = await machine.start('private', 'secret', [], limits)
-    const listed = await call(machine, 'list_executions', {})
+    const listed = await call(machine, "machine.execution.list", {})
     assert.match(JSON.stringify(listed.result.content), /food diary/)
     assert.ok(!JSON.stringify(listed.result.content).includes('secret'))
-    assert.equal((await call(machine, 'send_message', {execution: hidden, content: 'bad'})).result.status, 'failed')
+    assert.equal((await call(machine, "machine.execution.send", {execution: hidden, content: 'bad'})).result.status, 'failed')
     const content = {parts: [{text: 'Analyze this'}, {mediaType: 'image/png', raw: 'aGVsbG8='}]}
-    const sent = await call(machine, 'send_message', {execution: peer, content, correlation: 'request-7'})
+    const sent = await call(machine, "machine.execution.send", {execution: peer, content, correlation: 'request-7'})
     assert.equal(sent.result.status, 'completed')
     const accepted = await machine.read(peer)
     assert.deepEqual(accepted.records[0]!.content, content)
@@ -115,7 +115,7 @@ test('separate consumers discover, send media, retain provenance and correlate e
     assert.match(JSON.stringify(outcome.content), /request-7/)
     const formatted = portMessage({id: '1', content, source: {execution: sent.id, instance: sent.id, call: sent.call.id}}) as {parts: Json[]}
     assert.deepEqual(formatted.parts.slice(1), content.parts)
-    const observed = await call(machine, 'inspect_execution', {execution: peer})
+    const observed = await call(machine, "machine.execution.inspect", {execution: peer})
     assert.equal(observed.result.status, 'completed')
   } finally { await communication.observations.close(); await machine.close() }
 })
@@ -146,7 +146,7 @@ test('public work metadata is observable while its private context and commands 
     await machine.run(id)
     return machine.inspect(id).calls[0]!.outcome!
   }
-  const listed = await invoke('list_executions', {})
+  const listed = await invoke("machine.execution.list", {})
   assert.equal(listed.status, 'completed')
   assert.doesNotMatch(JSON.stringify(listed.content), /private task/)
   assert.match(JSON.stringify(listed.content), /public task/)
@@ -157,27 +157,27 @@ test('public work metadata is observable while its private context and commands 
   assert.equal(metadata.acceptsInput, false)
   assert.deepEqual(metadata.recent, [])
   assert.equal(metadata.request, undefined)
-  const inspection = await invoke('inspect_execution', {execution: hidden})
+  const inspection = await invoke("machine.execution.inspect", {execution: hidden})
   assert.equal(inspection.status, 'completed')
   assert.equal((inspection.content as any).access, 'metadata')
   assert.doesNotMatch(JSON.stringify(inspection.content), /private task/)
   for (const [tool, args] of [
-    ['inspect_execution', {execution: hidden, sequence: 1}],
-    ['send_message', {execution: hidden, content: 'injected'}],
-    ['subscribe_execution', {execution: hidden}],
+    ["machine.execution.inspect", {execution: hidden, sequence: 1}],
+    ["machine.execution.send", {execution: hidden, content: 'injected'}],
+    ["machine.execution.subscribe", {execution: hidden}],
   ] as const) {
     assert.equal((await invoke(tool, args)).status, 'failed', tool)
   }
-  assert.equal((await invoke('send_message', {execution: visible, content: 'permitted'})).status, 'completed')
+  assert.equal((await invoke("machine.execution.send", {execution: visible, content: 'permitted'})).status, 'completed')
   assert.equal((await machine.read(hidden)).records.length, 0)
   await machine.send(hidden, {id: 'owner-finish', content: 'finish'})
   await machine.run(hidden)
   const continued = await machine.sendInstance(hidden, {id: 'owner-continue', content: 'continue'}, limits)
   assert.notEqual(continued.executionId, hidden)
-  const continuedInspection = await invoke('inspect_execution', {execution: continued.executionId})
+  const continuedInspection = await invoke("machine.execution.inspect", {execution: continued.executionId})
   assert.equal((continuedInspection.content as any).access, 'metadata', 'Continuation inherits the original preparation boundary')
   assert.doesNotMatch(JSON.stringify(continuedInspection.content), /private task/)
-  assert.equal((await invoke('send_message', {execution: hidden, instance: true, content: 'injected'})).status, 'failed')
+  assert.equal((await invoke("machine.execution.send", {execution: hidden, instance: true, content: 'injected'})).status, 'failed')
 })
 
 test('starting a shared target refuses conflicting selected export grants instead of choosing a preparation by order', async t => {
@@ -195,20 +195,20 @@ test('starting a shared target refuses conflicting selected export grants instea
   const broad = await machine.prepare(bytes, ['secret']), narrow = await machine.prepare(bytes, [])
   await machine.selectInstallation('broad', 0, broad)
   await machine.selectInstallation('narrow', 0, narrow)
-  const id = await machine.start('driver', {tool: 'start_execution', args: {target: worker.id, input: 'new work'}}, grants, limits)
+  const id = await machine.start('driver', {tool: "machine.execution.start", args: {target: worker.id, input: 'new work'}}, grants, limits)
   await machine.run(id)
   const outcome = machine.inspect(id).calls[0]!.outcome!
   assert.equal(outcome.status, 'failed')
   assert.match(JSON.stringify(outcome.content), /multiple selected delegations/)
   assert.equal(machine.queries.list({target: worker.id}).items.length, 0)
-  const listId = await machine.start('driver', {tool: 'list_executions', args: {}}, grants, limits)
+  const listId = await machine.start('driver', {tool: "machine.execution.list", args: {}}, grants, limits)
   await machine.run(listId)
   const targets = (machine.inspect(listId).calls[0]!.outcome!.content as {targets: {id: string; target: string}[]}).targets
   assert.deepEqual(targets.map(target => target.id).sort(), [agentId('broad', 'worker'), agentId('narrow', 'worker')].sort())
   for (const [selection, preparation, permissions] of [['broad', broad, ['secret']], ['narrow', narrow, []]] as const) {
     const destination = targets.find(target => target.id === agentId(selection, 'worker'))!
     assert.equal(destination.target, worker.id)
-    const sender = await machine.start('driver', {tool: 'start_execution', args: {target: destination.id, input: selection}}, grants, limits)
+    const sender = await machine.start('driver', {tool: "machine.execution.start", args: {target: destination.id, input: selection}}, grants, limits)
     await machine.run(sender)
     const receipt = machine.inspect(sender).calls[0]!.outcome!
     assert.equal(receipt.status, 'completed', JSON.stringify(receipt))
@@ -222,10 +222,10 @@ test('same accepted sender call recovers one receipt across recipient continuati
   const {machine, communication} = await fixture()
   try {
     const peer = await machine.start('worker', undefined, [], limits)
-    const sent = await call(machine, 'send_message', {execution: peer, instance: true, content: 'one'})
+    const sent = await call(machine, "machine.execution.send", {execution: peer, instance: true, content: 'one'})
     await machine.run(peer)
     const next = await machine.sendInstance(peer, {id: 'owner-second', content: 'two'}, limits)
-    const binding = communication.bindings.find(item => item.id === 'send_message')!
+    const binding = communication.bindings.find(item => item.id === "machine.execution.send")!
     assert.ok('tool' in binding)
     const retry = await binding.tool.recover!({execution: peer, instance: true, content: 'one'}, {id: sent.call.id, signal: new AbortController().signal})
     assert.deepEqual(retry?.content, sent.result.content)
@@ -240,8 +240,8 @@ test('completion subscriptions do not occupy the single call slot and survive re
   let system = await fixture(store)
   const peer = await system.machine.start('worker', 'first project', [], limits)
   const second = await system.machine.start('worker', 'second project', [], limits)
-  const left = await call(system.machine, 'subscribe_execution', {execution: peer}, true)
-  const right = await call(system.machine, 'subscribe_execution', {execution: second}, true)
+  const left = await call(system.machine, "machine.execution.subscribe", {execution: peer}, true)
+  const right = await call(system.machine, "machine.execution.subscribe", {execution: second}, true)
   await system.machine.close()
   system = await fixture(new MemoryStore(await Array.fromAsync(store.read())))
   try {
@@ -263,7 +263,7 @@ test('notification admitted before a lost cursor acknowledgement is not redelive
   const store = new FaultStore()
   let system = await fixture(store)
   const peer = await system.machine.start('worker', undefined, [], limits)
-  const subscriber = await call(system.machine, 'subscribe_execution', {execution: peer}, true)
+  const subscriber = await call(system.machine, "machine.execution.subscribe", {execution: peer}, true)
   await system.machine.send(peer, {id: 'finish', content: 'done'})
   await system.machine.run(peer)
   // First commit is the input receipt, second is the subscriber cursor. Lose
@@ -287,7 +287,7 @@ test('full input queue retains a blocked cursor, then delivers once after capaci
   const {machine, communication, clock} = await fixture()
   try {
     const peer = await machine.start('worker', undefined, [], limits)
-    const subscriber = await call(machine, 'subscribe_execution', {execution: peer}, true)
+    const subscriber = await call(machine, "machine.execution.subscribe", {execution: peer}, true)
     await machine.send(peer, {id: 'done', content: 'done'})
     await machine.run(peer)
     await machine.sendBatch(subscriber.id, Array.from({length: 8}, (_, i) => ({id: `fill-${i}`, content: i})))
@@ -297,7 +297,7 @@ test('full input queue retains a blocked cursor, then delivers once after capaci
     await eventually(async () => (await communication.observations.list())[0]!.status === 'completed')
     assert.equal((await machine.read(subscriber.id)).records.length, 9)
     const pending = await machine.start('worker', undefined, [], limits)
-    await call(machine, 'subscribe_execution', {execution: pending}, true)
+    await call(machine, "machine.execution.subscribe", {execution: pending}, true)
     clock.time = limits.deadline
     // Reopen drives elapsed deadlines without extending them.
     await communication.observations.close()
@@ -310,7 +310,7 @@ test('an explicitly cancelled receiver is never restarted by a late result', asy
   const {machine, communication} = await fixture()
   try {
     const peer = await machine.start('worker', undefined, [], limits)
-    const subscriber = await call(machine, 'subscribe_execution', {execution: peer}, true)
+    const subscriber = await call(machine, "machine.execution.subscribe", {execution: peer}, true)
     await machine.cancel(subscriber.id)
     await machine.send(peer, {id: 'done', content: 'late result'})
     await machine.run(peer)
@@ -324,9 +324,9 @@ test('an explicitly cancelled receiver is never restarted by a late result', asy
 test('independent starts use the accepted identity and deadline when recovered', async () => {
   const {machine, communication, clock} = await fixture()
   try {
-    const started = await call(machine, 'start_execution', {target: 'worker', input: 'kept'})
+    const started = await call(machine, "machine.execution.start", {target: 'worker', input: 'kept'})
     assert.equal(started.result.status, 'completed')
-    const binding = communication.bindings.find(item => item.id === 'start_execution')!
+    const binding = communication.bindings.find(item => item.id === "machine.execution.start")!
     assert.ok('tool' in binding)
     clock.time = limits.deadline + 1
     const retry = await binding.tool.recover!({target: 'worker', input: 'kept'}, {id: started.call.id, signal: new AbortController().signal})
@@ -340,8 +340,8 @@ test('independent starts use the accepted identity and deadline when recovered',
 test('a second authorized consumer explicitly replies to the retained sender after its original call has finished', async () => {
   const {machine, communication} = await fixture()
   try {
-    const peer = await machine.start('replier', undefined, ['send_message'], limits)
-    const request = await call(machine, 'send_message', {execution: peer, content: 'Question'})
+    const peer = await machine.start('replier', undefined, ["machine.execution.send"], limits)
+    const request = await call(machine, "machine.execution.send", {execution: peer, content: 'Question'})
     assert.equal(machine.inspect(request.id).outcome!.status, 'completed')
     assert.equal((await machine.run(peer)).status, 'completed')
     const latest = machine.queries.latest(request.id)
@@ -357,7 +357,7 @@ test('schema-selected observations advance over stream fragments without spendin
   const {machine, communication} = await fixture()
   try {
     const peer = await machine.start('worker', 'filtered-output', [], limits)
-    const subscriber = await call(machine, 'subscribe_execution', {execution: peer, output: true, messages: 2,
+    const subscriber = await call(machine, "machine.execution.subscribe", {execution: peer, output: true, messages: 2,
       filter: {type: 'object', properties: {type: {const: 'application.reply'}}, required: ['type']}}, true)
     await machine.send(peer, {id: 'finish', content: 'ready'})
     await machine.run(peer)
@@ -370,7 +370,7 @@ test('schema-selected observations advance over stream fragments without spendin
     assert.equal(result.cursor, 22)
     const notification = records[0]!.content as {value: {$ref: string}}
     assert.deepEqual(await machine.value(notification.value.$ref), {type: 'application.reply', value: 7})
-    const inspected = await call(machine, 'inspect_execution', {execution: peer, sequence: 2})
+    const inspected = await call(machine, "machine.execution.inspect", {execution: peer, sequence: 2})
     assert.match(JSON.stringify(inspected.result.content), /fragment/)
     assert.ok(!JSON.stringify((inspected.result.content as {output: Json}).output).includes('application.reply'))
   } finally { await communication.observations.close(); await machine.close() }
@@ -380,7 +380,7 @@ test('settled output freezes its exact selection before delivery and survives a 
   const store = new FaultStore()
   let system = await fixture(store)
   const peer = await system.machine.start('worker', 'filtered-output', [], limits)
-  const subscriber = await call(system.machine, 'subscribe_execution', {execution: peer, output: true, settled: true, messages: 1,
+  const subscriber = await call(system.machine, "machine.execution.subscribe", {execution: peer, output: true, settled: true, messages: 1,
     filter: {type: 'object', properties: {type: {const: 'application.reply'}}, required: ['type']}}, true)
   await system.machine.send(peer, {id: 'finish', content: 'done'})
   await system.machine.run(peer)
@@ -423,7 +423,7 @@ test('ten independent workers finish out of order after restart with one call sl
   const peers: string[] = [], subscribers: string[] = []
   for (let i = 0; i < 10; i++) {
     peers.push(await system.machine.start('worker', {task: i, instruction: `Independent task ${i}`}, [], limits))
-    subscribers.push((await call(system.machine, 'subscribe_execution', {execution: peers[i]!}, i % 2 === 0)).id)
+    subscribers.push((await call(system.machine, "machine.execution.subscribe", {execution: peers[i]!}, i % 2 === 0)).id)
   }
   const identity = system.machine.id
   await system.communication.observations.close()
@@ -470,7 +470,7 @@ test('discovery retains the original task identity across a finished instance co
     await machine.send(peer, {id: 'done', content: 'first result'})
     await machine.run(peer)
     const successor = await machine.sendInstance(peer, {id: 'revision', content: 'Make the chart blue'}, limits)
-    const observation = await call(machine, 'inspect_execution', {execution: successor.executionId})
+    const observation = await call(machine, "machine.execution.inspect", {execution: successor.executionId})
     const content = observation.result.content as {instance: string; request: {preview: string}}
     assert.equal(content.instance, peer)
     assert.match(content.request.preview, /Cedar/, 'Discovery identifies the retained work, not just the latest follow-up')
@@ -483,7 +483,7 @@ test('discovery identifies a conversation opened without arguments by its first 
     const peer = await machine.start('worker', undefined, [], limits)
     await machine.send(peer, {id: 'user-goal', content: 'Create Cedar, a calorie diary'})
     await machine.run(peer)
-    const observed = await call(machine, 'inspect_execution', {execution: peer})
+    const observed = await call(machine, "machine.execution.inspect", {execution: peer})
     const content = observed.result.content as {request?: {preview: string}}
     assert.match(content.request?.preview ?? '', /Cedar/)
   } finally { await communication.observations.close(); await machine.close() }
@@ -498,7 +498,7 @@ test('inspection of a child preserves its own arguments independently of the roo
       return !!machine.inspect(parent).calls[0]?.childId
     })
     const child = machine.inspect(parent).calls[0]!.childId!
-    const observed = await call(machine, 'inspect_execution', {execution: child})
+    const observed = await call(machine, "machine.execution.inspect", {execution: child})
     const content = observed.result.content as {request: {preview: string}}
     assert.equal(content.request.preview, JSON.stringify('Child request'))
   } finally { await communication.observations.close(); await machine.close() }

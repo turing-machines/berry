@@ -22,7 +22,7 @@ test('an installed code agent creates a project, interacts with its command and 
   await mkdir(root)
   const workspace = new Workspace(root), code = new JavaScript()
   const processes = new Processes(workspace, new SystemClock(), new LocalComputerResource('computer', { PATH: process.env.PATH ?? '', ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) }, new SystemClock()))
-  const tools = [...fileTools(workspace), ...processTools(processes)]
+  const tools = [...fileTools('computer', workspace), ...processTools('computer', processes)]
   const bindings = tools.map(tool => ({ id: tool.definition.name, version: processes.version, tool }))
   const permissions = bindings.map(binding => binding.id)
   const machine = await compose(join(directory, 'machine.sqlite'), bindings, 2,
@@ -34,16 +34,16 @@ test('an installed code agent creates a project, interacts with its command and 
   const command = `let value = ''; process.stdin.setEncoding('utf8'); process.stdin.on('data', text => { value += text });
     process.stdin.on('end', () => { require('node:fs').writeFileSync('result.bin', Buffer.from([0,255,10])); process.stdout.write(value) })`
   const definition = { name: 'computer_work', description: 'Create and verify a generated artifact with common tools.', language: 'javascript',
-    output: { type: 'object' }, tools: ['create_directory', 'write_file', 'exec', 'write_stdin', 'read_media_file'] }
-  const source = `---\n${stringify(definition)}---\nexport default async function(input, tools) { await tools.create_directory({path:'project'});
-    await tools.write_file({path:'project/main.cjs',content:${JSON.stringify(command)}});
-    let value = await tools.exec({command:${JSON.stringify(process.execPath)},args:['main.cjs'],cwd:'project',yield_time_ms:0,timeout:5000});
+    output: { type: 'object' }, tools: ["computer.create_directory", "computer.write_text", "computer.exec", "computer.write_stdin", "computer.read_media"] }
+  const source = `---\n${stringify(definition)}---\nexport default async function(input, tools) { await tools["computer.create_directory"]({path:'project'});
+    await tools["computer.write_text"]({path:'project/main.cjs',content:${JSON.stringify(command)}});
+    let value = await tools["computer.exec"]({command:${JSON.stringify(process.execPath)},args:['main.cjs'],cwd:'project',yield_time_ms:0,timeout:5000});
     let output = value.stdout;
-    value = await tools.write_stdin({session_id:value.session_id,chars:'Exact 🌍 input',end:true,after:value.cursor});
+    value = await tools["computer.write_stdin"]({session_id:value.session_id,chars:'Exact 🌍 input',end:true,after:value.cursor});
     output += value.stdout;
-    while(value.state !== 'exited' || value.more) {value = await tools.write_stdin({session_id:value.session_id,after:value.cursor}); output += value.stdout;}
+    while(value.state !== 'exited' || value.more) {value = await tools["computer.write_stdin"]({session_id:value.session_id,after:value.cursor}); output += value.stdout;}
     if(value.exitCode !== 0 || value.truncated || value.timedOut || output !== 'Exact 🌍 input') throw new Error('Command evidence did not match');
-    return tools.read_media_file({path:'project/result.bin',mediaType:'application/octet-stream'}); }`
+    return tools["computer.read_media"]({path:'project/result.bin',mediaType:'application/octet-stream'}); }`
   const installed = await machine.prepare(buildComposition([{ path: 'main.md', content: source }], 'computer_work', [], permissions), permissions)
   const id = await machine.invoke(installed, 'computer_work', undefined,
     { calls: 24, steps: 48, concurrency: 2, deadline: Date.now() + 15000 })
@@ -54,7 +54,7 @@ test('an installed code agent creates a project, interacts with its command and 
   assert.deepEqual(Buffer.from(media.raw, 'base64'), Buffer.from([0, 255, 10]))
   assert.equal(await readFile(join(root, 'project/main.cjs'), 'utf8'), command)
   const calls = machine.inspect(id).calls
-  assert.deepEqual(calls.slice(0, 4).map(call => call.target!.definition.name), ['create_directory', 'write_file', 'exec', 'write_stdin'])
-  assert.equal(calls.at(-1)!.target!.definition.name, 'read_media_file')
+  assert.deepEqual(calls.slice(0, 4).map(call => call.target!.definition.name), ["computer.create_directory", "computer.write_text", "computer.exec", "computer.write_stdin"])
+  assert.equal(calls.at(-1)!.target!.definition.name, "computer.read_media")
   assert.ok(calls.every(call => call.dispatched && call.outcome?.status === 'completed'))
 })

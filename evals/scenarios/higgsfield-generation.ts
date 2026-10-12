@@ -22,7 +22,7 @@ export default scenario({id: 'higgsfield-generation', version: '2', boundary: 'a
   timeoutMs: 1800000, evidenceBytes: 536870912,
   async run(context) {
     await delay(20000, undefined, {signal: context.signal})
-    const grants = [modelDefaults.generation.request, 'get_machine', 'higgsfield.mcp', 'download_file']
+    const grants = [modelDefaults.generation.request, "machine.catalog.read", 'higgsfield.mcp', "web.download"]
     const authentication = context.input.authentication === 'cli' ? 'cli' : 'browser'
     const authorization = authentication === 'cli' ? 'trial-higgsfield-cli' : 'trial-higgsfield'
     const assembly = join(context.directory, 'assembly.yaml')
@@ -114,16 +114,16 @@ export default scenario({id: 'higgsfield-generation', version: '2', boundary: 'a
     await driver.api.resource('components', signal, {id: selected.id, version: selected.version,
       selection: {package: 'higgsfield', revision: '2', enabled: true, configuration: {authorization, authentication, tools: task.tools}}})
     await driver.reopen()
-    const source = {path: 'generate.md', content: '---\nname: generate\ndescription: Fulfil the original finite media request using permitted machine resources.\nmodel:\n  select:\n    operation: generation\n  max_output_tokens: 2048\ntools: [get_machine, load_tool]\n---\nUse the original provider catalog and exact input schemas. Complete only the requested media operation and retain its result. An error or uncertain acceptance never authorizes replacement generation.\n\n{{machine_environment}}'}
+    const source = {path: 'generate.md', content: "---\nname: generate\ndescription: Fulfil the original finite media request using permitted machine resources.\nmodel:\n  select:\n    operation: generation\n  max_output_tokens: 2048\ntools: [machine.catalog.read]\n---\nUse the original provider catalog and exact input schemas. Complete only the requested media operation and retain its result. An error or uncertain acceptance never authorizes replacement generation.\n\n{{machine_environment}}"}
     const environment = {path: 'machine_environment.md', content: await readFile('bundles/environment/machine_environment.md', 'utf8')}
-    const root = await driver.api.admit(buildComposition([source, environment], 'generate', [], ['get_machine']), signal)
+    const root = await driver.api.admit(buildComposition([source, environment], 'generate', [], ["machine.catalog.read"]), signal)
     const prepared = await driver.api.prepare(root, grants, signal)
     const execution = await driver.invoke(prepared.root, 'generate', task.request, task.id)
     await writeJson(join(context.directory, 'generating.json'), {execution, task: task.id, at: new Date().toISOString()})
     const result = await driver.wait(execution)
     await context.evidence.json('generation', result)
     const files: {reference: string; bytes: number; sha256: string; filename: string; mediaType: string}[] = []
-    for (const call of result.calls) if (call.target?.id === 'download_file' && call.outcome?.status === 'completed') {
+    for (const call of result.calls) if (call.target?.id === "web.download" && call.outcome?.status === 'completed') {
       const output = call.outcome.content as {file?: {$ref: string}}
       if (!output.file) continue
       const manifest = readManifest(await driver.api.value(output.file.$ref, signal))

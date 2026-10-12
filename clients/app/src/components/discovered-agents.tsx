@@ -62,7 +62,7 @@ export function DiscoveredAgents({api, state, search, refresh, open, apply}: {
       {!added && <View style={{gap: 5}}><Text style={{color: color.ink, fontWeight: '600'}}>Working folder</Text>
         <Text selectable style={{color: color.secondary, lineHeight: 21}}>{review.workspace}</Text>
         <Text style={{color: color.secondary, lineHeight: 21}}>Its native tools keep the access allowed by your system and its settings.</Text>
-        {review.permissions.includes('show_ui') && <Text style={{color: color.secondary, lineHeight: 21}}>In Berry, it can display interactive forms, receive your submissions in this conversation and save data belonging to this agent instance.</Text>}
+        {review.permissions.includes("machine.ui.publish") && <Text style={{color: color.secondary, lineHeight: 21}}>In Berry, it can display interactive forms, receive your submissions in this conversation and save data belonging to this agent instance.</Text>}
       </View>}
       {!added && review.tools && <Details label={`Berry tools${review.access?.length ? ' · ' + review.access.length + ' selected' : ''}`}>
         <View style={{gap: 10}}>

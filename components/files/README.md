@@ -1,8 +1,7 @@
 # Retained Files
 
 Distribution package `berry/retained-files@2`, installed as `files`, has one
-implementation with four independently granted operations. No package-revision
-branch determines whether inspection exists. Each consumer needs its explicit
+implementation with three independently granted operations. Each consumer needs its explicit
 Tool grants; discovery alone grants nothing.
 It supplies generic workspace file operations through existing Content/History.
 Selecting it does not change Computer, start a process, grant any agent access,
@@ -11,24 +10,27 @@ host ceiling and to each consuming composition's explicit permissions.
 
 ```yaml
 packages:
-  - package: berry/retained-files@2
-permissions: [retain_file, read_file, export_file, inspect_file]
+  berry/retained-files:
+    version: "2"
+permissions: [files.retain, files.read, files.export]
 ```
 
-- `retain_file({path, mediaType, filename})` captures a regular workspace file
+- `files.retain({path, mediaType, filename})` captures a regular workspace file
   up to 8 GiB. The result contains `file: {$ref}`, `bytes`, `sha256`, MIME type
   and filename. Source mutation, cancellation and incomplete capture refuse
   publication of a complete manifest.
-- `read_file({file, offset?, length?})` reads only the file supplied in the call
-  operands. Length defaults to zero for metadata and is limited to 1 MiB.
-- `export_file({file, path})` streams to an absent workspace path with an
-  existing parent. Complete size and digest verification precede publication.
-- `inspect_file({file, encoding?, offset?, length?})` reads the same captured
-  Content as strict UTF-8 (`utf8`, default) or `hex`, without exporting it or
-  running a process. Length defaults to 4096 bytes, is capped at 65536 and clips
-  at EOF. A split or invalid UTF-8 sequence refuses rather than substituting text.
+- `files.export({file, path, version?})` streams to an absent workspace path,
+  creating its parents. Complete size and digest verification precede publication.
+  Replacing a file requires its exact current version and is limited to 1 MiB;
+  the version is checked before staging and again before publication.
+- `files.read({file, encoding?, offset?, length?})` reads the same captured
+  Content as strict UTF-8 (`utf8`, default), `hex` or `base64`, without exporting
+  it or running a process. Length defaults to 4096 bytes and clips at EOF.
+  UTF-8 and hex reads are capped at 65536 bytes; base64 at 1 MiB. Length 0 returns
+  metadata only. Encoded bytes use the single `data` field. A split or invalid
+  UTF-8 sequence refuses rather than substituting text.
   The result identifies the actual range, next byte offset and whether the whole
-  file was read. `file.sha256` is the original retained byte digest;
+  file was read. `sha256` is the original retained byte digest;
   `range.sha256` is computed from the observed bytes. Neither is the manifest's
   reference address. A bounded range is not full-document inspection, OCR or a
   PDF/media parser. Binary formats need an appropriate separately granted Tool.

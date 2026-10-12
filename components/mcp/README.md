@@ -1,5 +1,20 @@
 # MCP connections and provider authorization
 
+The generic component supplies `<installation>.gateway` for `servers`, `list`,
+`describe` and `call`, and a separately granted `<installation>.manage` for
+`connect` and `disconnect`. Both use the same connection owner, queues and
+original-operation evidence. Ordinary task access and configured scoped views
+cannot admit connection administration. The default Assistant receives the
+gateway; management requires explicit selection and the host's connection policy.
+
+Each action has a closed schema with its required fields. `describe` requires
+the server, exact catalog and Tool name; `call` additionally requires complete
+JSON object text in `arguments`. This text boundary preserves foreign `$ref`
+members as provider data. Malformed or mixed action fields refuse before opening
+a process, contacting a provider or claiming an operation. A gateway recovery
+cannot be used to replay connection management. Two installed MCP components
+have distinct names; provider-label encoding belongs to the native model owner.
+
 ## Implementation boundary
 
 This directory contains the reusable MCP connection/authorization implementation

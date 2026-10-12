@@ -30,7 +30,7 @@ export function readInlineSpec(text:string,complete:boolean,catalog:JsonRenderCa
     if(++count>1024)throw Error('Inline UI patch allowance exceeded')
     const patch=parseSpecStreamLine(line)
     if(!patch || !['add','replace','remove'].includes(patch.op))throw Error('Invalid or unsupported inline UI patch')
-    if(!/^\/(root|elements|state)(\/|$)/.test(patch.path))throw Error('Inline UI patches address only /root, /elements and /state. catalogId and catalogVersion belong to the show_ui document envelope, not its spec.')
+    if(!/^\/(root|elements|state)(\/|$)/.test(patch.path))throw Error("Inline UI patches address only /root, /elements and /state. catalogId and catalogVersion belong to the machine.ui.publish document envelope, not its spec.")
     if(patch.path.length>512
       || patch.path.split('/').length>32 || patch.path.split('/').some(part=>/^\d+$/.test(part) && Number(part)>4096)
       || /~(?![01])/.test(patch.path) || patch.path.split('/').some(part=>['__proto__','prototype','constructor'].includes(part.replaceAll('~1','/').replaceAll('~0','~'))))throw Error('Unsafe inline UI patch path')

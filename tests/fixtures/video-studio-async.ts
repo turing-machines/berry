@@ -68,7 +68,6 @@ export async function videoStudioAsyncFixture(fail = false) {
       tool('higgsfield_preflight', () => {throw Error('Unexpected provider preflight')}),
       tool('plan_film', () => plan), tool('restore_project', () => {throw Error('Unexpected restore')}),
       tool('replace_pending_image', () => {throw Error('Unexpected replacement')}), tool('open_review', () => ({})),
-      tool('inspect_file', () => {throw Error('Unexpected attachment read in production-only witness')}),
       tool('video.music', () => {media.push('music'); return asset('music')}), tool('prepare_image', () => {throw Error('Unexpected image selection')}), tool('generate_image', () => {throw Error('Unexpected image')}),
       tool('video.collect', () => {throw Error('Unexpected collection')}),
       tool('video.clip', async (_, signal) => {
@@ -81,7 +80,7 @@ export async function videoStudioAsyncFixture(fail = false) {
       }),
       tool('video.probe', () => ({streams: [{codec_type: 'audio'}], format: {duration: '10'}})),
       tool('video.render', async () => ({file: {$ref: await machine.retain('edit-' + ++rendering)}, contact: {$ref: await machine.retain('contact')}, seconds: 6, samples: []})),
-      tool('read_file', input => input.length ? {base64: 'AQ=='} : {bytes: 1}),
+      tool('files.read', input => input.length ? {data: 'AQ=='} : {bytes: 1}),
       tool('review_film', () => {reviews++; return {verdict: 'accept', replace: -1, observations: 'Controlled', instruction: ''}})]
     const grants = [...catalog.bindings, ...bindings].map(item => item.id).concat('studio_request', 'video_studio', 'revise_shot', 'inspect_project', 'inspect_edit')
     const {memory, root} = importBundle(buildComposition(sources.map((content, index) => ({path: index + '.md', content})), 'studio', [], grants))

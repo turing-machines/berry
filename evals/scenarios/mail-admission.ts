@@ -36,11 +36,11 @@ export default scenario({id: 'mail-admission', version: '2', boundary: 'contract
     }})
     context.defer('mail resource', () => provider.close())
     const driver: Binding = {id: 'driver', version: '1', definition: {name: 'driver', description: 'Controlled mail admission'},
-      step: ({input, state, results}) => state === null ? {state: true, calls: [{target: 'mail', args: input!}], consume: []}
+      step: ({input, state, results}) => state === null ? {state: true, calls: [{target: 'mail.exchange', args: input!}], consume: []}
         : {state, calls: [], consume: results.map(item => item.id), result: results[0]!.outcome}}
     const machine = await compose(join(context.directory, 'machine.sqlite'), machine => [driver,
-      new Mail(new ComponentAccess(machine, new SystemClock(), 'mail', ['mail']), [provider]).binding], 1,
-    {log: context.log, load: compositionLoader(new ModelCatalog([]), ['mail'], code)})
+      new Mail(new ComponentAccess(machine, new SystemClock(), 'mail', ['mail.exchange']), [provider]).binding], 1,
+    {log: context.log, load: compositionLoader(new ModelCatalog([]), ['mail.exchange'], code)})
     context.defer('machine', () => machine.close())
     context.collect('history', async () => {
       await context.evidence.save('history.bundle', await machine.export(), 'application/json')
@@ -48,7 +48,7 @@ export default scenario({id: 'mail-admission', version: '2', boundary: 'contract
     })
     const root = await machine.prepare(buildComposition([{path: 'receiver.md', content: '---\nname: receiver\ndescription: Retain incoming correspondence\nlanguage: javascript\n---\nexport default input => input'}], 'receiver'), [])
     const request = {action: 'receive', mailbox: 'personal', recipient: {root, entry: 'receiver', limits: {calls: 0, steps: 8, concurrency: 1, timeout: 10000}}}
-    const invoke = async (input: Json) => machine.run(await machine.start('driver', input, ['mail'], {calls: 8, steps: 24, concurrency: 1, deadline: Date.now() + 10000}))
+    const invoke = async (input: Json) => machine.run(await machine.start('driver', input, ['mail.exchange'], {calls: 8, steps: 24, concurrency: 1, deadline: Date.now() + 10000}))
     const original = machine.invoke.bind(machine)
     let admissions = 0, lose = true
     machine.invoke = async (...args) => {const id = await original(...args); admissions++; if (lose) {lose = false; throw new Error('Lost acknowledgement')} return id}

@@ -42,7 +42,7 @@ test('catalog references admit existing work; files belong to the common attachm
     assert.deepEqual(readUIReference(reference),reference)
   }
   for(const reference of [{kind:'file',part:{url:'https://example.com/original.mp4',mediaType:'video/mp4'}},
-    {kind:'agent',id:'create-new'},{kind:'instance',id:'javascript:alert(1)'},{kind:'instance',id:'machine/execution/42',tool:'start_execution'}])
+    {kind:'agent',id:'create-new'},{kind:'instance',id:'javascript:alert(1)'},{kind:'instance',id:'machine/execution/42',tool:'machine.execution.start'}])
     assert.throws(()=>readDocument(bytes(publication(reference))),/JSON-render/)
 })
 
@@ -60,7 +60,7 @@ test('two existing agents reuse a catalog without building or installing; action
   const first=await uiCatalogFixture();t.after(first.close)
   const published=await first.publish()
   assert.equal(published.outcome.status,'completed',JSON.stringify(published.outcome))
-  assert.deepEqual(first.machine.inspect(published.executionId).calls.map(call=>call.target?.id),['show_ui'])
+  assert.deepEqual(first.machine.inspect(published.executionId).calls.map(call=>call.target?.id),["machine.ui.publish"])
   assert.deepEqual((await first.machine.read(published.executionId)).records.filter(item=>item.direction==='output').map(item=>item.content),[{presentation:[published.source]}])
   const second=await first.publish(configuration,'second')
   assert.equal(second.outcome.status,'completed')

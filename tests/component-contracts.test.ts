@@ -120,7 +120,7 @@ test('independent MCP implementations install as packages with optional UI and s
   const bytes = packageBundle(exportBundle(memory, root), {name: '@independent/provider', version: '1'})
   const source = join(directory, 'provider.bundle'), manifest = join(directory, 'assembly.yaml')
   await writeFile(source, bytes)
-  await writeFile(manifest, stringify({capabilities: ['word-count'], entry: null, permissions: ['word-count'], limits: {calls: 8, steps: 24, concurrency: 1, timeout: 15000}}))
+  await writeFile(manifest, stringify({capabilities: ['machine.state.read'], entry: null, permissions: ['machine.state.read'], limits: {calls: 8, steps: 24, concurrency: 1, timeout: 15000}}))
   const assembly = await buildAssembly(manifest)
   let store = new MemoryStore()
   const open = async () => {
@@ -135,7 +135,7 @@ test('independent MCP implementations install as packages with optional UI and s
   for (const index of [0, 1]) await admin.send({id: 'provider' + index, version: 0, selection: {package: acquired.package.id, revision: acquired.package.revision,
     enabled: true, configuration: {connections: {remote: {url: urls[index]!}}}}}, signal())
   const initial = await admin.read(signal()) as ComponentSnapshot
-  await admin.send({action: 'permissions', version: initial.permissions.selected.version, permissions: ['word-count', 'provider0.gateway', 'provider1.gateway']}, signal())
+  await admin.send({action: 'permissions', version: initial.permissions.selected.version, permissions: ['machine.state.read', 'provider0.gateway', 'provider1.gateway']}, signal())
   const saved = await Array.fromAsync(store.read())
   await owner.host.close(); await owner.machine.close()
   store = new MemoryStore(saved); owner = await open()
@@ -159,12 +159,12 @@ test('independent MCP implementations install as packages with optional UI and s
   }
   assert.deepEqual(calls, [1, 1])
   const management = owner.host.channels(owner.machine).find(resource => resource.name === 'components')!
-  await management.send({action: 'permissions', version: snapshot.permissions.selected.version, permissions: ['word-count']}, signal())
+  await management.send({action: 'permissions', version: snapshot.permissions.selected.version, permissions: ['machine.state.read']}, signal())
   await management.send({id: 'provider1', version: snapshot.selections.find(item => item.id === 'provider1')!.version, selection: null}, signal())
   const retained = await Array.fromAsync(store.read())
   await owner.host.close(); await owner.machine.close()
   store = new MemoryStore(retained); owner = await open()
-  assert.deepEqual(await owner.host.permissions(owner.machine), ['word-count'])
+  assert.deepEqual(await owner.host.permissions(owner.machine), ['machine.state.read'])
   assert.ok(owner.machine.targets.some(target => target.id === 'provider0.gateway'))
   assert.ok(!owner.machine.targets.some(target => target.id === 'provider1.gateway'))
   const denied = buildComposition([{path: 'denied.md', content: '---\nname: denied\ndescription: Use a revoked capability\nlanguage: javascript\ntools: [provider0.gateway]\n---\nexport default (_, tools) => tools["provider0.gateway"]({action: "servers"})'}], 'denied', [], ['provider0.gateway'])

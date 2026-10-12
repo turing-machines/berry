@@ -96,7 +96,7 @@ export default scenario({id: 'client-audio', version: '7', boundary: 'contract',
       const secrets = new Secrets(machine.state!, vault.storeIdentity)
       secrets.admit('vault', 'Evaluation Vault', vault)
       const permissions = new MachinePermissions(machine.state!)
-      await permissions.initialize([modelDefaults.generation.request, 'rtc.open_audio', 'read_call', 'send_call'])
+      await permissions.initialize([modelDefaults.generation.request, 'rtc.open_audio', "machine.call.read", "machine.call.send"])
       const account = new CloudAccount({clock, machineId: machine.id, permissions,
         namespace: 'component:' + address(['cloud', 'account']).slice(7), state: new ComponentAccess(machine, clock, 'cloud').state,
         stores: () => secrets.snapshot(), credentials: secrets.manage('Audio evaluation', [{name: 'BERRY_CLOUD', destination: 'cloud:cloud'}])},

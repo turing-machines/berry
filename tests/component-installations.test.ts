@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {mkdtemp, mkdir, writeFile, rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
-import {join} from 'node:path'
+import {join,resolve} from 'node:path'
 import {stringify} from 'yaml'
 import {ComponentManager} from '../machine/components.ts'
 import {compose} from '../composition/compose.ts'
@@ -43,7 +43,7 @@ test('an acquired package uses retained programs, namespaced instances and the e
   const bytes = packageBundle(exportBundle(memory, release), {name: '@fixture/device', version: '1'})
   const source = join(directory, 'device.bundle'), declaration = join(directory, 'assembly.yaml')
   await writeFile(source, bytes)
-  await writeFile(declaration, stringify({capabilities: ['word-count', 'start_service'], packages: {"berry/local-computer": {version: "2"}}, entry: null, permissions: ['word-count'],
+  await writeFile(declaration, stringify({capabilities: ['machine.state.read', "machine.service.start"], packages: {"berry/local-computer": {version: "2"}}, entry: null, permissions: ['machine.state.read'],
     limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
   class ValueProfile implements ComponentProfile {
     readonly id = 'fixture.value'
@@ -144,9 +144,9 @@ test('removed preinstalled components never activate on reopening and independen
   await mkdir(workspace)
   t.after(() => rm(directory, {recursive: true, force: true}))
   const declaration = join(directory, 'assembly.yaml')
-  await writeFile(declaration, stringify({capabilities: ['word-count', 'text-report', 'exec', 'write_stdin', 'start_service', 'use_device'],
-    packages: {"berry/local-computer": {version: "2"}, "berry/openrouter": {version: "2"}, "device": {version: "1"}},
-    entry: 'text-report', permissions: ['word-count', 'exec', 'write_stdin', 'start_service', 'use_device'],
+  await writeFile(declaration, stringify({capabilities: ["computer.exec", "computer.write_stdin", "machine.service.start", 'use_device'],
+    packages: {"berry/local-computer": {version: "2"}, "berry/openrouter": {version: "2"}, "device": {version: "1"},'example/text-report':{version:'1',source:resolve('examples/text-report/package.yaml')}},
+    entry: 'example/text-report', permissions: [],
     limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
   const bytes = await buildAssembly(declaration)
   let opens = 0, closes = 0
@@ -182,9 +182,9 @@ test('removed preinstalled components never activate on reopening and independen
   assert.equal(opens, 1)
   assert.equal(closes, 1)
   assert.ok(!(await owner.host.inspect()).host.some(item => ['computer', 'computer-driver', 'commands', 'device'].includes(item.id)))
-  assert.ok(!owner.machine.targets.some(item => ['exec', 'write_stdin', 'start_service', 'use_device'].includes(item.id)))
+  assert.ok(!owner.machine.targets.some(item => ["computer.exec", "computer.write_stdin", "machine.service.start", 'use_device'].includes(item.id)))
   assert.ok(!owner.host.activeProviders(owner.machine).some(provider => provider.id === 'openrouter'))
-  const call = await owner.machine.start(owner.assembly.entry!.target, 'Still useful', ['word-count'], {calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 10000})
+  const call = await owner.machine.start(owner.assembly.entry!.target, 'Still useful', owner.assembly.entry!.permissions, {calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 10000})
   assert.deepEqual(await owner.machine.run(call), {status: 'completed', content: 'Words: 2'})
 })
 
@@ -192,7 +192,7 @@ test('dependency disablement blocks only dependent installations and keeps its r
   const machine = await compose(new MemoryStore(), [], 1)
   t.after(() => machine.close())
   const packages = [
-    {id: 'computer', revision: '1', dependencies: [], capabilities: ['exec']},
+    {id: 'computer', revision: '1', dependencies: [], capabilities: ["computer.exec"]},
     {id: 'local-inference', revision: '1', dependencies: ['computer'], capabilities: ['transcribe']},
     {id: 'remote-inference', revision: '1', dependencies: [], capabilities: ['generate']},
   ]

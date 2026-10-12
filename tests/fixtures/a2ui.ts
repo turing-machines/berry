@@ -27,11 +27,11 @@ export async function a2uiFixture(items: readonly Json[]=messages){
   const sources=f.sources.map(source=>({...source,content:source.content.replace('input: {type: string}','input: {type: object}')}))
   const resources=[{uri:'file:///form.jsonl',mimeType:'application/jsonl',blob:documentBytes(items).toString('base64')}]
   const configuration={...f.configuration,title:'Declarative notes',format:'a2ui',document:[...items],actions:[f.configuration.actions[0]!]}
-  const root=await f.machine.prepare(buildComposition(sources,'save',['read_notes'],['get_state','set_state'],[],resources,
-    [{name:'notes',title:configuration.title,fallback:configuration.fallback,format:'a2ui',index:'file:///form.jsonl',entry:'save',actions:configuration.actions.map(({root,...action})=>action)}]),['get_state','set_state'])
+  const root=await f.machine.prepare(buildComposition(sources,'save',['read_notes'],["machine.state.read","machine.state.write"],[],resources,
+    [{name:'notes',title:configuration.title,fallback:configuration.fallback,format:'a2ui',index:'file:///form.jsonl',entry:'save',actions:configuration.actions.map(({root,...action})=>action)}]),["machine.state.read","machine.state.write"])
   configuration.actions=configuration.actions.map(action=>({...action,root}))
   const publish=async()=>{
-    const executionId=await f.machine.start('publisher',[{target:'show_ui',args:configuration}],f.entry.permissions,
+    const executionId=await f.machine.start('publisher',[{target:"machine.ui.publish",args:configuration}],f.entry.permissions,
       {calls:16,steps:48,concurrency:1,deadline:f.clock.now()+30000})
     const result=await f.machine.run(executionId)
     if(result.status!=='completed')throw Error(JSON.stringify(result))

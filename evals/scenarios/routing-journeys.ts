@@ -50,7 +50,7 @@ export default scenario({id: 'routing-journeys', version: '12', boundary: 'api',
     config.entry = null; delete config.startup
     config.packages = Object.fromEntries(Object.entries(config.packages).filter(([name]) => !['berry/assistant', 'berry/agent-builder', 'berry/cloud-call'].includes(name)))
     config.packages.push({package: ffmpegPackage, dependencies: {computer: 'computer'}, config: {ffmpeg, ffprobe}})
-    const extra = ['read_file', 'inspect_file', ...Object.values(videoStudioConnections)]
+    const extra = ["files.read", "files.read", ...Object.values(videoStudioConnections)]
     config.capabilities = [...new Set([...config.capabilities, ...extra])]
     config.permissions = [...new Set([...config.permissions, ...extra])]
     config.limits = {calls: 1536, steps: 6144, concurrency: 6, timeout: 1500000}
@@ -130,7 +130,7 @@ export default scenario({id: 'routing-journeys', version: '12', boundary: 'api',
     subjects.set('native', subjects.get(profile)!)
     for (const name of ['assistant', 'agent-builder', 'video-studio', ...harnesses.map(item => item.profile)])
       assert.equal(subjects.get(name)?.available, true, 'Requested evaluation recipient must be available before inference: ' + name)
-    const observe = await owner.machine.prepare(buildComposition([{path: 'observe.md', content: '---\nname: observe\ndescription: Read actual machine declarations and retained work.\nlanguage: javascript\ntools: [get_machine, list_executions]\n---\nexport default async (_, tools) => ({machine:await tools.get_machine({select:["$.machine.summary","$.machine.agents","$.machine.work"]}),communication:await tools.list_executions({limit:32})})'}], 'observe', [], grants), grants)
+    const observe = await owner.machine.prepare(buildComposition([{path: 'observe.md', content: "---\nname: observe\ndescription: Read actual machine declarations and retained work.\nlanguage: javascript\ntools: [machine.catalog.read, machine.execution.list]\n---\nexport default async (_, tools) => ({machine:await tools[\"machine.catalog.read\"]({select:[\"$.machine.summary\",\"$.machine.agents\",\"$.machine.work\"]}),communication:await tools[\"machine.execution.list\"]({limit:32})})"}], 'observe', [], grants), grants)
     const launch = async () => {
       server = new Host(owner.machine, {token: randomBytes(32).toString('hex'), limits: owner.assembly.limits}, clock, owner.host.channels(owner.machine), undefined, undefined, context.log)
       await server.listen()
@@ -250,7 +250,7 @@ export default scenario({id: 'routing-journeys', version: '12', boundary: 'api',
           const messages = view.ports[assistant]!.records.slice(cursor)
           const replied = messages.some(r => r.direction === 'output' && r.kind === 'message')
           const deliveries = views.flatMap(v => v.calls).filter(call => !before.has(call.id)
-            && ['start_execution', 'send_message'].includes(call.target?.definition.name ?? '') && call.outcome?.status === 'completed')
+            && ["machine.execution.start", "machine.execution.send"].includes(call.target?.definition.name ?? '') && call.outcome?.status === 'completed')
           // Recipient idle can precede Communication's settled notification.
           // Closing in that gap interrupts the Assistant's final acknowledgment.
           const observed = deliveries.every(call => {
@@ -267,14 +267,14 @@ export default scenario({id: 'routing-journeys', version: '12', boundary: 'api',
           await delay(100, undefined, {signal: context.signal})
         }
         const calls = owner.machine.executions.flatMap(v => v.calls).filter(call => !before.has(call.id))
-        const deliveries = calls.filter(call => ['start_execution', 'send_message'].includes(call.target?.definition.name ?? '') && call.outcome?.status === 'completed')
+        const deliveries = calls.filter(call => ["machine.execution.start", "machine.execution.send"].includes(call.target?.definition.name ?? '') && call.outcome?.status === 'completed')
         assert.equal(deliveries.length, item.mode === 'self' ? 0 : 1, 'Exactly the intended delivery; no duplicate or spurious work')
         if (item.mode !== 'self') {
           const delivered = deliveries[0]!, receipt = delivered.outcome!.content as {executionId: string}
           const args = await owner.machine.value(delivered.args!) as {input?: Json; content?: Json}
           const route = calls.find(call => call.target?.definition.name === 'route_request' && call.outcome?.status === 'completed')!
           const handoff = await owner.machine.value(route.args!) as {message: string}
-          assert.equal(delivered.target!.definition.name, item.mode === 'start' ? 'start_execution' : 'send_message')
+          assert.equal(delivered.target!.definition.name, item.mode === 'start' ? "machine.execution.start" : "machine.execution.send")
           const deliveredContent = args[item.mode === 'start' ? 'input' : 'content']!
           assertSemanticDelivery(deliveredContent, handoff.message, item.request)
           for (const required of item.requiredContext ?? []) assert.ok(handoff.message.toLowerCase().includes(required.toLowerCase()), 'Delegated context must retain: ' + required)
@@ -303,7 +303,7 @@ export default scenario({id: 'routing-journeys', version: '12', boundary: 'api',
           }
         }
         assert.ok(!calls.some(call => /^(gemini-media\.(clip|music)|openrouter-gpt-image|openrouter-nano-banana)/.test(call.target?.id ?? '')), 'Discussion must not generate media')
-        assert.ok(!calls.some(call => ['develop', 'build_agent', 'install_agent', 'write_file', 'edit_file', 'exec'].includes(call.target?.definition.name ?? '')),
+        assert.ok(!calls.some(call => ['develop', "machine.package.build", "machine.package.select", "computer.write_text", "computer.edit_text", "computer.exec"].includes(call.target?.definition.name ?? '')),
           'Requirements discussion must not start implementation or delegate the same request into development')
         const messages = await readPort(assistant, cursor)
         if(item.mode !== 'self') {
@@ -319,7 +319,7 @@ export default scenario({id: 'routing-journeys', version: '12', boundary: 'api',
         // bundle. Repeating every child Port here also repeats public auth-method
         // metadata whose field names correctly trigger the generic JSON redactor.
         await context.evidence.json('cases/' + item.id, {case: item,
-          calls: calls.filter(call => ['route_request', 'route_choice', 'start_execution', 'send_message'].includes(call.target?.definition.name ?? '')),
+          calls: calls.filter(call => ['route_request', 'route_choice', "machine.execution.start", "machine.execution.send"].includes(call.target?.definition.name ?? '')),
           trajectory: calls.map(call => ({id: call.id, name: call.target?.definition.name ?? null, status: call.outcome?.status ?? 'pending'})), messages})
         await observeWork(item.id)
         checks.scope = 'passed'

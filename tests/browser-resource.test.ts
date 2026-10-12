@@ -85,17 +85,17 @@ test('component activation publishes one resource to Tools and UI and close fenc
     assert.ok('tool' in binding)
     assert.equal(binding.tool, resource.tools.find(tool => tool.definition.name === binding.id))
   }
-  assert.match(await call(independent, 'browser_navigate', {url}), /Still open/)
-  const active = assert.rejects(call(resource, 'browser_navigate', {url: url + '/hang'}))
+  assert.match(await call(independent, "independent.navigate", {url}), /Still open/)
+  const active = assert.rejects(call(resource, "browser.navigate", {url: url + '/hang'}))
   await arrived.promise
-  const queued = assert.rejects(call(resource, 'browser_navigate', {url: url + '/must-not-run'}))
+  const queued = assert.rejects(call(resource, "browser.navigate", {url: url + '/must-not-run'}))
   const before = visits
   await scope.close()
   await Promise.all([active, queued])
   assert.equal(visits, before, 'Shutdown never dispatches queued work')
   await assert.rejects(resource.open(), /closed/)
-  await assert.rejects(call(resource, 'browser_snapshot', {}), /closed/)
-  assert.match(await call(independent, 'browser_snapshot', {}), /Still open/, 'Another resource keeps its context')
+  await assert.rejects(call(resource, "browser.snapshot", {}), /closed/)
+  assert.match(await call(independent, "independent.snapshot", {}), /Still open/, 'Another resource keeps its context')
 })
 
 test('CDP release preserves external pages and explicit tab close affects only the named tab', {timeout: 45000}, async t => {
@@ -112,14 +112,14 @@ test('CDP release preserves external pages and explicit tab close affects only t
   const resource = new PlaywrightBrowserResource('remote', configuration)
   const reopened = new PlaywrightBrowserResource('remote', configuration)
   const externalIndex = async (owner: BrowserResource) => {
-    const tabs = await call(owner, 'browser_tabs', {action: 'list'})
+    const tabs = await call(owner, "remote.tabs", {action: 'list'})
     const index = Number(/^[-*] (\d+):.*External page/m.exec(tabs)?.[1])
     assert.ok(Number.isSafeInteger(index), tabs)
     return index
   }
   const inspectExternal = async (owner: BrowserResource) => {
-    await call(owner, 'browser_tabs', {action: 'select', index: await externalIndex(owner)})
-    return call(owner, 'browser_snapshot', {})
+    await call(owner, "remote.tabs", {action: 'select', index: await externalIndex(owner)})
+    return call(owner, "remote.snapshot", {})
   }
   t.after(async () => {await resource.close(); await reopened.close(); await otherContext.close(); await context.close(); await rm(directory, {recursive: true, force: true})})
   await resource.open()
@@ -133,12 +133,12 @@ test('CDP release preserves external pages and explicit tab close affects only t
   assert.equal(reopened.identity, resource.identity)
   assert.equal(reopened.version, resource.version)
   assert.match(await inspectExternal(reopened), /Retained external work/)
-  assert.match(await call(reopened, 'browser_close', {}), /without requesting closure of external pages/)
+  assert.match(await call(reopened, "remote.close", {}), /without requesting closure of external pages/)
   assert.equal(page.isClosed(), false, 'Closing a borrowed use does not close the external page')
   assert.equal(await otherPage.title(), 'Other context')
   assert.ok(context.browser()!.isConnected(), 'The external browser service is still owned by its launcher')
   assert.match(await inspectExternal(reopened), /Retained external work/)
-  await call(reopened, 'browser_tabs', {action: 'close', index: await externalIndex(reopened)})
+  await call(reopened, "remote.tabs", {action: 'close', index: await externalIndex(reopened)})
   assert.equal(page.isClosed(), true, 'A selected tab can still be explicitly closed')
   assert.equal(await otherPage.title(), 'Other context')
 })

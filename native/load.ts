@@ -17,8 +17,8 @@ import {contextManagement, type ContextManagement} from '../machine/context/poli
 import {isObject} from '../utils/object.ts'
 import {sessionConnections} from './session.ts'
 import {toolReader} from './tool-reader.ts'
-import {toolSelection} from './links.ts'
 import {compare} from '../utils/string.ts'
+import {callablePresentation} from '../machine/control/callable-presentation.ts'
 
 // One preparation selects external dependencies across its complete import
 // closure. Names remain authored names; authority always names actual bindings.
@@ -89,19 +89,17 @@ export function compositionLoader(management: ContextManagement, catalog: ModelC
         const reason = !allowed.has(id) ? `Outside the machine’s installation permissions: ${id}`
           : !binding ? `Required capability is unavailable: ${id}` : 'tool' in binding ? binding.tool.unavailable : undefined
         permissions.set(id, {id, title: target?.definition.title ?? target?.definition.name ?? id,
+          ...(target ? {presentation: callablePresentation(target)} : {}),
           description: target?.definition.description ?? 'Required by this bundle.', available: reason === undefined, ...(reason ? {reason} : {}),
           ...(target?.delegation === undefined ? {} : {delegation: target.delegation})})
       }
-      const selections = [...source.sources.values()].flatMap(item => {
-        const selection = toolSelection(item.source)
-        return selection === undefined ? [] : [selection]
-      })
-      if (selections.length) {
+      if (source.routines.length) {
         const modelIds = new Set(catalog.bindings.map(binding => binding.id))
-        for (const binding of resources) if ('tool' in binding && allowed.has(binding.id) && !modelIds.has(binding.id) && !permissions.has(binding.id)
-          && selections.some(selection => selection === 'granted' || selection.includes(binding.id))) {
+        for (const binding of resources) if ('tool' in binding && binding.tool.definition.visibility !== 'contextual'
+          && allowed.has(binding.id) && !modelIds.has(binding.id) && !permissions.has(binding.id)) {
           const {definition, unavailable, delegation} = binding.tool
-          permissions.set(binding.id, {id: binding.id, title: definition.title ?? definition.name,
+          permissions.set(binding.id, {id: binding.id, title: definition.title ?? definition.name, optional: true,
+            presentation: callablePresentation(targetOf(binding)),
             description: 'Eligible for on-demand selection only when included in this preparation’s permissions. ' + definition.description,
             available: unavailable === undefined, ...(unavailable ? {reason: unavailable} : {}), ...(delegation === undefined ? {} : {delegation})})
         }
@@ -115,6 +113,7 @@ export function compositionLoader(management: ContextManagement, catalog: ModelC
             : catalog.resolve(routine.model, needs, allowed)
           const d = model.descriptor
           permissions.set(d.connection, {id: d.connection, title: `Model: ${d.id}`,
+            presentation: {category: 'models', group: `${d.operation} · ${d.provider} · ${d.connection}`, kind: 'tool'},
             description: `${d.provider} · ${d.operation}. The agent can send its context to this connection. Usage may incur charges.`, available: true})
           if ('session' in model) for (const id of sessionConnections(model.descriptor)) {
             const target = resources.find(binding => binding.id === id)
@@ -143,6 +142,9 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
   const loaded = new Map<string, Loaded>(), active = new Set<string>()
   const capturedValues = new Map<string, Json>(), values = new Map<string, Json>()
   const selected = selectedConnections(read, root, connections)
+  const dynamic = toolReader(tools, permissions, captures)
+  for (const [ref, value] of dynamic.values) capturedValues.set(ref, value)
+  capturedValues.set(address(dynamic.capture), dynamic.capture)
   function load(ref: string, scoped: boolean): Loaded {
     const known = loaded.get(ref)
     if (known) return known
@@ -155,18 +157,12 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
     }
     const imports = new Map<string, ImportedBinding>(), dependencies = new Map<string, Binding>()
     const interfaces = new Map<string, readonly Dependency[]>()
-    const dynamic = new Map([...source.sources.values()].flatMap(item => {
-      const selection = toolSelection(item.source)
-      return selection === undefined ? [] : [[item.source.definition.name,
-        toolReader(ref, item.source.definition.name, tools, permissions.filter(id => selection === 'granted' || selection.includes(id)), captures)] as const]
-    }))
     const libraries = new Map((source.definition.imports ?? []).flatMap(item => 'composition' in item
       ? [[item.composition.$ref, load(item.composition.$ref, true)] as const] : []))
     // Installed Tool documentation is explicit immutable content, captured at
     // binding. No host lookup, live catalog fetch or new reader capability.
-    const documented = dynamic.size ? [...new Set([...dynamic.values()].flatMap(reader => reader.permissions))] : permissions
-    const documentTools = dynamic.size ? [...tools].sort((a, b) => compare(a.id, b.id)) : tools
-    let documents = documentTools.flatMap(binding => 'tool' in binding && documented.includes(binding.id) && binding.tool.content ? [binding.tool.content] : [])
+    let documents = [...tools].sort((a, b) => compare(a.id, b.id)).flatMap(binding =>
+      'tool' in binding && permissions.includes(binding.id) && binding.tool.content ? [binding.tool.content] : [])
     // A granted Tool's documentation can be read without calling that Tool, so
     // its Target need not occur in the accepted preparation's callable bindings.
     // Reconstruct the original Content root from installed immutable snapshots;
@@ -177,7 +173,7 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
       && value.routines.every(item => isObject(item) && item.source !== undefined)
       && address(value.routines.map(item => (item as {source: Json}).source)) === authored ? [value.content] : []))
     const rootsFor = (items: typeof documents) => [reference(ref), ...items.map(document => reference(document.root)),
-      ...[...new Set([...dynamic.values()].flatMap(reader => [...reader.values.keys()]))].sort(compare).map(reference),
+      ...[...dynamic.values.keys()].sort(compare).map(reference),
       ...[...libraries.values()].map(library => reference(library.content.root))]
     const rootFor = (items: typeof documents) => {const roots = rootsFor(items); return roots.length > 1 ? address(roots) : ref}
     if (contentRoots.size && !contentRoots.has(rootFor(documents))) {
@@ -191,14 +187,10 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
       if (matching.length !== 1) throw new UnavailableBinding('Retained composition documentation is unavailable or ambiguous')
       documents = matching[0]!
     }
-    for (const reader of dynamic.values()) {
-      for (const [ref, value] of reader.values) capturedValues.set(ref, value)
-      capturedValues.set(address(reader.capture), reader.capture)
-      imports.set(reader.binding.id, {binding: reader.binding, permissions: reader.permissions})
-      dependencies.set(reader.binding.id, reader.binding)
-      for (const [ref, value] of reader.values) values.set(ref, value)
-      for (const [ref, tools] of reader.interfaces) interfaces.set(ref, tools)
-    }
+    imports.set('load_tool', {binding: dynamic.binding, permissions: dynamic.permissions})
+    dependencies.set(dynamic.binding.id, dynamic.binding)
+    for (const [ref, value] of dynamic.values) values.set(ref, value)
+    for (const [ref, tools] of dynamic.interfaces) interfaces.set(ref, tools)
     for (const document of documents) for (const id of closure(document.root, id => references(document.get(id)), bundleLimits.values)) {
       const value = document.get(id)
       if (address(value) !== id) throw new Error('Tool documentation does not match its address')
@@ -211,8 +203,7 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
     const contentRoot = roots.length > 1 ? address(roots) : ref
     if (roots.length > 1) values.set(contentRoot, roots)
     const reader = new Content(id => values.has(id) ? values.get(id)! : read(id), contentRoot)
-    const readers = new Set([reader.binding.id])
-    for (const reader of dynamic.values()) readers.add(reader.binding.id)
+    const readers = new Set([reader.binding.id, dynamic.binding.id])
     imports.set('load', { binding: reader.binding, permissions: [] })
     if (source.definition.resources) {
       const binding = new ContentResourceReader(read, source.definition.resources).binding()
@@ -250,8 +241,7 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
     if (retained.length > 1) throw new UnavailableBinding('Ambiguous retained native construction')
     const ownConnections = selected && Object.fromEntries(source.definition.requirements.filter(name => Object.hasOwn(selected, name)).map(name => [name, selected[name]!]))
     const { routines, bindings: nativeBindings, interfaces: boundInterfaces, readers: boundReaders, capture } = composeRoutines(management, source.routines, catalog, tools,
-      granted, new Map(), scoped, imports, code, {reader, sources: source.sources, interfaces, readers,
-        toolReaders: new Map([...dynamic].map(([name, reader]) => [name, reader.binding.id]))}, environment, retained[0],
+      granted, new Map(), scoped, imports, code, {reader, sources: source.sources, interfaces, readers}, environment, retained[0],
       ownConnections && Object.keys(ownConnections).length ? ownConnections : undefined)
     const used = new Set(routines.flatMap(routine => routine.permissions))
     const bindings = [...tools, ...catalog.bindings].filter(binding => used.has(binding.id))

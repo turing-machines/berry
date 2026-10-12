@@ -61,11 +61,11 @@ try {
   }
   for (let round = 0; round < 2; round++) {
     browser = await new PlaywrightBrowserResource('browser', {embedded: true, headless: true, workspace: directory, profile: join(directory, 'unused'), environment: {}, cdpEndpoint: connection.endpoint}).open()
-    await call('browser_navigate', {url: `http://127.0.0.1:${site.address().port}/`})
+    await call("browser.navigate", {url: `http://127.0.0.1:${site.address().port}/`})
     const before = await control('state')
     for (const target of ['#http', '#blob']) {
-      assert.match(await call('browser_click', {target}), /Downloaded file/)
-      await call('browser_snapshot', {})
+      assert.match(await call("browser.click", {target}), /Downloaded file/)
+      await call("browser.snapshot", {})
     }
     const after = await control('state')
     assert.deepEqual(after, before, 'Downloads must not show/focus a window or disable the shell')

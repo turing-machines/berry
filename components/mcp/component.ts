@@ -10,8 +10,8 @@ import {mcpAuthorizedConfigurationSchema, mcpPolicy} from './configuration.ts'
 import {mcpAuthorization} from './authorization.ts'
 
 export class MCPComponent extends Component<ComponentContribution> {
-  static readonly package = {secretUses: ['mcp:*', 'process'], id: 'mcp', revision: '4',
-    presentation: {name: 'Berry MCP Connections', description: 'Connect MCP resources with OAuth or configured credentials, bounded catalog search and individual Tool schemas.', publisher: 'Berry', version: '4', family: 'integration'}, dependencies: [], optionalDependencies: ['computer'], capabilities: ['mcp'], defaults: {},
+  static readonly package = {secretUses: ['mcp:*', 'process'], id: 'mcp', revision: '5',
+    presentation: {name: 'Berry MCP Connections', description: 'Connect MCP resources with OAuth or configured credentials, bounded catalog search and individual Tool schemas.', publisher: 'Berry', version: '5', family: 'integration'}, dependencies: [], optionalDependencies: ['computer'], capabilities: ['{id}.gateway','{id}.manage'], defaults: {},
     credentials: [{path: ['servers', '*', 'authorization', 'secret'], destination: 'oauth:mcp:{id}', managed: true}], configuration: {
     type: 'object' as const, description: 'Configured MCP connections and the explicit policy for adding connections. Credential values stay in custody.', properties: {
       servers: {type: 'array' as const, maxItems: 16, items: mcpAuthorizedConfigurationSchema},
@@ -41,7 +41,7 @@ export class MCPComponent extends Component<ComponentContribution> {
     if (!computer && this.#configuration.servers?.some(server => server.transport === 'stdio'))
       throw new Error('MCP stdio requires direct process execution from its Computer dependency')
     const connections = this.#connections = custody ? new MCPConnections({component: this.id}, this.#configuration, computer, custody, fetch, this.#access, this.#authorization?.clients) : undefined
-    return {bindings: connections ? [{id: 'mcp', version: connections.version, tool: connections.tool}] : [],
+    return {bindings: connections ? [connections.tool,connections.management].map(tool=>({id:tool.definition.name,version:connections.version,tool})) : [],
       ...(this.#authorization ? {channels: [this.#authorization.channel], views: [{id: 'authorization', title: 'Resource connections',
         profile: 'oauth-connections-v1', resource: this.#authorization.channel.name}]} : {}),
       get resources() {return connections?.resources ?? []}, ...(connections ? {scope: connections.scope.bind(connections), observe: connections.observe.bind(connections)} : {})}

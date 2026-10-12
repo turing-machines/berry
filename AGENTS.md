@@ -89,6 +89,73 @@ profile retained. Docker image build was guard-refused, not bypassed or qualifie
 no remote Cloud rollout. Evidence: artifacts/platform-logging-2026-10-12/verified.json,
 delivery-binding-incident.json and docs/LOGGING.md / LOGGING_RESEARCH_2026_10_12.md.
 
+Chat layout and compact access delivery (2026-10-12): final artifact
+8bf21a82e047aa049e6b8f65cd35ec8d73c4c01ac0e79ba5cff8b5733f01f8c1
+is rebuilt, installed and verified running, retaining the intervening dd8ed18c
+authority release. This corrects the earlier b8167f52 width decision: the feed
+again has a centered 760 px column; assistant bubbles fit content up to 80% of
+its usable width, and conversation cards share their left edge. Tool dialogs and
+expanded choices scroll. Access cards show a short reason and independent explicit
+allow/revoke controls for suggested Tools; other Tools and details stay collapsed.
+The existing Higgsfield card measures 520 by 146 px. A standalone AgentPermissions
+publication with no authored state/events/visibility/children and an identical
+component descriptor uses the installed access presentation after its original
+catalog validates it. Authored apps and inert previews remain captured; missing
+catalogs still refuse. The installed original card was checked: its document is
+unchanged and its presentation uses the new client. Source capture 8f58b0a09419
+passes both typechecks, the 561-file architecture check, 20 focused tests and all
+three packaged permissions/feed/client UX journeys. All ten preparations,
+configuration and secret observations are retained; History advances normally
+from 25459 to 25460. Original fixture/setup failures remain evidence, not passes.
+See artifacts/chat-layout-correction-2026-10-12/verified.json. No full-suite pass
+or isolated thermal qualification is claimed by this UI correction.
+
+Composition authority refactor completion (2026-10-12): explicit native Tool
+pools and admitted caller/broker authority now share their existing owners.
+HTTP/process recipient admission captures authority before effects; exact Mail
+variants share one owner; selected/applied/current permission scope uses one
+presenter. Removed bare load_tool programs are explicitly unavailable rather than
+crashing profile restoration. No legacy compiler, Target alias, grant widening or
+History rewrite was introduced. The real predecessor fixture and original user
+History restoration pass. Final capture d9078e14 (isolated commit be810aec)
+passes both typechecks, 561-file architecture, 267 selected checks, seven Windows
+desktop journeys and full check: 2,295 passes, twelve skips, zero failures or
+cancellations. Final desktop dd8ed18c2c65fac0aefc48fdaa9e1d132b732dc8658aba9d91d61e430f021dd8
+is built, installed and verified running. It preserves installed settings/feed
+b8167f52; later unfinished logging/UI drafts remain in main, outside this capture.
+Five explicit source updates retain all original package metadata, permissions
+and connections; two existing conversations keep their instance IDs. All 2,077
+original values and five preparations remain; History records updates from 25440
+to 25459. Sealed-key/vault digests and exact Usage observations are unchanged.
+An initial WSL component activation failure required a successful isolated probe
+and explicit reopen before Claude/Codex updates; original failed/interrupted
+checks remain evidence, not passing retries. No paid inference, private Cloud,
+protected legacy tree or workload-policy change. See
+artifacts/composition-authority-refactor-2026-10-12/qualification.json and
+completion-audit.json, plus docs/COMPOSITION_AUTHORITY_REFACTOR_2026_10_12.md.
+
+Settings and feed delivery (2026-10-12): final artifact
+b8167f52caef1527f5e389f3c1c67d07e21dc3f644348114825987d0e6278302
+is rebuilt, installed and verified running. Assistant bubbles fit content up to
+80% of the feed content width, without the former 640 px / 760 px column caps.
+The final packaged feed and client UX journeys and client typecheck pass. The
+preceding four packaged settings/permissions journeys cover the unchanged UI.
+Only Berry.exe and app.asar differ from the stable 05b2d9da artifact; its compatible
+runtime, captured catalogs and original user preparations are retained. Concurrent
+core work remains in main. Evidence: artifacts/settings-redesign-2026-10-12/verified.json.
+
+Desktop live-profile compatibility finding (2026-10-12): the settings redesign
+combined artifact 98cb9c4bd819e09229262173a0c6ee504588e16625d222d5122ce568c08e9b6e
+passed its controlled desktop scenarios and runtime-inspection-v1, but the actual
+saved profile failed startup: `load_tool requires an explicit allow list or
+allow: granted`. This comes from the concurrent authority change, not the UI.
+The previous runtime with the final redesigned UI is artifact
+05b2d9da272172b5638f21de9e4fc01d0c54c9691baaaa9fdc59e1bf9e52172d.
+Original preparations and program bytes must remain intact; source core changes
+remain in main. Live-profile restoration needs qualification before that core
+can be delivered again. See artifacts/settings-redesign-2026-10-12/
+combined-runtime-incident.json. Running-app replacement remains authorized.
+
 Desktop replacement authorization (user, 2026-10-12): the user explicitly permits
 stopping and replacing their running Berry application for an authorized update,
 including interruption of active agent work. Do not require an idle runtime,

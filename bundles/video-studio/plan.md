@@ -21,19 +21,19 @@ input:
   additionalProperties: false
 tools:
   - video.sample
-  - read_file
+  - files.read
   - design_film
 ---
 export default async function (input, tools) {
   const references = [], images = []
   for (const file of input.references ?? []) {
     const sampled = await tools['video.sample']({file, count: 12})
-    const metadata = await tools.read_file({file: sampled.contact})
+    const metadata = await tools['files.read']({file: sampled.contact, length: 0})
     if (metadata.mediaType !== 'image/jpeg' || !Number.isSafeInteger(metadata.bytes) || metadata.bytes <= 0 || metadata.bytes > 1048576)
       throw new Error('Reference contact sheet must be a retained JPEG within 1 MiB')
-    const image = await tools.read_file({file: sampled.contact, offset: 0, length: metadata.bytes})
+    const image = await tools['files.read']({file: sampled.contact, encoding: 'base64', offset: 0, length: metadata.bytes})
     references.push({file, mediaType: sampled.mediaType, seconds: sampled.seconds, contact: sampled.contact, samples: sampled.samples})
-    images.push({mediaType: 'image/jpeg', raw: image.base64})
+    images.push({mediaType: 'image/jpeg', raw: image.data})
   }
   const plan = await tools.design_film({parts: [{text: JSON.stringify({brief: input.brief,
     ...(input.durationSeconds === undefined ? {} : {durationSeconds: input.durationSeconds}),

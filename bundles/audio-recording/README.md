@@ -5,8 +5,8 @@ reads its retained segments while the source continues, and calls the existing
 `berry/audio` finite transcription library. Capture and ASR implementations are
 selected independently by the receiving machine.
 
-Required bindings are `microphone.record`, `audio.transcribe`, `read_call` and
-`send_call`. Installing this library grants none of them. Supply the exact Device
+Required bindings are `microphone.record`, `audio.transcribe`, `machine.call.read` and
+`machine.call.send`. Installing this library grants none of them. Supply the exact Device
 reference returned by discovery, including its current `instance`:
 
 ```json

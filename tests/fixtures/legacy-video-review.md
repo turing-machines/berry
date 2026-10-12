@@ -3,11 +3,11 @@ name: open_review
 description: Open the existing film, source shots and retained edits for read-only playback in this conversation.
 language: javascript
 tools:
-  - get_instance_state
-  - set_instance_state
+  - machine.instance.state.read
+  - machine.instance.state.write
   - video.review
-  - inspect_services
-  - replace_service
+  - machine.service.inspect
+  - machine.service.replace
 ---
 export default async function (_input, tools) {
   const saved = await tools.get_instance_state({key: 'project'})

@@ -62,7 +62,7 @@ async function readiness() {
 }
 try {
   const ready = await readiness()
-  const result = await runExperiment({root: process.cwd(), scenario: 'evals/scenarios/cloud-local.ts', resource: 'eval-laptop', signal: cancellation.signal, timeoutMs: 360000,
+  const result = await runExperiment({root: process.cwd(), scenario: 'evals/scenarios/cloud-local.ts', signal: cancellation.signal, timeoutMs: 360000,
     desktop: {directory: resolve(process.argv[2] ?? 'clients/desktop/release/win-unpacked'), node: process.env.BERRY_WINDOWS_NODE ?? 'C:\\Berry\\resources\\runtime\\node\\node.exe'},
     environment: {}, input: {origin: ready.origin, connection: ready.connection, instance, cloudSource: identity},
     onStart: path => console.log('Local Cloud evaluation: ' + path)})

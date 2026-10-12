@@ -13,9 +13,9 @@ import {importBundle} from '../machine/memory/bundle.ts'
 const limits=()=>({calls:12,steps:32,concurrency:2,deadline:Date.now()+30000})
 const html={uri:'file:///index.html',mimeType:'text/html',text:'<!doctype html><title>Direct UI</title><button>Interactive content</button>'}
 const config={title:'Direct UI',fallback:'An ordinary interface',format:'html',document:html.text,
-  actions:[{name:'load',tool:'get_instance_state',uses:8,access:{state:'instance'},limits:{calls:1,steps:3,concurrency:1,timeout:30000}},
-    {name:'save',tool:'set_instance_state',uses:8,access:{state:'instance'},limits:{calls:1,steps:3,concurrency:1,timeout:30000}}]}
-const grants=['show_ui','unpublish_ui','get_instance_state','set_instance_state']
+  actions:[{name:'load',tool:"machine.instance.state.read",uses:8,access:{state:'instance'},limits:{calls:1,steps:3,concurrency:1,timeout:30000}},
+    {name:'save',tool:"machine.instance.state.write",uses:8,access:{state:'instance'},limits:{calls:1,steps:3,concurrency:1,timeout:30000}}]}
+const grants=["machine.ui.publish","machine.ui.unpublish","machine.instance.state.read","machine.instance.state.write"]
 
 async function fixture(store=new MemoryStore(),capabilityVersion='1',configureActions=true) {
   const clock=new SystemClock()
@@ -25,14 +25,14 @@ async function fixture(store=new MemoryStore(),capabilityVersion='1',configureAc
   const producer:Binding={id:'producer',version:'1',definition:{name:'producer',description:'Use machine UI capabilities',input:{},output:{}},
     port:{input:false,output:true,limits:{messages:16,bytes:65536,pending:1}},
     step:({input,state,results})=>{
-      if(state===null)return{state:1,consume:[],calls:[{target:'show_ui',args:input!,output:true}]}
+      if(state===null)return{state:1,consume:[],calls:[{target:"machine.ui.publish",args:input!,output:true}]}
       const result=results[0]!
       if(result.outcome.status!=='completed')return{state,consume:[result.id],calls:[],result:result.outcome}
       return{state,consume:[result.id],calls:[],result:{status:'completed',content:result.outcome.content}}
     }}
   const capability:Binding={id:'echo',version:capabilityVersion,tool:{definition:{name:'echo',description:'An explicitly versioned capability',input:{},output:{}},
     execute:async input=>({isError:false,content:input as Json})}}
-  const machine=await compose(store,m=>{ui=new UIHost(m,clock,[htmlRenderer,a2uiRenderer,mcpAppRenderer]);return[producer,capability,...ui.bindings.filter(binding=>configureActions||binding.id!=='ui_action'),...instanceTools(m,ui.instanceScope)]},2)
+  const machine=await compose(store,m=>{ui=new UIHost(m,clock,[htmlRenderer,a2uiRenderer,mcpAppRenderer]);return[producer,capability,...ui.bindings.filter(binding=>configureActions||binding.id!=="machine.ui.call"),...instanceTools(m,ui.instanceScope)]},2)
   const publish=async(input:Json=config,permissions=grants)=>{
     const id=await machine.start('producer',input,permissions,limits())
     return{id,outcome:await machine.run(id)}
@@ -80,7 +80,7 @@ test('an existing agent publishes interactive UI and durable Tool actions withou
   assert.equal(outcome.status,'completed',JSON.stringify(outcome))
   const source=outcome.content as {surface:string;revision:number}
   assert.equal(f.machine.installations.length,0)
-  assert.deepEqual(f.machine.inspect(id).calls.map(call=>call.target!.definition.name),['show_ui'])
+  assert.deepEqual(f.machine.inspect(id).calls.map(call=>call.target!.definition.name),["machine.ui.publish"])
   const records=(await f.machine.read(id)).records
   assert.deepEqual(records[0]!.content,{presentation:[source]})
   const before=f.machine.revision,url=await f.ui.mount(source,'direct-mount')
@@ -91,7 +91,7 @@ test('an existing agent publishes interactive UI and durable Tool actions withou
   assert.equal(saved.status,'completed')
   const load=await f.ui.surfaces.accept(source,'load',{key:'notes'},'load-once')
   assert.deepEqual((await f.machine.run(load.executionId!)).content,saved.content)
-  assert.deepEqual(f.machine.inspect(save.executionId!).calls.map(call=>call.target!.definition.name),['set_instance_state'])
+  assert.deepEqual(f.machine.inspect(save.executionId!).calls.map(call=>call.target!.definition.name),["machine.instance.state.write"])
   assert.equal((await f.ui.surfaces.accept(source,'save',{key:'notes',version:0,value:['Kept']},'save-once')).executionId,save.executionId)
   assert.equal(f.machine.installations.length,0)
   const retained=await f.ui.surfaces.resolve(source)
@@ -102,7 +102,7 @@ test('an existing agent publishes interactive UI and durable Tool actions withou
 test('UI publication cannot turn document content into capability grants or widen an existing instance',async t=>{
   const f=await fixture();t.after(f.close)
   assert.equal((await f.publish({...config,actions:[]},[])).outcome.status,'failed')
-  const denied=await f.publish(config,['show_ui'])
+  const denied=await f.publish(config,["machine.ui.publish"])
   assert.equal(denied.outcome.status,'failed')
   assert.match(JSON.stringify(denied.outcome.content),/already granted Tool/)
   assert.equal((await f.ui.surfaces.list()).length,0)

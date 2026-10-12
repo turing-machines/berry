@@ -22,6 +22,6 @@ try{
   assert.equal(status,0)
   assert.equal((await running).status,'completed')
   assert.deepEqual((await f.machine.state!.get('user','inline-record')).value,{note:'Direct response saved'})
-  assert.equal(f.machine.executions.flatMap(item=>f.machine.inspect(item.id).calls).filter(call=>call.target?.id==='set_state').length,1)
+  assert.equal(f.machine.executions.flatMap(item=>f.machine.inspect(item.id).calls).filter(call=>call.target?.id==="machine.state.write").length,1)
   console.log('PASS: preview before model completion, inert controls, direct response admission, one durable action, inert replay')
 }finally{f.resume();await running;await host.close();await f.close();await assets.close()}

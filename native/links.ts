@@ -1,18 +1,19 @@
 import type { ChildLimits } from '../machine/control/limits.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
 import type {Json} from '../machine/memory/value.ts'
+import {UnavailableBinding} from '../machine/control/bindings.ts'
 import {evaluate, choose, validateValue, validatePath, type ValueExpression} from './values.ts'
 
 export type Presentation = Readonly<{when: 'accepted' | 'completed'; value: ValueExpression}>
 export type Connection = Readonly<{async?: true; output?: true; limits?: ChildLimits; presentation?: Presentation}>
-export type ToolSelection = 'granted' | readonly string[]
+export type ToolSelection = readonly string[]
 type ToolOptions = Connection & Readonly<{allow?: ToolSelection}>
 export const connectionFields = Object.freeze(['async', 'output', 'limits', 'presentation', 'allow'])
 const limitFields = Object.freeze(['calls', 'steps', 'concurrency', 'timeout'])
 // A connection may give the child an allowance of its own; the machine bounds
 // it by the caller's limits at admission. Here only the shape is checked.
 const validConnectionOption = (key: string, value: unknown): boolean => key === 'allow'
-  ? value === 'granted' || Array.isArray(value) && value.length <= 4096
+  ? Array.isArray(value) && value.length <= 4096
     && value.every(id => typeof id === 'string' && id.length > 0 && id.length <= 512 && !id.includes('\0')) && new Set(value).size === value.length
   : key === 'presentation'
   ? isObject(value) && hasKeys(value, ['value', 'when'])
@@ -54,12 +55,12 @@ export function validateTools(tools: unknown): asserts tools is readonly ToolLin
   if (!Array.isArray(tools)) throw new Error('Tools require an array of distinct connections')
   for (const link of tools) {
     if (typeof link === 'string' && link.trim()) {
-      if (link === 'load_tool') throw new Error('load_tool requires an explicit allow list or allow: granted')
+      if (link === 'load_tool') throw new UnavailableBinding('load_tool is supplied by the workflow; declare only an optional allow list to narrow it')
       continue
     }
     if (!isObject(link) || Object.keys(link).length !== 1 || !Object.keys(link)[0]?.trim()) throw new Error('A tool connection requires one target name')
     const name = Object.keys(link)[0]!, options = Object.values(link)[0]
-    if (name === 'load_tool' && (!isObject(options) || options.allow === undefined)) throw new Error('load_tool requires an explicit allow list or allow: granted')
+    if (name === 'load_tool' && (!isObject(options) || !Array.isArray(options.allow))) throw new UnavailableBinding('load_tool is supplied by the workflow; declare only an optional allow list to narrow it')
     if (options === 'async') continue
     if (isObject(options) && options.allow !== undefined && name !== 'load_tool') throw new Error('allow belongs to the native load_tool reader')
     if (!isObject(options) || !Object.keys(options).length || Object.entries(options).some(([key, value]) => !connectionFields.includes(key) || !validConnectionOption(key, value))) throw new Error('Tool connection options are async:true and output:true')

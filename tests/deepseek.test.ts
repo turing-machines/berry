@@ -46,7 +46,7 @@ test('leaked DSML markup is a refused call beside the parsed calls, and the posi
       const body = JSON.parse(String(init?.body))
       requests.push(JSON.stringify(body.messages))
       if (requests.length === 1) return response(reply(leaked, [parsed]), stream)
-      if (requests.length === 2) return response(reply('<｜DSML｜invoke name="install_agent">\n<｜DSML｜parameter name="id" string="true">inbox_triage</｜DSML｜parameter>'), stream)
+      if (requests.length === 2) return response(reply("<｜DSML｜invoke name=\"machine.package.select\">\n<｜DSML｜parameter name=\"id\" string=\"true\">inbox_triage</｜DSML｜parameter>"), stream)
       return response(reply('Reported without installing.'), stream)
     })
     const record = { id: 'record', version: '1', tool: { definition: { name: 'record', description: 'Record a note', input: { type: 'object' as const, properties: { note: { type: 'string' as const } }, required: ['note'], additionalProperties: false } },
@@ -67,9 +67,9 @@ test('leaked DSML markup is a refused call beside the parsed calls, and the posi
     assert.deepEqual(first.calls.map(call => [call.id, call.name, 'error' in call]), [['markup', 'unparsed', true], ['call-record', 'record', false]])
     assert.match((first.calls[0] as { error: string }).error, /tool-call markup for a tool as text.*not offered to this routine.*Offered names: record/)
     const second = readGeneration(c.control.view(id).calls.find(call => call.target?.definition.name === 'generate' && call.id !== c.control.view(id).calls[0]!.id)!.outcome!.content)
-    assert.deepEqual(second.calls.map(call => [call.id, call.name]), [['markup', 'install_agent']], 'The invoke tag names the tool when the route left it')
+    assert.deepEqual(second.calls.map(call => [call.id, call.name]), [['markup', "machine.package.select"]], 'The invoke tag names the tool when the route left it')
     // The model reads both refusals as tool results, in the request that followed each.
     assert.match(requests[1]!, /"tool_call_id":"markup"/)
-    assert.match(requests[2]!, /install_agent.*not offered/)
+    assert.match(requests[2]!, /machine\.package\.select.*not offered/)
   }
 })

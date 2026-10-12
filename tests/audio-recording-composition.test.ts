@@ -15,7 +15,7 @@ import type {Machine} from '../machine/machine.ts'
 import type {AudioRecordingSegment} from '../machine/audio.ts'
 import {captureFormat} from '../machine/audio.ts'
 
-const permissions = ['microphone.record', 'audio.transcribe', 'read_call', 'send_call']
+const permissions = ['microphone.record', 'audio.transcribe', "machine.call.read", "machine.call.send"]
 const device = {component: 'microphone', id: 'source', identity: 'scope', instance: 'test-input'}
 const manifest = fileURLToPath(new URL('../bundles/audio-recording/package.yaml', import.meta.url))
 const bundle = () => buildFile(manifest, permissions)

@@ -17,14 +17,14 @@ export async function builderReviewFixture(runtime?: CodeRuntime) {
       await verification.promise
       const {messages} = modelCalls(request.messages.filter((message: any) => !(typeof message.content === 'string' && message.content.startsWith('Execution budget'))))
       const last = messages.at(-1)!
-      if (last.role !== 'tool') return {call:'start_agent',args:{root:roots[Math.min(round-1,1)]!,entry:'delivered_sample',input:'invoice'}}
+      if (last.role !== 'tool') return {call:"machine.package.start",args:{root:roots[Math.min(round-1,1)]!,entry:'delivered_sample',input:'invoice'}}
       const result = JSON.parse(last.content)
       if (result.outcome) {
         assert.equal(result.outcome.status, 'completed')
         const actual = result.outcome.content, passed = actual === 'invoice'
         return {answer:observation(passed ? 'passed' : 'failed', `Started the exact candidate with invoice. Expected invoice; received ${actual}.`)}
       }
-      return {call:'inspect_agent',args:{target:result.executionId}}
+      return {call:"machine.execution.observe",args:{execution:result.executionId}}
     }, evaluate:['revise','accepted'],
   }, runtime ? {runtime} : {})
   roots.push(await f.sample('Wrong: '), await f.sample())

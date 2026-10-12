@@ -21,7 +21,7 @@ The children still declare their own input contracts for the changing draft
 or editing request.
 Caller data is frozen at child admission, not a live view into its future work.
 For a plan produced during work, pass it through next.input and select it in the
-following position or publish it with set_instance_state and select
+following position or publish it with machine.instance.state.write and select
 `$.state.plan.value` inside double braces. Readers are granted dependencies;
 their results are recorded before inference. No automatic ancestor-context
 copying takes place.
@@ -142,7 +142,7 @@ No choice changes ports, input/output schemas, next,
 instructions, permissions or deadlines. Unsupported choices fail before inference.
 Each new decision starts from defaults; retries retain their accepted choice.
 When a configuration decision depends on exact original input, its routine can
-use a granted `get_context` reader. During preparation it exposes the caller's
+use a granted `machine.context.read` reader. During preparation it exposes the caller's
 current messages and completed exchanges without inventing a model response.
 The bounded `evidence` previews alone do not establish omitted input.
 
@@ -595,7 +595,7 @@ $.input.goal or $.output.items[-1]. Bare strings in next.input are paths;
 literal strings need $literal. Missing selections fail and null remains data.
 
 A routine's model context, a payload passed to another position, and persistent
-application State have different lifetimes. Use granted get_state/set_state or
+application State have different lifetimes. Use granted machine.state.read/machine.state.write or
 instance-scoped counterparts for application records across invocations.
 Keep the State version returned by a read; a conflicting write requires a new
 decision. A sequence of model/Tool calls is not a transaction over external effects.
@@ -630,9 +630,9 @@ and unknown external outcomes are execution facts; they do not automatically
 follow a successful next branch. Inspect what happened before proposing another
 effect. A repeated effect needs the owner's retry/idempotency contract.
 
-Human input is another interaction source. Use request_user_input for choices
+Human input is another interaction source. Use machine.user.request for choices
 when granted, with its output connected; the answer returns through the instance's
-existing continuation. Use show_ui and explicit bound actions for interfaces.
+existing continuation. Use machine.ui.publish and explicit bound actions for interfaces.
 Generating an interface does not require creating another agent.
 
 Long-lived processes and schedules use the corresponding host Tools. They need

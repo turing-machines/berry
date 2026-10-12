@@ -35,12 +35,12 @@ output:
     - checkpoint
   additionalProperties: false
 tools:
-  - get_context
-  - get_state
-  - set_state
-  - get_instance_context
-  - inspect_schedules
-  - create_schedule
+  - machine.context.read
+  - machine.state.read
+  - machine.state.write
+  - machine.instance.read
+  - machine.schedule.inspect
+  - machine.schedule.create
   - continue_development
 ---
 import {callOutcome, checkpoint} from './continuation.mjs'
@@ -55,15 +55,15 @@ export default async function (input, tools) {
   const point = checkpoint(outcome, true)
   if (!point) throw new Error(`Call ${input.call} did not end at an allowance or deadline checkpoint; its outcome is ${JSON.stringify(outcome).slice(0, 512)}. A schedule continues only such checkpoints.`)
   const key = `development:${input.name}`
-  const current = await tools.get_state({key})
+  const current = await tools["machine.state.read"]({key})
   const previous = current.value && typeof current.value === 'object' ? current.value : {}
   const record = {goal: point.input.goal ?? previous.goal ?? null, status: 'checkpoint', checkpoint: point,
     history: [...(Array.isArray(previous.history) ? previous.history : []), {at: input.at, event: 'handoff', call: input.call}]}
-  await tools.set_state({key, version: current.version, value: record})
-  const context = await tools.get_instance_context({})
+  await tools["machine.state.write"]({key, version: current.version, value: record})
+  const context = await tools["machine.instance.read"]({})
   if (typeof context.preparation !== 'string') throw new Error('This conversation does not run an installed export, so no schedule can name its root; continue with resume instead.')
-  const existing = (await tools.inspect_schedules({})).items?.find(item => item.configuration?.name === key && item.status === 'active')
-  const schedule = existing ?? await tools.create_schedule({name: key, root: context.preparation, entry: 'continue_development', input: {key},
+  const existing = (await tools["machine.schedule.inspect"]({})).items?.find(item => item.configuration?.name === key && item.status === 'active')
+  const schedule = existing ?? await tools["machine.schedule.create"]({name: key, root: context.preparation, entry: 'continue_development', input: {key},
     start: input.at, interval, until: input.at + 7 * day, maxRuns: 1000, missed: 'skip',
     limits: {calls: 640, steps: 1920, concurrency: 2, timeout: 4 * 3600000}})
   return {key, schedule, checkpoint: point}

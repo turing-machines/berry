@@ -16,11 +16,13 @@ import {MCPConnections} from '../components/mcp/connections.ts'
 import {downloadTool} from '../components/web/download.ts'
 import {buildComposition} from '../native/build.ts'
 import {ControlledGeneration} from './fixtures/model-resource.ts'
+import {JavaScript} from '../adapters/code/javascript.ts'
 import {SecretVault} from './fixtures/secrets.ts'
 
 test('a prepared agent loads a component connection, uses its MCP catalog and retains media through ordinary calls', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-resource-journey-')), path = join(directory, 'history.sqlite')
   const clock = new SystemClock(), custody = new SecretVault(join(directory, 'vault'))
+  const code = new JavaScript()
   let generations = 0, downloads = 0, connections = 0, requests = 0, mediaURL = ''
   const bytes = Buffer.from('controlled-original-media'), providerURL = 'https://provider.example.com/mcp'
   const send: typeof fetch = async (url, options) => {
@@ -68,33 +70,37 @@ test('a prepared agent loads a component connection, uses its MCP catalog and re
         result = call(name('Use only'), {action: 'call', server: 'account', catalog: listed.catalog, tool: 'create_media', arguments: JSON.stringify({prompt: 'Original user request'})})
       } else if (index === 3) {
         mediaURL = JSON.parse(JSON.parse(prior.parts[0].text).result.content[0].text).url
-        result = call('load_tool', {id: 'download_file'})
+        result = call('load_tool', {id: "web.download"})
       } else if (index === 4) result = call(prior.value.name, {url: mediaURL, filename: 'original.mp4'})
       else {assert.equal(index, 5); result = answer(JSON.stringify(prior))}
       return {isError: false, content: result}
     },
   })])
-  const grants = ['model', 'creative.mcp', 'download_file']
+  const grants = ['model', 'creative.mcp', "web.download"]
   const open = () => compose(path, machine => {
     mcp = provider(new ComponentAccess(machine, clock, 'creative'))
-    return [mcp.scope('creative.mcp', ['account']), downloadTool({read: async url => {
+    return [mcp.scope('creative.mcp', ['account']), downloadTool('web', {read: async url => {
     downloads++; assert.equal(url, 'https://assets.example.com/original.mp4')
     return {url, status: 200, headers: {'content-type': 'video/mp4'}, bytes}
-  }}, new ComponentAccess(machine, clock, 'web'))]}, 4, {load: compositionLoader(catalog, grants)})
+  }}, new ComponentAccess(machine, clock, 'web'))]}, 4, {load: compositionLoader(catalog, grants, code)})
   let machine = await open()
-  t.after(async () => {await mcp.close(); await machine.close(); await rm(directory, {recursive: true, force: true})})
-  const source = {path: 'create.md', content: '---\nname: create\ndescription: Use a configured resource.\nmodel:\n  select:\n    operation: generation\ntools: [{load_tool: {allow: granted}}]\n---\nCreate media from the user request through a permitted component.'}
-  const root = await machine.prepare(buildComposition([source], 'create'), grants)
+  t.after(async () => {await mcp.close(); await machine.close(); await code.close(); await rm(directory, {recursive: true, force: true})})
+  const source = {path: 'create.md', content: '---\nname: create\ndescription: Use a configured resource.\nmodel:\n  select:\n    operation: generation\ntools: []\n---\nCreate media from the user request through a permitted component.'}
+  const workflow = {path: 'workflow.md', content: '---\nname: workflow\ndescription: Delegate media creation under the workflow grants.\nlanguage: javascript\ntools: [create]\n---\nexport default (input, tools) => tools.create(input)'}
+  const root = await machine.prepare(buildComposition([workflow, source], 'workflow'), grants)
   assert.equal(connections, 0, 'Preparing/disclosing the resource does not connect or generate')
-  const id = await machine.invoke(root, 'create', 'Original user request', {calls: 32, steps: 120, concurrency: 4, deadline: Date.now() + 30000})
+  const id = await machine.invoke(root, 'workflow', 'Original user request', {calls: 32, steps: 120, concurrency: 4, deadline: Date.now() + 30000})
   const outcome = await machine.run(id)
   assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
   const saved = JSON.parse(String(outcome.content)), manifest = readFile(await machine.value(saved.file.$ref))
   assert.deepEqual(Buffer.concat(await Array.fromAsync(fileBytes({get: machine.value.bind(machine)}, manifest))), bytes)
   assert.equal(generations, 1); assert.equal(downloads, 1)
-  const calls = machine.inspect(id).calls
+  const worker = machine.executions.find(execution => execution.rootId === id && execution.target.definition.name === 'create')!
+  assert.ok(worker.parentCallId)
+  assert.ok(worker.permissions.includes('creative.mcp'))
+  const calls = worker.calls
   assert.equal(calls.filter(call => call.target?.id === 'creative.mcp').length, 2)
-  assert.equal(calls.filter(call => call.target?.id === 'download_file').length, 1)
+  assert.equal(calls.filter(call => call.target?.id === "web.download").length, 1)
   await machine.close(); await mcp.close(); machine = await open()
   assert.deepEqual(await machine.run(id), outcome)
   assert.equal(generations, 1); assert.equal(downloads, 1); assert.equal(connections, 1)

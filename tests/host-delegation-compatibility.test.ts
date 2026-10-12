@@ -12,10 +12,10 @@ import {buildComposition} from '../native/build.ts'
 test('adding a native agent permission preserves existing host Tool Targets and preparations', async t => {
   const root = await mkdtemp(join(tmpdir(), 'berry-host-delegation-')), workspace = join(root, 'workspace'), state = join(root, 'machine.sqlite')
   await mkdir(workspace)
-  const tools = ['connect_service', 'start_service', 'replace_service', 'list_executions', 'inspect_execution', 'send_message', 'mail']
+  const tools = ["machine.service.connect", "machine.service.start", "machine.service.replace", "machine.execution.list", "machine.execution.inspect", "machine.execution.send", 'mail.exchange']
   const path = join(root, 'assembly.yaml')
   await writeFile(path, stringify({packages: {"berry/local-computer": {version: "2"}, "berry/resend": {version: "3", config: [
-    {id: 'personal', address: 'fixture@example.com', secret: 'UNAVAILABLE'}]}}, capabilities: [...tools, 'word-count'],
+    {id: 'personal', address: 'fixture@example.com', secret: 'UNAVAILABLE'}]}}, capabilities: [...tools, 'machine.state.read'],
     entry: null, permissions: [...tools], limits: {calls: 32, steps: 64, concurrency: 2, timeout: 30000}}))
   const bytes = await buildAssembly(path), config = assemblyConfiguration(bytes)
   const open = async () => {
@@ -36,34 +36,34 @@ export default async (input, tools) => input ? tools[input.tool](input.args) : '
   const prepared = await owner.machine.prepare(source, tools)
   const original = owner.machine.installations.find(item => item.root === prepared)!.installation
   const permissions = new MachinePermissions(owner.machine.state!), held = await permissions.read()
-  await permissions.select(held.version, [...held.permissions, 'word-count'])
+  await permissions.select(held.version, [...held.permissions, 'machine.state.read'])
   await close(); owner = await open()
   const retained = owner.machine.installations.find(item => item.root === prepared)!
   assert.ok(retained.available, retained.reason)
   assert.deepEqual(retained.installation, original)
   for (const target of original.bindings) assert.ok(owner.machine.hasTarget(target), target.id)
   const limits = () => ({calls: 32, steps: 64, concurrency: 2, deadline: Date.now() + 30000})
-  const id = await owner.machine.invoke(prepared, 'use', {tool: 'list_executions', args: {}}, limits())
+  const id = await owner.machine.invoke(prepared, 'use', {tool: "machine.execution.list", args: {}}, limits())
   assert.equal((await owner.machine.run(id)).status, 'completed')
-  assert.deepEqual(owner.machine.inspect(id).calls[0]!.target, original.bindings.find(item => item.id === 'list_executions'))
-  const mail = await owner.machine.invoke(prepared, 'use', {tool: 'mail', args: {action: 'addresses'}}, limits())
+  assert.deepEqual(owner.machine.inspect(id).calls[0]!.target, original.bindings.find(item => item.id === "machine.execution.list"))
+  const mail = await owner.machine.invoke(prepared, 'use', {tool: 'mail.exchange', args: {action: 'addresses'}}, limits())
   assert.match(JSON.stringify(await owner.machine.run(mail)), /fixture@example.com/)
-  assert.deepEqual(owner.machine.inspect(mail).calls[0]!.target, original.bindings.find(item => item.id === 'mail'))
-  const child = await owner.machine.prepare(buildComposition([{path: 'child.md', content: '---\nname: child\ndescription: A newly privileged recipient\nlanguage: javascript\ntools: [word-count]\n---\nexport default () => "child"'}], 'child', [], ['word-count']), ['word-count'])
+  assert.deepEqual(owner.machine.inspect(mail).calls[0]!.target, original.bindings.find(item => item.id === 'mail.exchange'))
+  const child = await owner.machine.prepare(buildComposition([{path: 'child.md', content: '---\nname: child\ndescription: A newly privileged recipient\nlanguage: javascript\ntools: [machine.state.read]\n---\nexport default () => "child"'}], 'child', [], ['machine.state.read']), ['machine.state.read'])
   const execution = await owner.machine.invoke(child, 'child', undefined, limits())
   await owner.machine.run(execution)
   const recipient = {root: child, entry: 'child', limits: {calls: 8, steps: 16, concurrency: 1, timeout: 10000}}
   for (const [tool, args] of [
-    ['inspect_execution', {execution}],
-    ['connect_service', {id: 'must-not-open', recipient}],
-    ['start_service', {name: 'must-not-start', command: process.execPath, args: ['-e', 'process.exit(99)'], recipient}],
+    ["machine.execution.inspect", {execution}],
+    ["machine.service.connect", {id: 'must-not-open', recipient}],
+    ["machine.service.start", {name: 'must-not-start', command: process.execPath, args: ['-e', 'process.exit(99)'], recipient}],
   ] as const) {
     const refused = await owner.machine.invoke(prepared, 'use', {tool, args}, limits())
     assert.match(JSON.stringify(await owner.machine.run(refused)), /outside the communication grant|exceeds caller resource grants/, tool)
     assert.deepEqual(owner.machine.inspect(refused).calls[0]!.target, original.bindings.find(item => item.id === tool))
   }
   const selected = new MachinePermissions(owner.machine.state!), expanded = await selected.read()
-  await selected.select(expanded.version, expanded.permissions.filter(id => id !== 'connect_service'))
+  await selected.select(expanded.version, expanded.permissions.filter(id => id !== "machine.service.connect"))
   await close(); owner = await open()
   assert.equal(owner.machine.installations.find(item => item.root === prepared)!.available, false, 'Revoked delegation is not restored')
 })

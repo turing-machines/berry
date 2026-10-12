@@ -1,6 +1,6 @@
 const $ = id => document.getElementById(id)
 const runs = new Map(), stages = new Set(['develop', 'verify', 'evaluate', 'conclude'])
-const labels = {develop: 'Building', verify: 'Checking', evaluate: 'Reviewing results', conclude: 'Finishing', install_agent: 'Installing'}
+const labels = {develop: 'Building', verify: 'Checking', evaluate: 'Reviewing results', conclude: 'Finishing', 'machine.package.select': 'Installing'}
 const statuses = {passed: 'Passed', failed: 'Failed', not_observed: 'Not checked'}
 let rootId, selectedWork, selectedCandidate, busy = false, timer, rendered, visible = true
 const value = item => item?.complete === true ? item.value : undefined

@@ -30,8 +30,8 @@ output:
     - detail
   additionalProperties: false
 tools:
-  - get_state
-  - set_state
+  - machine.state.read
+  - machine.state.write
   - develop:
       limits:
         calls: 512
@@ -60,7 +60,7 @@ tools:
 import {checkpoint, continueAt} from './continuation.mjs'
 
 export default async function (input, tools) {
-  const current = await tools.get_state({key: input.key})
+  const current = await tools["machine.state.read"]({key: input.key})
   const record = current.value
   if (!record || typeof record !== 'object' || record.status !== 'checkpoint') {
     return {status: 'idle', detail: record ? `The work record is ${record.status}; nothing to continue.` : `No work record at ${input.key}.`}
@@ -74,7 +74,7 @@ export default async function (input, tools) {
     : {...record, status: 'ended', outcome: ended.outcome}
   // The record is written once per occurrence under the version read at its
   // start; a conflicting writer, such as a user stopping the work, wins.
-  await tools.set_state({key: input.key, version: current.version, value: {...next, history: [...(Array.isArray(record.history) ? record.history : []), entry]}})
+  await tools["machine.state.write"]({key: input.key, version: current.version, value: {...next, history: [...(Array.isArray(record.history) ? record.history : []), entry]}})
   if (ended.status === 'checkpoint') return {status: 'continued', detail: `Reached the next checkpoint at ${ended.checkpoint.position}.`}
   if (ended.status === 'completed') return {status: 'delivered', detail: 'The chain completed; the result is in the work record.'}
   return {status: 'ended', detail: `Development ended at ${point.position}: ${JSON.stringify(ended.outcome).slice(0, 300)}`}

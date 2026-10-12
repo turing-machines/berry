@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import type {DesktopSession} from '../windows/session.ts'
 import {allAgents} from '../../tests/fixtures/client-navigation.ts'
 import {inspectConversationFeed} from './conversation-feed.ts'
+import {isObject} from '../../utils/object.ts'
 
 export default async function run(session: DesktopSession) {
   const {page, expect} = session
@@ -74,7 +75,11 @@ export default async function run(session: DesktopSession) {
   await session.evidence.save('large-permission.png',await page.screenshot(),'image/png')
   await permission.getByRole('button',{name:'Reject once: Do not write',exact:true}).click()
   await permission.getByRole('button',{name:'Send answers',exact:true}).click()
-  await expect(page.getByText('Permission: no',{exact:true})).toHaveCount(2,{timeout:30000})
+  await expect(page.getByText('Permission: no',{exact:true}).last()).toBeVisible({timeout:30000})
+  const replies = (await session.historyRecords(instance.id)).filter(record => record.direction === 'output'
+    && isObject(record.content) && record.content.type === 'response.completed'
+    && isObject(record.content.response) && record.content.response.content === 'Permission: no')
+  assert.equal(replies.length, 2, 'Both refusals remain in History even when the first row is outside the virtual window')
   await send('loss', 'The connection was interrupted. Continue here with a fresh agent session. Your messages stay saved; the interrupted request will not be sent again.')
   await page.getByRole('textbox', {name: 'Message', exact: true}).fill('Keep the interrupted-session draft')
   await expect(page.getByRole('button', {name: 'Send', exact: true})).toBeDisabled()

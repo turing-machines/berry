@@ -13,8 +13,8 @@ export const uploadLimits = Object.freeze({bytes: 100 * 1024 * 1024, responseByt
 // One granted public PUT over exact retained bytes. State owns original dispatch
 // and response; Control owns pre-dispatch retries. Never replay an uncertain PUT
 // merely because its remote storage semantics may be idempotent.
-export function uploadTool(http: WebReader, {state}: BindingContext): Binding {
-  const definition = {name: 'upload_file', description: 'PUT one exact retained file, up to 100 MiB, to a supplied public HTTPS upload URL. Uses the file MIME type, no cookies or separate credentials, and never follows redirects. Only upload files authorized for that destination. Returns the original HTTP receipt and file digest, not inline bytes. A lost response leaves the upload uncertain; inspect the receiving resource before new work. Completed recovery is inert.',
+export function uploadTool(installation: string, http: WebReader, {state}: BindingContext): Binding {
+  const definition = {name: `${installation}.upload`, description: 'PUT one exact retained file, up to 100 MiB, to a supplied public HTTPS upload URL. Uses the file MIME type, no cookies or separate credentials, and never follows redirects. Only upload files authorized for that destination. Returns the original HTTP receipt and file digest, not inline bytes. A lost response leaves the upload uncertain; inspect the receiving resource before new work. Completed recovery is inert.',
     input: {type: 'object' as const, properties: {url: {type: 'string' as const}, file: {type: 'object' as const,
       properties: {$ref: {type: 'string' as const}}, required: ['$ref'], additionalProperties: false}}, required: ['url', 'file'], additionalProperties: false},
     output: {type: 'object' as const}}

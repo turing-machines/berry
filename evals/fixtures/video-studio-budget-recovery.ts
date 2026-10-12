@@ -23,7 +23,7 @@ export async function retainedProject(source: {path: string; sha256: string}, si
       if(event.type==='call.completed'){
         const call=calls.get(event.callId)!
         outcomes.set(event.callId,event.outcome)
-        if(call.target?.id==='set_instance_state'&&event.outcome.status==='completed'){
+        if(call.target?.id==="machine.instance.state.write"&&event.outcome.status==='completed'){
           assert.ok(call.args)
           const args=await history.value(call.args)
           if(isObject(args)&&args.key==='project'&&isObject(args.value))project=args.value

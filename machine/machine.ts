@@ -11,6 +11,7 @@ import type { State, StateCondition, StateWrite } from './history/state.ts'
 import { tokenUsage } from './models/usage.ts'
 import { isObject } from '../utils/object.ts'
 import {AgentPermissions} from './agent-permissions.ts'
+import {textEvidence} from './context/evidence.ts'
 
 const noInstallations = Object.freeze([])
 
@@ -32,13 +33,21 @@ export class Machine {
   get queries() { return this.#control.queries }
   // Public observation adds model accounting without teaching Control model
   // response formats or exposing native continuation and private reasoning.
-  async observe(id: string, options: Parameters<Control['queries']['observe']>[1]) {
+  async observe(id: string, options: Parameters<Control['queries']['observe']>[1] & Readonly<{evidence?: boolean}>) {
     const view = await this.queries.observe(id, options)
-    return {...view, calls: view.calls.map(call => {
+    const evidence = (value: Json) => options.evidence === true ? textEvidence(value) : value
+    return {...view,
+      ...(view.input === undefined ? {} : {input: evidence(view.input)}),
+      ...(view.outcome ? {outcome: {...view.outcome, content: evidence(view.outcome.content)}} : {}),
+      ...(view.output === undefined ? {} : {output: evidence(view.output)}),
+      calls: view.calls.map(call => {
       const result = this.inspect(call.executionId).calls.find(item => item.id === call.id)?.outcome
       const usage = call.kind === 'tool' && call.status === 'completed' && result?.status === 'completed'
         && isObject(result.content) ? tokenUsage(result.content.usage) : undefined
-      return {...call, ...(usage ? {usage} : {})}
+      return {...call, ...(usage ? {usage} : {}),
+        ...(call.args === undefined ? {} : {args: evidence(call.args)}),
+        ...(call.outcome ? {outcome: {...call.outcome, content: evidence(call.outcome.content)}} : {}),
+        ...(call.progress ? {progress: {...call.progress, content: evidence(call.progress.content)}} : {})}
     })}
   }
   watch(notify: (error?: Error) => void): () => void {

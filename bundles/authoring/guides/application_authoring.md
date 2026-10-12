@@ -8,13 +8,13 @@ no inference. The common WorkArea owns title and window actions; do not repeat
 them in the page. Declare an interface offer; scope:instance explicitly binds
 instance authority. A source export alone does not attach an interface.
 
-Ordinary HTTP servers run as process services. Use start_service for continuing
+Ordinary HTTP servers run as process services. Use machine.service.start for continuing
 processes, exec for finite commands. Continuing services use restore:true and
-their own recipient:{root,entry,limits}. A separate connect_service is scoped to
+their own recipient:{root,entry,limits}. A separate machine.service.connect is scoped to
 its execution, not durable ownership. Copy the exact prepared root.
 For portable process code, capture the complete program directory with the
-import_directory operation when granted. Import its root without an export field, reference
-it with !ref, and pass start_service.program: {root, entry}. command supplies an
+computer.retain_directory operation when granted. Import its root without an export field, reference
+it with !ref, and pass machine.service.start.program: {root, entry}. command supplies an
 interpreter when needed; the captured entry becomes its first argument. Dependencies
 must already be in the snapshot. cwd is separate mutable working data. The machine
 materializes the exact retained files for each launch without dependency downloads.
@@ -24,7 +24,7 @@ identity and recorded observations; block if the offered readers cannot inspect 
 For static HTML, package resources and use serve or an interface offer.
 Use relative asset and API URLs (for example ./styles.css, not /styles.css):
 the host mounts retained sites below a scoped path. Copy the complete current URL
-from inspect_services, including its path and trailing slash. After replacement
+from machine.service.inspect, including its path and trailing slash. After replacement
 or a host restart, read that observation again; an earlier port may be closed.
 Ordinary local sites served with serve can load external fonts, styles, scripts,
 images and APIs under normal browser rules. Do not remove a chosen dependency
@@ -101,7 +101,7 @@ listitem or tab, stops being a button to assistive technology and automation.
 Put list or grouping semantics on a wrapper element instead.
 Verify edits with before/after data, undo with restored values, and exports
 with actual downloaded bytes. Successful clicks and HTTP status are insufficient.
-Use browser_handle_dialog and browser_file_upload for agent-owned interactions;
+Use browser.handle_dialog and browser.file_upload for agent-owned interactions;
 automated checks must not require the user to dismiss dialogs. Inspect actual
 pixels after the final revision for visual requirements. A capture limitation
 does not authorize taking user focus or pretending that the screenshot exists.
@@ -117,7 +117,7 @@ restrictions appropriate to the application's own assets; do not remove security
 headers wholesale or grant the embedded page owner credentials. Scope this to
 local presentation; remote deployment requires its actual client origins.
 Check the response headers and test a real cross-origin embedded page before
-claiming that the UI works in Berry. Standalone browser_navigate is insufficient
+claiming that the UI works in Berry. Standalone browser.navigate is insufficient
 for frame policy. Observe console/network errors and pixels, not only DOM text.
 An application can show useful empty/loading/error states before inference returns.
 The embedded work area is often narrower than a standalone browser window: its
@@ -138,7 +138,7 @@ only; do not clean away test evidence or the only running candidate. Report its
 exact service ID and URL. Starting a routine does not start its process or attach
 an HTTP interface. A JSON manifest packaged as a resource is inert data unless
 some declared executable path actually consumes it.
-Service desired state controls recovery: stop_service records desired: stopped,
+Service desired state controls recovery: machine.service.stop records desired: stopped,
 so restore:true does not restart that stopped service. Retained stopped records
 are history, not competing running applications. Do not recreate or revoke an
 old record solely because its historical restoration policy remains visible.
@@ -149,21 +149,21 @@ of an exact earlier service. Keep service IDs and finite exec session IDs with
 their purpose in your work notes and checkpoint report. A name, port, executable
 or program root alone never proves that two runs have the same purpose or data.
 
-Use replace_service with the exact old id and complete new start configuration
+Use machine.service.replace with the exact old id and complete new start configuration
 when revising that same application and a brief interruption is acceptable.
 The owner validates, stops and joins the old resource, then starts the new one;
 the receipt identifies the successor. Invalid configuration leaves the old run
 alone. Failed startup after a confirmed stop does not roll back automatically.
 Inspect the recorded result. For uninterrupted comparison, start a separate copy
 with its own port and data, verify it, then stop the exact superseded service.
-Use ordinary serve/start_service for an independent copy; never replace another
-task's service because it runs the same code. If replace_service is unavailable,
+Use ordinary serve/machine.service.start for an independent copy; never replace another
+task's service because it runs the same code. If machine.service.replace is unavailable,
 perform that explicit stop/start sequence with the available Tools.
 
 Temporary verification services use restore:false and are stopped with
-stop_service as soon as that check finishes, including failed checks. Confirm
+machine.service.stop as soon as that check finishes, including failed checks. Confirm
 status:stopped before deleting their disposable data. A finite exec session is
-continued through write_stdin; terminate:true stops it when no further step needs
+continued through computer.write_stdin; terminate:true stops it when no further step needs
 it. A yielded Tool call, closed view, or completed builder round does not stop
 an independent resource. At every report/checkpoint inspect your own receipts:
 stop probes that have served their purpose, retain the candidate and requested
@@ -181,7 +181,7 @@ recovery; restarting a process does not replay lost in-memory Promises safely.
 Retain the admitted executionId beside the application's own request identity
 and terminal result. Make that correlation inspectable through the application's
 ordinary diagnostic/data interface without exposing credentials. A request can
-then be investigated without rerunning it; list_executions and inspect_agent
+then be investigated without rerunning it; machine.execution.list and machine.execution.observe
 provide the corresponding permitted machine observations.
 
 ```javascript
@@ -236,14 +236,14 @@ Tools. Conversation plus a declared interface uses the common auxiliary dock;
 a UI-only application uses the main region. No second title/header is needed.
 Use gen_ui for the installed renderer's bridge contract before writing an offer.
 To attach an HTTP service view, the application's own invocation calls serve or
-start_service with scope: instance. The machine resolves that admitted call's
+machine.service.start with scope: instance. The machine resolves that admitted call's
 stable instance; input never supplies an arbitrary instance ID. Conversation uses
 the auxiliary dock and a graphical-only instance uses the whole workspace. Omit
 scope for independent services, including builder-owned tests. Attachment grants
 no new capabilities and does not couple stopping the service to closing its view.
 
 serve uses packaged resources and exposes declared exports through its scoped
-HTTP API. start_service runs a real executable and can connect stdout/stdin to a
+HTTP API. machine.service.start runs a real executable and can connect stdout/stdin to a
 finite prepared export. Use the path requested by the user; do not replace a
 required process chain with a mock, direct provider call or static fake response.
 A prepared root binds authority and models; a service ID identifies lifecycle;

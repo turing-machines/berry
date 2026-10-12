@@ -3,7 +3,7 @@ import {DesktopDriver} from '../drivers/desktop.ts'
 
 export default scenario({id: 'agent-permissions', version: '2', boundary: 'desktop', modelMode: 'controlled',
   timeoutMs: 180000, evidenceBytes: 67108864,
-  description: 'Malformed inline UI recovery and a validated permission card: live grant, pending revoke, lost acknowledgement, reload and retained site context.',
+  description: 'Malformed inline UI recovery and a validated permission card: workflow grant inheritance, pending revoke, lost acknowledgement, reload and retained site context.',
   async run(context) {
     const desktop = await DesktopDriver.open(context, {credentials: []})
     await desktop.run('evals/journeys/agent-permissions.ts')

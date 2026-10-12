@@ -13,8 +13,8 @@ input:
   required: [index, instruction]
   additionalProperties: false
 tools:
-  - get_instance_state
-  - set_instance_state
+  - machine.instance.state.read
+  - machine.instance.state.write
   - prepare_image
   - generate_image
   - higgsfield_clip
@@ -29,7 +29,7 @@ next:
   input: $.output.request
 ---
 export default async function (input, tools) {
-  const saved = await tools.get_instance_state({key: 'project'}), project = saved.value
+  const saved = await tools["machine.instance.state.read"]({key: 'project'}), project = saved.value
   if (!project?.edits?.length || !project.shots?.[input.index] || typeof input.instruction !== 'string' || !input.instruction.trim())
     throw new Error('A revision requires one existing shot and a nonempty correction')
   const plan = project.plan, shot = plan.shots[input.index]
@@ -37,7 +37,7 @@ export default async function (input, tools) {
   let version = saved.version
   project.generations ??= []
   project.automaticRevisionUsed = true
-  const save = async () => {version = (await tools.set_instance_state({key: 'project', version, value: project})).version}
+  const save = async () => {version = (await tools["machine.instance.state.write"]({key: 'project', version, value: project})).version}
   const generate = async (kind, args) => {
     const higgsfield = kind === 'clip' && project.videoProvider?.kind === 'higgsfield'
     const image = kind === 'image' ? await tools.prepare_image({...args, context: {brief: project.brief, role: 'revision-frame', instruction: input.instruction}}) : null

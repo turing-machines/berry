@@ -6,7 +6,7 @@ import type { State } from '../history/state.ts'
 import type { Clock } from '../control/clock.ts'
 import { validateDefinition, validateInput, type ToolDefinition } from '../control/tool-definition.ts'
 import { validateLimits, type Limits } from '../control/limits.ts'
-import { readSurface, type SurfaceReference } from './content.ts'
+import { actionName, readSurface, type SurfaceReference } from './content.ts'
 
 export class UIRefusal extends Error {}
 
@@ -46,7 +46,7 @@ function validatePublication(value: unknown): asserts value is Publication {
   for (const item of value.actions) {
     const action = item as UIAction
     if (!action || !hasKeys(action, ['name', 'root', 'target', 'permissions', 'definition', 'limits', 'uses', ...(action.access === undefined ? [] : ['access'])])
-      || typeof action.name !== 'string' || !/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(action.name) || names.has(action.name)
+      || typeof action.name !== 'string' || !actionName.test(action.name) || names.has(action.name)
       || !isReference(action.root) || typeof action.target !== 'string' || !action.target
       || !Array.isArray(action.permissions) || action.permissions.some(id => typeof id !== 'string' || !id)
       || new Set(action.permissions).size !== action.permissions.length

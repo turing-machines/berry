@@ -16,7 +16,7 @@ import {accountService} from '../evals/fixtures/account-service.ts'
 await guardWorkload()
 const directory = mkdtempSync(join(tmpdir(), 'berry-permissions-ui-'))
 console.log(`Permission UI evidence: ${directory}`)
-const f = await agentPermissionsFixture(undefined, 180000), peer = await accountService()
+const f = await agentPermissionsFixture(undefined, 180000, undefined, undefined, 120), peer = await accountService()
 Object.assign(peer.state, {registered: true, verified: true, password: 'controlled-permissions-password', name: 'Permission evaluator'})
 const vault = new SecretVault('vault', join(directory, 'vault')), secrets = new Secrets(f.machine.state!, vault.storeIdentity)
 secrets.admit('vault', 'Isolated permissions vault', vault)

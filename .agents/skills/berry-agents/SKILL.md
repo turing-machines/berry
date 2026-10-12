@@ -106,14 +106,14 @@ child admission; repeated `parent` follows ancestors and `next` adds no parent
 level. Only selected values are inserted. Strings remain text; structured values
 use canonical JSON. Leave blank lines before and after block substitutions.
 There are no new `scope` or `reads` declarations. Native compilation derives the
-ordinary `get_context` reader requirement; the receiving assembly must provide
+ordinary `machine.context.read` reader requirement; the receiving assembly must provide
 and grant it. It is not automatically offered as a model Tool. A routine requiring
 a caller cannot be invoked as a root without that caller; missing values fail
 before inference. Internal call indices count all recorded Calls, including model
 and preparation reads. Prefer caller input for stable application data.
 
 `{{ $.state.plan.value }}` and `{{ $.state.plan.version }}` use the granted
-`get_instance_state` reader. Existing `set_instance_state` remains the versioned
+`machine.instance.state.read` reader. Existing `machine.instance.state.write` remains the versioned
 write operation. Own call and State selections refresh before each new model
 decision; exact retries retain their prior read and prepared input. Parent-only
 templates stay fixed for the invocation. Related values requiring one snapshot
@@ -167,7 +167,7 @@ uses the ordinary defaults with no configuration call.
 Write package.yaml beside its source tree. Its directory bounds source discovery;
 no main.md is required. External Tool requirements are derived against the build
 catalog. CLI build obtains that catalog from the connected machine or
---catalog @targets.json offline. In-machine build_agent accepts
+--catalog @targets.json offline. In-machine machine.package.build accepts
 {manifest: "app/package.yaml"} with an optional manifest file version. Both use
 the same compiler and exact closure.
 
@@ -204,7 +204,7 @@ content; preparation never resolves version labels or downloads dependencies.
 .skill ZIP as a native content library. `agent-plugin` accepts the Agent Plugins
 1.0.0 skills-only profile and refuses MCP servers/client extensions explicitly.
 `admit` accepts the same source flags; optional `--integrity sha256:<hex>` checks
-the source bytes. The in-machine `import_package` Tool uses the same decoder
+the source bytes. The in-machine `machine.package.import` Tool uses the same decoder
 under its existing workspace read grant. No package hooks run on import.
 Skill text and supporting files are opaque resources read through the imported
 library's existing load/read_resource interface. Importing scripts does not
@@ -243,7 +243,7 @@ remain unknown; only a justified owner reconciliation can release their capacity
 
 Editing source does not alter a prepared or running revision. Build, admit and
 prepare a new root, then invoke it with a new request ID. Old work stays exact.
-The start_agent Tool also accepts agent, the package's public agent ID. Supply it
+The machine.package.start Tool also accepts agent, the package's public agent ID. Supply it
 when several declarations share the requested entry; this records which public
 agent was opened without changing its execution authority. CLI invoke addresses
 the callable export directly. Agents opens a selected declaration with its exact
@@ -255,7 +255,7 @@ When installation is requested, `select <id> <version> <prepared-root>` updates
 membership. Use version 0 only for a new ID, then use the exact returned version;
 versions are opaque journal positions, not counters to increment. Selecting null
 removes membership without deleting history or stopping work.
-The install_agent and check_installation receipts expose agents as an array of
+The machine.package.select and machine.package.check receipts expose agents as an array of
 public IDs. An empty array means the selection supplies no agent launcher.
 
 ## Verify the delivered behavior
@@ -271,8 +271,8 @@ Services and HTTP resources use the same machine capabilities as in-app agents.
 Use prepared exported recipients with explicit IO/authority. Never embed the
 owner bearer token in generated pages/processes to bypass those grants. Mutable
 workspace/server files are not frozen by a routine bundle. To capture code, use
-import_directory, then import that root without `export` and reference it with
-`!ref`. start_service accepts `program: {root, entry}`; optional `command` is its
+computer.retain_directory, then import that root without `export` and reference it with
+`!ref`. machine.service.start accepts `program: {root, entry}`; optional `command` is its
 interpreter and `cwd` is mutable working data. No dependencies are downloaded.
 `scope: instance` explicitly attaches a service view to its admitted caller's
 stable instance, without granting access or tying service lifetime to the view.

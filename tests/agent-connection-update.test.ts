@@ -16,18 +16,19 @@ import {reference} from '../machine/memory/memory.ts'
 import {address} from '../machine/memory/value.ts'
 import {Host} from '../composition/host.ts'
 import {Api} from '../clients/shared/api.ts'
+import {offeredTools} from './fixtures/model-calls.ts'
 
 const limits = {calls: 32, steps: 64, concurrency: 2, timeout: 30000}
-const permissions = ['openrouter-haiku', 'echo', 'get_instance_context']
+const permissions = ['openrouter-haiku', 'echo', "machine.instance.read"]
 const bytes = (version = '1') => packageBundle(buildComposition([{path: 'main.md', content: `---
 name: main
 description: Remember the conversation and inspect its current connections.
 model: {select: {operation: generation}}
 conversation: true
 port: {input: true, output: true, limits: {messages: 64, bytes: 65536, pending: 8}}
-tools: [echo, get_instance_context]
+tools: [echo, machine.instance.read]
 ---
-Use the requested tools and retain the user's details.`}], 'main', [], ['echo', 'get_instance_context']),
+Use the requested tools and retain the user's details.`}], 'main', [], ['echo', "machine.instance.read"]),
 {name: 'test/connection-update', version}, {assistant: {title: 'Assistant', description: 'Connection update witness.', entry: 'main'}})
 
 test('reviewed public connection updates retain Home, transcript and original grants across restart without dispatch', async t => {
@@ -37,7 +38,7 @@ test('reviewed public connection updates retain Home, transcript and original gr
     const request = JSON.parse(init!.body as string); requests.push(request)
     const message = requests.length === 1 ? {role: 'assistant', content: 'Remembered Cedar'}
       : request.messages.at(-2)?.role === 'tool' || request.messages.at(-1)?.role === 'tool' ? {role: 'assistant', content: 'Still Cedar'}
-      : {role: 'assistant', content: null, tool_calls: [{id: 'context', type: 'function', function: {name: 'get_instance_context', arguments: '{}'}},
+      : {role: 'assistant', content: null, tool_calls: [{id: 'context', type: 'function', function: {name: offeredTools(request.tools.map((item: any) => item.function.name)).name('machine.instance.read'), arguments: '{}'}},
         {id: 'echo', type: 'function', function: {name: 'echo', arguments: '{}'}}]}
     return Response.json({choices: [{finish_reason: message.tool_calls ? 'tool_calls' : 'stop', message}]})
   }, ['openrouter-haiku'])

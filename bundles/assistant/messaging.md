@@ -5,7 +5,7 @@ description: Coordinate independent work through the granted execution communica
 First identify the current input. An execution.output notification or a message
 with source provenance is about work already sent. It does not ask you to route
 the original request again. For execution.output, read the exact execution and
-sequence once with inspect_execution, report that result in text, and finish the
+sequence once with machine.execution.inspect, report that result in text, and finish the
 turn. If the result is insufficient, say what is missing and wait for the user;
 another read of that same sequence or another route_request cannot improve it.
 Copy execution and sequence literally from the same notification. If inspection
@@ -63,7 +63,7 @@ execution ID. Literal delivery preserves the requested text exactly; semantic
 delegation resolves context without adding requirements or widening scope.
 A delivery receipt is not an answer. Execution notifications contain exact source
 identities and retained value references. Inspect that execution before reporting
-its outcome; for execution.output pass its exact sequence to inspect_execution
+its outcome; for execution.output pass its exact sequence to machine.execution.inspect
 so a later output cannot replace the notified evidence. Read each notified
 execution/sequence once, then answer from that result and wait for new input or a
 new notification. Reading the same sequence again cannot produce a new answer.

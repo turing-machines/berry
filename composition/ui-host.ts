@@ -27,15 +27,15 @@ import {instanceEvents} from './ag-ui.ts'
 import {executionEvidence} from '../machine/agents.ts'
 
 const sourceSchema = {type: 'object', properties: {surface: {type: 'string'}, revision: {type: 'integer'}}, required: ['surface', 'revision'], additionalProperties: false} as const
-const preparedRootSchema = {type:'string',description:'Exact prepared composition containing this action handler. An import_directory snapshot is not a prepared composition. UI documents themselves do not require a composition.'} as const
+const preparedRootSchema = {type:'string',description:"Exact prepared composition containing this action handler. An computer.retain_directory snapshot is not a prepared composition. UI documents themselves do not require a composition."} as const
 const publicationActionSchema = {...actionSchema,properties:{...actionSchema.properties,tool:{type:'string' as const,description:'Already granted Tool. Its action limits require at least calls:1 and steps:2 for dispatch and completion.'},root:preparedRootSchema},required:['name','uses','limits']}
-const show: ToolDefinition = {name:'show_ui', description:'Display a UI document in this conversation. Supply an installed format, its structured document, title, fallback and optional actions. No resource files, publication call or agent build. Output must be explicitly connected. Returns the retained source after emission, not proof of rendering. previous replaces an exact owned revision.',
+const show: ToolDefinition = {name:"machine.ui.publish", description:'Display a UI document in this conversation. Supply an installed format, its structured document, title, fallback and optional actions. No resource files, publication call or agent build. Output must be explicitly connected. Returns the retained source after emission, not proof of rendering. previous replaces an exact owned revision.',
   input:{type:'object',properties:{format:{type:'string'},document:{},title:{type:'string'},fallback:{type:'string'},actions:{type:'array',items:publicationActionSchema},previous:sourceSchema},required:['format','document','title','fallback'],additionalProperties:false},
   output:sourceSchema}
 const outputPort = {input:false,output:true,limits:{messages:1,bytes:65536,pending:1}}
-const unpublish: ToolDefinition = {name: 'unpublish_ui', description: 'Unpublish an owned UI revision. New actions are refused; accepted work and exact historical content remain.',
+const unpublish: ToolDefinition = {name: "machine.ui.unpublish", description: 'Unpublish an owned UI revision. New actions are refused; accepted work and exact historical content remain.',
   input: sourceSchema, output: {type: 'object'}}
-const inspect: ToolDefinition = {name: 'inspect_ui', description: 'Read this instance’s retained UI publications and accepted user actions without rendering, submitting, retrying or starting inference. With no source, lists current publications; with an exact source, reads its document and action input/results. after and limit page the corresponding list. Observations are bounded and marked when truncated. Local unsent edits are not accepted actions; publication is not proof of rendering. owned:true permits show_ui(previous:source); attached interfaces keep their original owner.',
+const inspect: ToolDefinition = {name: "machine.ui.inspect", description: "Read this instance’s retained UI publications and accepted user actions without rendering, submitting, retrying or starting inference. With no source, lists current publications; with an exact source, reads its document and action input/results. after and limit page the corresponding list. Observations are bounded and marked when truncated. Local unsent edits are not accepted actions; publication is not proof of rendering. owned:true permits machine.ui.publish(previous:source); attached interfaces keep their original owner.",
   input: {type: 'object', properties: {source: sourceSchema,
     after: {type: 'string'}, limit: {type: 'integer', minimum: 1, maximum: 8}}, additionalProperties: false},
   output: {type: 'object'}}
@@ -47,9 +47,9 @@ const uiObservation = (value: Json, limit: number) => {
   const {value: identity, ...shown} = executionEvidence(value,limit)
   return {identity: identity.$ref, ...shown}
 }
-const sendInstance: ToolDefinition = {name: 'send_instance_input', description: 'Deliver content to this explicitly bound instance input port. Attached UI actions require publisher access.input: instance. Returns an input receipt, not the agent answer. Resumes the same retained chain when supported; never routes to the selected chat.',
+const sendInstance: ToolDefinition = {name: "machine.instance.send", visibility: 'contextual', description: 'Deliver content to this explicitly bound instance input port. Attached UI actions require publisher access.input: instance. Returns an input receipt, not the agent answer. Resumes the same retained chain when supported; never routes to the selected chat.',
   input: {type: 'object', properties: {content: {}}, required: ['content'], additionalProperties: false}, output: {type: 'object'}}
-const update: ToolDefinition = {name: 'update_ui', description: 'Replace only the document/title/fallback of the exact UI revision that admitted this action, when its publisher explicitly delegated document access. Preserves recipients, grants, attachment and remaining action allowance. Stale revisions are refused.',
+const update: ToolDefinition = {name: "machine.ui.update", visibility: 'contextual', description: 'Replace only the document/title/fallback of the exact UI revision that admitted this action, when its publisher explicitly delegated document access. Preserves recipients, grants, attachment and remaining action allowance. Stale revisions are refused.',
   input: {type: 'object', properties: {source: sourceSchema, document:{}, format: {type: 'string'}, title: {type: 'string'}, fallback: {type: 'string'}},
     required: ['format', 'document', 'title', 'fallback'], additionalProperties: false}, output: sourceSchema}
 type DocumentInput = {format:string;document:Json}
@@ -226,7 +226,7 @@ export class UIHost {
             const target=response.targets.find(item=>item.kind==='tool' && (item.id===name || item.definition.name===name))
             if(!target || !machine.hasTarget(target))throw new UIRefusal('Inline UI action capability is unavailable or changed: '+name)
             return {name,tool:target.id,uses:1,limits:{calls:1,steps:2,concurrency:1,timeout:30000},
-              ...(['get_instance_state','set_instance_state'].includes(name)?{access:{state:'instance' as const}}:name==='send_instance_input'?{access:{input:'instance' as const}}:{})}
+              ...(["machine.instance.state.read","machine.instance.state.write"].includes(name)?{access:{state:'instance' as const}}:name==="machine.instance.send"?{access:{input:'instance' as const}}:{})}
           })
           if(parsed.document===undefined)throw new UIRefusal('Inline UI response has no complete document')
           const publication=await this.#publish(response.owner,response.id,{format:value.format,document:parsed.document,
@@ -384,7 +384,7 @@ export class UIHost {
 
   #installed(root: string) {
     const found = this.#machine.installations.find(item => item.root === root)
-    if (!found?.available) throw new UIRefusal(found?.reason ?? 'Unknown prepared UI root. root requires an existing prepared composition; an import_directory snapshot cannot supply it. Publish newly generated UI using resources instead.')
+    if (!found?.available) throw new UIRefusal(found?.reason ?? "Unknown prepared UI root. root requires an existing prepared composition; an computer.retain_directory snapshot cannot supply it. Publish newly generated UI using resources instead.")
     return found.installation
   }
 

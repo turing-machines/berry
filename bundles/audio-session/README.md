@@ -18,8 +18,8 @@ invoke either export with its own admitted audio call and bounded duration.
 Only the immediate parent's original input can lend that source. Input messages,
 sibling calls and a shared root do not confer media authority.
 
-Required connections are `rtc.open_audio`, `read_call`, `send_call`,
-`cancel_call`, one generation/session model with `voice_activity` and audio
+Required connections are `rtc.open_audio`, `machine.call.read`, `machine.call.send`,
+`machine.call.cancel`, one generation/session model with `voice_activity` and audio
 input/output, and one generation/request text model for lookup. The compiler
 captures concrete Targets and grants. Configure these optional installations
 explicitly. No assembly default or saved permission is changed by this library.

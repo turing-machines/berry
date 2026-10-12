@@ -16,6 +16,7 @@ import {readResolvedSurface, type ResolvedSurface} from '../../../../server/obse
 import {publicationUnavailable, siteUnavailable} from '../presentation.ts'
 import {formats} from '../platform/site-support'
 import {catalogAction} from '../ui-catalog-actions.ts'
+import {useConversationAccess} from './conversation-access.tsx'
 export type {SurfaceView} from '../../../../server/observations.ts'
 export type {InterfaceOffer} from '../../../../server/presentation.ts'
 
@@ -24,6 +25,7 @@ export type {InterfaceOffer} from '../../../../server/presentation.ts'
 // This component has no conversation dependency and owns no application state.
 export function Surface({api, source, identity, onInstance, onOpen, autoOpen, conversation=false, viewport=false, historical=false}: {api: Api; source: SurfaceReference; identity(): string; onInstance?: ((id: string, kind?: 'instance' | 'execution') => void) | undefined; onOpen?: (parts:readonly MediaPart[],index:number) => void; autoOpen?: () => boolean; conversation?:boolean; viewport?:boolean; historical?:boolean}) {
   const {color} = useTheme()
+  const onConversationAccess = useConversationAccess()
   const [opened, setOpened] = useState(false)
   const [height, setHeight] = useState(180)
   useEffect(() => {if (autoOpen?.()) setOpened(true)}, [autoOpen])
@@ -55,13 +57,15 @@ export function Surface({api, source, identity, onInstance, onOpen, autoOpen, co
     catch (error) { if (current.current === box) setError(error instanceof Error ? error.message : 'UI storage unavailable') }
   }, [])
   const onFile=useCallback((part:MediaPart)=>onOpen?.([part],0),[onOpen])
-  const bridge = useCallback(async (command: unknown) => {
-    const catalog = catalogAction(command, {api, source, opened, value, machine: machine.current, current: () => machine.current, onInstance, onFile})
-    if (catalog) return catalog
+  const dispatch = useCallback(async (command: unknown) => {
     if (!outbox) throw new Error('UI action storage is unavailable; nothing was sent')
     try { return await outbox.handle(command) }
     finally { await refresh(outbox) }
-  }, [outbox, refresh, api, opened, value?.format, value?.current, value?.instanceId, source, onInstance, onFile])
+  }, [outbox, refresh])
+  const bridge = useCallback(async (command: unknown) => {
+    const catalog = catalogAction(command, {api, source, opened, value, machine: machine.current, current: () => machine.current, onInstance, onFile, onConversationAccess})
+    return catalog ?? dispatch(command)
+  }, [dispatch, api, opened, value?.format, value?.current, value?.instanceId, source, onInstance, onFile, onConversationAccess])
   const recover = async (item: UIRequest) => {
     if (!outbox) return
     try {
@@ -166,7 +170,7 @@ export function Surface({api, source, identity, onInstance, onOpen, autoOpen, co
         catch(error){setError(error instanceof Error ? error.message : 'Answer delivery is unconfirmed')}
       }} /></View>}
     {value?.interactionRequest && outbox && <View style={inline?{paddingHorizontal:14,paddingVertical:12,borderRadius:18,borderBottomLeftRadius:5,backgroundColor:color.bubbleIn}:undefined}>
-      <InteractionView key={source.surface+':'+source.revision+':'+attempt} api={api} request={value.interactionRequest} answer={value.interactionResponse?.answer} draft={bridge}
+      <InteractionView key={source.surface+':'+source.revision+':'+attempt} api={api} request={value.interactionRequest} answer={value.interactionResponse?.answer} draft={dispatch}
         disabled={!opened || !value.current || !outbox || pending.length>0}
         submit={async answer=>{await bridge({operation:'submit',action:'answer',input:answer,requestId:identity()});setError('')}} />
     </View>}

@@ -14,11 +14,11 @@ input:
   required: [message]
   additionalProperties: false
 tools:
-  - get_context
-  - get_machine
-  - list_executions
+  - machine.context.read
+  - machine.catalog.read
+  - machine.execution.list
   - route_choice
-  - start_execution:
+  - machine.execution.start:
       presentation:
         when: completed
         value:
@@ -40,10 +40,10 @@ tools:
                     reference:
                       kind: {$literal: instance}
                       id: $.output.executionId
-  - send_message
-  - subscribe_execution
-  - inspect_execution
-  - show_ui
+  - machine.execution.send
+  - machine.execution.subscribe
+  - machine.execution.inspect
+  - machine.ui.publish
 port:
   input: false
   output: true
@@ -53,7 +53,7 @@ port:
     pending: 16
 ---
 export default async function (input, tools) {
-  const context = await tools.get_context({recent: 3})
+  const context = await tools["machine.context.read"]({recent: 3})
   const received = context.messages ?? []
   const messages = received.filter(message => !message.source)
   if (received.length && !messages.length) return {decision: 'self', reason: 'Inter-agent input already has an explicit destination.'}
@@ -76,12 +76,12 @@ export default async function (input, tools) {
   const position = peers.findIndex(call => call.id === context.callId)
   if (position < 0) throw new Error('The original routing call is not present in the recorded caller context.')
   if (position > 0) {
-    const held = await tools.get_context({select: ['$.parent.calls']})
+    const held = await tools["machine.context.read"]({select: ['$.parent.calls']})
     for (const earlier of peers.slice(0, position)) {
       const index = held.values['$.parent.calls'].findIndex(call => call.id === earlier.id)
       if (index < 0) throw new Error('The original routing receipt is unavailable; no message was sent.')
       const path = '$.parent.calls[' + index + ']'
-      const prior = await tools.get_context({select: [path + '.input']})
+      const prior = await tools["machine.context.read"]({select: [path + '.input']})
       // The same routine rejects these exact arguments above, before choosing
       // or sending anything. Even a concurrent malformed call cannot claim the
       // user input. Failed/unfinished calls with valid arguments still own it.
@@ -91,7 +91,7 @@ export default async function (input, tools) {
       if (status !== 'completed')
         return {decision: ['accepted', 'running'].includes(status) ? 'pending' : 'failed', callId: earlier.id,
           reason: 'Use the original routing result; this request was not dispatched again.'}
-      const result = await tools.get_context({select: [path + '.output']})
+      const result = await tools["machine.context.read"]({select: [path + '.output']})
       return result.values[path + '.output']
     }
   }
@@ -121,17 +121,17 @@ export default async function (input, tools) {
   if (explicit) {
     // The user already chose an exact instance and literal message. The same
     // permission-checked route delivers it without a second semantic decision.
-    selected = await tools.inspect_execution({execution: explicit.execution, instance: true})
+    selected = await tools["machine.execution.inspect"]({execution: explicit.execution, instance: true})
     if (!selected.acceptsInput) throw new Error('The explicitly requested execution cannot accept input; no message was sent.')
   } else {
     const readWork = async roots => {
       const items = []
-      let page = await tools.list_executions({limit: 32, roots})
+      let page = await tools["machine.execution.list"]({limit: 32, roots})
       const first = page
       for (;;) {
         items.push(...page.items)
         if (!page.more) return {...first, items}
-        const next = await tools.list_executions({limit: 32, roots, after: page.cursor})
+        const next = await tools["machine.execution.list"]({limit: 32, roots, after: page.cursor})
         if (next.cursor === page.cursor) throw new Error('Work discovery did not advance; no message was sent.')
         page = next
       }
@@ -152,7 +152,7 @@ export default async function (input, tools) {
       const agents = []
       let cursor
       for (;;) {
-        const snapshot = await tools.get_machine({query: {path: '$.machine.agents', limit: 32, ...(cursor ? {cursor} : {})}})
+        const snapshot = await tools["machine.catalog.read"]({query: {path: '$.machine.agents', limit: 32, ...(cursor ? {cursor} : {})}})
         const page = snapshot.values['$.machine.agents']
         for (const agent of page.items) {
           const target = startable.find(target => target.target === agent.target && target.agents.includes(agent.id))
@@ -179,8 +179,8 @@ export default async function (input, tools) {
     ? {parts: [{text: input.message}, ...parts]} : input.message
   const filter = {type: 'object', properties: {type: {const: 'response.completed'}}, required: ['type']}
   if (destination) {
-    const receipt = await tools.start_execution({target: destination.destination, input: content})
-    const observation = await tools.subscribe_execution({execution: receipt.executionId, output: true, settled: true,
+    const receipt = await tools["machine.execution.start"]({target: destination.destination, input: content})
+    const observation = await tools["machine.execution.subscribe"]({execution: receipt.executionId, output: true, settled: true,
       ...(destination.conversation ? {filter} : {}), messages: 16})
     return {decision: 'start', agent: destination.id, reference: {kind: 'instance', id: receipt.executionId}, ...receipt, ...observation}
   }
@@ -189,11 +189,11 @@ export default async function (input, tools) {
     reason:'The classifier selected this existing child work. It has no input port; its coordinator must use the retained outcome for a continuation, or wait while the original work is pending. No duplicate work was started.'}
   const recipient=selected.parentCallId===null?selected.instance:selected.executionId
   const reference={kind:selected.parentCallId===null?'instance':'execution',id:recipient}
-  const receipt = await tools.send_message({execution: recipient, instance: selected.parentCallId===null, content})
-  const observed = await tools.inspect_execution({execution: receipt.executionId})
+  const receipt = await tools["machine.execution.send"]({execution: recipient, instance: selected.parentCallId===null, content})
+  const observed = await tools["machine.execution.inspect"]({execution: receipt.executionId})
   const existing = observed.subscriptions.find(item => ['active', 'blocked'].includes(item.status) && item.request.output && item.request.settled)
   if (existing) return {decision: 'continue', reference, ...receipt, subscriptionId: existing.id, status: existing.status}
-  const observation = await tools.subscribe_execution({execution: receipt.executionId, after: receipt.sequence, output: true, settled: true,
+  const observation = await tools["machine.execution.subscribe"]({execution: receipt.executionId, after: receipt.sequence, output: true, settled: true,
     ...(selected.conversation ? {filter} : {}), messages: 16})
   return {decision: 'continue', reference, ...receipt, ...observation}
 }

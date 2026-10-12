@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {createServer, request as requestHTTP} from 'node:http'
 import type {lookup} from 'node:dns/promises'
 import {gzipSync} from 'node:zlib'
-import {mkdtempSync, mkdirSync, rmSync, readFileSync} from 'node:fs'
+import {mkdtempSync, mkdirSync, rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {PublicHttp, publicAddress, webFailure, type WebReader, type WebResponse, WebError} from '../adapters/http/client.ts'
@@ -35,9 +35,9 @@ const directory = (t: TestContext): string => {
   const path = mkdtempSync(join(tmpdir(), 'berry-web-'))
   t.after(() => rmSync(path, {recursive: true, force: true})); return path
 }
-const bindings = (http: WebReader, workspace?: Workspace) => [...webTools(http, workspace), searchBinding(new DuckDuckGoSearch('search', http))]
-async function call(http: WebReader, name: string, args: Json, workspace?: Workspace) {
-  const binding = bindings(http, workspace).find(item => item.id === name)!
+const bindings = (http: WebReader) => [...webTools('web', http), searchBinding(new DuckDuckGoSearch('search', http))]
+async function call(http: WebReader, name: string, args: Json) {
+  const binding = bindings(http).find(item => item.id === name)!
   assert.ok('tool' in binding)
   return binding.tool.execute(args, {id: 'web-test', signal: signal()})
 }
@@ -87,36 +87,29 @@ test('HTML extraction keeps readable text and absolute source links without scri
   assert.match(text, /Hello meal/); assert.match(text, /https:\/\/example.com\/more/); assert.match(text, /a   b/)
   assert.doesNotMatch(text, /secret|menu|base64|data:/)
   assert.deepEqual(pageMetadata(html, 'https://example.com'), {title: 'Plain & simple', description: 'Description', oembed: 'https://example.com/oembed'})
-  const result = await call(reader(reply('x'.repeat(webLimits.maxTextChars + 10), 'text/plain')), 'web_fetch', {url: 'https://example.com'})
+  const result = await call(reader(reply('x'.repeat(webLimits.maxTextChars + 10), 'text/plain')), "web.fetch", {url: 'https://example.com'})
   assert.equal(result.isError, false); assert.equal((result.content as {truncated: boolean}).truncated, true)
   assert.equal((result.content as {text: string}).text.length, webLimits.maxTextChars)
-  const failed = await call(reader(reply('<h1>Missing page</h1>', 'text/html', 404)), 'web_fetch', {url: 'https://example.com/missing'})
+  const failed = await call(reader(reply('<h1>Missing page</h1>', 'text/html', 404)), "web.fetch", {url: 'https://example.com/missing'})
   assert.equal(failed.isError, true); assert.match(JSON.stringify(failed.content), /Missing page/i)
-  const gated = await call(reader(reply('<title>Just a moment...</title>', 'text/html', 200)), 'web_fetch', {url: 'https://example.com'})
+  const gated = await call(reader(reply('<title>Just a moment...</title>', 'text/html', 200)), "web.fetch", {url: 'https://example.com'})
   assert.equal(gated.isError, true); assert.match(JSON.stringify(gated.content), /challenged/)
   const binary = Buffer.from([0, 255, 4])
-  const media = await call(reader(reply(binary, 'image/png')), 'web_fetch', {url: 'https://example.com', format: 'media'})
+  const media = await call(reader(reply(binary, 'image/png')), "web.fetch", {url: 'https://example.com', format: 'media'})
   assert.equal(media.isError, false); assert.deepEqual(readContent(media.content)!.parts[1], {mediaType: 'image/png', raw: binary.toString('base64')})
 })
 
-test('downloads use existing workspace publication, exact bytes and version conflicts; errors never save bodies', async t => {
-  const path = directory(t), workspace = new Workspace(path)
-  t.after(() => workspace.close())
-  const bytes = Buffer.from([0, 255, 128]), http = reader(reply(bytes, 'application/octet-stream'))
-  const first = await call(http, 'web_fetch', {url: 'https://example.com', to: 'downloads/image.bin'}, workspace)
-  assert.equal(first.isError, false); assert.deepEqual(readFileSync(join(path, 'downloads/image.bin')), bytes)
-  assert.equal((await call(http, 'web_fetch', {url: 'https://example.com', to: 'downloads/image.bin'}, workspace)).isError, true)
-  const version = (first.content as {file: {version: string}}).file.version
-  const second = await call(reader(reply('next', 'text/plain')), 'web_fetch', {url: 'https://example.com', to: 'downloads/image.bin', version}, workspace)
-  assert.equal(second.isError, false)
-  assert.equal((await call(http, 'web_fetch', {url: 'https://example.com', to: 'downloads/image.bin', version}, workspace)).isError, true)
-  assert.equal((await call(http, 'web_fetch', {url: 'https://example.com', to: '../escape'}, workspace)).isError, true)
-  assert.equal((await call(reader(reply('not found', 'text/plain', 404)), 'web_fetch', {url: 'https://example.com', to: 'downloads/image.bin'}, workspace)).isError, true)
-  assert.equal(readFileSync(join(path, 'downloads/image.bin'), 'utf8'), 'next')
-  const binding = bindings(http, workspace).find(item => item.id === 'web_fetch')!
-  assert.ok('tool' in binding)
-  const tool = binding.tool
-  assert.equal(await tool.recover!({url: 'https://example.com', to: 'downloads/new.bin'}, {id: 'lost', signal: signal()}), undefined, 'downloads are not replayed after unknown effects')
+test('fetch rejects workspace mutation parameters before transport and retains only remote read effects', async () => {
+  let requests = 0
+  const http: WebReader = {read: async () => {requests++; return reply('remote text', 'text/plain')}}
+  for (const input of [{to: 'downloads/image.bin'}, {version: 'sha256:' + 'a'.repeat(64)}])
+    await assert.rejects(call(http, 'web.fetch', {url: 'https://example.com', ...input}), /unexpected/)
+  assert.equal(requests, 0)
+  const first = await call(http, 'web.fetch', {url: 'https://example.com'})
+  assert.equal(first.isError, false)
+  assert.equal((first.content as {text: string}).text, 'remote text')
+  assert.equal(requests, 1)
+  assert.deepEqual(webTools('reference_web', http).map(binding => binding.id), ['reference_web.fetch', 'reference_web.preview'])
 })
 
 const searchHTML = '<div class="result"><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fone">First <b>result</b></a><a class="result__snippet">Some &amp; useful text</a></div>'
@@ -178,7 +171,7 @@ test('search components contribute the actual resource used by their binding and
   const machine = await compose(new MemoryStore(), [], 1)
   t.after(() => machine.close())
   const manager = new ComponentManager(machine.state!, [DuckDuckGoComponent.package, SerperComponent.package])
-  const selected = await manager.select('duckduckgo', 0, {package: 'duckduckgo', revision: '1', enabled: true})
+  const selected = await manager.select('duckduckgo', 0, {package: 'duckduckgo', revision: '2', enabled: true})
   const host = {clock: new SystemClock(), environment: {}}
   const component = new DuckDuckGoComponent(host, selected), scope = new ComponentScope([component])
   const contribution = await scope.activate(component)
@@ -186,7 +179,7 @@ test('search components contribute the actual resource used by their binding and
   assert.equal(contribution.bindings![0]!.version, searchBinding(component.resource).version)
   await scope.close()
   await assert.rejects(component.resource.search('test', 1, signal()), /closed/)
-  const serper = new SerperComponent(host, await manager.select('serper', 0, {package: 'serper', revision: '1', enabled: true}))
+  const serper = new SerperComponent(host, await manager.select('serper', 0, {package: 'serper', revision: '2', enabled: true}))
   const missing = await serper.start()
   assert.equal(missing.resources![0], serper.resource)
   const binding = missing.bindings![0]!
@@ -210,7 +203,7 @@ test('search providers normalize results and refuse challenges/malformed replies
   const response = await new SerperSearch('search', http, {secret: 'KEY', version: 'r1', custody: {version: 'custody', async use() {return {value: 'test-key', version: 'r1'}}}}).search('test', 1, signal())
   assert.equal(response.provider, 'serper'); assert.equal(response.answer!.text, '42')
   const bad: WebReader = {async read() { throw new Error('secret-key https://private/query?token=secret') }}
-  const result = await call(bad, 'web_fetch', {url: 'https://example.com'})
+  const result = await call(bad, "web.fetch", {url: 'https://example.com'})
   assert.equal(result.isError, true); assert.doesNotMatch(JSON.stringify(result), /secret-key|private/)
   const failure = webFailure(Object.assign(new Error('private'), {code: 'ECONNRESET'}), signal())
   assert.equal(failure.error.code, 'ECONNRESET')
@@ -238,14 +231,14 @@ test('ordinary native agents share web Tools under grants and retain accepted re
   t.after(() => code.close()); t.after(() => workspace.close())
   let requests = 0
   const http: WebReader = {async read(url) { requests++; return url.includes('duckduckgo') ? reply(searchHTML) : reply('<h1>Shared source</h1>') }}
-  const tools = bindings(http, workspace), catalog = new ModelCatalog([])
-  const options = {load: compositionLoader(catalog, ['web_search', 'web_fetch'], code)}
+  const tools = bindings(http), catalog = new ModelCatalog([])
+  const options = {load: compositionLoader(catalog, ["search.search", "web.fetch"], code)}
   let machine = await compose(join(path, 'history.sqlite'), tools, 2, options)
   t.after(() => machine.close())
-  const source = (name: string, tool: string) => ({path: `${name}.md`, content: `---\n${stringify({name, description: 'Web composition witness', language: 'javascript', tools: [tool]})}---\nexport default async function(input, tools) { return tools.${tool}(input) }`})
-  const bundle = buildComposition([source('research', 'web_search'), source('reader', 'web_fetch')], 'research', ['reader'], ['web_search', 'web_fetch'])
-  await assert.rejects(machine.prepare(bundle, ['web_search']), /denied|permission|grant/i)
-  const root = await machine.prepare(bundle, ['web_search', 'web_fetch'])
+  const source = (name: string, tool: string) => ({path: `${name}.md`, content: `---\n${stringify({name, description: 'Web composition witness', language: 'javascript', tools: [tool]})}---\nexport default async function(input, tools) { return tools[${JSON.stringify(tool)}](input) }`})
+  const bundle = buildComposition([source('research', "search.search"), source('reader', "web.fetch")], 'research', ['reader'], ["search.search", "web.fetch"])
+  await assert.rejects(machine.prepare(bundle, ["search.search"]), /denied|permission|grant/i)
+  const root = await machine.prepare(bundle, ["search.search", "web.fetch"])
   const budget = () => ({calls: 16, steps: 24, concurrency: 2, deadline: Date.now() + 10000})
   const search = await machine.invoke(root, 'research', {query: 'test'}, budget())
   const searchResult = await machine.run(search)

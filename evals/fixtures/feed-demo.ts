@@ -52,7 +52,7 @@ export async function feedDemo(options: {token: string; clientOrigin?: string; r
       return {isError: false, content: result}
     }}
   const catalog = new ModelCatalog([new ControlledGeneration(descriptor, generation, {identity: 'synthetic-showcase'})])
-  const grants = ['demo-model', 'show_ui', 'request_user_input', 'request_user_interaction', 'set_state', 'demo_check']
+  const grants = ['demo-model', 'machine.ui.publish', 'machine.user.request', 'machine.user.request', 'machine.state.write', 'demo_check']
   let ui!: UIHost
   const machine = await compose(new MemoryStore(), machine => {
     ui = new UIHost(machine, clock, [jsonRenderer, htmlRenderer, a2uiRenderer])
@@ -71,7 +71,7 @@ description: Explore the full Berry feed with synthetic data.
 model: {select: {operation: generation, interaction: stream}}
 conversation: true
 port: {input: true, output: true, limits: {messages: 2048, bytes: 16777216, pending: 16}}
-tools: [show_ui: {output: true}, request_user_input: {output: true}, request_user_interaction: {output: true}, demo_check: {output: true}, set_state]
+tools: [machine.ui.publish: {output: true}, machine.user.request: {output: true}, machine.user.request: {output: true}, demo_check: {output: true}, machine.state.write]
 ---
 This is a local synthetic UI showcase. Never call an external provider.`}], 'main', [], grants.filter(id => id !== 'demo-model')),
     {name: 'demo/feed-showcase', version: '1'}, {showcase: {title: 'UI Showcase · демонстрация', description: 'Все компоненты в одной искусственной ленте.', entry: 'main'}})
@@ -124,15 +124,15 @@ This is a local synthetic UI showcase. Never call an external provider.`}], 'mai
   await exchange({parts: [{text: 'Несколько вложений пользователя: видео, изображения и файл.'}, video, first, third, document]}, [completed('Смешанная галерея агента: видео, изображения, аудио и документы.\n```attachments\n' + JSON.stringify({parts: [video, first, second, third, audio, document, csv]}) + '\n```')])
   await exchange('Видео отдельно — обязательно с превью.', [completed('```attachments\n' + JSON.stringify({parts: [video]}) + '\n```')])
   for (const card of showcaseCards(id)) await exchange(card.title, [completed(inlineCard(card))])
-  await exchange('Покажи одиночный выбор.', [tool('request_user_input', {question: 'Какой вариант ролика выбрать?', options: [{id: 'calm', label: 'Спокойный'}, {id: 'dynamic', label: 'Динамичный'}], multiple: false, allowText: true}), completed('Выбор выше можно отправить или дополнить своим ответом.')])
-  await exchange('И множественный выбор.', [tool('request_user_input', {question: 'Что включить в демонстрационный набор?', options: [{id: 'video', label: 'Видео'}, {id: 'images', label: 'Изображения'}, {id: 'audio', label: 'Аудио'}], multiple: true, allowText: true}), completed('Это независимый пример множественного выбора.')])
-  await exchange('Покажи системную форму.', [tool('request_user_interaction', {kind: 'form', title: 'Параметры демонстрационного проекта', message: 'Форма с проверкой полей и локальным подтверждением.', fields: [
+  await exchange('Покажи одиночный выбор.', [tool('machine.user.request', {question: 'Какой вариант ролика выбрать?', options: [{id: 'calm', label: 'Спокойный'}, {id: 'dynamic', label: 'Динамичный'}], multiple: false, allowText: true}), completed('Выбор выше можно отправить или дополнить своим ответом.')])
+  await exchange('И множественный выбор.', [tool('machine.user.request', {question: 'Что включить в демонстрационный набор?', options: [{id: 'video', label: 'Видео'}, {id: 'images', label: 'Изображения'}, {id: 'audio', label: 'Аудио'}], multiple: true, allowText: true}), completed('Это независимый пример множественного выбора.')])
+  await exchange('Покажи системную форму.', [tool('machine.user.request', {kind: 'form', title: 'Параметры демонстрационного проекта', message: 'Форма с проверкой полей и локальным подтверждением.', fields: [
     {id: 'name', label: 'Название', type: 'string', required: true, default: 'Северное сияние'}, {id: 'count', label: 'Количество сцен', type: 'integer', required: true, minimum: 1, maximum: 12, default: 3}, {id: 'music', label: 'Добавить музыку', type: 'boolean', required: false, default: true}]}), completed('Отправка формы добавит ответ в эту демонстрационную ленту.')])
-  await exchange('Ссылка на внешнюю страницу.', [tool('request_user_interaction', {kind: 'link', title: 'Пример внешней ссылки', message: 'Открывается нейтральная страница example.com.', url: 'https://example.com'}), completed('Ссылка не подключает аккаунт и не меняет права.')])
+  await exchange('Ссылка на внешнюю страницу.', [tool('machine.user.request', {kind: 'link', title: 'Пример внешней ссылки', message: 'Открывается нейтральная страница example.com.', url: 'https://example.com'}), completed('Ссылка не подключает аккаунт и не меняет права.')])
   await exchange('Отчёт о выполненной работе.', [tool('demo_check', {}), completed('Демонстрационная проверка завершена. Раскройте Activity для подробностей и изменения файла.')])
-  await exchange('Ещё два поддерживаемых формата интерфейса.', [tool('show_ui', {format: 'html', title: 'HTML interface', fallback: 'Миниатюрный HTML-интерфейс', actions: [],
+  await exchange('Ещё два поддерживаемых формата интерфейса.', [tool('machine.ui.publish', {format: 'html', title: 'HTML interface', fallback: 'Миниатюрный HTML-интерфейс', actions: [],
     document: '<!doctype html><html><head><style>body{display:flow-root;margin:0;padding:24px;font:15px system-ui;color:var(--berry-foreground,#ddd);background:var(--berry-card,#25252b)}.pill{display:inline-block;padding:6px 10px;border:1px solid #777;border-radius:16px}h2{font-size:22px}</style></head><body><span class="pill">HTML</span><h2>Авторский интерфейс</h2><p>Этот блок использует поддерживаемый HTML-формат в той же ленте.</p><details><summary>Раскрыть пример</summary><p>Высота карточки меняется локально.</p></details><script src="api/client.js"></script></body></html>'}), completed('HTML-карточка выше. Следом — A2UI.')])
-  await exchange('Покажи A2UI.', [tool('show_ui', {format: 'a2ui', title: 'A2UI interface', fallback: 'Декларативный интерфейс A2UI', actions: [], document: [
+  await exchange('Покажи A2UI.', [tool('machine.ui.publish', {format: 'a2ui', title: 'A2UI interface', fallback: 'Декларативный интерфейс A2UI', actions: [], document: [
     {version: 'v0.9.1', createSurface: {surfaceId: 'demo', catalogId}},
     {version: 'v0.9.1', updateComponents: {surfaceId: 'demo', components: [{id: 'root', component: 'Column', children: ['title', 'text']}, {id: 'title', component: 'Text', text: 'A2UI · декларативная карточка', variant: 'h2'}, {id: 'text', component: 'Text', text: 'Тот же владелец публикаций, действий и истории.'}]}},
   ]}), completed('Все 38 компонентов каталога показаны выше, а также Markdown, диаграмма, галереи, видео, аудио, файлы, вопросы, форма, внешний переход, отчёт Activity, HTML и A2UI.\n\nНапишите любое сообщение, чтобы посмотреть потоковый ответ. Демонстрационное окно можно оставить открытым.')])

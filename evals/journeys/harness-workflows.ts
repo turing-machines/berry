@@ -20,7 +20,7 @@ export default async function run(session: DesktopSession, input: {title: string
   await session.page.evaluate(value => globalThis.document.documentElement.setAttribute('data-berry-evaluation-document', value), document)
   await session.page.getByRole('button', {name: `Add ${input.title} from ${input.location}`, exact: true}).click()
   if (input.resourceOnly) {
-    const tool = (await session.api.targets(session.signal)).find(target => target.id === 'read_text_file')!
+    const tool = (await session.api.targets(session.signal)).find(target => target.id === "computer.read_text")!
     assert.ok(tool, 'The isolated machine must provide its ordinary file reader')
     await session.page.getByRole('button', {name: 'Berry tools', exact: true}).click()
     await session.page.getByRole('button', {name: tool.definition.title ?? tool.definition.name, exact: true}).click()
@@ -35,7 +35,7 @@ export default async function run(session: DesktopSession, input: {title: string
   const agent = (await session.api.info(session.signal)).agents.find(item => item.title === input.title)
   assert.ok(agent?.available && agent.instanceId)
   const preparation = (await session.api.preparations(session.signal)).find(item => item.root === agent.selection?.preparation)!
-  if (input.resourceOnly) assert.ok(preparation.installation.permissions.includes('read_text_file'))
+  if (input.resourceOnly) assert.ok(preparation.installation.permissions.includes("computer.read_text"))
   const binding = preparation.installation.connections?.['acp.session']
   assert.ok(binding)
   const instance = agent.instanceId, scope = 'native-workflow-' + randomBytes(8).toString('hex')
@@ -47,7 +47,7 @@ export default async function run(session: DesktopSession, input: {title: string
   const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
   let replyCount = 0, completedNativeCalls = 0, permissionCount = 0
   let uiPhase = false
-  const catalogDescription = (await session.api.targets(session.signal)).find(item=>item.id==='show_ui')?.definition.description ?? ''
+  const catalogDescription = (await session.api.targets(session.signal)).find(item=>item.id==="machine.ui.publish")?.definition.description ?? ''
   const catalogAddresses = [...catalogDescription.matchAll(/[a-z][\w.-]*: load\(\{from:"([^"]+)"\}\)/g)].map(match=>match[1]!)
   assert.ok(catalogAddresses.length, 'The installed catalogs must be advertised by their existing Tool')
   const catalogIndex = /Optional full format index: (sha256:[a-f0-9]{64})/.exec(catalogDescription)?.[1]
@@ -87,7 +87,7 @@ export default async function run(session: DesktopSession, input: {title: string
       if(await details.getAttribute('aria-expanded')!=='true')await details.click()
     }
     const question = await form.innerText()
-    assert.ok(question.includes(scope) || input.resourceOnly && question.includes('call_tool') && question.includes('read_text_file') && !question.includes('"arguments"')
+    assert.ok(question.includes(scope) || input.resourceOnly && question.includes('call_tool') && question.includes("computer.read_text") && !question.includes('"arguments"')
       || uiPhase && question.includes('load') && catalogAddresses.some(address=>question.includes(address)),
       'An unexpected native operation must not be automatically authorized')
     await session.evidence.json('permission-' + permissionCount, {question})
@@ -147,13 +147,13 @@ export default async function run(session: DesktopSession, input: {title: string
   await session.evidence.json('opening-latency', {documentPreserved:true,idle:true,timings})
   if (input.resourceOnly) {
     const args = {path: scope + '/input.json'}
-    await send(`Use only the Berry MCP call_tool to first inspect id "read_text_file" without arguments, then call it with arguments set to the JSON string ${JSON.stringify(JSON.stringify(args))}. Do not use native tools or read other files. Reply with the marker from that file only and remember it.`)
+    await send(`Use only the Berry MCP call_tool to first inspect id "computer.read_text" without arguments, then call it with arguments set to the JSON string ${JSON.stringify(JSON.stringify(args))}. Do not use native tools or read other files. Reply with the marker from that file only and remember it.`)
     await completed(marker)
     const calls = async (execution: string): Promise<Awaited<ReturnType<typeof session.api.inspect>>['calls']> => {
       const view = await session.api.inspect(execution, session.signal)
       return [...view.calls, ...(await Promise.all(view.calls.filter(call => call.childId).map(call => calls(call.childId!)))).flat()]
     }
-    const read = (await calls((await current()).executionId)).filter(call => call.target?.id === 'read_text_file')
+    const read = (await calls((await current()).executionId)).filter(call => call.target?.id === "computer.read_text")
     assert.equal(read.length, 1); assert.equal(read[0]!.outcome?.status, 'completed')
     assert.deepEqual(await session.api.value(read[0]!.args!, session.signal), args)
     assert.equal(digest(await readFile(join(directory, 'input.json'))), digest(original))
@@ -163,7 +163,7 @@ export default async function run(session: DesktopSession, input: {title: string
     assert.equal((await current()).id, instance)
     await send('Do not use tools. Recall the exact marker from the file you just read. Reply with that marker only.')
     await completed(marker)
-    assert.equal((await calls((await current()).executionId)).filter(call => call.target?.id === 'read_text_file').length, 1)
+    assert.equal((await calls((await current()).executionId)).filter(call => call.target?.id === "computer.read_text").length, 1)
     await session.expect(session.page.getByLabel('Working', {exact:true})).toHaveCount(0)
     await session.evidence.json('conversation-feed', await inspectConversationFeed(session.page, await session.historyRecords(instance)))
     await session.evidence.json('resource-result', {instance, nativePrompts:completedNativeCalls, resourceCalls:read.length, grantReviewed:true, originalInput:true, recalled:true, idle:true})
@@ -225,9 +225,9 @@ export default async function run(session: DesktopSession, input: {title: string
   await session.evidence.json('attachment', {attachmentAccepted, attachmentMarker, attachmentReply, call:attachmentCalls.at(-1)!.id})
   if (!attachmentAccepted) await session.page.getByRole('button', {name:'Remove unsupported.wav',exact:true}).click()
   uiPhase = true
-  await send(`Show an interactive form here titled ${scope}. Use the installed Berry component catalog: a field labeled "Note" and a button labeled "Send note". The button must submit the entered text to this conversation. ${input.catalog ? `Select the advertised ${input.catalog} catalog and follow its exact format name and document grammar. ` : ''}Use only Berry's load and show_ui tools to read the catalog and display the form; do not use native tools, files, network, delegation or print the document JSON in chat. After displaying it, reply "Form ready: ${marker}". When the form is submitted, reply with the submitted text without using tools.`)
+  await send(`Show an interactive form here titled ${scope}. Use the installed Berry component catalog: a field labeled "Note" and a button labeled "Send note". The button must submit the entered text to this conversation. ${input.catalog ? `Select the advertised ${input.catalog} catalog and follow its exact format name and document grammar. ` : ''}Use only Berry's load and machine.ui.publish tools to read the catalog and display the form; do not use native tools, files, network, delegation or print the document JSON in chat. After displaying it, reply "Form ready: ${marker}". When the form is submitted, reply with the submitted text without using tools.`)
   await completed(marker)
-  const publication = (await session.api.inspect((await current()).executionId,session.signal)).calls.filter(call=>call.target?.id==='show_ui' && call.outcome?.status==='completed')
+  const publication = (await session.api.inspect((await current()).executionId,session.signal)).calls.filter(call=>call.target?.id==="machine.ui.publish" && call.outcome?.status==='completed')
   assert.equal(publication.length,1, 'The original interface must be published exactly once')
   assert.equal(publication[0]!.outcome?.status,'completed')
   const form = session.page.frameLocator('iframe[title=' + JSON.stringify(scope) + ']')

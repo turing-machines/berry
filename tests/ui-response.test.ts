@@ -41,12 +41,12 @@ test('native inline UI uses exact recorded output; two agents share the renderer
   assert.deepEqual(f.machine.inspect(id).calls.map(call=>call.target?.id),['model'])
   const source=shown.source
   const args={key:'inline-record',version:0,value:{note:'Retained'}}
-  const action=await f.ui.surfaces.accept(source,'set_state',args,'one')
+  const action=await f.ui.surfaces.accept(source,"machine.state.write",args,'one')
   assert.equal((await f.machine.run(action.executionId!)).status,'completed')
-  assert.equal((await f.ui.surfaces.accept(source,'set_state',args,'one')).executionId,action.executionId)
-  await assert.rejects(f.ui.surfaces.accept(source,'set_state',args,'two'),/allowance|exhausted/)
+  assert.equal((await f.ui.surfaces.accept(source,"machine.state.write",args,'one')).executionId,action.executionId)
+  await assert.rejects(f.ui.surfaces.accept(source,"machine.state.write",args,'two'),/allowance|exhausted/)
   await f.ui.resource.send(request,signal())
-  await assert.rejects(f.ui.surfaces.accept(source,'set_state',args,'three'),/allowance|exhausted/)
+  await assert.rejects(f.ui.surfaces.accept(source,"machine.state.write",args,'three'),/allowance|exhausted/)
   assert.deepEqual((await f.machine.state!.get('user','inline-record')).value,{note:'Retained'})
   const other=await f.start('second');await f.machine.run(other)
   const next=await f.ui.resource.send(await output(f,other),signal()) as {source:SurfaceReference}
@@ -115,7 +115,7 @@ test('changed renderers and ungranted actions cannot acquire fresh authority fro
   assert.equal(archived.after,'Saved in the machine when you submit.')
   assert.equal(archived.source,undefined);assert.equal(archived.spec,undefined)
   assert.equal((await changed.surfaces.list()).length,0)
-  const denied=await uiResponseFixture({text:inlineText.replace('"action":"set_state"','"action":"exec"')});t.after(denied.close)
+  const denied=await uiResponseFixture({text:inlineText.replace("\"action\":\"machine.state.write\"","\"action\":\"computer.exec\"")});t.after(denied.close)
   const other=await denied.start();await denied.machine.run(other)
   await assert.rejects(denied.ui.resource.send(await output(denied,other),signal()),/unavailable or changed/)
   assert.equal((await denied.ui.surfaces.list()).length,0)
@@ -143,7 +143,7 @@ test('catalog envelope fields in an inline spec refuse the entire publication, w
   const malformed = inlineText.replace('\n```\n', '\n'+JSON.stringify({op:'add',path:'/catalogId',value:'urn:berry:json-render:shadcn:1'})+'\n```\n')
   const f = await uiResponseFixture({text:malformed}); t.after(f.close)
   const id = await f.start(); await f.machine.run(id)
-  await assert.rejects(f.ui.resource.send(await output(f,id),signal()),/catalogId and catalogVersion belong to the show_ui document envelope/)
+  await assert.rejects(f.ui.resource.send(await output(f,id),signal()),/catalogId and catalogVersion belong to the machine\.ui\.publish document envelope/)
   assert.equal((await f.ui.surfaces.list()).length,0)
   assert.equal(f.machine.inspect(id).outcome?.content,malformed)
   const block = fencedCode(malformed,'spec')!

@@ -1,4 +1,4 @@
-import {modelCalls} from './fixtures/model-calls.ts'
+import {modelCalls, offeredTools} from './fixtures/model-calls.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs'
@@ -21,7 +21,7 @@ test('benchmark host runs the production routine, changes the actual task worksp
   const config = fixture(t)
   let count = 0
   const send: typeof fetch = async (input, init) => {
-    const body = await new Request(input, init).json() as { model: string; messages: unknown[]; max_tokens: number }
+    const body = await new Request(input, init).json() as { model: string; messages: unknown[]; max_tokens: number; tools: {function: {name: string}}[] }
     assert.equal(body.model, config.model)
     assert.equal(body.max_tokens, 8192, 'Workspace routine uses selected catalog output allowance')
     if(modelCalls(body.messages).pending.size) return Response.json({choices:[{finish_reason:'stop',message:{role:'assistant',content:'Waiting for execution.'}}]})
@@ -29,14 +29,14 @@ test('benchmark host runs the production routine, changes the actual task worksp
     if (!first) assert.match(JSON.stringify(body.messages), /observed 42/)
     return new Response(JSON.stringify({ id: `generation-${count}`, model: config.model, provider: 'fixture',
       choices: [{ finish_reason: first ? 'tool_calls' : 'stop', message: { role: 'assistant', content: first ? '' : 'Done.',
-        ...(first ? { tool_calls: [{ id: 'write-answer', type: 'function', function: { name: 'exec', arguments: JSON.stringify({
+        ...(first ? { tool_calls: [{ id: 'write-answer', type: 'function', function: { name: offeredTools(body.tools.map(tool => tool.function.name)).name('computer.exec'), arguments: JSON.stringify({
           command: process.execPath, args: ['-e', "require('node:fs').writeFileSync('answer.txt', '42'); console.log('observed ' + require('node:fs').readFileSync('answer.txt', 'utf8'))"],
         }) } }] } : {}),
       } }], usage: { prompt_tokens: 100, completion_tokens: 20, cost: 0.001 } }), { headers: { 'content-type': 'application/json' } })
   }
   assert.equal(existsSync(join(config.workspace, 'answer.txt')), false)
   const summary = await runTask(config, { openrouter: 'fixture-not-a-key' }, {}, send)
-  assert.equal(summary.outcome.status, 'completed')
+  assert.equal(summary.outcome.status, 'completed', JSON.stringify(summary.outcome))
   assert.equal(readFileSync(join(config.workspace, 'answer.txt'), 'utf8'), '42')
   assert.ok(summary.dispatched_models.length >= 2 && summary.dispatched_models.every(model=>model===config.model))
   assert.equal(summary.generations.length, summary.dispatched_models.length)
@@ -45,7 +45,7 @@ test('benchmark host runs the production routine, changes the actual task worksp
   try {
     const execution = reopened.inspect(summary.executionId)
     assert.equal(execution.outcome?.status, 'completed')
-    const command = execution.calls.find(call => call.target?.id === 'exec')!
+    const command = execution.calls.find(call => call.target?.id === "computer.exec")!
     assert.equal(command.outcome?.status, 'completed')
     assert.equal((command.outcome?.content as { exitCode: number }).exitCode, 0)
     assert.match(JSON.stringify(await reopened.value(command.args!)), /answer.txt/)
@@ -63,7 +63,7 @@ test('production compaction uses catalog output allowance and resumes with a rec
   const config = fixture(t)
   const allowances: number[] = []
   const send: typeof fetch = async (input, init) => {
-    const body = await new Request(input, init).json() as { messages: unknown[]; max_tokens: number }
+    const body = await new Request(input, init).json() as { messages: unknown[]; max_tokens: number; tools: {function: {name: string}}[] }
     allowances.push(body.max_tokens)
     const count = allowances.length, tools = count <= 3, summary = count === 4
     if (count === 5) assert.match(JSON.stringify(body.messages), /Retained findings/)
@@ -71,7 +71,7 @@ test('production compaction uses catalog output allowance and resumes with a rec
       choices: [{ finish_reason: tools ? 'tool_calls' : summary && body.max_tokens < 8192 ? 'length' : 'stop',
         message: { role: 'assistant', content: tools ? '' : summary ? 'Retained findings' : 'Done.',
           ...(tools ? { tool_calls: [{ id: `list-${count}`, type: 'function', function: {
-            name: 'list_directory', arguments: '{}',
+            name: offeredTools(body.tools.map(tool => tool.function.name)).name('computer.list_directory'), arguments: '{}',
           } }] } : {}),
         } }], usage: { prompt_tokens: tools ? 120000 : 100, completion_tokens: 20 } })
   }

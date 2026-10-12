@@ -65,7 +65,7 @@ for (const name of cases.filter(name => !selected.length || selected.includes(na
       writeFileSync(join(workspace, 'check.mjs'), testSource)
       const before = spawnSync(process.execPath, ['check.mjs'], { cwd: workspace, timeout: 5000 })
       assert.notEqual(before.status, 0)
-      input = 'Run node check.mjs to observe the failure. Read sum.mjs, fix it with edit_file, and run node check.mjs again. Do not change check.mjs. Explain briefly what you are doing before your tool calls, then report the observed result.'
+      input = "Run node check.mjs to observe the failure. Read sum.mjs, fix it with computer.edit_text, and run node check.mjs again. Do not change check.mjs. Explain briefly what you are doing before your tool calls, then report the observed result."
       prompt = readFileSync('bundles/workspace/main.md', 'utf8').replace('operation: generation', 'operation: generation\n    interaction: stream')
     } else {
       const file = join(path, `input.${name === 'image' ? 'png' : name === 'audio' ? 'wav' : name === 'video' ? 'mp4' : 'pdf'}`)
@@ -106,7 +106,7 @@ for (const name of cases.filter(name => !selected.length || selected.includes(na
     }
     const connection = name === 'workspace' ? modelDefaults.generation.stream : name === 'image' || name === 'pdf' ? modelDefaults.generation.request : 'openrouter-gemini'
     writeFileSync(join(path, 'main.md'), prompt)
-    const tools = name === 'workspace' ? ['create_directory', 'list_directory', 'read_text_file', 'read_media_file', 'write_file', 'edit_file', 'exec', 'write_stdin'] : []
+    const tools = name === 'workspace' ? ["computer.create_directory", "computer.list_directory", "computer.read_text", "computer.read_media", "computer.write_text", "computer.edit_text", "computer.exec", "computer.write_stdin"] : []
     const entry = name === 'workspace' ? 'workspace-task' : 'media-task'
     writeFileSync(join(path, 'package.yaml'), stringify({kind: 'agent', name: `test/assembly-${name}`, version: '1', title: name === 'workspace' ? 'Workspace task' : 'Media task', description: `Exercise the ${name} assembly.`, entry, ...(name === 'workspace' ? {imports: [{name: 'compaction', manifest: resolve('bundles/compaction/package.yaml'), export: 'compaction'}]} : {})}))
     writeFileSync(join(path, 'assembly.yaml'), stringify({ models: { preference: [connection] },
@@ -152,11 +152,11 @@ for (const name of cases.filter(name => !selected.length || selected.includes(na
       const verified = spawnSync(process.execPath, ['check.mjs'], { cwd: workspace, encoding: 'utf8', timeout: 5000 })
       writeFileSync(join(path, 'independent-check.txt'), verified.stdout + verified.stderr)
       assert.equal(verified.status, 0)
-      const commands = machine.inspect(id).calls.filter(call => call.target?.id === 'exec')
+      const commands = machine.inspect(id).calls.filter(call => call.target?.id === "computer.exec")
       assert.ok(commands.length >= 2)
       assert.notEqual((commands[0]!.outcome!.content as { exitCode: number }).exitCode, 0)
       assert.equal((commands.at(-1)!.outcome!.content as { exitCode: number }).exitCode, 0)
-      const edits = machine.inspect(id).calls.filter(call => call.target?.id === 'edit_file' && call.outcome?.status === 'completed')
+      const edits = machine.inspect(id).calls.filter(call => call.target?.id === "computer.edit_text" && call.outcome?.status === 'completed')
       assert.ok(edits.length)
     } else assert.equal(String(outcome.content).trim().toLowerCase().replace(/,\s+/g, ','), expected)
     const page = (await machine.read(id))

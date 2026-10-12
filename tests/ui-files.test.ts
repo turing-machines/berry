@@ -13,13 +13,13 @@ name: load_project
 description: Read this instance's project.
 language: javascript
 input: {type: object, properties: {}, additionalProperties: false}
-tools: [get_instance_state]
+tools: [machine.instance.state.read]
 ---
-export default (_input, tools) => tools.get_instance_state({key: 'project'})`}
+export default (_input, tools) => tools["machine.instance.state.read"]({key: 'project'})`}
   const offer = {...f.offer, actions: ['load', 'denied'].map(name => ({name, entry: 'load_project', uses: 8,
     limits: {calls: 8, steps: 24, concurrency: 1, timeout: 30000}, access: {state: 'instance' as const, ...(name === 'load' ? {files: 'output' as const} : {})}}))}
   const root = await f.machine.prepare(buildComposition([...f.sources, handler], 'notebook', ['save', 'read_notes', 'load_project'],
-    ['get_instance_context', 'get_state', 'set_state', 'get_instance_state'], [], f.resources, [offer]), f.grants)
+    ["machine.instance.read", "machine.state.read", "machine.state.write", "machine.instance.state.read"], [], f.resources, [offer]), f.grants)
   const start = (id: string) => f.machine.invoke(root, 'notebook', undefined, {calls: 32, steps: 96, concurrency: 2, deadline: Date.now() + 30000}, id)
   const a = await start('a'), b = await start('b')
   const source = await f.ui.launch(root, 'notes', 'launcher', undefined, a), other = await f.ui.launch(root, 'notes', 'launcher', undefined, b)

@@ -36,52 +36,52 @@ permissions:
   - '@models.toolSelection.stream'
   - '@models.generation.request'
   - '@models.generation.stream'
-  - inspect_file
+  - files.read
   - windows-audio.devices
   - windows-audio.capture
   - alsa-audio.devices
   - alsa-audio.capture
   - openrouter-gpt-6-sol
   - openrouter-gpt-6-sol-stream
-  - web_search
-  - web_fetch
-  - web_preview
-  - download_file
+  - serper.search
+  - web.fetch
+  - web.preview
+  - web.download
   - openrouter-opus-5.5
   - openrouter-opus-5.5-stream
-  - list_executions
-  - inspect_execution
-  - start_execution
-  - send_message
-  - subscribe_execution
-  - unsubscribe_execution
-  - read_call
-  - send_call
-  - cancel_call
+  - machine.execution.list
+  - machine.execution.inspect
+  - machine.execution.start
+  - machine.execution.send
+  - machine.execution.subscribe
+  - machine.execution.unsubscribe
+  - machine.call.read
+  - machine.call.send
+  - machine.call.cancel
   - webrtc-audio.open_audio
-  - serve
-  - request_user_input
-  - show_ui
-  - inspect_ui
-  - unpublish_ui
-  - get_instance_context
-  - get_instance_state
-  - set_instance_state
-  - update_ui
-  - send_instance_input
-  - start_service
-  - connect_service
-  - write_service
-  - inspect_services
-  - stop_service
-  - replace_service
-  - create_schedule
-  - inspect_schedules
-  - pause_schedule
-  - get_context
-  - get_machine
-  - get_state
-  - set_state
+  - machine.service.serve
+  - machine.user.request
+  - machine.ui.publish
+  - machine.ui.inspect
+  - machine.ui.unpublish
+  - machine.instance.read
+  - machine.instance.state.read
+  - machine.instance.state.write
+  - machine.ui.update
+  - machine.instance.send
+  - machine.service.start
+  - machine.service.connect
+  - machine.service.write
+  - machine.service.inspect
+  - machine.service.stop
+  - machine.service.replace
+  - machine.schedule.create
+  - machine.schedule.inspect
+  - machine.schedule.pause
+  - machine.context.read
+  - machine.catalog.read
+  - machine.state.read
+  - machine.state.write
   - openrouter-deepseek-v4.1-flash
   - openrouter-deepseek-v4.1-flash-stream
   - openrouter-minimax-m3
@@ -95,135 +95,139 @@ permissions:
   - openrouter-gpt-6-luna-routed-stream
   - openrouter-gpt-6-luna
   - openrouter-gpt-6-luna-stream
-  - import_directory
-  - export_directory
-  - create_directory
-  - delete_path
-  - list_directory
-  - read_text_file
-  - read_media_file
-  - write_file
-  - edit_file
-  - exec
-  - list_secrets
-  - mcp
-  - mail
-  - cloud-mail.mail
-  - notify
-  - write_stdin
-  - browser_navigate
-  - browser_navigate_back
-  - browser_snapshot
-  - browser_click
-  - browser_type
-  - browser_press_key
-  - browser_select_option
-  - browser_file_upload
-  - browser_tabs
-  - browser_close
-  - browser_handle_dialog
-  - browser_take_screenshot
-  - browser_console_messages
-  - browser_network_requests
-  - browser_network_request
-  - build_agent
-  - import_package
-  - prepare_agent
-  - check_installation
-  - install_agent
-  - start_agent
-  - inspect_agent
+  - computer.retain_directory
+  - computer.export_directory
+  - computer.create_directory
+  - computer.delete
+  - computer.list_directory
+  - computer.read_text
+  - computer.read_media
+  - computer.write_text
+  - computer.edit_text
+  - computer.exec
+  - machine.secret.list
+  - mcp.gateway
+  - mail.exchange
+  - cloud-mail.exchange
+  - machine.notification.publish
+  - computer.write_stdin
+  - browser.navigate
+  - browser.navigate_back
+  - browser.snapshot
+  - browser.click
+  - browser.type
+  - browser.press_key
+  - browser.select_option
+  - browser.file_upload
+  - browser.tabs
+  - browser.close
+  - browser.handle_dialog
+  - browser.take_screenshot
+  - browser.console_messages
+  - browser.network_requests
+  - browser.network_request
+  - machine.package.build
+  - machine.package.import
+  - machine.package.prepare
+  - machine.package.check
+  - machine.package.select
+  - machine.package.start
+  - machine.package.inspect
+  - machine.preparation.inspect
+  - machine.execution.observe
+  - computer.inspect_directory
 limits:
   calls: 8192
   steps: 24576
   concurrency: 6
   timeout: 86400000
 capabilities:
-  - inspect_file
+  - files.read
   - windows-audio.devices
   - windows-audio.capture
   - alsa-audio.devices
   - alsa-audio.capture
-  - web_search
-  - web_fetch
-  - web_preview
-  - download_file
-  - list_executions
-  - inspect_execution
-  - start_execution
-  - send_message
-  - subscribe_execution
-  - unsubscribe_execution
-  - read_call
-  - send_call
-  - cancel_call
+  - serper.search
+  - web.fetch
+  - web.preview
+  - web.download
+  - machine.execution.list
+  - machine.execution.inspect
+  - machine.execution.start
+  - machine.execution.send
+  - machine.execution.subscribe
+  - machine.execution.unsubscribe
+  - machine.call.read
+  - machine.call.send
+  - machine.call.cancel
   - webrtc-audio.open_audio
-  - serve
-  - ui_action
-  - submit_user_input
-  - request_user_input
-  - submit_user_interaction
-  - request_user_interaction
-  - request_user_terminal
-  - show_ui
-  - inspect_ui
-  - unpublish_ui
-  - get_instance_context
-  - get_instance_state
-  - set_instance_state
-  - update_ui
-  - send_instance_input
-  - start_service
-  - connect_service
-  - write_service
-  - inspect_services
-  - stop_service
-  - replace_service
-  - create_schedule
-  - inspect_schedules
-  - pause_schedule
-  - get_context
-  - get_machine
-  - get_state
-  - set_state
-  - import_directory
-  - export_directory
-  - create_directory
-  - delete_path
-  - list_directory
-  - read_text_file
-  - read_media_file
-  - write_file
-  - edit_file
-  - exec
-  - list_secrets
-  - mcp
-  - mail
-  - cloud-mail.mail
-  - notify
-  - write_stdin
-  - browser_navigate
-  - browser_navigate_back
-  - browser_snapshot
-  - browser_click
-  - browser_type
-  - browser_press_key
-  - browser_select_option
-  - browser_file_upload
-  - browser_tabs
-  - browser_close
-  - browser_handle_dialog
-  - browser_take_screenshot
-  - browser_console_messages
-  - browser_network_requests
-  - browser_network_request
-  - build_agent
-  - import_package
-  - prepare_agent
-  - check_installation
-  - install_agent
-  - start_agent
-  - inspect_agent
+  - machine.service.serve
+  - machine.ui.call
+  - machine.user.respond
+  - machine.user.request
+  - machine.user.terminal
+  - machine.ui.publish
+  - machine.ui.inspect
+  - machine.ui.unpublish
+  - machine.instance.read
+  - machine.instance.state.read
+  - machine.instance.state.write
+  - machine.ui.update
+  - machine.instance.send
+  - machine.service.start
+  - machine.service.connect
+  - machine.service.write
+  - machine.service.inspect
+  - machine.service.stop
+  - machine.service.replace
+  - machine.schedule.create
+  - machine.schedule.inspect
+  - machine.schedule.pause
+  - machine.context.read
+  - machine.catalog.read
+  - machine.state.read
+  - machine.state.write
+  - computer.retain_directory
+  - computer.export_directory
+  - computer.create_directory
+  - computer.delete
+  - computer.list_directory
+  - computer.read_text
+  - computer.read_media
+  - computer.write_text
+  - computer.edit_text
+  - computer.exec
+  - machine.secret.list
+  - mcp.gateway
+  - mail.exchange
+  - cloud-mail.exchange
+  - machine.notification.publish
+  - computer.write_stdin
+  - browser.navigate
+  - browser.navigate_back
+  - browser.snapshot
+  - browser.click
+  - browser.type
+  - browser.press_key
+  - browser.select_option
+  - browser.file_upload
+  - browser.tabs
+  - browser.close
+  - browser.handle_dialog
+  - browser.take_screenshot
+  - browser.console_messages
+  - browser.network_requests
+  - browser.network_request
+  - machine.package.build
+  - machine.package.import
+  - machine.package.prepare
+  - machine.package.check
+  - machine.package.select
+  - machine.package.start
+  - machine.package.inspect
+  - machine.preparation.inspect
+  - machine.execution.observe
+  - computer.inspect_directory
 packages:
   berry/retained-files:
     version: "2"

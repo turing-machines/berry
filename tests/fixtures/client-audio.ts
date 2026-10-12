@@ -39,8 +39,8 @@ description: Controlled media use with connected and close commands.
 language: javascript
 tools:
   - rtc.open_audio: {async: true}
-  - read_call
-  - send_call
+  - machine.call.read
+  - machine.call.send
 port: {input: true, output: true, limits: {messages: 32, bytes: 65536, pending: 4}}
 ---
 export default async function(_, tools, context) {
@@ -48,7 +48,7 @@ export default async function(_, tools, context) {
   void opened.catch(() => {});
   const receipt = await context.receipt(opened);
   try {
-    const page = await tools.read_call({call: receipt.callId, wait: 5000, limit: 1});
+    const page = await tools["machine.call.read"]({call: receipt.callId, wait: 5000, limit: 1});
     context.emit(page.records[0].content);
     const first = await Promise.race([context.receive(), opened.then(() => {throw new Error('Audio ended before client connection');})]);
     if (first.content.type === 'connected') {
@@ -58,8 +58,8 @@ export default async function(_, tools, context) {
     } else if (first.content.type !== 'close') throw new Error('Expected connected or close');
     return {status: 'closed'};
   } finally {
-    const final = await tools.read_call({call: receipt.callId, limit: 1});
-    if (!final.outcome) await tools.send_call({call: receipt.callId, content: {type: 'close'}});
+    const final = await tools["machine.call.read"]({call: receipt.callId, limit: 1});
+    if (!final.outcome) await tools["machine.call.send"]({call: receipt.callId, content: {type: 'close'}});
     await opened;
   }
 }`}]
@@ -81,7 +81,7 @@ export async function clientAudioFixture(extra: (machine: Awaited<ReturnType<typ
         type: 'function', function: {name: 'session', arguments: '{"input":"{}"}'}}]}
     return Response.json({choices: [{message, finish_reason: message.tool_calls ? 'tool_calls' : 'stop'}], usage: {prompt_tokens: 30, completion_tokens: 15}})
   }, ['openrouter-haiku'])
-  const grants = ['openrouter-haiku', 'rtc.open_audio', 'read_call', 'send_call']
+  const grants = ['openrouter-haiku', 'rtc.open_audio', "machine.call.read", "machine.call.send"]
   const machine = await compose(store, machine => [...catalog.bindings, realtimeAudioBinding(transport.resource),
     ...new Communication(machine, clock, grants).bindings], 4, {clock, load: compositionLoader(catalog, grants, runtime)})
   const root = await machine.prepare(packageBundle(buildComposition(audioSources(audio?.seconds), 'audio', [], grants), {name: 'test/audio', version: '1'},

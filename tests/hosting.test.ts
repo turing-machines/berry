@@ -41,8 +41,8 @@ async function fixture(t: TestContext, store = new MemoryStore(), native = false
       {id: 'publish', version: '1', definition: {name: 'publish', description: 'Explicitly publish a site under reviewed permissions'},
         step: ({input, calls, results}) => calls.length
           ? {state: null, consume: results.map(item => item.id), calls: [], result: results[0]!.outcome}
-          : {state: null, consume: [], calls: [{target: 'serve', args: input!}]}}]
-  }, 2, {load: compositionLoader(new ModelCatalog([]), ['get_state', 'set_state'], code)})
+          : {state: null, consume: [], calls: [{target: "machine.service.serve", args: input!}]}}]
+  }, 2, {load: compositionLoader(new ModelCatalog([]), ["machine.state.read", "machine.state.write"], code)})
   const host = new Host(machine, {token: 'x'.repeat(32), entry: {target: 'main', permissions: []}, limits: {calls: 64, steps: 192, concurrency: 2, timeout: 300000}}, clock, [hosting.resource, hosting.scheduleResource])
   await host.listen()
   t.after(async () => { await host.close(); await code.close(); await workspace?.close(); await rm(directory, {recursive: true, force: true}) })
@@ -53,7 +53,7 @@ async function fixture(t: TestContext, store = new MemoryStore(), native = false
     return binding.tool.execute(input, {id: `call-${++sequence}`, signal: new AbortController().signal})
   }
   const serve = async (root: string) => {
-    const id = await machine.start('publish', {name: 'Tracker', root, index: 'file:///index.html'}, ['serve', 'get_state', 'set_state'],
+    const id = await machine.start('publish', {name: 'Tracker', root, index: 'file:///index.html'}, ["machine.service.serve", "machine.state.read", "machine.state.write"],
       {calls: 4, steps: 8, concurrency: 2, deadline: clock.now() + 10000})
     const result = await machine.run(id)
     assert.equal(result.status, 'completed', JSON.stringify(result))
@@ -67,7 +67,7 @@ async function fixture(t: TestContext, store = new MemoryStore(), native = false
 test('serve rejects workspace paths and missing installations without admitting a service', async t => {
   const f = await fixture(t)
   for (const [root, error] of [['blade-runner-site', 'Invalid content reference'], [address('missing installation'), 'Unknown site installation']] as const) {
-    assert.deepEqual(await f.call('serve', {name: 'Site', root, index: 'file:///index.html'}),
+    assert.deepEqual(await f.call("machine.service.serve", {name: 'Site', root, index: 'file:///index.html'}),
       {isError: true, content: {error}})
   }
   assert.deepEqual(await f.hosting.services.list(), [])
@@ -78,17 +78,17 @@ test('an unknown service stop is a known refusal without changing existing servi
   const root = await f.machine.prepare(buildComposition([], null, [], [], [], files), [])
   const live = await f.serve(root)
   const before = await f.machine.state!.get('machine.services', 'entries')
-  const rejected = await f.call('stop_service', {id: 'service:invented'})
+  const rejected = await f.call("machine.service.stop", {id: 'service:invented'})
   assert.equal(rejected.isError, true)
   assert.match(JSON.stringify(rejected.content), /No stop was performed.*exact id/)
   assert.deepEqual(await f.machine.state!.get('machine.services', 'entries'), before)
   assert.equal((await fetch(live.url)).status, 200)
-  assert.equal((await f.call('stop_service', {id: live.id})).isError, false)
+  assert.equal((await f.call("machine.service.stop", {id: live.id})).isError, false)
 })
 
 test('invalid native URL is a known rejection before any process or service exists', async t => {
   const f = await fixture(t, new MemoryStore(), true)
-  const rejected = await f.call('start_service', {name: 'Invalid URL', command: process.execPath,
+  const rejected = await f.call("machine.service.start", {name: 'Invalid URL', command: process.execPath,
     args: ['-e', 'process.stdout.write("must not launch")'], url: 'http://localhost:8080'})
   assert.deepEqual(rejected, {isError: true, content: {error: 'Service UI must use a loopback HTTP URL'}})
   assert.deepEqual(await f.hosting.services.list(), [])
@@ -127,7 +127,7 @@ test('development packages parameterized MIME resources and serves exact types a
   const f = await fixture(t)
   const author = buildFixture()
   const tools = new Development(developmentAccess(f.machine), [], {calls: 10, steps: 20, concurrency: 2, timeout: 20000}, new SystemClock(), [], author.files).bindings
-  const build = tools.find(binding => binding.id === 'build_agent')!
+  const build = tools.find(binding => binding.id === "machine.package.build")!
   assert.ok('tool' in build)
   const resources = files.map((file, index) => ({uri: file.uri, text: Buffer.from(file.blob, 'base64').toString('utf8'),
     mimeType: index === 0 ? 'Text/HTML; Charset="UTF-8"' : file.mimeType + '; charset=utf-8'}))
@@ -163,10 +163,10 @@ description: Store the submitted value.
 language: javascript
 input: {type: string}
 output: {type: object}
-tools: [set_state]
+tools: [machine.state.write]
 ---
-export default async function(input, tools) { return tools['set_state']({key:'tracker',version:0,value:input}) }`}
-  const root = await f.machine.prepare(buildComposition([source], 'save', [], ['set_state'], [], files), ['set_state'])
+export default async function(input, tools) { return tools['machine.state.write']({key:'tracker',version:0,value:input}) }`}
+  const root = await f.machine.prepare(buildComposition([source], 'save', [], ["machine.state.write"], [], files), ["machine.state.write"])
   const first = await f.serve(root), second = await f.serve(root)
   const post = (input: string, requestId = 'one') => fetch(first.url + 'api/calls/save', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({requestId, input})})
   const response = await post('READY'), receipt = await response.json() as {executionId: string}
@@ -181,11 +181,11 @@ export default async function(input, tools) { return tools['set_state']({key:'tr
   assert.equal(f.machine.executions.length, 3, 'Two explicit publications and one HTTP invocation')
   const inspect = (grants: string[]) => {
     const binding = new Development(developmentAccess(f.machine), grants, {calls: 10, steps: 20, concurrency: 2, timeout: 20000}, clock).bindings
-      .find(binding => binding.id === 'inspect_agent')!
+      .find(binding => binding.id === "machine.execution.observe")!
     assert.ok('tool' in binding)
-    return binding.tool.execute({target: receipt.executionId}, {id: 'review-site', signal: new AbortController().signal})
+    return binding.tool.execute({execution: receipt.executionId}, {id: 'review-site', signal: new AbortController().signal})
   }
-  const review = await inspect(['set_state'])
+  const review = await inspect(["machine.state.write"])
   assert.equal(review.isError, false, JSON.stringify(review))
   assert.equal((review.content as any).root, root)
   assert.equal((review.content as any).outcome.status, 'completed')
@@ -201,7 +201,7 @@ export default async function(input, tools) { return tools['set_state']({key:'tr
 
 test('a native service owns a real process beyond its initiating call and joins explicit stop', async t => {
   const f = await fixture(t, new MemoryStore(), true)
-  const result = await f.call('start_service', {name: 'Background monitor', command: process.execPath,
+  const result = await f.call("machine.service.start", {name: 'Background monitor', command: process.execPath,
     args: ['-e', 'process.stdout.write("READY"); setInterval(() => {}, 1000)']})
   assert.equal(result.isError, false)
   const id = (result.content as {id: string}).id
@@ -221,7 +221,7 @@ test('a declared service URL is probed before the receipt and its readiness is r
   const port = 18000 + Math.floor(Math.random() * 20000)
   // The server starts listening 700 milliseconds after the process is spawned.
   const started = Date.now()
-  const result = await f.call('start_service', {name: 'Late listener', command: process.execPath, url: `http://127.0.0.1:${port}/`,
+  const result = await f.call("machine.service.start", {name: 'Late listener', command: process.execPath, url: `http://127.0.0.1:${port}/`,
     args: ['-e', `setTimeout(() => require('http').createServer((_, res) => res.end('ok')).listen(${port}, '127.0.0.1'), 700); setInterval(() => {}, 1000)`]})
   assert.equal(result.isError, false, JSON.stringify(result.content))
   assert.equal((result.content as {ready: boolean}).ready, true, 'The receipt reports a listening interface')
@@ -230,21 +230,21 @@ test('a declared service URL is probed before the receipt and its readiness is r
   assert.deepEqual({url: item.observation.url, ready: item.observation.ready}, {url: `http://127.0.0.1:${port}/`, ready: true})
   await f.hosting.services.stop(item.id)
   // A process that never listens and exits is reported without a listening interface.
-  const gone = await f.call('start_service', {name: 'No listener', command: process.execPath, url: `http://127.0.0.1:${port + 1}/`, args: ['-e', 'setTimeout(() => process.exit(0), 100)']})
+  const gone = await f.call("machine.service.start", {name: 'No listener', command: process.execPath, url: `http://127.0.0.1:${port + 1}/`, args: ['-e', 'setTimeout(() => process.exit(0), 100)']})
   assert.equal((gone.content as {ready?: boolean}).ready, false)
 })
 
 test('a program root that is no retained directory is refused with the root it needs', async t => {
   const f = await fixture(t, new MemoryStore(), true)
-  const refused = await f.call('start_service', {name: 'Wrong root', program: {root: 'sha256:' + 'a'.repeat(64), entry: 'server.mjs'}})
+  const refused = await f.call("machine.service.start", {name: 'Wrong root', program: {root: 'sha256:' + 'a'.repeat(64), entry: 'server.mjs'}})
   assert.equal(refused.isError, true)
-  assert.match(JSON.stringify(refused.content), /No retained directory at sha256:a+\. program\.root is the root returned by import_directory.*Nothing was started/)
+  assert.match(JSON.stringify(refused.content), /No retained directory at sha256:a+\. program\.root is the root returned by computer\.retain_directory.*Nothing was started/)
   assert.equal((await f.hosting.services.list()).length, 0)
 })
 
 test('a naturally completed service is not relaunched by a later orderly restart', async t => {
   const f = await fixture(t, new MemoryStore(), true)
-  const result = await f.call('start_service', {name: 'Finite resident', command: process.execPath, args: ['-e', 'process.stdout.write("DONE")'], restore: true})
+  const result = await f.call("machine.service.start", {name: 'Finite resident', command: process.execPath, args: ['-e', 'process.stdout.write("DONE")'], restore: true})
   assert.equal(result.isError, false)
   let record: any
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -261,7 +261,7 @@ test('a naturally completed service is not relaunched by a later orderly restart
 
 test('nonzero native exit is a service failure, not successful completion or automatic retry', async t => {
   const f = await fixture(t, new MemoryStore(), true)
-  await f.call('start_service', {name: 'Broken service', command: process.execPath, args: ['-e', 'process.exitCode = 7'], restore: true})
+  await f.call("machine.service.start", {name: 'Broken service', command: process.execPath, args: ['-e', 'process.exitCode = 7'], restore: true})
   let record: any
   for (let attempt = 0; attempt < 100; attempt++) {
     record = (await f.hosting.services.list())[0]
@@ -306,13 +306,13 @@ name: monitor
 description: Count observed background occurrences.
 language: javascript
 output: {type: object}
-tools: [get_state, set_state]
+tools: [machine.state.read, machine.state.write]
 ---
-export default async function(input, tools) { const value=await tools.get_state({key:'ticks'}); return tools.set_state({key:'ticks',version:value.version,value:(value.value ?? 0)+1}) }
-`}], 'monitor', [], ['get_state', 'set_state']), ['get_state', 'set_state'])
+export default async function(input, tools) { const value=await tools["machine.state.read"]({key:'ticks'}); return tools["machine.state.write"]({key:'ticks',version:value.version,value:(value.value ?? 0)+1}) }
+`}], 'monitor', [], ["machine.state.read", "machine.state.write"]), ["machine.state.read", "machine.state.write"])
   await f.hosting.schedules.create({name: 'Counter', root, entry: 'monitor', start: Date.now() + 100,
     interval: 1000, until: Date.now() + 15000, maxRuns: 2, missed: 'latest', limits: {calls: 2, steps: 8, concurrency: 1, timeout: 5000}},
-    'host-counter', {kind: 'host', permissions: ['get_state', 'set_state']})
+    'host-counter', {kind: 'host', permissions: ["machine.state.read", "machine.state.write"]})
   let status = ''
   for (let attempt = 0; attempt < 160; attempt++) {
     status = (await f.hosting.schedules.read() as any).items[0].status

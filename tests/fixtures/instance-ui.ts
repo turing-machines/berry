@@ -3,7 +3,7 @@ import {AnthropicComponent} from '../../components/anthropic/component.ts'
 import {HttpServiceDriver} from '../../composition/http-service.ts'
 
 import {instanceTools} from '../../composition/instance.ts'
-import {modelCalls} from './model-calls.ts'
+import {modelCalls, offeredTools} from './model-calls.ts'
 import { models } from '../../composition/models.ts'
 import { compose } from '../../composition/compose.ts'
 import { UIHost } from '../../composition/ui-host.ts'
@@ -27,6 +27,7 @@ export async function instanceUIFixture(store: Store = new MemoryStore()) {
   const clock = new SystemClock(), code = new JavaScript(), requests: unknown[] = []
   const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {openrouter: 'fixture'}, async (_url, init) => {
     const request = JSON.parse(init!.body as string)
+    const offered = offeredTools((request.tools ?? []).map((tool: any) => tool.function.name))
     requests.push(request)
     const {messages,pending} = modelCalls(request.messages.filter((message: any) => !(typeof message.content === 'string' && message.content.startsWith('Execution budget'))))
     if(pending.size) return Response.json({choices:[{finish_reason:'stop',message:{role:'assistant',content:'Waiting for notes.'}}]})
@@ -34,7 +35,7 @@ export async function instanceUIFixture(store: Store = new MemoryStore()) {
     if (messages.some((message: any) => message.role === 'system' && String(message.content).includes('Serve an explicitly attached interface.'))) {
       return Response.json({choices:[{finish_reason:last.role === 'tool' ? 'stop' : 'tool_calls', message:last.role === 'tool'
         ? {role:'assistant',content:'Service interface ready.'}
-        : {role:'assistant',content:null,tool_calls:[{id:'serve',type:'function',function:{name:'serve',arguments:JSON.stringify({root:text,name:'service_conversation',index:'file:///site.html',scope:'instance'})}}]}}]})
+        : {role:'assistant',content:null,tool_calls:[{id:"machine.service.serve",type:'function',function:{name:offered.name("machine.service.serve"),arguments:JSON.stringify({root:text,name:'service_conversation',index:'file:///site.html',scope:'instance'})}}]}}]})
     }
     const message = last.role === 'tool' ? {role: 'assistant', content: last.content}
       : {role: 'assistant', content: null, tool_calls: [{id: 'notes', type: 'function', function: {
@@ -42,7 +43,7 @@ export async function instanceUIFixture(store: Store = new MemoryStore()) {
       }}]}
     return Response.json({choices: [{finish_reason: last.role === 'tool' ? 'stop' : 'tool_calls', message}], usage: {prompt_tokens: 20, completion_tokens: 10}})
   }, ['openrouter-haiku'])
-  const grants = ['openrouter-haiku', 'get_state', 'set_state', 'get_instance_context', 'unpublish_ui', 'get_instance_state', 'set_instance_state', 'update_ui', 'send_instance_input', 'start_agent', 'serve']
+  const grants = ['openrouter-haiku', "machine.state.read", "machine.state.write", "machine.instance.read", "machine.ui.unpublish", "machine.instance.state.read", "machine.instance.state.write", "machine.ui.update", "machine.instance.send", "machine.package.start", "machine.service.serve"]
   let ui!: UIHost, hosting!: Hosting
   const machine = await compose(store, machine => {
     ui = new UIHost(machine, clock)
@@ -64,18 +65,18 @@ description: ${write ? 'Save' : 'Read'} notes in this explicitly bound instance.
 language: javascript
 input: ${write ? '{type: object, properties: {note: {type: string}}, required: [note], additionalProperties: false}' : '{type: object, properties: {}, additionalProperties: false}'}
 output: {type: object}
-tools: [get_instance_context, get_state${write ? ', set_state' : ''}]
+tools: [machine.instance.read, machine.state.read${write ? ", machine.state.write" : ''}]
 ---
-export default async function(input, tools) { const instance=await tools.get_instance_context({}); const key='notes:'+instance.instanceId;
-  const result=await tools.get_state({key});
-  ${write ? `return tools.set_state({key,version:result.version,value:[...(result.value || []),input.note]});` : 'return result;'} }` } ))]
+export default async function(input, tools) { const instance=await tools["machine.instance.read"]({}); const key='notes:'+instance.instanceId;
+  const result=await tools["machine.state.read"]({key});
+  ${write ? `return tools["machine.state.write"]({key,version:result.version,value:[...(result.value || []),input.note]});` : 'return result;'} }` } ))]
   const document = html.replace("deliver('save', document.querySelector('#note').value)", "deliver('save', {note: document.querySelector('#note').value})").replace("deliver('load', null)", "deliver('load', {})")
     .replace('</body>', `${Array.from({length:40},(_,i)=>`<p>Saved note ${i+1}</p>`).join('')}</body>`)
   const resources = [{uri: 'file:///index.html', mimeType: 'text/html', blob: Buffer.from(document).toString('base64')}]
   const offer = {name: 'notes', title: 'Instance notes', fallback: 'Notes shared with this agent instance.', format: 'html' as const, scope: 'instance' as const,
     entry: 'notebook', index: 'file:///index.html', actions: ['save', 'load'].map(name => ({name, entry: name === 'save' ? 'save' : 'read_notes', uses: 32,
       limits: {calls: 8, steps: 24, concurrency: 1, timeout: 30000}}))}
-  const root = await machine.prepare(packageBundle(buildComposition(sources, 'notebook', ['save', 'read_notes'], ['get_instance_context', 'get_state', 'set_state'], [], resources, [offer]), {name:'test/notebook',version:'1'}, {notebook:{title:'Notebook',description:'Conversation and graphical notes',entry:'notebook'}}), grants)
+  const root = await machine.prepare(packageBundle(buildComposition(sources, 'notebook', ['save', 'read_notes'], ["machine.instance.read", "machine.state.read", "machine.state.write"], [], resources, [offer]), {name:'test/notebook',version:'1'}, {notebook:{title:'Notebook',description:'Conversation and graphical notes',entry:'notebook'}}), grants)
   if (!machine.selections.some(item => item.id === 'notebook')) await machine.selectInstallation('notebook', 0, root)
   const entry = machine.installations.find(item => item.root === root)!.installation.exports.find(item => item.name === 'notebook')!
   const agents = new Agents(machine, {entry, limits: {calls: 32, steps: 96, concurrency: 2, timeout: 180000}}, clock)

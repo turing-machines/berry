@@ -56,7 +56,7 @@ test('another implementation exposes frozen caller context without exposing its 
 
 test('model UI provenance follows a different implementation and the accepted transfer position', async t => {
   const port = {input: false, output: true, limits: {messages: 32, bytes: 32768, pending: 1}}
-  const capability: Binding = {id: 'show_ui', version: '1', tool: {definition: {name: 'show_ui', description: 'UI contract'},
+  const capability: Binding = {id: "machine.ui.publish", version: '1', tool: {definition: {name: "machine.ui.publish", description: 'UI contract'},
     async execute() {throw new Error('Inspection must not execute UI Tools')}}}
   const text = 'An independently produced interface.'
   const model: Binding = {id: 'model', version: '1', port, tool: {definition: {name: 'generate', description: 'Controlled model'},

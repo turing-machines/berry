@@ -45,7 +45,7 @@ export default scenario({id: 'component-settings', version: '1', boundary: 'cont
       await context.evidence.save('settings.png', await page.screenshot({fullPage: true}), 'image/png')
     })
     const declaration = join(context.directory, 'assembly.yaml')
-    await writeFile(declaration, "packages:\n  berry/vault:\n    version: \"1\"\n  berry/openrouter:\n    version: \"2\"\ncapabilities:\n  - word-count\nentry: null\npermissions: []\nlimits:\n  calls: 4\n  steps: 8\n  concurrency: 1\n  timeout: 10000\n")
+    await writeFile(declaration, "packages:\n  berry/vault:\n    version: \"1\"\n  berry/openrouter:\n    version: \"2\"\ncapabilities:\n  - machine.state.read\nentry: null\npermissions: []\nlimits:\n  calls: 4\n  steps: 8\n  concurrency: 1\n  timeout: 10000\n")
     const assemblyBytes = await buildAssembly(declaration)
     let owner: HostComponents | undefined, host: Host | undefined, api: Api | undefined
     let connection: {url: string; token: string} | undefined
@@ -54,7 +54,7 @@ export default scenario({id: 'component-settings', version: '1', boundary: 'cont
     const open = async () => {
       owner = await new HostComponents({workspace: context.workspace, state: join(context.directory, 'machine.sqlite'), environment: {},
         credentials: [{component: 'openrouter', name: 'imported.openrouter', destination: 'model:openrouter', value: 'controlled-original-import'}]},
-        undefined, {packages: [{package: 'berry/vault@1'}, {package: 'berry/openrouter@2'}], capabilities: ['word-count']}, undefined, undefined, undefined, context.log).open()
+        undefined, {packages: [{package: 'berry/vault@1'}, {package: 'berry/openrouter@2'}], capabilities: ['machine.state.read']}, undefined, undefined, undefined, context.log).open()
       const {machine, assembly} = await openAssembly(join(context.directory, 'machine.sqlite'), assemblyBytes, owner, {}, async () => {throw new Error('Unexpected inference')}, owner.code, undefined, undefined, undefined, context.log)
       const token = randomBytes(32).toString('hex')
       host = new Host(machine, {entry: assembly.entry, limits: assembly.limits, token, clientOrigin: assets.url}, new SystemClock(), owner.channels(machine), undefined, undefined, context.log)

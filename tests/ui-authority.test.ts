@@ -37,12 +37,12 @@ tools: [${tool}]
 ---
 export default async function(input, tools) { return tools['${tool}'](input) }`})
 
-test('UI supplies attachment authority but does not own instance bindings or change their accepted identities', async t => {
+test('UI supplies attachment authority without owning canonical instance bindings', async t => {
   const f = await instanceUIFixture(); t.after(f.close)
   const versions = {
-    get_instance_context: 'sha256:580753b31effddf566dca298ab930122308ba66fa987d221aef5b4f3aec9b03c',
-    get_instance_state: 'sha256:bfc551a11d36ed235dc49c9c406949f51cf667f99ed40c346d00a4b34e1f963f',
-    set_instance_state: 'sha256:effd227777269bbe886c398798d7a129a87b074ef6a4d6873fe03fc049362a31',
+    "machine.instance.read": 'sha256:824450fe4cfa53d8f5701654449c6c381bc7a6c59340ebe858e6ead85c5902af',
+    "machine.instance.state.read": 'sha256:ca5baa638e68a96babd33c0d3076ce86cb4a2b7e1ff27c514779c792967faa01',
+    "machine.instance.state.write": 'sha256:03e6f65dfdea1912b05869c3b93e40abfd6a9aaf0818ea912407c12c20fec758',
   }
   assert.equal(f.ui.bindings.some(binding => Object.hasOwn(versions, binding.id)), false)
   assert.deepEqual(Object.fromEntries(instanceTools(f.machine, f.ui.instanceScope).map(binding => [binding.id, binding.version])), versions)
@@ -52,9 +52,9 @@ test('UI supplies attachment authority but does not own instance bindings or cha
 
 test('private state is shared with the bound conversation, isolated from other instances, and not selected by input', async t => {
   const f = await instanceUIFixture(); t.after(f.close)
-  const sources = f.sources.map(source => ({...source, content:source.content.replaceAll('get_state','get_instance_state').replaceAll('set_state','set_instance_state').replace("'notes:'+instance.instanceId", "'notes'")}))
+  const sources = f.sources.map(source => ({...source, content:source.content.replaceAll("machine.state.read","machine.instance.state.read").replaceAll("machine.state.write","machine.instance.state.write").replace("'notes:'+instance.instanceId", "'notes'")}))
   const offer = {...f.offer, actions:f.offer.actions.map(action => ({...action, access:{state:'instance' as const}}))}
-  const root = await f.machine.prepare(buildComposition(sources,'notebook',['save','read_notes'],['get_instance_context','get_instance_state','set_instance_state'],[],f.resources,[offer]),f.grants)
+  const root = await f.machine.prepare(buildComposition(sources,'notebook',['save','read_notes'],["machine.instance.read","machine.instance.state.read","machine.instance.state.write"],[],f.resources,[offer]),f.grants)
   const a = await f.machine.invoke(root,'notebook',undefined,{...limits,deadline:f.clock.now()+30000},'private-a')
   const b = await f.machine.invoke(root,'notebook',undefined,{...limits,deadline:f.clock.now()+30000},'private-b')
   const first = await f.ui.launch(root,'notes','a',undefined,a), second = await f.ui.launch(root,'notes','b',undefined,b)
@@ -71,7 +71,7 @@ test('private state is shared with the bound conversation, isolated from other i
       if (page.records.some(record => JSON.stringify(record.content).includes('private A'))) break
     }
   } finally {await f.machine.cancel(a);await running}
-  const denied = await f.machine.prepare(buildComposition(sources,'notebook',['save','read_notes'],['get_instance_context','get_instance_state','set_instance_state'],[],f.resources,[f.offer]),f.grants)
+  const denied = await f.machine.prepare(buildComposition(sources,'notebook',['save','read_notes'],["machine.instance.read","machine.instance.state.read","machine.instance.state.write"],[],f.resources,[f.offer]),f.grants)
   const c = await f.machine.invoke(denied,'notebook',undefined,{...limits,deadline:f.clock.now()+30000},'private-c')
   const third = await f.ui.launch(denied,'notes','c',undefined,c)
   const attempt = await f.ui.surfaces.accept(third,'load',{},'denied')
@@ -80,11 +80,11 @@ test('private state is shared with the bound conversation, isolated from other i
 
 test('document delegation preserves attachment, recipients and spent allowances; stale update and ungranted update fail', async t => {
   const f = await instanceUIFixture();t.after(f.close)
-  const edit = handler('edit_document','update_ui')
+  const edit = handler('edit_document',"machine.ui.update")
   const offer = {...f.offer,actions:[{name:'edit',entry:'edit_document',uses:2,limits,access:{publication:'document' as const}},
     {name:'denied',entry:'edit_document',uses:1,limits}]}
   const root = await f.machine.prepare(buildComposition([...f.sources,edit],'notebook',['save','read_notes','edit_document'],
-    ['get_instance_context','get_state','set_state','update_ui'],[],f.resources,[offer]),f.grants)
+    ["machine.instance.read","machine.state.read","machine.state.write","machine.ui.update"],[],f.resources,[offer]),f.grants)
   const instance = await f.machine.invoke(root,'notebook',undefined,{...limits,deadline:f.clock.now()+30000},'edit')
   const source = await f.ui.launch(root,'notes','edit',undefined,instance)
   const input = {source,format:'html',document:'<!doctype html><title>Updated</title><p>Updated</p>',title:'Updated',fallback:'Updated document'}
@@ -107,10 +107,10 @@ test('document delegation preserves attachment, recipients and spent allowances;
 
 test('explicit UI input goes to its retained instance and reports delivery separately from an agent answer', async t => {
   const f = await instanceUIFixture();t.after(f.close)
-  const forward = handler('forward','send_instance_input')
+  const forward = handler('forward',"machine.instance.send")
   const offer = {...f.offer,actions:[{name:'send',entry:'forward',uses:4,limits,access:{input:'instance' as const}}, {name:'denied',entry:'forward',uses:1,limits}]}
   const root = await f.machine.prepare(buildComposition([...f.sources,forward],'notebook',['save','read_notes','forward'],
-    ['get_instance_context','get_state','set_state','send_instance_input'],[],f.resources,[offer]),f.grants)
+    ["machine.instance.read","machine.state.read","machine.state.write","machine.instance.send"],[],f.resources,[offer]),f.grants)
   const a = await f.machine.invoke(root,'notebook',undefined,{...limits,deadline:f.clock.now()+30000},'input-a')
   const b = await f.machine.invoke(root,'notebook',undefined,{...limits,deadline:f.clock.now()+30000},'input-b')
   const source = await f.ui.launch(root,'notes','input',undefined,a)

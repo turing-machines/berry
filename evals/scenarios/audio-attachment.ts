@@ -293,7 +293,7 @@ export async function runAudioAttachment(context: TrialContext, credential?: str
       {identity: 'isolated-funded-call'}, true) : new GeminiLiveResource(descriptor, credential ?? 'controlled-no-secret', clock, content,
       {identity: real ? 'isolated-live-credential' : 'controlled-peer'}, real ? undefined : `http://127.0.0.1:${(peer.address() as {port: number}).port}`)
     const catalog = new ModelCatalog([model], [], usage, audioAttachments(machine, [transport.resource]))
-    const grants = ['rtc.open_audio', descriptor.connection, 'read_call', 'send_call', 'negotiate', ...(live ? ['cancel_call', 'lookup'] : [])]
+    const grants = ['rtc.open_audio', descriptor.connection, "machine.call.read", "machine.call.send", 'negotiate', ...(live ? ["machine.call.cancel", 'lookup'] : [])]
     bindings.prepare([...contribution.bindings!, ...catalog.bindings, ...new Communication(machine, clock, grants).bindings,
       ...(live ? [{id: 'lookup', version: '1', tool: {definition: {name: 'lookup', description: 'Controlled slow external work',
         input: {type: 'object' as const, properties: {question: {type: 'string' as const}}, required: ['question'], additionalProperties: false}},
@@ -415,29 +415,29 @@ tools:
       async: true
   - ${descriptor.connection}:
       async: true
-  - read_call
-  - send_call
+  - machine.call.read
+  - machine.call.send
   - negotiate
 ---
 export default async function(input, tools, context) {
   const audio = tools['rtc.open_audio']({seconds:30});
   const source = await context.receipt(audio);
-  await tools.read_call({call:source.callId, wait:5000, limit:1});
+  await tools["machine.call.read"]({call:source.callId, wait:5000, limit:1});
   await tools.negotiate({call:source.callId});
   const session = tools['${descriptor.connection}'](input.model);
   const model = await context.receipt(session);
-  let page = await tools.read_call({call:model.callId, wait:5000, limit:1});
-  await tools.send_call({call:model.callId, content:{type:'respond',audio:{call:source.callId,milliseconds:500}}});
+  let page = await tools["machine.call.read"]({call:model.callId, wait:5000, limit:1});
+  await tools["machine.call.send"]({call:model.callId, content:{type:'respond',audio:{call:source.callId,milliseconds:500}}});
   let response;
   for (let i=0;i<5 && !response;i++) {
-    page = await tools.read_call({call:model.callId,after:page.cursor,wait:5000,limit:4});
+    page = await tools["machine.call.read"]({call:model.callId,after:page.cursor,wait:5000,limit:4});
     response = page.records.find(record => record.content.type === 'session.response');
     if (page.outcome && !response) throw new Error('Model ended without its response');
   }
   if (!response) throw new Error('Missing bounded audio response');
-  await tools.send_call({call:model.callId,content:{type:'close'}});
+  await tools["machine.call.send"]({call:model.callId,content:{type:'close'}});
   const modelResult = await session;
-  await tools.send_call({call:source.callId,content:{type:'close'}});
+  await tools["machine.call.send"]({call:source.callId,content:{type:'close'}});
   const audioResult = await audio;
   return {source, model, response:response.content, modelResult, audioResult};
 }`}], 'duplex', [], grants)

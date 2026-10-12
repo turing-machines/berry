@@ -8,22 +8,22 @@ import type {Json} from '../../machine/memory/value.ts'
 
 export default async function run(session: DesktopSession) {
   await session.connectLocal()
-  const tools = ['notify', 'start_service', 'connect_service', 'write_service', 'stop_service']
+  const tools = ["machine.notification.publish", "machine.service.start", "machine.service.connect", "machine.service.write", "machine.service.stop"]
   const source = `---
 name: witness
 description: Exercise literal host contracts without inference.
 language: javascript
 port: {input: true, output: true, limits: {messages: 128, bytes: 1048576, pending: 32}}
-tools: [notify, start_service, connect_service, write_service, stop_service]
+tools: [machine.notification.publish, machine.service.start, machine.service.connect, machine.service.write, machine.service.stop]
 ---
 export default async function(input, tools) {
-  if(input.action === 'notice') return tools.notify({title:'Exact reminder',text:'Review the retained report.'})
-  if(input.action === 'start') return tools.start_service(input.configuration)
+  if(input.action === 'notice') return tools["machine.notification.publish"]({title:'Exact reminder',text:'Review the retained report.'})
+  if(input.action === 'start') return tools["machine.service.start"](input.configuration)
   if(input.action === 'write') {
-    const connection = await tools.connect_service({id:input.id})
-    return tools.write_service({connection:connection.connection,chars:input.chars})
+    const connection = await tools["machine.service.connect"]({id:input.id})
+    return tools["machine.service.write"]({connection:connection.connection,chars:input.chars})
   }
-  return tools.stop_service({id:input.id})
+  return tools["machine.service.stop"]({id:input.id})
 }`
   const content = await session.api.admit(buildComposition([{path: 'witness.md', content: source}], 'witness', [], tools), session.signal)
   const preparation = await session.api.prepare(content, tools, session.signal)

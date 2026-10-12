@@ -328,9 +328,12 @@ export async function runExperiment(options: ExperimentOptions) {
     if (!Number.isSafeInteger(waitMs) || waitMs < 0 || waitMs > 86400000) throw new Error('Invalid resource waiting allowance')
     const wait = waitMs ? AbortSignal.any([AbortSignal.timeout(waitMs), ...(options.signal ? [options.signal] : [])]) : undefined
     const common = resolve(options.root, execFileSync('git', ['rev-parse', '--git-common-dir'], {cwd: options.root, encoding: 'utf8'}).trim(), 'berry-eval-leases')
-    await writeJson(join(directory, 'experiment.json'), {status: 'waiting-for-resource', requested, source: source.hash, resource: options.resource ?? null, owner})
-    if (options.resource) releases.push(await lease(options.resource, directory, common, wait))
+    if (options.resource) {
+      await writeJson(join(directory, 'experiment.json'), {status: 'waiting-for-resource', requested, source: source.hash, resource: options.resource, owner})
+      releases.push(await lease(options.resource, directory, common, wait))
+    }
     if (options.desktop) {
+      await writeJson(join(directory, 'experiment.json'), {status: 'preparing-desktop', requested, source: source.hash, owner})
       const desktop = await prepareDesktop(source.directory, options.desktop.directory, options.desktop.node, join(options.root, 'clients/app/node_modules'))
       const appLock = JSON.parse(await readFile(join(source.directory, 'clients/app/package-lock.json'), 'utf8'))
       if (appLock.packages?.['node_modules/@playwright/test']?.version !== desktop.playwrightVersion) throw new Error('Playwright installation differs from the snapshotted lockfile')
@@ -339,10 +342,11 @@ export async function runExperiment(options: ExperimentOptions) {
       // dependency file, while bootstrap still applies ESM import conditions.
       const dependencyAnchor=await realpath(createRequire(join(resolve(options.root),'package.json')).resolve('eventsource-parser'))
       options = {...options, runtime: {...desktop, dependencies: windowsPath(dependencyAnchor)}}
-      // WSL and native Windows resolve the same physical lease directory.
-      await writeJson(join(directory, 'experiment.json'), {status: 'waiting-for-resource', resource: 'windows-desktop', requested, source: source.hash, owner})
-      releases.push(await lease('windows-desktop', directory, hostPath(desktop.root), wait))
     }
+    // Each trial owns its profile, ports, browser connection and Windows Job.
+    // Retain cached artifacts across restarts without serializing independent
+    // applications or waiting for an unrelated installation's delivery.
+    if (options.runtime) releases.push(await lease('desktop-cache-use:' + randomUUID(), directory, hostPath(options.runtime.root)))
     const trials: (TrialReport & {directory: string; scenario: string})[] = []
     const configuration = {requested, scenario: options.scenario, source: source.hash, resource: options.resource ?? null, desktop: options.runtime ?? null,
       started: new Date(started).toISOString(), preparationMs: Date.now() - started, owner,

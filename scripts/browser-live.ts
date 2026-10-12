@@ -56,9 +56,9 @@ try {
   assert.equal(saved.trim().toLowerCase(), 'cedar: blue')
   assert.equal(writes, 1)
   const calls = machine.inspect(id).calls.map(call => ({ target: call.target?.id, status: call.outcome?.status }))
-  assert.ok(calls.some(call => call.target === 'browser_take_screenshot' && call.status === 'completed'))
-  assert.ok(calls.some(call => call.target === 'browser_click' && call.status === 'completed'))
-  assert.ok(!calls.some(call => call.target === 'exec'))
+  assert.ok(calls.some(call => call.target === "browser.take_screenshot" && call.status === 'completed'))
+  assert.ok(calls.some(call => call.target === "browser.click" && call.status === 'completed'))
+  assert.ok(!calls.some(call => call.target === "computer.exec"))
   report = { status: 'passed', platform: process.platform, requests, responses, saved, writes, calls, answer }
 } catch (error) {
   report = { ...report, requests, responses, saved, writes, error: error instanceof Error ? error.message : String(error) }

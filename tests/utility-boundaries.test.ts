@@ -41,7 +41,7 @@ test('retained downloads preserve MIME parameters and original text bytes', asyn
   const machine = await compose(new MemoryStore(), [], 1)
   t.after(() => machine.close())
   const mediaType = 'Text/Plain; charset=windows-1251; profile="a;b"', bytes = Buffer.from([0xef, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2])
-  const binding = downloadTool({read: async url => ({url, status: 200, headers: {'content-type': mediaType}, bytes})},
+  const binding = downloadTool('web', {read: async url => ({url, status: 200, headers: {'content-type': mediaType}, bytes})},
     new ComponentAccess(machine, new SystemClock(), 'web'))
   assert.ok('tool' in binding)
   const result = await binding.tool.execute({url: 'https://example.com/file.txt', filename: 'file.txt'}, {id: 'download', signal: AbortSignal.timeout(5000)})
@@ -54,7 +54,7 @@ test('retained downloads preserve MIME parameters and original text bytes', asyn
 })
 
 test('web reading recognizes the same YAML text family as retained-file readers', async () => {
-  const binding = webTools({read: async url => ({url, status: 200, headers: {'content-type': 'Application/YAML; charset=utf-8'}, bytes: Buffer.from('title: retained text')})})[0]!
+  const binding = webTools('web', {read: async url => ({url, status: 200, headers: {'content-type': 'Application/YAML; charset=utf-8'}, bytes: Buffer.from('title: retained text')})})[0]!
   assert.ok('tool' in binding)
   const result = await binding.tool.execute({url: 'https://example.com/data.yaml'}, {id: 'read', signal: AbortSignal.timeout(5000)})
   assert.equal(result.isError, false)
@@ -63,7 +63,7 @@ test('web reading recognizes the same YAML text family as retained-file readers'
 
 test('inline HTTP media preserves the original charset alongside exact bytes', async () => {
   const mediaType = 'Text/Plain; charset=windows-1251', bytes = Buffer.from([0xef, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2])
-  const binding = webTools({read: async url => ({url, status: 200, headers: {'content-type': mediaType}, bytes})})[0]!
+  const binding = webTools('web', {read: async url => ({url, status: 200, headers: {'content-type': mediaType}, bytes})})[0]!
   assert.ok('tool' in binding)
   const result = await binding.tool.execute({url: 'https://example.com/file.txt', format: 'media'}, {id: 'inline', signal: AbortSignal.timeout(5000)})
   assert.equal(result.isError, false)

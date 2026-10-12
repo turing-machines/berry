@@ -30,7 +30,7 @@ import { nativeClassification as classification, nativeOutput as answers } from 
 import { importBundle } from '../machine/memory/bundle.ts'
 import { address } from '../machine/memory/value.ts'
 
-const grants = ['connect_service', 'write_service', 'start_service']
+const grants = ["machine.service.connect", "machine.service.write", "machine.service.start"]
 const clock = new SystemClock()
 const limits = () => ({calls: 128, steps: 256, concurrency: 1, deadline: Date.now() + 15000})
 
@@ -52,10 +52,10 @@ async function fixture(t: TestContext, store: Store = new MemoryStore(), catalog
       ...(process.env.SystemRoot ? {SystemRoot: process.env.SystemRoot} : {})}, clock), serviceGrants)], serviceGrants)
     return [...hosting.bindings, ...catalog.bindings,
       {id: 'launcher', version: '1', definition: {name: 'launcher', description: 'Start a process with declared IO.', input: {type: 'object'}, output: {type: 'object'}},
-        step: ({state, input, results}) => state === null ? {state: true, consume: [], calls: [{target: 'start_service', args: input!}]}
+        step: ({state, input, results}) => state === null ? {state: true, consume: [], calls: [{target: "machine.service.start", args: input!}]}
           : {state, consume: results.map(item => item.id), calls: [], result: results[0]!.outcome}},
       {id: 'connector', version: '1', definition: {name: 'connector', description: 'Connect an explicit source and recipient.', input: {type: 'object'}, output: {type: 'object'}},
-        step: ({state, input, results}) => state === null ? {state: true, consume: [], calls: [{target: 'connect_service', args: input!}]}
+        step: ({state, input, results}) => state === null ? {state: true, consume: [], calls: [{target: "machine.service.connect", args: input!}]}
           : {state, consume: results.map(item => item.id), calls: [], result: results[0]!.outcome}},
       program(() => ({state: null, consume: [], calls: [], result: {status: 'completed', content: ['READY']}}))]
   }, 1, {load: compositionLoader(catalog, [...grants, ...catalog.bindings.map(item => item.id)], code)})
@@ -65,7 +65,7 @@ async function fixture(t: TestContext, store: Store = new MemoryStore(), catalog
   t.after(async () => { await host.close(); await code.close(); await workspace.close(); await rm(directory, {recursive: true, force: true}) })
   let calls = 0
   const start = async (source: string, restore = false) => {
-    const binding = hosting.bindings.find(item => item.id === 'start_service')!
+    const binding = hosting.bindings.find(item => item.id === "machine.service.start")!
     assert.ok('tool' in binding)
     const result = await binding.tool.execute({name: 'Test source', command: process.execPath, args: ['-e', source], restore},
       {id: `launch-${++calls}`, signal: new AbortController().signal})
@@ -157,7 +157,7 @@ test('service-owned recipient authority is checked before process effects and ca
   const f = await fixture(t)
   const root = await f.prepare()
   const denied = await f.machine.start('launcher', {name:'Denied',command:process.execPath,args:['-e','process.exit(99)'],restore:true,
-    recipient:{root,entry:'receiver',limits:{calls:4,steps:8,concurrency:1,timeout:5000}}}, ['start_service'], limits())
+    recipient:{root,entry:'receiver',limits:{calls:4,steps:8,concurrency:1,timeout:5000}}}, ["machine.service.start"], limits())
   const outcome = await f.machine.run(denied)
   assert.equal(outcome.status, 'failed')
   assert.match(JSON.stringify(outcome), /Recipient exceeds caller resource grants/)
@@ -175,13 +175,14 @@ test('configured service authority uses only the export dependencies and is inde
 name: echo
 description: Pure finite endpoint.
 language: javascript
+tools: [load_tool: {allow: []}]
 input: {type: string}
 output: {type: string}
 ---
 export default function(input) { return input }
 `}], 'echo', [], []), grants)
   const id = await f.machine.start('launcher', {name:'Pure application',command:process.execPath,args:['-e','setInterval(()=>{},1000)'],
-    recipient:{root,entry:'echo',limits:{calls:0,steps:2,concurrency:1,timeout:5000}}}, ['start_service'], limits())
+    recipient:{root,entry:'echo',limits:{calls:0,steps:2,concurrency:1,timeout:5000}}}, ["machine.service.start"], limits())
   assert.equal((await f.machine.run(id)).status, 'completed', 'Unused install grants must not prevent a permitted export')
   const requiresIO = await f.prepare()
   const denied = await f.machine.start('launcher', {name:'Denied application',command:process.execPath,
@@ -235,10 +236,10 @@ name: other
 description: Try an unrelated execution's connection.
 language: javascript
 output: {type: object}
-tools: [write_service]
+tools: [machine.service.write]
 ---
-export default async function(input, tools) { return tools['write_service']({connection: ${JSON.stringify(connection.connection)}, chars: 'unauthorized'}) }`}
-  const otherRoot = await f.machine.prepare(buildComposition([source], 'other', [], ['write_service']), ['write_service'])
+export default async function(input, tools) { return tools['machine.service.write']({connection: ${JSON.stringify(connection.connection)}, chars: 'unauthorized'}) }`}
+  const otherRoot = await f.machine.prepare(buildComposition([source], 'other', [], ["machine.service.write"]), ["machine.service.write"])
   const denied = await f.machine.invoke(otherRoot, 'other', undefined, limits())
   assert.equal((await f.machine.run(denied)).status, 'failed')
   await f.machine.cancel(first)
@@ -355,7 +356,7 @@ export default function(input) { if(input === 'bad') throw new Error('Observed c
   await f.connect(service, {root,entry:'worker',limits:{calls:0,steps:2,concurrency:1,timeout:5000}})
   const first = (await until(f.replies, values => values.some(value => value.outcome))).find(value => value.outcome)
   assert.equal(first.outcome.status, 'failed')
-  const start = f.hosting.bindings.find(binding => binding.id === 'start_service')!
+  const start = f.hosting.bindings.find(binding => binding.id === "machine.service.start")!
   assert.ok('tool' in start)
   const observed = start.tool.observe!('launch-1') as any
   assert.equal(observed.status, 'running', 'Process lifetime differs from its recipient outcome')
@@ -534,12 +535,14 @@ test('unacknowledged port admission never releases source output, including a lo
     const root = await f.prepare(), execution = await f.machine.invoke(root, 'receiver', {service, count: 10}, limits())
     await until(() => f.machine.inspect(execution), view => view.waitingInput && view.calls[0]?.outcome?.status === 'completed')
     const {io} = await f.hosting.services.io(service)
+    const previous = (await Array.fromAsync(store.read())).length
     store.after = after; store.failAt = f.machine.revision
     await io.write('"retained"\n', false, AbortSignal.timeout(2000))
     await until(() => f.machine.available, value => !value)
     const page = await io.read(AbortSignal.timeout(2000))
     assert.ok((page.content as {stdout: string}).stdout.includes('retained'), 'Source bytes stay retained without a durable receipt')
-    const records = await Array.fromAsync(store.read())
+    const records = (await Array.fromAsync(store.read())).slice(previous)
+    assert.equal(records.length, Number(after))
     assert.equal(records.some(record => record.includes('retained')), after)
     await f.host.close()
   }

@@ -56,7 +56,7 @@ export default async function run(session: DesktopSession) {
   await session.close(); await session.launch(undefined, {credentials: false}); await session.attachLocal()
   page = session.page; api = session.api
   components = await api.resource('components', signal) as ComponentSnapshot
-  const permissions = [...new Set([...components.permissions.selected.permissions, 'read_file', modelDefaults.classification, ...Object.values(videoStudioConnections)])]
+  const permissions = [...new Set([...components.permissions.selected.permissions, "files.read", modelDefaults.classification, ...Object.values(videoStudioConnections)])]
   await api.resource('components', signal, {action: 'permissions', version: components.permissions.selected.version, permissions})
   await session.close(); await session.launch(undefined, {credentials: false}); await session.attachLocal()
   page = session.page; api = session.api

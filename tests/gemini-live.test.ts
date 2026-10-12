@@ -603,7 +603,7 @@ test('Gemini frontmatter executes only the declared tool through Control and kee
   const retained: ComponentContent = {admit: bytes => machine.admit(bytes), export: root => machine.export(root), value: root => machine.value(root)}
   const resource = new GeminiLiveResource(descriptor, 'controlled', clock, retained, {identity: 'fixture'}, server.endpoint)
   const catalog = new ModelCatalog([resource], [], {bind: (...args) => usage.bind(...args)})
-  const grants = [descriptor.connection, 'read_call', 'send_call', 'lookup']
+  const grants = [descriptor.connection, "machine.call.read", "machine.call.send", 'lookup']
   let executions = 0
   const machine = await compose(new MemoryStore(), owner => {
     usage = new Usage(owner.state!, 0, '1')
@@ -673,7 +673,7 @@ test('a native live prompt borrows only parent audio and cancels its own tool wh
   const catalog = new ModelCatalog([finite, resource], [descriptor.connection], {
     bind: (...args) => usage.bind(...args), observe: (...args) => usage.observe(...args),
   }, (scope, signal) => audioAttachments(machine, [audio])(scope, signal))
-  const grants = [profile.connection, descriptor.connection, 'read_call', 'send_call', 'cancel_call', 'rtc.open_audio', 'lookup']
+  const grants = [profile.connection, descriptor.connection, "machine.call.read", "machine.call.send", "machine.call.cancel", 'rtc.open_audio', 'lookup']
   const machine = await compose(store, owner => {
     usage = new Usage(owner.state!, 0, '1')
     return [...catalog.bindings, ...new Communication(owner, clock, grants).bindings, realtimeAudioBinding(audio),
@@ -695,15 +695,15 @@ language: javascript
 tools:
   - rtc.open_audio: {async: true}
   - voice: {async: true}
-  - read_call
-  - send_call
+  - machine.call.read
+  - machine.call.send
 ---
 export default async function(input, tools, context) {
   const opened = tools['rtc.open_audio']({seconds:10});
   const audio = await context.receipt(opened);
-  await tools.read_call({call:audio.callId,wait:1000});
+  await tools["machine.call.read"]({call:audio.callId,wait:1000});
   const result = await tools.voice({audio:{call:audio.callId,milliseconds:5000}});
-  await tools.send_call({call:audio.callId,content:{type:'close'}});
+  await tools["machine.call.send"]({call:audio.callId,content:{type:'close'}});
   await opened;
   return result;
 }`}], 'main', ['voice'], grants), grants)
@@ -718,7 +718,7 @@ export default async function(input, tools, context) {
   assert.equal(audio.active.size, 0)
   const prompt = machine.executions.find(view => view.target.definition.name === 'voice')!
   assert.equal(prompt.calls.find(call => call.target?.id === 'lookup')!.outcome!.status, 'cancelled')
-  assert.equal(prompt.calls.filter(call => call.target?.id === 'cancel_call').length >= 1, true)
+  assert.equal(prompt.calls.filter(call => call.target?.id === "machine.call.cancel").length >= 1, true)
   assert.equal((await usage!.read() as any).pending, 0)
   const records = (await Array.fromAsync(store.read())).map(record => JSON.parse(record))
   assert.match(JSON.stringify(records), /lateEffect/)

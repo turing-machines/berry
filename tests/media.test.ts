@@ -145,13 +145,13 @@ test('tool screenshots retain their call identity and compile as images through 
     const model = catalog.resolve({ select: { operation: 'generation', input_modalities: ['image'] } },
       { operation: 'generation', tools: true, structured_output: false })
     assert.ok('generation' in model)
-    const response = { status: 'tool_calls' as const, text: '', calls: [{ id: 'screen', name: 'browser_take_screenshot', args: {} }],
+    const response = { status: 'tool_calls' as const, text: '', calls: [{ id: 'screen', name: 'screenshot', args: {} }],
       usage: { total_tokens: 500 }, metadata: null, continuation: provider === 'openrouter'
-        ? { role: 'assistant', content: null, tool_calls: [{ id: 'screen', type: 'function', function: { name: 'browser_take_screenshot', arguments: '{}' } }] }
-        : [{ type: 'tool_use', id: 'screen', name: 'browser_take_screenshot', input: {} }] }
+        ? { role: 'assistant', content: null, tool_calls: [{ id: 'screen', type: 'function', function: { name: 'screenshot', arguments: '{}' } }] }
+        : [{ type: 'tool_use', id: 'screen', name: 'screenshot', input: {} }] }
     const turn = { id: 'turn', response, results: [{ id: 'screen', outcome: { status: 'completed' as const, content: image } }] }
     const request = model.generation.prepare({ instructions: 'Read the screenshot.', tools: [
-      { name: 'browser_take_screenshot', description: 'Screenshot', input: { type: 'object' }, output: { type: 'object' } },
+      { name: 'screenshot', description: 'Screenshot', input: { type: 'object' }, output: { type: 'object' } },
     ], turns: [turn] }, model.settings)
     await model.generation.execute(request, { id: 'inference', signal: AbortSignal.timeout(1000) })
     const result = sent.messages.at(-1)
@@ -175,10 +175,10 @@ test('unsupported tool media is explicitly projected while supported parts and o
     const media = { parts: [{ text: 'Exact file metadata' }, { mediaType: 'image/png', raw: 'AAAA' },
       { mediaType: provider === 'openrouter' ? 'application/pdf' : 'image/svg+xml', raw: 'cHJlc2VydmU=', filename: 'document' }] }
     const snapshot = JSON.stringify(media)
-    const response = { status: 'tool_calls' as const, text: '', calls: [{ id: 'read', name: 'read_media_file', args: {} }],
+    const response = { status: 'tool_calls' as const, text: '', calls: [{ id: 'read', name: "computer.read_media", args: {} }],
       usage: null, metadata: null, continuation: provider === 'openrouter'
-        ? { role: 'assistant', content: null, tool_calls: [{ id: 'read', type: 'function', function: { name: 'read_media_file', arguments: '{}' } }] }
-        : [{ type: 'tool_use', id: 'read', name: 'read_media_file', input: {} }] }
+        ? { role: 'assistant', content: null, tool_calls: [{ id: 'read', type: 'function', function: { name: "computer.read_media", arguments: '{}' } }] }
+        : [{ type: 'tool_use', id: 'read', name: "computer.read_media", input: {} }] }
     const input = { instructions: 'Read the file.', tools: [], turns: [{ response,
       results: [{ id: 'read', outcome: { status: 'completed' as const, content: media } }] }] }
     const prepared = model.generation.prepare(input, model.settings) as any
@@ -204,10 +204,10 @@ test('inspection of another media invocation stays literal Tool evidence for bot
       throw new Error('Preparation must not dispatch')
     }, [connection]).resolve({select: {operation: 'generation'}}, {operation: 'generation', tools: true, structured_output: false})
     const report = {executionId: 'observed', input: image, outcome: {status: 'failed', content: 'Invalid image'}}
-    const response = {status: 'tool_calls' as const, text: '', calls: [{id: 'inspect', name: 'inspect_agent', args: {target: 'observed'}}],
+    const response = {status: 'tool_calls' as const, text: '', calls: [{id: 'inspect', name: "machine.execution.observe", args: {execution: 'observed'}}],
       usage: null, metadata: null, continuation: provider === 'openrouter'
-        ? {role: 'assistant', content: null, tool_calls: [{id: 'inspect', type: 'function', function: {name: 'inspect_agent', arguments: '{"target":"observed"}'}}]}
-        : [{type: 'tool_use', id: 'inspect', name: 'inspect_agent', input: {target: 'observed'}}]}
+        ? {role: 'assistant', content: null, tool_calls: [{id: 'inspect', type: 'function', function: {name: "machine.execution.observe", arguments: '{"execution":"observed"}'}}]}
+        : [{type: 'tool_use', id: 'inspect', name: "machine.execution.observe", input: {execution: 'observed'}}]}
     const prepared = model.generation.prepare({instructions: 'Inspect the result and repair failures.', tools: [], turns: [{response,
       results: [{id: 'inspect', outcome: {status: 'completed', content: report}}]}]}, model.settings) as any
     const last = prepared.body.messages.at(-1)

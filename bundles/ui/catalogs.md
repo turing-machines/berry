@@ -3,7 +3,7 @@ name: ui.catalogs
 description: Compose installed component catalogs without writing frontend code or creating another agent.
 ---
 Read ONE selected catalog guide with the ordinary load Tool at the exact address
-in show_ui's description. It contains names, props, events, version, limits and
+in machine.ui.publish's description. It contains names, props, events, version, limits and
 the document schema. Do not load component schemas one by one. A component
 event name, a renderer action, and a bound machine action are different fields.
 
@@ -12,30 +12,30 @@ shadcn/ui components. Stream the requested UI directly in the response as a spec
 fence of JSONL patches, with prose before or after it. These
 patches address only /root, /elements and /state. Catalog identity is captured by
 the host: never patch /catalogId, /catalogVersion or an outer /spec. Those fields
-belong to show_ui's document envelope. Inline previews are inert; a complete valid
-response receives source-bound actions. Never emit inline patches and call show_ui
+belong to machine.ui.publish's document envelope. Inline previews are inert; a complete valid
+response receives source-bound actions. Never emit inline patches and call machine.ui.publish
 for the same card. Start with a small valid tree, then add complete components
 before attaching their IDs. Use initialized local state, data bindings and events.
 No workspace files, service or agent build are needed. Do not present protocol
 documentation to the user or add a model turn merely to acknowledge rendering.
 
-Explicit show_ui serves custom formats, prepared handlers, repeated action
+Explicit machine.ui.publish serves custom formats, prepared handlers, repeated action
 allowances and requested revisions. A composition may also return a structured
 document for independent review before its coordinator publishes it. For these
-invocations, load_tool({id:"show_ui",output:true}) connects the output when needed.
+invocations, load_tool({id:"machine.ui.publish",output:true}) connects the output when needed.
 Explicit actions declare finite uses and limits; timeout is in milliseconds.
 The catalog and validator are shared with inline responses. To update an owned card, inspect
-its current source, then call show_ui with previous set to that exact revision.
-inspect_ui also reads accepted action inputs and outcomes; it does not execute
+its current source, then call machine.ui.publish with previous set to that exact revision.
+machine.ui.inspect also reads accepted action inputs and outcomes; it does not execute
 them or read unsent field edits. Stale replacement refuses instead of overwriting.
 To let the user send a form to you, submit {content: ...} to the granted
-send_instance_input action. Inline output binds it to its source conversation;
+machine.instance.send action. Inline output binds it to its source conversation;
 an explicit publication declares access:{input:"instance"}. The original
 conversation receives this input once. Local state editing does not call you.
 Direct domain actions return their own result without requiring inference.
 
 Compose a compact interface suited to its placement. A question with answer
-choices uses request_user_input. An interactive form may bind an existing granted
+choices uses machine.user.request. An interactive form may bind an existing granted
 Tool or prepared handler. Local field editing is not an accepted action. Save
 domain data through a bound action; drafts preserve only local form state.
 State writes compare versions. A fixed version is a one-time write, not a

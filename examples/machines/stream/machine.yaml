@@ -3,15 +3,13 @@ models:
     - '@models.generation.stream'
 entry: berry/text
 permissions:
-  - word-count
   - '@models.generation.stream'
 limits:
   calls: 8
   steps: 16
   concurrency: 4
   timeout: 60000
-capabilities:
-  - word-count
+capabilities: []
 packages:
   berry/vault:
     version: "1"

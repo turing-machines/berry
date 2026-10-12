@@ -80,7 +80,7 @@ test('portable replay keeps historical UI file descriptors as text rather than n
     async () => {throw new Error('Source continuation must not perform IO')}, ['openrouter-deepseek-v4.1-flash', 'anthropic-haiku'])
   const part = {mediaType: 'video/mp4', url: 'https://fixture.invalid/already-generated.mp4'}
   const turn: GenerationTurn = {replay: 'portable', response: {status: 'tool_calls', text: 'The finished video',
-    calls: [{id: 'original-ui-call', name: 'show_ui', args: {document: {spec: {elements: {main: {props: {reference: {kind: 'file', part}}}}}}}}],
+    calls: [{id: 'original-ui-call', name: 'machine.ui.publish', args: {document: {spec: {elements: {main: {props: {reference: {kind: 'file', part}}}}}}}}],
     continuation: {opaque: 'original-provider-state'}, usage: {}, metadata: null},
     results: [{id: 'original-ui-call', outcome: {status: 'completed', content: {published: true, descriptor: part}}}]}
   const original = JSON.stringify(turn)

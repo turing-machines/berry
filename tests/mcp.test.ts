@@ -18,6 +18,7 @@ import {Memory, references} from '../machine/memory/memory.ts'
 import type {ToolResult} from '../machine/control/tool.ts'
 import {compose} from '../composition/compose.ts'
 import {ComponentAccess} from '../composition/component-access.ts'
+import {MemoryStore} from '../adapters/stores/memory.ts'
 
 const signal = new AbortController().signal
 const payload = (result: ToolResult) => JSON.parse((result.content as {parts: {text: string}[]}).parts[0]!.text)
@@ -31,8 +32,31 @@ async function fixture(t: TestContext, servers: readonly MCPConfiguration[], con
   const mcp = new MCPConnections({component: 'mcp'}, {servers, ...(connect ? {connect} : {})}, computer, vault, fetch, access)
   t.after(async () => {await mcp.close(); await machine.close(); await computer.close(); await workspace.close(); await rm(path, {recursive: true, force: true})})
   let id = 0
-  return {mcp, root, vault, access, call: (input: unknown) => mcp.tool.execute(input, {id: 'mcp-' + ++id, signal})}
+  return {mcp, root, vault, access, call: (input: unknown) => (['connect','disconnect'].includes((input as {action:string}).action) ? mcp.management : mcp.tool).execute(input, {id: 'mcp-' + ++id, signal})}
 }
+
+test('MCP task access cannot administer connections and malformed actions refuse before opening a resource',async t=>{
+  const f=await fixture(t,[],{transports:['stdio'],tools:['echo']})
+  const input={action:'connect',configuration:{id:'unopened',transport:'stdio',command:process.execPath,args:['missing.js'],tools:['echo']}}
+  assert.equal(f.mcp.tool.definition.name,'mcp.gateway')
+  assert.equal(f.mcp.management.definition.name,'mcp.manage')
+  for(const value of [input,{action:'disconnect',server:'unopened'},{action:'list'},
+    {action:'servers',server:'unopened'},{action:'describe',server:'unopened',tool:'echo'},
+    {action:'call',server:'unopened',tool:'echo',catalog:'captured',arguments:{$ref:'foreign'}}])
+    await assert.rejects(async()=>f.mcp.tool.execute(value,{id:'invalid',signal}))
+  await assert.rejects(async()=>f.mcp.management.execute({...input,server:'extra'}, {id:'invalid-management',signal}))
+  const machine=await compose(new MemoryStore(),[
+    {id:'driver',version:'1',definition:{name:'driver',description:'Request separately granted administration'},step:({state,results})=>state===null
+      ? {state:true,consume:[],calls:[{target:'mcp.manage',args:input}]}
+      : {state,consume:results.map(item=>item.id),calls:[],result:results[0]!.outcome}},
+    ...[f.mcp.tool,f.mcp.management].map(tool=>({id:tool.definition.name,version:f.mcp.version,tool})),
+  ],1)
+  t.after(()=>machine.close())
+  const id=await machine.start('driver',undefined,['mcp.gateway'],{calls:2,steps:8,concurrency:1,deadline:Date.now()+5000})
+  assert.equal((await machine.run(id)).status,'failed')
+  assert.equal(machine.inspect(id).calls[0]!.dispatched,false)
+  assert.equal(f.mcp.resources.length,0,'Neither rejected fields nor another Tool grant opens a connection')
+})
 
 test('stdio MCP preserves schemas, enforces grants and catalog identity, and never repeats an uncertain effect', {timeout: 30000}, async t => {
   const server: MCPConfiguration = {id: 'fixture', transport: 'stdio', command: process.execPath,

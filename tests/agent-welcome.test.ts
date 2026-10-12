@@ -18,7 +18,7 @@ test('optional welcome is bounded passive metadata, with no invented suggestions
   }
   for (const welcome of [null, 'Hello', {html: '<b>Hello</b>'}, {text: 'x'.repeat(4097)}, {suggestions: ['']},
     {suggestions: ['  ']}, {suggestions: ['Same', 'Same']}, {suggestions: ['x'.repeat(513)]},
-    {suggestions: Array.from({length: 9}, (_, i) => String(i))}, {suggestions: [{label: 'Run', tool: 'exec'}]}]) {
+    {suggestions: Array.from({length: 9}, (_, i) => String(i))}, {suggestions: [{label: 'Run', tool: "computer.exec"}]}]) {
     assert.throws(() => readAgents({notes: {...base, welcome}}), /Invalid welcome/)
   }
 })

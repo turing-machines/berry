@@ -10,6 +10,6 @@ input:
   required: [title, text]
   additionalProperties: false
 output: {type: object}
-tools: [notify]
+tools: [machine.notification.publish]
 ---
-export default function (input, tools) { return tools.notify(input) }
+export default function (input, tools) { return tools["machine.notification.publish"](input) }

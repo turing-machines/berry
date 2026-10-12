@@ -174,7 +174,7 @@ test('an observed Cloud quota limit stops capture cleanly without fabricating mi
 
 test('the shipped Cloud call prepares only against an explicitly granted account-funded session and can end before listening', async t => {
   const f = await fixture(t), runtime = new JavaScript()
-  const grants = ['webrtc-audio.open_audio', 'read_call', 'send_call', 'cancel_call', f.descriptor.connection]
+  const grants = ['webrtc-audio.open_audio', "machine.call.read", "machine.call.send", "machine.call.cancel", f.descriptor.connection]
   const direct = new GeminiLiveResource(geminiLiveDescriptor('personal', 'conversation'), 'unused-personal-key', clock, f.content, {identity: 'personal'})
   const catalog = new ModelCatalog([direct, f.resource], [direct.descriptor.connection, f.descriptor.connection])
   const selector = {select: {operation: 'generation', interaction: 'session', funding: 'account-quota'}} as const
@@ -252,7 +252,7 @@ for (const ending of ['input', 'drain', 'end', 'loss', 'timeout', 'duration', 'r
     content, {identity: 'controlled-account-call'}, true)
   const catalog = new ModelCatalog([resource], [], {bind: (...args) => usage.bind(...args), observe: (...args) => usage.observe(...args)},
     (scope, signal) => audioAttachments(machine, [audio])(scope, signal))
-  const grants = ['webrtc-audio.open_audio', 'read_call', 'send_call', 'cancel_call', f.descriptor.connection]
+  const grants = ['webrtc-audio.open_audio', "machine.call.read", "machine.call.send", "machine.call.cancel", f.descriptor.connection]
   machine = await compose(store, owner => {
     usage = new Usage(owner.state!, 0, '0')
     return [...catalog.bindings, realtimeAudioBinding(audio), ...new Communication(owner, clock, grants).bindings]

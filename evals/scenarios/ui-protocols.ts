@@ -24,7 +24,7 @@ export default scenario({id: 'ui-protocols', version: '1', boundary: 'contract',
       assert.equal((await fixture.machine.run(action.executionId!)).status, 'completed')
       assert.equal((await fixture.ui.surfaces.accept(source, 'save', input, 'same-action')).executionId, action.executionId)
       await assert.rejects(fixture.ui.surfaces.accept(source, 'save', {note: 'changed'}, 'same-action'))
-      await assert.rejects(fixture.ui.surfaces.accept(source, 'set_state', {key: 'escape'}, 'ungranted'), /not granted/)
+      await assert.rejects(fixture.ui.surfaces.accept(source, "machine.state.write", {key: 'escape'}, 'ungranted'), /not granted/)
       assert.deepEqual((await fixture.machine.state!.get('user', 'ui-notes')).value, [kind === 'a2ui' ? input : 'retained original'])
       assert.equal(fixture.machine.executions.length, before + 1)
       if (kind === 'mcp-app') {

@@ -13,9 +13,9 @@ const directory = mkdtempSync(join(tmpdir(), 'berry-presentation-ui-'))
 console.log(`UI foundation acceptance: ${directory}`)
 const fixture = await presentationFixture()
 const published = await fixture.publish()
-const interfaceRoot = await fixture.machine.prepare(buildComposition(fixture.sources, 'save', ['read_notes'], ['get_state', 'set_state'], [],
+const interfaceRoot = await fixture.machine.prepare(buildComposition(fixture.sources, 'save', ['read_notes'], ["machine.state.read", "machine.state.write"], [],
   [{uri: 'file:///index.html', mimeType: 'text/html', blob: Buffer.from(html).toString('base64')}],
-  [{name: 'notes', title: 'Packaged notes', fallback: 'Notes from an installed interface.', format: 'html', index: 'file:///index.html', entry: 'save', actions: fixture.configuration.actions.map(({root,...action})=>action)}]), ['get_state', 'set_state'])
+  [{name: 'notes', title: 'Packaged notes', fallback: 'Notes from an installed interface.', format: 'html', index: 'file:///index.html', entry: 'save', actions: fixture.configuration.actions.map(({root,...action})=>action)}]), ["machine.state.read", "machine.state.write"])
 await fixture.machine.selectInstallation('notes', 0, interfaceRoot)
 const {serveAssets} = await import(new URL('../clients/desktop/assets.mjs', import.meta.url).href)
 const assets = await serveAssets(resolve('clients/app/dist'), 0)

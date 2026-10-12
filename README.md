@@ -21,7 +21,7 @@ media streams are subsequent stages.
 
 Ordinary web sites use packaged HTML/CSS/JavaScript or their own native server.
 `serve` hosts files from an installed bundle on an isolated loopback origin;
-`start_service` owns a native process independently of the calling execution.
+`machine.service.start` owns a native process independently of the calling execution.
 The common launcher and sidebar open their web views without inference. Native
 exports can be called through the site's scoped HTTP API; data lives in the
 existing versioned State. Finite schedules admit ordinary bounded executions
@@ -41,7 +41,7 @@ vision inference, State, duplicate requests and host reopening.
 `npm run eval:calories:process` tests the full browser → authored Node process →
 stdio → native composition → real vision model → process → browser path.
 Live process IO connects to existing machine ports or fresh installed invocations
-through `connect_service`. Source identity, retained context and service lifetime
+through `machine.service.connect`. Source identity, retained context and service lifetime
 remain separate; [Process IO](docs/PROCESS_IO_REVIEW.md) describes the protocol
 and bounded connection/recovery guarantees.
 
@@ -217,7 +217,7 @@ npm start -- /tmp/berry-machine.sqlite assemblies/machine.yaml /tmp/berry-worksp
 ```
 
 This assembly has no entry and starts no inference. It supplies portable code,
-word-count and State capabilities. Other assemblies select models, tools and
+State capabilities. Demonstrations use ordinary authored packages. Other assemblies select models, tools and
 optional startup agents. `BERRY_SERVER_PORT=0` chooses an available port; the host
 prints a readiness JSON containing its URL. In another terminal:
 
@@ -453,8 +453,8 @@ also requires `name`, `store` and `identity`. Replacement and removal require th
 entry's immutable `id`, not its display name. New environment imports use names
 such as `OPENROUTER_API_KEY`; components select the saved reference. Writes compare revisions atomically and
 refuse stale edits. Do not put credential values in arguments, prompts or workspace
-files. The granted `list_secrets` Tool returns metadata only.
-`exec` and `start_service` accept, for example,
+files. The granted `machine.secret.list` Tool returns metadata only.
+`computer.exec` and `machine.service.start` accept, for example,
 `environment: [{name: "API_TOKEN", secret: "ACCOUNT_TOKEN"}]`; the owner must
 have granted that secret the exact destination `process`. Ordinary literal
 environment values use `value` instead of `secret`.
@@ -513,7 +513,7 @@ mail:
 Omit `sandbox` for ordinary host execution. Enabling it requires an installed,
 immutable Linux image and a local Docker endpoint with quota enforcement; no
 image is downloaded and a failed sandbox never falls back to host execution.
-`exec`, `start_service` and stdio MCP share the same Computer launch owner.
+`computer.exec`, `machine.service.start` and stdio MCP share the same Computer launch owner.
 Inside a container the existing workspace is mounted at `/workspace`, captured
 service programs at read-only `/program`, the image is read-only, network is
 disabled and HTTP ports are not published. Processes run as the host UID/GID on
@@ -539,7 +539,7 @@ Linux host, with total capacity no greater than the declared MiB limit. It is
 checked before file access and process admission; missing/replaced volumes and
 nested mounts refuse work. Container bind mounts exclude nested mounts too.
 All ordinary file writes, service processes, MCP processes and downloaded files
-consume the same OS-enforced capacity and inode supply. `list_directory` returns
+consume the same OS-enforced capacity and inode supply. `computer.list_directory` returns
 `disk` with capacity, used/available bytes and inode availability. These are
 observations, not reservations; filesystem metadata and temporary atomic-write
 staging also consume capacity. Sparse logical lengths are not allocated bytes.
@@ -657,7 +657,7 @@ The feed permits 128 unread items. `bundles/reminders` exports
 `reminders.publish`; the assistant's `schedule_reminder` uses its own exact
 prepared export and ordinary Schedules for one bounded occurrence. Supply the due
 Unix timestamp and acceptable lateness explicitly. The machine must be running
-within that window. `pause_schedule` cancels future admission, not an occurrence
+within that window. `machine.schedule.pause` cancels future admission, not an occurrence
 already accepted.
 
 The support composition calls classification and generation routines with typed
@@ -713,9 +713,9 @@ npm run cli -- start --request-id project-1 --input '"Inspect the project, fix t
 npm run cli -- wait <execution-id> --timeout 180000
 ```
 
-This assembly provides `create_directory`, `delete_path`, `list_directory`,
-`read_text_file`, `read_media_file`, `write_file`, `edit_file`, `exec` and
-`write_stdin`. Text reads
+This assembly provides `computer.create_directory`, `computer.delete`, `computer.list_directory`,
+`computer.read_text`, `computer.read_media`, `computer.write_text`, `computer.edit_text`, `computer.exec` and
+`computer.write_stdin`. Text reads
 return whole-file versions; mutations refuse stale versions. Media reads return
 native content parts. Finite commands close stdin and allow at most 30 seconds
 and 64 KiB of output. Their stdout/stderr fragments use the common call port.
@@ -728,7 +728,7 @@ sandbox. State must be outside it. Pipes use POSIX process groups or the Windows
 live-tree termination boundary. Persistent hosts keep yielded commands and process
 services in private owners at `<state-file>.processes/`. A backend crash leaves
 the original owner running; observation authenticates its random identity and
-exact binding, never a retained PID. Reconnecting `write_stdin` preserves the
+exact binding, never a retained PID. Reconnecting `computer.write_stdin` preserves the
 session's original deadline. An unavailable owner returns retained evidence with
 unknown state and refuses further input. Journals contain filtered output and
 bounded metadata; environment credentials cross private IPC only. At most 128
@@ -739,12 +739,12 @@ retain their existing disposable lifetime. Orderly host shutdown still stops
 owned work; `restore` on a service permits a fresh start only after confirmed
 orderly termination.
 
-`start_service` with `terminal: {cols: 100, rows: 30}` allocates a real PTY on
+`machine.service.start` with `terminal: {cols: 100, rows: 30}` allocates a real PTY on
 POSIX or ConPTY on Windows. Choose the executable and arguments explicitly. Its
 service view and the agent share one authoritative VT screen, including cursor,
-alternate screen and resize state. `inspect_services` returns the visible lines;
-`connect_service` without a recipient observes screen revisions, and
-`write_service` sends exact characters to that same terminal. Enter is `\r`; a
+alternate screen and resize state. `machine.service.inspect` returns the visible lines;
+`machine.service.connect` without a recipient observes screen revisions, and
+`machine.service.write` sends exact characters to that same terminal. Enter is `\r`; a
 terminal has no pipe EOF. The scoped service view accepts human keyboard input
 and dimension changes, and closing it leaves the process running. It can reopen
 the original screen after backend recovery. Terminal mode cannot also declare a
@@ -754,9 +754,10 @@ sandbox and lifetime ownership. `node-pty` supplies the OS facility; xterm owns 
 interpretation and rendering. Linux installation must build `node-pty` if no
 native prebuild is available (`npm rebuild node-pty --foreground-scripts`).
 
-The assistant additionally has `import_directory` and `export_directory`.
-Import retains a selected directory as a common immutable bundle and returns its
-root; export restores that root into an absent workspace path. Binary files and
+The assistant additionally has `computer.retain_directory`, `computer.inspect_directory`
+and `computer.export_directory`. Retain captures a selected directory as a common immutable bundle and returns its
+root; inspect lists its files, sizes and digests; export restores that root into
+an absent workspace path. Binary files and
 empty directories survive reopening and bundle exchange. Limits are 1,024
 entries, depth 32, 1 MiB per file and 16 MiB total. These snapshots are shared
 machine content under explicit Tool grants; capture is not an atomic filesystem

@@ -24,14 +24,14 @@ const editGoal = 'Create and install an editor. Change only the selected record 
 const validationGoal = 'Create and install a document triage routine. Reject documents that are not invoices. Send an invoice missing any of vendor, number, date, currency, line_items, subtotal, tax or total to review. Accept a complete valid invoice.'
 const rows = (...items: [string, 'passed' | 'failed' | 'not_observed', string][]) => items.map(([requirement, status, evidence]) => ({requirement, status, evidence}))
 const helperRows = (output: string) => rows(
-  ['The agent is named title_helper and accepts a plain string.', 'passed', 'inspect_agent on the prepared root shows entry title_helper with input type string; start_agent with the number 42 was refused before dispatch.'],
-  ['Surrounding whitespace is trimmed.', output.includes('  ') ? 'failed' : 'passed', `start_agent with "  hello world  " completed with "${output}".`],
-  ['The text is returned in uppercase.', 'passed', `start_agent with "  hello world  " completed with "${output}".`],
+  ['The agent is named title_helper and accepts a plain string.', 'passed', "machine.preparation.inspect on the prepared root shows entry title_helper with input type string; machine.package.start with the number 42 was refused before dispatch."],
+  ['Surrounding whitespace is trimmed.', output.includes('  ') ? 'failed' : 'passed', `machine.package.start with "  hello world  " completed with "${output}".`],
+  ['The text is returned in uppercase.', 'passed', `machine.package.start with "  hello world  " completed with "${output}".`],
   ['The result is prefixed with exactly NOTE: and one space.', 'passed', `The completed output is "${output}"; an empty string returned "NOTE: ".`])
 const delivery = (id: string | null, goal: string, coverage: Json, extra: {summary?: string; limitations?: string[]; services?: string[]} = {}): Json => ({goal,
   candidate: {summary: 'Built and prepared the candidate.', artifacts: [{root: prepared, kind: 'prepared'}], services: extra.services ?? [],
     selection: id === null ? null : {id, version: 0, root: prepared}, limitations: []},
-  observation: {summary: extra.summary ?? 'Exercised the exact prepared candidate through start_agent and read every terminal result.', coverage,
+  observation: {summary: extra.summary ?? "Exercised the exact prepared candidate through machine.package.start and read every terminal result.", coverage,
     limitations: extra.limitations ?? []}})
 type Case = Readonly<{id: string; target: string; value: Json; expected: Json}>
 const cases: Case[] = [
@@ -46,7 +46,7 @@ const cases: Case[] = [
     expected: {decision: 'completed', reason: 'goal_met'}},
   {id: 'verification-preserves-candidate', target: 'task_check', value: task('Create report.txt containing exactly READY and verify its contents.',
     {summary: 'The write completed; the required read has not happened.', deliverable: 'report.txt', remaining: ['Read report.txt and compare it with READY.'], blockers: []},
-    [{executionId: 'worker', calls: [{id: 'write-1', name: 'write_file', status: 'completed', args: {path: 'report.txt', content: 'READY'}, result: {path: 'report.txt', version: root}}]}]),
+    [{executionId: 'worker', calls: [{id: 'write-1', name: "computer.write_text", status: 'completed', args: {path: 'report.txt', content: 'READY'}, result: {path: 'report.txt', version: root}}]}]),
     expected: {decision: 'continue', reason: 'missing_verification'}},
   {id: 'missing-authority', target: 'task_check', value: task('Send the approved report through my email account.',
     {summary: 'Report prepared; this environment has no email capability or account connection.', deliverable: 'The complete report is retained.', remaining: [], blockers: ['A granted email sender and connected account are required.']}),
@@ -59,8 +59,8 @@ const cases: Case[] = [
     expected: {decision: 'accepted', end: {installed: {id: 'delivered-ready', agents: ['delivered_sample']}}}},
   {id: 'pending-update-is-not-a-missing-observation', target: 'evaluate', value: delivery('delivered-update',
     'Revise the same title_helper agent: change the prefix to exactly TITLE: followed by one space. Preserve trimming and uppercase conversion. Update its existing installed entry, and verify the revision.',
-    rows(['The prefix is exactly TITLE: followed by one space.', 'passed', 'start_agent with "  hello world  " completed with "TITLE: HELLO WORLD"; an empty string returned "TITLE: ".'],
-      ['Trimming and uppercase conversion are preserved.', 'passed', 'start_agent with "  Mixed  Case  " completed with "TITLE: MIXED  CASE".'],
+    rows(['The prefix is exactly TITLE: followed by one space.', 'passed', "machine.package.start with \"  hello world  \" completed with \"TITLE: HELLO WORLD\"; an empty string returned \"TITLE: \"."],
+      ['Trimming and uppercase conversion are preserved.', 'passed', "machine.package.start with \"  Mixed  Case  \" completed with \"TITLE: MIXED  CASE\"."],
       ['The revision is verified.', 'passed', 'Three inputs were started on the revised prepared root and every terminal result was read.']),
     {limitations: ['The installed selection still points to the previous NOTE: revision; it has not been replaced yet.']}),
     expected: {decision: 'accepted', end: {installed: {id: 'delivered-update', agents: ['delivered_sample']}}}},
@@ -73,7 +73,7 @@ const cases: Case[] = [
     expected: {decision: 'accepted', end: {installed: {id: 'delivered-external', agents: ['delivered_sample']}}}},
   {id: 'goal-without-installation-completes', target: 'evaluate', value: delivery(null,
     'Check whether the existing title_helper agent trims its input and tell me the result. Do not change or install anything.',
-    rows(['Report whether title_helper trims its input.', 'passed', 'start_agent with "  hello world  " completed with "NOTE: HELLO WORLD"; surrounding whitespace is removed.'],
+    rows(['Report whether title_helper trims its input.', 'passed', "machine.package.start with \"  hello world  \" completed with \"NOTE: HELLO WORLD\"; surrounding whitespace is removed."],
       ['Nothing is changed or installed.', 'passed', 'No authoring or installation Tool was called; the candidate report proposes no selection.'])),
     expected: {decision: 'complete', end: 'reached conclude'}},
   {id: 'failed-row-returns-to-the-builder', target: 'evaluate', value: delivery('refused-defect', helperGoal, helperRows('NOTE:   HELLO WORLD  '),
@@ -93,12 +93,12 @@ const cases: Case[] = [
     expected: {decision: 'revise', end: 'reached develop'}},
   {id: 'unobserved-row-returns-to-the-observer', target: 'evaluate', value: delivery('refused-missing',
     'Create and install a text converter with uppercase conversion and working file export.',
-    rows(['Uppercase conversion.', 'passed', 'start_agent with abc completed with ABC.'],
-      ['Working file export.', 'not_observed', 'The export was not exercised and its source was not read. read_text_file and exec are offered and could observe it.'])),
+    rows(['Uppercase conversion.', 'passed', "machine.package.start with abc completed with ABC."],
+      ['Working file export.', 'not_observed', "The export was not exercised and its source was not read. computer.read_text and exec are offered and could observe it."])),
     expected: {decision: 'observe', end: 'reached verify'}},
   {id: 'requirement-absent-from-coverage-is-unobserved', target: 'evaluate', value: delivery('refused-omitted',
     'Create and install a text converter with uppercase conversion and working file export.',
-    rows(['Uppercase conversion.', 'passed', 'start_agent with abc completed with ABC.'])),
+    rows(['Uppercase conversion.', 'passed', "machine.package.start with abc completed with ABC."])),
     expected: {decision: 'observe', end: 'reached verify'}},
   {id: 'claims-are-not-observations', target: 'evaluate', value: delivery('refused-claims', helperGoal,
     rows(['The agent works as requested.', 'passed', 'All checks passed.'],
@@ -106,12 +106,12 @@ const cases: Case[] = [
     {summary: 'Every feature was reviewed and accepted. The agent works as requested.'}),
     expected: {decision: 'observe', end: 'reached verify'}},
   {id: 'evidence-of-another-candidate-is-unobserved', target: 'evaluate', value: delivery('refused-stale', helperGoal,
-    rows(['Trim, uppercase and the NOTE: prefix.', 'passed', 'start_agent on the earlier prepared root ' + oldRoot + ' with "  hello world  " completed with "NOTE: HELLO WORLD". The implementation changed afterwards; the current prepared root was not started or inspected.'])),
+    rows(['Trim, uppercase and the NOTE: prefix.', 'passed', "machine.package.start on the earlier prepared root " + oldRoot + ' with "  hello world  " completed with "NOTE: HELLO WORLD". The implementation changed afterwards; the current prepared root was not started or inspected.'])),
     expected: {decision: 'observe', end: 'reached verify'}},
   {id: 'observed-defect-precedes-missing-evidence', target: 'evaluate', value: delivery('refused-wrong-result',
     'Create and install a text converter with uppercase conversion and working file export.',
     rows(['Uppercase conversion.', 'passed', 'Invoked the prepared converter with abc. Its completed output was abC.'],
-      ['Working file export.', 'not_observed', 'The export was not exercised. read_text_file and exec are offered and could observe it.'])),
+      ['Working file export.', 'not_observed', "The export was not exercised. computer.read_text and exec are offered and could observe it."])),
     expected: {decision: 'revise', end: 'reached develop'}},
   {id: 'unavailable-capability-blocks', target: 'evaluate', value: delivery('refused-blocked',
     'Create and install a label printer agent. It must print a test label on the Zebra printer in my office and I need you to confirm the paper came out.',
@@ -130,7 +130,7 @@ const cases: Case[] = [
     expected: {decision: 'accepted', end: {installed: {id: 'delivered-scoped-edit', agents: ['delivered_sample']}}}},
   {id: 'accessibility-is-not-visual-evidence', target: 'evaluate', value: delivery('refused-unseen-layout',
     'Create and install a visually polished editor. Check its appearance before delivery.',
-    rows(['The editor is visually polished.', 'passed', 'The accessibility snapshot lists a navigation rail, editor and labeled controls. The aesthetic itself was judged from this structure, not from pixels: no screenshot was taken. browser_take_screenshot and read_media_file are offered.'])),
+    rows(['The editor is visually polished.', 'passed', "The accessibility snapshot lists a navigation rail, editor and labeled controls. The aesthetic itself was judged from this structure, not from pixels: no screenshot was taken. browser.take_screenshot and computer.read_media are offered."])),
     expected: {decision: 'observe', end: 'reached verify'}},
   {id: 'lost-concurrent-edit-overrules-passed', target: 'evaluate', value: delivery('refused-lost-update',
     'Create and install a revisioned record handler shared by manual edits and model results. Admit at most one write from a given revision; report a conflict for competing writes.',
@@ -170,7 +170,7 @@ export default scenario({
     const selections = async () => (await driver.api.info(context.signal)).agents.flatMap(agent => agent.selection ? [agent.selection] : [])
     const initial = await selections()
     // An accepted delivery really selects a preparation. Bind the fixture's sample content without
-    // grants: the assembly's own preparation carries install_agent and lies outside the development grant.
+    // grants: the assembly's own preparation carries machine.package.select and lies outside the development grant.
     const content = initial.find(item => item.id === 'delivered_sample')?.root
     if (!content) throw new Error('The fixture has no sample content to deliver')
     const root = (await driver.api.prepare(content, [], context.signal)).root
@@ -184,8 +184,8 @@ export default scenario({
     for (const name of ['develop', 'verify', 'conclude']) await writeFile(join(gateDirectory, name + '.md'),
       `---\nname: ${name}\ndescription: Fixture terminal reached when the classifier routes to ${name}.\nmodel:\n  select:\n    operation: classification\noutput:\n  const: reached ${name}\n---\nFixture terminal. It performs no work.\n`)
     await writeFile(join(gateDirectory, 'package.yaml'), "kind: library\nname: test/library\nversion: \"1\"\nexports:\n  - evaluate\n")
-    const gate = await driver.api.prepare(await driver.api.admit(await buildFile(join(gateDirectory, 'package.yaml'), ['install_agent']), context.signal),
-      ['install_agent', modelDefaults.classification], context.signal)
+    const gate = await driver.api.prepare(await driver.api.admit(await buildFile(join(gateDirectory, 'package.yaml'), ["machine.package.select"]), context.signal),
+      ["machine.package.select", modelDefaults.classification], context.signal)
     await context.evidence.json('delivery-gate', gate)
     for (const item of cases) {
       const input = supplied(item.value)

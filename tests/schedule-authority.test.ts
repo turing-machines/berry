@@ -32,11 +32,11 @@ async function fixture(t: TestContext) {
   const open = () => compose(store, machine => {
     // The host deliberately has broader grants than a limited caller. They
     // cannot stand in for that caller's authority to schedule another agent.
-    hosting = new Hosting(machine, clock, [new HttpServiceDriver(machine, clock)], ['audit_effect', 'create_schedule', 'authorize_schedule'])
+    hosting = new Hosting(machine, clock, [new HttpServiceDriver(machine, clock)], ['audit_effect', "machine.schedule.create", "machine.schedule.authorize"])
     return [caller, narrow,
       {id: 'fixed-narrow', version: '1', definition: {name: 'narrow', description: 'Narrow before delegation'},
         step: ({input}) => ({state: null, consume: [], calls: [], result: {status: 'completed', content: null},
-          next: {target: 'caller', args: input ?? null, permissions: ['create_schedule', 'route', 'host_route']}})},
+          next: {target: 'caller', args: input ?? null, permissions: ["machine.schedule.create", 'route', 'host_route']}})},
       {id: 'advance', version: '1', definition: {name: 'advance', description: 'Delegate before narrowing'},
         step: ({input, calls, results}) => !calls.length
           ? {state: null, consume: [], calls: [input as {target: string; args: Json}]}
@@ -76,11 +76,11 @@ async function fixture(t: TestContext) {
 
 test('transfer removes direct, scheduled and recipient delegation authority at the same admitted position', async t => {
   const f = await fixture(t)
-  const permissions = ['caller', 'audit_effect', 'create_schedule', 'route', 'host_route']
+  const permissions = ['caller', 'audit_effect', "machine.schedule.create", 'route', 'host_route']
   const direct = await f.call('audit_effect', {}, permissions, 'fixed-narrow')
   assert.equal(direct.outcome.status, 'failed')
   const recipient = {root: f.root, entry: 'work', limits: f.configuration.limits}
-  const scheduled = await f.call('create_schedule', f.configuration, permissions, 'fixed-narrow')
+  const scheduled = await f.call("machine.schedule.create", f.configuration, permissions, 'fixed-narrow')
   await t.test('scheduled authority', () => {
     assert.match(JSON.stringify(scheduled.outcome), /Recipient exceeds caller resource grants: audit_effect/)
   })
@@ -99,7 +99,7 @@ test('transfer removes direct, scheduled and recipient delegation authority at t
 
 test('later transfer cannot revoke the frozen authority of an already admitted schedule', async t => {
   const f = await fixture(t)
-  const accepted = await f.call('create_schedule', f.configuration, ['create_schedule', 'audit_effect', 'done'], 'advance')
+  const accepted = await f.call("machine.schedule.create", f.configuration, ["machine.schedule.create", 'audit_effect', 'done'], 'advance')
   assert.equal(accepted.outcome.status, 'completed')
   assert.deepEqual(f.machine.inspect(accepted.id).position?.permissions, [])
   const call = f.machine.inspect(accepted.id).calls[0]!
@@ -115,13 +115,13 @@ test('later transfer cannot revoke the frozen authority of an already admitted s
 
 test('a schedule cannot acquire a recipient grant absent from its caller even when the host permits it', async t => {
   const f = await fixture(t)
-  const direct = await f.call('audit_effect', {}, ['create_schedule'])
+  const direct = await f.call('audit_effect', {}, ["machine.schedule.create"])
   assert.equal(direct.outcome.status, 'failed')
-  const refused = await f.call('create_schedule', f.configuration, ['create_schedule'])
+  const refused = await f.call("machine.schedule.create", f.configuration, ["machine.schedule.create"])
   assert.match(JSON.stringify(refused.outcome), /Recipient exceeds caller resource grants: audit_effect/)
   assert.deepEqual((await f.hosting.schedules.read() as {items: Json[]}).items, [])
   assert.equal(f.effects, 0)
-  const accepted = await f.call('create_schedule', f.configuration, ['create_schedule', 'audit_effect'])
+  const accepted = await f.call("machine.schedule.create", f.configuration, ["machine.schedule.create", 'audit_effect'])
   assert.equal(accepted.outcome.status, 'completed')
   const record = accepted.outcome.content as {authority: {source: {kind: string; call: string}; permissions: string[]}}
   assert.equal(record.authority.source.kind, 'call')
@@ -136,13 +136,13 @@ test('a schedule cannot acquire a recipient grant absent from its caller even wh
 
 test('transfer narrowing applies equally to direct work and scheduled delegation across restart', async t => {
   const f = await fixture(t)
-  const permissions = ['audit_effect', 'create_schedule']
-  assert.equal((await f.call('audit_effect', {}, permissions, ['create_schedule'])).outcome.status, 'failed')
-  const refused = await f.call('create_schedule', f.configuration, permissions, ['create_schedule'])
+  const permissions = ['audit_effect', "machine.schedule.create"]
+  assert.equal((await f.call('audit_effect', {}, permissions, ["machine.schedule.create"])).outcome.status, 'failed')
+  const refused = await f.call("machine.schedule.create", f.configuration, permissions, ["machine.schedule.create"])
   assert.match(JSON.stringify(refused.outcome), /Recipient exceeds caller resource grants: audit_effect/)
   const original = f.machine.inspect(refused.id)
   assert.ok(original.permissions.includes('audit_effect'))
-  assert.deepEqual(original.position?.permissions, ['create_schedule'])
+  assert.deepEqual(original.position?.permissions, ["machine.schedule.create"])
   await f.reopen()
   await f.hosting.schedules.tick()
   assert.equal(f.effects, 0)
@@ -152,7 +152,7 @@ test('transfer narrowing applies equally to direct work and scheduled delegation
 
 test('legacy authority gaps preserve accepted receipts and require explicit authorization for future occurrences', async t => {
   const f = await fixture(t)
-  const accepted = await f.call('create_schedule', f.configuration, ['create_schedule', 'audit_effect'])
+  const accepted = await f.call("machine.schedule.create", f.configuration, ["machine.schedule.create", 'audit_effect'])
   const id = (accepted.outcome.content as {id: string}).id
   await f.hosting.schedules.tick()
   const work = f.machine.executions.find(item => item.requestId?.startsWith('schedule:'))!
@@ -170,10 +170,10 @@ test('legacy authority gaps preserve accepted receipts and require explicit auth
   assert.equal(stopped.status, 'failed')
   assert.match(stopped.reason, /no retained invocation authority/)
   const before = await f.machine.state!.get('machine.schedules', 'entries')
-  const refused = await f.call('authorize_schedule', {id}, ['authorize_schedule'])
+  const refused = await f.call("machine.schedule.authorize", {id}, ["machine.schedule.authorize"])
   assert.match(JSON.stringify(refused.outcome), /Recipient exceeds caller resource grants/)
   assert.deepEqual(await f.machine.state!.get('machine.schedules', 'entries'), before)
-  const restored = await f.call('authorize_schedule', {id}, ['authorize_schedule', 'audit_effect'])
+  const restored = await f.call("machine.schedule.authorize", {id}, ["machine.schedule.authorize", 'audit_effect'])
   assert.equal(restored.outcome.status, 'completed')
   await f.hosting.schedules.tick()
   const occurrences = f.machine.executions.filter(item => item.requestId?.startsWith('schedule:'))

@@ -17,7 +17,7 @@ export async function request(path, input) {
   return response.json()
 }
 
-export async function snapshot(installation = 'C:/Berry') {
+export async function snapshot(installation = 'C:/Berry', historyOutput) {
   const data = {at: new Date().toISOString(), artifact: 'sha256:' + createHash('sha256')
     .update(await readFile(join(installation, '.berry-desktop-files.json'))).digest('hex')}
   for (const path of ['/machine', '/instances?limit=128', '/resources/components', '/resources/secrets',
@@ -33,6 +33,7 @@ export async function snapshot(installation = 'C:/Berry') {
     'machine/control/bindings.ts', 'adapters/clock/system.ts', 'machine/control/execution.ts', 'machine/memory/value.ts',
     'machine/history/state.ts'].map(load))
   const bytes = Buffer.from(JSON.stringify(await request('/bundles?bytes=134217728&values=200000')))
+  if (historyOutput) await writeFile(historyOutput, bytes, {flag: 'wx', mode: 0o600})
   const store = await BundleStore.open((async function* () {yield bytes})(), {bytes: 134217728, values: 200000})
   const history = await History.open(store, () => {throw Error('Expected existing History')})
   const control = await Control.open(history, new Bindings([]), new SystemClock(), 1)
@@ -89,9 +90,9 @@ export function requireQuiescent(data) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [output, ...extra] = process.argv.slice(2)
-  if (!output || extra.length) throw Error('Usage: desktop-observe.mjs <new-private-receipt.json>')
-  const data = await snapshot()
+  const [output, historyOutput, ...extra] = process.argv.slice(2)
+  if (!output || extra.length) throw Error('Usage: desktop-observe.mjs <new-private-receipt.json> [<new-private-history.bundle>]')
+  const data = await snapshot('C:/Berry', historyOutput)
   await writeFile(output, JSON.stringify(data, null, 2), {flag: 'wx', mode: 0o600})
   console.log(JSON.stringify({at: data.at, artifact: data.artifact, revision: data.global.revision,
     waitingInstances: data.global.executions.length, unresolvedCalls: data.global.unresolvedCalls,

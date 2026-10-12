@@ -15,6 +15,7 @@ import type {Binding} from '../machine/control/step.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {evaluator} from '../adapters/code/evaluate.ts'
 import {ControlledGeneration} from './fixtures/model-resource.ts'
+import {contentToolName} from '../native/content.ts'
 
 for (const mode of ['continue', 'denied-production', 'denied-loading'])
 test(`Video Studio separates exact restoration from generation: ${mode}`, {timeout: 45000}, async t => {
@@ -47,7 +48,7 @@ test(`Video Studio separates exact restoration from generation: ${mode}`, {timeo
       value: ref => machine.value(ref), describeState: view => machine.describeState(view)}),
       machineTool(machine, {host: {platform: 'linux', architecture: 'x64', mode: 'local'}, environment: new Map(),
         components: async () => [], observations: () => [], harnesses: async () => undefined, now: () => Date.now()}),
-      ...['plan_film', 'video_studio', 'replace_pending_image', 'inspect_project', 'inspect_file', 'revise_shot', 'open_review', 'read_file'].map(name => ({
+      ...['plan_film', 'video_studio', 'replace_pending_image', 'inspect_project', 'files.read', 'revise_shot', 'open_review'].map(name => ({
         id: name, version: 'controlled', tool: {definition: {name, description: 'Observed effect'}, execute: async () => {
           effects.push(name); return {isError: false, content: {observed: name}}
         }},
@@ -67,7 +68,7 @@ test(`Video Studio separates exact restoration from generation: ${mode}`, {timeo
   }
   await until(() => machine.inspect(id).waitingInput)
   // operation is after a large original project: the bounded configuration
-  // preview cannot authorize this decision. Only get_context has the full input.
+  // preview cannot authorize this decision. Only machine.context.read has the full input.
   const project = {format: 'video-studio/2', brief: 'Preserve every original detail. '.repeat(1200), seconds: 6, visualMode: 'text_to_video',
     plan: {title: 'Original', style: 'Night', character: 'Light', music: 'Instrumental', shots: [{seconds: 6, image: 'Street', motion: 'Pan', caption: 'Night'}]},
     shots: [], edits: [], reviews: []}
@@ -80,7 +81,8 @@ test(`Video Studio separates exact restoration from generation: ${mode}`, {timeo
   assert.deepEqual(effects, [])
   assert.ok(selected.every(id => id === 'restricted'), 'Restoration selects the mask-capable role before generation')
   for (const request of requests) {
-    assert.deepEqual(request.toolChoice, {type: 'allowed_tools', tools: ['get_machine', 'inspect_project', 'inspect_file', 'restore_project', 'open_review']})
+    assert.deepEqual(request.toolChoice, {type: 'allowed_tools', tools: [contentToolName(machine.targets.find(target => target.id === 'machine.catalog.read')!), 'inspect_project',
+      contentToolName(machine.targets.find(target => target.id === 'files.read')!), 'restore_project', 'open_review']})
     assert.ok(request.tools.some(tool => tool.name === 'video_studio'), 'The original definitions remain present')
   }
   if (mode !== 'continue') {
