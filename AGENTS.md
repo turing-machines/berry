@@ -1,3 +1,26 @@
+Feed visual repair delivery (2026-10-12): inline catalog documents grow with
+content and no longer expose a separate root scrollbar (including card 02).
+Canonical Media renders SVG as images and fits video to its viewer. Bound form
+state is restored through existing catalog drafts; host-queued acknowledgements
+survive virtual row disposal without replaying actions or editing publications.
+Authored HTML strings declare UTF-8. Known ResizeObserver deferrals have a bounded
+client.layout warning category; actual browser exceptions retain error severity.
+Final source 2183e981 / capture 4d54be6c passes both typechecks, architecture,
+60 selected tests and five actual packaged Windows journeys. All five logs have
+zero client.failure / UnknownError; the 255 resize notifications remain visible.
+Original qualification-24 SIGSEGV is retained; unchanged-source canonical resume
+passes, without a full-platform or native-crash-repair claim. Actual desktop
+d94316ca13ecde01ae5c44c50442e89bf9086d5d588a2e6bf66fe414c0878059 is rebuilt,
+installed and verified running (desktop 31792), retaining the intervening social
+auth release 2f1db8d1. Three reviewed same-package catalog refreshes preserve both
+public instance IDs, 106/106/29 grants, connections, configuration and exact Usage.
+All 4,739 original History values and 18 preparations remain; revision 26357 has
+21 preparations. No Reset or paid inference. Final fake showcase (desktop 35976,
+profile BerryDemos/feed-visual-final-2026-10-12) is left open on card 02 using the
+same final artifact, with 38 catalog types and 16 publications. The 21-frame final
+visual audit, screenshots, original failures and preservation evidence are in
+artifacts/streaming-ui-2026-10-12/visual-repair.json and verified.json.
+
 Access and retained-history delivery (2026-10-12): permission continuations append
 to the same mounted conversation; Activity reads its original root's full chain.
 Superseded JSON-render publications expose their exact captured documents as inert

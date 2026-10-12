@@ -11,6 +11,9 @@ const {chromium, expect} = createRequire(resolve('clients/app/package.json'))('@
 const browser = await chromium.connectOverCDP(`http://127.0.0.1:${ready.debugPort}`)
 const page = browser.contexts()[0].pages().find(page => page.url() === ready.windowURL)
 assert.ok(page)
+// Keep the user's system theme when attaching to an already open desktop.
+await page.emulateMedia({colorScheme: null})
+await page.bringToFront()
 await mkdir(output)
 const feed = page.getByTestId('conversation-history'), evidence = {errors: []}
 page.on('pageerror', error => evidence.errors.push(error.message))
