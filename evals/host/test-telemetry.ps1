@@ -18,6 +18,33 @@ $entered=New-Object Threading.ManualResetEvent($false)
 $worker=[PowerShell]::Create(); $writing=$null; $count=0
 function Assert($ok,$message){if(-not $ok){throw $message};$script:count++}
 try {
+ # Execute the collector's original heartbeat read. A host can publish between
+ # the start of a sample and this read; it must not look like a future heartbeat.
+ $heartbeat=$ast.FindAll({param($a)
+  $a -is [Management.Automation.Language.TryStatementAst] -and
+  $a.Body.Statements.Count -gt 0 -and
+  $a.Body.Statements[0] -is [Management.Automation.Language.AssignmentStatementAst] -and
+  $a.Body.Statements[0].Left.Extent.Text -eq '$candidate'
+ },$true)
+ Assert ($heartbeat.Count -eq 1) 'Missing original heartbeat reader'
+ function ObserveHeartbeat($mode) {
+  $now=[DateTimeOffset]::UtcNow;$hostState=$null
+  $limits=@{lifecycle=@{heartbeatSeconds=6}}
+  function Get-Content {
+   Start-Sleep -Milliseconds 25
+   if($mode -eq 'unreadable'){throw 'Unavailable heartbeat'}
+   $stamp=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+   if($mode -eq 'stale'){$stamp-=7000}
+   if($mode -eq 'future'){$stamp+=7000}
+   @{unixMs=$stamp;stopped=($mode -eq 'stopped');session='live-host'}|ConvertTo-Json -Compress
+  }
+  Invoke-Expression $heartbeat[0].Extent.Text
+  return $hostState
+ }
+ Assert ((ObserveHeartbeat 'fresh').session -eq 'live-host') 'Concurrent fresh heartbeat ended the collector'
+ foreach($mode in @('stale','future','stopped','unreadable')) {
+  Assert ($null -eq (ObserveHeartbeat $mode)) ('Invalid heartbeat was accepted: '+$mode)
+ }
  $policyPath=Join-Path (Split-Path $Source) 'limits.json'
  # Block the real diagnostics function at its process census. Sensor publication
  # and the bounded handoff must remain live throughout this stall.

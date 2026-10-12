@@ -120,7 +120,7 @@ try {
         $hostState = $null
         try {
             $candidate = Get-Content -Raw -LiteralPath (Join-Path $Directory 'host.json') | ConvertFrom-Json
-            $age = $now.ToUnixTimeMilliseconds() - [long]$candidate.unixMs
+            $age = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - [long]$candidate.unixMs
             if (-not $candidate.stopped -and $age -ge 0 -and $age -le $limits.lifecycle.heartbeatSeconds*1000) { $hostState = $candidate }
         } catch {}
         $widgetOpen = FreshWidget $now
