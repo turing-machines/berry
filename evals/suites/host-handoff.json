@@ -1,0 +1,20 @@
+{
+  "description": "Atomic idle admission and ordered Host cleanup, with account discovery independent of sign-in. Control races, recovery, HTTP authority, retained records and actual packaged lifecycle/account journeys; no paid inference or fleet activation.",
+  "tests": [
+    "tests/host-handoff.test.ts",
+    "tests/host-opening.test.ts",
+    "tests/host-channel-ownership.test.ts",
+    "tests/control.test.ts",
+    "tests/control-dispatch-lifetime.test.ts",
+    "tests/control-recovery.test.ts",
+    "tests/http-authority.test.ts",
+    "tests/ports-http.test.ts",
+    "tests/runtime-compatibility.test.ts",
+    "tests/cloud-account.test.ts"
+  ],
+  "cases": [
+    {"scenario": "evals/scenarios/host-handoff.ts"},
+    {"scenario": "evals/scenarios/cloud-account.ts"},
+    {"scenario": "evals/scenarios/desktop-smoke.ts"}
+  ]
+}

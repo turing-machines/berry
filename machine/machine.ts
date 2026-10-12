@@ -27,6 +27,7 @@ export class Machine {
   }
   get id(): string { return this.#control.machineId }
   get available(): boolean { return this.#control.available }
+  get quiescing(): boolean {return this.#control.quiescing}
   get revision(): number { return this.#control.revision }
   get generation(): number { return this.#control.generation }
   get executions() { return this.#control.executions }
@@ -143,6 +144,7 @@ export class Machine {
   }
   retainedConfiguration() {return this.#installations?.retainConfiguration() ?? Promise.resolve({entries: [], values: []})}
   close(finalize?: () => Promise<void>): Promise<void> { return this.#control.close(finalize) }
+  quiesce(generation: number): Promise<boolean> {return this.#control.quiesce(generation)}
   #installed(): Installations {
     if (!this.available || !this.#installations) throw new Error('Machine installation is unavailable')
     return this.#installations

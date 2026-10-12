@@ -39,15 +39,17 @@ export class Server {
   readonly #resourceSource: () => readonly HostChannel[]
   #resources: ReadonlyMap<string, HostChannel> = new Map()
   readonly #reset: (() => void) | undefined
+  readonly #stopWhenIdle: ((generation: number) => Promise<boolean>) | undefined
   #resetting = false
   #port: number | undefined
   #closing: Promise<void> | undefined
   #stopping = false
   #fault: unknown
 
-  constructor(machine: Machine, agents: Agents, configuration: Configuration, clock: Clock, resources: readonly HostChannel[] | (() => readonly HostChannel[]) = [], reset?: () => void, log = Logger.silent()) {
+  constructor(machine: Machine, agents: Agents, configuration: Configuration, clock: Clock, resources: readonly HostChannel[] | (() => readonly HostChannel[]) = [], reset?: () => void, log = Logger.silent(), stopWhenIdle?: (generation: number) => Promise<boolean>) {
     this.#log = log.scope('http').with({machineId: machine.id})
     this.#reset = reset
+    this.#stopWhenIdle = stopWhenIdle
     this.#resourceSource = typeof resources === 'function' ? resources : () => resources
     this.#readResources()
     if (!/^[\x21-\x7e]{32,256}$/.test(configuration.token)) throw new Error('Server requires a 32–256 character bearer token')
@@ -226,6 +228,13 @@ export class Server {
           ...(this.#agents.entry ? {entry: this.#agents.entry} : {}), agents: this.#agents.list(), pending: this.#agents.pending(),
           ...(this.#agents.home ? {home: this.#agents.home} : {}),
           ...(executionId === undefined ? {} : { executionId }) } satisfies MachineInfo)
+      } else if (resource === 'machine' && id === 'stop' && path.length === 2 && request.method === 'POST' && this.#stopWhenIdle) {
+        const input = object(await body(request), ['machineId', 'generation'])
+        if (input.machineId !== this.#machine.id || !Number.isSafeInteger(input.generation))
+          throw new HTTPError(409, 'Shutdown requires the original machine and generation')
+        lifetime.signal.throwIfAborted()
+        const accepted = await this.#operation(() => this.#stopWhenIdle!(input.generation as number))
+        json({machineId: this.#machine.id, generation: input.generation, accepted}, accepted ? 202 : 409)
       } else if (resource === 'targets' && path.length === 1 && request.method === 'GET') {
         json({items: this.#machine.targets})
       } else if (resource === 'files' && path.length === 1 && request.method === 'POST') {
@@ -483,7 +492,7 @@ export class Server {
         const status = !this.#machine.available ? 503 : error instanceof HTTPError ? error.status : 409
         json({ error: error instanceof HTTPError ? error.message : status === 503 ? 'Machine is unavailable; reopen to recover' : 'Machine rejected the operation' }, status)
       }
-      if (!this.#machine.available && !this.#stopping) this.#fail(new Error('Machine stopped after an uncertain operation'))
+      if (!this.#machine.available && !this.#machine.quiescing && !this.#stopping) this.#fail(new Error('Machine stopped after an uncertain operation'))
     } finally {
       clearTimeout(timeout)
       lifetime.abort()
