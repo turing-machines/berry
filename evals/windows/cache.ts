@@ -56,7 +56,11 @@ export function prepareCachedDesktop(source: string, root: string) {
           const target = join(temporary, file)
           mkdirSync(dirname(target), {recursive: true}); linkSync(current, target)
           reused[file] = expected
-        } catch (error) {if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error}
+        } catch (error) {
+          // A donor held by Windows may be readable but not linkable. It is a
+          // cache miss; deployment below copies and verifies the build's bytes.
+          if (!['ENOENT', 'EBUSY'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+        }
       }
       writeFileSync(join(temporary, receipt), JSON.stringify(reused))
     }
