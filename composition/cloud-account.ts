@@ -254,7 +254,8 @@ export class CloudAccount implements HostChannel, ModelProvider {
       context_length: profile.contextTokens, max_output_tokens: profile.outputTokens, tools: profile.tools,
       tool_choice: profile.tools ? ['auto', 'none'] : [], structured_output: profile.structuredOutput,
       settings: {type: 'object', properties: {max_output_tokens: {type: 'integer', minimum: 1, maximum: profile.outputTokens},
-        temperature: {type: 'number', minimum: 0, maximum: 2}}, required: ['max_output_tokens'], additionalProperties: false},
+        temperature: {type: 'number', minimum: 0, maximum: 2},
+        ...(profile.reasoningEfforts ? {effort: {enum: profile.reasoningEfforts}} : {})}, required: ['max_output_tokens'], additionalProperties: false},
       defaults: {max_output_tokens: Math.min(4096, profile.outputTokens)}}), pricing: null,
       source: this.#origin + '/api/device/models', observed_at: this.#models!.observedAt!,
     })), preference: this.#models.active.map(revision => `${this.id}-${revision.slice(7)}`)}, this.id)

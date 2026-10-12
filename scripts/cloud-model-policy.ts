@@ -5,6 +5,7 @@ import {describeModels} from '../composition/models.ts'
 import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import type {ModelDescriptor} from '../machine/models/descriptor.ts'
 import {address} from '../machine/memory/value.ts'
+import {isObject} from '../utils/object.ts'
 
 // Release projection, never a second authored model selection or runtime import
 // into the machine. Supplier identities and native ceilings come from the
@@ -43,6 +44,16 @@ export function projectCloudModels(roles: ModelRoles, descriptors: readonly Mode
   assert.equal(generation.context_length, request.context_length); assert.equal(stream.context_length, request.context_length)
   assert.ok(Number.isSafeInteger(request.defaults.max_output_tokens) && Number(request.defaults.max_output_tokens) > 0
     && Number(request.defaults.max_output_tokens) <= generation.max_completion_tokens)
+  const properties = request.settings.properties, streamProperties = stream.settings.properties
+  assert.ok(isObject(properties) && isObject(properties.max_output_tokens) && isObject(streamProperties))
+  const maximum = properties.max_output_tokens.maximum
+  assert.ok(typeof maximum === 'number' && Number.isSafeInteger(maximum) && maximum > 0 && maximum <= generation.max_completion_tokens)
+  assert.deepEqual(streamProperties.max_output_tokens, properties.max_output_tokens)
+  const effort = properties.effort
+  assert.deepEqual(streamProperties.effort, effort)
+  const reasoningEfforts = effort === undefined ? undefined : isObject(effort) ? effort.enum : undefined
+  assert.ok(effort === undefined || Array.isArray(reasoningEfforts) && reasoningEfforts.length > 0 && reasoningEfforts.length <= 4
+    && reasoningEfforts.every(value => typeof value === 'string' && ['low', 'medium', 'high', 'xhigh'].includes(value)))
   assert.equal(decision.context_length, classification.max_input_tokens)
   assert.equal(decision.max_prompt_tokens, classification.context_length)
   const prices = (model: ModelDescriptor, endpoint: Endpoint) => {
@@ -65,7 +76,10 @@ export function projectCloudModels(roles: ModelRoles, descriptors: readonly Mode
   }
   return {source: {roles, descriptors: [request, stream, classification].map(model => address(model))},
     generation: {model: request.id, responseModel: responseModel(generation), provider: generation.tag, responseProvider: generation.provider_name,
-      contextTokens: generation.context_length, outputTokens: Number(request.defaults.max_output_tokens), ...prices(request, generation),
+      // The public finite-generation contract bounds outputs to 128 Ki tokens.
+      // A model's default response size is not its supported response ceiling.
+      contextTokens: generation.context_length, outputTokens: Math.min(maximum, 131072), ...prices(request, generation),
+      ...(reasoningEfforts === undefined ? {} : {reasoningEfforts}),
       ...(request.defaults.effort === undefined ? {} : {reasoningEffort: request.defaults.effort})},
     classification: {model: classification.id, responseModel: responseModel(decision), provider: decision.provider_name,
       inputTokens: decision.context_length, questionTokens: decision.max_prompt_tokens!, outputTokens: decision.max_completion_tokens,

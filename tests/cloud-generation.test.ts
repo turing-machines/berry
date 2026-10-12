@@ -1,6 +1,8 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {resource, receipt, answer, descriptor} from './fixtures/cloud-model.ts'
+import {resource, receipt, answer, descriptor, profile, enrollmentId} from './fixtures/cloud-model.ts'
+import {CloudGeneration} from '../adapters/models/cloud.ts'
+import {GatewayClient} from '@berry/cloud-client/gateway'
 import type {ChatSubmission} from '@berry/cloud-client/gateway'
 import {ModelCatalog} from '../machine/models/catalog.ts'
 import {modelBindingVersion} from '../machine/models/resource.ts'
@@ -8,6 +10,20 @@ import type {GenerationResult, GenerationInput} from '../machine/models/generati
 
 const input: GenerationInput = {instructions: 'Preserve the complete request.', input: 'Exact user input', tools: [], turns: []}
 const call = (id = 'machine/call/1/0') => ({id, signal: AbortSignal.timeout(10000)})
+
+test('Cloud generation retains authored reasoning and large responses only under the published profile', () => {
+  const published = {...profile, profile: 'berry-cloud-chat-stream-v1' as const, outputTokens: 131072, reasoningEfforts: ['low', 'medium'] as const}
+  const model = new CloudGeneration({...descriptor, interaction: 'stream', max_output_tokens: published.outputTokens,
+    port: {input: false, output: true, limits: {messages: 1024, bytes: 2097152, pending: 1}},
+    settings: {type: 'object', properties: {max_output_tokens: {type: 'integer', minimum: 1, maximum: published.outputTokens},
+      effort: {enum: published.reasoningEfforts}}, required: ['max_output_tokens'], additionalProperties: false}}, published,
+    new GatewayClient('https://cloud.example', enrollmentId, async () => {throw new Error('Preparation cannot request credentials')}),
+    {identity: 'controlled-cloud-account'}, true)
+  const prepared = model.prepare(input, {max_output_tokens: 65536, effort: 'low'}) as {input: string}
+  const body = JSON.parse(prepared.input)
+  assert.equal(body.max_tokens, 65536); assert.deepEqual(body.reasoning, {effort: 'low'}); assert.equal(body.stream, true)
+  assert.throws(() => model.prepare(input, {max_output_tokens: 65536, effort: 'high'}))
+})
 function fixture() {
   let accepted: ChatSubmission | undefined, body: unknown = answer, state: Parameters<typeof receipt>[2] = 'complete', key = 'x'.repeat(43), absent = false
   const requests: {method: string; key: string | null}[] = []
