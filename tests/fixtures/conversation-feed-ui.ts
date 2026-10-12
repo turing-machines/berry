@@ -74,11 +74,11 @@ export async function conversationFeedJourney(page: Page, expect: typeof Expect,
   await api.sendInput(fixture.home, {id: 'feed-layout', content: layoutContent}, AbortSignal.timeout(15000))
   await expect(feed.getByTestId('attachment-gallery')).toHaveCount(2)
   await expect.poll(() => feed.locator('img').evaluateAll(nodes => nodes.every(node => (node as HTMLImageElement).naturalWidth > 0))).toBe(true)
-  for (const width of [1180, 640, 1180]) {
+  for (const [index, width] of [1180, 640, 1180].entries()) {
     await page.setViewportSize({width, height: 900})
     const layout = await inspectEntryLayout(page)
     expect(layout.filter(row => row.offsets.some(item => item.kind === 'attachment-gallery')).map(row => row.role).sort()).toEqual(['assistant', 'user'])
-    await save('attachment-entry-layout-' + width, layout)
+    await save('attachment-entry-layout-' + index + '-' + width, layout)
   }
   await history(page); await trace()
   await page.getByTestId('instance-' + fixture.long).getByRole('button', {name: /^Open instance of /}).click()
