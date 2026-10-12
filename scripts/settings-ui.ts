@@ -37,7 +37,9 @@ try {
       const label = row.getByText('Display name', {exact: true})
       await expect(field).toBeVisible()
       expect((await field.boundingBox())!.x).toBeGreaterThan((await label.boundingBox())!.x + 200)
-      expect((await page.getByRole('heading', {name: 'Settings', exact: true}).boundingBox())!.x).toBeLessThan(40)
+      const heading = (await page.getByRole('heading', {name: 'Settings', exact: true}).boundingBox())!
+      expect(heading.x).toBeGreaterThan(300)
+      expect((await field.boundingBox())!.height).toBeLessThanOrEqual(40)
       await page.screenshot({path: join(directory, 'settings-wide.png')})
       await page.getByRole('button', {name: 'Resize pane'}).click()
       await expect.poll(async () => (await field.boundingBox())!.y > (await label.boundingBox())!.y + 20).toBe(true)
@@ -46,6 +48,11 @@ try {
       await page.getByRole('button', {name: 'Resize pane'}).click()
     },
     async drafts() {
+      const toggle = page.getByRole('switch', {name: 'Connection enabled: On', exact: true})
+      await toggle.focus(); await page.keyboard.press('Space')
+      expect(await page.evaluate('window.settingsAudit.configuration.enabled')).toBe(false)
+      await page.keyboard.press('Space')
+      expect(await page.evaluate('window.settingsAudit.configuration.enabled')).toBe(true)
       const number = page.getByRole('textbox', {name: 'Connection calls', exact: true})
       await number.fill('-')
       await expect(number).toHaveAttribute('aria-invalid', 'true')
@@ -72,6 +79,11 @@ try {
       await expect(page.getByRole('checkbox', {name: 'Create images', exact: true})).toBeDisabled()
       await page.getByRole('button', {name: 'Read description for Run commands'}).click()
       await expect(page.getByRole('button', {name: 'Hide description for Run commands'})).toBeVisible()
+      await page.getByRole('button', {name: 'Read access details for Prepare agents'}).click()
+      await expect(page.getByText('Can delegate 2 capabilities independently of the caller')).toBeVisible()
+      await expect(page.getByText('Current preparation choice', {exact: true})).toBeVisible()
+      await expect(page.getByText('Preparation defaults: files.read', {exact: true})).toBeVisible()
+      expect(await page.evaluate('window.settingsAudit.selection')).toEqual(['files.read', 'files.write'])
       await page.screenshot({path: join(directory, 'permissions-wide.png')})
     },
     async profile() {

@@ -13,7 +13,7 @@ export function AccountSettings({account, apply, connect, advanced, children}: {
   const {color} = useTheme()
   return <View style={{flex: 1}}>
     {children}
-    <View style={{position: 'absolute', top: 8, right: 12}}>
+    <View pointerEvents="box-none" style={{position: 'absolute', top: 32, width: '100%', maxWidth: 808, alignSelf: 'center', alignItems: 'flex-end', paddingHorizontal: 18}}>
       <Button label="Developer settings" icon="settings-outline" compact onPress={() => setOpen(true)} />
     </View>
     {open && <Dialog title="Developer settings" close={() => setOpen(false)}>

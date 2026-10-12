@@ -13,6 +13,36 @@ existing workload guard remain required.
 
 # AGENTS.md
 
+Grok release completion (2026-10-12): model roles are authored once in
+assemblies/assistant/machine.yaml. Generation selects Grok 4.7, classification Jev,
+and restricted Video Studio tool selection retains the approved Luna exception.
+The nominated hosted canary is recovered: explicitly re-prepare its ORIGINAL
+agent content, then review/select/continue through the public owners. Do not
+substitute a newer package with changed public metadata. All 798 original values
+and the financial fingerprint remain; original terminal execution/43 is retained,
+instance execution/34 now has segment execution/90. Corrected hosted dc2fe6cf…
+and shared web 931b320f… use qualified source aea15f89. The failed transition has
+an explicit resolution receipt and no pending marker; future hosted machines use
+that artifact. Other machines retain their pinned releases. Twenty focused and
+45 account/release checks pass, plus public browser acceptance. Original failures
+remain in artifacts/grok-default-2026-10-12/verified.json. The later settings desktop
+83e5655f… preserves runtime repair 71d14550… and was not replaced by Cloud recovery.
+Changing EXPO_PUBLIC variables with a reused Metro cache required a separate
+private TMPDIR/clean export; never delete another session's shared cache.
+
+Desktop replacement completion (2026-10-12): the delivery entrypoint now stops
+only the target installation's processes automatically, replaces files under the
+existing candidate/SQLite checks, and restarts Berry. Observation no longer
+requires idle work for replacement. The Windows stop witness preserves a neighboring
+application; 28 focused checks and all three final settings desktop scenarios pass.
+Combined settings artifact 83e5655f8026946470790ea397c74a2b339645b700dc66208f176f919509492b
+was rebuilt, installed and verified running, retaining the intervening startup
+repair. Original History revision 25309, ten preparations, configuration, secret
+observations and Usage were retained. The slow WSL inspection attempt was stopped
+without replacing files; canonical delivery completed from the identical verified
+Windows-local package. No full-suite pass is claimed. Evidence:
+artifacts/desktop-replacement-2026-10-12/verified.json.
+
 Verification scope (2026-10-12): maintained `eval qualify` suites declare their
 test files and run those with both typechecks, architecture and packaged journeys.
 Read `eval plan` before qualification. A suite pass is scoped, never a full-platform
@@ -407,8 +437,9 @@ running versions are distinct facts. Never claim readiness while C:\Berry runs
 the predecessor. Do not ask whether to perform an already required rebuild.
 Use the existing guarded desktop build/delivery path, preserve exact resources
 and user state, and include concurrent fixes in a qualified combined release.
-An active-runtime or external delivery blocker leaves the task unfinished; name
-the remaining step explicitly. Preserve active work and writer exclusion. Only
+An external build/delivery blocker leaves the task unfinished; name the
+remaining step explicitly. A running Berry is not a blocker: stop it under the
+2026-10-12 authorization above. Preserve user data and writer exclusion. Only
 an explicit user instruction deferring the build suspends this completion gate.
 See docs/CLIENTS.md, Mandatory desktop completion gate.
 

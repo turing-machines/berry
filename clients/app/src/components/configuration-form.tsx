@@ -1,6 +1,6 @@
 import {useState, type ReactNode} from 'react'
 import {Text, View} from 'react-native'
-import {SettingRow} from '../ui/settings.tsx'
+import {SettingRow, SettingsToggle} from '../ui/settings.tsx'
 import {TextField} from '../ui/text-field.tsx'
 import type {Schema} from '../../../../machine/control/tool-definition.ts'
 import type {Json} from '../../../../machine/memory/value.ts'
@@ -82,13 +82,14 @@ export function ConfigurationForm({schema, value, onChange, label, disabled = fa
       {names.map(name => {
         const required = schema.required?.includes(name) === true, present = Object.hasOwn(object, name), field = Object.hasOwn(schema.properties ?? {}, name) ? schema.properties![name]! : {}
         const title = name.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]/g, ' ').replace(/^./, letter => letter.toUpperCase())
-        return <SettingRow key={name} label={`${title}${!required ? ' · Optional' : ''}`}
-          description={!present && !Object.hasOwn(inherited, name) ? field.description : undefined}
+        const {description, ...control} = field
+        return <SettingRow key={name} label={title} hint={!required ? 'Optional' : undefined}
+          description={description}
           stacked={field.type === 'object' || field.type === 'array' || !!field.oneOf}>
-          {(present || Object.hasOwn(inherited, name)) ? <><ConfigurationForm schema={field} value={object[name]} defaults={inherited[name]} path={[...path, name]} credential={credential} label={`${label} ${name}`} disabled={disabled} depth={depth + 1}
+          {(present || Object.hasOwn(inherited, name)) ? <><ConfigurationForm schema={control} value={object[name]} defaults={inherited[name]} path={[...path, name]} credential={credential} label={`${label} ${name}`} disabled={disabled} depth={depth + 1}
             onChange={next => onChange({...object, [name]: next})} />
-            {!present && <Text style={{color: color.muted, fontSize: 12}}>Inherited from package defaults</Text>}
-            {present && (!required || Object.hasOwn(inherited, name)) && <View style={{alignItems: 'flex-start'}}><Button label="Remove value" accessibilityLabel={`Unset ${name}`} disabled={disabled} onPress={() => {const next = {...object}; delete next[name]; onChange(next)}} /></View>}</>
+            {!present && <Text style={{color: color.muted, fontSize: 12}}>Using default value</Text>}
+            {present && (!required || Object.hasOwn(inherited, name)) && <View style={{alignItems: 'flex-start'}}><Button label={Object.hasOwn(inherited, name) ? "Use default" : "Remove value"} accessibilityLabel={`Unset ${name}`} disabled={disabled} onPress={() => {const next = {...object}; delete next[name]; onChange(next)}} /></View>}</>
             : <View style={{alignItems: 'flex-start'}}><Button label={`Set ${title.toLowerCase()}`} accessibilityLabel={`Set ${name}`} icon="add-outline" disabled={disabled} onPress={() => onChange({...object, [name]: initialConfiguration(field)})} /></View>}
         </SettingRow>
       })}
@@ -119,7 +120,7 @@ export function ConfigurationForm({schema, value, onChange, label, disabled = fa
     </View>
   }
   return <View style={{gap: 4}}>{!!schema.description && ['boolean', 'null'].includes(schema.type) && <Text style={{color: color.secondary}}>{schema.description}</Text>}
-    {schema.type === 'boolean' ? <View style={{alignItems: 'flex-start'}}><Button label={effective === true ? 'On' : 'Off'} accessibilityLabel={`${label}: ${effective === true ? 'On' : 'Off'}`} selected={effective === true} disabled={disabled} onPress={() => onChange(effective !== true)} /></View>
+    {schema.type === 'boolean' ? <SettingsToggle label={`${label}: ${effective === true ? 'On' : 'Off'}`} value={effective === true} disabled={disabled} change={onChange} />
       : schema.type === 'null' ? <Text style={{color: color.muted}}>No value</Text>
         : schema.type === 'string' ? <TextField accessibilityLabel={label} description={schema.description} value={typeof effective === 'string' ? effective : ''} onChangeText={onChange} editable={!disabled} />
           : <NumberField label={label} description={schema.description} value={effective} onChange={onChange} disabled={disabled} />}

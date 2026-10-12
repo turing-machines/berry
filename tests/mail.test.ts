@@ -17,7 +17,7 @@ import {JavaScript} from '../adapters/code/javascript.ts'
 import {ModelCatalog} from '../machine/models/catalog.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {buildComposition} from '../native/build.ts'
-import type {Binding} from '../machine/control/step.ts'
+import {targetOf, type Binding} from '../machine/control/step.ts'
 import type {Json} from '../machine/memory/value.ts'
 import {MailResource} from '../machine/mail.ts'
 import {Resource} from '../machine/resource.ts'
@@ -32,6 +32,40 @@ const event = (id = 'received-1', recipients = ['machine@example.com']) => ({id,
 const signal = () => AbortSignal.timeout(10000)
 const limits = () => ({calls: 8, steps: 24, concurrency: 1, deadline: Date.now() + 10000})
 const reply = (url: string, value: unknown, status = 200) => ({url, status, headers: {}, bytes: Buffer.from(JSON.stringify(value))})
+
+test('a reconstructed mail broker refuses newer host authority before reading the provider', async t => {
+  let scans = 0, owner!: Mail
+  class Inbox extends MailResource {
+    constructor() {super('mail', 'inbox', 'controlled-inbox')}
+    readonly version = this.identity
+    readonly configuration = {id: 'inbox', provider: 'controlled', address: 'fixture@example.com'}
+    readonly sender = undefined
+    readonly inbox = {cursorScope: 'controlled', receiving: {routing: 'controlled', cursor: 'controlled', readId: 'controlled', attachments: null},
+      async scan() {scans++; return {ids: [], cursor: null}}, async read() {return undefined}}
+    async close() {}
+  }
+  const code = new JavaScript(), clock = new SystemClock()
+  const driver: Binding = {id: 'driver', version: '1', definition: {name: 'driver', description: 'Call the accepted broker'},
+    step: ({input, state, results}) => state === null ? {state: true, calls: [{target: 'mail', args: input!}], consume: []}
+      : {state, calls: [], consume: results.map(item => item.id), result: results[0]!.outcome}}
+  const write: Binding = {id: 'write', version: '1', tool: {definition: {name: 'write', description: 'Not granted to the original broker'},
+    execute: async () => {throw new Error('Unexpected write')}}}
+  const machine = await compose(new MemoryStore(), machine => {
+    owner = new Mail(new ComponentAccess(machine, clock, 'mail', ['mail', 'write']), [new Inbox()])
+    const original = {...targetOf(owner.binding), delegation: {permissions: ['mail'], defaults: []}}
+    const binding = owner.bindingFor(original)
+    assert.ok(binding)
+    assert.deepEqual(targetOf(binding), original)
+    assert.equal(owner.bindingFor({...original, delegation: {permissions: ['ungranted'], defaults: []}}), undefined)
+    return [driver, write, binding]
+  }, 1, {load: compositionLoader(new ModelCatalog([]), ['mail', 'write'], code)})
+  t.after(async () => {await owner.close(); await machine.close(); await code.close()})
+  const root = await machine.prepare(buildComposition([{path: 'recipient.md', content: '---\nname: recipient\ndescription: Newly privileged recipient\nlanguage: javascript\ntools: [write]\n---\nexport default () => null'}], 'recipient', [], ['write']), ['write'])
+  const execution = await machine.start('driver', {action: 'receive', mailbox: 'inbox',
+    recipient: {root, entry: 'recipient', limits: {calls: 1, steps: 4, concurrency: 1, timeout: 10000}}}, ['mail'], limits())
+  assert.match(JSON.stringify(await machine.run(execution)), /exceeds caller resource grants: write/)
+  assert.equal(scans, 0)
+})
 
 test('original mail recipients and content survive an asynchronous attachment read', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-mail-admission-')), workspace = new Workspace(directory)

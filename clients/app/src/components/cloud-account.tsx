@@ -44,7 +44,7 @@ export function CloudAccount({account, environment, apply, openHosted, connect}:
   useEffect(() => {if (!connected || !account.connected) {setPayment(undefined); setConfirmation(undefined); setPortal(undefined)}}, [connected, account.connected])
   useEffect(() => {setPayment(undefined); setConfirmation(undefined); setPortal(undefined)}, [value?.origin, value?.accountId])
   return <AccountSettings account={account} apply={apply} connect={connect}
-    advanced={connected ? <AccountMachines account={account} identity={environment.identity} {...(openHosted ? {openHosted} : {})} /> : undefined}><SettingsPage title="Berry Account" description="Your profile, plan and usage, in one place.">
+    advanced={connected ? <AccountMachines account={account} identity={environment.identity} {...(openHosted ? {openHosted} : {})} /> : undefined}><SettingsPage title="Berry Account" icon="person-outline" description="Manage your profile, plan and usage.">
     {!value ? <Text style={{color: color.secondary}}>Loading account…</Text> : <>
       {(!connected || value.feedback === 'error') && <View style={{padding: 16, borderRadius: 14, gap: 12, backgroundColor: color.fill}}>
         <Text accessibilityLiveRegion="polite" style={{color: value.feedback === 'error' ? color.danger : color.ink}}>{value.message}</Text>
@@ -61,17 +61,19 @@ export function CloudAccount({account, environment, apply, openHosted, connect}:
         <SettingsActions><Button label="Save profile" primary disabled={disabled || name === value.profile?.name} onPress={() => {void act({action: 'profile', name})}} /></SettingsActions>
         </SettingsSection>
         {account.scope === 'machine' && <AccountMail account={account} identity={environment.identity} />}
-        <SettingsSection title="Usage" description="Your available allowance and current consumption.">
+        <SettingsSection title="Usage" description="Your available allowance and current consumption."
+          actions={<Button label="Refresh account" icon="refresh-outline" compact disabled={disabled} onPress={() => {void act({action: 'refresh'})}} />}>
         {!value.quotas?.length && <Text style={{color: color.secondary}}>No active allowance yet. Refresh or check your plan below.</Text>}
-        {value.quotas?.map((item, index) => <SettingRow key={index} label={item.unit}>
-          <Text style={{color: color.ink, fontSize: 20, fontWeight: '600'}}>{BigInt(item.available).toLocaleString()} {item.unit} available</Text>
+        {value.quotas?.map((item, index) => <SettingRow key={index} label={`Available ${item.unit}`}>
+          <Text style={{color: color.ink, fontSize: 25, letterSpacing: -0.6, fontWeight: '600'}}>{BigInt(item.available).toLocaleString()}</Text>
           <Text style={{color: color.secondary, fontSize: 13}}>{BigInt(item.charged).toLocaleString()} used · {BigInt(item.reserved).toLocaleString()} reserved</Text>
         </SettingRow>)}
-        <SettingsActions><Button label="Refresh account" disabled={disabled} onPress={() => {void act({action: 'refresh'})}} /></SettingsActions>
+
         </SettingsSection>
-        <SettingsSection title="Plans and add-ons" description="Manage your plan, billing and additional allowances.">
+        <SettingsSection title="Plans and add-ons" description="Manage your plan and billing."
+          actions={<Button label="Refresh billing" icon="refresh-outline" compact disabled={disabled} onPress={() => {void act({action: 'billing-refresh'})}} />}>
         {value.billing?.mode === 'test' && <Text style={{color: color.secondary}}>Test payments. No real payment is collected.</Text>}
-        <SettingsActions><Button label="Refresh billing" disabled={disabled} onPress={() => {void act({action: 'billing-refresh'})}} /></SettingsActions>
+
         {!!value.pendingSubscription && <Button label="Resume saved subscription change" disabled={disabled} onPress={() => {void act({action: 'subscription', ...value.pendingSubscription!})}} />}
         {value.billing?.subscriptions?.filter(sub => !['canceled', 'incomplete_expired'].includes(sub.status)).map(sub => {
           const next = value.catalog?.offers.find(offer => offer.revision === sub.offerRevision)
@@ -113,7 +115,7 @@ export function CloudAccount({account, environment, apply, openHosted, connect}:
         })}
         {value.catalog?.next && <Button label="More plans and add-ons" disabled={disabled} onPress={() => {void act({action: 'catalog', after: value.catalog!.next})}} />}
         {!supportsPayment && <Text style={{color: color.secondary}}>Purchases are not available in this mobile build. Your existing allowances remain available.</Text>}
-        {supportsPayment && !value.billing?.embedded && <Text style={{color: color.secondary}}>In-app payment is not yet enabled by the account service.</Text>}
+        {supportsPayment && !value.billing?.embedded && <Text style={{color: color.secondary, fontSize: 13, lineHeight: 20, paddingVertical: 16}}>In-app payment is not yet enabled by the account service.</Text>}
         {value.billing?.purchases.map(purchase => <View key={purchase.id} style={{gap: 8}}>
           <Text style={{color: color.ink}}>Purchase: {purchase.phase}{purchase.fulfillment ? ` · Allowances: ${purchase.fulfillment.state}` : ''}</Text>
           {purchase.phase === 'open' && !purchase.cancelRequested && supportsPayment && value.billing?.embedded && <Button label="Continue payment" disabled={disabled} onPress={() => {

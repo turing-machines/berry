@@ -6,6 +6,7 @@ import {createHash} from 'node:crypto'
 
 // Read the running default Windows machine before an explicitly authorized
 // delivery. No component construction, inference, mutation or process stopping.
+// Observation is evidence, not an idle-work prerequisite for application updates.
 export async function request(path, input) {
   if (process.platform !== 'win32') throw Error('Use native Windows Node for the installed desktop observation')
   const connection = JSON.parse(await readFile(join(process.env.APPDATA, 'Berry Language Machine/machine/connection.json'), 'utf8'))
@@ -63,6 +64,8 @@ export async function snapshot(installation = 'C:/Berry') {
   return data
 }
 
+// Live preparation changes still use this assertion; replacing the application
+// is explicitly authorized to interrupt work and does not call it.
 export function requireQuiescent(data) {
   assert.equal(data['/calls'].length, 0, 'Global Control has unresolved calls')
   const usage = data['/resources/usage']
@@ -90,9 +93,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (!output || extra.length) throw Error('Usage: desktop-observe.mjs <new-private-receipt.json>')
   const data = await snapshot()
   await writeFile(output, JSON.stringify(data, null, 2), {flag: 'wx', mode: 0o600})
-  requireQuiescent(data)
   console.log(JSON.stringify({at: data.at, artifact: data.artifact, revision: data.global.revision,
-    waitingInstances: data.global.executions.length, unresolvedCalls: 0,
+    waitingInstances: data.global.executions.length, unresolvedCalls: data.global.unresolvedCalls,
+    pendingUsage: data['/resources/usage'].pending,
     outstandingUsage: data['/resources/usage'].outstanding,
-    retainedCancelledUsage: data.global.outstandingUsageReceipts.length}))
+    observedOutstandingUsage: data.global.outstandingUsageReceipts.length}))
 }

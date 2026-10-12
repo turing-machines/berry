@@ -29,10 +29,11 @@ const nativePath = (path: string) => {
 }
 const profile = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', "[Environment]::GetFolderPath('ApplicationData')"], {encoding: 'utf8', windowsHide: true})
 if (profile.status !== 0 || !profile.stdout.trim()) throw new Error('Could not resolve the Windows account profile')
-// Delivery has no authority to terminate accepted work. Require an explicitly
-// closed runtime, then let the candidate reader exclude concurrent writers.
-run(powershell,
-  ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
-    "$ErrorActionPreference='Stop'; if (@(Get-Process | Where-Object { $_.Path -like 'C:\\Berry\\*' }).Count) { throw 'Berry is running. Close it explicitly before delivery; this command cannot interrupt accepted work.' }"], 30_000)
+// The user authorizes interrupting Berry for delivery. Stop its processes before
+// the candidate reader takes the SQLite transaction that excludes new writers.
+run(powershell, ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass',
+  '-File', nativePath(resolve('scripts/desktop-quit.ps1'))], 30_000)
 run(join(source, 'resources/runtime/node/node.exe'), [nativePath(resolve('scripts/desktop-update.ts')), nativePath(source), 'C:\\Berry',
   profile.stdout.trim() + '\\Berry Language Machine\\machine\\machine.sqlite'])
+run(powershell, ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
+  "$ErrorActionPreference='Stop'; Start-Process -FilePath 'C:\\Berry\\Berry.exe' -WorkingDirectory 'C:\\Berry'"], 30_000)

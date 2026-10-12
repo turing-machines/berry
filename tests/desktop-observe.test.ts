@@ -12,7 +12,7 @@ const observation = () => ({
 const cancelled = () => ({key: 'receipt', version: 15,
   call: {id: 'original', dispatched: true, outcome: {status: 'cancelled'}}})
 
-test('desktop delivery preserves financial uncertainty from a terminal cancellation', () => {
+test('live preparation selection preserves financial uncertainty from a terminal cancellation', () => {
   const data = observation()
   data['/resources/usage'].outstanding = 1
   data.global.outstandingUsageReceipts.push(cancelled())
@@ -21,13 +21,13 @@ test('desktop delivery preserves financial uncertainty from a terminal cancellat
   assert.equal(JSON.stringify(data), original)
 })
 
-test('desktop delivery refuses detached Control work even when the UI is idle', () => {
+test('live preparation selection refuses detached Control work even when the UI is idle', () => {
   const data = observation()
   data.global.executions.push({status: 'running', waitingInput: false, unresolved: 1})
   assert.throws(() => requireQuiescent(data), /active or non-input waiting work/)
 })
 
-test('desktop delivery refuses active Usage and missing original financial evidence', () => {
+test('live preparation selection refuses active Usage and missing original financial evidence', () => {
   const data = observation()
   data['/resources/usage'].pending = 1
   assert.throws(() => requireQuiescent(data), /active operation/)
@@ -38,7 +38,7 @@ test('desktop delivery refuses active Usage and missing original financial evide
   assert.throws(() => requireQuiescent(data), /original terminal cancellation/)
 })
 
-test('desktop delivery refuses duplicated receipts and a changing machine', () => {
+test('live preparation selection refuses duplicated receipts and a changing machine', () => {
   const data = observation()
   data['/resources/usage'].outstanding = 2
   data.global.outstandingUsageReceipts.push(cancelled(), cancelled())

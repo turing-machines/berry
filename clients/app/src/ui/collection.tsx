@@ -4,6 +4,7 @@ import {Pressable, ScrollView, Text, TextInput, View, useWindowDimensions} from 
 import {Ionicons} from '@expo/vector-icons'
 import {useTheme} from './theme.tsx'
 import {Button} from './button.tsx'
+import {useCompactControls} from './control-density.tsx'
 
 export function CollectionPage({title, description, children, actions}: {title: string; description: string; children: ReactNode; actions?: ReactNode}) {
   const {color} = useTheme(), {width} = useWindowDimensions()
@@ -17,11 +18,11 @@ export function CollectionPage({title, description, children, actions}: {title: 
 }
 
 export function CollectionSearch({label, value, onChange}: {label: string; value: string; onChange(value: string): void}) {
-  const {color} = useTheme()
-  return <View style={{flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 12, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, paddingHorizontal: 14}}>
+  const {color} = useTheme(), compact = useCompactControls()
+  return <View style={{flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: compact ? 8 : 12, borderWidth: 1, borderColor: color.border, backgroundColor: compact ? color.panel : color.surface, paddingHorizontal: 14}}>
     <Ionicons name="search-outline" size={18} color={color.muted} />
     <TextInput accessibilityLabel={label} placeholder={label} placeholderTextColor={color.muted} value={value} onChangeText={onChange}
-      style={{flex: 1, minWidth: 0, color: color.ink, fontSize: 15, paddingVertical: 14}} />
+      style={{flex: 1, minWidth: 0, color: color.ink, fontSize: compact ? 13 : 15, paddingVertical: compact ? 10 : 14}} />
     {!!value && <Button label={`Clear ${label.toLowerCase()}`} icon="close-outline" compact onPress={() => onChange('')} />}
   </View>
 }

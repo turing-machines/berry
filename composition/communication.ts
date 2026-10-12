@@ -42,12 +42,11 @@ export class Communication {
     const machine = this.#machine
     const configuration = {implementation: 'communication-v1', grants: [...grants].sort(), configured: this.#configured?.version ?? null}
     const version = address(configuration)
-    const observationConfiguration = {...configuration, implementation: 'communication-v2'}
     const string: Schema = {type: 'string'}
     const execution: Schema = {...string, description: 'Exact executionId from discovery, a call receipt or message provenance. Never a service ID or target name.'}
     const integer = (maximum: number): Schema => ({type: 'integer', minimum: 0, maximum})
     const binding = (name: string, description: string, properties: Record<string, Schema>, required: string[],
-      operation: (args: Record<string, Json>, caller: ExecutionView, call: Parameters<Tool['execute']>[1]) => Promise<Json>): Binding => {
+      operation: (args: Record<string, Json>, caller: ExecutionView, call: Parameters<Tool['execute']>[1]) => Promise<Json>, independent = false): Binding => {
       const definition = {name, description, input: {type: 'object' as const, properties, required, additionalProperties: false}, output: {type: 'object' as const}}
       const execute: Tool['execute'] = async (args, call) => {
         call.signal.throwIfAborted()
@@ -61,8 +60,8 @@ export class Communication {
           return {isError: true, content: {error: error instanceof Error ? error.message : 'Communication failed'}}
         }
       }
-      return {id: name, version: name === 'subscribe_execution' ? address(observationConfiguration) : version,
-        tool: {definition, execute, recover: execute}}
+      return {id: name, version,
+        tool: {definition, ...(independent ? {delegation: immutable({permissions: configuration.grants, defaults: []})} : {}), execute, recover: execute}}
     }
     const bindings = [
       binding('cancel_call', 'Cancel your own admitted child call through Control. Supply its exact callId receipt. Cancellation closes local admission and signals running work; it neither undoes external effects nor proves that a provider stopped. Late observations remain in History. Repeating cancellation preserves the existing outcome. Parents, siblings and unrelated calls are excluded.', {
@@ -123,7 +122,7 @@ export class Communication {
               agents: [...new Set(matches.flatMap(entry => entry.agents))],
               input: target.definition.input ?? null, port: target.port ?? null}] : []
           })}
-      }),
+      }, true),
       binding('inspect_execution', 'Read the current status and bounded retained evidence of one permitted execution. Does not wait, launch, resume or infer success. Instance selects the latest accepted continuation. Evidence previews may be truncated; a preview is not the full result, and an absent outcome is not success or failure. Use returned status, exact output cursor and subscription state to decide whether to wait, inspect a notice or report a blocker.', {
         execution, instance: {type: 'boolean'},
         sequence: {type: 'integer', minimum: 1, description: 'Read this exact output position from an execution.output notification instead of the latest message. Do not combine with instance:true.'},
@@ -144,7 +143,7 @@ export class Communication {
           ...(output ? {output: executionEvidence(await machine.value(output.content), 4096), cursor: output.sequence} : {}),
           observationError: this.observations.failure,
           subscriptions: (await this.observations.list(this.#root(caller))).filter(item => item.request.execution === view.id)}
-      }),
+      }, true),
       binding('start_execution', 'Start a granted target from list_executions as independent bounded work. Targets come from configured entries and selected installations within this caller grant. Returns admission, not its answer. Reuse the receipt; do not start again to poll. Use start_agent for an unselected prepared export.', {
         target: {...string, description: 'Exact startable target ID from list_executions.targets. A display name, existing execution ID or prepared root is not a configured target ID.'}, input: {description: 'The actual JSON value matching the discovered target input schema. Omit only when the target permits it; do not stringify structured input.'},
       }, ['target'], async (args, caller, call) => {
@@ -163,7 +162,7 @@ export class Communication {
         const origin = origins.length === 1 ? origins[0] : undefined
         const id = await machine.start(entry.target, args.input, entry.permissions, caller.limits, requestId, origin)
         return this.#openingReceipt(id)
-      }),
+      }, true),
       binding('send_message', 'Deliver content to a permitted execution input port. instance:true follows an explicit initial root continuation, resuming only when supported. A receipt proves admission, not consumption or a reply. Source is assigned from this accepted call. To reply, send to source.instance with instance:true and correlation set to the received message ID; the recipient must support input.', {
         execution, instance: {type: 'boolean', description: 'True resolves the latest continuation of the supplied initial root instance; false or omitted addresses the exact execution.'}, content: {description: 'Application message in the recipient input contract. Preserve relevant original user content and structured values. A delivery receipt does not establish that the recipient processed it.'}, correlation: {...string, description: 'Optional exact received message ID when replying. Correlation links messages; it does not grant access, start work or imply successful delivery.'},
       }, ['execution', 'content'], async (args, caller, call) => {
@@ -175,7 +174,7 @@ export class Communication {
           ? await machine.sendInstance(String(args.execution), message, caller.limits, call.signal)
           : {executionId: view.id, sequence: await machine.send(view.id, message)}
         return {messageId: id, ...receipt, accepted: true}
-      }),
+      }, true),
       binding('subscribe_execution', 'Retain a bounded observation of one exact permitted execution. Returns immediately. Completion and optional output references arrive in the caller initial root input port, correlated by subscriptionId. Does not create an application reply or follow future source instances. inspect_execution reports blocked/expired deliveries.', {
         execution, after: integer(Number.MAX_SAFE_INTEGER), output: {type: 'boolean'},
         filter: {type: 'object', description: 'Optional supported JSON Schema selecting output message content. Nonmatching messages advance the cursor without waking the recipient. Completion is always observed. For native completed responses use type:object, properties:{type:{const:"response.completed"}}, required:["type"].'},
@@ -189,7 +188,7 @@ export class Communication {
           ...(args.settled === undefined ? {} : {settled: args.settled === true}),
           ...(args.filter === undefined ? {} : {filter: args.filter as Schema})})
         return {subscriptionId: entry.id, status: entry.status, cursor: entry.cursor}
-      }),
+      }, true),
       binding('unsubscribe_execution', 'Stop future observation deliveries owned by the caller initial root. Accepted input and source work remain unchanged.', {
         subscription: {...string, description: 'Exact subscriptionId returned by subscribe_execution, owned by this caller instance. Cancelling observation leaves the source execution running and preserves already accepted notices.'},
       }, ['subscription'], async (args, caller) => {
@@ -197,7 +196,7 @@ export class Communication {
         return {subscriptionId: entry.id, status: entry.status}
       }),
     ]
-    return {configurations: [configuration, observationConfiguration], bindings}
+    return {configurations: [configuration], bindings}
   }
 
   #root(caller: ExecutionView): string { return this.#machine.queries.first(caller.rootId) }

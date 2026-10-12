@@ -32,7 +32,7 @@ test('identical forms have separate identities, pinned grants and isolated mount
 test('a publisher cannot delegate prepared resource grants it does not hold', async t => {
   const f = await presentationFixture(); t.after(f.close)
   const {sources} = await f.publish(1, ['show_ui'])
-  assert.match(JSON.stringify(sources), /exceeds publisher grants/)
+  assert.match(JSON.stringify(sources), /exceeds caller resource grants/)
   assert.deepEqual(await f.ui.surfaces.list(), [])
 })
 

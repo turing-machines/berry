@@ -26,7 +26,7 @@ export class RecipientAccess {
         throw new ServiceRefusal('Recipient execution is outside caller grants')
       return undefined
     }
-    return immutable({source, permissions: this.#access.require(recipient.root, recipient.entry, grants)})
+    return immutable({source, permissions: this.#access.check(recipient.root, recipient.entry, grants)})
   }
   async verify(recipient: Recipient, authority: InvocationAuthority | undefined): Promise<void> {
     recipient = immutable(recipient)

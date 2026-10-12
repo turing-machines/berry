@@ -1,5 +1,6 @@
 import {ControlledGeneration} from './fixtures/model-resource.ts'
 import {buildFixture} from './fixtures/build.ts'
+import {callTool} from './fixtures/tool-call.ts'
 import { developmentAccess } from '../composition/development.ts'
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -615,6 +616,14 @@ test('an agent builds, starts and opens uninstalled work through ordinary calls,
   assert.equal(repeated.isError, false)
   assert.equal((repeated.content as {executionId: string}).executionId, started[0]!.id)
   assert.equal(machine.revision, before, 'lost start acknowledgement reuses the same receipt')
+  const conflicting = {...await machine.value(startCall.args!) as Record<string, Json>, input: 'Another operation'}
+  assert.match(JSON.stringify((await start.tool.execute(conflicting, {id: startCall.id, signal: new AbortController().signal})).content),
+    /Conflicting start request identity/)
+  assert.equal(machine.revision, before, 'An existing receipt cannot authorize different input')
+  const changed = {...await machine.value(startCall.args!) as Record<string, Json>, open: false}
+  assert.equal((await start.tool.execute(changed, {id: startCall.id, signal: new AbortController().signal})).isError, true,
+    'A completed caller cannot create another invocation by changing the opening mode')
+  assert.equal(machine.revision, before)
   await machine.close()
   const reopened = await compose(path, bindings, 1, options)
   t.after(async () => await reopened.close())
@@ -667,7 +676,7 @@ test('an agent builds, starts and opens uninstalled work through ordinary calls,
   assert.equal(unknown.isError, true)
   assert.match(JSON.stringify(unknown.content), /No retained composition at sha256:e+\. .*content root returned by build_agent.*nothing was prepared or started/)
   // An entry that the root does not export is refused with the exports it has.
-  const missing = await restart.tool.execute({root: created.root, entry: 'internal_step'}, {id: 'start-missing-entry', signal: new AbortController().signal})
+  const missing = await callTool(reopened, restart, {root: created.root, entry: 'internal_step'})
   assert.equal(missing.isError, true)
   assert.match(JSON.stringify(missing.content), /Unknown installed export: \\"internal_step\\"\. Public exports of this prepared root: created\. A routine that is not exported/)
   // A build root that nobody prepared is readable composition content: its sources are shown, nothing is bound.
@@ -737,7 +746,7 @@ test('inspection waits for dispatched IO, returns its trace, and aborts without 
   const execute = (name: string, args: Json, signal = new AbortController().signal) => {
     const binding = tools.find(binding => binding.id === name)!
     assert.ok('tool' in binding)
-    return binding.tool.execute(args, { id: 'inspection-test', signal })
+    return name === 'start_agent' ? callTool(machine, binding, args) : binding.tool.execute(args, { id: 'inspection-test', signal })
   }
   clock.time = Date.now()
   const started = (await execute('start_agent', { root, entry: 'agent' })).content as { executionId: string }
@@ -793,7 +802,7 @@ export default function(input) { return input*2 }
   const execute = (name: string, args: Json) => {
     const binding = tools.find(binding => binding.id === name)!
     assert.ok('tool' in binding)
-    return binding.tool.execute(args, {id:`typed-start-${++sequence}`,signal:new AbortController().signal})
+    return name === 'start_agent' ? callTool(machine, binding, args) : binding.tool.execute(args, {id:`typed-start-${++sequence}`,signal:new AbortController().signal})
   }
   const invalid = await execute('build_agent', builds.capture({sources:[{...sources[0]!,content:sources[0]!.content.replace('Forward a typed argument.', 'Forward: a typed argument.')}], entry:'main'}))
   assert.equal(invalid.isError, true)
@@ -803,7 +812,7 @@ export default function(input) { return input*2 }
   const rejected = await execute('start_agent', {root,entry:'main',input:{count:'wrong'}})
   assert.equal(rejected.isError, true)
   assert.match(JSON.stringify(rejected.content), /\$\.count: expected integer/)
-  assert.equal(machine.executions.length, before)
+  assert.equal(machine.executions.length, before + 1, 'Only the refused caller is recorded; no recipient starts')
   const start = await execute('start_agent', {root,entry:'main',input:{count:21}})
   assert.equal(start.isError, false)
   const id = (start.content as {executionId:string}).executionId
@@ -839,7 +848,7 @@ export default async function(input, tools) { await Promise.all([tools.first(),t
   const execute = async (name: string, args: Json) => {
     const binding = tools.find(binding => binding.id === name)!
     assert.ok('tool' in binding)
-    return binding.tool.execute(args, { id: 'parallel-inspection', signal: new AbortController().signal })
+    return name === 'start_agent' ? callTool(machine, binding, args) : binding.tool.execute(args, { id: 'parallel-inspection', signal: new AbortController().signal })
   }
   const started = (await execute('start_agent', { root, entry: 'parallel' })).content as { executionId: string }
   const running = machine.run(started.executionId)

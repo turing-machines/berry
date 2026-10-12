@@ -12,9 +12,10 @@ import {buildComposition} from '../native/build.ts'
 test('adding a native agent permission preserves existing host Tool Targets and preparations', async t => {
   const root = await mkdtemp(join(tmpdir(), 'berry-host-delegation-')), workspace = join(root, 'workspace'), state = join(root, 'machine.sqlite')
   await mkdir(workspace)
-  const tools = ['connect_service', 'start_service', 'replace_service', 'list_executions', 'inspect_execution', 'send_message']
+  const tools = ['connect_service', 'start_service', 'replace_service', 'list_executions', 'inspect_execution', 'send_message', 'mail']
   const path = join(root, 'assembly.yaml')
-  await writeFile(path, stringify({packages: {"berry/local-computer": {version: "2"}}, capabilities: [...tools, 'word-count'],
+  await writeFile(path, stringify({packages: {"berry/local-computer": {version: "2"}, "berry/resend": {version: "3", config: [
+    {id: 'personal', address: 'fixture@example.com', secret: 'UNAVAILABLE'}]}}, capabilities: [...tools, 'word-count'],
     entry: null, permissions: [...tools], limits: {calls: 32, steps: 64, concurrency: 2, timeout: 30000}}))
   const bytes = await buildAssembly(path), config = assemblyConfiguration(bytes)
   const open = async () => {
@@ -45,6 +46,9 @@ export default async (input, tools) => input ? tools[input.tool](input.args) : '
   const id = await owner.machine.invoke(prepared, 'use', {tool: 'list_executions', args: {}}, limits())
   assert.equal((await owner.machine.run(id)).status, 'completed')
   assert.deepEqual(owner.machine.inspect(id).calls[0]!.target, original.bindings.find(item => item.id === 'list_executions'))
+  const mail = await owner.machine.invoke(prepared, 'use', {tool: 'mail', args: {action: 'addresses'}}, limits())
+  assert.match(JSON.stringify(await owner.machine.run(mail)), /fixture@example.com/)
+  assert.deepEqual(owner.machine.inspect(mail).calls[0]!.target, original.bindings.find(item => item.id === 'mail'))
   const child = await owner.machine.prepare(buildComposition([{path: 'child.md', content: '---\nname: child\ndescription: A newly privileged recipient\nlanguage: javascript\ntools: [word-count]\n---\nexport default () => "child"'}], 'child', [], ['word-count']), ['word-count'])
   const execution = await owner.machine.invoke(child, 'child', undefined, limits())
   await owner.machine.run(execution)

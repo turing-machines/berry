@@ -6,7 +6,8 @@ import { address, encode, immutable, type Json } from './memory/value.ts'
 import { isObject } from '../utils/object.ts'
 import { reference } from './memory/memory.ts'
 import type { AgentDeclaration } from './package.ts'
-import {retainedExports, type Entry} from './installations.ts'
+import {retainedExports, type Entry, type CompositionRequirements} from './installations.ts'
+import type {Target} from './control/call.ts'
 import {textEvidence} from './context/evidence.ts'
 import type {ExecutionQuery} from './control/executions.ts'
 import {reviewUpdate, requireUpdateReview} from './updates.ts'
@@ -18,7 +19,9 @@ type PublicEntry = Readonly<{ target: string; permissions: readonly string[]; co
 const settingsNamespace = ConversationPermissions.namespace
 export type ConversationSettings = Readonly<{instanceId: string; title: string; version: number; preparation: string; appliedPreparation: string;
   permissions: readonly string[]; appliedPermissions: readonly string[]; status: 'applied' | 'pending' | 'unavailable'; reason?: string;
-  choices: readonly Readonly<{id: string; title: string; description: string; available: boolean; reason?: string}>[]}>
+  choices: readonly (CompositionRequirements['permissions'][number] & Readonly<{
+    selected?: Pick<Target, 'version' | 'delegation'>; applied?: Pick<Target, 'version' | 'delegation'>
+  }>)[]}>
 export const agentId = (installation: string, name: string): string => `installation:${address([installation, name]).slice(7)}`
 type ListedEntry = PublicEntry & AgentDeclaration & Readonly<{name: string; origin: Json; available: boolean; acceptsEmptyInput: boolean; reason?: string; selection: Machine['selections'][number]}>
 
@@ -497,7 +500,7 @@ export class Agents {
     // no longer eligible must still be visible and removable by its owner.
     const choices = [...inspection.permissions]
     for (const id of installed.permissions) if (!choices.some(choice => choice.id === id)) {
-      const target = this.#machine.targets.find(target => target.id === id)
+      const target = installed.bindings.find(target => target.id === id)
       choices.push({id, title: target?.definition.title ?? target?.definition.name ?? id,
         description: target?.definition.description ?? 'Retained Tool access', available: false,
         reason: 'This retained grant is outside the currently available preparation choices. You can remove it.'})
@@ -505,7 +508,12 @@ export class Agents {
     return immutable({instanceId, title: instance.title ?? instance.name, version: selection.version, preparation: desired.root, appliedPreparation: applied.root,
       permissions: installed.permissions, appliedPermissions: applied.installation.permissions,
       status: reason || !desired.available ? 'unavailable' : desired.root === applied.root ? 'applied' : 'pending',
-      ...(reason ? {reason} : {}), choices})
+      ...(reason ? {reason} : {}), choices: choices.map(choice => {
+        const selected = installed.bindings.find(target => target.id === choice.id)
+        const active = applied.installation.bindings.find(target => target.id === choice.id)
+        const captured = (target: Target) => ({version: target.version, ...(target.delegation ? {delegation: target.delegation} : {})})
+        return {...choice, ...(selected ? {selected: captured(selected)} : {}), ...(active ? {applied: captured(active)} : {})}
+      })})
   }
 
   // The user's explicit selection is the only desired state. Preparations keep

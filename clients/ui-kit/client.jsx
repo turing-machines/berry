@@ -7,6 +7,7 @@ import {shadcnComponents} from '@json-render/shadcn'
 import {componentDefinitions} from './catalog.mjs'
 import {ReferenceChip} from '../app/src/ui/reference-chip.tsx'
 import {ConversationAccess} from '../shared/conversation-access.ts'
+import {DelegationDetails,DelegationSummary} from '../app/src/components/delegation.tsx'
 
 function Reference({props}){
   const [error,setError]=React.useState('')
@@ -19,6 +20,7 @@ function Reference({props}){
 }
 
 function AgentPermissions({props}){
+  const color={ink:'var(--berry-foreground)',secondary:'var(--berry-muted-foreground)'}
   const preview=document.documentElement.dataset.preview==='true'
   const access=React.useMemo(()=>new ConversationAccess({
     read:()=>berryUI.conversationSettings(),
@@ -26,34 +28,53 @@ function AgentPermissions({props}){
   }),[])
   const {settings,pending:pendingPermissions,busy,error}=React.useSyncExternalStore(access.subscribe,access.snapshot)
   React.useEffect(()=>preview?undefined:access.open(),[access,preview])
-  const choice=tool=><div key={tool.id} className="rounded-md border p-3 space-y-1">
-    <label className="flex items-center gap-2">
-      <input type="checkbox" aria-label={tool.title || tool.id} checked={(pendingPermissions ?? settings.permissions).includes(tool.id)}
+  const [search,setSearch]=React.useState('')
+  const selected=pendingPermissions ?? settings?.permissions ?? []
+  const choice=tool=><div key={tool.id} className="access-choice" data-selected={selected.includes(tool.id)}>
+    <label className="access-choice-label">
+      <input type="checkbox" aria-label={tool.title || tool.id} checked={selected.includes(tool.id)}
         disabled={!!error || !tool.available && !settings.permissions.includes(tool.id)} onChange={event=>void access.choose(tool.id,event.target.checked)}/>
-      <span className="font-medium">{tool.title || tool.id}</span>
-      {props.suggestedTools.includes(tool.id) && <span className="text-xs text-muted-foreground">Suggested for this task</span>}
+      <span className="access-choice-title">{tool.title || tool.id}</span>
+      <span className="access-choice-state">{selected.includes(tool.id) ? 'Allowed' : 'Not allowed'}</span>
     </label>
-    {!tool.available && <p className="text-sm">{tool.reason || 'Unavailable on this machine'}</p>}
-    <details className="text-sm text-muted-foreground"><summary>What this tool can do</summary><p className="break-words pt-2">{tool.description}</p></details>
+    {!tool.available && <p className="access-unavailable">{tool.reason || 'Unavailable on this machine'}</p>}
+    <details className="access-tool-details"><summary>About this tool</summary>
+      <div className="access-tool-description"><p>{tool.description}</p>
+        <DelegationSummary item={tool} color={color}/><DelegationDetails item={tool} color={color}/></div>
+    </details>
   </div>
-  const suggested=settings?.choices.filter(tool=>props.suggestedTools.includes(tool.id)) ?? []
+  const suggested=[...new Set(props.suggestedTools)].flatMap(id=>settings?.choices.filter(tool=>tool.id===id) ?? [])
   const other=settings?.choices.filter(tool=>!props.suggestedTools.includes(tool.id)) ?? []
-  return <section aria-label="Conversation Tool access" className="rounded-xl border p-4 space-y-3">
-    <div className="font-semibold">Tool access{settings ? ` · ${settings.title}` : ''}</div>
-    <p className="text-sm">{props.reason}</p>
-    {preview ? <p className="text-sm text-muted-foreground">Choose access when this response finishes.</p> : <>
-      {!settings && !error && <p role="status">Loading current access…</p>}
+  const query=search.trim().toLocaleLowerCase()
+  const matching=other.filter(tool=>[tool.title,tool.description,tool.id].some(text=>text?.toLocaleLowerCase().includes(query)))
+  return <section aria-label="Conversation Tool access" className="access-card">
+    <header className="access-heading">
+      <span className="access-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg></span>
+      <div><h2>Tools for this task</h2><p>Choose what this conversation can use</p></div>
+    </header>
+    <p className="access-reason">{props.reason}</p>
+    {preview ? <p className="access-status">Choose access when this response finishes.</p> : <>
+      {!settings && !error && <p role="status" className="access-status">Loading your choices…</p>}
       {settings && <>
-        <p className="text-sm text-muted-foreground">Changes apply to this conversation. Existing work and messages stay here.</p>
-        <fieldset disabled={busy} className="max-h-80 overflow-auto space-y-2">
+        <fieldset disabled={busy} className="access-suggestions">
+          <legend>Suggested for this task</legend>
           {suggested.map(choice)}
-          {!!other.length && <details><summary className="text-sm">Other tools ({other.length})</summary><div className="space-y-2 pt-2">{other.map(choice)}</div></details>}
+          {!suggested.length && <p className="access-empty">No specific tools suggested. You can choose from other tools below.</p>}
         </fieldset>
-        {props.suggestedTools.some(id=>!settings.choices.some(tool=>tool.id===id)) && <p className="text-sm">Some suggested Tools are not available to this agent on this machine.</p>}
-        <p role="status" className="text-sm">{busy ? 'Applying access…' : settings.status==='pending' ? 'Saved. Applies after the current response finishes.'
-          : settings.status==='unavailable' ? settings.reason || 'Selected access is unavailable.' : 'Current access is applied.'}</p>
+        {props.suggestedTools.some(id=>!settings.choices.some(tool=>tool.id===id)) && <p className="access-unavailable">Some suggested tools are no longer available.</p>}
+        {!!other.length && <details className="access-other">
+          <summary>Other tools <span>{other.length}</span></summary>
+          {other.length>6 && <input className="access-search" type="search" aria-label="Search other tools" placeholder="Search tools" value={search} onChange={event=>setSearch(event.target.value)}/>}
+          <fieldset disabled={busy} className="access-other-list" aria-label="Other tools">
+            {matching.map(choice)}{!matching.length && <p className="access-empty">No matching tools</p>}
+          </fieldset>
+        </details>}
+        <div className="access-footer"><span>Only for this conversation</span>
+          <span role="status">{busy ? 'Saving…' : settings.status==='pending' ? 'Saved · applies after this response'
+            : settings.status==='unavailable' ? settings.reason || 'Some access is unavailable' : 'Saved'}</span>
+        </div>
       </>}
-      {error && <div role="alert"><p>{error}</p><button type="button" disabled={busy} onClick={()=>void access.refresh()}>Read current access</button></div>}
+      {error && <div role="alert" className="access-error"><p>{error}</p><button type="button" disabled={busy} onClick={()=>void access.refresh()}>Refresh access</button></div>}
     </>}
   </section>
 }

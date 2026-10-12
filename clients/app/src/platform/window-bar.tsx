@@ -6,12 +6,12 @@ import {useTheme} from '../ui/theme.tsx'
 export function WindowBar({title, status, problem, menu, actions}: WindowBarProps) {
   const {color} = useTheme(), chrome = window.berry?.chrome
   useEffect(() => {
-    void chrome?.colors({background: color.panel, foreground: color.ink}).catch(error => console.error('Window appearance:', error))
-  }, [chrome, color.panel, color.ink])
+    void chrome?.colors({background: color.ground, foreground: color.ink}).catch(error => console.error('Window appearance:', error))
+  }, [chrome, color.ground, color.ink])
   const native = !!chrome
-  return <header id="window-bar" style={{height: 48, flexShrink: 0, background: color.panel, color: color.ink,
+  return <header id="window-bar" style={{height: 48, flexShrink: 0, background: color.ground, color: color.ink,
     fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
-    borderBottom: `1px solid ${color.border}`, boxSizing: 'border-box', userSelect: 'none',
+    boxSizing: 'border-box', userSelect: 'none',
     WebkitAppRegion: native ? 'drag' : undefined} as CSSProperties}>
     <div style={{display: 'flex', alignItems: 'center', height: '100%', gap: 8, boxSizing: 'border-box', paddingInline: 6,
       marginLeft: native ? `env(titlebar-area-x, ${chrome.platform === 'darwin' ? '78px' : '0px'})` : 0,

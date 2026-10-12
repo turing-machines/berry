@@ -19,6 +19,13 @@ import type {ContentResource} from './content-resources.ts'
 import type {InterfaceOffer} from './interfaces.ts'
 
 export type Entry = Readonly<{ name: string; target: string; permissions: readonly string[]; conversation?: true }>
+export function installedExport(installation: Readonly<{exports: readonly Entry[]}> | undefined, name: string): Entry {
+  const entry = installation?.exports.find(entry => entry.name === name)
+  if (!entry) throw new Error(installation
+    ? `Unknown installed export: ${JSON.stringify(name)}. Public exports of this prepared root: ${installation.exports.map(item => item.name).join(', ') || 'none'}. A routine that is not exported is reached only through an export that calls it.`
+    : 'Unknown installed export: no accepted preparation has this root')
+  return entry
+}
 export type BoundComposition = Readonly<{ bindings: readonly Binding[]; exports: readonly Entry[]; captures?: readonly Json[] }>
 export type CompositionDescription = Readonly<{entry?: string; resources?: readonly ContentResource[]; interfaces?: readonly InterfaceOffer[]}>
 export type CompositionRequirements = Readonly<{
@@ -487,11 +494,6 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
     if (!this.#load) throw new Error('Installed execution requires a configured composition loader')
     const installed = this.#installed.get(root)
     if (installed?.reason !== undefined) throw new UnavailableBinding(installed.reason)
-    const entry = installed?.installation.exports.find(entry => entry.name === name)
-    // Name what the root does export: an internal routine of a composition is reached only through an export.
-    if (!entry) throw new Error(installed
-      ? `Unknown installed export: ${JSON.stringify(name)}. Public exports of this prepared root: ${installed.installation.exports.map(item => item.name).join(', ') || 'none'}. A routine that is not exported is reached only through an export that calls it.`
-      : 'Unknown installed export: no accepted preparation has this root')
-    return entry
+    return installedExport(installed?.installation, name)
   }
 }

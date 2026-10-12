@@ -13,6 +13,7 @@ import type {ComponentView} from '../machine/ui/components.ts'
 import type {Resource, ResourceObservation} from '../machine/resource.ts'
 import type {CallAuthority} from '../machine/invocation-authority.ts'
 import type {ToolDelegation} from '../machine/control/tool.ts'
+import type {Target} from '../machine/control/call.ts'
 
 export interface ComponentContent {
   admit(bytes: Uint8Array): Promise<string>
@@ -36,6 +37,9 @@ export interface ComponentInputs {
 // This interface is a dependency boundary, not a sandbox for host code.
 export type BindingContext = Readonly<{machineId: string; content: ComponentContent; state: ComponentState; inputs: ComponentInputs}>
 export type BoundComponent = Readonly<{bindings: readonly Binding[]; resources?: readonly Resource[]; channels?: readonly HostChannel[];
+  // Reconstruct an exact accepted callable over this same owned lifetime.
+  // Returning no binding refuses it; the host verifies the complete Target.
+  bindingFor?(target: Target): Binding | undefined;
   resourceObservation?: ResourceObservation;
   observe?(signal: AbortSignal): Promise<Json>;
   refreshResources?(signal: AbortSignal): Promise<void>;

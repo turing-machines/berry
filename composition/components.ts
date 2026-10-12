@@ -425,6 +425,7 @@ export class HostComponents implements MachineComponents {
           const contributedScope = supplied.scope, boundScope = bound?.scope, suppliedSecrets = supplied.secrets
           const suppliedRefresh = supplied.refreshResources, boundRefresh = bound?.refreshResources
           const suppliedObserve = supplied.observe, boundObserve = bound?.observe
+          const boundBindingFor = bound?.bindingFor
           // Capture executable and configuration contributions once. Only the
           // observation of actual resources follows a supplier's live getter.
           const value: ComponentContribution = Object.freeze({
@@ -450,6 +451,7 @@ export class HostComponents implements MachineComponents {
             bindings: Object.freeze(new Bindings(bound.bindings).implementations),
             channels: Object.freeze([...bound.channels ?? []]),
             ...(boundScope ? {scope: boundScope.bind(bound)} : {}),
+            ...(boundBindingFor ? {bindingFor: boundBindingFor.bind(bound)} : {}),
             ...(boundRefresh ? {refreshResources: boundRefresh.bind(bound)} : {}),
             ...(boundObserve ? {observe: boundObserve.bind(bound)} : {}),
             get resources() {return bound.resources ?? []},
@@ -720,6 +722,14 @@ export class HostComponents implements MachineComponents {
         }
         if (attached) {
           publish(attached.value.bindings)
+          const names = new Set(attached.value.bindings.map(binding => binding.id))
+          for (const target of machine.installations.flatMap(item => item.installation.bindings).filter(target => names.has(target.id))) {
+            const binding = attached.value.bindingFor?.(target)
+            if (binding) {
+              if (address(targetOf(binding)) !== address(target)) throw new Error('Bound component changed an accepted Target')
+              held.retainedBindings.set(address(target), new Bindings([binding]).implementations[0]!)
+            }
+          }
           held.channels.push(...attached.value.channels ?? [])
         }
         const viewIds = new Set<string>()

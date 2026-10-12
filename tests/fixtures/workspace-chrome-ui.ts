@@ -6,6 +6,12 @@ export async function workspaceChromeUI(page: Page, expect: typeof Expect) {
   await expect(composer).toBeEditable()
   await expect(page.locator('#workspace-header:visible')).toHaveCount(0)
   await expect(page.getByTestId('window-title')).toHaveText('chat')
+  expect(await page.locator('#window-bar').evaluate(node => {
+    const style = getComputedStyle(node)
+    let workspace: Element | null = document.querySelector('#workspace-main')
+    while (workspace && getComputedStyle(workspace).backgroundColor === 'rgba(0, 0, 0, 0)') workspace = workspace.parentElement
+    return style.borderBottomWidth === '0px' && workspace !== null && style.backgroundColor === getComputedStyle(workspace).backgroundColor
+  })).toBe(true)
   await expect(page).toHaveTitle('chat · Berry')
   await expect(page.getByTestId('taskbar-open-views').getByText('chat 2', {exact: true})).toHaveCount(0)
   for (const width of [1180, 640, 390]) {

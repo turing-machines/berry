@@ -18,6 +18,8 @@ const permissions = [
   {id: 'images.create', title: 'Create images', description: 'Generate images using the connected provider.', available: false, reason: 'Connect an image provider in Components.'},
   {id: 'models.reason', title: 'Use reasoning models', description: 'Use your connected model account. Provider usage may incur charges.'},
   {id: 'calendar.read', title: 'Read calendar', description: 'Read events in your connected calendar.'},
+  {id: 'agent.prepare', title: 'Prepare agents', description: 'Bind a program under an explicitly granted resource set.',
+    delegation: {permissions: ['files.read', 'files.write'], defaults: ['files.read']}},
 ]
 const schema = {type: 'object', additionalProperties: false, required: ['calls', 'enabled'], properties: {
   calls: {type: 'integer', minimum: 0, description: 'Maximum calls admitted by one task.'},

@@ -364,7 +364,7 @@ export class UIHost {
         throw new UIRefusal('Interface does not belong to this exact instance binding and preparation')
     }
     const document = this.#document(root, offer.index, offer.format)
-    const actions = bindInterfaceActions(root, installation, offer.actions, installation.permissions)
+    const actions = bindInterfaceActions(this.#machine, root, offer.actions, installation.permissions)
     if (actions.some(action => action.access?.input) && (!instanceId || !this.#instance(instanceId).target.port?.input)) throw new UIRefusal('Interface input access requires an attached input port')
     await this.#files(document)
     const publication = await this.surfaces.publish(owner, 'launch', {title: offer.title, fallback: offer.fallback, document, actions, active: true,
@@ -401,7 +401,7 @@ export class UIHost {
       }
       const root=item.root
       if(!root || !item.entry)throw new UIRefusal('UI action requires an already granted Tool or an existing prepared root and entry')
-      return bindInterfaceActions(root,this.#installed(root),[{name:item.name,entry:item.entry,uses:item.uses,limits:item.limits,...(item.access?{access:item.access}:{})}],permissions)[0]!
+      return bindInterfaceActions(this.#machine,root,[{name:item.name,entry:item.entry,uses:item.uses,limits:item.limits,...(item.access?{access:item.access}:{})}],permissions)[0]!
     }) }catch(error){throw new UIRefusal(error instanceof Error?error.message:'Invalid UI actions')}
     if(actions.some(action=>action.access?.input) && !this.#machine.inspect(owner).target.port?.input)throw new UIRefusal('UI input access requires a publishing instance with an input port')
     const document=await this.#prepareDocument(args,memory,actions,renderer)

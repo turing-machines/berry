@@ -17,7 +17,7 @@ export const initialPermissions = ['openrouter-haiku', 'show_ui']
 export const permittedTools = [...initialPermissions, 'higgsfield.mcp']
 export const permissionDocument = {catalogId: descriptor.id, catalogVersion: descriptor.version,
   spec: {root: 'access', state: {}, elements: {access: {type: 'AgentPermissions', props: {
-    reason: 'Use Higgsfield to make imagery for the NOCTURNE website.', suggestedTools: ['higgsfield.mcp'],
+    reason: 'Create imagery with Higgsfield and show a preview of your NOCTURNE website.', suggestedTools: ['higgsfield.mcp', 'show_ui'],
   }}}}}
 
 // Shape of the observed Builder failure: catalog envelope fields were patched

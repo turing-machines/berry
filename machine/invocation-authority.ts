@@ -2,6 +2,7 @@ import type {Machine} from './machine.ts'
 import {address, immutable} from './memory/value.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
 import {executionPermissions} from './control/execution.ts'
+import {installedExport} from './installations.ts'
 
 export class InvocationRefusal extends Error {}
 export type CallAuthority = Readonly<{kind: 'call' | 'delegation'; call: string}>
@@ -25,10 +26,10 @@ export class InvocationAccess {
     return {caller, permissions: source.kind === 'delegation' ? call.target!.delegation!.permissions : executionPermissions(position)}
   }
 
-  require(root: string, name: string, grants: readonly string[]): readonly string[] {
+  check(root: string, name: string, grants: readonly string[]): readonly string[] {
     const installation = this.#machine.installations.find(item => item.root === root)
-    const entry = installation?.installation.exports.find(item => item.name === name)
-    if (!installation?.available || !entry) throw new InvocationRefusal('Recipient requires an available exact preparation and public export')
+    if (!installation?.available) throw new InvocationRefusal('Recipient requires an available exact preparation and public export')
+    const entry = installedExport(installation.installation, name)
     const permissions = entry.permissions.filter(id => installation.installation.permissions.includes(id)).sort()
     const denied = permissions.find(id => !grants.includes(id))
     if (denied) throw new InvocationRefusal('Recipient exceeds caller resource grants: ' + denied)
@@ -38,7 +39,7 @@ export class InvocationAccess {
   async authorize(root: string, name: string, source: InvocationSource, active = true): Promise<InvocationAuthority> {
     source = immutable(source)
     const grants = source.kind === 'host' ? source.permissions : (await this.caller(source, active)).permissions
-    return immutable({source, permissions: this.require(root, name, grants)})
+    return immutable({source, permissions: this.check(root, name, grants)})
   }
 
   async verify(root: string, name: string, authority: InvocationAuthority | undefined): Promise<void> {

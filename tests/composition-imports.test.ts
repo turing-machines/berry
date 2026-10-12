@@ -1,4 +1,5 @@
 import {buildFixture} from './fixtures/build.ts'
+import {callTool} from './fixtures/tool-call.ts'
 import { developmentAccess } from '../composition/development.ts'
 import { after, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
@@ -149,7 +150,7 @@ test('development build imports an accepted installation without copying its gra
     async function execute(name: string, args: Json) {
       const binding = tools.find(binding => binding.id === name)!
       assert.ok('tool' in binding)
-      const result = await binding.tool.execute(args, { id: name, signal: new AbortController().signal })
+      const result = await callTool(machine, binding, args)
       assert.equal(result.isError, false, JSON.stringify(result.content))
       return result.content as Record<string, Json>
     }

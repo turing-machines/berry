@@ -46,7 +46,7 @@ export type BuildFiles = BuildInput & Readonly<{
 
 export type DevelopmentAccess = Readonly<Pick<Machine, 'installations' | 'selections' | 'selectInstallation' | 'checkInstallation' | 'admit' | 'prepare' | 'export' | 'invoke' | 'inspect' | 'executionOrigin'> & {
   observe: Machine['queries']['observe']
-  queries: Pick<Machine['queries'], 'atCall'>
+  queries: Pick<Machine['queries'], 'atCall' | 'request'>
 }>
 
 // Starting an agent creates separate bounded work and returns its receipt. It
@@ -206,9 +206,13 @@ export class Development {
         if (args.agent !== undefined && matches.length !== 1 || matches.length > 1) throw new Error('Choose the public manifest agent ID whose declared entry matches this invocation')
         const origin = matches.length ? {preparation: reference(root), agent: matches[0]![0]} : undefined
         const { timeout, ...budget } = limits
-        const authority = await access.authorize(root, args.entry as string, {kind: 'delegation', call: call.id})
+        const requestId = `${args.open === true ? 'instance' : 'agent'}:${address(call.id).slice(7)}`
+        // A lost acknowledgement can read its already accepted invocation after
+        // the caller ends. Creating new work still requires an active call.
+        const authority = await access.authorize(root, args.entry as string, {kind: 'delegation', call: call.id},
+          machine.queries.request(requestId) === undefined)
         const executionId = await machine.invoke(root, args.entry as string, args.input,
-          { ...budget, deadline: clock.now() + timeout }, `${args.open === true ? 'instance' : 'agent'}:${address(call.id).slice(7)}`, origin)
+          { ...budget, deadline: clock.now() + timeout }, requestId, origin)
         return { root, compositionRoot: authorized(root).composition.$ref, ...packageInfo(root), executionId, authority,
           ...(args.open === true ? {instanceId: executionId} : {}) }
       }),
@@ -381,7 +385,7 @@ export function developmentAccess(machine: Machine): DevelopmentAccess {
     admit: machine.admit.bind(machine), prepare: machine.prepare.bind(machine),
     export: machine.export.bind(machine), invoke: machine.invoke.bind(machine),
     inspect: machine.inspect.bind(machine), observe: machine.queries.observe,
-    queries: Object.freeze({atCall: machine.queries.atCall}),
+    queries: Object.freeze({atCall: machine.queries.atCall, request: machine.queries.request}),
     executionOrigin: machine.executionOrigin.bind(machine),
   })
 }

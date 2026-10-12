@@ -1,4 +1,3 @@
-import type {Installation} from '../machine/installations.ts'
 import type {InterfaceAction} from '../machine/interfaces.ts'
 import {invoke} from '../machine/control/invoke.ts'
 import type {Machine} from '../machine/machine.ts'
@@ -7,6 +6,7 @@ import type {Target} from '../machine/control/call.ts'
 import {address, type Json} from '../machine/memory/value.ts'
 import {Memory, reference} from '../machine/memory/memory.ts'
 import {UIRefusal, type UIAction, type Interaction} from '../machine/ui/surfaces.ts'
+import {InvocationAccess} from '../machine/invocation-authority.ts'
 
 export type ToolAction = Readonly<{name: string; tool: string; uses: number; limits: UIAction['limits']; access?: UIAction['access']}>
 
@@ -64,11 +64,13 @@ export class UIActions {
 }
 
 // Resolve only through the exact prepared root; reachability is not authority.
-export function bindInterfaceActions(root: string, installation: Installation, actions: readonly InterfaceAction[], grants: readonly string[]): readonly UIAction[] {
+export function bindInterfaceActions(machine: Machine, root: string, actions: readonly InterfaceAction[], grants: readonly string[]): readonly UIAction[] {
+  const access = new InvocationAccess(machine)
   return actions.map(item => {
+    access.check(root, item.entry, grants)
+    const installation = machine.installations.find(item => item.root === root)!.installation
     const entry = installation.exports.find(entry => entry.name === item.entry)
     if (!entry || entry.conversation) throw new Error('UI action requires a finite prepared export')
-    if (entry.permissions.some(id => installation.permissions.includes(id) && !grants.includes(id))) throw new Error('UI action exceeds publisher grants')
     const target = installation.bindings.find(binding => binding.id === entry.target)!
     return {name: item.name, root: reference(root), target: entry.target, permissions: entry.permissions, definition: target.definition, limits: item.limits, uses: item.uses, ...(item.access ? {access: item.access} : {})}
   })

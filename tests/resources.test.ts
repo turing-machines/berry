@@ -1,6 +1,7 @@
 import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import {AnthropicComponent} from '../components/anthropic/component.ts'
 import {buildFixture} from './fixtures/build.ts'
+import {callTool} from './fixtures/tool-call.ts'
 import { developmentAccess } from '../composition/development.ts'
 import { after, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
@@ -160,7 +161,7 @@ test('development builds, installs and runs packaged data through the public too
   async function execute(name: string, args: Json) {
     const binding = tools.find(binding => binding.id === name)!
     assert.ok('tool' in binding)
-    const result = await binding.tool.execute(args, { id: name, signal: new AbortController().signal })
+    const result = await callTool(machine, binding, args)
     assert.equal(result.isError, false, JSON.stringify(result.content))
     return result.content as Record<string, Json>
   }

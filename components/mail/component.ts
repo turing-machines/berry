@@ -15,7 +15,7 @@ export abstract class MailComponent extends Component<ComponentContribution> {
   }
   bind(access: BindingContext): {value: BoundComponent; close(): Promise<void>} {
     const mail = new Mail(access, this.resources, this.#bindingName)
-    return {value: {bindings: [mail.binding], scope: mail.scope.bind(mail)}, close: mail.close.bind(mail)}
+    return {value: {bindings: [mail.binding], scope: mail.scope.bind(mail), bindingFor: mail.bindingFor.bind(mail)}, close: mail.close.bind(mail)}
   }
   override async close(): Promise<void> {
     const results = await Promise.allSettled(this.resources.map(box => box.close()))
