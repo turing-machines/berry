@@ -34,7 +34,12 @@ const descriptor: GenerationDescriptor = {connection: 'demo-model', version: '1'
 const completed = (text: string): GenerationResult => ({status: 'completed', text, calls: [], continuation: null, usage: null, metadata: null})
 
 export async function feedDemo(options: {token: string; clientOrigin?: string; resource(machine: Machine, clock: SystemClock): Promise<HostChannel>}) {
-  const clock = new SystemClock(), queue: GenerationResult[] = []
+  class DemoClock extends SystemClock {
+    offset = Date.now() - (new Date().setHours(0, 0, 0, 0) - 30 * 60000)
+    override now() {return Date.now() - this.offset}
+    advance() {this.offset -= 5 * 60000}
+  }
+  const clock = new DemoClock(), queue: GenerationResult[] = []
   let requests = 0, seeded = false
   const generation: Generation = {definition: {name: 'generate', description: 'Synthetic feed demonstration', input: {}, output: {}}, prepare: input => input as Json,
     async execute(_input, call) {
@@ -90,6 +95,7 @@ This is a local synthetic UI showcase. Never call an external provider.`}], 'mai
     throw new Error('Showcase did not settle')
   }
   const exchange = async (input: Json, responses: GenerationResult[]) => {
+    clock.advance()
     const minimum = requests + responses.length
     queue.push(...responses)
     await agents.sendInput(id, {id: 'seed-' + requests, content: input}, {...limits, deadline: clock.now() + limits.timeout})
