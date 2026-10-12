@@ -127,8 +127,8 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
   const scroller = useCallback((value: HTMLElement | Window | null) => {
     setNode(value instanceof HTMLElement ? value : null)
   }, [])
-  // The footer has a separate measured lifetime. Appending a message must never
-  // transfer a tall streaming preview's cached height to that new message index.
+  // Every output kind, including pending input and streaming output, belongs to
+  // this keyed list. Completion changes content, never the row's measured owner.
   return <Virtuoso ref={virtuoso} scrollerRef={scroller} data={state.messages} components={components}
     context={{header, footer, inset, empty: state.messages.length ? null : empty}}
     aria-label="Conversation history" data-testid="conversation-history" tabIndex={0}

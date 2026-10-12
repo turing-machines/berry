@@ -1,3 +1,4 @@
+import {PanelHeader} from '../ui/panel-header.tsx'
 import type {BrowserFrame} from '../platform/contracts.ts'
 import { useEffect, useRef, useState } from 'react'
 import { AppState, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
@@ -72,11 +73,8 @@ export function BrowserPane({ api, close, resizing = false, resource = 'browser'
   }
   const disabled = !connected || state.model || !!unavailable
   return <View style={{ flex: 1, minHeight: 0, backgroundColor: color.surface }}>
-    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, paddingVertical: 6 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}><Text style={{ color: color.ink, fontWeight: '600' }}>Browser</Text>
-        <Text style={{ color: color.muted, fontSize: 11 }}>{state.busy ? 'Working…' : connected ? 'Shared with Berry' : 'Connecting…'}</Text></View>
-      <Button label="Close browser dock" icon="close" compact onPress={close} />
-    </View>
+    <PanelHeader title="Browser" close={close} closeLabel="Close browser dock"
+      detail={<Text style={{color: color.muted, fontSize: 11}}>{state.busy ? 'Working…' : connected ? 'Shared with Berry' : 'Connecting…'}</Text>} />
     <View style={{ flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderColor: color.border }}>
       <ScrollView horizontal style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 8, gap: 4 }}>
         {state.tabs.map((tab, index) => <View key={tab.id} style={{ flexDirection: 'row', alignItems: 'center', maxWidth: 200, borderRadius: 8, backgroundColor: tab.id === state.active ? color.ground : 'transparent' }}>

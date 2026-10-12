@@ -12,6 +12,7 @@ import { Button } from '../ui/button.tsx'
 import {logError} from '../../../../utils/log.ts'
 import {attachmentInfo} from '../attachment.ts'
 import {ReferenceChip} from '../ui/reference-chip.tsx'
+import {PanelHeader} from '../ui/panel-header.tsx'
 
 export type MediaPart = Exclude<Part, { text: string }>
 export const mediaUri = (part: MediaSource['part']): string => 'raw' in part ? new MediaType(part.mediaType).dataURL(part.raw) : part.url
@@ -123,13 +124,13 @@ export function AttachmentViewer({ parts, index, onIndex, close, dock, onDock, e
   const part = parts[index]!
   const dismiss = useDismiss(close, dock)
   const content = <View ref={dismiss} tabIndex={-1} style={{ flex: 1, backgroundColor: color.surface }} accessibilityViewIsModal={!dock} onAccessibilityEscape={close}>
-    <View style={{ minHeight: 60, padding: 10, gap: 8, flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderColor: color.border }}>
+    <PanelHeader close={close} closeLabel="Close viewer" title={<View style={{flexDirection: 'row', alignItems: 'center', gap: 8}}>
       <FileIcon part={part} compact />
       <View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} ellipsizeMode="middle" style={{ color: color.ink, fontSize: 14, fontWeight: '600' }}>{name(part)}</Text><Text style={{ color: color.secondary, fontSize: 12 }}>{bytes(part)}</Text></View>
+    </View>} actions={<>
       <Button label="Download file" icon="download-outline" compact onPress={() => { setError(''); void environment.download(part, api).catch(() => setError('The file could not be downloaded')) }} />
       <Button label={dock ? 'Expand viewer' : 'Open in side dock'} icon={dock ? 'expand-outline' : 'albums-outline'} compact onPress={onDock} />
-      <Button label="Close viewer" icon="close" compact onPress={close} />
-    </View>
+    </>} />
     <View style={{ flex: 1, minHeight: 0, padding: 12, justifyContent: 'center', alignItems: 'center' }}>
       <Pressable accessible={false} tabIndex={-1} testID="viewer-background" onPress={close} style={{position: 'absolute', inset: 0}} />
       <View pointerEvents="box-none" style={{width: '100%', height: '100%', minHeight: 0, alignItems: 'center', justifyContent: 'center'}}>

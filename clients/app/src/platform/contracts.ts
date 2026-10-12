@@ -60,6 +60,7 @@ export type PaymentDetails = Readonly<{origin: string; publishableKey: string; c
 export type SiteViewProps = Readonly<{
   url: string; name: string; format?: string | undefined; inline?: boolean; initial?: Json | undefined
   onResize?: ((height: number) => void) | undefined
+  onReady?: (() => void) | undefined
   bridge?: ((command: unknown) => Promise<Json>) | undefined
 }>
 export type PreviewProps = Readonly<{api: Api; spec: Json; renderer?: string}>

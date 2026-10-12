@@ -67,7 +67,22 @@ export class Hosting {
     selected?: (owner: NonNullable<Service['component']>) => boolean, log = Logger.silent()) {
     if (!machine.state) throw new Error('Hosting requires persistent state')
     drivers = drivers.map(captureDriver)
-    this.services = new Services(machine.state, drivers, selected, log.with({machineId: machine.id}), clock)
+    this.services = new Services(machine.state, drivers, selected, log.with({machineId: machine.id}), clock, async (name, version) => {
+      // Component services have no invocation Target. Reuse the driver's exact
+      // retained constructor input, just as delegated Tool bindings do. Current
+      // grants are a ceiling, never a replacement for the admitted selection.
+      const captured = await machine.value(version).catch(error => {
+        if (error instanceof Error && error.message.startsWith('Unknown value')) return undefined
+        throw error
+      })
+      if (!isObject(captured) || !Array.isArray(captured.grants) || !grants
+        || !captured.grants.every(id => typeof id === 'string' && grants.includes(id))
+        || new Set(captured.grants).size !== captured.grants.length) return undefined
+      const variant = drivers.find(driver => driver.name === name)?.delegated?.(captured.grants as string[])
+      if (!variant || variant.driver.version !== version || address(variant.configuration) !== version) return undefined
+      variant.driver.connect?.(this.connections)
+      return variant.driver
+    })
     const connectName = 'machine.service.connect'
     this.connections = new ServiceConnections(machine, this.services, connectName, clock)
     for (const driver of drivers) driver.connect?.(this.connections)

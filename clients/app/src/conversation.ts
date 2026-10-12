@@ -15,12 +15,12 @@ import {isObject} from '../../../utils/object.ts'
 import {fencedCode} from '../../../utils/markdown.ts'
 
 export type Draft = Readonly<{ text: string; attachments: readonly Part[] }>
-type Pending = Readonly<{ id: string; content: Json }>
+type Pending = Readonly<{ id: string; content: Json; at?: number }>
 export type ReadingAnchor = Readonly<{id: string; position: number; offset: number}>
 type Saved = Readonly<{ generation?: number; executionId?: string | undefined; draft: Draft; pending?: Pending | undefined; anchor?: ReadingAnchor | null }>
 // A progress message groups the lines that connected work reported through the
 // conversation's port: the builder's commentary, not the assistant's answer.
-export type MessageView = Readonly<{id: string; at: number; position: number}> & (Readonly<{role: 'user' | 'assistant'; content: Json; source?: OutputSource}>
+export type MessageView = Readonly<{id: string; at: number; position: number; provisional?: boolean}> & (Readonly<{role: 'user' | 'assistant'; content: Json; source?: OutputSource}>
   | Readonly<{role: 'progress'; content: readonly string[]}>
   | Readonly<{role: 'activity'; content: ActivityReport}>)
 export type Snapshot = Readonly<{
@@ -40,6 +40,7 @@ export type Snapshot = Readonly<{
   commands?: readonly ConversationCommand[] | undefined
   settings?: ConversationSettings | undefined
   preview: string
+  previewEntry?: Readonly<{id: string; at: number; position: number}> | undefined
   activity?: ConversationActivity['state'] | undefined
   previewSource?:OutputSource | undefined
   draft: Draft
@@ -188,12 +189,13 @@ export class Conversation extends ObservableState<Snapshot> {
 
   async connect(context = this.#context): Promise<void> {
     if (!context) throw new Error('Conversation has no verified destination')
+    const retained = this.state.machineId === context.machineId && this.state.generation === context.generation
+      && this.state.agentId === context.agent.id && this.state.instanceId === context.instance?.id && !!this.state.history
     context = this.#context = immutable(context)
     clearTimeout(this.#bookmarkTimer)
     if (this.#bookmarkTimer !== undefined) void this.#save().catch(error => this.publish({error: errorText(error)}))
     this.#bookmarkTimer = undefined
-    this.#livePresentations.clear()
-    this.#openedPresentations.clear()
+    if (!retained) {this.#livePresentations.clear();this.#openedPresentations.clear()}
     this.#lifetime.abort()
     this.#stream?.abort()
     this.#stream = undefined
@@ -210,16 +212,17 @@ export class Conversation extends ObservableState<Snapshot> {
       const saved = held.key === this.#key && await this.#current(this.#saved, generation, lifetime.signal) ? this.#saved : held.saved
       this.#key = held.key
       this.#saved = {...saved, generation, executionId: id}
-      this.#cursor = 0; this.#previewId = undefined; this.#previewSource = undefined
+      if (!retained) {this.#cursor = 0; this.#previewId = undefined; this.#previewSource = undefined}
       this.publish({machineId, generation, agent: instance ?? agent, instanceId: instance?.id, agentId: agent.id, executionId: id,
-        execution: undefined, messages: [], commands: undefined, settings: undefined, activity: undefined, preview: '', history: undefined, anchor: this.#saved.anchor,
+        ...(!retained ? {execution: undefined, messages: [], commands: undefined, settings: undefined, activity: undefined, preview: '', previewEntry: undefined, previewSource:undefined, history: undefined} : {}), anchor: this.#saved.anchor,
         selecting: false, draft: this.#saved.draft, pending: this.#saved.pending, sending: false})
       await this.#save()
       lifetime.signal.throwIfAborted()
       if (held.transferred) await this.#write(held.transferred, JSON.stringify({draft: empty, generation}))
       lifetime.signal.throwIfAborted()
       if (id) {
-        if (instance) await this.#history(lifetime.signal, this.#saved.anchor ? {around: this.#saved.anchor.position} : {})
+        if (instance && retained && this.hasNewer) this.publish({execution:await this.#api.status(id,lifetime.signal)})
+        else if (instance) await this.#history(lifetime.signal, retained ? {after:this.#position} : this.#saved.anchor ? {around: this.#saved.anchor.position} : {})
         else this.publish({execution: await this.#api.status(id, lifetime.signal)})
         lifetime.signal.throwIfAborted()
       }
@@ -373,7 +376,7 @@ export class Conversation extends ObservableState<Snapshot> {
         const { text, attachments } = this.#saved.draft
         if (!change && !text.trim() && !attachments.length) return
         const content: Json = change ?? (attachments.length ? { parts: [...(text.trim() ? [{ text }] : []), ...attachments] } : text)
-        pending = { id: this.#identity(), content }
+        pending = { id: this.#identity(), content, at: Date.now() }
         const draft = change ? this.#saved.draft : empty
         this.#saved = { ...this.#saved, pending, draft }
         this.publish({pending, draft, ...(this.state.settings ? {settings: {...this.state.settings, revision: null}} : {})})
@@ -447,7 +450,7 @@ export class Conversation extends ObservableState<Snapshot> {
       this.#cursor = 0; this.#position = first.start
       this.#livePresentations.clear(); this.#openedPresentations.clear()
       this.#previewId = undefined; this.#previewSource = undefined
-      this.publish({messages: [], commands: undefined, settings: undefined, activity: undefined, preview: '', previewSource: undefined})
+      this.publish({messages: [], commands: undefined, settings: undefined, activity: undefined, preview: '', previewEntry: undefined, previewSource: undefined})
     }
     let at = 0
     while (at < records.length) {
@@ -494,7 +497,7 @@ export class Conversation extends ObservableState<Snapshot> {
     const message = this.#takePreview(this.state.preview)
     if (!message) return
     if (live && message.source) this.#livePresentations.add(message.id)
-    this.publish({messages: [...this.state.messages, message], preview: '', previewSource: undefined})
+    this.publish({messages: [...this.state.messages, message], preview: '', previewEntry: undefined, previewSource: undefined})
   }
 
   #takePreview(content: string) {
@@ -572,8 +575,10 @@ export class Conversation extends ObservableState<Snapshot> {
       } else if (record.kind === 'message') {
         if (response || presentation || declared || attachments) {
           const message = response ?? {id: record.id, content: record.content}
-          messages.push({ id: message.id, at: record.at, position, role: 'assistant', content: message.content,...(inline?{source:{executionId,recordId:record.id}}:{}) })
-          if (live && (presentation || inline)) this.#livePresentations.add(message.id)
+          const streamed = response ? this.#takePreview(preview) : undefined
+          messages.push({ id: streamed?.id ?? message.id, at: streamed?.at ?? record.at, position: streamed?.position ?? position,
+            role: 'assistant', content: message.content,...(inline?{source:{executionId,recordId:record.id}}:{}) })
+          if (live && (presentation || inline)) this.#livePresentations.add(streamed?.id ?? message.id)
           // A standalone presentation does not complete the in-flight text.
           // A completed model response still consolidates its own fragments,
           // including when that final response is a structured presentation.
@@ -593,7 +598,9 @@ export class Conversation extends ObservableState<Snapshot> {
       this.#restorePending()
       void this.#save().catch(error => this.publish({ error: errorText(error) }))
     }
-    this.publish({ messages, commands, settings, activity, preview, previewSource:fencedCode(preview,'spec')?this.#previewSource:undefined, pending: this.#saved.pending, draft: this.#saved.draft })
+    this.publish({ messages, commands, settings, activity, preview,
+      previewEntry: preview && this.#previewId ? {id: this.#previewId, at: this.#previewAt, position: this.#previewPosition} : undefined,
+      previewSource:fencedCode(preview,'spec')?this.#previewSource:undefined, pending: this.#saved.pending, draft: this.#saved.draft })
     if (page.outcome && !page.more) this.#retainPreview(live)
     if (!previous && this.state.history) {
       let start = this.state.history.start

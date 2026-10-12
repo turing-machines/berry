@@ -1,3 +1,4 @@
+import {PanelHeader} from '../ui/panel-header.tsx'
 import {Notice} from '../ui/notice.tsx'
 import {useEffect, useRef, useState} from 'react'
 import {ScrollView, Text, TextInput, View} from 'react-native'
@@ -154,8 +155,7 @@ export function RetrievalPane({api, view, environment, close}: {
   }
   const selectedEmbedding = (model: (typeof models)[number]) => choice?.preparation.installation.permissions.includes(model.connection)
   return <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 24, gap: 16, maxWidth: 900, width: '100%'}}>
-    <Text accessibilityRole="header" style={{color: color.ink, fontSize: 24, fontWeight: '600'}}>{view.title}</Text>
-    <Button label="Close corpus" onPress={close} />
+    <PanelHeader title={view.title} close={close} closeLabel="Close corpus" />
     {!observed.connected && <Text style={{color: color.secondary}}>Reconnecting. The displayed corpus may have changed.</Text>}
     {corpus && <Text style={{color: color.secondary}}>{corpus.passages} passages · {corpus.indexed} indexed · {corpus.missing} awaiting indexing</Text>}
     <Text style={{color: color.secondary, lineHeight: 21}}>Only explicitly saved sources are searched. Saving copies text into this corpus. Removing a passage removes current membership; retained history and the original source remain.</Text>

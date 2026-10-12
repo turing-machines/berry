@@ -6,6 +6,24 @@ import { History } from '../machine/history/history.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { FaultStore, flush } from './helpers.ts'
 
+test('a reconstructed service driver cannot substitute a different admitted implementation', async t => {
+  const history = await History.open(new MemoryStore(), () => 'resolved-driver'), starts: string[] = []
+  const driver = (version: string): ServiceDriver => ({name: 'process', version, recoverable: true, validate: async () => {},
+    start: async () => {starts.push(version); return {read: () => ({version}), close: async () => {}}}})
+  const first = new Services(new State(history), [driver('original')])
+  await first.start('Retained', 'process', {}, true, 'accepted')
+  await first.close()
+  const before = history.revision
+  const services = new Services(new State(history), [driver('current')], undefined, undefined, undefined, async (name, version) => {
+    assert.equal(name, 'process'); assert.equal(version, 'original')
+    return driver('another')
+  })
+  t.after(async () => {await services.close(); await history.close()})
+  await assert.rejects(services.open(), /differs from its original admission/)
+  assert.deepEqual(starts, ['original'])
+  assert.equal(history.revision, before, 'An unverified driver must neither start nor replace retained intent')
+})
+
 test('retained driver versions resolve exactly without changing the current driver or replaying an old start', async t => {
   const history = await History.open(new MemoryStore(), () => 'retained-driver'), starts: string[] = []
   const driver = (version: string): ServiceDriver => ({name: 'process', version, recoverable: true, validate: async () => {},

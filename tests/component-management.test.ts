@@ -187,11 +187,11 @@ test('HTTP-only MCP activates without Computer while a process transport refuses
   const management=processScope.get(process).bindings?.find(binding=>binding.id==='process-mcp.manage')
   assert.ok(management && 'tool' in management)
   const call = {id: 'missing-executor-fixture', signal: AbortSignal.timeout(1000)}
-  const inspected = await binding.tool.execute({action: 'servers'}, call)
+  const inspected = await management.tool.execute({action: 'servers'}, call)
   assert.equal(inspected.isError, false, 'Configured connections remain inspectable without an executor')
   const refused = await management.tool.execute({action: 'connect', configuration: {id: 'local', transport: 'stdio', command: 'never-executed-fixture', tools: []}}, call)
   assert.equal(refused.isError, true)
-  assert.match(JSON.stringify(refused.content), /explicit working-directory policy; no process was launched/)
+  assert.match(JSON.stringify(refused.content), /MCP stdio requires Services from its Computer dependency/)
   await processScope.close()
 })
 

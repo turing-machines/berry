@@ -8,7 +8,7 @@ import {useTheme} from '../ui/theme.tsx'
 import {formats} from './site-support.ts'
 import {formatUnavailable} from '../presentation.ts'
 
-export function SiteView({url, name, bridge, format, initial, onResize, inline=false}: SiteViewProps) {
+export function SiteView({url, name, bridge, format, initial, onResize, onReady, inline=false}: SiteViewProps) {
   const [error, setError] = useState('')
   const [loadError, setLoadError] = useState('')
   const [attempt, setAttempt] = useState(0)
@@ -19,6 +19,7 @@ export function SiteView({url, name, bridge, format, initial, onResize, inline=f
   if (document.current.url !== url) document.current = {url, loaded: false}
   const appearance=useUIAppearance(inline)
   const latest=useRef(appearance);latest.current=appearance
+  const ready=useRef(onReady);ready.current=onReady
   const mcp=useRef<Awaited<ReturnType<typeof connectMcpApp>> | undefined>(undefined)
   const present=useCallback(()=>{
     if(format==='mcp-app')mcp.current?.present(appearance)
@@ -35,7 +36,7 @@ export function SiteView({url, name, bridge, format, initial, onResize, inline=f
     })
   }, [url, attempt])
   const resize = useCallback((height: number) => {
-    if (Number.isFinite(height)) onResize?.(uiHeight(height))
+    if (Number.isFinite(height)) {onResize?.(uiHeight(height));ready.current?.()}
   }, [onResize])
   useEffect(() => {
     if (!onResize) return
@@ -79,7 +80,7 @@ export function SiteView({url, name, bridge, format, initial, onResize, inline=f
       <Text style={{color: color.secondary, fontSize: 14, lineHeight: 21}}>The interface may be unavailable or may block embedding. Its server must allow the Berry client in its frame policy.</Text>
       <Text selectable style={{color: color.secondary, fontSize: 12}}>{loadError}</Text>
       <View style={{alignSelf: 'flex-start'}}><Button label="Retry interface" icon="refresh-outline" onPress={() => setAttempt(value => value + 1)} /></View>
-    </View>}<iframe key={url + ':' + attempt} ref={frame} title={name} src={url} onLoad={() => {if (!loadError) {document.current.loaded = true; present()}}} referrerPolicy={format === 'mcp-app' ? 'origin' : 'no-referrer'}
+    </View>}<iframe key={url + ':' + attempt} ref={frame} title={name} src={url} onLoad={() => {if (!loadError) {document.current.loaded = true; present();if(!onResize)ready.current?.()}}} referrerPolicy={format === 'mcp-app' ? 'origin' : 'no-referrer'}
     sandbox={format === 'mcp-app' ? 'allow-scripts allow-same-origin' : 'allow-scripts allow-same-origin allow-forms allow-downloads'}
     style={{border: 0, display: loadError ? 'none' : 'block', flex: 1, width: '100%', height: '100%', background: 'transparent'}} /></>
 }

@@ -574,9 +574,10 @@ export class ModelRoutine {
       const next: State = { ...saved, pending: null, notifications: [], outstanding, context: context.state,
         ...(address(context.references) !== address(before.references) ? { contextChanged: true } : {}) }
       // Admission receipts contain no result to reason about. Park this position
-      // until a completion or independent user input arrives. Mixed batches still
-      // expose their synchronous results immediately; accepted calls stay exact.
-      if (turn.results.length && turn.results.every(result => result.outcome.status === 'accepted')
+      // until a completion or independent user input arrives. An authored transfer
+      // still needs this position's output so its successor can run concurrently.
+      // Mixed batches expose synchronous results immediately; calls stay exact.
+      if (!this.#transfer && turn.results.length && turn.results.every(result => result.outcome.status === 'accepted')
         && !messages.length && !saved.queued?.length)
         return {state: {...next, phase: 'waiting'}, consume, calls: [], ...(this.#source.port?.input ? {wait: true} : {})}
       return this.#request(next, consume, input, messages, runtime)

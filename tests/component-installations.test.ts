@@ -72,8 +72,9 @@ test('an acquired package uses retained programs, namespaced instances and the e
   for (const id of ['first', 'second']) await administration.send({id, version: 0, selection: {package: acquired.package.id,
     revision: acquired.package.revision, enabled: true, configuration: {services: {worker: {command: process.execPath}}, connections: {}}}}, signal())
   assert.ok(!owner.machine.targets.some(item => item.id === 'first.read'), 'A selection does not change the current host graph')
+  await owner.host.close()
   const records = await Array.fromAsync(store.read())
-  await owner.host.close(); await owner.machine.close()
+  await owner.machine.close()
   store = new MemoryStore(records)
   owner = await open()
   assert.ok(owner.machine.targets.some(item => item.id === 'first.read'), JSON.stringify((await owner.host.inspect())))
@@ -86,11 +87,15 @@ test('an acquired package uses retained programs, namespaced instances and the e
   await assert.rejects(permissions.send({action: 'permissions', version: before.permissions.selected.version,
     permissions: ['unknown.operation']}, signal()), /unknown capability/)
   const desired = [...before.permissions.selected.permissions, 'first.read']
+  const admittedServices = (await owner.machine.state!.get('machine.services', 'entries')).value as {id: string; binding: string}[]
+  const admitted = admittedServices.map(({id, binding}) => ({id, binding}))
+  assert.equal(admitted.length, 2)
   await permissions.send({action: 'permissions', version: before.permissions.selected.version, permissions: desired}, signal())
   await assert.rejects(permissions.send({action: 'permissions', version: before.permissions.selected.version, permissions: []}, signal()), /version conflict/)
   const livePreparation = await owner.machine.prepare(bundles[0]!, ['first.read'])
+  await owner.host.close()
   const authorized = await Array.fromAsync(store.read())
-  await owner.host.close(); await owner.machine.close()
+  await owner.machine.close()
   store = new MemoryStore(authorized)
   owner = await open()
   assert.ok((await owner.host.permissions(owner.machine)).includes('first.read'))
@@ -110,12 +115,15 @@ test('an acquired package uses retained programs, namespaced instances and the e
   for (const resource of resources) await resource.open!()
   for (const resource of resources) {
     const observed = await resource.read(signal()) as {id: string; services: {service: string; observation: {state: string}}[]}
-    assert.ok(observed.services[0]!.service)
+    assert.ok(observed.services[0]!.service, JSON.stringify(observed))
     assert.equal(observed.services[0]!.observation.state, 'running')
   }
   const hostView = await owner.host.channels(owner.machine).find(item => item.name === 'components')!.read(signal())
   assert.match(JSON.stringify(hostView), /first:worker/)
   assert.match(JSON.stringify(hostView), /second:worker/)
+  const restored = (await owner.machine.state!.get('machine.services', 'entries')).value as {id: string; binding: string}[]
+  assert.deepEqual(restored.map(({id, binding}) => ({id, binding})), admitted,
+    'Reopening after a grant change must reuse both original service identities and their narrower driver authority')
 })
 
 test('component selection preserves removals and exact revisions across distribution changes with CAS', async t => {

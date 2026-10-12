@@ -38,13 +38,24 @@ export function ConversationFeed({conversation, api, environment, onOpen, onInst
   const [atBottom, setAtBottom] = useState(!state.anchor && !conversation.hasNewer)
   const [composerHeight, setComposerHeight] = useState(85)
   const working = conversationWorking(state) && !conversation.hasNewer
+  // Streaming and completion occupy the same keyed row, never a footer that
+  // disappears while the virtual list measures a newly inserted message.
+  const pending = state.pending && !readConversationConfigure(state.pending.content) && !readConversationRestart(state.pending.content)
+    && !state.messages.some(message => message.id === state.pending!.id) ? state.pending : undefined
+  const messages = [...state.messages,
+    ...state.preview && state.previewEntry ? [{...state.previewEntry, role: 'assistant' as const, content: state.preview,
+      provisional: true, ...(state.previewSource ? {source: state.previewSource} : {})}] : [],
+    ...pending ? [{id:pending.id,at:pending.at ?? state.messages.at(-1)?.at ?? 0,position:Number.MAX_SAFE_INTEGER,
+      role:'user' as const,content:pending.content,provisional:true}] : [],
+  ].sort((a,b)=>a.position-b.position)
+  const feedState = {...state, messages}
   const revisions = new Map<string, number>()
   for (const message of state.messages) if (message.role === 'assistant') {
     for (const item of messageContent(message.content, false).presentation?.presentation ?? [])
       if ('surface' in item) revisions.set(item.surface, Math.max(revisions.get(item.surface) ?? 0, item.revision))
   }
   return <KeyboardAvoidingView style={{flex: 1, minWidth: 0, minHeight: 0}} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-    <ConversationList ref={list} conversation={conversation} state={state} inset={composerHeight + 64} onAtBottom={setAtBottom}
+    <ConversationList ref={list} conversation={conversation} state={feedState} inset={composerHeight + 64} onAtBottom={setAtBottom}
       header={state.history && state.history.start > 0 ? <View style={{alignItems: 'center', marginBottom: 12}}>
         <Button label={state.loadingHistory ? 'Loading messages…' : 'Earlier messages'} disabled={!!state.loadingHistory} icon="arrow-up"
           onPress={() => {list.current?.remember(); void conversation.history('older')}} />
@@ -52,25 +63,20 @@ export function ConversationFeed({conversation, api, environment, onOpen, onInst
       </View> : null}
       empty={<ConversationWelcome state={state} conversation={conversation} />}
       renderItem={(message, index) => <View testID="conversation-message" {...{dataSet: {messageId: message.id, position: String(message.position)}}} style={{marginBottom: 8, minWidth: 0}}>
-        {(!index || day(state.messages[index - 1]!.at) !== day(message.at)) && <Text style={{textAlign: 'center', color: color.muted, fontSize: 12, marginVertical: 16}}>{day(message.at)}</Text>}
-        <FeedEntry mine={message.role === 'user'} at={message.at} text={message.role === 'user' || message.role === 'assistant' ? messageContent(message.content, message.role === 'user').text : undefined}>
-        {message.role === 'progress' ? <Progress lines={message.content} working={working && index === state.messages.length - 1 && !state.preview} />
+        {(!index || day(messages[index - 1]!.at) !== day(message.at)) && <Text style={{textAlign: 'center', color: color.muted, fontSize: 12, marginVertical: 16}}>{day(message.at)}</Text>}
+        <FeedEntry mine={message.role === 'user'} at={message.provisional ? undefined : message.at} status={message.id===pending?.id ? state.sending ? 'Sending…' : 'Delivery unconfirmed' : undefined} text={!message.provisional && (message.role === 'user' || message.role === 'assistant') ? messageContent(message.content, message.role === 'user').text : undefined}>
+        {message.role === 'progress' ? <Progress lines={message.content} working={working && index === messages.length - 1 && !state.preview} />
           : message.role === 'activity' ? <ActivityReport report={message.content} />
           : message.role === 'assistant' && message.source && audioInvitation(message.content) ? <AudioInvitation audio={audio} source={message.source} />
-          : <Message value={message.content} mine={message.role === 'user'} onOpen={onOpen} api={api} source={message.source}
-            renderSurface={(source, index) => <Surface key={`${state.machineId}/${state.generation}/${message.id}/${index}/${source.surface}/${source.revision}`}
-              api={api} source={source} identity={environment.identity} conversation historical={(revisions.get(source.surface) ?? source.revision) > source.revision} onInstance={onInstance} onOpen={onOpen}
+          : <Message value={message.content} mine={message.role === 'user'} provisional={!!message.provisional} onOpen={onOpen} api={api} source={message.source}
+            renderSurface={(source, index, onReady) => <Surface key={`${state.machineId}/${state.generation}/${message.id}/${index}/${source.surface}/${source.revision}`}
+              api={api} source={source} identity={environment.identity} conversation historical={(revisions.get(source.surface) ?? source.revision) > source.revision} onInstance={onInstance} onOpen={onOpen} onReady={onReady}
               autoOpen={() => conversation.claimPresentation(message.id, index)} />} />}
         </FeedEntry>
       </View>}
       footer={<View style={{gap: 10}}>
         {conversation.hasNewer && <Button label={state.loadingHistory ? 'Loading messages…' : 'Later messages'} disabled={!!state.loadingHistory} icon="arrow-down"
           onPress={() => {list.current?.remember(); void conversation.history('newer')}} />}
-        {state.pending && !readConversationConfigure(state.pending.content) && !readConversationRestart(state.pending.content)
-          && !state.messages.some(message => message.id === state.pending!.id) && <FeedEntry mine status={state.sending ? 'Sending…' : 'Delivery unconfirmed'}>
-          <Message value={state.pending.content} mine provisional onOpen={onOpen} />
-        </FeedEntry>}
-        {!!state.preview && <FeedEntry><Message value={state.preview} mine={false} provisional onOpen={onOpen} api={api} source={state.previewSource} renderSurface={() => null} /></FeedEntry>}
         {state.status === 'offline' && !state.error && <Text style={{color: color.muted, fontSize: 12}}>Connection interrupted. Reconnecting automatically…</Text>}
         {working && !state.preview && state.messages.at(-1)?.role !== 'progress' && <ActivityIndicator accessibilityLabel="Working" color={color.accent} style={{alignSelf: 'flex-start', padding: 15}} />}
         {!!state.error && <View accessibilityRole="alert" style={{backgroundColor: color.notice, borderRadius: 16, padding: 14, gap: 8}}>
