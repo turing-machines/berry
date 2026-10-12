@@ -27,7 +27,7 @@ export default async function run(session: DesktopSession) {
   let execution: string, selection: typeof machine.selections[number], outcome: Awaited<ReturnType<typeof machine.inspect>>['outcome']
   let retainedComponents: readonly ComponentRecord[]
   try {
-    const old = {id: 'web', revision: '1', dependencies: [], capabilities: ['web_search', 'web.fetch', 'web.preview']}
+    const old = {id: 'web', revision: '1', dependencies: [], capabilities: ['web_search', 'web_fetch', 'web_preview']}
     const manager = new ComponentManager(machine.state!, [old])
     await manager.select('web', (await manager.read('web')).version, {package: 'web', revision: '1', enabled: true, configuration: {}})
     retainedComponents = await manager.list()

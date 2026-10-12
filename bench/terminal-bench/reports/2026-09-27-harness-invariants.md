@@ -143,7 +143,7 @@ observation, fresh observations decrease, and all 12 retry bodies equal their
 preceding request bodies exactly. No compaction child occurred in this run;
 compaction's shared accounting remains covered by controlled witnesses.
 
-The financial task read `GFAlpKoFg81H.pdf` through `computer.read_media` successfully.
+The financial task read `GFAlpKoFg81H.pdf` through `read_media_file` successfully.
 Its following requests contain the explicit PDF omission diagnostic, while the
 original PDF remains in the accepted Tool result. The agent then wrote and ran
 its own text extractor, processed the documents and passed all seven verifier

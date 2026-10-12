@@ -21,7 +21,7 @@ export const browserOperations = Object.freeze(['navigate', 'navigate_back', 'sn
 export type BrowserConfiguration = Readonly<{ workspace: string; profile: string; headless: boolean;
   environment: Readonly<Record<string, string>>; executablePath?: string; cdpEndpoint?: string; embedded?: boolean }>
 
-const borrowedCloseGuidance = 'This connection borrows an external browser. browser.close releases the connection without requesting closure of external pages or the browser service. To close a particular tab, use browser.tabs with action close and its current index. A disconnected local view does not prove that an external page was closed.'
+const borrowedCloseGuidance = 'This connection borrows an external browser. browser_close releases the connection without requesting closure of external pages or the browser service. To close a particular tab, use browser_tabs with action close and its current index. A disconnected local view does not prove that an external page was closed.'
 
 // Preserve validation, dropping only annotations that Berry does not store.
 function schema(value: Record<string, unknown>): Schema {
@@ -93,8 +93,8 @@ export class PlaywrightBrowserResource extends BrowserResource {
           if (!tool) throw new Error(`Required browser tool is unavailable: ${name}`)
           const definition = immutable({name, description: (tool.description ?? name)
             + ' ' + observationGuidance(name)
-            + (name === 'browser.close' && configuration.cdpEndpoint ? ' ' + borrowedCloseGuidance : '')
-            + (['browser.navigate', 'browser.tabs'].includes(name) ? ' ' + navigationGuidance : ''),
+            + (name === 'browser_close' && configuration.cdpEndpoint ? ' ' + borrowedCloseGuidance : '')
+            + (['browser_navigate', 'browser_tabs'].includes(name) ? ' ' + navigationGuidance : ''),
             input: schema(tool.inputSchema), output: {type: 'object' as const}})
           validateDefinition(definition)
           return definition
@@ -155,7 +155,7 @@ export class PlaywrightBrowserResource extends BrowserResource {
     validateInput(definition, args)
     call.signal.throwIfAborted()
     if (this.#closed) throw new Error('Browser is closed')
-    if (['browser.navigate', 'browser.tabs'].includes(definition.name)) {
+    if (['browser_navigate', 'browser_tabs'].includes(definition.name)) {
       const url = (args as {url?: string}).url
       if (url !== undefined) {
         try { navigationURL(url) }
@@ -168,15 +168,15 @@ export class PlaywrightBrowserResource extends BrowserResource {
       const response = await this.#client!.callTool({ name: definition.name, arguments: args as Record<string, unknown> },
         undefined, { signal, timeout: 45000 })
       // MCP disposes its tracking; the resource releases its own context/use.
-      if (definition.name === 'browser.close' && response.isError !== true) await this.#stop()
+      if (definition.name === 'browser_close' && response.isError !== true) await this.#stop()
       const content = [...response.content as { type: string; text?: string; data?: string; mimeType?: string }[]]
-      if (definition.name === 'browser.console_messages' && (args as {all?: boolean}).all === true) {
+      if (definition.name === 'browser_console_messages' && (args as {all?: boolean}).all === true) {
         content.push({type: 'text', text: 'Historical console diagnostics were requested with all:true. Entries can belong to earlier navigations and earlier site revisions; compare each entry URL with the page under inspection. Use all:false or omit all for current-navigation diagnostics. Retained earlier errors are evidence of that earlier page, not proof that the current revision still fails.'})
       }
-      if (definition.name === 'browser.close' && response.isError !== true && this.#configuration.cdpEndpoint) {
+      if (definition.name === 'browser_close' && response.isError !== true && this.#configuration.cdpEndpoint) {
         content.push({type: 'text', text: `Connection owner observation: released the borrowed CDP connection without requesting closure of external pages or the browser service. The SDK close result does not confirm closure of an external page. Reconnect and use ${this.component}.tabs with action close and the current tab index to close a particular page.`})
       }
-      if (definition.name === 'browser.take_screenshot' && response.isError !== true
+      if (definition.name === 'browser_take_screenshot' && response.isError !== true
         && typeof (args as {filename?: unknown}).filename === 'string' && !content.some(block => block.type === 'image')) {
         content.push({type: 'text', text: 'Screenshot saved as requested, but filename selected file-only output: no pixels were returned to this call. Read the exact saved file with a granted media reader to inspect this capture. For future inline visual observations, omit filename; the image will still be saved automatically. This file link alone cannot establish visual correctness.'})
       }
@@ -188,14 +188,14 @@ export class PlaywrightBrowserResource extends BrowserResource {
       signal.throwIfAborted()
       const page = this.view.page
       if (page) content.unshift({ type: 'text', text: 'Observed browser page: ' + JSON.stringify(page) })
-      if (model && page && !modal && !['browser.console_messages', 'browser.network_requests', 'browser.network_request'].includes(definition.name)) {
+      if (model && page && !modal && !['browser_console_messages', 'browser_network_requests', 'browser_network_request'].includes(definition.name)) {
         // Automatic SDK snapshots are file links. Explicit snapshots return the
         // state inline, before another model turn can miss transient feedback.
         // Observation failure cannot turn an already performed action into refusal.
         const observations = [
-          ...(!['browser.snapshot', 'browser.take_screenshot'].includes(definition.name)
-            ? [{name: 'browser.snapshot', arguments: {depth: 5}, label: `Page state after ${this.component}.${definition.name.slice('browser_'.length)} (observed data, depth 5; request a full or targeted ${this.component}.snapshot for deeper content)`}] : []),
-          {name: 'browser.console_messages', arguments: {level: 'error'}, label: 'Page console errors (observed data)'},
+          ...(!['browser_snapshot', 'browser_take_screenshot'].includes(definition.name)
+            ? [{name: 'browser_snapshot', arguments: {depth: 5}, label: `Page state after ${this.component}.${definition.name.slice('browser_'.length)} (observed data, depth 5; request a full or targeted ${this.component}.snapshot for deeper content)`}] : []),
+          {name: 'browser_console_messages', arguments: {level: 'error'}, label: 'Page console errors (observed data)'},
         ]
         for (const read of observations) {
           try {

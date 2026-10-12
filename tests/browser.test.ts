@@ -88,7 +88,7 @@ test('browser uses real pages, returns images, preserves a profile and stops can
   assert.match(text(parallel[2]!), /Second queued value/, 'Parallel calls observe resource admission order without busy refusals')
   await writeFile(join(workspace, 'sample.txt'), 'Actual uploaded bytes')
   const chooser = text(await call("browser.click", {target: 'input[type=file]'}))
-  assert.match(chooser, /File chooser.*browser.file_upload/, 'Original upstream observations retain their text')
+  assert.match(chooser, /File chooser.*browser_file_upload/, 'Original upstream observations retain their text')
   assert.doesNotMatch(chooser, /unavailable|does not handle the modal state/)
   assert.match(text(await call("browser.file_upload", {paths: [join(workspace, 'sample.txt')]})), /sample.txt/)
   const dialog = text(await call("browser.click", {target:'#confirm'}))

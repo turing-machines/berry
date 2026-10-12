@@ -48,16 +48,16 @@ for (const revision of [2, 3] as const) test(`removed reader v${revision} is not
   const expected = JSON.parse(await readFile(new URL(`./fixtures/machine-reader-v${revision}.json`, import.meta.url), 'utf8'))
   const limits = {calls: 4, steps: 12, concurrency: 1, deadline: Date.now() + 30000}
   const noNetwork: typeof fetch = async () => {throw new Error('No external work in this witness')}
-  await writeFile(join(directory, 'assembly.yaml'), 'capabilities:\n  - machine.catalog.read\npackages: {}\npermissions:\n  - machine.catalog.read\nentry: null\nlimits:\n  calls: 16\n  steps: 64\n  concurrency: 1\n  timeout: 30000\n')
+  await writeFile(join(directory, 'assembly.yaml'), 'capabilities:\n  - get_machine\npackages: {}\npermissions:\n  - get_machine\nentry: null\nlimits:\n  calls: 16\n  steps: 64\n  concurrency: 1\n  timeout: 30000\n')
   const bytes = await buildAssembly(join(directory, 'assembly.yaml'))
   const program = buildComposition([{path: 'read.md', content: "---\nname: read\ndescription: Read the selected contract\nlanguage: javascript\ninput: {type: object}\ntools: [machine.catalog.read]\n---\nexport default (input, tools) => tools[\"machine.catalog.read\"](input)"}], 'read', [], ["machine.catalog.read"])
-  const predecessor = buildComposition([{path: 'read.md', content: '---\nname: read\ndescription: Read the selected contract\nlanguage: javascript\ninput: {type: object}\ntools: [machine.catalog.read]\n---\nexport default (input, tools) => tools.get_machine(input)'}], 'read', [], ['machine.catalog.read'])
+  const predecessor = buildComposition([{path: 'read.md', content: '---\nname: read\ndescription: Read the selected contract\nlanguage: javascript\ninput: {type: object}\ntools: [get_machine]\n---\nexport default (input, tools) => tools.get_machine(input)'}], 'read', [], ['get_machine'])
   let store = new MemoryStore()
   const original = await openAssembly(store, bytes, {bind: async () => {
     return [{id: expected.id, version: expected.version, tool: {definition: expected.definition,
       execute: async () => {throw new Error('Historical implementation must never execute')}}} satisfies Binding]
   }}, {}, noNetwork, runtime)
-  const root = await original.machine.prepare(predecessor, ['machine.catalog.read'])
+  const root = await original.machine.prepare(predecessor, ['get_machine'])
   await original.machine.selectInstallation('reader', 0, root)
   const selected = original.machine.selections, prepared = original.machine.installations[0]!.installation
   const journal = await Array.fromAsync(store.read())
@@ -69,15 +69,15 @@ for (const revision of [2, 3] as const) test(`removed reader v${revision} is not
     const machine = upgraded.machine
     assert.deepEqual(machine.selections, selected)
     assert.deepEqual(machine.installations.find(item => item.root === root)!.installation, prepared)
-    assert.match(machine.installations.find(item => item.root === root)!.reason!, /Unavailable resources: machine.catalog.read/)
+    assert.match(machine.installations.find(item => item.root === root)!.reason!, /Unavailable resources: get_machine/)
     const refused = await machine.invoke(root, 'read', {}, limits)
     assert.match(JSON.stringify(await machine.run(refused)), /resource_unavailable/)
     assert.notDeepEqual(machine.targets.find(target => target.id === "machine.catalog.read"), expected)
-    assert.deepEqual(machine.targets.find(target => target.id === 'machine.catalog.read'), expected, 'The original unavailable Target remains exact')
+    assert.deepEqual(machine.targets.find(target => target.id === 'get_machine'), expected, 'The original unavailable Target remains exact')
     const administration = host.channels(machine).find(channel => channel.name === 'components')!
     const before = await administration.read(AbortSignal.timeout(10000)) as any
     await administration.send({action: 'permissions', version: before.permissions.selected.version,
-      permissions: ['machine.catalog.read', 'machine.catalog.read']}, AbortSignal.timeout(10000))
+      permissions: ['get_machine', 'machine.catalog.read']}, AbortSignal.timeout(10000))
     const fresh = await machine.prepare(program, ["machine.catalog.read"])
     assert.notEqual(fresh, root)
     const next = await machine.invoke(fresh, 'read', {select: ['$.machine', '$.machine.software.agents']}, limits)

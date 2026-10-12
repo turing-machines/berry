@@ -16,8 +16,8 @@ export type DirectoryContent = Readonly<{
 
 export function directoryTools(installation: string, workspace: Workspace, content: DirectoryContent): readonly Binding[] {
   const version = address({ workspace: workspace.version, limits: directoryLimits, bundle: directoryBundleLimits })
-  return ['retain_directory', 'computer.export_directory', 'inspect_directory'].map(operation => {
-    const write = operation === 'computer.export_directory', inspect = operation === 'inspect_directory'
+  return ['retain_directory', 'export_directory', 'inspect_directory'].map(operation => {
+    const write = operation === 'export_directory', inspect = operation === 'inspect_directory'
     const name = `${installation}.${operation}`
     const definition = { name, description: inspect
       ? 'Inspect a retained directory snapshot: file paths, sizes, SHA-256 digests, executable flags and empty directories. Reads the bounded snapshot without writing the workspace. This grant covers machine-shared directory snapshots, not packages or arbitrary History.'

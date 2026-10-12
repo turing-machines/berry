@@ -91,13 +91,13 @@ export class BrowserView implements HostChannel {
   prepare(name: string, args: Json): void {
     // MCP selects a new tab before navigating it. A navigation error must not
     // leave the human viewing a different tab from the model's selected page.
-    this.#selectNewPage = name === 'browser.tabs' && isObject(args) && args.action === 'new'
+    this.#selectNewPage = name === 'browser_tabs' && isObject(args) && args.action === 'new'
   }
 
   async completed(name: string, args: Json, modal = false): Promise<void> {
     // These are the selected MCP tools' tab transitions. Popups do not select
     // themselves; closing the current tab selects its adjacent survivor.
-    if (name === 'browser.tabs' && isObject(args)) {
+    if (name === 'browser_tabs' && isObject(args)) {
       if (args.action === 'select' && typeof args.index === 'number') this.#active = this.#tabs[args.index]
     }
     if (!modal) await this.refresh()
@@ -200,13 +200,13 @@ export class BrowserView implements HostChannel {
     const invoke = (name: string, args: Json) => this.#invoke(name, args, commandSignal)
     if (action === 'navigate') {
       if (typeof value.url !== 'string' || value.url.length > 4096) throw new Error('Invalid browser URL')
-      await invoke('browser.navigate', { url: navigationURL(value.url) })
-    } else if (action === 'new') await invoke('browser.tabs', { action: 'new' })
+      await invoke('browser_navigate', { url: navigationURL(value.url) })
+    } else if (action === 'new') await invoke('browser_tabs', { action: 'new' })
     else {
       const index = this.#tabs.findIndex(tab => tab.id === value.pageId)
       const tab = this.#tabs[index]
       if (!tab) throw new Error('Browser tab is no longer open')
-      if (action === 'select' || action === 'close') await invoke('browser.tabs', { action, index })
+      if (action === 'select' || action === 'close') await invoke('browser_tabs', { action, index })
       else {
         if (tab !== this.#active) throw new Error('Browser tab changed; use the current view')
         const page = tab.page

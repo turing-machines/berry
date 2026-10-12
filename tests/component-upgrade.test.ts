@@ -22,13 +22,13 @@ import {compose} from '../composition/compose.ts'
 import {compositionLoader} from '../composition/native.ts'
 import {ModelCatalog} from '../machine/models/catalog.ts'
 
-const legacyWeb = {id: 'web', revision: '1', dependencies: [], capabilities: ['web_search', 'web.fetch', 'web.preview']}
+const legacyWeb = {id: 'web', revision: '1', dependencies: [], capabilities: ['web_search', 'web_fetch', 'web_preview']}
 const limits = {calls: 4, steps: 8, concurrency: 1, timeout: 10000}
 const noNetwork: typeof fetch = async () => {throw new Error('This upgrade witness dispatches no external work')}
 
 test('an explicit Web component update preserves prior Targets, work and grants across the disabled transition', async t => {
   class BeforeUpload extends Component<ComponentContribution> {
-    static readonly package = {id:'web',revision:'3',dependencies:[],capabilities:['web.fetch','web.preview','web.download']}
+    static readonly package = {id:'web',revision:'3',dependencies:[],capabilities:['web_fetch','web_preview','download_file']}
     constructor() {super('web')}
     start(): ComponentContribution {
       // Exact predecessor Targets captured from the baseline; no retired
@@ -41,8 +41,8 @@ test('an explicit Web component update preserves prior Targets, work and grants 
   const directory = await mkdtemp(join(tmpdir(),'berry-web-upgrade-')), runtime = new JavaScript()
   t.after(async()=>{await runtime.close();await rm(directory,{recursive:true,force:true})})
   await writeFile(join(directory,'package.yaml'),"kind: agent\nname: test/web-user\nversion: \"1\"\ntitle: Web user\ndescription: Retained Web user\nentry: agent\n")
-  await writeFile(join(directory,'agent.md'),'---\nname: agent\ndescription: Retained Web user\nlanguage: javascript\ntools: [web.fetch]\n---\nexport default () => "independent retained work"\n')
-  await writeFile(join(directory,'assembly.yaml'),stringify({capabilities:['web.fetch'],packages:{"web": {version: "3"}, "test/web-user": {version: "1", source: './package.yaml'}},entry:"test/web-user",permissions:['web.fetch'],limits}))
+  await writeFile(join(directory,'agent.md'),'---\nname: agent\ndescription: Retained Web user\nlanguage: javascript\ntools: [web_fetch]\n---\nexport default () => "independent retained work"\n')
+  await writeFile(join(directory,'assembly.yaml'),stringify({capabilities:['web_fetch'],packages:{"web": {version: "3"}, "test/web-user": {version: "1", source: './package.yaml'}},entry:"test/web-user",permissions:['web_fetch'],limits}))
   const bytes = await buildAssembly(join(directory,'assembly.yaml'))
   let store = new MemoryStore()
   let host = await new HostComponents(undefined,undefined,assemblyConfiguration(bytes),[],undefined,[BeforeUpload]).open()
