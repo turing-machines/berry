@@ -32,7 +32,7 @@ function EntryMetadata({at, text, status}: {at?: number | undefined; text?: stri
 export function FeedEntry({mine = false, at, text, status, children}: {
   mine?: boolean; at?: number | undefined; text?: string | undefined; status?: string | undefined; children: ReactNode
 }) {
-  const edge = mine ? 'flex-start' : 'flex-end'
+  const edge = mine ? 'flex-end' : 'flex-start'
   return <Alignment.Provider value={edge}>
     <View testID="feed-entry" {...{dataSet: {role: mine ? 'user' : 'assistant'}}} style={{width: '100%', minWidth: 0, alignItems: edge, gap: 4}}>
       <View testID="message-content" style={{width: '80%', minWidth: 0}}>{children}</View>

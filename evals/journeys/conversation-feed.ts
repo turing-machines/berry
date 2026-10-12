@@ -26,7 +26,7 @@ export async function inspectEntryLayout(page: Pick<FeedPage, 'getByTestId'>) {
     const content = node.querySelector('[data-testid="message-content"]')
     const metadata = node.querySelector('[data-testid="message-metadata"]')
     if (!content || !metadata || !node.getClientRects().length) return []
-    const role = (node as HTMLElement).dataset.role, right = role === 'assistant'
+    const role = (node as HTMLElement).dataset.role, right = role === 'user'
     const edge = (element: Element) => {const box = element.getBoundingClientRect(); return right ? box.right : box.left}
     const time = node.querySelector('[data-testid="message-time"]')
     if (!time) return []

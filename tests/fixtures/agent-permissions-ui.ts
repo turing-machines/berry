@@ -39,7 +39,7 @@ export async function agentPermissionsUI(page: Page, expect: typeof Expect,
   const bubble=feed.getByTestId('message-bubble').filter({has:page.locator('.berry-prose')}).first()
   const frameBox=(await feed.locator('iframe[title="Website Tool access"]').boundingBox())!
   const bubbleBox=(await bubble.boundingBox())!
-  expect(Math.abs(frameBox.x+frameBox.width-bubbleBox.x-bubbleBox.width)).toBeLessThanOrEqual(1)
+  expect(Math.abs(frameBox.x-bubbleBox.x)).toBeLessThanOrEqual(1)
   expect(frameBox.width).toBeLessThanOrEqual(580)
   expect(await card.locator('.access-card').evaluate(node=>node.getBoundingClientRect().x)).toBe(0)
   await expect(card.getByRole('heading', {name: 'Tools for this task', exact: true})).toBeVisible()

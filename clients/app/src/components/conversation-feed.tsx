@@ -72,7 +72,7 @@ export function ConversationFeed({conversation, api, environment, onOpen, onInst
         </FeedEntry>}
         {!!state.preview && <FeedEntry><Message value={state.preview} mine={false} provisional onOpen={onOpen} api={api} source={state.previewSource} renderSurface={() => null} /></FeedEntry>}
         {state.status === 'offline' && !state.error && <Text style={{color: color.muted, fontSize: 12}}>Connection interrupted. Reconnecting automatically…</Text>}
-        {working && !state.preview && state.messages.at(-1)?.role !== 'progress' && <ActivityIndicator accessibilityLabel="Working" color={color.accent} style={{alignSelf: 'flex-end', padding: 15}} />}
+        {working && !state.preview && state.messages.at(-1)?.role !== 'progress' && <ActivityIndicator accessibilityLabel="Working" color={color.accent} style={{alignSelf: 'flex-start', padding: 15}} />}
         {!!state.error && <View accessibilityRole="alert" style={{backgroundColor: color.notice, borderRadius: 16, padding: 14, gap: 8}}>
           <Text selectable style={{color: color.noticeInk, fontSize: 13}}>{state.error}</Text>
           {state.status === 'offline' && <Button label="Reconnect" onPress={() => {void conversation.connect()}} />}
