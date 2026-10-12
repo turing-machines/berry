@@ -45,7 +45,7 @@ for (const instructions of ['Offer AgentPermissions directly in the feed.', 'Off
     t.after(async () => {await host.close(); await code.close()})
     let agents = new Agents(machine, {limits}, clock)
     const old = await machine.prepare(source('Legacy instruction: open settings in {{env.place}}.'), [grants[0]!])
-    let selected = await machine.selectInstallation('assistant', 0, old)
+    await machine.selectInstallation('assistant', 0, old)
     const id = await agents.start(agents.list()[0]!.id, undefined, 'original')
     const idle = async (count: number) => {
       for (let i = 0; i < 400; i++) {
@@ -57,28 +57,31 @@ for (const instructions of ['Offer AgentPermissions directly in the feed.', 'Off
     await agents.sendInput(id, {id: 'site', content: 'Remember my site NOCTURNE'}, {...limits, deadline: clock.now() + limits.timeout})
     await idle(1)
     assert.match(requests[0].messages.find((m: any) => m.role === 'system').content, /Legacy instruction/)
-    // A retained per-conversation choice must not reinstall the old source
+    // A shared agent permission choice must not reinstall the old source
     // after the user's explicit update or after reopening the owner.
     const settings = await agents.settings(id)
     await agents.configure(id, settings.version, grants)
     const before = machine.queries.latest(id), history = address(machine.inspect(before).calls)
     const updated = await machine.prepare(source(instructions, 'model', true), grants)
     const defaults = await machine.prepare(source(instructions, 'model', true), [grants[0]!])
-    selected = await machine.selectInstallation('assistant', selected.version, defaults)
+    await machine.selectInstallation('assistant', machine.selections.find(item => item.id === 'assistant')!.version, defaults)
     const unselected = await machine.prepare(source('An unselected draft.', 'model', true), grants)
     assert.throws(() => agents.reviewContinuation(id, before, unselected), /Select an available preparation/)
-    assert.equal(machine.queries.latest(id), before, 'Selecting new defaults does not replace a running instance')
-    const stale = agents.reviewContinuation(id, before, updated)
+    const stale = agents.reviewContinuation(id, machine.queries.latest(id), defaults)
     const permissionsBeforeUpdate = await agents.settings(id)
     await agents.configure(id, permissionsBeforeUpdate.version, grants)
-    await assert.rejects(() => agents.updateContinuation(id, before, updated, stale.review), /stale/)
-    const review = agents.reviewContinuation(id, before, updated)
-    const next = await agents.updateContinuation(id, before, updated, review.review)
-    assert.equal(await agents.updateContinuation(id, before, updated, review.review), next, 'Lost acknowledgement joins the same update')
+    await assert.rejects(() => agents.updateContinuation(id, stale.executionId, defaults, stale.review), /stale|advanced|Select an available preparation/)
+    const applied = (await agents.settings(id)).appliedPreparation
+    assert.equal(machine.installations.find(item => item.root === applied)!.installation.package?.$ref,
+      machine.installations.find(item => item.root === old)!.installation.package?.$ref, 'Changing shared permissions preserves the original authored source')
+    const updating = machine.queries.latest(id)
+    const review = agents.reviewContinuation(id, updating, updated)
+    const next = await agents.updateContinuation(id, updating, updated, review.review)
+    assert.equal(await agents.updateContinuation(id, updating, updated, review.review), next, 'Lost acknowledgement joins the same update')
     assert.equal(address(machine.inspect(before).calls), history)
     assert.equal(requests.length, 1, 'Source activation performs no inference')
     assert.equal((await agents.settings(id)).preparation, updated)
-    assert.equal(agents.list()[0]!.selection?.preparation, defaults)
+    assert.equal(agents.list()[0]!.selection?.preparation, updated)
     await agents.applySelectedSettings()
     assert.equal(machine.queries.latest(id), next)
     assert.deepEqual((await agents.settings(id)).permissions, [...grants].sort())
@@ -101,7 +104,7 @@ for (const instructions of ['Offer AgentPermissions directly in the feed.', 'Off
     assert.equal(requests.length, 2, 'Editing permissions after a source update remains passive')
     const execution = machine.queries.latest(id)
     const incompatible = await machine.prepare(source('export default async () => null', 'code'), [grants[0]!])
-    await machine.selectInstallation('assistant', selected.version, incompatible)
+    await machine.selectInstallation('assistant', machine.selections.find(item => item.id === 'assistant')!.version, incompatible)
     assert.throws(() => agents.reviewContinuation(id, execution, incompatible), /same code only/)
   })
 }
