@@ -21,6 +21,15 @@ export class ClientLogging {
     this.log.scope('client').emit('error', 'client.failure', {...logError(error), operation, outcome: 'failed'})
   }
 
+  browserFailure(event: {error?: unknown; message: string}): void {
+    // Browser layout notifications have no Error object. Keep them observable
+    // under their known category instead of reporting an opaque JS exception.
+    // Never retain arbitrary event text, URLs or authored content in diagnostics.
+    if (event.error == null && ['ResizeObserver loop completed with undelivered notifications.', 'ResizeObserver loop limit exceeded'].includes(event.message)) {
+      this.log.scope('client').emit('warn', 'client.layout', {operation: 'resize', outcome: 'deferred', reason: 'resize-observer-loop'})
+    } else this.failure(event.error, 'uncaught')
+  }
+
   sample(): void {
     const stats = this.#queue.statistics
     this.log.scope('logging').emit(stats.dropped || stats.failures ? 'warn' : 'info', 'logging.output', {operation: 'client', ...stats})

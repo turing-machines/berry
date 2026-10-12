@@ -1,6 +1,6 @@
 {
   "description": "Visual feed regression from the interactive showcase: image and video presentation, inline frame height and wheel chaining, retained form drafts, overlays and HTML encoding. Preserves permission and streaming behavior.",
-  "tests": ["tests/ui-drafts.test.ts", "tests/ui-outbox.test.ts", "tests/ui-catalog.test.ts", "tests/ui-catalog-retention.test.ts", "tests/ui-renderers.test.ts", "tests/client-attachments.test.ts", "tests/ui-response.test.ts"],
+  "tests": ["tests/ui-drafts.test.ts", "tests/ui-outbox.test.ts", "tests/ui-catalog.test.ts", "tests/ui-catalog-retention.test.ts", "tests/ui-renderers.test.ts", "tests/client-attachments.test.ts", "tests/ui-response.test.ts", "tests/logging.test.ts"],
   "cases": [
     {"scenario": "evals/scenarios/feed-showcase.ts"},
     {"scenario": "evals/scenarios/conversation-feed.ts"},

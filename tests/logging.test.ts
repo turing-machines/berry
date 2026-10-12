@@ -17,6 +17,22 @@ import {Host} from '../composition/host.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {FaultStore, limits, program, TestClock, tool} from './helpers.ts'
 import {ClientLogging} from '../clients/shared/logging.ts'
+
+test('browser layout notifications remain classified without swallowing exceptions or logging event text', async () => {
+  const lines:string[]=[]
+  const diagnostics=new ClientLogging({runId:'browser-errors',write:async line=>{lines.push(line)}})
+  diagnostics.browserFailure({message:'ResizeObserver loop completed with undelivered notifications.'})
+  diagnostics.browserFailure({message:'private authored text',error:new TypeError('private secret')})
+  diagnostics.browserFailure({message:'unknown private event'})
+  await diagnostics.close()
+  const records=lines.map(line=>JSON.parse(line)),layout=records.find(record=>record.name==='client.layout')
+  assert.equal(layout.severityText,'warn')
+  assert.equal(layout.attributes.reason,'resize-observer-loop')
+  const failures=records.filter(record=>record.name==='client.failure')
+  assert.deepEqual(failures.map(record=>record.attributes.errorType),['TypeError','UnknownError'])
+  assert.ok(failures.every(record=>record.severityText==='error'))
+  assert.ok(!lines.join('').includes('private'))
+})
 import {Api} from '../clients/shared/api.ts'
 import {State} from '../machine/history/state.ts'
 import {Usage} from '../machine/usage.ts'

@@ -45,7 +45,7 @@ const diagnostics = new ClientLogging({runId: crypto.randomUUID(), level: window
   }
   else console.info(line.trimEnd())
 }})
-window.addEventListener('error', event => diagnostics.failure(event.error, 'uncaught'))
+window.addEventListener('error', event => diagnostics.browserFailure(event))
 window.addEventListener('unhandledrejection', event => diagnostics.failure(event.reason, 'unhandled'))
 // A persisted document may return from the browser's back/forward cache.
 window.addEventListener('pagehide', event => {if (!event.persisted) void diagnostics.close()})
