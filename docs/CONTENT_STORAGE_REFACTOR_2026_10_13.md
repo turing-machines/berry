@@ -1,6 +1,6 @@
 # Shared content storage refactor
 
-Status: implementation in progress. Baseline `de09ee9b`, isolated branch
+Status: implementation integrated; final combined qualification and delivery in progress. Baseline `de09ee9b`, isolated branch
 `refactor/content-storage-20261013`. Research checked 2026-10-13. The user
 explicitly authorizes direct format replacement without compatibility readers.
 This does not authorize deleting the original profile, History or credentials.
@@ -153,7 +153,7 @@ Cloud's separate isolated branch replaces full provider wire bodies with shared
 binary pages under the existing ProviderJournal transaction and enrollment scope.
 Its one-time forward migration validates original wire digests and removes the
 old payload columns; no fallback reader is introduced. Its scoped branch passes
-the full Cloud check: 517 passed, three skipped. This does not certify later
+the full Cloud check: 518 passed, three skipped. This does not certify later
 main integration or a remote rollout. A 64-version growing request/observation
 workload retains 361,908 bytes instead of 17,039,360; prefix/middle/suffix edits
 retain 243,876 bytes instead of 8,389,174.
@@ -184,6 +184,31 @@ the obsolete raw-outcome assertions were changed to explicit detail reads.
 Root and client typechecks and the 578-file architecture check have passed at
 their recorded sources. Final combined qualification remains necessary.
 
-Still incomplete: the full boundary ledger and Cloud integration, final combined
-qualification, desktop rebuild and installed-profile transition. No user app or
-profile has been changed by this worktree.
+The storage implementation is integrated into main, including Cloud's forward
+migration. Final selected regression found an external Endpoint returning the
+resident outcome reference instead of the materialized result; the common
+Endpoint now resolves that value. Process services, HTTP, generation recovery and
+ASR witnesses cover that boundary. Async storage also exposed fixtures that
+assumed a single synchronous pump; they now wait for the observable acceptance.
+A corruption fixture now actually corrupts an admitted physical page.
+
+The Windows filesystem witness verifies conversion, exact original logical
+content, atomic replacement, an unchanged original backup and writer exclusion
+across the rename. Its original missing-cache and closed-lifetime-pipe attempts
+remain failures; the corrected maintained witness uses the canonical cache owner,
+lease and Windows Job. No host stability repair is claimed.
+
+The user allowed discarding incompatible old execution state. New work and Usage
+appeared in the installed profile during this task. Delivery therefore uses the
+existing reviewed continuation owner with explicit `resetState: true`: fresh
+working state, same public instance and complete unchanged prior History. It does
+not call machine Reset, rewrite old records, or install a legacy native reader.
+Unit witnesses cover exact retained ports/calls/state, review mismatch refusal,
+acknowledgement retry, restart, unchanged permissions and no inference at update.
+The packaged witness additionally checks the old feed after reload and a fresh
+model context on the next controlled input.
+
+Still incomplete: final combined qualification, installed-profile conversion and
+running-artifact verification. Original failures and qualification attempts stay
+under `artifacts/content-storage-2026-10-13/`; no current full-platform pass or
+installed-app readiness is claimed here.

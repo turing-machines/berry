@@ -54,7 +54,7 @@ if (restart) {
     const current = (await request('/machine')).agents.find(item => item.id === original.agentId)
     assert.equal(current?.available, true)
     const settings = await request('/instances/' + encodeURIComponent(original.id) + '/settings')
-    const retained = before['/preparations'].items.find(item => item.root === settings.preparation)
+    const retained = before['/preparations'].items.find(item => item.root === settings.appliedPreparation)
     assert.ok(retained)
     const defaults = receipt.updates.find(item => item.selected?.preparation === current.selection.preparation
       || item.prepared.root === current.selection.preparation)
