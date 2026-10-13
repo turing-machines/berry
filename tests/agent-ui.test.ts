@@ -387,7 +387,8 @@ test('startup-agent instances own separate drafts and exact uncertain inputs fro
     if (String(input).endsWith('/messages')) {
       attempts++
       const stored = JSON.parse(saved.get(`${scope}/instances/${client.snapshot().instanceId}`)!)
-      assert.deepEqual(stored.pending, JSON.parse(init!.body as string).messages[0], 'The exact pending input must be durable under its instance before dispatch')
+      assert.deepEqual({id: stored.pending.id, content: stored.pending.content}, JSON.parse(init!.body as string).messages[0],
+        'The exact pending input must be durable under its instance before dispatch; its local display timestamp is not wire input')
       assert.equal(JSON.parse(saved.get(`${scope}/agents/${fixture.assistant.id}`)!).draft.text, '')
       if (blocked) throw new Error('Controlled transport loss before admission')
     }
@@ -428,6 +429,7 @@ test('startup-agent instances own separate drafts and exact uncertain inputs fro
   assert.equal(fixture.requests.length, 0)
   blocked = false
   await client.conversation!.send()
+  assert.equal(client.conversation!.snapshot().error, undefined, 'The explicit retry must acknowledge the original input')
   await until(() => client.conversation!.snapshot().pending === undefined)
   assert.equal(attempts, 2)
   assert.deepEqual(client.conversation!.snapshot().draft, following)
