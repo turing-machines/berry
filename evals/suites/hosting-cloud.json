@@ -1,0 +1,5 @@
+{
+  "description": "Shared service presentation and acquired endpoint transport; Windows packaged service lifetime and restoration. Pair with Cloud tests/applications.test.ts for local Auth/Fleet/browser integration.",
+  "tests": ["tests/hosted-client.test.ts", "tests/client-protocol.test.ts", "tests/presentation-client.test.ts", "tests/hosting.test.ts", "tests/services.test.ts", "tests/service-restoration.test.ts", "tests/service-endpoints.test.ts", "tests/http-authority.test.ts", "tests/site-ownership.test.ts", "tests/desktop.test.ts"],
+  "cases": [{"scenario": "evals/scenarios/local-services.ts"}, {"scenario": "evals/scenarios/service-restoration.ts"}]
+}

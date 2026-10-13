@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ScrollView, Text, View } from 'react-native'
 import type { Api } from '../../../shared/api.ts'
 import type {ServiceView} from '../../../../server/presentation.ts'
@@ -24,16 +24,39 @@ export function ServicePane({service, api, connected, close}: {service: ServiceV
   return <WorkArea title={service.name} status={connected ? service.status : 'Connecting…'} close={close}
     actions={<Button label="Stop service" icon="stop-outline" compact disabled={!connected || stopping || service.desired === 'stopped'} onPress={() => { void stop() }} />}>
     {!!(error || service.reason || observation?.reason) && <Text style={{color: color.danger, padding: 16}}>{error || service.reason || observation?.reason}</Text>}
-    <ServiceContent service={service} sameHost={api.sameHost} />
+    <ServiceContent service={service} api={api} />
   </WorkArea>
 }
 
 // A service has the same content in its own view and an explicitly attached
 // instance dock. The surrounding WorkArea owns the header and close action.
-export function ServiceContent({service, sameHost}: {service: ServiceView; sameHost: boolean}) {
+export function ServiceContent({service, api}: {service: ServiceView; api: Api}) {
   const {color} = useTheme(), {scroll} = useAutoScroll(service.id)
-  const observation = service.observation, url = observation?.url
-  const reason = serviceUnavailable(service, sameHost)
+  const observation = service.observation
+  const remote = !!api.connection.hosted && service.endpoint === 'http' && service.incarnation !== undefined && !serviceUnavailable(service, true)
+  const identity = service.id + '/' + service.incarnation
+  const [access, setAccess] = useState<{identity: string; url?: string; error?: string}>()
+  useEffect(() => {
+    if (!remote) return
+    const cancel = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const open = async () => {
+      try {
+        const granted = await api.serviceAccess(service.id, service.incarnation!, cancel.signal)
+        if (cancel.signal.aborted) return
+        setAccess({identity, url: granted.url})
+        // Renew browser custody without reloading the document or its form state.
+        timer = setTimeout(() => {void open()}, Math.max(1000, granted.expiresAt - Date.now() - 60_000))
+      } catch (error) {
+        if (!cancel.signal.aborted) setAccess({identity, error: error instanceof Error ? error.message : 'Application access is unavailable'})
+      }
+    }
+    void open()
+    return () => {cancel.abort(); clearTimeout(timer)}
+  }, [api, remote, identity, service.id, service.incarnation])
+  const current = access?.identity === identity ? access : undefined
+  const url = remote ? current?.url : observation?.url
+  const reason = remote ? current?.error ?? (url ? undefined : 'Opening private application…') : serviceUnavailable(service, api.sameHost)
   return url && !reason
     ? <SiteView key={url} name={service.name} url={url} />
     : <ScrollView {...scroll} accessibilityLabel="Service output" contentContainerStyle={{padding: 24, gap: 12}}>

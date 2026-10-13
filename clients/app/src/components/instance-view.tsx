@@ -217,7 +217,7 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
     const fresh = attached.filter(service => !seenServices.current.has(service.id))
     attached.forEach(service => seenServices.current.add(service.id))
     if (!fresh.length) return
-    if (choice === undefined && !offers?.length && attached.length === 1 && !serviceUnavailable(attached[0]!,api.sameHost)) setChoice({kind:'service',id:attached[0]!.id})
+    if (choice === undefined && !offers?.length && attached.length === 1 && !serviceUnavailable(attached[0]!,api.sameHost,!!api.connection.hosted)) setChoice({kind:'service',id:attached[0]!.id})
     if (conversation && !openAgent && savedView.current === undefined) setPanel(current => current ?? {type: 'interface'})
   }, [services, instanceId, offers, choice, conversation, api, restored])
   const interfaceCount = (offers?.length ?? 0) + attached.length
@@ -232,7 +232,7 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
   const closePanel = () => setPanel(undefined)
   const showAgent = openAgent ?? ((id: string,kind:'instance'|'execution'='instance') => {if(kind==='instance')void views.open(id); setPanel({type: 'agent', id,kind})})
   const openAttachment = (parts: readonly MediaPart[], index: number) => setPanel({type: 'attachment', parts, index, dock: false})
-  const interfaceContent = choice?.kind === 'service' ? service ? <ServiceContent service={service} sameHost={api.sameHost} />
+  const interfaceContent = choice?.kind === 'service' ? service ? <ServiceContent service={service} api={api} />
     : <Text accessibilityRole="alert" style={{padding:20,color:color.secondary}}>The selected service interface is no longer available.</Text> : error && !offers ? <View style={{padding:24,gap:12}}>
     <Notice>{error}</Notice>
     <Button label="Retry instance interfaces" onPress={()=>setAttempt(value=>value+1)} />

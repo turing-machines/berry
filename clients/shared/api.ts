@@ -73,6 +73,28 @@ export class Api {
 
   get connection(): Connection {return this.#settings}
 
+  /** Open one live application through its own origin. Account and machine
+   * credentials never enter its document, URL or upstream server. */
+  async serviceAccess(serviceId: string, incarnation: number, signal: AbortSignal): Promise<{url: string; expiresAt: number}> {
+    const hosted = this.#settings.hosted
+    if (!hosted) throw new Error('This machine has no hosted application route')
+    if (hosted.expiresAt - Date.now() < 90_000) await this.renewHosted(signal)
+    const value = await this.#json('/service-access', signal, {serviceId, incarnation}) as Record<string, unknown>
+    if (!value || value.machineId !== hosted.machineId || value.serviceId !== serviceId || value.incarnation !== incarnation
+      || typeof value.origin !== 'string' || typeof value.clientOrigin !== 'string' || typeof value.token !== 'string' || !value.token.startsWith('bapp.')
+      || value.token.length > 3077 || typeof value.expiresAt !== 'number' || value.expiresAt <= Date.now() + 1000
+      || value.expiresAt > this.#settings.hosted!.expiresAt || value.expiresAt > Date.now() + 300_000)
+      throw new Error('Application access does not match this service')
+    const origin = new URL(value.origin)
+    if (origin.origin !== value.origin || origin.origin === new URL(this.url).origin || origin.username || origin.password
+      || !/^app-[a-f0-9]{48}\./.test(origin.hostname) || origin.protocol !== 'https:' && !(origin.protocol === 'http:' && origin.hostname.endsWith('.localhost')))
+      throw new Error('Applications require their own protected origin')
+    const response = await this.#fetch(origin.origin + '/.berry/access', {method: 'POST', credentials: 'include', redirect: 'error',
+      headers: {authorization: 'Bearer ' + value.token}, signal})
+    if (response.status !== 204) {await response.body?.cancel(); throw new ApiError(response.status, 'Private application access was not confirmed')}
+    return {url: origin.origin + '/', expiresAt: value.expiresAt}
+  }
+
   /** The edge obtains the proof key from the admitted original machine. The
    * client carries only a single-use code; the machine exchanges it into Secrets. */
   async authorizeHosted(signal: AbortSignal): Promise<void> {

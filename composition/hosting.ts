@@ -208,6 +208,7 @@ export class Hosting {
         }}},
     ]
     this.resource = {name: 'services', open: async () => { await this.services.open(); await this.connections.open() }, close: async () => { try { await this.connections.close() } finally { await this.services.close() } },
+      endpoint: (id, signal) => this.services.endpoint(id, signal),
       read: async () => ({items: await this.services.list(), io: this.connections.observations(), ...(this.services.error ? {error: this.services.error} : {})}),
       send: async (value, signal) => {
         signal.throwIfAborted()

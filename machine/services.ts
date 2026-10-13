@@ -406,12 +406,13 @@ export class Services {
     await this.open()
     return Promise.all(this.#records.map(async record => {
       const live = this.#live.get(record.id)
+      const selected = {...record, incarnation: record.incarnation ?? 0}
       try {
         const driver = this.#implementations.get(address([record.driver, record.binding]))
         const observation = live ? await live.handle?.read() : driver?.version === record.binding ? await driver.inspect?.(processIdentity(record), record.configuration) : undefined
-        return {...record, ...(observation === undefined ? {} : {observation})}
+        return {...selected, ...(live?.handle?.endpoint && !live.endpointSignal.aborted ? {endpoint: live.handle.endpoint.protocol} : {}), ...(observation === undefined ? {} : {observation})}
       }
-      catch (error) { return { ...record, observation: { status: 'failed', reason: error instanceof Error ? error.message : 'Service observation failed' } } }
+      catch (error) { return { ...selected, observation: { status: 'failed', reason: error instanceof Error ? error.message : 'Service observation failed' } } }
     }))
   }
 

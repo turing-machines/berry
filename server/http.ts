@@ -13,6 +13,7 @@ import type { Clock } from '../machine/control/clock.ts'
 import type {MachineInfo, ExecutionStatus, Instance, HistoryPage, Observation} from './protocol.ts'
 import {serveFile, receiveFile} from './files.ts'
 import {Logger, logError, logRoute} from '../utils/log.ts'
+import {serviceRoute, serveService} from './service-proxy.ts'
 
 export type Configuration = Readonly<{
   token: string
@@ -132,7 +133,7 @@ export class Server {
       response.setHeader('access-control-allow-origin', origin)
       response.setHeader('vary', 'Origin')
     }
-    if (request.method !== 'OPTIONS') return false
+    if (request.method !== 'OPTIONS' || request.url?.startsWith('/services/')) return false
     const headers = (request.headers['access-control-request-headers'] ?? '').split(',').map(h => h.trim().toLowerCase()).filter(Boolean)
     if (!origin || !['GET', 'HEAD', 'POST'].includes(request.headers['access-control-request-method'] ?? '')
       || headers.some(h => !['authorization', 'content-type', 'last-event-id', 'range', 'if-range', 'x-berry-filename'].includes(h))) {
@@ -203,6 +204,14 @@ export class Server {
       }
       this.#authenticate(request)
       if (!request.url?.startsWith('/') || request.url.startsWith('//') || request.url.length > 4096) throw new HTTPError(400, 'Invalid request URL')
+      const application = serviceRoute(request.url)
+      if (application) {
+        route = 'services'
+        const resource = this.#resources.get('services')
+        if (!resource?.endpoint) throw new HTTPError(404, 'Application access is unavailable')
+        await serveService(request, response, application, resource.endpoint.bind(resource), lifetime.signal)
+        return
+      }
       const url = new URL(request.url, 'http://localhost')
       let path: string[]
       try { path = url.pathname.slice(1).split('/').map(decodeURIComponent) }

@@ -55,11 +55,11 @@ export function siteUnavailable(address: string, sameHost: boolean): string | un
   if (host === '0.0.0.0' || host === '[::]') return 'This interface needs a reachable address.'
   if (loopback && !sameHost) return localInterfaceReason
 }
-export function serviceUnavailable(service: ServiceView, sameHost: boolean): string | undefined {
+export function serviceUnavailable(service: ServiceView, sameHost: boolean, hosted = false): string | undefined {
   if (service.desired !== 'running' || service.status !== 'running') return 'This service interface is not running.'
   const {presentation, url} = service.observation ?? {}
   if (presentation !== 'web/1' && presentation !== 'terminal/1') return 'This client does not support this service interface.'
-  return url ? siteUnavailable(url, sameHost) : 'This service has no interface address.'
+  return url ? siteUnavailable(url, sameHost || hosted && service.endpoint === 'http' && service.incarnation !== undefined) : 'This service has no interface address.'
 }
 
 export function instanceStatus(item: Instance) {

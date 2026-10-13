@@ -9,6 +9,33 @@ const scope = {origin: 'https://cloud.example.test', accountId: randomUUID(), ma
 const access = (expiresAt = Date.now() + 299_000, token = 'bha1.controlled.opening') => ({contract: 'berry-hosted-connection-v1', ...scope, token, expiresAt})
 const signal = () => AbortSignal.timeout(10_000)
 
+test('private service access separates owner and application credentials and refuses foreign issuance before browser custody', async () => {
+  const serviceId = 'service:' + 'a'.repeat(64), incarnation = 3, origin = 'https://app-' + 'b'.repeat(48) + '.apps.example.test'
+  for (const mode of ['ready', 'foreign-service', 'foreign-machine', 'owner-origin', 'expired', 'lost-custody']) {
+    const original = access(), calls: {url: string; authorization: string | null; credentials: RequestCredentials | undefined}[] = []
+    const api = new Api(hostedConnection(original, scope), async (url, init) => {
+      calls.push({url: String(url), authorization: new Headers(init?.headers).get('authorization'), credentials: init?.credentials})
+      if (calls.length === 1) {
+        assert.deepEqual(JSON.parse(String(init?.body)), {serviceId, incarnation})
+        return Response.json({machineId: scope.machineId, serviceId, incarnation, origin, clientOrigin: 'https://client.example.test',
+          expiresAt: original.expiresAt - 1000, token: 'bapp.only-this-application',
+          ...(mode === 'foreign-service' ? {serviceId: 'service:' + 'c'.repeat(64)} : {}),
+          ...(mode === 'foreign-machine' ? {machineId: randomUUID()} : {}),
+          ...(mode === 'owner-origin' ? {origin: scope.origin} : {}), ...(mode === 'expired' ? {expiresAt: Date.now() - 1} : {})})
+      }
+      assert.equal(init?.body, undefined); assert.equal(init?.redirect, 'error')
+      if (mode === 'lost-custody') throw new TypeError('Receipt lost')
+      return new Response(null, {status: 204})
+    })
+    if (mode === 'ready') assert.deepEqual(await api.serviceAccess(serviceId, incarnation, signal()), {url: origin + '/', expiresAt: original.expiresAt - 1000})
+    else await assert.rejects(api.serviceAccess(serviceId, incarnation, signal()))
+    assert.deepEqual(calls[0], {url: api.url + '/service-access', authorization: 'Bearer ' + original.token, credentials: 'omit'})
+    assert.equal(calls.length, ['ready', 'lost-custody'].includes(mode) ? 2 : 1)
+    if (calls[1]) assert.deepEqual(calls[1], {url: origin + '/.berry/access', authorization: 'Bearer bapp.only-this-application', credentials: 'include'})
+    assert.equal(api.connection.token, original.token)
+  }
+})
+
 test('application entry carries only the original one-use code and never replays a lost exchange', async () => {
   const proof = {contract: 'berry-hosted-signin-v1', ...scope, status: 'authorized', state: 's'.repeat(43), code: 'a'.repeat(32)}
   for (const mode of ['ready', 'authorized', 'foreign', 'lost']) {

@@ -1,4 +1,5 @@
 import type { Json } from '../machine/memory/value.ts'
+import type {ServiceEndpointUse} from '../machine/services.ts'
 
 // Host channels have disposable observations, unlike recorded execution ports.
 export interface HostChannel {
@@ -7,6 +8,7 @@ export interface HostChannel {
   close?(): Promise<void>
   read(signal: AbortSignal): Promise<Json>
   send(value: Json, signal: AbortSignal): Promise<Json>
+  endpoint?(id: string, signal: AbortSignal): Promise<ServiceEndpointUse>
   // Explicit OAuth redirect receiver. This is the only unauthenticated channel
   // entry; the owner must validate an unexpired state and single-use PKCE flow.
   // No bearer, secret value or general management action is accepted here.

@@ -40,6 +40,9 @@ function allowed(from: string, to: string): boolean {
   // The two concrete WebRTC owners share the same finite candidate snapshot rule.
   if (to === 'adapters/log/queue.ts' && from === 'clients/shared/logging.ts') return true
   if (to === 'adapters/webrtc/gathering.ts') return ['components/webrtc/worker.ts', 'clients/shared/browser-audio.ts'].includes(from)
+  // The authenticated application transport borrows Services' public endpoint
+  // use and typed refusal. Composition alone supplies the lifecycle owner.
+  if (['server/channel.ts', 'server/service-proxy.ts'].includes(from) && to === 'machine/services.ts') return true
   if (['server/protocol.ts', 'server/presentation.ts', 'server/observations.ts', 'server/account.ts'].includes(from)) return to.startsWith('server/')
     || ['machine/memory/json.ts', 'machine/control/call.ts', 'machine/control/execution.ts', 'machine/control/limits.ts', 'machine/installations.ts', 'machine/package.ts',
       'machine/ports/port.ts', 'machine/ports/content.ts', 'machine/updates.ts', 'machine/ui/components.ts', 'machine/ui/content.ts', 'machine/services.ts',

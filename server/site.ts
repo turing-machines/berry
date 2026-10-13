@@ -72,11 +72,22 @@ export class Site {
     response.setHeader('cache-control', 'no-store')
     response.setHeader('x-content-type-options', 'nosniff')
     response.setHeader('referrer-policy', 'no-referrer')
+    // The scoped HTTP gateway supplies its admitted embedding origin. The
+    // site capability and its original Host/Origin checks still gate requests.
+    // Ordinary browser requests cannot set this header without a preflight.
+    const clientOrigin = request.headers['x-berry-client-origin']
+    let ancestors = 'http://127.0.0.1:* http://localhost:*'
+    if (typeof clientOrigin === 'string') {
+      try {
+        const client = new URL(clientOrigin)
+        if (client.origin === clientOrigin && ['http:', 'https:'].includes(client.protocol)) ancestors += ' ' + clientOrigin
+      } catch {}
+    }
     // Ordinary local applications choose their web dependencies. Restricted UI
     // publications retain their own profile; origin/API isolation is separate.
     response.setHeader('content-security-policy', this.#content.policy === 'embedded' || this.#content.policy === 'mcp-sandbox'
-      ? `default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src ${this.#content.policy === 'mcp-sandbox' ? "'self'" : "'none'"}; worker-src 'none'; frame-ancestors http://127.0.0.1:* http://localhost:*`
-      : "frame-ancestors http://127.0.0.1:* http://localhost:*")
+      ? `default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src ${this.#content.policy === 'mcp-sandbox' ? "'self'" : "'none'"}; worker-src 'none'; frame-ancestors ${ancestors}`
+      : `frame-ancestors ${ancestors}`)
     const json = (value: Json, status = 200) => {
       response.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
       response.end(JSON.stringify(value))
