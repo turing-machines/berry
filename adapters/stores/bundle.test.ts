@@ -14,7 +14,7 @@ test('a streamed bundle reopens complete history with disk-backed value reads an
   const bytes = await original.export()
   async function* fragments() {for (let i = 0; i < bytes.length; i += 137) yield bytes.subarray(i, i + 137)}
   const store = await BundleStore.open(fragments())
-  assert.equal(await store.get(2, address(value)), undefined, 'A value belongs only to its original commit')
+  assert.deepEqual(await store.get([{sequence: 2, ref: address(value)}]), [undefined], 'A page belongs only to its original commit')
   const restored = await History.open(store, () => {throw new Error('Must preserve identity')}, {cacheBytes: 0})
   assert.deepEqual(restored.commits, original.commits)
   assert.deepEqual(await restored.value(address(value)), value)
@@ -22,7 +22,7 @@ test('a streamed bundle reopens complete history with disk-backed value reads an
   await assert.rejects(store.append(), /read-only/)
   await restored.close()
   await original.close()
-  await assert.rejects(store.get(1, address(value)), /closed/)
+  await assert.rejects(store.get([{sequence: 1, ref: address(value)}]), /closed/)
   for (const damaged of [bytes.slice(0, -1), Buffer.concat([bytes, Buffer.from('x')])]) {
     await assert.rejects(BundleStore.open((async function* () {yield damaged})()))
   }

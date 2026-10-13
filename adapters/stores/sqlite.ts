@@ -4,7 +4,7 @@ import {unlink} from 'node:fs/promises'
 import {dirname} from 'node:path'
 import { reference } from '../../machine/memory/memory.ts'
 import {address, encode, parse} from '../../machine/memory/value.ts'
-import type {StoreBoundary} from '../../machine/history/store.ts'
+import {validateReadBatch, type StoreBoundary, type ContentLocation} from '../../machine/history/store.ts'
 import {hasKeys} from '../../utils/object.ts'
 import {readRecord} from '../../machine/history/record.ts'
 
@@ -91,15 +91,17 @@ export class SqliteStore {
     this.#write(sequence, record)
   }
 
-  get(sequence: number, ref: string): string | undefined {
-    if (!Number.isSafeInteger(sequence) || sequence < 0) throw new Error('Invalid journal sequence')
-    reference(ref)
+  get(locations: readonly ContentLocation[]): readonly (string | undefined)[] {
+    validateReadBatch(locations)
     // Physical pages have one indexed owner. Looking up a page never binds or
     // scans the surrounding admission, even when it captured a large program.
-    const row = (this.#readValue ??= this.#db.prepare('SELECT value FROM blocks WHERE ref = ? AND sequence = ?')).get(ref, sequence)
-    if (!row) return undefined
-    if (typeof row['value'] !== 'string') throw new Error('Invalid stored value')
-    return row['value']
+    const read = this.#readValue ??= this.#db.prepare('SELECT value FROM blocks WHERE ref = ? AND sequence = ?')
+    return locations.map(({ref, sequence}) => {
+      const row = read.get(ref, sequence)
+      if (!row) return undefined
+      if (typeof row['value'] !== 'string') throw new Error('Invalid stored value')
+      return row['value']
+    })
   }
 
   page(after: number): readonly Readonly<{sequence: number; record: string}>[] {

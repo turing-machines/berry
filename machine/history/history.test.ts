@@ -65,7 +65,7 @@ test('corrupt committed data and missing records are rejected rather than discar
 test('export checks the full pinned closure size before reading payloads or emitting bytes', async () => {
   class ObservedStore extends MemoryStore {
     reads = 0
-    override async get(sequence: number, ref: string) {this.reads++; return super.get(sequence, ref)}
+    override async get(locations: Parameters<MemoryStore['get']>[0]) {this.reads++; return super.get(locations)}
   }
   const store = new ObservedStore(), history = await History.open(store, () => 'size-test', {cacheBytes: 0})
   await history.commit(1, [{type: 'test'}], [{text: 'UTF-8 🫐 '.repeat(100)}])

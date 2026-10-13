@@ -39,9 +39,9 @@ const get = FileStore.prototype.get
 FileStore.prototype.get = async function (...args) {
   const started = performance.now()
   try {
-    const value = await get.apply(this, args)
-    reads++; readBytes += Buffer.byteLength(value ?? '')
-    return value
+    const values = await get.apply(this, args)
+    reads++; readBytes += values.reduce<number>((sum, value) => sum + Buffer.byteLength(value ?? ''), 0)
+    return values
   } finally {readMs += performance.now() - started}
 }
 async function measure<T>(name: string, operation: () => Promise<T>): Promise<T> {

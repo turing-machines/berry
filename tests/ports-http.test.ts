@@ -5,7 +5,8 @@ import { spawn } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import {History} from '../machine/history/history.ts'
+import {FileStore} from '../adapters/stores/file.ts'
 
 async function witness(t: TestContext) {
   const directory = mkdtempSync(join(tmpdir(), 'berry-ports-http-'))
@@ -57,12 +58,14 @@ async function witness(t: TestContext) {
       else { try { resolve(JSON.parse(out)) } catch (error) { reject(error) } }
     })
   })
-  const recorded = () => {
-    const db = new DatabaseSync(path, { readOnly: true })
+  const recorded = async () => {
+    const history = await History.open(new FileStore(path, {readOnly: true}), () => assert.fail('Original history must exist'))
     try {
-      const records = db.prepare('SELECT record FROM commits ORDER BY sequence').all().map(row => JSON.parse(row.record as string))
-      return { events: records.flatMap(record => record.commit.events) as Record<string, any>[], values: Object.assign({}, ...records.map(record => record.values)) as Record<string, any> }
-    } finally { db.close() }
+      const events = history.commits.flatMap(commit => commit.events) as Record<string, any>[]
+      const refs = [...new Set(events.filter(event => event.type === 'port.message').map(event => String(event.message.content)))]
+      const values = Object.fromEntries(await Promise.all(refs.map(async ref => [ref, await history.value(ref)])))
+      return {events, values}
+    } finally {await history.close()}
   }
   return { run, recorded, requests, failures }
 }
@@ -80,7 +83,7 @@ test('a real external HTTP executor exchanges progress, question and answer thro
   assert.deepEqual(result.tail.at(-1).outcome, result.result)
   assert.deepEqual(w.requests, ['/task', '/answer'])
   assert.deepEqual(w.failures, [])
-  const { events, values } = w.recorded()
+  const { events, values } = await w.recorded()
   const messages = events.filter(e => e.type === 'port.message')
   assert.deepEqual(messages.map(e => e.message.sequence), [1, 2, 3, 4])
   assert.equal(messages.filter(e => e.message.direction === 'input').length, 1)
@@ -101,7 +104,7 @@ test('native waiting and accepted input survive separate process exits without r
   assert.deepEqual(resumed.result, { status: 'completed', content: { answer: { format: 'JSON' } } })
   assert.equal(resumed.page.records.length, 4)
   assert.deepEqual(w.requests, [])
-  const { events } = w.recorded()
+  const { events } = await w.recorded()
   assert.equal(events.filter(e => e.type === 'execution.stepped' && e.consumeMessages?.includes('answer-1')).length, 1)
   assert.equal(events.filter(e => e.type === 'port.message' && e.message.id === 'answer-1').length, 1)
 })

@@ -266,11 +266,12 @@ async function fileProfile() {
   for (let offset = 0; offset < bytes.length; offset += 32) createHash('sha256').update(String(offset)).digest().copy(bytes, offset)
   let history = await History.open(new FileStore(path), () => 'physical-files')
   class ObservedFileStore extends FileStore {
-    reads = 0; bytes = 0
-    override async get(sequence: number, ref: string) {
-      const value = await super.get(sequence, ref)
-      this.reads++; this.bytes += value === undefined ? 0 : Buffer.byteLength(value)
-      return value
+    reads = 0; pages = 0; bytes = 0
+    override async get(locations: Parameters<FileStore['get']>[0]) {
+      const values = await super.get(locations)
+      this.reads++; this.pages += locations.length
+      this.bytes += values.reduce<number>((sum, value) => sum + (value === undefined ? 0 : Buffer.byteLength(value)), 0)
+      return values
     }
   }
   try {
@@ -288,7 +289,7 @@ async function fileProfile() {
     const coldReadMs = performance.now() - coldStarted, reads = store.reads, readBytes = store.bytes
     const range = Buffer.concat(await Array.fromAsync(fileBytes(reader, file.manifest, fileLimits.chunkBytes + 15, 32)))
     assert.deepEqual(range, bytes.subarray(fileLimits.chunkBytes + 15, fileLimits.chunkBytes + 47))
-    return {fileBytes: bytes.length, diskBytes, retainMs, coldReadMs, physicalReads: reads, physicalReadBytes: readBytes,
+    return {fileBytes: bytes.length, diskBytes, retainMs, coldReadMs, physicalReads: store.pages, readBatches: reads, physicalReadBytes: readBytes,
       warmRangeAdditionalReads: store.reads - reads, exactBytes: true}
   } finally {await history.close(); await rm(directory, {recursive: true, force: true})}
 }

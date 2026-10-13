@@ -1,16 +1,16 @@
 import { parentPort, workerData } from 'node:worker_threads'
 import { SqliteStore } from './sqlite.ts'
-import type {StoreBoundary} from '../../machine/history/store.ts'
+import type {StoreBoundary, ContentLocation} from '../../machine/history/store.ts'
 
 export type Request = Readonly<{ id: number } & (
   | { operation: 'read'; after: number }
-  | { operation: 'get'; sequence: number; ref: string }
+  | { operation: 'get'; locations: readonly ContentLocation[] }
   | { operation: 'append' | 'reset'; sequence: number; record: string }
   | { operation: 'initialize'; records: readonly Readonly<{ sequence: number; record: string }>[] }
   | { operation: 'close' }
   | { operation: 'boundaries' }
 )>
-export type Reply = Readonly<{ id: number; records?: readonly Readonly<{sequence: number; record: string}>[]; value?: string; error?: string; boundaries?: readonly StoreBoundary[] }>
+export type Reply = Readonly<{ id: number; records?: readonly Readonly<{sequence: number; record: string}>[]; values?: readonly (string | undefined)[]; error?: string; boundaries?: readonly StoreBoundary[] }>
 
 if (!parentPort) throw new Error('Storage requires a worker port')
 const port = parentPort
@@ -25,8 +25,7 @@ port.on('message', (request: Request) => {
       return
     }
     if (request.operation === 'get') {
-      const value = store.get(request.sequence, request.ref)
-      port.postMessage({ id: request.id, ...(value === undefined ? {} : { value }) } satisfies Reply)
+      port.postMessage({ id: request.id, values: store.get(request.locations) } satisfies Reply)
       return
     }
     if (request.operation === 'read') {

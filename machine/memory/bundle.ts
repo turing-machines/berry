@@ -41,7 +41,7 @@ export class BundleEncoder {
     return this.writeEntry(ref, stored, blocks)
   }
   selectBlocks(stored: StoredValue, links: (ref: string) => readonly string[]): readonly string[] {
-    return [...closure(stored.root.$ref, ref => this.#blocks.has(ref) ? [] : links(ref))].filter(ref => !this.#blocks.has(ref))
+    return [...closure(stored.root.$ref, ref => this.#blocks.has(ref) ? [] : links(ref).toSorted())].filter(ref => !this.#blocks.has(ref))
   }
   writeEntry(ref: string, stored: StoredValue, blocks: readonly Json[]): Uint8Array {
     reference(ref); validateStoredValue(stored)
@@ -236,7 +236,7 @@ export class BundleReader {
       if (this.#blocks.has(ref)) return []
       const item = links.get(ref)
       if (!item) throw new Error('Bundle is missing a content block')
-      return item.blocks
+      return item.blocks.toSorted()
     })) if (!this.#blocks.has(ref) && order.next().value !== ref) throw new Error('Bundle content pages are not canonical')
     if (!order.next().done) throw new Error('Bundle has content outside its value')
     for (const [ref, item] of links) this.#blocks.set(ref, item)

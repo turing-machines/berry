@@ -9,7 +9,7 @@ import { History } from '../machine/history/history.ts'
 import { address, encode, type Json } from '../machine/memory/value.ts'
 import { reference } from '../machine/memory/memory.ts'
 
-test('both stores return exactly one canonical JSON value, preserving all JSON types and number spelling', async t => {
+test('both stores return only selected canonical pages and preserve all logical JSON types', async t => {
   for (const kind of ['memory', 'sqlite']) await t.test(kind, async t => {
     const directory = await mkdtemp(join(tmpdir(), 'berry-value-read-'))
     t.after(() => rm(directory, { recursive: true, force: true }))
@@ -25,16 +25,22 @@ test('both stores return exactly one canonical JSON value, preserving all JSON t
     await history.commit(history.revision, [{ type: 'types' }], values)
     for (const value of values) {
       const ref = address(value)
-      assert.equal(await store.get(1, ref), encode(value), 'The worker must not return a record envelope or coerce a JSON type')
       assert.deepEqual(await history.value(ref), value)
     }
-    assert.equal(await store.get(1, address('absent')), undefined)
-    assert.equal(await store.get(99, address(null)), undefined)
-    assert.equal(await store.get(0, address(null)), undefined)
-    for (const ref of ['$.commit', '__proto__', 'sha256:"', `sha256:${'0'.repeat(64)}" OR 1=1`]) {
-      await assert.rejects(store.get(1, ref), /reference/)
+    const record = JSON.parse((await Array.fromAsync(store.read()))[1]!) as {blocks: Record<string, Json>}
+    const blocks = Object.entries(record.blocks)
+    for (let offset = 0; offset < blocks.length; offset += 32) {
+      const selected = blocks.slice(offset, offset + 32)
+      assert.deepEqual(await store.get(selected.map(([ref]) => ({sequence: 1, ref}))), selected.map(([, block]) => encode(block)),
+        'The worker must not return surrounding record data or coerce JSON types')
     }
-    for (const sequence of [-1, NaN, 0.5]) await assert.rejects(store.get(sequence, address(null)), /sequence/)
+    const ref = blocks[0]![0]
+    assert.deepEqual(await store.get([{sequence: 1, ref: address('absent')}, {sequence: 99, ref}, {sequence: 0, ref}]), [undefined, undefined, undefined])
+    for (const ref of ['$.commit', '__proto__', 'sha256:"', `sha256:${'0'.repeat(64)}" OR 1=1`]) {
+      await assert.rejects(store.get([{sequence: 1, ref}]), /reference/)
+    }
+    for (const sequence of [-1, NaN, 0.5]) await assert.rejects(store.get([{sequence, ref}]), /sequence/)
+    for (const batch of [[], Array(33).fill({sequence: 1, ref})]) await assert.rejects(store.get(batch), /batch/)
     assert.equal(history.available, true)
   })
 })
@@ -48,22 +54,26 @@ test('a packed content admission sends only selected payloads across the worker 
   const values = Array.from({ length: 32 }, (_, i) => ({ raw: Buffer.alloc(8192, i).toString('base64'), mediaType: 'application/octet-stream' }))
   const root = { resources: values.map(value => reference(address(value))) }
   await first.commit(1, [{ type: 'packed' }], [...values, root])
+  const record = JSON.parse((await Array.fromAsync(store.read()))[1]!) as {blocks: Record<string, Json>}
+  const blocks = Object.entries(record.blocks), firstPage = blocks[0]![0]
   let transferred = 0
-  for (const value of [...values, root]) {
-    const encoded = await store.get(1, address(value))
-    assert.equal(encoded, encode(value))
-    transferred += Buffer.byteLength(encoded!)
+  for (let offset = 0; offset < blocks.length; offset += 32) {
+    const selected = blocks.slice(offset, offset + 32)
+    const encoded = await store.get(selected.map(([ref]) => ({sequence: 1, ref})))
+    assert.deepEqual(encoded, selected.map(([, value]) => encode(value)))
+    transferred += encoded.reduce<number>((sum, value) => sum + Buffer.byteLength(value!), 0)
   }
-  assert.equal(transferred, [...values, root].reduce((size, value) => size + Buffer.byteLength(encode(value)), 0))
+  assert.equal(transferred, blocks.reduce((size, [, value]) => size + Buffer.byteLength(encode(value)), 0))
+  assert.ok(transferred < [...values, root].reduce((size, value) => size + Buffer.byteLength(encode(value)), 0))
   const bundle = await first.export(address(root))
   await first.close()
   const restoredStore = new FileStore(path)
   const next = await History.open(restoredStore, () => 'unused', { cacheBytes: 0 })
   t.after(() => next.close())
   assert.deepEqual(await next.export(address(root)), bundle)
-  assert.equal(await restoredStore.get(1, address(root)), encode(root))
+  assert.deepEqual(await next.value(address(root)), root)
   await next.reset(next.generation)
-  assert.equal(await restoredStore.get(1, address(root)), undefined, 'Erased data cannot survive in a connection read window')
+  assert.deepEqual(await restoredStore.get([{sequence: 1, ref: firstPage}]), [undefined], 'Erased data cannot survive in a connection read window')
   await next.commit(next.revision, [{ type: 'replacement' }], ['new'])
   assert.equal(await next.value(address('new')), 'new')
   await assert.rejects(next.value(address(values[0])), /Unknown/)

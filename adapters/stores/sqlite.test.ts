@@ -22,7 +22,7 @@ test('SQLite has one indexed payload owner and rolls back metadata with rejected
   assert.throws(() => store.initialize([{sequence: 0, record: encode(record)}, {sequence: 1, record: encode(repeated)}]), /UNIQUE/)
   assert.deepEqual(store.page(-1), [], 'A page insertion failure must roll back earlier metadata and pages')
   store.initialize([{sequence: 0, record: encode(record)}])
-  for (const [ref, block] of Object.entries(record.blocks)) assert.equal(store.get(0, ref), encode(block))
+  for (const [ref, block] of Object.entries(record.blocks)) assert.deepEqual(store.get([{sequence: 0, ref}]), [encode(block)])
   assert.deepEqual(store.page(-1), [{sequence: 0, record: encode(record)}])
   store.close()
   const database = new DatabaseSync(path, {readOnly: true})

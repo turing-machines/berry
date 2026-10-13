@@ -4,7 +4,7 @@ import {Control} from '../machine/control/control.ts'
 import {Bindings} from '../machine/control/bindings.ts'
 import {History} from '../machine/history/history.ts'
 import type {Commit} from '../machine/history/store.ts'
-import {address} from '../machine/memory/value.ts'
+import {packDocument} from '../machine/memory/document.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {limits, program, tool, TestClock} from './helpers.ts'
 import type {Binding} from '../machine/control/step.ts'
@@ -20,9 +20,9 @@ for (const cut of ['withdrawal', 'deadline'] as const) test(`Control ${cut} duri
       if ((JSON.parse(record).commit as Commit).events.some(event =>
         event && typeof event === 'object' && 'type' in event && event.type === 'call.dispatched')) this.dispatched = true
     }
-    override async get(sequence: number, ref: string): Promise<string | undefined> {
-      if (this.dispatched && ref === address(operand)) {reading.resolve(); await release.promise}
-      return super.get(sequence, ref)
+    override async get(locations: Parameters<MemoryStore['get']>[0]) {
+      if (this.dispatched && locations.some(item => item.ref === packDocument(operand, () => {}).root.$ref)) {reading.resolve(); await release.promise}
+      return super.get(locations)
     }
   }
   let operations = 0
@@ -82,9 +82,9 @@ for (const cut of ['withdrawal', 'deadline'] as const) test(`Control ${cut} duri
       if ((JSON.parse(record).commit as Commit).events.some(event =>
         event && typeof event === 'object' && 'type' in event && event.type === 'call.recovering')) this.recovering = true
     }
-    override async get(sequence: number, ref: string) {
+    override async get(locations: Parameters<MemoryStore['get']>[0]) {
       if (this.recovering) {reading.resolve(); await release.promise}
-      return super.get(sequence, ref)
+      return super.get(locations)
     }
   }
   const store = new DelayedAuthority(await Array.fromAsync(original.read()))

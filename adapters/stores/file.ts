@@ -1,5 +1,5 @@
 import { Worker } from 'node:worker_threads'
-import type { Store, StoreBoundary } from '../../machine/history/store.ts'
+import type { Store, StoreBoundary, ContentLocation } from '../../machine/history/store.ts'
 import type { Request, Reply } from './worker.ts'
 
 type Operation = Request extends infer R ? R extends Request ? Omit<R, 'id'> : never : never
@@ -53,8 +53,11 @@ export class FileStore implements Store {
   async append(sequence: number, record: string): Promise<void> {
     await this.#request({ operation: 'append', sequence, record })
   }
-  async get(sequence: number, ref: string): Promise<string | undefined> {
-    return (await this.#request({ operation: 'get', sequence, ref })).value
+  async get(locations: readonly ContentLocation[]): Promise<readonly (string | undefined)[]> {
+    const selected = locations.map(location => ({...location}))
+    const reply = await this.#request({operation: 'get', locations: selected})
+    if (!reply.values || reply.values.length !== selected.length) throw new Error('Invalid content read reply')
+    return reply.values
   }
   async reset(sequence: number, record: string): Promise<void> {
     await this.#request({ operation: 'reset', sequence, record })

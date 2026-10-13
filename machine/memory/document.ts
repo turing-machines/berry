@@ -80,7 +80,7 @@ export function documentLinks(node: Json): Readonly<{blocks: readonly string[]; 
       }
     } else invalid()
   } else invalid()
-  return {blocks: [...blocks].sort(), values: [...values].sort()}
+  return {blocks: [...blocks], values: [...values].sort()}
 }
 
 function small(value: Json): boolean {

@@ -4,6 +4,8 @@ import {History} from './history.ts'
 import {State} from './state.ts'
 import {MemoryStore} from '../../adapters/stores/memory.ts'
 import {address, encode, type Json} from '../memory/value.ts'
+import {Memory, reference} from '../memory/memory.ts'
+import {exportBundle} from '../memory/bundle.ts'
 
 class ObservedStore extends MemoryStore {
   bytes = 0
@@ -12,7 +14,7 @@ class ObservedStore extends MemoryStore {
     await super.append(sequence, record)
     this.bytes += Buffer.byteLength(record)
   }
-  override async get(sequence: number, ref: string) {this.reads++; return super.get(sequence, ref)}
+  override async get(locations: Parameters<MemoryStore['get']>[0]) {this.reads++; return super.get(locations)}
 }
 
 test('ordinary State snapshots share data and reference indexes without an opt-in document helper', async t => {
@@ -79,4 +81,21 @@ test('storage-page corruption refuses reopening and reset releases only the old 
   const reopened = await History.open(new MemoryStore(await Array.fromAsync(store.read())), () => 'must-not-replace', {cacheBytes: 0})
   t.after(() => reopened.close())
   assert.deepEqual(await reopened.value(ref), value)
+})
+
+test('admitting shared snapshots transfers their packed pages once and remains idempotent across reopening', async t => {
+  const memory = new Memory(), refs: string[] = [], text = 'accepted source\n'.repeat(4096)
+  for (let revision = 0; revision < 128; revision++) refs.push(memory.put({text, revision}))
+  const root = memory.put(refs.map(reference)), bundle = exportBundle(memory, root)
+  const store = new ObservedStore(), history = await History.open(store, () => 'packed-admission', {cacheBytes: 0})
+  t.after(() => history.close())
+  assert.equal(await history.admit(bundle), root)
+  const before = {revision: history.revision, bytes: store.bytes}
+  assert.equal(await history.admit(bundle), root)
+  assert.deepEqual({revision: history.revision, bytes: store.bytes}, before)
+  assert.ok(store.bytes < Buffer.byteLength(text) * 6, 'Admission must retain shared pages, not all expanded snapshots')
+  const reopened = await History.open(new MemoryStore(await Array.fromAsync(store.read())), () => 'must-not-replace', {cacheBytes: 0})
+  t.after(() => reopened.close())
+  for (const revision of [0, 63, 127]) assert.deepEqual(await reopened.value(refs[revision]!), {text, revision})
+  assert.deepEqual(await reopened.export(root), bundle)
 })

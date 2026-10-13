@@ -6,7 +6,8 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { DatabaseSync } from 'node:sqlite'
+import {History} from '../machine/history/history.ts'
+import {FileStore} from '../adapters/stores/file.ts'
 import { Host } from '../composition/host.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { HostComponents } from '../composition/components.ts'
@@ -118,13 +119,13 @@ try {
   assert.ok(pages.some(page => page.records.some((record: any) => record.direction === 'output' && typeof record.content === 'string')))
   await (await request(`/executions/${encoded}/cancel`, {})).json()
   await server.close()
-  const db = new DatabaseSync(state, { readOnly: true })
+  const history = await History.open(new FileStore(state, {readOnly: true}), () => assert.fail('Original history must exist'))
   let events: any[], values: Record<string, any>
   try {
-    const records = db.prepare('SELECT record FROM commits ORDER BY sequence').all().map(row => JSON.parse(String(row.record)))
-    events = records.flatMap(record => record.commit.events)
-    values = Object.assign({}, ...records.map(record => record.values))
-  } finally { db.close() }
+    events = history.commits.flatMap(commit => commit.events)
+    const refs = [...new Set(events.filter(event => event.type === 'port.message').map(event => String(event.message.content)))]
+    values = Object.fromEntries(await Promise.all(refs.map(async ref => [ref, await history.value(ref)])))
+  } finally {await history.close()}
   const outputs = events.filter(event => event.type === 'port.message' && event.portId === id && event.message.direction === 'output')
   assert.equal(outputs.filter(event => values[event.message.content]?.type === 'response.completed').length, 2)
   assert.equal(events.filter(event => event.type === 'execution.started').length, 1)

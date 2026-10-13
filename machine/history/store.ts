@@ -1,5 +1,5 @@
 import type {Json} from '../memory/value.ts'
-import type {Reference} from '../memory/memory.ts'
+import {reference, type Reference} from '../memory/reference.ts'
 
 export type Commit = Readonly<{
   version: 1
@@ -11,6 +11,15 @@ export type Commit = Readonly<{
 }>
 
 export type StoreBoundary = Readonly<{sequence: number; commit: string; hash: string}>
+export type ContentLocation = Readonly<{sequence: number; ref: string}>
+export const readBatchLimit = 32
+export function validateReadBatch(locations: readonly ContentLocation[]): void {
+  if (!Array.isArray(locations) || locations.length < 1 || locations.length > readBatchLimit) throw new Error('Invalid content read batch')
+  for (const location of locations) {
+    if (!Number.isSafeInteger(location.sequence) || location.sequence < 0) throw new Error('Invalid journal sequence')
+    reference(location.ref)
+  }
+}
 // An exclusive owner can erase a generation without hydrating its discarded
 // values. This is an erasure capability, never an alternative restoration path.
 export type ResetStore = Pick<Store, 'reset' | 'close'> & Readonly<{
@@ -18,9 +27,9 @@ export type ResetStore = Pick<Store, 'reset' | 'close'> & Readonly<{
 }>
 
 export interface Store {
-  // Return only the addressed physical content block from its accepted record.
+  // Return only the addressed physical blocks, in the requested order.
   // Missing records/values are undefined; a stored JSON null is the text "null".
-  get(sequence: number, ref: string): Promise<string | undefined>
+  get(locations: readonly ContentLocation[]): Promise<readonly (string | undefined)[]>
   read(): AsyncIterable<string>
   // Restore a validated history into empty storage in one atomic publication.
   initialize(records: readonly Readonly<{ sequence: number; record: string }>[]): Promise<void>

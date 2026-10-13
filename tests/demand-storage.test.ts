@@ -23,12 +23,12 @@ class ObservedStore extends MemoryStore {
     this.gate = { entered: entered.resolve, resume: resume.promise }
     return { entered: entered.promise, resume: resume.resolve }
   }
-  override async get(sequence: number, ref: string): Promise<string | undefined> {
-    this.reads.push(sequence)
+  override async get(locations: Parameters<MemoryStore['get']>[0]) {
+    this.reads.push(...locations.map(item => item.sequence))
     const gate = this.gate
     if (gate) { this.gate = undefined; gate.entered(); await gate.resume }
-    const value = await super.get(sequence, ref)
-    return value === undefined || !this.rewrite ? value : this.rewrite(value)
+    const values = await super.get(locations)
+    return values.map(value => value === undefined || !this.rewrite ? value : this.rewrite(value))
   }
   override async close(): Promise<void> { this.closed = true; await super.close() }
 }

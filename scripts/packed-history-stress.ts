@@ -19,11 +19,11 @@ const counts = [32, 128], payloadBytes = 65_536, timeout = 120_000
 class MeasuredStore extends FileStore {
   reads = 0
   transferred = 0
-  override async get(...args: Parameters<FileStore['get']>): Promise<string | undefined> {
-    const value = await super.get(...args)
+  override async get(...args: Parameters<FileStore['get']>) {
+    const values = await super.get(...args)
     this.reads++
-    this.transferred += value === undefined ? 0 : Buffer.byteLength(value)
-    return value
+    this.transferred += values.reduce<number>((sum, value) => sum + (value === undefined ? 0 : Buffer.byteLength(value)), 0)
+    return values
   }
 }
 if (mode === '--seed' || mode === '--measure') {

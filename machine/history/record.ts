@@ -1,7 +1,9 @@
 import {hasKeys, isObject} from '../../utils/object.ts'
 import {address, digest, encode, parse, type Json} from '../memory/value.ts'
 import {reference} from '../memory/reference.ts'
-import {packDocument, validateStoredValue, validateBlock, type StoredValue} from '../memory/document.ts'
+import {packDocument, validateStoredValue, validateBlock, documentLinks, type StoredValue} from '../memory/document.ts'
+import {closure} from '../memory/closure.ts'
+import type {Memory} from '../memory/memory.ts'
 import type {Commit} from './store.ts'
 
 export type StoredRecord = Readonly<{commit: Commit; hash: string; values: Readonly<Record<string, StoredValue>>;
@@ -20,6 +22,19 @@ export function createRecord(commit: Commit, values: Readonly<Record<string, Jso
 export function packedRecord(commit: Commit, values: Readonly<Record<string, StoredValue>>, blocks: Readonly<Record<string, Json>>): StoredRecord {
   const payload = {commit, hash: address(commit), values, blocks}
   return {...payload, checksum: digest(encode(payload))}
+}
+
+// Imported content is already admitted by Memory. Transfer its stored pages
+// without expanding and re-encoding every historical snapshot in one array.
+export function retainedRecord(commit: Commit, refs: readonly string[], memory: Memory, hasBlock: (ref: string) => boolean): StoredRecord {
+  const values: Record<string, StoredValue> = Object.create(null), blocks: Record<string, Json> = Object.create(null)
+  const has = (ref: string) => hasBlock(ref) || Object.hasOwn(blocks, ref)
+  for (const ref of refs) {
+    const stored = values[ref] = memory.stored(ref)
+    for (const block of closure(stored.root.$ref, ref => has(ref) ? [] : documentLinks(memory.block(ref)).blocks))
+      if (!has(block)) blocks[block] = memory.block(block)
+  }
+  return packedRecord(commit, values, blocks)
 }
 
 export function readRecord(text: string): StoredRecord {

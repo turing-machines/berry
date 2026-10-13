@@ -122,21 +122,38 @@ Original comparable growth workloads, candidate `growth-2.json`:
 | 512 retained-index members | 13,342,752 | 2,686,456 |
 | 512 object members, document codec | 14,271,255 | 3,346,308 |
 
-The first disk profile preceded normalized SQLite tables: 256 revisions of a
-64-KiB high-entropy string produced a 434,176-byte database and 410,811-byte archive.
-The same source with a bounded archive page cache opened that archive in 536 ms,
-versus 1,011 ms without the cache. These are individual local observations, not
-latency guarantees. Schema 2 requires a fresh disk profile. Service status churn
-retained 32 original configurations and exactly 32 starts/closes in 303,159 journal
-bytes, with zero additional bytes/effects for the repeated request.
+The normalized SQLite profile retains 256 revisions of a 64-KiB high-entropy
+string in a 421,888-byte database and 410,811-byte archive. The bounded async
+reader fetches at most 32 indexed pages per request. For an exact 2,097,289-byte
+high-entropy file, `profile-6.json` records 2,052 pages in 66 worker requests and
+105.57 ms cold reading, versus 2,052 individual requests and 278.7 ms before
+batching. A warm range causes zero page reads. These are individual local
+observations, not latency guarantees. Reset measured 41 ms in that same run.
 
-Seventy-four selected behavior checks pass at the pre-normalization candidate;
-architecture checks 578 files without cycles. Original failures remain: one native
-Node SIGSEGV, obsolete test/format fixtures, one leaked failing test worker that
-was explicitly stopped, and a compaction authority expectation still under
-investigation. None is replaced by a blanket full-suite claim.
+Import now transfers already admitted descriptors/pages directly. Re-import adds
+no records; startup/import does not construct an array of every expanded historic
+snapshot. The original HTTP-port and live-script diagnostics read logical values
+through History instead of assuming SQLite metadata embeds raw values.
+Service status churn retains 32 original configurations and exactly 32 starts/closes
+in 303,159 journal bytes, with zero additional bytes/effects for an exact repeat.
 
-Still incomplete: normalized physical IO/heap measurements, full boundary ledger
-(including Cloud request retention and resident projections), final integration,
+Focused evidence includes 74 domain checks before normalization, 51 normalized
+storage/restoration checks, 16 indexed-page/rollback checks, 32 batching/cancellation
+checks, 20 predecessor-fixture checks, 33 direct-import checks and seven import/HTTP
+boundary checks. These overlapping counts are not a distinct full-suite total.
+Root typecheck passes after the final import/boundary changes; architecture checks
+578 files without cycles. Original failures remain: one native Node SIGSEGV,
+obsolete test/format fixtures, one leaked failing test worker explicitly stopped,
+and the baseline compaction authority expectation. Current main has already
+corrected that fixture to its granted-tools contract; integration must preserve it.
+An attempted `npm run typecheck` failed because that root script does not exist;
+the guarded canonical TypeScript command then passed. No failed attempt is a pass.
+
+Cloud's separate isolated branch replaces full provider wire bodies with shared
+binary pages under the existing ProviderJournal transaction and enrollment scope.
+Its one-time forward migration validates original wire digests and removes the
+old payload columns; no fallback reader is introduced. Qualification is pending.
+
+Still incomplete: the full boundary ledger and Cloud acceptance, final combined
 qualification, desktop rebuild and installed-profile transition. No user app or
 profile has been changed by this worktree.

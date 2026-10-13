@@ -9,7 +9,7 @@ if (!path) throw new Error('Missing storage path')
 // so interruption can occur inside a transaction, before it acknowledges.
 const sqlite = new SqliteStore(path)
 const history = await History.open({
-  async get(sequence, ref) { return sqlite.get(sequence, ref) },
+  async get(locations) { return sqlite.get(locations) },
   async *read() {
     let after = -1
     for (;;) {

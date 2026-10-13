@@ -2,7 +2,7 @@ import {mkdtemp, open, rm, type FileHandle} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {BundleReader, bundleLimits, type BundleLimits} from '../../machine/memory/bundle.ts'
-import type {Store, Commit} from '../../machine/history/store.ts'
+import {validateReadBatch, type Store, type Commit, type ContentLocation} from '../../machine/history/store.ts'
 import {address, encode, type Json} from '../../machine/memory/value.ts'
 import {isReference} from '../../machine/memory/memory.ts'
 import {readDocument, documentLinks, type StoredValue} from '../../machine/memory/document.ts'
@@ -104,9 +104,10 @@ export class BundleStore implements Store {
     return value
   }
 
-  async get(sequence: number, ref: string): Promise<string | undefined> {
+  async get(locations: readonly ContentLocation[]): Promise<readonly (string | undefined)[]> {
     if (this.#closed) throw new Error('Store is closed')
-    return this.#index.get(ref)?.sequence === sequence ? this.#load(ref) : undefined
+    validateReadBatch(locations)
+    return Promise.all(locations.map(({ref, sequence}) => this.#index.get(ref)?.sequence === sequence ? this.#load(ref) : undefined))
   }
 
   async #load(ref: string): Promise<string> {

@@ -31,7 +31,7 @@ const effects = new Set<string>(), writes: number[] = [], http: number[] = []
 function reference(): Store {
   const sqlite = new SqliteStore(path)
   return {
-    async get(sequence, ref) { return sqlite.get(sequence, ref) },
+    async get(locations) { return sqlite.get(locations) },
     async *read() {
       let after = -1
       for (;;) {
@@ -85,7 +85,7 @@ const bindings: readonly Binding[] = [{
 try {
   const inner = mainThread ? reference() : new FileStore(path)
   const store: Store = {
-    get: (sequence, ref) => inner.get(sequence, ref),
+    get: locations => inner.get(locations),
     read: () => inner.read(), initialize: records => inner.initialize(records),
     reset: (sequence, record) => inner.reset(sequence, record), close: () => inner.close(),
     async append(sequence, record) {

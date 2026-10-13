@@ -1,10 +1,10 @@
 import {utf8Length} from '../../utils/utf8.ts'
 import { hasKeys } from '../../utils/object.ts'
 import { address, digest, encode, immutable, parse, type Json } from '../memory/value.ts'
-import type { Store, Commit, ResetStore } from './store.ts'
+import {readBatchLimit, type Store, type Commit, type ResetStore} from './store.ts'
 import { Memory, reference, isReference, prepareValues, references } from '../memory/memory.ts'
-import {readDocument, documentLinks, documentReferences} from '../memory/document.ts'
-import {createRecord, readRecord, type StoredRecord} from './record.ts'
+import {readDocument, documentLinks, documentReferences, documentLimits} from '../memory/document.ts'
+import {createRecord, retainedRecord, readRecord, type StoredRecord} from './record.ts'
 import { importBundle, BundleEncoder, collectBundle, bundleLimits, type BundleLimits } from '../memory/bundle.ts'
 import { closure } from '../memory/closure.ts'
 import { ValueCache } from '../memory/cache.ts'
@@ -121,7 +121,7 @@ export class History {
         for (const { ref, commit } of chain.reverse()) {
           if (!Array.isArray(commit.values) || commit.values.some(value => !isReference(value))) throw new Error('Invalid history values')
           if (address(commit) !== ref) throw new Error('Invalid history commit address')
-          const record = createRecord(commit, Object.fromEntries(commit.values.map(value => [value.$ref, imported.memory.get(value.$ref)])), ref => this.#blocks.has(ref))
+          const record = retainedRecord(commit, commit.values.map(value => value.$ref), imported.memory, ref => this.#blocks.has(ref))
           const text = encode(record)
           this.#restore(readRecord(text))
           records.push(text)
@@ -221,8 +221,14 @@ export class History {
   async #admit(bytes: Uint8Array): Promise<string> {
     this.#available()
     const { memory, root } = importBundle(bytes)
-    if (!this.#roots.has(root)) await this.#commit(this.revision, [{ type: 'content.added', root: reference(root) }],
-      Array.from(memory.closure(root), ref => memory.get(ref)))
+    if (!this.#roots.has(root)) {
+      const refs = [...memory.closure(root)].filter(ref => !this.has(ref)).sort()
+      const commit = immutable<Commit>({version: 1, machineId: this.machineId, sequence: this.revision,
+        previous: reference(this.#hash!), events: [{type: 'content.added', root: reference(root)}], values: refs.map(reference)})
+      // The imported closure has already passed exact logical hashing and
+      // closure validation; the only new reference is our accepted predecessor.
+      await this.#persist(retainedRecord(commit, refs, memory, ref => this.#blocks.has(ref)))
+    }
     return root
   }
 
@@ -270,7 +276,8 @@ export class History {
     }
     const pending = this.#reads.get(ref)
     if (pending) return pending
-    if (this.#reads.size >= this.#capacity) throw new Error('History read capacity exceeded')
+    const pendingBytes = [...this.#reads.keys()].reduce((bytes, ref) => bytes + this.#index.get(ref)!.bytes, 0)
+    if (this.#reads.size >= this.#capacity || pendingBytes + location.bytes > documentLimits.bytes) throw new Error('History read capacity exceeded')
     const index = this.#index
     const reading = this.#load(ref, location, index).finally(() => { this.#reads.delete(ref) })
     this.#reads.set(ref, reading)
@@ -281,7 +288,26 @@ export class History {
     const started = this.#log.time()
     try {
       if (!location.root) throw new Error('Committed value is missing')
-      const value = await readDocument(location.root, {get: block => this.#block(block, index)})
+      const pending = [location.root.$ref], visited = new Set<string>()
+      let buffered = new Map<string, Json>()
+      const value = await readDocument(location.root, {get: async block => {
+        if (index !== this.#index) throw new Error('Machine generation changed during value read')
+        const cached = buffered.get(block) ?? this.#blockCache.get(block)
+        if (cached !== undefined) return cached
+        const batch: string[] = []
+        while (pending.length && batch.length < readBatchLimit) {
+          const next = pending.pop()!
+          if (visited.has(next)) continue
+          visited.add(next)
+          const item = this.#blocks.get(next)
+          if (!item) throw new Error('Committed content block is missing')
+          for (let index = item.blocks.length - 1; index >= 0; index--) pending.push(item.blocks[index]!)
+          if (this.#blockCache.get(next) === undefined) batch.push(next)
+        }
+        if (!batch.includes(block)) batch.unshift(block)
+        buffered = await this.#readBlocks(batch.slice(0, readBatchLimit), index)
+        return buffered.get(block)!
+      }})
       const canonical = encode(value)
       if (digest(canonical) !== ref || utf8Length(canonical) !== location.bytes) throw new Error('Invalid immutable value')
       if (index !== this.#index) throw new Error('Machine generation changed during value read')
@@ -294,19 +320,26 @@ export class History {
     }
   }
 
-  async #block(block: string, index: Map<string, Location>): Promise<Json> {
+  async #readBlocks(blocks: readonly string[], index: Map<string, Location>): Promise<Map<string, Json>> {
     if (index !== this.#index) throw new Error('Machine generation changed during value read')
-    const cached = this.#blockCache.get(block)
-    if (cached !== undefined) return cached
-    const location = this.#blocks.get(block)
-    if (location === undefined) throw new Error('Committed content block is missing')
-    const encoded = await this.#store.get(location.sequence, block)
-    if (encoded === undefined) throw new Error('Committed content block is missing')
-    const value = parse(encoded)
-    if (encode(value) !== encoded || digest(encoded) !== block) throw new Error('Invalid immutable content block')
-    if (index !== this.#index) throw new Error('Machine generation changed during value read')
-    this.#blockCache.put(block, value)
-    return value
+    try {
+      const locations = blocks.map(ref => {
+        const item = this.#blocks.get(ref)
+        if (!item) throw new Error('Committed content block is missing')
+        return {ref, sequence: item.sequence}
+      })
+      const encoded = await this.#store.get(locations), result = new Map<string, Json>()
+      if (index !== this.#index) throw new Error('Machine generation changed during value read')
+      if (encoded.length !== blocks.length) throw new Error('Invalid content read reply')
+      for (const [offset, ref] of blocks.entries()) {
+        const text = encoded[offset]
+        if (text === undefined) throw new Error('Committed content block is missing')
+        const value = parse(text)
+        if (encode(value) !== text || digest(text) !== ref) throw new Error('Invalid immutable content block')
+        this.#blockCache.put(ref, value); result.set(ref, value)
+      }
+      return result
+    } catch (error) {if (index === this.#index) this.#failed = true; throw error}
   }
 
   async export(root?: string, allowance: BundleLimits = bundleLimits): Promise<Uint8Array> {
@@ -332,7 +365,7 @@ export class History {
       }
     }
     measure.end()
-    const read = (ref: string) => this.#block(ref, index)
+    const read = (refs: readonly string[]) => this.#readBlocks(refs, index)
     const current = () => index === this.#index
     return (async function* () {
       yield encoder.start()
@@ -342,7 +375,9 @@ export class History {
         if (item.commit) yield encoder.write(item.commit)
         else {
           const stored = {root: item.root!, bytes: item.bytes}, blocks: Json[] = []
-          for (const block of encoder.selectBlocks(stored, blockLinks)) blocks.push(await read(block))
+          const selected = encoder.selectBlocks(stored, blockLinks)
+          for (let offset = 0; offset < selected.length; offset += readBatchLimit)
+            blocks.push(...(await read(selected.slice(offset, offset + readBatchLimit))).values())
           if (!current()) throw new Error('Machine generation changed during export')
           yield encoder.writeEntry(ref, stored, blocks)
         }
@@ -401,9 +436,15 @@ export class History {
     const prepared = prepareValues([...keys.map(key => values[key]!), proposal], ref => this.has(ref))
     const commit = prepared.values.at(-1)! as Commit
     const record = createRecord(commit, Object.fromEntries(keys.map((key, index) => [key, prepared.values[index]!])), ref => this.#blocks.has(ref))
-    const encoded = encode(record), writing = this.#log.time()
     this.#log.emit('debug', 'history.encode', {durationMs: this.#log.elapsed(started), values: keys.length,
       count: Object.keys(record.blocks).length, bytes: prepared.sizes.reduce((total, size) => total + size, 0)})
+    await this.#persist(record)
+    for (const [index, key] of keys.entries()) this.#cache.put(key, prepared.values[index]!)
+    return commit
+  }
+
+  async #persist(record: StoredRecord): Promise<void> {
+    const {commit} = record, started = this.#log.time(), encoded = encode(record), writing = this.#log.time()
     try { await this.#store.append(commit.sequence, encoded) }
     catch (error) {
       this.#log.emit('error', 'history.append', {...logError(error), outcome: 'unknown', revision: commit.sequence,
@@ -411,13 +452,11 @@ export class History {
       this.#failed = true; throw error
     }
     this.#publish(record)
-    for (const [index, key] of keys.entries()) this.#cache.put(key, prepared.values[index]!)
     this.#log.emit('debug', 'history.write', {durationMs: this.#log.elapsed(writing), bytes: utf8Length(encoded),
       count: Object.keys(record.blocks).length, revision: commit.sequence})
     this.#log.emit('debug', 'history.append', {outcome: 'completed', revision: commit.sequence,
-      durationMs: this.#log.elapsed(started), values: keys.length, events: commit.events.length,
+      durationMs: this.#log.elapsed(started), values: commit.values.length, events: commit.events.length,
       bytes: utf8Length(encoded)})
-    return commit
   }
 
   #restore(parsed: StoredRecord): void {
