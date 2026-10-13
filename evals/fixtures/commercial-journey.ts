@@ -1,9 +1,35 @@
 import assert from 'node:assert/strict'
 import {setTimeout as delay} from 'node:timers/promises'
-import type {Page} from 'playwright-core'
+import type {Frame, Page, Request} from 'playwright-core'
 import type {Api} from '../../clients/shared/api.ts'
 
 export const button = (page: Page, name: string) => page.getByRole('button', {name, exact: true})
+export async function observePayment(page: Page) {
+  const events: unknown[] = []
+  // Provider traffic metadata and the trusted button event only: no headers,
+  // query strings, card fields, client secrets or request/response bodies.
+  const requestEvent = (kind: 'request' | 'requestfailed', request: Request) => {
+    const url = new URL(request.url())
+    if (url.hostname === 'api.stripe.com') events.push({kind, method: request.method(), path: url.pathname,
+      ...(kind === 'requestfailed' ? {error: request.failure()?.errorText} : {}), at: Date.now()})
+  }
+  page.on('request', request => requestEvent('request', request))
+  page.on('requestfailed', request => requestEvent('requestfailed', request))
+  page.on('response', response => {
+    const url = new URL(response.url())
+    if (url.hostname === 'api.stripe.com') events.push({kind: 'response', path: url.pathname, status: response.status(), at: Date.now()})
+  })
+  await page.exposeBinding('__berryPaymentObservation', (_source, event: unknown) => {events.push(event)})
+  await page.addInitScript(() => {
+    for (const kind of ['pointerdown', 'click', 'submit']) document.addEventListener(kind, event => {
+      const target = event.target instanceof Element ? event.target.closest('button') : null
+      void (window as unknown as {__berryPaymentObservation(event: unknown): Promise<void>}).__berryPaymentObservation({kind,
+        origin: location.origin, tag: event.target instanceof Element ? event.target.tagName : null,
+        testId: target?.getAttribute('data-testid'), trusted: event.isTrusted, at: Date.now()})
+    }, true)
+  })
+  return events
+}
 export async function signIn(page: Page, email: string, password: string) {
   await button(page, 'Continue with Email').click()
   await page.getByLabel('Email', {exact: true}).fill(email)
@@ -51,8 +77,17 @@ export async function toolTurn(page: Page, api: Api, signal: AbortSignal, factor
 
 export async function testCard(page: Page, email: string, beforeSubmit?: () => Promise<void>) {
   const deadline = Date.now() + 60000
-  let checkout
-  while (!(checkout = page.frames().find(frame => /https:\/\/(?:checkout|js)\.stripe\.com\/.*(?:embedded-checkout|checkout)/.test(frame.url())))) {
+  let checkout: Frame | undefined
+  while (!checkout) {
+    // Express Checkout and loading frames also contain "checkout" in their URL.
+    // Bind the visible card form, never the first matching provider frame.
+    const forms: Frame[] = []
+    for (const frame of page.frames()) if (/^https:\/\/(?:checkout|js)\.stripe\.com\//.test(frame.url())
+      && await frame.locator('input[autocomplete="email"]').isVisible().catch(() => false)
+      && await frame.getByTestId('hosted-payment-submit-button').count()) forms.push(frame)
+    assert.ok(forms.length <= 1, 'Exactly one visible original Stripe payment form')
+    checkout = forms[0]
+    if (checkout) break
     assert.ok(Date.now() < deadline, 'The actual Stripe payment frame did not open')
     await delay(250)
   }
@@ -69,12 +104,14 @@ export async function testCard(page: Page, email: string, beforeSubmit?: () => P
   }
   const state = checkout.locator('select[name="billingAdministrativeArea"]')
   if (await state.isVisible()) await state.selectOption('CA')
+  const submit = checkout.getByTestId('hosted-payment-submit-button')
+  await submit.scrollIntoViewIfNeeded()
   await beforeSubmit?.()
   const confirmed = page.waitForResponse(response => new URL(response.url()).hostname === 'api.stripe.com'
     && /\/v1\/payment_pages\/cs_test_[^/]+\/confirm$/.test(new URL(response.url()).pathname)
     && response.request().method() === 'POST', {timeout: 60000})
   void confirmed.catch(() => {})
-  await checkout.getByTestId('hosted-payment-submit-button').click()
+  await submit.click()
   const response = await confirmed
   assert.equal(response.status(), 200, 'Stripe must confirm the original sandbox payment')
   const receipt = await response.json()
