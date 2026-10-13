@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, sy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import {randomBytes} from 'node:crypto'
 import {Reset, retainMachineSetup} from '../composition/reset.ts'
 import { History } from '../machine/history/history.ts'
 import { FileStore } from '../adapters/stores/file.ts'
@@ -174,7 +175,8 @@ test('reset validates its machine before cleanup and releases the discarded data
   const directory = mkdtempSync(join(tmpdir(), 'berry-reset-pages-')), path = join(directory, 'machine.sqlite')
   t.after(() => rmSync(directory, {recursive: true, force: true}))
   const history = await History.open(new FileStore(path), () => 'page-owner')
-  await history.commit(history.revision, [{type: 'fixture'}], ['retained-private-payload:'.repeat(65536)])
+  // Distinct bytes must allocate physical pages even with structural sharing.
+  await history.commit(history.revision, [{type: 'fixture'}], [randomBytes(1024 * 1024).toString('base64')])
   const revision = history.revision
   await history.close()
   assert.ok(statSync(path).size > 1000000)
