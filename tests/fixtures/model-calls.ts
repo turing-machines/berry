@@ -1,9 +1,8 @@
 // Controlled providers choose from the actual offered catalog. The readable
-// prefix locates a fixture's intended operation; a missing or ambiguous offer
+// name locates a fixture's intended operation; a missing or ambiguous offer
 // fails the fixture instead of inventing a wire alias accepted by production.
 export function offeredTools(names: readonly string[]) {
-  const matches = (logical: string) => names.filter(name => name === logical
-    || name.startsWith(logical.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 31) + '_'))
+  const matches = (logical: string) => names.filter(name => name === logical || name === logical.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64))
   return {
     has: (logical: string) => matches(logical).length === 1,
     name(logical: string) {

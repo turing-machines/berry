@@ -347,8 +347,8 @@ test('two ACP conversations reuse a connected OAuth service through captured Ber
   f.advance()
   await Promise.all(ids.map(async ({id, granted}) => {
     await machine.send(id, {id: 'first', content: 'berry-resource:creative.mcp'})
-    assert.match(await wait(id, 1), granted ? /Original connected-service result/ : /Resource access refused/)
-    const children = machine.inspect(id).calls.flatMap(call => call.childId ? machine.inspect(call.childId).calls : [])
+    assert.match(await wait(id, 1), granted ? /Original connected-service result/ : /Resource call refused/)
+    const children = machine.inspect(id).calls
     assert.equal(children.filter(call => call.target?.id === 'creative.mcp').length, granted ? 1 : 0)
   }))
   assert.deepEqual(f.counts(), {exchanges: 1, refreshes: 1, registrations: 1})

@@ -505,7 +505,7 @@ test('two accepted agents reuse a scoped mailbox across reopening and refuse rep
   assert.deepEqual(owner.machine.selections.map(item => item.preparation), roots)
   assert.match(JSON.stringify(owner.machine.inspect(completed).outcome), /personal@example.com/)
   await assert.rejects(async () => owner.machine.invoke(roots[0]!, 'inbox_assistant', {action: 'addresses'},
-    {calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 10000}), /Retained Tool reader requires its exact granted implementations.*mail\.personal/)
+    {calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 10000}), /Installed resource is unavailable or changed: mail\.personal/)
 })
 
 test('a contributed model provider builds and binds without adding a branch to the assembly or catalog', async t => {
