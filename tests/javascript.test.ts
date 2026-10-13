@@ -76,7 +76,7 @@ test('each host owns its runtime; closing one rejects pending work without affec
     assert.equal(first.code.version, second.code.version)
     const closedStep = first.code.compile(completed('"first"'))
     const pending = assert.rejects(first.code.compile('export default function() { while (true) {} }')(input), /closed/)
-    const survivor = (await second.code.compile(completed('"second"'))(input))
+    const survivor = second.code.compile(completed('"second"'))(input)
     await first.close()
     await pending
     assert.equal((await survivor).result?.content, 'second')
