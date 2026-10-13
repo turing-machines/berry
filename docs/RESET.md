@@ -1,6 +1,35 @@
 # Machine reset
 
-## Reset latency investigation (2026-10-13; qualification in progress)
+## Reset latency investigation and delivery (2026-10-13)
+
+The reset changes are merged into main. The combined installed-runtime capture
+`31d46dffb7af57848560bee0ea0cc085e20e7c63466910888ed869480942c6a3`
+at `757d51d4` passes both typechecks, architecture, 216 selected tests with one
+platform skip, and all three actual Windows desktop journeys. Artifact
+`89a366b20e8a754f71cba87ebabd1bfd104821c4b33ab63c69a6d5c6141893a1`
+is rebuilt, installed and verified running. The separate main integration passes
+59 targeted tests and its root typecheck. Existing main compiler/Tool naming work
+and dirty drafts remain intact; the delivery preserves the previously installed
+runtime vocabulary. Each cohort's real predecessor fixture tests its own exact
+accepted contracts. No full-platform pass is claimed.
+
+On the same exported Windows profile, offline Reset fell from 9.41 s to 3.30 s.
+Actual packaged controlled Reset took 3.10 s; the service-recovery/repeated cases
+took 3.70/3.96 s. On identical fresh Linux configurations, native construction
+records shrank from 6,234,998 to 1,441,023 bytes, interface copies fell from 15 to
+zero, and measured reset operations fell from 3.87/4.00 s to 1.86/1.81 s.
+These are individual bounded observations, not a universal latency guarantee.
+The installed user's machine was never reset: all 3,647 values, original
+preparations, instances, agents, permissions, configuration, secrets and Usage
+remain exact at History revision 27895 and generation 27481.
+
+Cold application startup remains a distinct cost: the final installation took
+about 28 s to connect, including about 13.4 s before runtime logging and 8.82 s
+binding configured components. The ordinary Reset loop stays in its runtime;
+neither that cold launch nor a reset of the real user's profile is claimed as a
+3-second measurement. Native component opening and durable writes remain real
+costs. Original fixture errors, the pre-existing Node/WSL SIGSEGV and an early
+post-install observation before the listener opened remain retained evidence.
 
 The installed `f542cc76` trace took about 22 seconds even with little chat
 activity. Erasure itself took about 60 ms. The expensive work was retaining
@@ -71,7 +100,7 @@ Evidence: `artifacts/reset-lifecycle-2026-10-13/`. Profiling follows Node's
 [Inspector CPU profiler](https://nodejs.org/api/inspector.html); the disposable
 read representation uses SQLite's [JSONB](https://sqlite.org/json1.html#jsonb).
 
-Current delivery (2026-10-11 01:57 UTC): the reset rewrite and silent loading UI
+Earlier delivery (2026-10-11 01:57 UTC): the reset rewrite and silent loading UI
 are installed and verified running in artifact
 `5f132227933c1a993669a2c076311d8a6ac0a221151810d6cc13656e5c847880`.
 Account, configured components, all four agents and existing user state are
