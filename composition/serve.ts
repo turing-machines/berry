@@ -1,5 +1,5 @@
 import {credentialEnvironment} from './credential-environment.ts'
-import { assemblyConfiguration, buildAssembly, openAssembly, startAssembly } from './assembly.ts'
+import { buildAssembly, openAssembly, startAssembly } from './assembly.ts'
 import { HostComponents } from './components.ts'
 import { Host } from './host.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
@@ -58,7 +58,7 @@ try {
         ...(account ? {hostedAccount: account, accountModelsAvailable: modelsAvailable} : {}),
         credentialEnvironment: credentialEnvironment(process.env),
         environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8',
-          ...Object.fromEntries(['SystemRoot', 'TEMP', 'TMP', 'PATHEXT'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : [])) } }, undefined, assemblyConfiguration(bytes), undefined, undefined, undefined, log).open()
+          ...Object.fromEntries(['SystemRoot', 'TEMP', 'TMP', 'PATHEXT'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : [])) } }, undefined, undefined, undefined, undefined, undefined, log).open()
       phase = 'assembly'
       current = await openAssembly(state, bytes, installed, {}, fetch, installed.code, undefined, installed.files, process.env.BERRY_BUDGET_USD, log)
       const {machine, assembly} = current

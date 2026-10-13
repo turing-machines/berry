@@ -13,7 +13,7 @@ import type {Json} from '../machine/memory/value.ts'
 const source = resolve(process.argv[3] ?? '.')
 const moduleAt = (path: string) => pathToFileURL(join(source, path)).href
 const {HostComponents} = await import(moduleAt('composition/components.ts')) as typeof import('../composition/components.ts')
-const {buildAssembly, assemblyConfiguration, openAssembly, startAssembly} = await import(moduleAt('composition/assembly.ts')) as typeof import('../composition/assembly.ts')
+const {buildAssembly, openAssembly, startAssembly} = await import(moduleAt('composition/assembly.ts')) as typeof import('../composition/assembly.ts')
 const {Reset, retainMachineSetup} = await import(moduleAt('composition/reset.ts')) as typeof import('../composition/reset.ts')
 const {Host} = await import(moduleAt('composition/host.ts')) as typeof import('../composition/host.ts')
 const {SystemClock} = await import(moduleAt('adapters/clock/system.ts')) as typeof import('../adapters/clock/system.ts')
@@ -78,7 +78,7 @@ const open = async () => {
     : await buildAssembly(join(source, 'assemblies/assistant/machine.yaml'))
   components = await new HostComponents({workspace: join(directory, 'workspace'), state: file,
     environment: {}, credentialEnvironment: {OPENROUTER_API_KEY: 'controlled-unused-reset-key'}},
-  undefined, assemblyConfiguration(bytes), undefined, undefined, undefined, logging.log).open()
+  undefined, undefined, undefined, undefined, undefined, logging.log).open()
   opened = await openAssembly(file, bytes, components, {}, async () => {throw Error('Profiling must not dispatch provider requests')},
     components.code, undefined, components.files, undefined, logging.log)
   const {machine, assembly} = opened

@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from '
 import { delimiter, dirname, join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { HostComponents } from './components.ts'
-import { assemblyConfiguration, buildAssembly, openAssembly, startAssembly } from './assembly.ts'
+import { buildAssembly, openAssembly, startAssembly } from './assembly.ts'
 import { Host } from './host.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import {Reset, retainMachineSetup} from './reset.ts'
@@ -67,7 +67,7 @@ try {
     log.scope('assembly').emit('info', 'assembly.built', {outcome: 'completed', durationMs: log.elapsed(started), bytes: bytes.byteLength})
     progress('components')
     installed = await new HostComponents({ workspace, state, environment, ...hostConfiguration(process.env), browserEndpoint: boot.browserEndpoint,
-      credentialEnvironment: boot.credentials, accountModelsAvailable: modelsAvailable, ...(boot.keyProtection ? {keyProtection: new DesktopKeyProtection()} : {}) }, undefined, assemblyConfiguration(bytes), undefined, undefined, undefined, log).open()
+      credentialEnvironment: boot.credentials, accountModelsAvailable: modelsAvailable, ...(boot.keyProtection ? {keyProtection: new DesktopKeyProtection()} : {}) }, undefined, undefined, undefined, undefined, undefined, log).open()
     progress('assembly')
     progress('history')
     current = await openAssembly(state, bytes, installed, {}, fetch, installed.code, undefined, installed.files, process.env.BERRY_BUDGET_USD, log)
