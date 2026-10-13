@@ -15,6 +15,10 @@ export default async function run(session: DesktopSession, input: {email: string
     'BERRY_CLOUD_ACCEPTANCE_PASSWORD'].every(key => process.env[key] === undefined)), true)
   checks.push('provider-keys-absent')
   await signIn(page(), input.email, password)
+  // First account model discovery reopens the empty local machine. Observe its
+  // user-visible readiness before binding the inspector to that host lifetime.
+  // No Reconnect, manual setup or replayed account/model operation is allowed.
+  await session.expect(session.page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable({timeout: 90000})
   await session.attachLocal(false)
   const account = () => session.api.resource('account', session.signal) as Promise<Account>
   const before = await session.wait(account, value => value.phase === 'connected' && !value.busy && !!value.billing)
