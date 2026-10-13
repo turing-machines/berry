@@ -112,6 +112,7 @@ export async function inspectConversationFeed(page: FeedPage, records: HistoryPa
   // Scroll within each bounded history window; loading an earlier window can
   // replace rows entirely, so inspect before and after every move.
   for (let windows = 0; windows < 256; windows++) {
+    await feed.dispatchEvent('wheel', {deltaY: 100000})
     await feed.evaluate(node => {node.scrollTop = node.scrollHeight})
     await settle()
     for (let step = 0; step < 512; step++) {

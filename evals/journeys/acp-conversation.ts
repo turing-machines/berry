@@ -6,6 +6,13 @@ import {isObject} from '../../utils/object.ts'
 
 export default async function run(session: DesktopSession) {
   const {page, expect} = session
+  const reload = async () => {
+    // Wait for the restored workspace's initial observation before navigating;
+    // the shell taskbar can mount while that connection is still opening.
+    const ready = page.waitForResponse(response => new URL(response.url()).pathname === '/instances' && response.ok())
+    await page.reload()
+    await (await ready).finished()
+  }
   const open = async () => {
     await allAgents(page)
     try {await page.getByRole('button', {name: 'Open Harness conversation', exact: true}).click()}
@@ -48,7 +55,7 @@ export default async function run(session: DesktopSession) {
   await page.getByRole('button', {name: 'Send answer', exact: true}).click()
   await expect(page.getByText('Permission: no', {exact: true})).toBeVisible({timeout: 30000})
   await page.getByRole('textbox', {name: 'Message', exact: true}).fill('Retained ACP draft')
-  await page.reload()
+  await reload()
   await open()
   await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained ACP draft')
   await send('Third', 'Reply 3: Third')
@@ -116,7 +123,7 @@ export default async function run(session: DesktopSession) {
   await session.evidence.json('result', {sameInstance: instances[0]!.id === instance.id, restoredDraft: true, blocked: true, form:true, catalogUI:true, a2ui:true, largePermission:true})
   await session.evidence.json('conversation', await session.api.history(instance.id, session.signal))
   await session.evidence.save('after.png', await page.screenshot(), 'image/png')
-  await page.reload()
+  await reload()
   await open()
   await session.evidence.json('conversation-feed', await inspectConversationFeed(page, await session.historyRecords(instance.id)))
   const latest=page.getByRole('button',{name:'Latest messages',exact:true})
