@@ -34,7 +34,7 @@ import {address} from '../../machine/memory/value.ts'
 import {Api} from '../../clients/shared/api.ts'
 import {inspectConversationFeed} from '../journeys/conversation-feed.ts'
 
-export default scenario({id: 'acp-client-projection', version: '14', boundary: 'contract', modelMode: 'controlled', timeoutMs: 300000,
+export default scenario({id: 'acp-client-projection', version: '15', boundary: 'contract', modelMode: 'controlled', timeoutMs: 300000,
   evidenceBytes: 33554432,
   description: 'The shipped ACP composition and actual shared browser client project an independent protocol peer through normal account admission, streaming, reports, commands, loss and inert reload.',
   async run(context) {
@@ -322,9 +322,10 @@ export default scenario({id: 'acp-client-projection', version: '14', boundary: '
     await permission.getByRole('button',{name:'Details',exact:true}).click()
     await permission.getByText('end-of-operation',{exact:false}).waitFor()
     const detail = permission.getByTestId('details-content')
-    const bounds = await detail.evaluate(node => ({height: node.clientHeight, content: node.scrollHeight}))
-    assert.ok(bounds.height <= 320 && bounds.content > bounds.height, 'Long operation details scroll inside their panel without displacing answer controls')
-    await detail.evaluate(node => {node.scrollTop = node.scrollHeight})
+    const bounds = await detail.evaluate(node => ({height: node.clientHeight, content: node.scrollHeight,
+      overflow: getComputedStyle(node).overflowY}))
+    assert.ok(bounds.height > 320 && Math.abs(bounds.height - bounds.content) <= 1
+      && !['auto', 'scroll'].includes(bounds.overflow), 'Complete operation details flow in the shared feed without a nested scroller')
     // Virtualized rows retain inert history semantics after remounting. Open
     // this exact question explicitly if it no longer owns its fresh opening.
     const answerPermission = permission.locator('..').locator('..').getByRole('button',{name:'Answer question',exact:true})
