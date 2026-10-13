@@ -1,0 +1,18 @@
+{
+  "description": "Retained permission documents end transport observation without changing the last domain receipt or allowing new writes. Includes both orderings of failed in-flight reads, packaged card supersession and streamed UI continuity.",
+  "tests": [
+    "tests/conversation-access.test.ts",
+    "tests/ui-catalog-actions.test.ts",
+    "tests/ui-catalog-retention.test.ts",
+    "tests/ui-response.test.ts",
+    "tests/client-inline-ui.test.ts"
+  ],
+  "cases": [
+    {
+      "scenario": "evals/scenarios/agent-permissions.ts"
+    },
+    {
+      "scenario": "evals/scenarios/streaming-ui.ts"
+    }
+  ]
+}

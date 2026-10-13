@@ -7,7 +7,7 @@ import {oauthFixture} from '../fixtures/oauth.ts'
 import {systemBrowser} from '../fixtures/system-browser.ts'
 
 export default async function run(session: DesktopSession, options: {observe?: (phase: string) => Promise<void>} = {}) {
-  const peer = await oauthFixture()
+  const peer = await oauthFixture(undefined, true)
   let browser: Awaited<ReturnType<typeof systemBrowser>> | undefined
   try {
     await session.connectLocal()
@@ -48,6 +48,8 @@ export default async function run(session: DesktopSession, options: {observe?: (
     await session.expect(session.page.getByRole('button', {name: 'Continue in browser', exact: true})).toBeVisible()
     await session.page.getByRole('button', {name: 'Continue in browser', exact: true}).click()
     await session.expect(session.page.getByText('Connected', {exact: true})).toBeVisible({timeout: 60000})
+    assert.ok(peer.discoveryRequests.includes('/resource-metadata'), 'The installed OAuth owner follows header-only resource metadata')
+    assert.ok(peer.discoveryRequests.every(path => !path.startsWith('/.well-known/')))
     await observe('connected')
     assert.equal(peer.browsers.length, 1)
     assert.match(peer.browsers[0]!, /Mozilla\//)

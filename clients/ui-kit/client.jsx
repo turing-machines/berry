@@ -27,7 +27,15 @@ function AgentPermissions({props}){
     select:(version,permissions)=>berryUI.configureConversation(version,permissions),
   }),[])
   const {settings,pending:pendingPermissions,busy,error}=React.useSyncExternalStore(access.subscribe,access.snapshot)
-  React.useEffect(()=>preview?undefined:access.open(),[access,preview])
+  const [inactive,setInactive]=React.useState(false)
+  React.useEffect(()=>{
+    const context=event=>{if(event.source===parent && event.data?.protocol==='berry.ui.context/1' && typeof event.data.inert==='boolean')setInactive(event.data.inert)}
+    addEventListener('message',context)
+    return()=>removeEventListener('message',context)
+  },[])
+  // A saved document retains its last observed presentation. Retiring its read
+  // subscription does not clear controls or turn supersession into an error.
+  React.useEffect(()=>preview || inactive?undefined:access.open(),[access,preview,inactive])
   const [openError,setOpenError]=React.useState('')
   const selected=pendingPermissions ?? settings?.permissions ?? []
   const title=tool=>tool.title && tool.title!==tool.id ? tool.title

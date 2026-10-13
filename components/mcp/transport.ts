@@ -1,6 +1,4 @@
-import type {Transport} from '@modelcontextprotocol/sdk/shared/transport.js'
-import {ReadBuffer, serializeMessage} from '@modelcontextprotocol/sdk/shared/stdio.js'
-import type {JSONRPCMessage} from '@modelcontextprotocol/sdk/types.js'
+import {ReadBuffer, serializeMessage, type Transport, type JSONRPCMessage} from '@modelcontextprotocol/client'
 import type {ServiceIOUse} from '../../machine/services.ts'
 import {isObject} from '../../utils/object.ts'
 
@@ -50,6 +48,9 @@ export class ProcessTransport implements Transport {
   }
   close(): Promise<void> {
     return this.#closing ??= (async () => {
+      // Acquisition cannot finish until its owner is cancelled. Once acquired,
+      // keep reads alive for the ordinary EOF/exit grace below.
+      if (!this.#lease) this.#lifetime.abort()
       await this.#starting?.catch(() => {})
       const lease = this.#lease
       try {
@@ -62,7 +63,10 @@ export class ProcessTransport implements Transport {
           finally {if (timer) clearTimeout(timer)}
         }
         await lease?.close()
-      } finally {this.#lifetime.abort(); await this.#reading}
+      } finally {
+        this.#lifetime.abort(); await this.#reading
+        if (!this.#ended) {this.#ended = true; this.onclose?.()}
+      }
     })()
   }
 }

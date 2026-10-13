@@ -28,7 +28,15 @@ export class ConversationAccess extends ObservableState<AccessSnapshot> {
       if (!controller.signal.aborted) timer = setTimeout(() => {void observe()}, 1000)
     }
     void observe()
-    return () => {controller.abort(); clearTimeout(timer); if (this.#lifetime === controller) this.#lifetime = undefined}
+    return () => {
+      controller.abort(); clearTimeout(timer)
+      if (this.#lifetime !== controller) return
+      this.#lifetime = undefined
+      // A retired view retains the last domain receipt. Pending transport work
+      // and its errors belong to the ended observation, not the saved document.
+      const {settings} = this.state
+      this.replace(settings ? {settings, busy: false} : {busy: false})
+    }
   }
 
   async refresh(): Promise<void> {

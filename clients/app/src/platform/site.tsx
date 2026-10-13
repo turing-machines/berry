@@ -1,5 +1,5 @@
 import {connectMcpApp} from './mcp-app.ts'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {Text, View} from 'react-native'
 import type {SiteViewProps} from './contracts.ts'
 import {uiHeight,useUIAppearance} from '../ui-appearance.ts'
@@ -20,12 +20,14 @@ export function SiteView({url, name, bridge, format, initial, onResize, onReady,
   const appearance=useUIAppearance(inline)
   const latest=useRef(appearance);latest.current=appearance
   const ready=useRef(onReady);ready.current=onReady
+  const delivery=useRef({bridge,onResize,initial});delivery.current={bridge,onResize,initial}
+  const hasBridge=bridge!==undefined
   const mcp=useRef<Awaited<ReturnType<typeof connectMcpApp>> | undefined>(undefined)
   const present=useCallback(()=>{
     if(format==='mcp-app')mcp.current?.present(appearance)
-    else if (document.current.loaded) frame.current?.contentWindow?.postMessage({protocol:'berry.ui.context/1',appearance},new URL(url).origin)
-  },[url,appearance,format])
-  useEffect(present,[present])
+    else if (document.current.loaded) frame.current?.contentWindow?.postMessage({protocol:'berry.ui.context/1',appearance,inert},new URL(url).origin)
+  },[url,appearance,format,inert])
+  useLayoutEffect(present,[present])
   useEffect(() => {
     setLoadError('')
     document.current.loaded = false
@@ -36,8 +38,8 @@ export function SiteView({url, name, bridge, format, initial, onResize, onReady,
     })
   }, [url, attempt])
   const resize = useCallback((height: number) => {
-    if (Number.isFinite(height)) {onResize?.(uiHeight(height));ready.current?.()}
-  }, [onResize])
+    if (Number.isFinite(height)) {delivery.current.onResize?.(uiHeight(height));ready.current?.()}
+  }, [])
   useEffect(() => {
     if (!onResize) return
     const receiveSize = (event: MessageEvent) => {
@@ -50,11 +52,18 @@ export function SiteView({url, name, bridge, format, initial, onResize, onReady,
   }, [url, onResize, resize])
   useEffect(() => {
     setError('')
-    if (!bridge || unsupported) return
+    if (!hasBridge || unsupported) return
+    // One document owns one protocol handshake. Callback/observation refreshes
+    // must not reconnect an already initialized App; dispatch still reads the
+    // current authority-bearing handler. Initial data is pinned by the site URL.
+    const send=async(command:unknown)=>{
+      if(!delivery.current.bridge)throw Error('UI action storage is unavailable; nothing was sent')
+      return delivery.current.bridge(command)
+    }
     if (format === 'mcp-app') {
       let disposed = false, close: (() => Promise<void>) | undefined
       const target = frame.current?.contentWindow
-      if (target) void connectMcpApp(target, url, bridge, initial, error => {if (!disposed) setError(error.message)}, resize,latest.current).then(value => {
+      if (target) void connectMcpApp(target, url, send, delivery.current.initial, error => {if (!disposed) setError(error.message)}, resize,latest.current).then(value => {
         if (disposed) void value.close(); else {mcp.current=value;close=value.close;value.present(latest.current)}
       }).catch(value => {if (!disposed) setError(value instanceof Error ? value.message : 'MCP App connection failed')})
       return () => { disposed = true; mcp.current=undefined; void close?.() }
@@ -66,12 +75,12 @@ export function SiteView({url, name, bridge, format, initial, onResize, onReady,
       const port = event.ports[0]!
       if (pending >= 32) { port.postMessage({error: 'UI bridge is busy; delivery is unconfirmed'}); port.close(); return }
       pending++
-      void bridge(event.data.command).then(result => port.postMessage({result}), error => port.postMessage({error: error instanceof Error ? error.message : 'UI delivery is unconfirmed'}))
+      void send(event.data.command).then(result => port.postMessage({result}), error => port.postMessage({error: error instanceof Error ? error.message : 'UI delivery is unconfirmed'}))
         .finally(() => { pending--; port.close() })
     }
     window.addEventListener('message', receive)
     return () => window.removeEventListener('message', receive)
-  }, [url, attempt, bridge, format, initial, resize, unsupported])
+  }, [url, attempt, hasBridge, format, resize, unsupported])
   if (unsupported) return <Text accessibilityRole="alert" style={{color: color.secondary}}>{unsupported}</Text>
   // This iframe receives a scoped site URL, never the privileged API token.
   return <>{!!error && <Text accessibilityRole="alert" style={{color: color.danger, padding: 16}}>{error}</Text>}{!!loadError &&

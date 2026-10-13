@@ -9,10 +9,10 @@ export function nativeDocument(url: string, nonce: string): string {
   return `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"><style>html,body{margin:0;height:100%;overflow:hidden}iframe{border:0;width:100%;height:100%;display:block}</style></head><body><script>
 (() => {
   const url=${scriptValue(url)}, origin=${scriptValue(parsed.origin)}, nonce=${scriptValue(nonce)};
-  const frame=document.createElement('iframe'), pending=new Map();let next=0, appearance;
+  const frame=document.createElement('iframe'), pending=new Map();let next=0, appearance, inert=false;
   frame.sandbox='allow-scripts allow-same-origin allow-forms allow-downloads';frame.referrerPolicy='no-referrer';frame.src=url;
   const send=value=>window.ReactNativeWebView.postMessage(JSON.stringify({...value,nonce}));
-  const present=()=>{if(appearance)frame.contentWindow.postMessage({protocol:'berry.ui.context/1',appearance},origin)};
+  const present=()=>{if(appearance)frame.contentWindow.postMessage({protocol:'berry.ui.context/1',appearance,inert},origin)};
   frame.onload=present;
   window.addEventListener('message',event=>{
     if(event.source!==frame.contentWindow||event.origin!==origin)return;
@@ -25,7 +25,7 @@ export function nativeDocument(url: string, nonce: string): string {
   });
   window.addEventListener('berry-native',event=>{
     const data=event.detail;if(data?.nonce!==nonce)return;
-    if(data.type==='appearance'){appearance=data.appearance;present();return}
+    if(data.type==='appearance'){appearance=data.appearance;inert=data.inert===true;frame.inert=inert;present();return}
     const item=pending.get(data.id);if(!item)return;
     pending.delete(data.id);clearTimeout(item.timer);item.port.postMessage(data.response);item.port.close();
   });

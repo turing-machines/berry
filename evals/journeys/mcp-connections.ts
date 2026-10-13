@@ -7,14 +7,19 @@ import type {Json} from '../../machine/memory/value.ts'
 
 export default async function run(session: DesktopSession) {
   await session.connectLocal()
-  const script = `const fs=require('fs'), readline=require('readline'), name=process.argv[2];
+  const script = `const fs=require('fs'), readline=require('readline'), name=process.argv[2], modern=name==='modern';
 fs.appendFileSync(name+'-launches.txt','once\\n');
 readline.createInterface({input:process.stdin}).on('line',line=>{
   const request=JSON.parse(line); if(request.id===undefined)return;
+  if(modern && request.params?._meta?.['io.modelcontextprotocol/protocolVersion']!=='2026-07-28') {
+    process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:request.id,error:{code:-32022,message:'Modern protocol required',data:{supported:['2026-07-28'],requested:request.params?.protocolVersion ?? 'missing'}}})+'\\n');return;
+  }
   let result;
-  if(request.method==='initialize') result={protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'controlled',version:'1'}};
+  if(request.method==='server/discover') {if(!modern){process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:request.id,error:{code:-32601,message:'Legacy peer'}})+'\\n');return;}result={supportedVersions:['2026-07-28'],capabilities:{tools:{}},serverInfo:{name:'controlled-modern',version:'1'}};}
+  else if(request.method==='initialize') result={protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'controlled',version:'1'}};
   else if(request.method==='tools/list') {fs.appendFileSync(name+'-lists.txt','once\\n'); result={tools:[{name:'echo',inputSchema:{type:'object',$defs:{text:{type:'string',minLength:2}},properties:{text:{$ref:'#/$defs/text'}},required:['text'],additionalProperties:false}}]};}
   else {fs.appendFileSync(name+'-effects.txt',request.params.arguments.text+'\\n');result={content:[{type:'text',text:request.params.arguments.text}]}};
+  if(modern){result.resultType='complete';if(request.method==='tools/list'){result.ttlMs=60000;result.cacheScope='private';}}
   process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:request.id,result})+'\\n');
 });`
   await writeFile(join(session.workspace, 'mcp-peer.cjs'), script)
@@ -27,7 +32,7 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
     permissions:[...components.permissions.selected.permissions,'mcp.manage']})
   await session.api.resource('components', session.signal, {id: selected.id, version: selected.version,
     selection: {package: pkg.id, revision: pkg.revision, enabled: true, dependencies: selected.selection.dependencies,
-      configuration: {servers: [configuration('resident')], connect: {transports: ['stdio'], tools: ['echo']}}}})
+      configuration: {servers: [configuration('resident'), configuration('modern')], connect: {transports: ['stdio'], tools: ['echo']}}}})
   const configured = await session.api.resource('components', session.signal) as any
   await session.api.resource('components', session.signal, {action: 'permissions', version: configured.permissions.selected.version,
     permissions: [...new Set([...configured.permissions.selected.permissions, 'mcp.gateway', 'mcp.manage'])]})
@@ -73,6 +78,8 @@ export default async function(input, tools, context) {
   const invoke = async (input: Json, refused = false) => finish(await start(input), refused,
     !!input && typeof input === 'object' && 'operation' in input)
   await invoke({operation: 'resident/echo', arguments: {text: 'before restart'}})
+  await invoke({operation: 'modern/echo', arguments: {text: 'modern before restart'}})
+  assert.equal(await read('modern-launches'), 'once\n')
   assert.equal(await read('resident-lists'), 'once\n')
   await invoke({action: 'connect', configuration: {...configuration('dynamic'), tools: ['*']}}, true)
   await assert.rejects(read('dynamic-launches'), {code: 'ENOENT'})
@@ -88,10 +95,12 @@ export default async function(input, tools, context) {
   await session.evidence.json('catalogs', {original, stale})
   await session.close(); await session.launch(); await session.attachLocal()
   const after = await invoke({action: 'servers'})
-  assert.deepEqual(after.connections.map((connection: any) => connection.id), ['resident'])
+  assert.deepEqual(after.connections.map((connection: any) => connection.id).sort(), ['modern', 'resident'].sort())
   await invoke({operation: 'resident/echo', arguments: {text: 'after restart'}})
+  await invoke({operation: 'modern/echo', arguments: {text: 'modern after restart'}})
   await session.evidence.json('services', await session.api.resource('services', session.signal))
   await session.evidence.json('result', {deniedBeforeStart: true, staleRefused: true, forgottenAfterRestart: true, residentRestored: true,
+    modernEffects: await read('modern-effects'), modernLaunches: await read('modern-launches'), modernLists: await read('modern-lists'),
     effects: await read('dynamic-effects'), launches: await read('dynamic-launches'), residentEffects: await read('resident-effects'),
     residentLaunches: await read('resident-launches'), residentLists: await read('resident-lists')})
 }

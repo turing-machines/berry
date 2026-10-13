@@ -36,3 +36,8 @@ matching cache receipt does not waive the candidate integrity check. Catalog
 verification loads the staged runtime's dependencies. Do not manually materialize
 worktree packages for Windows, hash C:\Berry from Linux, or inspect a UNC candidate
 from Windows. `inspectDesktop` rejects those full scans before reading payloads.
+
+Deliver a frozen worktree/capture artifact using the up-to-date main checkout's
+installer with `--source <frozen-distribution>`. The candidate owns its runtime
+reader; the installer does not need to come from that candidate's checkout.
+This also prevents older worktrees from reintroducing retired installation paths.

@@ -13,17 +13,17 @@ export function chatMessages(input: GenerationInput, instructions: string, conte
   if (input.summary !== undefined) messages.push({role: 'user', content: `Context summary (derived from earlier completed exchanges):\n${input.summary}`})
   let previous: GenerationObservation | undefined, budgeted = false
   for (const turn of input.turns) {
-    for (const notification of turn.notifications ?? []) messages.push({role: 'user', content: content(callNotification(notification))})
+    for (const notification of turn.notifications ?? []) messages.push({role: 'user', content: toolContent(callNotification(notification), content)})
     for (const message of turn.messages ?? []) messages.push({role: 'user', content: content(portMessage(message))})
     if (turn.budget) messages.push({role: 'user', content: budgetMessage(turn.budget, turn.observation, turn.callModes, previous, !budgeted)})
     budgeted ||= turn.budget !== undefined
     previous = turn.observation
-    if (turn.replay === 'portable') {messages.push({role: 'user', content: content(portableExchange(turn))}); continue}
+    if (turn.replay === 'portable') {messages.push({role: 'user', content: toolContent(portableExchange(turn), content)}); continue}
     messages.push(continuation(turn))
     for (const result of turn.results) messages.push({role: 'tool', tool_call_id: result.id,
       content: result.outcome.status === 'completed' ? result.outcome.content === '' ? '' : toolContent(result.outcome.content, content) : encode(result.outcome)})
   }
-  for (const notification of input.notifications ?? []) messages.push({role: 'user', content: content(callNotification(notification))})
+  for (const notification of input.notifications ?? []) messages.push({role: 'user', content: toolContent(callNotification(notification), content)})
   for (const message of input.messages ?? []) messages.push({role: 'user', content: content(portMessage(message))})
   if (input.budget) messages.push({role: 'user', content: budgetMessage(input.budget, input.observation, input.callModes, previous, !budgeted)})
   return messages

@@ -30,6 +30,8 @@ test('a prepared agent loads a component connection, uses its MCP catalog and re
     if (options?.method !== 'POST') return new Response(null, {status: 405})
     const message = JSON.parse(String(options.body))
     if (message.id === undefined) return new Response(null, {status: 202})
+    if (message.method === 'server/discover') return Response.json({jsonrpc: '2.0', id: message.id,
+      error: {code: -32601, message: 'Legacy peer'}})
     let result
     if (message.method === 'initialize') {
       connections++

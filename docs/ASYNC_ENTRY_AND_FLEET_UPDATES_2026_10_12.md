@@ -382,3 +382,79 @@ places the reviewed declaration at the parent's canonical
 must pass the existing artifact verifier on the disposable runner before staging.
 These candidate corrections still require successful image/physical CI and
 deployment; the installed desktop evidence does not qualify the server rollout.
+
+Public source `28cee5c8` subsequently passes the full Linux check (2,392 tests,
+thirteen skips), both typechecks, architecture, the browser journey, packaged
+Windows journeys and qualified-source publication in run `38327960714`. The
+pending-input witness now compares the exact wire identity/content, excluding
+the separately retained local display timestamp. Its original failure is retained.
+Cloud candidate `108b1c5` passes 513 Node checks, 72 Python checks, both full
+machine shards and the exported account interface. Account-fixture teardown
+first disables its isolated browser network, releases held work and waits for
+route callbacks before closing the browser.
+
+All three candidate images build successfully. The first actual gVisor trial
+then exposes an eval-launcher error: a file-backed SQLite worker inherits the
+parent's `--input-type=module`, which Node refuses for a filename. The seeder now
+uses an ordinary module; the runtime inspector uses an ordinary eval with dynamic
+import. Both actual local seed cases and the actual readonly reader pass; an
+unavailable retained component still refuses with unchanged SQLite bytes. Fifteen
+host-inspection checks pass. The original physical failure is preserved, and
+physical acceptance must still run on these corrected commands.
+
+Normal application delivery now selects Cloud/API and the shared web application
+independently of machine activation. Explicit hosted activation keeps its original
+canary, declaration and retention gates. The current canary's retained Tool names
+and MCP version differ from the candidate declaration; changing an approved hash
+alone cannot qualify that transition. No machine update is admitted by this
+application release.
+
+The separately reviewed zero-intent schema expansion is active on staging.
+The original allocator was retired; the existing Database owner applied 033–035
+in one transaction while the old contact endpoint continued lease renewals.
+That predecessor exposes no update-inspection API. All four database-backed
+control owners then selected the checked Cloud image `ff6beb29` from `108b1c5`,
+before any update admission. The transition took 8.308 seconds including its
+four-second stability observation. All 34 original migration hashes remain,
+three forward records are added and the update table remains empty. Both running
+allocations retain their original runtime IDs, images, start times and restart
+counts; their leases advance. Host worker, expiry, hosted artifact selection and
+protected configuration remain unchanged. This bounded empty-table expansion is
+not permission to retain an old allocator over accepted update intents.
+
+Public acceptance after that control transition passes on the previously shipped
+web application: account controls work while this browser holds catalog, billing
+and machine entry; the unsaved profile draft survives connection; reload retains
+the original machine, generation and Home instance. No API or page errors and no
+inference occur. Its 1.856-second shell and 2.002-second editable-profile readings
+include actual sign-in and public network time; the deliberately delayed machine
+arrives at 7.988 seconds. This single sample is not a load or percentile result.
+The subsequent final main application release and its public acceptance pass.
+Cloud source `06b9ab9` completes run `38330327542`, including both full machine
+shards, Cloud checks, shared-account qualification, all image builds, actual
+gVisor inspection and deployment. The physical witness retains both original
+database bytes and allocation identity, releases the exact reader/filesystem
+and reconstructs its receipt without another inspection. It proves the scoped
+same-image readonly boundary, not operational compatibility across Tool versions.
+
+The running API/control image is `6d60f9fb…`; the shared web image `44396df3…`
+selects parent `28cee5c8`. Public acceptance on that final image passes with no
+page/API errors: shell 1.338 s, editable profile 1.475 s, deliberately delayed
+machine 8.593 s. The draft, original machine, generation and Home survive
+connection/reload; logout succeeds and no inference is submitted. Both existing
+hosted processes retain their IDs, images, start times and restart counts through
+the full release. Protected configuration and hosted artifact selection remain
+unchanged. Local dev Cloud also answers `ready` after main integration.
+
+Operational retained-Tool qualification and durable bounded fleet cohorts remain
+unfinished. No fleet-wide upgrade or complete commercial-readiness claim follows
+from this application release. Final receipts include `final-stage-receipt.json`,
+`final-runtime-preservation.json`, `host-inspection-final.json` and
+`public-final-1/report.json` in the private evidence directory.
+
+The independently delivered desktop successor `edf01578` retains all four runtime
+files from this task's installed `75b25138` artifact byte-for-byte. This continuation
+does not replace that newer installation. Private records are under
+`artifacts/async-entry-2026-10-12/`, especially `forward-control-receipt.json`,
+`control-public-1/report.json`, `seed-module-check/` and
+`release-continuation-20261013.json`.

@@ -19,7 +19,7 @@ import { importBundle, exportBundle } from '../machine/memory/bundle.ts'
 import { compose } from '../composition/compose.ts'
 import {address, type Json} from '../machine/memory/value.ts'
 import { setup, limits, FaultStore, flush, tool, modelState } from './helpers.ts'
-import { contentToolName, contentMessages } from '../native/content.ts'
+import { contentToolName, contentMessages, catalogTools } from '../native/content.ts'
 import {Context} from '../machine/context/context.ts'
 import { targetOf } from '../machine/control/step.ts'
 import { SourceCapture } from '../composition/build.ts'
@@ -305,6 +305,94 @@ function lateCatalog() {
     }}}
   return {binding, definition, connect() {connected = true}, disconnectCatalog() {connected = false}, get effects() {return effects}}
 }
+
+test('discovered operations join their batch; explicit background selection keeps its own mode', async () => {
+  const provider = lateCatalog()
+  provider.connect()
+  const reader = toolReader([provider.binding], ['provider'], new Map())
+  const observed = reader.catalogs!(['provider'])
+  assert.equal(observed.length, 1)
+  assert.equal(observed[0]!.async, undefined)
+  assert.deepEqual(reader.catalogs!([]), [])
+  assert.ok('tool' in reader.binding)
+  const loaded = await reader.binding.tool.execute({id: 'provider', operation: 'business', async: true},
+    {id: 'background', signal: new AbortController().signal, permissions: ['provider']})
+  assert.equal(loaded.isError, false)
+  const selected = reader.selectors.get(reader.binding.id)!((loaded.content as {value: Json}).value)
+  assert.equal(selected[0]!.async, true)
+  assert.notEqual(selected[0]!.name, observed[0]!.name)
+  assert.deepEqual(selected[0]!.target, observed[0]!.target)
+})
+
+test('catalog publications connect only to a caller that owns output, independently of protocol', () => {
+  const provider = lateCatalog()
+  provider.connect()
+  const binding = {...provider.binding, port: {input: false, output: true, limits: {messages: 1, bytes: 1024, pending: 1}}}
+  const reader = toolReader([binding], ['provider'], new Map())
+  assert.equal(reader.catalogs!(['provider'], true)[0]!.output, true)
+  assert.equal(reader.catalogs!(['provider'], false)[0]!.output, undefined)
+  assert.deepEqual(reader.catalogs!([], true), [])
+})
+
+test('ready catalog names preserve original vocabulary while collisions and explicit reads retain exact Targets', () => {
+  const provider = lateCatalog()
+  provider.connect()
+  const reader = toolReader([provider.binding], ['provider'], new Map())
+  const dependency = reader.catalogs!(['provider'])[0]!
+  const plain = catalogTools([dependency], new Map())[0]!
+  assert.equal(plain.name, 'business')
+  assert.deepEqual(plain.target, dependency.target)
+  const sibling = {...dependency, target: {...dependency.target, id: 'another'}, name: 'other_exact'}
+  const collisions = catalogTools([dependency, sibling], new Map())
+  assert.deepEqual(collisions.map(item => item.name), [dependency.name, sibling.name])
+  assert.equal(catalogTools([dependency], new Map([['business', sibling]]))[0]!.name, dependency.name)
+  assert.deepEqual(catalogTools([dependency], new Map([[dependency.name!, dependency]])), [], 'An explicit identical read owns its recorded label')
+  assert.equal(catalogTools([dependency], new Map([['background', {...dependency, async: true}]]))[0]!.name, 'business', 'An explicit different call mode remains independent')
+})
+
+test('staggered catalog results resume the model once with both original outcomes', async () => {
+  const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+  const invoked: number[] = []
+  const definitions = gates.map((_, index): ToolDefinition => ({name: `read_${index}`,
+    description: `Independent observation ${index}`, input: {type: 'object', additionalProperties: false}, output: {type: 'object'}}))
+  const provider: Binding = {id: 'observations', version: '1', tool: {
+    definition: {name: 'observations', description: 'Independent observations'},
+    execute: async () => {throw new Error('Select an operation')},
+    catalog: {list: () => definitions.map((definition, index) => ({name: definition.name, selection: String(index), definition})),
+      resolve: selection => {
+        const index = Number(selection)
+        return {definition: definitions[index]!, execute: async () => {
+          invoked.push(index); await gates[index]!.promise
+          return {isError: false, content: {original: index}}
+        }}
+      }},
+  }}
+  const f = fixture((input, index) => {
+    if (!index) return call(...definitions.map(definition => ({name: input.tools.find(tool => tool.description === definition.description)!.name, args: {}})))
+    assert.equal(index, 1, 'No inference on admission or a partial batch')
+    assert.deepEqual(input.turns.at(-1)!.results.map(result => result.outcome),
+      definitions.map((_, original) => ({status: 'completed', content: {original}})))
+    return answer('Both observations received')
+  })
+  const bytes = buildComposition([main({tools: []}, 'Read both observations.')], 'main')
+  const decoded = importBundle(bytes)
+  const b = loadComposition(ref => decoded.memory.get(ref), decoded.root, f.catalog, [provider], ['model', provider.id], javascript)
+  const {control, history} = await setup(b.bindings)
+  try {
+    await history.admit(bytes)
+    for (const value of b.captures!) await history.retain(value)
+    const entry = b.exports[0]!, id = await control.start(entry.target, 'Read', entry.permissions, {...limits, steps: 80})
+    await until(control, () => invoked.length === 2)
+    gates[0]!.resolve()
+    await until(control, () => control.view(id).calls.some(call => call.target?.definition.name === 'read_0' && !!call.outcome))
+    for (let index = 0; index < 8; index++) {await control.pump(); await flush()}
+    assert.equal(f.requests.length, 1)
+    gates[1]!.resolve()
+    assert.equal((await control.run(id)).status, 'completed')
+    assert.deepEqual(invoked.sort(), [0, 1])
+    assert.equal(f.requests.length, 2)
+  } finally {gates.forEach(gate => gate.resolve()); await control.close()}
+})
 
 for (const allowed of [true, false]) test(`nested model receives ready catalog contracts without discovery calls; allowed=${allowed}`, async () => {
   const provider = lateCatalog()

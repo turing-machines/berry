@@ -65,11 +65,12 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
   })
   const following = useRef(!state.anchor && !conversation.hasNewer)
   const userScroll = useRef(false)
+  const scrolling = useRef(false), lastGesture = useRef(-Infinity)
   const resumeOnScroll = useRef(false)
   const scrollPosition = useRef(0)
   const [follow, setFollow] = useState(following.current)
   const mounted = useRef(false), submitted = useRef(state.followRequest)
-  const bookmarkFrame = useRef<number | undefined>(undefined)
+  const bookmarkFrame = useRef<number | undefined>(undefined), followFrame = useRef<number | undefined>(undefined)
   const remember = () => {
     if (following.current || !mounted.current || state.loadingHistory) return
     const anchor = readingAnchor(node)
@@ -88,6 +89,7 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
     if (value) {userScroll.current = false; conversation.remember(null)}
   }
   useReadingGesture(node, down => {
+    lastGesture.current = performance.now()
     scrollPosition.current = node?.scrollTop ?? 0
     // A downward gesture at the end is explicit follow intent even when the
     // browser cannot move another pixel after a layout correction.
@@ -110,6 +112,7 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
     return () => {
       mounted.current = false
       if (bookmarkFrame.current !== undefined) cancelAnimationFrame(bookmarkFrame.current)
+      if (followFrame.current !== undefined) cancelAnimationFrame(followFrame.current)
     }
   }, [])
   useLayoutEffect(() => {
@@ -135,6 +138,28 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
     defaultItemHeight={120} initialTopMostItemIndex={initial} followOutput={follow ? 'auto' : false}
     skipAnimationFrameInResizeObserver
     atBottomThreshold={3} increaseViewportBy={{top: 1000, bottom: 1000}}
+    isScrolling={value => {scrolling.current = value}}
+    totalListHeightChanged={() => {
+      if (following.current) {
+        // ResizeObserver can precede the DOM padding commit. Read its actual end
+        // next frame, and recheck intent so a new gesture cancels this correction.
+        if (followFrame.current===undefined)followFrame.current=requestAnimationFrame(()=>{
+          followFrame.current=undefined
+          if (following.current && node)virtuoso.current?.scrollTo({top:node.scrollHeight,behavior:'auto'})
+        })
+        return
+      }
+      // An idle attachment can grow above the bookmark. Correct that measured
+      // displacement once, outside input/scroll activity. Never establish a
+      // target index whose retries could outlive the reader's next gesture.
+      if (following.current || scrolling.current || performance.now()-lastGesture.current<250 || state.loadingHistory || !node) return
+      const anchor=conversation.snapshot().anchor
+      const row=anchor && [...node.querySelectorAll<HTMLElement>('[data-message-id]')].find(row=>row.dataset.messageId===anchor.id)
+      if (!anchor || !row || getComputedStyle(row).visibility!=='visible') return
+      const offset=node.getBoundingClientRect().top-row.getBoundingClientRect().top
+      const correction=anchor.offset-offset
+      if (Math.abs(correction)>1)virtuoso.current?.scrollBy({top:correction,behavior:'auto'})
+    }}
     computeItemKey={(_index, message) => message.id}
     onScroll={() => {
       const view = node

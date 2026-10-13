@@ -843,7 +843,7 @@ export class Control {
       }
       work = (observing ? tool.recover! : tool.execute)(args, { id: call.id, signal: controller.signal, memory: retained.reader, permissions: authority,
         ...(call.attempts?.length ? {attempt: {id: call.retry!.operation, number: call.attempts.length}} : {}),
-        ...(call.target.port ? { port: this.#port(call.id, controller.signal, call.attempts?.length) } : {}) })
+        ...(call.target.port ? { port: this.#port(call.id, controller.signal, call.attempts?.length), output: call.output === true } : {}) })
     } catch (error) { work = Promise.reject(error) }
     let observed = !observing
     let retry: RetryRequest | undefined

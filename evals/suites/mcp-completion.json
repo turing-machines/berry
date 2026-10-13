@@ -1,0 +1,47 @@
+{
+  "description": "Generic catalog batch joins, MCP Tasks receipt recovery, protocol content and original Port attachment delivery. Includes retained workflow authority, model media presentation, resident MCP restoration and packaged common viewers. Live model decisions are qualified separately.",
+  "tests": [
+    "tests/content-loading.test.ts",
+    "tests/routine-async.test.ts",
+    "tests/mcp.test.ts",
+    "tests/mcp-recovery.test.ts",
+    "tests/mcp-tasks.test.ts",
+    "tests/mcp-content.test.ts",
+    "tests/model-sdk.test.ts",
+    "tests/model-continuation.test.ts",
+    "tests/anthropic-dialect.test.ts",
+    "tests/resource-retry.test.ts",
+    "tests/workflow-authority.test.ts",
+    "tests/delegated-authority.test.ts",
+    "tests/agent-source-update.test.ts",
+    "tests/agent-workspace.test.ts",
+    "tests/message-content.test.ts",
+    "tests/runtime-compatibility.test.ts",
+    "tests/services-resident.test.ts",
+    "tests/client.test.ts",
+    "tests/routines.test.ts",
+    "tests/generation-feedback.test.ts",
+    "tests/ui-response.test.ts",
+    "tests/request-configuration.test.ts",
+    "tests/conversation.test.ts",
+    "tests/client-inline-ui.test.ts",
+    "tests/conversation-access.test.ts"
+  ],
+  "cases": [
+    {
+      "scenario": "evals/scenarios/mcp-connections.ts"
+    },
+    {
+      "scenario": "evals/scenarios/agent-workspace.ts"
+    },
+    {
+      "scenario": "evals/scenarios/client-ux.ts"
+    },
+    {
+      "scenario": "evals/scenarios/agent-permissions.ts"
+    },
+    {
+      "scenario": "evals/scenarios/streaming-ui.ts"
+    }
+  ]
+}

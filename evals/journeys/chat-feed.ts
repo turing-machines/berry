@@ -18,6 +18,28 @@ export default async function run(session: DesktopSession) {
     await session.connectRemote({url: fixture.url, token, sameHost: true})
     await session.page.emulateMedia({colorScheme: 'dark'})
     await session.page.setViewportSize({width: 1180, height: 900})
+    // This journey drives native wheel input. Establish an actual foreground
+    // window: CDP's emulated page focus can stay true while Windows occludes it.
+    // Do not disable the packaged renderer's background throttling.
+    const window = await session.app.browserWindow(session.page)
+    await session.evidence.json('native-window-before-input', await window.evaluate(window => ({
+      visible: window.isVisible(), focused: window.isFocused(), minimized: window.isMinimized(), bounds: window.getBounds(),
+    })))
+    await window.evaluate(window => {if (window.isMinimized()) window.restore(); window.show(); window.focus()})
+    await session.expect.poll(() => window.evaluate(window => window.isFocused())).toBe(true)
+    const frames = await session.page.evaluate(() => new Promise<number[]>(resolve => {
+      const times: number[] = []
+      let frame: number
+      const timeout = setTimeout(() => {cancelAnimationFrame(frame); resolve(times)}, 2000)
+      const sample = (at: number) => {
+        times.push(at)
+        if (times.length === 12) {clearTimeout(timeout); resolve(times)}
+        else frame = requestAnimationFrame(sample)
+      }
+      frame = requestAnimationFrame(sample)
+    }))
+    await session.evidence.json('native-input-frames', frames)
+    session.expect(frames.length, 'Native input requires a rendering foreground window').toBe(12)
     const result = await conversationFeedJourney(session.page, session.expect, new Api({url: fixture.url, token}, fetch), fixture,
       (name, value) => session.evidence.json(name, value))
     await session.evidence.json('result', result)

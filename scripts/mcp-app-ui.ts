@@ -11,8 +11,14 @@ console.log(`MCP Apps browser witness: ${directory}`)
 const fixture=await mcpAppFixture(),published=await fixture.publish()
 const {serveAssets}=await import(new URL('../clients/desktop/assets.mjs',import.meta.url).href)
 const assets=await serveAssets(resolve('clients/app/dist'),0),token=randomBytes(32).toString('hex')
+// This AppBridge witness supplies its own bounded account observation; it does
+// not exercise Cloud login or use the user's account.
+const account = {contract:'berry-cloud-account-v1',origin:'https://account.example',phase:'connected',message:'Controlled AppBridge account',busy:false,
+  accountId:'mcp-app-witness',machineId:fixture.machine.id,access:{until:Date.now()+240000}}
+const accountChannel = {name:'account',read:async()=>account,send:async()=>{throw Error('No account actions in this witness')},
+  async *subscribe(signal:AbortSignal){yield account;if(!signal.aborted)await new Promise<void>(resolve=>signal.addEventListener('abort',()=>resolve(),{once:true}))}}
 const host=new Host(fixture.machine,{token,entry:fixture.entry,executionId:published.executionId,clientOrigin:assets.url,
-  limits:{calls:16,steps:48,concurrency:1,timeout:30000}},fixture.clock,[fixture.ui.resource])
+  limits:{calls:16,steps:48,concurrency:1,timeout:30000}},fixture.clock,[fixture.ui.resource,accountChannel])
 try{
   const machine=await host.listen(),configuration=join(directory,'configuration.json')
   writeFileSync(configuration,JSON.stringify({client:assets.url,machine,token,artifacts:directory}),{mode:0o600})

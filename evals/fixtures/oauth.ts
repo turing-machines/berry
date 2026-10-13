@@ -4,15 +4,26 @@ import {createHash, randomUUID} from 'node:crypto'
 
 /** Controlled upstream only. Machine custody, configuration, HTTP callbacks
  * and the packaged client remain real subjects of the journey. */
-export async function oauthFixture(redirectOrigin?: string) {
+export async function oauthFixture(redirectOrigin?: string, challenge = false) {
   const codes = new Map<string, URL>(), tokens: string[] = [], browsers: string[] = []
+  const discoveryRequests: string[] = []
   let exchanges = 0, registrations = 0, browserReady = false
   const server = createServer(async (request, response) => {
     try {
       const url = new URL(request.url!, origin)
       response.setHeader('content-type', 'application/json')
       if (url.pathname === '/browser-ready') {browserReady = true; response.end(JSON.stringify({ready: true})); return}
+      if (url.pathname === '/mcp' && request.method === 'GET' && !request.headers.authorization) {
+        discoveryRequests.push(url.pathname)
+        response.writeHead(401, challenge ? {'www-authenticate': `Bearer resource_metadata="${origin}/resource-metadata"`} : {}).end(); return
+      }
+      if (url.pathname === '/resource-metadata') {
+        discoveryRequests.push(url.pathname)
+        response.end(JSON.stringify({resource: origin + '/mcp', authorization_servers: [origin]})); return
+      }
       if (url.pathname.startsWith('/.well-known/oauth-protected-resource')) {
+        discoveryRequests.push(url.pathname)
+        if (challenge) {response.writeHead(404).end(); return}
         response.end(JSON.stringify({resource: origin + '/mcp', authorization_servers: [origin]})); return
       }
       if (url.pathname.startsWith('/.well-known/')) {
@@ -39,6 +50,7 @@ export async function oauthFixture(redirectOrigin?: string) {
         if (request.method !== 'POST') {response.writeHead(405).end(); return}
         const rpc = JSON.parse(body)
         if (rpc.id === undefined) {response.writeHead(202).end(); return}
+        if (rpc.method === 'server/discover') {response.end(JSON.stringify({jsonrpc: '2.0', id: rpc.id, error: {code: -32601, message: 'Legacy peer'}})); return}
         const result = rpc.method === 'initialize'
           ? {protocolVersion: '2025-11-25', capabilities: {tools: {}}, serverInfo: {name: 'controlled-oauth', version: '1'}}
           : rpc.method === 'tools/list' ? {tools: []} : undefined
@@ -62,7 +74,7 @@ export async function oauthFixture(redirectOrigin?: string) {
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const address = server.address(); assert.ok(address && typeof address !== 'string')
   const origin = `http://127.0.0.1:${address.port}`
-  return {origin, tokens, browsers, get browserReady() {return browserReady}, counts: () => ({exchanges, registrations}), async close() {
+  return {origin, tokens, browsers, discoveryRequests, get browserReady() {return browserReady}, counts: () => ({exchanges, registrations}), async close() {
     server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()))
   }}
 }
