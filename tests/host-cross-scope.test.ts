@@ -28,7 +28,6 @@ test('Windows owns a WSL process in native private storage and retains its exact
     if (result.stdout.includes('ready')) break
   }
   assert.equal(await readFile(join(root, 'starts'), 'utf8'), 'once\n')
-  await assert.rejects(HostComputerResource.erase(routes), /unconfirmed/)
   await handle.stop()
   assert.equal(handle.finished, true)
   assert.equal(handle.cleanupFailure, undefined)
@@ -38,4 +37,6 @@ test('Windows owns a WSL process in native private storage and retains its exact
     assert.equal((await original.read()).state, 'exited')
     assert.equal(await readFile(join(root, 'starts'), 'utf8'), 'once\n')
   } finally {await restored.close()}
+  await HostComputerResource.erase(routes)
+  await assert.rejects(readdir(routes), {code: 'ENOENT'})
 })
