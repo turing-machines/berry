@@ -4,6 +4,7 @@ import {fileURLToPath} from 'node:url'
 import {setTimeout as delay} from 'node:timers/promises'
 import {buildFile} from '../composition/build.ts'
 import {buildComposition} from '../native/build.ts'
+import {packageBundle} from '../machine/package.ts'
 import {Host} from '../composition/host.ts'
 import type {Json} from '../machine/memory/value.ts'
 import {harnessSessionMachine} from './fixtures/harness-session-machine.ts'
@@ -88,23 +89,29 @@ test('history is automatically indexed, searched, verified and continued without
 
 test('original message reads reject unrelated values and retained prefix paging does not absorb later messages', {timeout: 60000}, async t => {
   const f = await harnessSessionMachine(); t.after(f.close)
+  // A code reader does not carry Home's model connection. Use a public source
+  // within its actual admission ceiling instead of the host's larger catalog.
+  const notes = await f.machine.prepare(packageBundle(buildComposition([{path: 'notes.md', content: '---\nname: notes\ndescription: Original notes\nlanguage: javascript\nconversation: true\nport: {input: true, output: true, limits: {messages: 64, bytes: 65536, pending: 8}}\n---\nexport default async (input, tools, context) => {for (;;) await context.receive();}'}], 'notes'),
+    {name: 'test/notes', version: '1'}, {notes: {entry: 'notes', title: 'Notes', description: 'Original notes'}}), [])
+  await f.machine.selectInstallation('notes', 0, notes)
+  const instance = await f.machine.invoke(notes, 'notes', undefined, {calls: 128, steps: 512, concurrency: 2, deadline: Date.now() + 30000})
   const source = buildComposition([{path: 'read.md', content: '---\nname: read\ndescription: Read original history\nlanguage: javascript\ntools: [machine.execution.read]\n---\nexport default (input, tools) => tools["machine.execution.read"](input);'}], 'read', [], f.grants)
   const root = await f.machine.prepare(source, f.grants)
   const run = async (input: Json) => {
     const id = await f.machine.invoke(root, 'read', input, {calls: 128, steps: 512, concurrency: 2, deadline: Date.now() + 30000})
     return f.machine.run(id)
   }
-  await f.machine.send(f.id, {id: 'first', content: 'List recent'})
-  const first = await run({execution: f.id, limit: 1})
-  assert.equal(first.status, 'completed'); const page = first.content as any
+  await f.machine.send(instance, {id: 'first', content: 'First original note'})
+  const first = await run({execution: instance, limit: 1})
+  assert.equal(first.status, 'completed', JSON.stringify(first)); const page = first.content as any
   assert.ok(page.records.length)
-  const exact = await run({execution: f.id, record: {position: page.records[0].position, read: {value: page.records[0].content}}})
+  const exact = await run({execution: instance, record: {position: page.records[0].position, read: {value: page.records[0].content}}})
   assert.equal(exact.status, 'completed')
   const unrelated = {$ref: await f.machine.retain('Unrelated private content')}
-  const denied = await run({execution: f.id, record: {position: page.records[0].position, read: {value: unrelated}}})
+  const denied = await run({execution: instance, record: {position: page.records[0].position, read: {value: unrelated}}})
   assert.notEqual(denied.status, 'completed')
-  await f.machine.send(f.id, {id: 'second', content: 'List recent again'})
-  const frozen = await run({execution: f.id, after: page.cursor, until: page.until})
+  await f.machine.send(instance, {id: 'second', content: 'Second original note'})
+  const frozen = await run({execution: instance, after: page.cursor, until: page.until})
   assert.equal(frozen.status, 'completed'); assert.equal((frozen.content as any).until, page.until)
   assert.ok((frozen.content as any).total > page.until)
 })
