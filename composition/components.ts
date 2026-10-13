@@ -43,7 +43,7 @@ import {PackageComponent, readComponentPackage} from '../components/package.ts'
 import type {ComponentProfile} from '../components/profile.ts'
 import type {Services} from '../machine/services.ts'
 import type {ComponentHost, ComponentType} from '../components/host.ts'
-import {openCloudAccount} from './cloud-account.ts'
+import {openCloudAccount, initializeAccountModels} from './cloud-account.ts'
 import type {HostedAccount} from '@berry/cloud-client/machines'
 import type {InstalledComponentView} from '../machine/ui/components.ts'
 import {readModelInventory, type ModelProvider} from '../machine/models/provider.ts'
@@ -330,6 +330,7 @@ export class HostComponents implements MachineComponents {
     const wants = (names: readonly string[]) => configuration.capabilities === undefined || names.some(name => configuration.capabilities!.includes(name))
     const connectionScopes = (id: string) => this.#scoped(id).filter(([name]) => wants([name]))
     attachment.signal.throwIfAborted()
+    const initialGrants = grants
     const authority = new MachinePermissions(machine.state!)
     const permissions = await authority.initialize(grants)
     attachment.signal.throwIfAborted()
@@ -366,7 +367,9 @@ export class HostComponents implements MachineComponents {
     let account: Awaited<ReturnType<typeof openCloudAccount>> | undefined
     let accountFailure: string | undefined
     try {account = await openCloudAccount(machine, secrets, manager, this.#clock, authority, this.#options?.hostedAccount,
-      this.#options?.accountModelsAvailable)}
+      this.#options?.accountModelsAvailable, configuration.models?.account ? async (profiles, connection, conditions) => {
+        await initializeAccountModels(machine, configuration.models!.account!, initialGrants, this.activeProviders(machine), profiles, connection, conditions)
+      } : undefined)}
     catch (error) {accountFailure = error instanceof Error ? error.message : 'Account access could not be opened'}
     if (account) attachment.own(account)
     attachment.signal.throwIfAborted()

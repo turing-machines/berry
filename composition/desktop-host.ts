@@ -46,16 +46,26 @@ try {
   const token = randomBytes(32).toString('hex')
   const reset = new Reset(directory, retainMachineSetup, progress)
   let port = Number(process.env.BERRY_SERVER_PORT ?? '17890')
+  let reopen = false
   do {
+    reopen = false
+    let current: Awaited<ReturnType<typeof openAssembly>> | undefined
+    const modelsAvailable = () => {
+      if (!current || !host || stopping || reopen || current.machine.executions.length) return
+      reopen = true
+      const original = host
+      setImmediate(() => {if (!stopping && host === original) void original.close()})
+    }
     await reset.complete()
     mkdirSync(workspace, { recursive: true })
     const bytes = await buildAssembly(process.env.BERRY_MACHINE_CONFIG ?? fileURLToPath(new URL('../assemblies/assistant/machine.yaml', import.meta.url)))
     progress('components')
     installed = await new HostComponents({ workspace, state, environment, ...hostConfiguration(process.env), browserEndpoint: boot.browserEndpoint,
-      credentialEnvironment: boot.credentials, ...(boot.keyProtection ? {keyProtection: new DesktopKeyProtection()} : {}) }, undefined, assemblyConfiguration(bytes), undefined, undefined, undefined, log).open()
+      credentialEnvironment: boot.credentials, accountModelsAvailable: modelsAvailable, ...(boot.keyProtection ? {keyProtection: new DesktopKeyProtection()} : {}) }, undefined, assemblyConfiguration(bytes), undefined, undefined, undefined, log).open()
     progress('assembly')
     progress('history')
-    const { machine, assembly } = await openAssembly(state, bytes, installed, {}, fetch, installed.code, undefined, installed.files, process.env.BERRY_BUDGET_USD, log)
+    current = await openAssembly(state, bytes, installed, {}, fetch, installed.code, undefined, installed.files, process.env.BERRY_BUDGET_USD, log)
+    const {machine, assembly} = current
     try {
       progress('restoring')
       const executionId = await startAssembly(machine, assembly, Date.now(), true)
@@ -87,7 +97,7 @@ try {
     }
     installed = undefined
     host = undefined
-  } while (!stopping && reset.pending)
+  } while (!stopping && (reset.pending || reopen))
 } catch (error) {
   log.emit('error', 'process.failed', logError(error))
   if (process.connected) process.send!({ type: 'failed', message: error instanceof Error ? error.message : 'Local machine failed' })

@@ -6,7 +6,7 @@ import type {ModelProfile} from '@berry/cloud-client/gateway'
 import type {TurnDiscovery} from '@berry/cloud-client/turn'
 
 /** Controlled HTTP peer for the packaged UI. This is not Better Auth acceptance. */
-export async function accountService(options: {models?: readonly ModelProfile[]; relayProfiles?: TurnDiscovery['profiles']} = {}) {
+export async function accountService(options: {models?: readonly ModelProfile[]; preference?: readonly string[]; relayProfiles?: TurnDiscovery['profiles']} = {}) {
   const accountId = randomUUID(), subject = randomUUID(), email = 'person@example.invalid'
   const mail = new MailDirectoryPeer(accountId)
   const state = {name: '', password: '', registered: false, verified: false, session: '', key: '', enrollment: null as Record<string, unknown> | null,
@@ -64,7 +64,7 @@ export async function accountService(options: {models?: readonly ModelProfile[];
     if (url.pathname === '/api/device/models') {
       if (!device()) {reply({}, 401); return}
       state.modelDiscoveries++
-      reply({contract: 'berry-cloud-models-v1', enrollmentId: state.enrollment!.id, accountId, observedAt: new Date().toISOString(), models: options.models ?? []}); return
+      reply({contract: 'berry-cloud-models-v1', enrollmentId: state.enrollment!.id, accountId, observedAt: new Date().toISOString(), models: options.models ?? [], preference: options.preference ?? []}); return
     }
     if (url.pathname === '/api/device/relay') {
       if (!device()) {reply({}, 401); return}

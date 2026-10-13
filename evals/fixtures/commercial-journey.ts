@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict'
+import {setTimeout as delay} from 'node:timers/promises'
+import type {Page} from 'playwright-core'
+import type {Api} from '../../clients/shared/api.ts'
+
+export const button = (page: Page, name: string) => page.getByRole('button', {name, exact: true})
+export async function signIn(page: Page, email: string, password: string) {
+  await button(page, 'Continue with Email').click()
+  await page.getByLabel('Email', {exact: true}).fill(email)
+  await page.getByLabel('Password', {exact: true}).fill(password)
+  await button(page, 'Sign in').click()
+  await button(page, 'Account menu').waitFor({timeout: 120000})
+}
+export async function manage(page: Page) {
+  await button(page, 'Account menu').click()
+  await button(page, 'Manage account').click()
+}
+export async function toolTurn(page: Page, api: Api, signal: AbortSignal, factor: number,
+  record: (name: string, value: unknown) => Promise<void>, label: string) {
+  await button(page, 'Home').click()
+  const message = page.getByRole('textbox', {name: 'Message', exact: true})
+  await message.waitFor({timeout: 90000})
+  assert.ok(await message.isEditable(), 'The ordinary Home must be ready without setup')
+  const machine = await api.info(signal), execution = machine.executionId
+  assert.ok(execution && machine.agents.some(agent => agent.id === machine.home?.agentId && agent.available))
+  const before = await api.calls(execution, signal)
+  assert.equal(before.more, false, 'This isolated conversation must fit one observed page')
+  const prompt = `Use exec once to run node -p "17 * ${factor}". Report the observed result. Do not read files, contact anyone, delegate, or perform other work.`
+  await record(label + '-intent', {machineId: machine.machineId, execution, prompt, maximumSubmissions: 1})
+  await message.fill(prompt)
+  await button(page, 'Send').click()
+  const deadline = Date.now() + 180000
+  for (;;) {
+    signal.throwIfAborted()
+    const status = await api.status(execution, signal)
+    assert.equal(status.outcome, null, 'Retain the original failed work; never resubmit it')
+    if (status.waitingInput && await page.getByText(new RegExp(String(17 * factor))).count()) break
+    assert.ok(Date.now() < deadline, 'Original turn did not finish; no automatic inference retry')
+    await delay(1000, undefined, {signal})
+  }
+  const after = await api.calls(execution, signal)
+  assert.equal(after.more, false)
+  const calls = after.calls.slice(before.calls.length)
+  await record(label + '-calls', calls)
+  const commands = calls.filter(call => call.name !== null && /(?:^|\.)exec$/.test(call.name))
+  assert.equal(commands.length, 1, 'Exactly one actual command must have run')
+  assert.equal(commands[0]!.status, 'completed')
+  assert.ok(calls.some(call => call.name === 'generate' && call.status === 'completed' && call.usage))
+  return {machineId: machine.machineId, execution, answer: String(17 * factor), calls: after.calls.length}
+}
+
+export async function testCard(page: Page, email: string, beforeSubmit?: () => Promise<void>) {
+  const deadline = Date.now() + 60000
+  let checkout
+  while (!(checkout = page.frames().find(frame => /https:\/\/(?:checkout|js)\.stripe\.com\/.*(?:embedded-checkout|checkout)/.test(frame.url())))) {
+    assert.ok(Date.now() < deadline, 'The actual Stripe payment frame did not open')
+    await delay(250)
+  }
+  await checkout.locator('input[autocomplete="email"]').fill(email)
+  await checkout.locator('input[autocomplete="cc-number"],input[name="cardNumber"]').first().fill('4242424242424242')
+  await checkout.locator('input[autocomplete="cc-exp"],input[name="cardExpiry"]').first().fill('1234')
+  await checkout.locator('input[autocomplete="cc-csc"],input[name="cardCvc"]').first().fill('123')
+  await checkout.locator('select[name="billingCountry"]').selectOption('US')
+  const manual = checkout.getByRole('button', {name: 'Enter address manually', exact: true})
+  if (await manual.isVisible()) await manual.click()
+  for (const [selector, value] of [['input[name="billingName"]', 'Berry sandbox'], ['input[name="billingAddressLine1"]', '1 Market St'], ['input[name="billingLocality"]', 'San Francisco'], ['input[name="billingPostalCode"]', '94105']] as const) {
+    const field = checkout.locator(selector)
+    if (await field.isVisible()) await field.fill(value)
+  }
+  const state = checkout.locator('select[name="billingAdministrativeArea"]')
+  if (await state.isVisible()) await state.selectOption('CA')
+  await beforeSubmit?.()
+  const confirmed = page.waitForResponse(response => new URL(response.url()).hostname === 'api.stripe.com'
+    && /\/v1\/payment_pages\/cs_test_[^/]+\/confirm$/.test(new URL(response.url()).pathname)
+    && response.request().method() === 'POST', {timeout: 60000})
+  void confirmed.catch(() => {})
+  await checkout.getByTestId('hosted-payment-submit-button').click()
+  assert.equal((await confirmed).status(), 200, 'Stripe must confirm the original sandbox payment')
+}
