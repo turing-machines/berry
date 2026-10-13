@@ -9,6 +9,18 @@ owners and reopening the configured assembly. Message count did not describe
 the retained workload: the observed five-agent configuration retained 423
 values in an approximately 10.9 MB packed commit.
 
+The retained values total 10,821,765 bytes. Of those, 8,466,544 bytes belong to
+native routine construction records. Their `codeInterfaces` fields contain
+6,778,400 bytes: 35 copies of five interface catalogs whose unique representation
+is 896,877 bytes. This was derived duplication, not user settings. New native
+preparations no longer serialize those per-routine catalogs: the captured Tool
+reader already owns their exact targets and permissions. Binding computes that
+reader projection once per composition. Original preparations retain their
+original descriptions and Target identities; the ordinary reader still checks
+their contracts. Reset never silently recompiles or rewrites accepted programs.
+The real predecessor fixture and the same permitted invocation qualify both
+representations, including refusal of a changed Tool contract.
+
 The corrected ownership rules are:
 
 - SQLite owns one disposable parsed-record window and reusable read statements.
@@ -22,7 +34,9 @@ The corrected ownership rules are:
   distribution default once per host lifetime. Reset retains the selected source.
 - Reset uses one content-capture implementation for live shutdown and interrupted
   recovery. Restoring subsequent State batches does not hash or admit the entire
-  retained closure again. Durable intent and custody fences remain mandatory.
+  retained closure again. The shared immutable boundary validates restored
+  values once before repeated address/admission operations. Durable intent and
+  custody fences remain mandatory.
 - A foreign Computer persists its exact cleanup route before process acquisition,
   not during discovery. An unused component creates no process-cleanup obligation.
   Previously recorded routes still receive ordinary authenticated cleanup.
@@ -45,7 +59,9 @@ Actual desktop acceptance lives in `evals/suites/reset-lifecycle.json`.
 
 An unchanged observed export took 5.76 s with the original storage implementation
 and 1.62 s with the corrected implementation on Linux. The Windows original took
-9.41 s. These are isolated storage/lifecycle measurements, not installed-client
+9.41 s; the first qualified correction took 3.90 s, including 1.37 s of retained
+closure capture, 0.45 s durable intent and 1.05 s restoration. These are isolated
+storage/lifecycle measurements, not installed-client
 readiness claims. A first 8 MiB read window still missed the real configuration;
 that insufficient candidate and its 7.06 s result remain evidence. Original
 fixture failures and a Node/WSL SIGSEGV also remain retained. Final packaged

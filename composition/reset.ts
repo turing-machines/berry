@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { History } from '../machine/history/history.ts'
 import { FileStore } from '../adapters/stores/file.ts'
 import {State, type StateWrite} from '../machine/history/state.ts'
-import {address, encode, type Json} from '../machine/memory/value.ts'
+import {address, encode, immutable, type Json} from '../machine/memory/value.ts'
 import {references} from '../machine/memory/memory.ts'
 import {credentialImports} from '../machine/secrets.ts'
 import {isObject} from '../utils/object.ts'
@@ -146,7 +146,10 @@ export class Reset {
         const retained = request.retained
         if (retained.generation !== history.generation || !Array.isArray(retained.entries) || !Array.isArray(retained.values)) throw new Error('Reset retention does not match the new generation')
         const restored = new State(history)
-        let values = retained.values.filter(value => !history.has(address(value)))
+        // Durable intent is untrusted JSON. Admit each value to the shared
+        // immutable boundary once; filtering and History admission then reuse
+        // that validated snapshot instead of rewalking arbitrary object trees.
+        let values = retained.values.map(value => immutable(value)).filter(value => !history.has(address(value)))
         for (let offset = 0; offset < retained.entries.length; offset += 32) {
           const writes: StateWrite[] = []
           for (const entry of retained.entries.slice(offset, offset + 32)) {

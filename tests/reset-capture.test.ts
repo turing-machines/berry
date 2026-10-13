@@ -1,0 +1,52 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {readFile} from 'node:fs/promises'
+import {compose} from '../composition/compose.ts'
+import {compositionLoader} from '../composition/native.ts'
+import {MemoryStore} from '../adapters/stores/memory.ts'
+import {JavaScript} from '../adapters/code/javascript.ts'
+import {ModelCatalog} from '../machine/models/catalog.ts'
+import {buildComposition} from '../native/build.ts'
+import {importBundle} from '../machine/memory/bundle.ts'
+import {isObject} from '../utils/object.ts'
+import {captureBinding, captureSources} from '../evals/fixtures/reset-capture.ts'
+
+test('new native preparations keep Tool interfaces with their reader, while exact predecessor work still runs', async t => {
+  const code = new JavaScript(), load = compositionLoader(new ModelCatalog([]), [captureBinding.id], code)
+  const prior = await readFile(new URL('./fixtures/retained-code-interfaces.bundle', import.meta.url))
+  const machine = await compose(new MemoryStore(), [captureBinding], 1, {bundle: prior, load})
+  t.after(async () => {await machine.close(); await code.close()})
+  const original = machine.installations[0]!
+  assert.equal(original.available, true)
+  assert.equal(Buffer.compare(await machine.export(), prior), 0, 'Opening preserves exact original History and identities')
+  const root = await machine.prepare(buildComposition(captureSources, 'main'), [captureBinding.id])
+  assert.notEqual(root, original.root)
+  const bundle = importBundle(await machine.export())
+  const capture = async (prepared: string) => {
+    const installation = machine.installations.find(item => item.root === prepared)!.installation
+    const values = installation.bindings.flatMap(binding => bundle.memory.has(binding.version) ? [bundle.memory.get(binding.version)] : [])
+    return values.filter(value => isObject(value) && value.implementation === 'routine-v1')
+  }
+  const old = await capture(original.root), current = await capture(root)
+  assert.ok(old.some(value => isObject(value) && Array.isArray(value.routines)
+    && value.routines.some(routine => isObject(routine) && Array.isArray(routine.codeInterfaces))))
+  assert.ok(current.length)
+  for (const value of current) {
+    assert.ok(isObject(value) && Array.isArray(value.routines))
+    for (const routine of value.routines) assert.ok(isObject(routine) && !Object.hasOwn(routine, 'codeInterfaces'))
+  }
+  for (const prepared of [original.root, root]) {
+    const execution = await machine.invoke(prepared, 'main', 'Original permitted answer',
+      {calls: 12, steps: 32, concurrency: 1, deadline: Date.now() + 10000})
+    assert.deepEqual(await machine.run(execution), {status: 'completed', content: 'Original permitted answer'})
+  }
+  const restored = await compose(new MemoryStore(), [captureBinding], 1, {bundle: await machine.export(), load})
+  try {
+    assert.ok(restored.installations.every(item => item.available))
+    assert.deepEqual(restored.installations.map(item => item.root), machine.installations.map(item => item.root))
+  } finally {await restored.close()}
+  const changed = await compose(new MemoryStore(), [{...captureBinding, version: 'different-tool'}], 1,
+    {bundle: await machine.export(), load})
+  try {assert.ok(changed.installations.every(item => !item.available), 'Removing duplicate catalogs never admits a changed Tool contract')}
+  finally {await changed.close()}
+})

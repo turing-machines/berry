@@ -132,6 +132,10 @@ try {
     const operationMs = stages.slice(firstStage).reduce((sum, stage) => sum + Number(stage.durationMs), 0)
     stages.push({name: count + '-total', operationMs, withProfilerMs: performance.now() - started, phases: phases.splice(0)})
   }
+  const exported = JSON.parse(Buffer.from(await opened!.machine.export()).toString('utf8')) as {values: Record<string, unknown>[]}
+  const captures = exported.values.filter(value => value && typeof value === 'object' && value.implementation === 'routine-v1')
+  report.captures = {count: captures.length, bytes: captures.reduce((sum, value) => sum + Buffer.byteLength(JSON.stringify(value)), 0),
+    interfaceCopies: captures.reduce((sum, value) => sum + (value.routines as Record<string, unknown>[]).filter(routine => routine.codeInterfaces !== undefined).length, 0)}
   report.correctness = 'same machine; advanced generation; exact preparations and selections; erased activity; no inference'
   }
 } finally {

@@ -117,6 +117,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
   if (environment.has('native.format')) throw new Error('env.native.format is supplied by the native implementation, not an environment override')
   if (environment.has('machine.tools')) throw new Error('env.machine.tools is supplied by accepted Tool definitions, not an environment override')
   const snapshot = new Map(environment)
+  let readerInterfaces: readonly Dependency[] | undefined
   const nodes = sources.map(source => {
     const retained = isObject(captured) && Array.isArray(captured.routines)
       ? captured.routines.find(item => isObject(item) && address(item.source) === address(source)) : undefined
@@ -132,7 +133,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
       // authority is checked again when code proposes a call or loads a schema.
       const reader = imports.get('load_tool')
       const codeInterfaces = tools.has('load_tool') && reader && content?.readers.has(reader.binding.id)
-        ? [...contentTools([...content.interfaces.keys()].map(reference), {content: content.reader, interfaces: content.interfaces, readers: content.readers}, reader.permissions)]
+        ? readerInterfaces ??= [...contentTools([...content.interfaces.keys()].map(reference), {content: content.reader, interfaces: content.interfaces, readers: content.readers}, reader.permissions)]
           .sort((a, b) => compare(a.name!, b.name!)) : undefined
       for (const id of offeredNames(source)) {
         const short = id.split('.').at(-1)!
@@ -150,6 +151,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
         ...(source.module === undefined ? {} : {module: source.module, modules: source.modules})}
       const compiled = code.compile(source.code, options)
       return { source, model: undefined, configuration: undefined, environment: undefined, codeInterfaces,
+        capturedInterfaces: isObject(retained) && Object.hasOwn(retained, 'codeInterfaces'),
         instructions: undefined, template: undefined, templateParts: undefined,
         compiled: (input: StepInput) => {
           const loaded = readInterfaces(input.calls, content?.selectors).map(dependency => dependency.name!)
@@ -252,8 +254,12 @@ export function composeRoutines(management: ContextManagement, definitions: read
     retry: resourceRetryPolicy,
     feedback: generationFeedbackPolicy,
     ...(content ? { content: content.reader.root } : {}),
-    routines: nodes.map(({ source, model, environment, configuration, template, codeInterfaces }) => ({ source, ...(model ? { model: modelExecution(model.descriptor), settings: model.settings } : { runtime: code!.version }),
-      ...(codeInterfaces === undefined ? {} : {codeInterfaces}),
+    routines: nodes.map(({ source, model, environment, configuration, template, codeInterfaces, capturedInterfaces }) => ({ source, ...(model ? { model: modelExecution(model.descriptor), settings: model.settings } : { runtime: code!.version }),
+      // The imported Tool reader already captures these exact interfaces and
+      // permissions. New preparations never duplicate its catalog per routine.
+      // An accepted historical Target keeps its original description; the same
+      // reader derives and checks it, with no alternate execution implementation.
+      ...(capturedInterfaces && codeInterfaces !== undefined ? {codeInterfaces} : {}),
       ...(template ? {templates: 'singular-jsonpath'} : {}),
       ...(configuration ? {configuration: configuration.snapshot} : {}),
       ...(environment && Object.keys(environment).length ? { environment } : {}),
