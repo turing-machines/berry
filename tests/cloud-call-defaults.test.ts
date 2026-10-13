@@ -142,7 +142,7 @@ test('voice-only setup keeps voice inert until ordinary sign-in and separate exa
   } finally {await server.close()}
   const call = agents.list().find(item => item.title === 'Voice Call')!
   assert.ok(call); assert.equal(call.available, true); assert.equal(call.conversation, false); assert.equal(call.acceptsEmptyInput, true)
-  assert.ok(inputs.length > 0); assert.ok(inputs.every(input => input.tools.length === 0), 'The prepared voice model receives no external action tools')
+  assert.deepEqual(inputs, [], 'Reviewing an agent retains its model contract without preparing a provider request')
   assert.equal(opened.assembly.catalog.resources().filter(resource => resource.descriptor.interaction === 'session').length, 1)
   assert.equal(opened.assembly.catalog.resources().find(resource => resource.descriptor.interaction === 'session')!.descriptor.funding, 'account-quota')
   assert.deepEqual(await new MachinePermissions(opened.machine.state!).read(), selectedPermissions)
