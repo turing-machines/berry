@@ -57,7 +57,7 @@ export async function presentationFixture(store: Store = new MemoryStore(), rend
       const operations = input as {target: string; args: Json}[]
       if (state === null) {
         if(Array.isArray(input) && input.length && input.every(item=>item && typeof item==='object' && 'surface' in item))
-          return {state:input,consume:[],calls:[],updates:[{kind:'message',content:{presentation:input}}],result:{status:'completed',content:input}}
+          return {state:input,consume:[],calls:[],updates:[{kind:'message',content:{type:'response.completed',response:{id:'presentation:'+JSON.stringify(input),content:{presentation:input}}}}],result:{status:'completed',content:input}}
         return {state: [], consume: [], calls: operations.map(operation=>({...operation,output:operation.target==="machine.ui.publish"})),again:true}
       }
       const collected = [...state as Json[], ...results.map(item => item.outcome.content)]

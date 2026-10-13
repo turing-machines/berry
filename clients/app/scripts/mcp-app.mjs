@@ -8,10 +8,11 @@ let browser,page
 async function open(){
   browser=await chromium.launchPersistentContext(profile,{headless:true,channel:'chromium',viewport:{width:1140,height:900}})
   page=await browser.newPage();page.setDefaultTimeout(15000);page.on('pageerror',e=>errors.push(e.message))
+  // The controlled machine and browser run on this host. Preserve that explicit
+  // route; a manually entered remote connection cannot mount loopback Apps.
+  await page.addInitScript(connection=>{if(window===window.top)sessionStorage.setItem('berry:connection',JSON.stringify(connection))},
+    {url:config.machine,token:config.token,sameHost:true})
   await page.goto(config.client)
-  await page.getByRole('textbox',{name:'Machine address',exact:true}).fill(config.machine)
-  await page.getByRole('textbox',{name:'Access token',exact:true}).fill(config.token)
-  await page.getByRole('button',{name:'Connect',exact:true}).click()
   await startupView(page)
   await expect(page.locator('iframe')).toHaveCount(0)
   await page.getByRole('button',{name:'Open interface: MCP notes',exact:true}).click()
@@ -79,4 +80,7 @@ try{
   await page.screenshot({path:join(config.artifacts,'recovered.png')})
   assert.deepEqual(errors,[])
   writeFileSync(join(config.artifacts,'report.json'),JSON.stringify({passed:true,errors,capabilities,checks:['official SDK handshake','native tool result','capability refusal','raw host-method refusals','isolated origin','lost response','restart recovery']},null,2))
+}catch(error){
+  if(page){await page.screenshot({path:join(config.artifacts,'failure.png')});writeFileSync(join(config.artifacts,'failure.txt'),await page.locator('body').innerText())}
+  throw error
 }finally{await browser?.close()}
