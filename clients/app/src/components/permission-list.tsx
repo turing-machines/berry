@@ -11,7 +11,7 @@ import {DelegationDetails, DelegationSummary, type DelegationFacts} from './dele
 type Permission = Pick<ConversationSettings['choices'][number], 'id' | 'title'>
   & Partial<Omit<ConversationSettings['choices'][number], 'id' | 'title'>> & DelegationFacts
 
-const categories = {platform: 'Platform', components: 'Components', models: 'Models', compositions: 'Compositions', internal: 'Internal'}
+const categories = {platform: 'Platform', components: 'Components', models: 'Models', compositions: 'Compositions', internal: 'Internal', other: 'Other access'} satisfies Record<NonNullable<Permission['presentation']>['category'] | 'other', string>
 
 /** Filtering changes presentation only. The caller owns selection and admission. */
 export function PermissionList({items, selected, disabled = false, disabledFor, labelFor, change}: {
@@ -19,17 +19,25 @@ export function PermissionList({items, selected, disabled = false, disabledFor, 
   disabledFor?(item: Permission): boolean; labelFor?(item: Permission): string; change(id: string): void
 }) {
   const {color} = useTheme(), [search, setSearch] = useState(''), [width, setWidth] = useState(0)
+  const [category, setCategory] = useState<keyof typeof categories | 'all'>('all')
   // Measure the containing pane: a wide desktop can still host a narrow dock.
   const columns = Math.max(1, Math.min(3, Math.floor((width + 12) / 332)))
   const choiceWidth = columns === 1 ? '100%' : Math.floor((width - (columns - 1) * 12) / columns)
   const query = search.trim().toLocaleLowerCase()
-  const visible = items.filter(item => [item.id, item.title, item.description, item.reason, item.presentation?.category,
-    item.presentation?.group].some(text => text?.toLocaleLowerCase().includes(query)))
-  const grouped = items.length > 6 && items.some(item => item.presentation)
+  const counts = new Map<string, number>()
+  for (const item of items) {
+    const key = item.presentation?.category ?? 'other'
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  const filtered = !!query || category !== 'all'
+  const visible = items.filter(item => (category === 'all' || (item.presentation?.category ?? 'other') === category)
+    && [item.id, item.title, item.description, item.reason, item.presentation?.category,
+      item.presentation?.group].some(text => text?.toLocaleLowerCase().includes(query)))
+  const grouped = items.some(item => item.presentation)
   const groups = new Map<string, {title: string; items: Permission[]}>()
   for (const item of visible) {
     const info = grouped ? item.presentation : undefined
-    const title = info ? `${categories[info.category]}${info.group ? ` · ${info.group}` : ''}` : grouped ? 'Other access' : ''
+    const title = info ? `${categories[info.category]}${info.group ? ` · ${info.group}` : ''}` : grouped ? categories.other : ''
     const key = info ? `${Object.keys(categories).indexOf(info.category)}:${info.group}` : '9:'
     const group = groups.get(key) ?? {title, items: []}
     group.items.push(item); groups.set(key, group)
@@ -40,9 +48,15 @@ export function PermissionList({items, selected, disabled = false, disabledFor, 
         <CollectionSearch label="Search permissions" value={search} onChange={setSearch} />
       </View>}
       <Text accessibilityLiveRegion="polite" style={{color: color.secondary, fontSize: 12}}>
-        {items.filter(item => selected.includes(item.id)).length} of {items.length} allowed{query ? ` · ${visible.length} matching` : ''}
+        {items.filter(item => selected.includes(item.id)).length} of {items.length} allowed{filtered ? ` · ${visible.length} matching` : ''}
       </Text>
     </View>
+    {(grouped || category !== 'all') && <View accessibilityLabel="Permission categories" style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>
+      <Button label={`All categories (${items.length})`} accessibilityLabel="All categories" selected={category === 'all'} onPress={() => setCategory('all')} />
+      {(Object.keys(categories) as (keyof typeof categories)[]).filter(key => counts.has(key) || category === key).map(key =>
+        <Button key={key} label={`${categories[key]} (${counts.get(key) ?? 0})`} accessibilityLabel={`Category: ${categories[key]}`}
+          selected={category === key} onPress={() => setCategory(key)} />)}
+    </View>}
     <View onLayout={event => setWidth(event.nativeEvent.layout.width)}
       style={{gap: 16, minWidth: 0}}>
       {[...groups].sort(([a], [b]) => a.localeCompare(b)).map(([key, group]) => <View key={key} style={{gap: 8, minWidth: 0}}>
@@ -52,7 +66,10 @@ export function PermissionList({items, selected, disabled = false, disabledFor, 
             disabled={disabled || disabledFor?.(item) === true} label={labelFor?.(item) ?? item.title} change={() => change(item.id)} />)}
         </View>
       </View>)}
-      {!visible.length && <Text style={{color: color.secondary, fontSize: 13, lineHeight: 20, padding: 20}}>{items.length ? 'No matching permissions. Try a tool name or description.' : 'No permissions requested.'}</Text>}
+      {!visible.length && <View style={{gap: 8, alignItems: 'flex-start', padding: 20}}>
+        <Text style={{color: color.secondary, fontSize: 13, lineHeight: 20}}>{items.length ? 'No matching permissions. Try another category or search.' : 'No permissions requested.'}</Text>
+        {filtered && <Button label="Clear filters" onPress={() => {setSearch(''); setCategory('all')}} />}
+      </View>}
     </View>
   </View></CompactControls>
 }
