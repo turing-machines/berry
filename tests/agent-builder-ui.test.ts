@@ -52,9 +52,9 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
   const developerExecution = client.snapshot().executionId!
   await send('Create a notebook agent.', 'Verified and selected the requested revision.')
   const responses = client.conversation!.snapshot().messages.filter(message => message.role === 'assistant').map(message => message.content)
-  assert.equal(responses[0], 'Checking the requested agent.')
+  assert.ok(!responses.includes('Checking the requested agent.'))
   assert.equal(responses.at(-1), 'Verified and selected the requested revision.')
-  assert.ok(responses.slice(1, -1).every(message => message === 'Waiting for accepted work.'),
+  assert.ok(responses.slice(0, -1).every(message => message === 'Waiting for accepted work.'),
     'Pending work may report waiting; work completed before the next inference needs no intermediate answer')
   const work = fixture.machine.executions.find(execution => execution.target.definition.name === 'develop')!
   assert.deepEqual(await fixture.machine.value(work.input!), {goal: 'Create a notebook agent.'}, 'The conversation passes the request itself')

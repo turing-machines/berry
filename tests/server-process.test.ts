@@ -340,7 +340,7 @@ test('the personal assistant continues after SIGKILL with retained context, medi
   assert.equal(answer.content.response.content, 'Project Cedar uses blue; the note confirms it.')
   const transcript = await second.request(`/ports/${encoded}`)
   assert.deepEqual(transcript.records.filter((record: any) => record.content?.type === 'response.completed')
-    .map((record: any) => record.content.response.content), ['I will remember Project Cedar.', 'Reading the note.', 'Project Cedar uses blue; the note confirms it.'])
+    .map((record: any) => record.content.response.content), ['I will remember Project Cedar.', 'Project Cedar uses blue; the note confirms it.'])
   const view = await second.request(`/executions/${encoded}`)
   assert.equal(view.waitingInput, true)
   assert.equal(view.outcome, null)

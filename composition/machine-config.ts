@@ -31,7 +31,7 @@ export function readPackageRequests(value: unknown, platform?: string): readonly
 }
 
 export type MachineConfig = Readonly<{
-  models?: Readonly<{preference: readonly string[]}>
+  models?: Readonly<{preference: readonly string[]; account?: readonly string[]}>
   capabilities?: readonly string[]
   packages: readonly (Omit<PackageRequest, 'id'> & Readonly<{source?: string}>)[]
   entry: string | null
@@ -72,7 +72,7 @@ export function readMachineConfig(value: unknown, platform: string): MachineConf
       ...(source === undefined ? {} : {source: source as string})}))
   })
   const authoredModels = value.models
-  if (authoredModels !== undefined && (!isObject(authoredModels) || !hasKeys(authoredModels, ['preference'], ['roles']))) throw new Error('Invalid authored model policy')
+  if (authoredModels !== undefined && (!isObject(authoredModels) || !hasKeys(authoredModels, ['preference'], ['roles', 'account']))) throw new Error('Invalid authored model policy')
   const roles = isObject(authoredModels) && authoredModels.roles !== undefined ? readModelRoles(authoredModels.roles) : modelDefaults
   const resolve = (items: unknown) => {
     if (!strings(items)) throw new Error('Machine selections require unique nonempty names')
@@ -81,14 +81,16 @@ export function readMachineConfig(value: unknown, platform: string): MachineConf
     return [...new Set(items.map(item => modelConnection(item, roles)))]
   }
   const data = {...value, entry: value.entry ?? null, packages, permissions: resolve(value.permissions),
-    ...(isObject(authoredModels) ? {models: {preference: resolve(authoredModels.preference)}} : {})} as unknown as MachineConfig
+    ...(isObject(authoredModels) ? {models: {preference: resolve(authoredModels.preference), ...(authoredModels.account === undefined ? {} : {account: resolve(authoredModels.account)})}} : {})} as unknown as MachineConfig
   validateMachineConfiguration(data)
   if (data.entry?.includes('#')) throw new Error('Machine entry names one package, without a separate agent id')
   if (data.models !== undefined) readModelPreference(data.models)
+  if (data.models?.account?.some(id => !data.permissions.includes(id))) throw new Error('Initial account models must be included in the machine permissions')
   return immutable(data)
 }
 
 export function readModelPreference(value: unknown): NonNullable<MachineConfig['models']> {
-  if (!isObject(value) || !hasKeys(value, ['preference']) || !strings(value.preference) || value.preference.some(id => id.startsWith('@'))) throw new Error('Invalid assembly model preference')
+  if (!isObject(value) || !hasKeys(value, ['preference'], ['account']) || !strings(value.preference) || value.preference.some(id => id.startsWith('@'))
+    || value.account !== undefined && (!strings(value.account) || !value.account.length || value.account.some(id => id.startsWith('@') || !(value.preference as readonly string[]).includes(id)))) throw new Error('Invalid assembly model preference')
   return immutable(value) as NonNullable<MachineConfig['models']>
 }

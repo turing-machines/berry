@@ -256,7 +256,12 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
   const machine = await open(path)
   try {
     const started = lifecycle.time()
-    assembly = await initializeAssembly(machine, assembly, content, managed)
+    // A new account-backed installation waits for its initial model authority.
+    // No deferred application grants are frozen before those exact profiles exist.
+    const awaitingAccount = managed && !!content.modelPolicy.account?.length && !machine.selections.length
+      && !assembly.catalog.resources().some(resource => resource.descriptor.operation === 'generation'
+        && resource.descriptor.tools && !resource.unavailable && assembly.grants.includes(resource.descriptor.connection))
+    if (!awaitingAccount) assembly = await initializeAssembly(machine, assembly, content, managed)
     lifecycle.emit('info', 'assembly.initialized', {machineId: machine.id, outcome: 'completed', durationMs: lifecycle.elapsed(started), count: machine.selections.length})
     return { machine, assembly }
   } catch (error) {

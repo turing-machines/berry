@@ -14,6 +14,7 @@ test('one central role selection resolves defaults and grants before retention, 
   source.models.roles.generation = {request: 'openrouter-gpt-6-sol', stream: 'openrouter-gpt-6-sol-stream'}
   const resolved = readMachineConfig(source, 'linux')
   assert.deepEqual(resolved.models!.preference.slice(0, 2), ['openrouter-gpt-6-sol-stream', 'openrouter-gpt-6-sol'])
+  assert.deepEqual(resolved.models!.account, ['openrouter-gpt-6-sol-stream', 'openrouter-gpt-6-sol', modelDefaults.classification])
   assert.equal(resolved.permissions.filter(name => name === 'openrouter-gpt-6-sol').length, 1)
   assert.ok(!JSON.stringify(resolved).includes('@models.'))
   assert.ok(!resolved.permissions.includes('openrouter-grok-4.7'))
@@ -31,6 +32,9 @@ test('unknown roles, recursive references and duplicate authoring refuse before 
   assert.throws(() => modelConnection('@models.unknown'), /Unknown/)
   assert.throws(() => readModelRoles({...modelDefaults, classification: '@models.generation.request'}), /concrete/)
   assert.throws(() => readModelPreference({preference: ['@models.generation.request']}), /preference/)
+  assert.throws(() => readModelPreference({preference: ['a'], account: ['b']}), /preference/)
+  const ungranted = authored(); ungranted.permissions = []
+  assert.throws(() => readMachineConfig(ungranted, 'linux'), /account models/)
   for (const field of ['permissions', 'preference']) {
     const source = authored(), names = field === 'permissions' ? source.permissions : source.models.preference
     names.push(names[0])

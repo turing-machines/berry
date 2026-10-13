@@ -103,12 +103,13 @@ test('a malformed candidate report is corrected by the builder before any observ
   const outcome = await run.ask(goal)
   assert.equal(outcome.status, 'completed')
   assert.equal(run.seen.filter(item => item.role === 'verify').length, 1, 'Only a valid candidate reaches the observer')
-  // The conversation's port carries the builder's commentary as complete messages,
-  // never a position's structured report or a rejected attempt at one.
+  // Tool-decision prose remains in its inference call. The conversation carries
+  // the completed answer, never a position's structured or rejected report.
   const port = run.machine.inspect(run.conversation).ports[run.conversation]!
   const contents = await Promise.all(port.records.filter(record => record.direction === 'output' && record.kind === 'message').map(record => run.machine.value(record.content)))
   const completed = contents.flatMap(content => (content as any)?.type === 'response.completed' ? [(content as any).response.content] : [])
-  assert.ok(completed.includes('Checking the workspace first.'), JSON.stringify(completed))
+  assert.ok(!completed.includes('Checking the workspace first.'), JSON.stringify(completed))
+  assert.ok(run.machine.executions.some(execution => JSON.stringify(run.machine.inspect(execution.id).calls).includes('Checking the workspace first.')))
   const text = JSON.stringify(contents)
   assert.ok(!text.includes('MALFORMED-ATTEMPT') && !text.includes('OBSERVED-ROW') && !text.includes('"coverage"'), 'Structured values stay off the conversation port: ' + text.slice(0, 400))
 })

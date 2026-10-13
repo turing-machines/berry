@@ -16,7 +16,7 @@ import {ModelCatalog} from '../machine/models/catalog.ts'
 import {type GenerationDescriptor, type ModelDescriptor} from '../machine/models/descriptor.ts'
 import type { Binding } from '../machine/control/step.ts'
 import type { Schema } from '../machine/control/tool-definition.ts'
-import { address, type Json } from '../machine/memory/value.ts'
+import type { Json } from '../machine/memory/value.ts'
 import type { PortDefinition } from '../machine/ports/port.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { setup, limits, flush, RetryClock } from './helpers.ts'
@@ -80,43 +80,32 @@ async function fixture(t: TestContext, tools: readonly Binding[] = [], catalogSo
     reader: () => c.control.subscribe(callId, { signal: t.signal }).getReader() }
 }
 
-test('native output streams before completion and commits a separate message for tool commentary', { timeout: 5000 }, async t => {
-  const echo: Binding = { id: 'echo', version: '1', tool: { definition: { name: 'echo', description: 'Echo' },
-    async execute() { return { isError: false, content: 'checked' } } } }
-  const c = await fixture(t, [echo], source, undefined, outputPort)
-  const first = await c.request()
-  const reader = c.control.subscribe(c.id, { signal: t.signal }).getReader()
-  await reader.read()
-  const pending = reader.read()
-  c.event(first.response, chunk({ role: 'assistant', content: 'Checking.' }))
-  const page = (await pending).value!
-  assert.equal(page.outcome, null)
+test('tool-capable streaming retains private decision fragments and publishes only the completed answer', {timeout: 5000}, async t => {
+  const echo: Binding = {id: 'echo', version: '1', tool: {definition: {name: 'echo', description: 'Echo'},
+    async execute() {return {isError: false, content: 'checked'}}}}
+  const c = await fixture(t, [echo], source, undefined, outputPort), first = await c.request()
+  const sourceReader = c.reader(), reader = c.control.subscribe(c.id, {signal: t.signal}).getReader()
+  await sourceReader.read(); const pending = sourceReader.read()
+  const initial = (await reader.read()).value!
+  c.event(first.response, chunk({role: 'assistant', content: 'Checking.'}))
+  assert.deepEqual((await pending).value!.records.map(record => record.content), ['Checking.'])
   assert.equal(c.control.view(c.id).calls[0]!.outcome, null)
-  assert.deepEqual(page.records.map(r => r.content), ['Checking.'])
-  await reader.cancel()
-  const resumed = c.control.subscribe(c.id, { signal: t.signal, after: page.cursor }).getReader()
-  assert.equal((await resumed.read()).value!.records.length, 0)
-  c.event(first.response, chunk({ tool_calls: [{ index: 0, id: 'echo-1', type: 'function', function: { name: 'echo', arguments: '{}' } }] }, 'tool_calls'))
+  assert.deepEqual((await c.control.read(c.id)).records, [])
+  await sourceReader.cancel(); await reader.cancel()
+  const resumed = c.control.subscribe(c.id, {signal: t.signal, after: initial.cursor}).getReader()
+  assert.deepEqual((await resumed.read()).value!.records, [])
+  c.event(first.response, chunk({tool_calls: [{index: 0, id: 'echo-1', type: 'function', function: {name: 'echo', arguments: '{}'}}]}, 'tool_calls'))
   c.end(first.response)
-  const running = c.control.run(c.id)
-  const second = await c.request()
-  c.event(second.response, chunk({ role: 'assistant', content: 'Done.' }, 'stop'))
-  c.end(second.response)
-  assert.deepEqual(await running, { status: 'completed', content: 'Done.' })
-  const accepted = {type:'response.completed', response:{id:c.control.view(c.id).calls[0]!.id, content:'Checking.'}}
-  assert.deepEqual((await c.control.read(c.id)).records.map(r => r.content), ['Checking.', accepted, 'Done.'])
+  const running = c.control.run(c.id), second = await c.request()
+  c.event(second.response, chunk({role: 'assistant', content: 'Done.'}, 'stop')); c.end(second.response)
+  assert.deepEqual(await running, {status: 'completed', content: 'Done.'})
+  const final = {type: 'response.completed', response: {id: c.control.view(c.id).calls.at(-1)!.id, content: 'Done.'}}
+  assert.deepEqual((await c.control.read(c.id)).records.map(record => record.content), [final])
   const completed = (await resumed.read()).value!
   assert.equal(completed.outcome?.status, 'completed')
-  assert.deepEqual(completed.records.map(r => r.content), [accepted, 'Done.'])
+  assert.deepEqual(completed.records.map(record => record.content), [final])
   assert.equal((await resumed.read()).done, true)
-  for (const commit of c.history.commits) {
-    const output = commit.events.filter(e => (e as { type: string }).type === 'port.message')
-    if (output.length === 1) {
-      const event = output[0] as {portId:string; message:{content:string}}
-      assert.equal(event.portId, c.id)
-      assert.equal(event.message.content, address(accepted))
-    } else if (output.length) assert.equal(output.length, 2, 'Source and caller fragment publication are atomic')
-  }
+  assert.equal(readGeneration(c.control.view(c.id).calls[0]!.outcome!.content).text, 'Checking.')
 })
 
 test('OpenRouter SDK streams recorded text before completion, flushes short fragments and retains final accounting', { timeout: 5000 }, async t => {
@@ -517,7 +506,8 @@ test('output exhaustion gives bounded feedback without executing a truncated wri
   assert.equal(writes, 0)
   assert.equal(c.requests.length, 3, 'Two corrective attempts share the original execution allowance')
   assert.deepEqual(readGeneration(c.control.view(c.id).calls[0]!.outcome!.content).incomplete_details, {reason: 'max_output_tokens'})
-  assert.ok((await c.control.read(c.id)).records.some(record => record.content === 'Writing the stylesheet.'))
+  assert.deepEqual((await c.control.read(c.id)).records, [])
+  assert.equal(readGeneration(c.control.view(c.id).calls[0]!.outcome!.content).text, 'Writing the stylesheet.')
 })
 
 // A live build's 21,000-token response was refused as exceeding the stream's

@@ -1,3 +1,5 @@
+import {describeModels} from './models.ts'
+import type {StateCondition} from '../machine/history/state.ts'
 import {createHash, randomBytes, randomUUID} from 'node:crypto'
 import {GatewayClient, readModelProfile, type ModelProfile} from '@berry/cloud-client/gateway'
 import {NativeLogin} from '@berry/cloud-client'
@@ -73,6 +75,7 @@ export async function retainCloudAccount(state: State): Promise<readonly Omit<St
 export type CloudAccountHost = Readonly<{clock: Clock; machineId: string; state: ComponentState; content?: ComponentContent;
   credentials: ManagedCredentials; stores(): Promise<SecretsSnapshot>; permissions?: MachinePermissions; namespace?: string;
   modelsAvailable?(): void;
+  initializeModels?(profiles: readonly ModelProfile[], connection: string, conditions: readonly StateCondition[]): Promise<void>;
   server?: {read(): Promise<{version: number; origin: string}>; select(origin: string, version: number, signal: AbortSignal): Promise<void>}}>
 export type CloudAccountConfiguration = Readonly<{id: string; origin: string; secret: string; hosted?: HostedAccount}>
 
@@ -85,7 +88,7 @@ function accountOrigin(value: unknown): string {
 }
 
 export async function openCloudAccount(machine: Machine, secrets: Secrets, manager: ComponentManager, clock: Clock,
-  permissions = new MachinePermissions(machine.state!), projection?: HostedAccount, modelsAvailable?: () => void): Promise<CloudAccount> {
+  permissions = new MachinePermissions(machine.state!), projection?: HostedAccount, modelsAvailable?: () => void, initializeModels?: CloudAccountHost['initializeModels']): Promise<CloudAccount> {
   const state = machine.state!, namespace = 'machine.cloud-account'
   let selected = await state.get(namespace, 'configuration')
   const retained = await state.get(namespace, 'hosted')
@@ -119,7 +122,7 @@ export async function openCloudAccount(machine: Machine, secrets: Secrets, manag
   if (hosted && (config.origin !== hosted.origin || config.namespace !== namespace || config.predecessor !== null)) throw new Error('Hosted account configuration differs from its retained projection')
   const scope = config.namespace
   const account = new CloudAccount({clock, machineId: machine.id, permissions, namespace: scope,
-    ...(modelsAvailable ? {modelsAvailable} : {}), credentials: secrets.manage('Berry Account', [{name: config.secret, destination: `cloud:${config.id}`}]),
+    ...(modelsAvailable ? {modelsAvailable} : {}), ...(initializeModels ? {initializeModels} : {}), credentials: secrets.manage('Berry Account', [{name: config.secret, destination: `cloud:${config.id}`}]),
     server: {
       async read() {
         const current = await state.get(namespace, 'configuration')
@@ -338,6 +341,9 @@ export class CloudAccount implements HostChannel, ModelProvider {
       : 'No Cloud models are currently available for this account. Existing model requests retain their original recovery access.'
     // Finish the already-authorized initial setup when a usable model appears.
     // Other catalog offers must neither block those grants nor acquire authority.
+    const selected = await this.#readModels(identity)
+    if (this.#host.initializeModels) await this.#host.initializeModels(observed.models.filter(profile => observed.preference?.includes(profile.revision)), this.id,
+      [{namespace: this.#host.namespace!, key: 'models', version: selected.version}])
     const review = await this.#modelReview(identity)
     if (this.#host.modelsAvailable && !this.#inventory.models.length
       && review?.connections.some(id => review.permissions.permissions.includes(id))) this.#host.modelsAvailable()
@@ -1103,4 +1109,34 @@ export class CloudAccount implements HostChannel, ModelProvider {
     if (selected && selected.origin !== this.#origin) throw new ConnectionRefusal('Reopen the machine to use its selected Cloud server. The previous connection has not been redirected.')
   }
   async close() {this.#signIn = undefined; this.#nativeLogin?.close(); this.#nativeLogin = undefined; this.#stop.abort()}
+}
+
+/** The captured machine declaration authorizes initial account model roles.
+ * Resolve their exact identities once, before any application has been selected.
+ * Catalog refresh never changes an existing machine or its accepted work. */
+export async function initializeAccountModels(machine: Machine, configured: readonly string[], defaults: readonly string[],
+  providers: readonly ModelProvider[], profiles: readonly ModelProfile[], connection: string, conditions: readonly StateCondition[]): Promise<void> {
+  if (machine.selections.length || machine.installations.length || machine.executions.length) return
+  const state = machine.state!, source = await state.get('machine.configuration', 'source')
+  const selectionVersion = state.version('selected.installations'), installationVersion = state.version('installations')
+  const authority = new MachinePermissions(state), selected = await authority.read()
+  if (selected.permissions.length !== defaults.length || defaults.some(id => !selected.permissions.includes(id))) return
+  const descriptions = describeModels(providers).models
+  const connections: string[] = []
+  for (const id of configured) {
+    const descriptor = descriptions.find(model => model.connection === id)
+    if (!descriptor || !defaults.includes(id)) return
+    const kind = descriptor.operation === 'classification' ? 'berry-cloud-classification-v1'
+      : descriptor.operation === 'generation' && descriptor.interaction === 'request' ? 'berry-cloud-chat-request-v1'
+      : descriptor.operation === 'generation' && descriptor.interaction === 'stream' ? 'berry-cloud-chat-stream-v1' : undefined
+    if (!kind) return
+    const matches = profiles.filter(profile => profile.profile === kind)
+    // An ambiguous catalog needs an explicit selection, never first-match routing.
+    if (matches.length !== 1) return
+    connections.push(connection + '-' + matches[0]!.revision.slice(7))
+  }
+  if (!connections.length) return
+  await authority.select(selected.version, [...new Set([...defaults, ...connections])], undefined,
+    [...conditions, {namespace: 'machine.configuration', key: 'source', version: source.version},
+      {namespace: 'selected.installations', version: selectionVersion}, {namespace: 'installations', version: installationVersion}])
 }

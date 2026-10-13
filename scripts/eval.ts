@@ -32,7 +32,7 @@ if (options['--check'] && !['suite', 'full'].includes(options['--check'])) throw
 if (!['status', 'plan'].includes(operation!)) await guardWorkload()
 const environment = Object.fromEntries(['OPENROUTER_API_KEY', 'ANTHROPIC_API_KEY', 'SERPER_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'BERRY_CLOUD_ENROLLMENT_KEY', 'BERRY_CLOUD_ACCEPTANCE_PASSWORD',
   ...(['evals/scenarios/client-audio.ts', 'evals/scenarios/gemini-conversation.ts', 'evals/scenarios/gemini-conversation-live.ts', 'evals/scenarios/webrtc-native-tls.ts', 'evals/scenarios/webrtc-native-tls-windows.ts', 'evals/scenarios/client-audio-windows.ts', 'evals/scenarios/webrtc-playout-windows.ts'].includes(selected ?? '') ? ['BERRY_TURN_TEST_ISSUER'] : []),
-  ...(['evals/scenarios/resend-receiving.ts', 'evals/scenarios/cloud-auth-mail.ts'].includes(selected ?? '') ? ['RESEND_API_KEY'] : [])]
+  ...(['evals/scenarios/resend-receiving.ts', 'evals/scenarios/cloud-auth-mail.ts', 'evals/scenarios/cloud-commercial-live.ts'].includes(selected ?? '') ? ['RESEND_API_KEY'] : [])]
   .flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))
 const controller = new AbortController()
 process.once('SIGINT', () => controller.abort()); process.once('SIGTERM', () => controller.abort())

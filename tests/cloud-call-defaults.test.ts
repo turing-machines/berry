@@ -69,12 +69,19 @@ async function fixture(t: TestContext, origin?: string) {
     configuration: () => channel('configuration').read(signal()) as Promise<any>}
 }
 
-test('fresh default keeps voice inert until ordinary sign-in and separate exact model and agent reviews', async t => {
+test('voice-only setup keeps voice inert until ordinary sign-in and separate exact model and agent reviews', async t => {
   readModelProfile(live)
   const peer = await accountService({models: [live], relayProfiles: [relay]})
   t.after(() => peer.close())
   peer.state.registered = true; peer.state.verified = true; peer.state.password = 'controlled-password-for-account'
-  const f = await fixture(t, peer.origin), bytes = await buildAssembly(resolve('assemblies/assistant/machine.yaml'))
+  const f = await fixture(t, peer.origin)
+  // This witness deliberately supplies voice alone. Text-account first-run
+  // readiness is qualified separately; voice still requires explicit grants.
+  const authored = parse(await readFile(resolve('assemblies/assistant/machine.yaml'), 'utf8'))
+  delete authored.models.account
+  const declaration = join(f.directory, 'voice-only.yaml')
+  await writeFile(declaration, stringify(authored))
+  const bytes = await buildAssembly(declaration)
   const inputs: Parameters<CloudGeminiLiveResource['prepare']>[0][] = []
   const prepare = CloudGeminiLiveResource.prototype.prepare
   t.mock.method(CloudGeminiLiveResource.prototype, 'prepare', function(this: CloudGeminiLiveResource, ...args: Parameters<typeof prepare>) {
@@ -146,6 +153,8 @@ test('fresh default keeps voice inert until ordinary sign-in and separate exact 
 
 test('fresh voice defaults never add selections, authority or limits to an existing predecessor machine', async t => {
   const f = await fixture(t), current = parse(await readFile(resolve('assemblies/assistant/machine.yaml'), 'utf8'))
+  // The captured predecessor predates the explicit first-account model policy.
+  delete current.models.account
   const oldLimits = {calls: 1024, steps: 3072, concurrency: 2, timeout: 86400000}
   const predecessor = {...current, limits: oldLimits,
     // machine.call.cancel is also a Builder capability; only voice-specific authority
