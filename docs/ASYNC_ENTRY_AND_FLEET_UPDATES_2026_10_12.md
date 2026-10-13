@@ -429,7 +429,28 @@ the original machine, generation and Home instance. No API or page errors and no
 inference occur. Its 1.856-second shell and 2.002-second editable-profile readings
 include actual sign-in and public network time; the deliberately delayed machine
 arrives at 7.988 seconds. This single sample is not a load or percentile result.
-The final main application release and its public acceptance remain pending.
+The subsequent final main application release and its public acceptance pass.
+Cloud source `06b9ab9` completes run `38330327542`, including both full machine
+shards, Cloud checks, shared-account qualification, all image builds, actual
+gVisor inspection and deployment. The physical witness retains both original
+database bytes and allocation identity, releases the exact reader/filesystem
+and reconstructs its receipt without another inspection. It proves the scoped
+same-image readonly boundary, not operational compatibility across Tool versions.
+
+The running API/control image is `6d60f9fb…`; the shared web image `44396df3…`
+selects parent `28cee5c8`. Public acceptance on that final image passes with no
+page/API errors: shell 1.338 s, editable profile 1.475 s, deliberately delayed
+machine 8.593 s. The draft, original machine, generation and Home survive
+connection/reload; logout succeeds and no inference is submitted. Both existing
+hosted processes retain their IDs, images, start times and restart counts through
+the full release. Protected configuration and hosted artifact selection remain
+unchanged. Local dev Cloud also answers `ready` after main integration.
+
+Operational retained-Tool qualification and durable bounded fleet cohorts remain
+unfinished. No fleet-wide upgrade or complete commercial-readiness claim follows
+from this application release. Final receipts include `final-stage-receipt.json`,
+`final-runtime-preservation.json`, `host-inspection-final.json` and
+`public-final-1/report.json` in the private evidence directory.
 
 The independently delivered desktop successor `edf01578` retains all four runtime
 files from this task's installed `75b25138` artifact byte-for-byte. This continuation
