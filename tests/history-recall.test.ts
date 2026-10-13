@@ -8,7 +8,7 @@ import {Host} from '../composition/host.ts'
 import type {Json} from '../machine/memory/value.ts'
 import {harnessSessionMachine} from './fixtures/harness-session-machine.ts'
 
-test('native history is explicitly published, searched, read and opened through compiled routines without a prompt', {timeout: 90000}, async t => {
+test('history is automatically indexed, searched, verified and continued without publication or inference', {timeout: 90000}, async t => {
   const f = await harnessSessionMachine(); t.after(f.close)
   const host = new Host(f.machine, {token: 'history-recall-test-'.repeat(3), entry: f.entry, executionId: f.id, limits: f.limits}, f.clock, [f.ui.resource])
   await host.listen(); t.after(() => host.close())
@@ -31,10 +31,10 @@ test('native history is explicitly published, searched, read and opened through 
   assert.equal(second.cursor, null); assert.equal(second.coverage.complete, true)
   assert.equal((await f.trace()).filter(item => item.method === 'session/load').length, 1, 'Paging reads the original capture without another native replay')
   assert.equal((await f.recall.inspect(AbortSignal.timeout(1000))).passages, 0, 'Reading does not publish')
-  const publication = await run('publish_history', {corpus: 'retained-index', history})
-  assert.equal(publication.published, 3); assert.equal(publication.coverage.complete, true)
-  const result = await run('search_history', {corpus: 'retained-index', query: 'strawberry'})
-  assert.equal(result.coverage, 'explicit-corpus'); assert.equal(result.hits.length, 1)
+  await f.communication.history.caughtUp()
+  const result = await run('search_history', {query: 'strawberry'})
+  assert.equal(result.hits.length, 1)
+  assert.equal((await f.recall.inspect(AbortSignal.timeout(1000))).passages, 0, 'Automatic history search never publishes a shared corpus copy')
   assert.equal(result.hits[0].text, 'The original decision is strawberry.')
   assert.deepEqual(result.hits[0].metadata.source.history, history)
   const original = await run('read_history', {history: result.hits[0].metadata.source.history, original: result.hits[0].metadata.source})
@@ -56,9 +56,6 @@ test('native history is explicitly published, searched, read and opened through 
   assert.ok(berry.items.every((item: any) => typeof item.title === 'string' && item.title.length > 0))
   assert.equal(berry.items.filter((item: any) => item.text.includes('original')).length, 2, JSON.stringify(berry))
   assert.equal(new Set(berry.items.map((item: any) => item.document)).size, berry.items.length, 'Imported transcript messages have distinct passage identities')
-  const berryPublication = await run('publish_history', {corpus: 'retained-index', history: {execution: opened.instance}})
-  const repeated = await run('publish_history', {corpus: 'retained-index', history: {execution: opened.instance}})
-  assert.equal(repeated.corpus.version, berryPublication.corpus.version, 'Unchanged original prefix is an idempotent publication')
   const unchanged = await run('read_history', {history: {execution: opened.instance}, ...berry.checkpoint})
   assert.equal(unchanged.items.length, 0)
   await f.machine.send(opened.instance, {id: 'continue-source', content: 'Keep the original decision'})
@@ -71,12 +68,15 @@ test('native history is explicitly published, searched, read and opened through 
   assert.ok(appended.items.some((item: any) => item.role === 'assistant' && item.text.includes('Continued Original project')), JSON.stringify(appended))
   const existing = await run('open_history', {history: {execution: opened.instance}})
   assert.equal(existing.instance, opened.instance)
+  await f.communication.history.caughtUp()
+  const automatic = await run('search_history', {query: 'Keep the original decision'})
+  assert.ok(automatic.hits.some((hit: any) => hit.metadata.source.history.execution === opened.instance && hit.text.includes('Keep the original decision')))
 
   const denied = await f.machine.prepare(library, f.grants.filter(name => name !== 'acp.history'))
   const deniedId = await f.machine.invoke(denied, 'read_history', {history}, {calls: 128, steps: 512, concurrency: 2, deadline: Date.now() + 30000})
   assert.notEqual((await f.machine.run(deniedId)).status, 'completed', 'A discovery grant does not grant original history')
-  const lexicalOnly = await run('search_history', {corpus: 'retained-index', query: 'absent-marker'})
-  assert.equal(lexicalOnly.hits.length, 0); assert.equal(lexicalOnly.coverage, 'explicit-corpus')
+  const lexicalOnly = await run('search_history', {query: 'absentmarkeruniquetoken'})
+  assert.equal(lexicalOnly.hits.length, 0); assert.equal(lexicalOnly.coverage.scope, 'permitted-original-history')
 })
 
 test('original message reads reject unrelated values and retained prefix paging does not absorb later messages', {timeout: 60000}, async t => {

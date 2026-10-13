@@ -1,10 +1,9 @@
 kind: library
 name: berry/history-recall
 version: "1"
-description: Read permitted original conversations, publish bounded history pages into a selected corpus, and search with exact source locators. No automatic inference or global archive claim.
+description: Search automatically maintained original history, read verified source spans and open the original conversation. Platform-owned indexing requires no publication or agent inference.
 exports:
   - read_history
-  - publish_history
   - search_history
   - open_history
 imports:

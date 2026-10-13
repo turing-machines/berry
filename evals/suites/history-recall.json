@@ -1,7 +1,7 @@
 {
-  "description": "Original conversation retrieval foundation: bounded source reads, explicit Recall copies, exact provenance, independent access and original conversation continuation.",
+  "description": "Automatic original conversation indexing: startup, incremental catchup, restart, source access, exact provenance and original conversation continuation without publication or maintenance inference.",
   "tests": [
-    "tests/history-recall.test.ts", "tests/harness-sessions.test.ts", "tests/communication.test.ts",
+    "tests/history-search.test.ts", "tests/history-recall.test.ts", "tests/harness-sessions.test.ts", "tests/communication.test.ts",
     "tests/retained-index.test.ts", "tests/recall-publication.test.ts", "tests/context-projection.test.ts",
     "tests/component-contracts.test.ts", "tests/runtime-compatibility.test.ts", "tests/agent-source-update.test.ts"
   ],

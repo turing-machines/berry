@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict'
 import {randomBytes, randomUUID} from 'node:crypto'
-import {fileURLToPath} from 'node:url'
 import {setTimeout as delay} from 'node:timers/promises'
 import type {DesktopSession} from '../windows/session.ts'
 import {buildComposition} from '../../native/build.ts'
 import {packageBundle} from '../../machine/package.ts'
-import {buildFile} from '../../composition/build.ts'
 
 export default async function run(session: DesktopSession) {
   await session.connectLocal()
@@ -29,14 +27,8 @@ export default async function(input, tools, context) {
   const instance = await api.openAgent(sourceAgent.id, signal)
   await api.send(instance, {id: randomUUID(), content: sourceText}, signal)
   await session.wait(() => api.history(instance, signal), value => value.records.some(item => (item.content as any)?.type === 'response.completed'))
-  const grants = ['machine.execution.read', 'machine.execution.inspect', 'machine.agent.open', 'machine.instance.present',
-    'machine.context.read', 'machine.catalog.read', 'retained-index.inspect', 'retained-index.page', 'retained-index.update', 'retained-index.search']
-  const library = await api.admit(await buildFile(fileURLToPath(new URL('../../bundles/recall/history/package.yaml', import.meta.url)), grants), signal)
-  const publisher = await api.prepare(library, grants, signal)
-  const publication = await api.invoke(publisher.root, 'publish_history', randomUUID(), signal, {corpus: 'retained-index', history: {execution: instance}})
-  const accepted = await session.wait(() => api.inspect(publication, signal), value => value.outcome !== null)
-  assert.equal(accepted.outcome?.status, 'completed', JSON.stringify(accepted.outcome))
-  await session.evidence.json('source', {instance, marker, sourceText, publication: accepted})
+  await session.wait(() => api.resource('observations', signal) as Promise<any>, value => value.history?.automatic && !value.history.running)
+  await session.evidence.json('source', {instance, marker, sourceText, automatic: true, publicationCalls: 0})
   const info = await api.info(signal), home = info.agents.find(agent => agent.id === info.entry || agent.title === 'Assistant')!
   assert.ok(home?.instanceId && home.available)
   await page.getByRole('button', {name: 'Home', exact: true}).click()
@@ -69,11 +61,12 @@ export default async function(input, tools, context) {
     await dock.getByRole('button', {name: 'Send', exact: true}).click()
     await expect(dock.getByText('Received: Continue the Helios launch', {exact: true})).toBeVisible({timeout: 45000})
     const final = await api.calls(home.instanceId, signal, 'instances'), usage = await api.resource('usage', signal) as any
+    assert.ok(!final.calls.some(call => call.name === 'publish_history' || call.name === 'retained-index.update'))
     const sourceInstances = (await api.instances(signal)).filter(item => item.agentId === sourceAgent.id)
     assert.equal(sourceInstances.length, 1); assert.equal(sourceInstances[0]!.id, instance)
     await session.evidence.json('home-calls', final)
     await session.evidence.json('result', {found: answer.includes(marker), searched: true, verified: true,
-      opened: final.calls.some(call => call.name === 'open_history' && call.outcome?.status === 'completed'), continued: true, sameInstance: true, usage})
+      opened: final.calls.some(call => call.name === 'open_history' && call.outcome?.status === 'completed'), continued: true, sameInstance: true, automatic: true, publicationCalls: 0, usage})
     await session.evidence.save('continued.png', await page.screenshot(), 'image/png')
   } finally {
     await session.evidence.json('final-usage', await api.resource('usage', signal))

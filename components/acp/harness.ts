@@ -99,7 +99,7 @@ export class HarnessComponent extends Component<ComponentContribution> {
         const {location: _location, bridge: _bridge, ...acp} = config
         const scope = address({location: config.location, principal: config.location.kind === 'local' ? process.getuid?.().toString() ?? host.environment.USERNAME ?? '' : config.location.principal, home: config.home, family: profile.id})
         const resource = new ACPResource(this.id, computer, acp, config.cwd, state, execution, host.clock, host.workspace, content.retain?.bind(content), {scope, sessions: this.#sessions, ...(origin ? {origin} : {})})
-        return {value: {resources: [resource], bindings: [resource.binding, resource.sessionBinding, ...(this.#sessions ? [resource.sessionsBinding] : []), ...(this.#history ? [resource.historyBinding] : [])], channels: [resource.terminalChannel]}, close: () => resource.close()}
+        return {value: {resources: [resource], ...(this.#history ? {history: resource.historySource({get: ref => content.value(ref)})} : {}), bindings: [resource.binding, resource.sessionBinding, ...(this.#sessions ? [resource.sessionsBinding] : []), ...(this.#history ? [resource.historyBinding] : [])], channels: [resource.terminalChannel]}, close: () => resource.close()}
       }
     }}
   }

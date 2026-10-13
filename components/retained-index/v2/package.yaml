@@ -1,5 +1,0 @@
-kind: component
-name: berry/retained-index
-version: "2"
-component:
-  module: ../component.ts#RetainedIndexV2

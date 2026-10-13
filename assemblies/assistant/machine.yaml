@@ -57,10 +57,7 @@ permissions:
   - machine.execution.list
   - machine.execution.inspect
   - machine.execution.read
-  - retained-index.inspect
-  - retained-index.page
-  - retained-index.update
-  - retained-index.search
+  - machine.history.search
   - machine.execution.start
   - machine.agent.open
   - machine.instance.present
@@ -166,6 +163,7 @@ capabilities:
   - machine.execution.list
   - machine.execution.inspect
   - machine.execution.read
+  - machine.history.search
   - machine.execution.start
   - machine.agent.open
   - machine.instance.present
@@ -244,8 +242,6 @@ capabilities:
   - machine.execution.observe
   - computer.inspect_directory
 packages:
-  berry/retained-index:
-    version: "3"
   berry/retained-files:
     version: "2"
   berry/vault:

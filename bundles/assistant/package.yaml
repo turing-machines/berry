@@ -17,9 +17,6 @@ imports:
   - name: read_history
     manifest: ../recall/history/package.yaml
     export: read_history
-  - name: publish_history
-    manifest: ../recall/history/package.yaml
-    export: publish_history
   - name: search_history
     manifest: ../recall/history/package.yaml
     export: search_history

@@ -50,8 +50,8 @@ export async function harnessSessionMachine(code: CodeRuntime & {close(): Promis
   const clock = new SystemClock(), files = new Files(workspace)
   const environment = Object.fromEntries(Object.entries(process.env).filter(([key, value]) => value !== undefined && ['PATH', 'SystemRoot', 'TEMP', 'TMP'].includes(key))) as Record<string, string>
   const computer = new Computer('computer', environment, clock, undefined, undefined, join(directory, 'owners'), files, [project])
-  let acp!: ACPResource, recall!: RetainedIndexResource, communication!: Communication, ui!: UIHost, listed: any, stage: 'list' | 'open' | 'publish' | 'search' | 'read' | undefined
-  const historyResults: {published?: any; found?: any; verified?: any} = {}
+  let acp!: ACPResource, recall!: RetainedIndexResource, communication!: Communication, ui!: UIHost, listed: any, stage: 'list' | 'open' | 'search' | 'read' | undefined
+  const historyResults: {found?: any; verified?: any} = {}
   const requests: GenerationInput[] = [], openings: Json[] = []
   const answer = (text: string): GenerationResult => ({status: 'completed', text, calls: [], continuation: null, usage: {}, metadata: null})
   const catalog = new ModelCatalog([new ControlledGeneration({connection: 'model', version: '1', provider: 'controlled', id: 'home',
@@ -70,7 +70,6 @@ export async function harnessSessionMachine(code: CodeRuntime & {close(): Promis
           assert.ok(listed.sources?.[0]?.items?.length, 'The native source must be readable: ' + JSON.stringify(listed))
           result = answer('Recent: Original project · Native witness · ' + process.platform + ' · ' + project)
         }
-        else if (stage === 'publish') {historyResults.published = outcome!.content; result = answer('The selected original conversation is searchable.')}
         else if (stage === 'search') {
           historyResults.found = outcome!.content
           const source = historyResults.found.hits[0].metadata.source
@@ -79,12 +78,8 @@ export async function harnessSessionMachine(code: CodeRuntime & {close(): Promis
         } else if (stage === 'read') {historyResults.verified = outcome!.content; result = answer('Verified original: ' + historyResults.verified.items[0].text)}
         else {openings.push(outcome!.content); result = answer('Selected original conversation opened.')}
         stage = undefined
-      } else if (historyFlow && JSON.stringify(input.messages).includes('Make it searchable')) {
-        const source = listed.sources[0]; stage = 'publish'
-        result = {...answer(''), status: 'tool_calls', calls: [{id: 'publish-' + requests.length, name: 'publish_history', args: {
-          corpus: 'retained-index', history: {source: source.source, agent: source.agent, session: source.items[0].session}}}]}
       } else if (historyFlow && JSON.stringify(input.messages).includes('Find the earlier decision')) {
-        stage = 'search'; result = {...answer(''), status: 'tool_calls', calls: [{id: 'search-' + requests.length, name: 'search_history', args: {corpus: 'retained-index', query: 'strawberry'}}]}
+        stage = 'search'; result = {...answer(''), status: 'tool_calls', calls: [{id: 'search-' + requests.length, name: 'search_history', args: {query: 'strawberry'}}]}
       } else if (JSON.stringify(input.messages).includes('List recent')) {
         stage = 'list'; result = {...answer(''), status: 'tool_calls', calls: [{id: 'list-' + requests.length, name: 'recent_sessions', args: {}}]}
       } else {
@@ -103,7 +98,7 @@ export async function harnessSessionMachine(code: CodeRuntime & {close(): Promis
     const access = new ComponentAccess(machine, clock, 'acp')
     acp = new ACP('acp', computer, configuration, workspace, access.state, undefined, clock, files, access.content.retain!, {scope: computer.identity, origin: access.origin})
     recall = new RetainedIndexResource('retained-index', new ComponentAccess(machine, clock, 'retained-index'), 'history', clock)
-    communication = new Communication(machine, clock, grants)
+    communication = new Communication(machine, clock, grants, undefined, () => [acp.historySource({get: ref => machine.value(ref)})])
     ui = new UIHost(machine, clock, [jsonRenderer, htmlRenderer])
     return [...catalog.bindings, ...recall.bindings, acp.sessionBinding, acp.sessionsBinding, acp.historyBinding, ...communication.bindings, ...ui.bindings, ...instanceTools(machine),
       contextTool({atCall: machine.queries.atCall.bind(machine.queries), value: machine.value.bind(machine), describeState: machine.describeState.bind(machine)}),
@@ -120,12 +115,12 @@ description: Controlled native session selection
 model: {select: {operation: generation}}
 conversation: true
 port: {input: true, output: true, limits: {messages: 256, bytes: 1048576, pending: 16}}
-tools: [recent_sessions, ${historyFlow ? 'publish_history, search_history, read_history, open_history: {output: true}' : 'open_session: {output: true}'}]
+tools: [recent_sessions, ${historyFlow ? 'search_history, read_history, open_history: {output: true}' : 'open_session: {output: true}'}]
 ---
 List and open the exact selected session through the authored routines.`
   const root = await machine.prepare(packageBundle(buildComposition([{path: 'home.md', content: homeSource}], 'home', [], grants,
     [{name: 'recent_sessions', bundle: library, export: 'recent_sessions'}, ...(historyLibrary
-      ? ['publish_history', 'search_history', 'read_history', 'open_history'].map(name => ({name, bundle: historyLibrary, export: name}))
+      ? ['search_history', 'read_history', 'open_history'].map(name => ({name, bundle: historyLibrary, export: name}))
       : [{name: 'open_session', bundle: library, export: 'open_session'}])]),
     {name: 'test/session-home', version: '1'}, {home: {entry: 'home', title: 'Home', description: 'Controlled Home'}}), grants)
   await machine.selectInstallation('home', 0, root)
@@ -133,6 +128,6 @@ List and open the exact selected session through the authored routines.`
   const limits = {calls: 256, steps: 2048, concurrency: 4, timeout: 240000}, agents = new Agents(machine, {entry, limits}, clock)
   const id = await agents.open(agents.list().find(item => item.selection?.id === 'home')!.id)
   const trace = async () => (await readFile(join(home, 'sessions.log'), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
-  return {machine, agents, entry, id, clock, limits, ui, requests, openings, trace, project, home, acp, recall, grants, historyResults,
-    close: async () => {await acp.close(); await recall.close(); await communication.observations.close(); await ui.close(); await machine.close(); await computer.close(); await files.close(); await code.close(); await rm(directory, {recursive: true, force: true})}}
+  return {machine, agents, entry, id, clock, limits, ui, requests, openings, trace, project, home, acp, recall, grants, historyResults, communication,
+    close: async () => {await communication.history.close(); await acp.close(); await recall.close(); await communication.observations.close(); await ui.close(); await machine.close(); await computer.close(); await files.close(); await code.close(); await rm(directory, {recursive: true, force: true})}}
 }

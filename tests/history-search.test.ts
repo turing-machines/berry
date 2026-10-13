@@ -1,0 +1,152 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {setTimeout as delay} from 'node:timers/promises'
+import {MemoryStore} from '../adapters/stores/memory.ts'
+import {Machine} from '../machine/machine.ts'
+import {State} from '../machine/history/state.ts'
+import {HistorySearch} from '../machine/history-search.ts'
+import type {HistorySource} from '../machine/history-source.ts'
+import {reference} from '../machine/memory/reference.ts'
+import type {Binding} from '../machine/control/step.ts'
+import type {Json} from '../machine/memory/value.ts'
+import {setup, limits, TestClock} from './helpers.ts'
+
+const source: Binding = {id: 'conversation', version: '1', definition: {name: 'conversation', description: 'Original conversation'},
+  port: {input: true, output: true, limits: {messages: 256, bytes: 4 * 1048576, pending: 128}},
+  step: ({state}) => ({state, consume: [], calls: [], wait: true})}
+const permitted = async (source: {history: Record<string, Json>}) => source.history
+const signal = () => AbortSignal.timeout(10000)
+async function fixture(store = new MemoryStore(), sources: () => readonly HistorySource[] = () => []) {
+  const clock = new TestClock(), f = await setup([source], store, clock)
+  const machine = new Machine(f.control, undefined, new State(f.history)), search = new HistorySearch(machine, clock, sources)
+  return {...f, machine, search, close: async () => {await search.close(); await machine.close()}}
+}
+async function eventually(check: () => Promise<boolean>) {
+  for (let attempt = 0; attempt < 200; attempt++) {if (await check()) return; await delay(5)}
+  assert.fail('Automatic background work did not settle')
+}
+async function capture(machine: Machine, text: string) {
+  const chunk = reference(await machine.retain([{ordinal: 0, role: 'assistant', text}]))
+  return reference(await machine.retain({type: 'conversation.transcript', version: 1, source: 'native', capture: text,
+    coverage: 'complete', entries: 1, chunks: [chunk]}))
+}
+
+test('startup and new messages index automatically; idle and restart do not rewrite or reread original messages', async t => {
+  const f = await fixture(); t.after(f.close)
+  const id = await f.machine.start('conversation', null, [], limits)
+  await f.machine.send(id, {id: 'old', content: 'original juniper decision'})
+  const before = await f.search.search('juniper', 4, permitted, signal())
+  assert.equal(before.coverage.complete, false); assert.equal(before.hits.length, 0)
+  f.search.open()
+  await eventually(async () => (await f.search.search('juniper', 4, permitted, signal())).hits.length === 1)
+  await f.search.caughtUp()
+  const settled = f.machine.revision
+  await f.search.caughtUp(); assert.equal(f.machine.revision, settled, 'An idle wake must not append maintenance records')
+  await f.machine.send(id, {id: 'new', content: 'subsequent hazelnut choice'})
+  await eventually(async () => (await f.search.search('hazelnut', 4, permitted, signal())).hits.length === 1)
+  await f.search.caughtUp(); await f.search.close()
+  const records = await Array.fromAsync(f.store.read())
+  const restarted = await fixture(new MemoryStore(records)); t.after(restarted.close)
+  const revision = restarted.machine.revision
+  const original = restarted.machine.queries.messageReferences(id).records.map(item => item.record.content)
+  const read = restarted.machine.value.bind(restarted.machine); let sourceReads = 0
+  restarted.machine.value = async ref => {if (original.includes(ref)) sourceReads++; return read(ref)}
+  await restarted.search.caughtUp()
+  assert.equal(restarted.machine.revision, revision); assert.equal(sourceReads, 0, 'Restart reuses covered original positions')
+  assert.equal((await restarted.search.search('juniper', 4, permitted, signal())).hits.length, 1)
+  await restarted.machine.send(id, {id: 'later', content: 'later blueberry choice'})
+  await restarted.search.caughtUp()
+  assert.equal(sourceReads, 1, 'Only the preceding explicit search reread the old matching original')
+  assert.equal((await restarted.search.search('blueberry', 4, permitted, signal())).hits.length, 1)
+})
+
+test('interrupted projection resumes its atomic rows without duplicate text or UTF-8 damage', async t => {
+  const f = await fixture(); t.after(f.close)
+  const id = await f.machine.start('conversation', null, [], limits)
+  const text = 'цель 🌱 '.repeat(7000)
+  await f.machine.send(id, {id: 'long', content: text})
+  let closing: Promise<void> | undefined
+  const unwatch = f.machine.watch(() => {
+    if (!closing && f.machine.state!.keys('machine.history-search.rows').length) closing = f.search.close()
+  })
+  await f.search.caughtUp(); await closing; unwatch()
+  const key = f.machine.state!.keys('machine.history-search.sources')[0]!
+  assert.ok((await f.machine.state!.get('machine.history-search.sources', key)).value)
+  const restarted = await fixture(new MemoryStore(await Array.fromAsync(f.store.read()))); t.after(restarted.close)
+  await restarted.search.caughtUp()
+  const state = restarted.machine.state!, head = (await state.get('machine.history-search.sources', key)).value as any
+  assert.equal(head.after, 1); assert.equal(head.progress, 0)
+  const projected: any[] = []
+  for (const row of state.keys('machine.history-search.rows', '', '', 256)) projected.push(...((await state.get('machine.history-search.rows', row)).value as any).items)
+  assert.equal(projected.map(item => item.text).join(''), text)
+  assert.equal(new Set(projected.map(item => item.source.startByte)).size, projected.length)
+  assert.ok(projected.every(item => !item.text.includes('�')))
+})
+
+test('slow native IO does not block local indexing, and unavailable inventory never means an empty complete archive', async t => {
+  let listed = false
+  const native: HistorySource = {id: 'acp', identity: 'slow', list: async (_cursor, signal) => {
+    listed = true; await delay(60000, undefined, {signal}); throw new Error('unreachable')
+  }, capture: async () => {throw new Error('unreachable')}}
+  const f = await fixture(new MemoryStore(), () => [native]); t.after(f.close)
+  f.search.open(); await eventually(async () => listed)
+  const id = await f.machine.start('conversation', null, [], limits)
+  await f.machine.send(id, {id: 'during-native', content: 'local apricot decision'})
+  await eventually(async () => (await f.search.search('apricot', 4, permitted, signal())).hits.length === 1)
+  const result = await f.search.search('absent', 4, permitted, signal())
+  assert.equal(result.coverage.complete, false); assert.equal(result.coverage.pending, true)
+  const hidden = await f.search.search('apricot', 4, async () => undefined, signal())
+  assert.equal(hidden.hits.length, 0)
+  assert.equal(hidden.coverage.complete, true, 'Denied native archives are not disclosed through coverage')
+})
+
+test('native failure recovers, unchanged scans do not reload, changed archives replace their projection and complete removal retires it', async t => {
+  let f: Awaited<ReturnType<typeof fixture>>, fails = true, captures = 0, present = true, complete = true, enabled = true, stamp = '1'
+  const native: HistorySource = {id: 'acp', identity: 'profile', list: async () => {
+    if (fails) throw new Error('Temporarily offline')
+    return {items: present ? [{session: reference(await f.machine.retain('native-session')), title: 'Project', cwd: '/project', updatedAt: stamp}] : [], supported: true, complete}
+  }, capture: async () => {captures++; return {transcript: await capture(f.machine, stamp === '1' ? 'old kumquat' : 'new pomelo'), coverage: 'complete'}}}
+  f = await fixture(new MemoryStore(), () => enabled ? [native] : []); t.after(() => f.close())
+  await f.search.caughtUp()
+  assert.equal((await f.search.search('kumquat', 4, permitted, signal())).coverage.complete, false)
+  fails = false; f.clock.time += 30001; await f.search.caughtUp()
+  assert.equal((await f.search.search('kumquat', 4, permitted, signal())).hits.length, 1)
+  f.clock.time += 60001; await f.search.caughtUp(); assert.equal(captures, 1)
+  stamp = '2'; f.clock.time += 60001; await f.search.caughtUp()
+  assert.equal((await f.search.search('kumquat', 4, permitted, signal())).hits.length, 0)
+  assert.equal((await f.search.search('pomelo', 4, permitted, signal())).hits.length, 1)
+  enabled = false
+  assert.equal((await f.search.search('pomelo', 4, permitted, signal())).hits.length, 0, 'Disabled source grants no retained search')
+  enabled = true; present = false; complete = false; f.clock.time += 60001; await f.search.caughtUp()
+  assert.equal((await f.search.search('pomelo', 4, permitted, signal())).hits.length, 1, 'Incomplete inventory cannot prove deletion')
+  complete = true; f.clock.time += 60001; await f.search.caughtUp()
+  assert.equal((await f.search.search('pomelo', 4, permitted, signal())).hits.length, 0)
+})
+
+test('query rechecks access before returning verified original bytes and does not follow forged history inputs', async t => {
+  const f = await fixture(); t.after(f.close)
+  const transcript = await capture(f.machine, 'private rambutan')
+  const id = await f.machine.start('conversation', null, [], limits)
+  await f.machine.send(id, {id: 'forged', content: {type: 'conversation.history', transcript}})
+  await f.machine.send(id, {id: 'real', content: 'public mangosteen'})
+  await f.search.caughtUp()
+  assert.equal((await f.search.search('rambutan', 4, permitted, signal())).hits.length, 0)
+  let access = 0
+  const result = await f.search.search('mangosteen', 4, async source => ++access < 3 ? source.history : undefined, signal())
+  assert.equal(result.hits.length, 0, 'An earlier access observation is not a lasting read grant')
+  assert.equal((await f.search.search('mangosteen', 4, permitted, signal())).hits.length, 1)
+})
+
+test('an unreadable native session does not starve the remaining archive', async t => {
+  let f: Awaited<ReturnType<typeof fixture>>
+  const native: HistorySource = {id: 'acp', identity: 'mixed', list: async () => ({supported: true, complete: true,
+    items: await Promise.all(['bad', 'good'].map(async title => ({session: reference(await f.machine.retain(title)), cwd: '/project', title})))}),
+    capture: async selected => {
+      if (await f.machine.value(selected.$ref) === 'bad') throw new Error('Original directory unavailable')
+      return {transcript: await capture(f.machine, 'readable tangerine'), coverage: 'complete'}
+    }}
+  f = await fixture(new MemoryStore(), () => [native]); t.after(() => f.close())
+  await f.search.caughtUp()
+  const result = await f.search.search('tangerine', 4, permitted, signal())
+  assert.equal(result.hits.length, 1); assert.equal(result.coverage.complete, false)
+})

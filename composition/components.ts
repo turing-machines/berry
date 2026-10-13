@@ -722,8 +722,10 @@ export class HostComponents implements MachineComponents {
         if (audio.length) held.channels.push(new RealtimeAudioChannel(hosting.services, audio, this.#clock, machine))
       }
       if (wants(communicationNames)) {
-        const communication = new Communication(machine, this.#clock, grants, configured)
+        const communication = new Communication(machine, this.#clock, grants, configured,
+          () => contributions.flatMap(({attached}) => attached?.value.history ? [attached.value.history] : []))
         attachment.own(communication.observations)
+        attachment.own(communication.history)
         for (const [key, binding] of await retainDelegatedBindings(machine, grants, values => communication.delegated(values)))
           held.retainedBindings.set(key, binding)
         bindings.push(...communication.bindings); held.channels.push(communication.resource)

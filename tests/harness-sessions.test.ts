@@ -32,6 +32,19 @@ function channel(signal: AbortSignal) {
   return {events, port}
 }
 const tool = (binding: ACPResource['sessionsBinding']): Tool => {assert.ok('tool' in binding); return binding.tool}
+
+test('automatic native reader pages retained inventory without a phantom process and recovers from a prelaunch directory refusal', {timeout: 60000}, async t => {
+  const f = await fixture(t, 64), resource = f.open(false)
+  const source = resource.historySource({get: ref => f.history.value(ref)})
+  const first = await source.list(undefined, signal())
+  assert.equal(first.items.length, 32); assert.ok(first.cursor)
+  const second = await source.list(first.cursor, signal())
+  assert.equal(second.items.length, 32); assert.equal(second.complete, true)
+  await assert.rejects(source.capture(first.items[0]!.session, signal()))
+  const retried = await source.list(undefined, signal())
+  assert.equal(retried.items.length, 32, 'A known prelaunch refusal leaves no unknown owner that blocks automatic retry')
+  assert.equal((await f.trace()).some(item => ['session/load', 'session/new', 'session/prompt'].includes(item.method)), false)
+})
 async function fixture(t: TestContext, count = 2) {
   const root = await mkdtemp(join(tmpdir(), 'berry-native-sessions-')), workspace = join(root, 'workspace'), home = join(root, 'profile'), project = join(root, 'project')
   await Promise.all([mkdir(workspace), mkdir(home), mkdir(project)])

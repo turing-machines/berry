@@ -1,3 +1,7 @@
+> Historical qualification of the earlier explicit-publication design.
+> Superseded by automatic history indexing; these original receipts remain evidence
+> for their own source and artifact, not the current automatic implementation.
+
 # Original conversation recall foundation
 
 The foundation joins existing conversation owners to the existing Recall corpus.

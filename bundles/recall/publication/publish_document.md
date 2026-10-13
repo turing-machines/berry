@@ -10,7 +10,6 @@ input:
     revision: {type: string, description: Exact source version or an explicit caller revision for a note.}
     text: {type: string, description: Complete original source text. Empty text is refused; use forget_document to remove membership.}
     origin: {type: string}
-    metadata: {type: object, additionalProperties: true, description: Publisher-declared bounded context and original source locator. Never a permission grant.}
   required: [document, revision, text]
   additionalProperties: false
 ---
@@ -26,7 +25,6 @@ export default async function (input, tools) {
     if (!text.trim()) throw new Error('A source segment contains only whitespace and cannot be represented by this profile. Nothing was published; select smaller source documents explicitly.');
     passages.push({id: input.document + ':' + startByte, text,
       ...(input.origin === undefined ? {} : {origin: input.origin}),
-      ...(input.metadata === undefined ? {} : {metadata: input.metadata}),
       provenance: {document: input.document, revision: input.revision, startByte, endByte: startByte + bytes}});
     startByte += bytes; text = ''; bytes = 0;
   };
@@ -48,7 +46,7 @@ export default async function (input, tools) {
   } while (after !== null);
   const remove = existing.filter(passage => !ids.has(passage.id)).map(passage => passage.id);
   const upsert = passages.filter(passage => !existing.some(old => old.id === passage.id && old.text === passage.text
-    && old.origin === passage.origin && JSON.stringify(old.metadata) === JSON.stringify(passage.metadata) && old.provenance.revision === passage.provenance.revision
+    && old.origin === passage.origin && old.provenance.revision === passage.provenance.revision
     && old.provenance.startByte === passage.provenance.startByte && old.provenance.endByte === passage.provenance.endByte))
     .map(passage => ({passage}));
   if (upsert.length + remove.length > corpus.limits.updatePassages)

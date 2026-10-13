@@ -1,73 +1,74 @@
 # Conversation recall
 
-`berry/history-recall@1` connects existing conversation owners and Recall. It
-does not create a project registry, another memory database, an automatic archive
-crawler or a background model loop.
+The machine automatically indexes original public conversation text while its
+host runs. Startup catches up with existing History. Invalidation catches new
+Berry messages; durable checkpoints resume interrupted work. Supported enabled
+ACP sources are scanned in the background. Neither the user nor Home publishes
+history, chooses a corpus or asks an agent to maintain the index.
 
-1. Discover an original Berry instance with `machine.execution.list`, or a native
-   `source`/`agent`/`session` choice with `recent_sessions`.
-2. `read_history` reads a permitted source without navigation or inference.
-3. `publish_history` explicitly copies one page into a selected Recall corpus.
-   Follow its cursor until null. `berry/retained-index@3` accepts the source metadata.
-4. `search_history` searches that explicit corpus. Lexical mode is the default;
-   semantic mode requires an already complete index and a granted embedding Tool.
-5. `read_history` with `history` and `original: hit.metadata.source` verifies and
-   rereads that exact original text span. It does not replay a native session.
-6. `open_history` presents the original Berry instance or opens the exact native
-   choice through its harness. The user continues in that conversation.
+`berry/history-recall@1` exposes three ordinary routines:
+
+- `search_history` searches accessible original history and returns verified text,
+  exact source locators, titles, native project directories and coverage.
+- `read_history` reads a selected permitted conversation or verifies the exact
+  original span returned by search, without navigating or prompting.
+- `open_history` presents the original Berry instance or opens the selected native
+  session through its original harness. The user continues in that conversation.
 
 ## Ownership and access
 
-History retains Berry inputs, outputs and continuations. `machine.execution.read`
-checks original conversation access on every request and returns bounded reference
-pages or a selected record's original text. It cannot follow unrelated references.
-Reading public agent activity alone does not grant conversation context.
+History remains the source of truth. `HistorySearch` is owned by the machine
+attachment through Communication. Its derived rows and atomic progress records
+use existing Content and private State namespaces. They are not copies published
+into a shared user corpus. Search checks original conversation access for every
+source and again before returning original bytes. Metadata visibility alone, a
+known hash, a result or a locator grants no read or continuation authority.
 
-The selected ACP resource owns native discovery, profile identity and capture.
-Its separate `{source}.history` capability performs `session/load` with no new
-session, prompt, MCP servers or client file/terminal callbacks. Computer validates
-the original project directory, including separately reviewed project roots.
-The resource retains immutable transcript chunks and a component State receipt
-identifying the capture and native source. Captured-page reads require that
-receipt and the current history grant. A publisher cannot forge a transcript to
-read unrelated retained Content. A native reader that cannot replay history
-reports unavailable; interruption retains partial evidence.
+Only public message text and admitted output transcripts are projected. Private
+model state, progress/control messages, arbitrary references and media are not
+traversed. Search and explicit Recall share deterministic Unicode BM25 ranking.
+This automatic path makes no inference or embedding requests and does not claim
+semantic/vector ranking. Existing explicit Recall/vector interfaces remain intact.
 
-Recall owns current corpus membership, bounded lexical/vector retrieval and its
-State comparison version. Passage metadata declares the source, role, environment,
-project directory when supplied, value identity and UTF-8 extent. It is data,
-not a grant or independent attestation. Search results cannot authorize reading
-or opening an original conversation. Exact reads recheck the source owner.
+The installed ACP resource contributes read-only inventory and capture through
+its existing owner. It retains native profile identity, original project access,
+process ownership and capture receipts. Capture uses `session/load`, denies
+permission callbacks, supplies no client filesystem/terminal/MCP capability and
+never creates or prompts a conversation. Unsupported or partial replay remains
+incomplete. Foreground operations cancel and join the owned background read.
+An unconfirmed native process cleanup remains unavailable; it is never guessed
+away or relaunched as a continuation.
 
-Publication copies text into the corpus's read scope. Revoking original-source
-access does not erase that deliberately published copy. Remove current membership
-through ordinary Recall updates; immutable accepted History remains. Use separate
-corpora when readers differ. No new inferred project hierarchy controls access.
+## Recovery, bounds and coverage
 
-## Bounds and coverage
+Each Berry pass handles eight original records per conversation. Projection
+commits at most eight 2048-byte UTF-8 spans with its original position in one
+State batch. Restart reuses covered positions; interrupted records resume from
+their committed spans. Original History is not rewritten. Unchanged idle Berry
+history writes no maintenance records and spends no inference.
 
-Reads return at most eight 2048-byte spans. Original values are read in bounded
-pages with a 1 MiB per-value allowance. Berry cursors freeze an observed message
-prefix across continuations; the completed checkpoint refreshes later appends.
-Native cursors retain one observed ACP replay; a fresh traversal captures again.
-These are text projections of retained conversation records and native replay,
-not raw protocol archives, tool-result archives or interpretations of media.
-Progress, control records, native activity and whitespace-only spans are reported
-as skipped. Native replay completeness describes that replay only.
+Local indexing proceeds independently of native IO. The platform scans native
+inventories every minute, reuses unchanged timestamps, and refreshes sources
+without timestamps after five minutes. A session failure does not starve later
+sessions. Inventory failures retry after thirty seconds. Native edits select a
+new captured projection; only a complete inventory can establish removal.
+Disabling a source immediately excludes its retained results. Existing captures
+and superseded derived rows remain immutable History evidence.
 
-Stable passage IDs make unchanged Berry prefixes and the same captured native
-pages idempotent. A fresh native capture may change provenance even when its text
-is unchanged; existing compatible vectors are retained. This is explicit
-publication, not synchronization with native edits or deletions. Corpus capacity,
-stale versions and incomplete semantic indexing refuse without fallback or
-silent eviction. An uncertain write must be inspected rather than blindly retried.
+Each search ranks at most 512 rows (4096 spans), returns at most sixteen hits and
+32 KiB of result data, and provides a cursor for further rows. Ranking is relative
+to this bounded search page. Index changes refuse a stale cursor; restart the
+query rather than combine snapshots. Coverage includes unprocessed sources,
+partial replay and failures. An empty result with incomplete coverage is not
+proof that the archive lacks a conversation. Search verifies each returned text
+and digest against the original value and exact UTF-8 extent.
 
-The standard Assistant offers these four routines and a bounded lexical corpus.
-Existing ACP and Recall releases retain their original descriptors and grants.
-Updating existing installations and conversations uses ordinary reviewed package
-and source updates; old publications do not acquire new authority.
+The host owns automatic startup/shutdown; no maintenance schedule or autonomous
+model agent is needed. Existing installations retain their exact packages and
+grants. Normal reviewed platform/source delivery activates new capabilities
+without silently upgrading accepted work.
 
-Qualification: `evals/suites/history-recall.json`. The controlled packaged journey
-includes discovery, publication, search, exact source verification, opening,
-continuation and reopening. `history-recall-live` separately tests the shipped
-Home model against a controlled earlier Berry conversation with a finite budget.
+Qualification: `evals/suites/history-recall.json` exercises automatic indexing,
+search, original verification, navigation and continuation through the packaged
+UI. `history-recall-live` separately exercises real Home against a controlled
+earlier conversation. Neither journey invokes a publication or indexing routine.

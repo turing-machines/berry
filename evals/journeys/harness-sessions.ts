@@ -22,21 +22,18 @@ export default async function run(session: DesktopSession, input?: {history?: bo
   const acp = await import(pathToFileURL(join(dirname(process.execPath), '../host/components/acp/resource.ts')).href)
   const f = await harnessSessionMachine(new packaged.JavaScript(), input?.history, computer.LocalComputerResource, workspace.Workspace, acp.ACPResource)
   const token = randomBytes(32).toString('hex'), host = new Host(f.machine, {token, entry: f.entry, executionId: f.id,
-    limits: f.limits, clientOrigin: new URL(session.page.url()).origin}, f.clock, [account, f.ui.resource])
+    limits: f.limits, clientOrigin: new URL(session.page.url()).origin}, f.clock, [account, f.ui.resource, ...(input?.history ? [f.communication.resource] : [])])
   const {page, expect} = session, errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
   try {
     await session.connectRemote({url: await host.listen(), token, sameHost: true})
+    if (input?.history) await session.wait(() => f.communication.history.search('strawberry', 1, async source => source.history, session.signal), result => result.hits.length === 1)
     const main = page.locator('#workspace-main').first(), composer = main.getByRole('textbox', {name: 'Message', exact: true})
     const send = async (text: string) => {await composer.fill(text); await main.getByRole('button', {name: 'Send', exact: true}).click()}
     await send('List recent')
     await expect(main.getByText('Recent: Original project', {exact: false})).toBeVisible({timeout: 45000})
-    assert.equal((await f.trace()).some(item => ['session/new', 'session/load', 'session/prompt'].includes(item.method)), false)
+    assert.equal((await f.trace()).some(item => ['session/new', 'session/prompt', ...(!input?.history ? ['session/load'] : [])].includes(item.method)), false)
     if (input?.history) {
-      await send('Make it searchable')
-      await expect(main.getByText('The selected original conversation is searchable.', {exact: true})).toBeVisible({timeout: 45000})
-      assert.equal(f.historyResults.published?.coverage.complete, true)
-      assert.equal(f.historyResults.published?.published, 3)
       await send('Find the earlier decision')
       await expect(main.getByText('Verified original: The original decision is strawberry.', {exact: true})).toBeVisible({timeout: 45000})
       assert.equal(f.historyResults.verified?.items[0].text, f.historyResults.found?.hits[0].text)
@@ -75,7 +72,7 @@ export default async function run(session: DesktopSession, input?: {history?: bo
     await session.evidence.json('native-trace', trace)
     await session.evidence.json('result', {sameInstance: true, imported: true, native: prompts[0].params.sessionId,
       prompts: prompts.length, created: 0, openings: f.openings.length, errors,
-      ...(input?.history ? {published: f.historyResults.published.published, verified: f.historyResults.verified.items[0].text === f.historyResults.found.hits[0].text} : {})})
+      ...(input?.history ? {automatic: true, publicationCalls: 0, verified: f.historyResults.verified.items[0].text === f.historyResults.found.hits[0].text} : {})})
   } finally {
     try {
       await session.evidence.json('controlled-model-requests', f.requests)

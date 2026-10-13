@@ -31,7 +31,7 @@ export class ACPComponent extends Component<ComponentContribution> {
     return {bind: ({state, content, origin}) => {
       const scope = address({platform: this.#configuration.runtime.candidate.platform, home: this.#configuration.home, profile: this.#configuration.runtime.candidate.profile})
       const resource = new ACPResource(this.id, computer, this.#configuration, this.#workspace, state, undefined, this.#host.clock, this.#host.workspace, content.retain?.bind(content), {scope, sessions: this.#sessions, ...(origin ? {origin} : {})})
-      return {value: {resources: [resource], bindings: [resource.binding, resource.sessionBinding, ...(this.#sessions ? [resource.sessionsBinding] : []), ...(this.#history ? [resource.historyBinding] : [])], channels: [resource.terminalChannel]}, close: () => resource.close()}
+      return {value: {resources: [resource], ...(this.#history ? {history: resource.historySource({get: ref => content.value(ref)})} : {}), bindings: [resource.binding, resource.sessionBinding, ...(this.#sessions ? [resource.sessionsBinding] : []), ...(this.#history ? [resource.historyBinding] : [])], channels: [resource.terminalChannel]}, close: () => resource.close()}
     }}
   }
 }
