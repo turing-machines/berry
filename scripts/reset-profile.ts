@@ -86,7 +86,7 @@ const open = async () => {
   host = new Host(machine, {entry: assembly.entry, limits: assembly.limits, entrySelection: assembly.entrySelection,
     token: randomBytes(32).toString('hex')},
     new SystemClock(), () => components!.channels(machine), () => reset.request(machine.id, machine.generation),
-    () => reset.capture(machine), logging.log)
+    () => reset.capture(machine), logging.log, () => components!.release(machine))
   await host.listen(0)
 }
 try {
