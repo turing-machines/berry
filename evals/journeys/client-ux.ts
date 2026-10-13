@@ -122,17 +122,26 @@ export default async function run(session: DesktopSession) {
     const list = page.locator('[data-testid="conversation-history"]:visible')
     const rows = await page.locator('[data-testid="conversation-message"]:visible').count()
     assert.ok(rows < 150, `Expected virtualization, rendered ${rows} rows`)
-    await list.hover(); await page.mouse.wheel(0, -100000)
+    let readingSettlement = 0
+    const settleReading = async () => {
+      let previous = NaN, stable = 0
+      const samples: number[] = []
+      try {await expect.poll(async () => {
+        const top = await list.evaluate(node => node.scrollTop)
+        samples.push(top); stable = Math.abs(top - previous) < 1 ? stable + 1 : 0; previous = top
+        return stable
+      }, {timeout: 15000, intervals: [100]}).toBeGreaterThanOrEqual(4)}
+      finally {await session.evidence.json('reading-settlement-' + ++readingSettlement, samples)}
+    }
+    await list.hover(); await page.mouse.wheel(0, -100000); await settleReading()
     const earlier = page.getByRole('button', {name: 'Earlier messages', exact: true})
     await earlier.scrollIntoViewIfNeeded()
     const previousFirst = Number(await page.locator('[data-testid="conversation-message"]:visible').first().getAttribute('data-position'))
     await earlier.click()
     await expect(earlier).toBeEnabled()
-    await list.hover(); await page.mouse.wheel(0, -100000)
+    await list.hover(); await page.mouse.wheel(0, -100000); await settleReading()
     await expect.poll(async () => Number(await page.locator('[data-testid="conversation-message"]:visible').first().getAttribute('data-position'))).toBeLessThan(previousFirst)
-    await page.mouse.wheel(0, 900)
-    let lastScroll = -1, stableScroll = 0
-    await expect.poll(async () => {const y = await list.evaluate(node => node.scrollTop); stableScroll = y === lastScroll ? stableScroll + 1 : 0; lastScroll = y; return stableScroll >= 3}).toBe(true)
+    await page.mouse.wheel(0, 900); await settleReading()
     const anchor = await page.locator('[data-testid="conversation-message"]:visible').evaluateAll(nodes => {
       const list = document.querySelector('[data-testid="conversation-history"]')!, top = list.getBoundingClientRect().top
       const node = nodes.find(node => node.getBoundingClientRect().bottom > top + 2)!
@@ -186,6 +195,7 @@ export default async function run(session: DesktopSession) {
     await bottom()
     await list.hover(); await page.mouse.wheel(0, -700)
     await expect(page.getByRole('button', {name: 'Latest messages', exact: true})).toBeVisible()
+    await settleReading()
     const readingTop = await list.evaluate(node => node.scrollTop)
     const tail = await api.history(f.long, session.signal)
     await api.send(tail.execution.id, {id: 'external-input', content: 'An update while reading'}, session.signal)

@@ -15,7 +15,7 @@ import {configurationInput} from '../machine/context/configuration.ts'
 import type { RoutineDefinition, ModelRoutineDefinition } from './definition.ts'
 import {Compaction, compactUntil, summaryInput, prepareFragment} from '../machine/context/compaction.ts'
 import type { Message } from '../machine/ports/port.ts'
-import { contentTools, contentMessages, modelToolName, modelTools, retainContent, retainContentResult, type ContentBindings, type Dependency } from './content.ts'
+import { contentTools, contentMessages, catalogTools, modelToolName, modelTools, retainContent, retainContentResult, type ContentBindings, type Dependency } from './content.ts'
 import { generationFeedbackPolicy } from './retry.ts'
 import { ModelConstraintError } from '../machine/models/constraints.ts'
 import type { InstructionTemplate } from './template.ts'
@@ -284,7 +284,10 @@ export class ModelRoutine {
     if (!('generation' in this.#model)) throw new Error('Model routine does not use generation')
     if (state.pending !== null) throw new Error('Cannot compile context with pending tools')
     const {configuration, configurationTools, toolChoice, repairs, ...next} = state
-    state = {...next, ...(this.#content?.catalogs ? {catalogs: immutable(this.#content.catalogs(runtime.permissions ?? this.permissions))} : {})}
+    const permissions = runtime.permissions ?? this.permissions
+    state = {...next, ...(this.#content?.catalogs ? {catalogs: immutable(catalogTools(
+      this.#content.catalogs(permissions, this.#source.port?.output === true),
+      this.#offered(new Context(state.context), permissions)))} : {})}
     const before = new Context(state.context)
     const context = this.#context ? before.select(this.#context.select(before)) : before
     if (this.#template && (!state.rendered || this.#template.definition.dynamic)) {
@@ -455,14 +458,15 @@ export class ModelRoutine {
       ...(observation === undefined ? {} : { observation }) }, consume,
       ...(messages.length ? { consumeMessages: messages.map(message => message.id) } : {}),
       calls: [{ target: model.descriptor.connection,
-        ...(this.#streams(model) ? { output: true } : {}),
+        ...(this.#streams(model) && (toolChoice === 'none' || selected.tools.length === 0) ? { output: true } : {}),
         args, permissions: [] }] }
   }
 
   // Only a routine whose final answer is text for a reader streams that text to
   // its output port. A structured final value is data for the next position or
-  // caller; streaming it, or publishing a rejected attempt at it, would present
-  // a report as prose. Commentary beside tool calls is published once complete.
+  // caller. A request that can choose Tools has no known public answer yet:
+  // retain its stream at the inference call, then publish only its completed
+  // answer. Tool-decision prose belongs to that original call and Context.
   #streams(model: TextModelBinding): boolean {
     return !!this.#source.port?.output && model.descriptor.interaction === 'stream' && this.#source.definition.output === undefined
   }
@@ -663,7 +667,7 @@ export class ModelRoutine {
         const next = this.#request({...saved, feedback: (saved.feedback ?? 0) + 1,
           notifications: [], queued: [...(saved.notifications ?? []), ...(saved.queued ?? [])],
           messages: [...saved.messages, feedback]}, consume, input, messages, runtime)
-        return {...next, ...(this.#streams(model) && response.text.trim() ? {updates: [{kind: 'message',
+        return {...next, ...(calls.at(-1)?.output && response.text.trim() ? {updates: [{kind: 'message',
           content: {type: 'response.completed', response: {id: received.id, content: response.text}}}]} : {})}
       }
       if (response.status !== 'tool_calls') {
@@ -711,7 +715,9 @@ export class ModelRoutine {
             ...(this.#source.port?.output && (this.#source.conversation || typeof value === 'string') ? {updates: [{ kind: 'message' as const,
               content: { type: 'response.completed', response: { id: received.id, content: value } } }]} : {}) }
         }
-        return finish({ status: 'completed', content: value })
+        return {...finish({ status: 'completed', content: value }),
+          ...(this.#source.port?.output && typeof value === 'string' ? {updates: [{kind: 'message',
+            content: {type: 'response.completed', response: {id: received.id, content: value}}}]} : {})}
       }
       const offered = this.#offered(new Context(saved.context), permissions, saved.catalogs)
       // A batch larger than the allowance would be refused whole by Control and
@@ -730,12 +736,9 @@ export class ModelRoutine {
         return finish({status: 'failed', content: 'Model requested a tool that is not allowed for this response'})
       const {feedback, ...accepted} = saved
       const next: State = { ...accepted, phase: 'tools', messages: [], pending: bounded }
-      const updates = this.#source.port?.output && response.text.trim()
-        ? [{ kind: 'message' as const, content: { type: 'response.completed', response: { id: received.id, content: response.text } } }] : []
       if (!executable.length) {
         const context = new Context(saved.context).append(admittedTurn(next.pending!, calls))
-        return { ...this.#request({ ...next, pending: null, context: context.state }, consume, input, messages, runtime),
-          ...(updates.length ? { updates } : {}) }
+        return this.#request({ ...next, pending: null, context: context.state }, consume, input, messages, runtime)
       }
       return { state: next, consume, again: true, calls: executable.map(call => {
         const binding = offered.get(call.name)!
@@ -744,7 +747,7 @@ export class ModelRoutine {
           ...(binding.output ? {output: true} : {}),
           ...(binding.limits ? {limits: binding.limits} : {}),
           ...(call.args === undefined ? {} : { args: call.args }) }
-      }), ...(updates.length ? { updates } : {}) }
+      }) }
     }
     throw new Error('Invalid routine phase')
   }

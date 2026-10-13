@@ -2,8 +2,8 @@ import {MCPClient} from '../../adapters/mcp/client.ts'
 import {randomUUID} from 'node:crypto'
 import {AsyncLocalStorage} from 'node:async_hooks'
 import {setTimeout as delay} from 'node:timers/promises'
-import {StreamableHTTPClientTransport, ProtocolError, SdkError, SdkErrorCode, type Tool as MCPTool} from '@modelcontextprotocol/client'
-import {CallToolResultSchema} from '@modelcontextprotocol/core'
+import {StreamableHTTPClientTransport, ProtocolError, SdkError, SdkErrorCode, type Tool as MCPTool, type Task} from '@modelcontextprotocol/client'
+import {CallToolResultSchema, CreateTaskResultSchema, GetTaskResultSchema, ResultSchema} from '@modelcontextprotocol/core'
 import type {ToolDefinition} from '../../machine/control/tool-definition.ts'
 import {documentValidator} from '../../machine/control/schema-document.ts'
 import {address, encode, immutable, type Json} from '../../machine/memory/value.ts'
@@ -13,14 +13,17 @@ import type {SecretResolver} from '../../machine/secrets.ts'
 import {SecretGuard} from '../../adapters/secrets/environment.ts'
 import type {ServiceIOUse} from '../../machine/services.ts'
 import {ProcessTransport} from './transport.ts'
-import {mcpResultContent} from '../../adapters/mcp/content.ts'
-import {retainFile} from '../../machine/files.ts'
-import type {Part} from '../../machine/ports/content.ts'
 import {mcpConfiguration, type MCPConfiguration} from './configuration.ts'
 import {Resource, type ResourceInterface} from '../../machine/resource.ts'
 import type {OAuthClient} from '../../adapters/oauth/client.ts'
+import type {MCPContinuation} from './operation.ts'
 
 export class MCPUncertain extends Error {}
+export function mcpModelVisible(tool: MCPTool): boolean {
+  const ui = tool._meta?.ui
+  if (!isObject(ui) || ui.visibility === undefined) return true
+  return Array.isArray(ui.visibility) && ui.visibility.every(value => value === 'model' || value === 'app') && ui.visibility.includes('model')
+}
 export function mcpToolDefinition(tool: MCPTool): ToolDefinition {
   return {name: tool.name, title: (tool.title ?? tool.name).slice(0, 256),
     description: tool.description ?? tool.name, input: {type: 'object', document: encode(tool.inputSchema)}, output: {type: 'object'}}
@@ -53,7 +56,6 @@ export class MCPConnectionResource extends Resource {
   readonly #process: ((signal: AbortSignal) => Promise<ServiceIOUse>) | undefined
   readonly #secrets: SecretResolver
   readonly #send: typeof fetch
-  readonly #retain: (value: Json) => Promise<string>
   readonly #credentials = new Map<string, string>()
   readonly #authorization: OAuthClient | undefined
   readonly #reconnect: boolean
@@ -72,11 +74,10 @@ export class MCPConnectionResource extends Resource {
   #opening: Promise<this> | undefined
   #closing: Promise<void> | undefined
   readonly #lifetime = new AbortController()
-  constructor(component: string, id: string, configuration: MCPConfiguration, process: ((signal: AbortSignal) => Promise<ServiceIOUse>) | undefined, secrets: SecretResolver, send: typeof fetch, retain: (value: Json) => Promise<string>, authorization?: OAuthClient, recovery?: Readonly<{reconnect: boolean}>) {
+  constructor(component: string, id: string, configuration: MCPConfiguration, process: ((signal: AbortSignal) => Promise<ServiceIOUse>) | undefined, secrets: SecretResolver, send: typeof fetch, authorization?: OAuthClient, recovery?: Readonly<{reconnect: boolean}>) {
     super(component, id, randomUUID())
     this.configuration = mcpConfiguration(configuration, true)
     this.#process = process; this.#secrets = secrets; this.#send = send
-    this.#retain = retain
     this.#authorization = authorization
     this.#reconnect = recovery?.reconnect === true
     this.#client.setNotificationHandler('notifications/tools/list_changed', () => {this.invalidate(); this.#refresh()})
@@ -228,7 +229,7 @@ export class MCPConnectionResource extends Resource {
   }
 
   async call(input: {tool: string; catalog: string; arguments: Record<string, Json>}, signal: AbortSignal,
-    dispatch?: () => Promise<void>, readOnly = false, admission = signal, definition?: ToolDefinition): Promise<ToolResult> {
+    dispatch?: () => Promise<void>, readOnly = false, admission = signal, definition?: ToolDefinition, continuation?: MCPContinuation): Promise<ToolResult> {
     let catalog: MCPCatalog
     try {catalog = await this.discover(signal)}
     catch (error) {
@@ -240,7 +241,7 @@ export class MCPConnectionResource extends Resource {
     if (!input.tool || !input.catalog || input.arguments === undefined) return this.#refuse('The selected MCP contract is incomplete')
     if (input.catalog !== catalog.contracts[input.tool]) return this.#refuse('MCP catalog changed; no Tool was dispatched. Select the current operation through load_tool before a new call.')
     const selected = catalog.tools.find(tool => tool.name === input.tool)
-    if (!selected || !this.#allowed(selected.name)) return this.#refuse('MCP Tool is outside this server grant; no Tool was dispatched')
+    if (!selected || !this.#allowed(selected.name) || !mcpModelVisible(selected)) return this.#refuse('MCP Tool is outside this server grant or agent visibility; no Tool was dispatched')
     // The exact selection above owns the upstream name and schema. A recorded
     // callable label is presentation, never a second operation address.
     if (definition && address(definition) !== address({...mcpToolDefinition(selected), name: definition.name})) return this.#refuse('Selected MCP definition does not match its original contract; no Tool was dispatched')
@@ -255,45 +256,71 @@ export class MCPConnectionResource extends Resource {
     let output: ReturnType<typeof documentValidator> | undefined
     try {if (selected.outputSchema) output = documentValidator(encode(selected.outputSchema))}
     catch {return this.#refuse('MCP output schema is unsupported; no Tool was dispatched')}
-    if (selected.execution?.taskSupport === 'required') return this.#refuse('This MCP Tool requires task execution, which is not supported by the finite call contract')
+    const tasks = selected.execution?.taskSupport !== undefined && selected.execution.taskSupport !== 'forbidden'
+      && !!this.#client.getServerCapabilities()?.tasks?.requests?.tools?.call
+    if (selected.execution?.taskSupport === 'required' && (!tasks || !continuation))
+      return this.#refuse('This MCP Tool requires negotiated task support and durable task receipt retention; no Tool was dispatched')
     signal = AbortSignal.any([signal, this.#lifetime.signal])
     signal.throwIfAborted()
     try {await this.#authorize(false, signal)}
     catch (error) {return this.#refuse((error instanceof Error ? error.message : 'MCP credential is unavailable') + '; no Tool was dispatched')}
+    let task = continuation?.task
     try {
-      await dispatch?.()
-      // The original contract was checked above. Keep one output validator and
-      // preserve invalid replies; the SDK still owns x-mcp-header projection.
-      const {outputSchema: _outputSchema, ...wireDefinition} = selected
-      const result = immutable(await this.#requests.run(signal, () => this.#client.callTool({name: selected.name, arguments: argument},
-        {toolDefinition: wireDefinition, signal, timeout: 60000, maxTotalTimeout: 60000, allowInputRequired: true}))) as Json
+      const options = {signal, timeout: 60000, maxTotalTimeout: 60000}
+      const result = immutable(await this.#requests.run(signal, async () => {
+        if (!task) {
+          await dispatch?.()
+          if (!tasks || !continuation) {
+            // Keep SDK parameter headers and exact-definition refusal without
+            // duplicate output validation or replacement-catalog retries.
+            const {outputSchema: _outputSchema, ...wireDefinition} = selected
+            return this.#client.callTool({name: selected.name, arguments: argument},
+              {toolDefinition: wireDefinition, ...options, allowInputRequired: true})
+          }
+          const receipt = await this.#client.request({method: 'tools/call', params: {name: selected.name, arguments: argument, task: {}}}, CreateTaskResultSchema, options)
+          task = receipt.task
+          await continuation.accept(task)
+        }
+        return this.#taskResult(task, signal)
+      })) as Json
       const data = result as {isError?: boolean; structuredContent?: Json}
       const parsed = CallToolResultSchema.safeParse(result)
-      let invalid = (result as {resultType?: string}).resultType === 'input_required'
+      const invalid = (result as {resultType?: string}).resultType === 'input_required'
         ? 'The peer requested a continuation. This connection declares no interactive client capabilities; its original response is retained and no continuation or Tool replay was sent.'
         : !parsed.success ? parsed.error.message : data.isError ? null : output?.(data.structuredContent)
-      let parts: readonly Part[] = []
-      try {if (parsed.success) parts = mcpResultContent(parsed.data).parts}
-      catch (error) {invalid = error instanceof Error ? error.message : 'Invalid MCP content'}
-      // The exact received result is ordinary retained Content, including private
-      // metadata and malformed output. Models receive actual media parts and a
-      // file observation, never the same base64 repeated as JSON prose.
-      const retained = await retainFile(this.#retain, (async function* () {yield Buffer.from(JSON.stringify(result))})(),
-        {mediaType: 'application/json', filename: 'mcp-result.json'})
-      const {content: _content, _meta: _meta, requestState: _requestState, ...visible} = result as Record<string, Json>
-      return {isError: data.isError === true || !!invalid, content: {parts: [{text: JSON.stringify({server: server.id, catalog: input.catalog, tool: selected.name,
-        result: visible, ...(invalid ? {validation: {error: invalid, effects: 'The server replied. Its result failed validation; do not replay the Tool.'}} : {})})},
-        ...parts, {file: retained.file, mediaType: retained.manifest.mediaType, filename: retained.manifest.filename, bytes: retained.manifest.bytes}]}}
+      // The operation owner retains this exact decoded reply before the shared
+      // Content presenter projects model parts and independently admitted output.
+      return {isError: data.isError === true || !!invalid, content: {server: server.id, catalog: input.catalog, tool: selected.name,
+        result, ...(invalid ? {validation: {error: invalid, effects: 'The server replied. Its result failed validation; do not replay the Tool.'}} : {})}}
+
     } catch (error) {
-      if (readOnly) {
+      if (readOnly || task) {
         const retry = await this.failure(error, signal, admission)
-        if (retry) return retry
+        if (retry) return task ? {...retry, retry: {...retry.retry!, mode: 'recover'}} : retry
       }
       if (error instanceof ProtocolError)
         return {isError: true, content: {parts: [{text: JSON.stringify({server: server.id, catalog: input.catalog, tool: selected.name,
           error: {code: error.code, message: error.message, ...(error.data === undefined ? {} : {data: error.data})},
           effects: 'The server returned a protocol error. This does not prove absence of side effects; no automatic replay was attempted.'})}]}}
       throw new MCPUncertain('MCP reply was not obtained after dispatch; effects may have occurred. Inspect the external system before an owner reconciles this call. No automatic replay was attempted.')
+    }
+  }
+  async #taskResult(receipt: Task, signal: AbortSignal): Promise<Json> {
+    const options = {signal, timeout: 60000, maxTotalTimeout: 60000}
+    let task = receipt
+    // The SDK's stream helper drops failed-task results and its poll sleep is
+    // not abortable. Use its protocol methods, retaining every terminal result.
+    for (;;) {
+      signal.throwIfAborted()
+      if (['completed', 'failed', 'cancelled', 'input_required'].includes(task.status))
+        return await this.#client.request({method: 'tasks/result', params: {taskId: task.taskId}}, ResultSchema, options) as Json
+      const interval = task.pollInterval ?? 1000
+      if (!Number.isSafeInteger(interval) || interval < 0 || interval > 2147483647)
+        throw new Error('MCP task poll interval is outside the supported finite timer range')
+      await delay(interval, undefined, {signal})
+      const next = await this.#client.request({method: 'tasks/get', params: {taskId: task.taskId}}, GetTaskResultSchema, options)
+      if (next.taskId !== receipt.taskId) throw new Error('MCP task status changed the original task identity')
+      task = next
     }
   }
   async failure(error: unknown, signal: AbortSignal, admission = signal): Promise<ToolResult | undefined> {

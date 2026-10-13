@@ -108,7 +108,7 @@ test('completed model output selects its captured catalog and cannot acquire the
 })
 
 test('a provisional old response selects an inert preview of its exact renderer',async t=>{
-  const f=await uiResponseFixture({paused:true});t.after(f.close)
+  const f=await uiResponseFixture({paused:true,answerOnly:true});t.after(f.close)
   const id=await f.start(),running=f.machine.run(id);await f.ready
   for await(const page of f.machine.subscribe(id,{signal:signal()}))if(page.records.some(item=>typeof item.content==='string'))break
   const ui=new UIHost(f.machine,f.clock,[createJsonRenderer(createCatalog(changed()))],[[jsonRenderer]]);t.after(()=>ui.close())

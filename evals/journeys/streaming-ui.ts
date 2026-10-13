@@ -20,7 +20,7 @@ export default async function run(session:DesktopSession){
     {mediaType:'image/png',filename:'pixel.png',raw:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg=='},
     {mediaType:'text/plain',filename:'note.txt',raw:'bm90ZQ=='},
   ]})+'\n```\n'
-  const f=await uiResponseFixture({chunks:[prefix,inlineChunks[0]!.slice(prose.length),inlineChunks[1]!],paused:true,timeoutMs:120000,conversation:true}),id=await f.start(),running=f.machine.run(id)
+  const f=await uiResponseFixture({chunks:[prefix,inlineChunks[0]!.slice(prose.length),inlineChunks[1]!],paused:true,answerOnly:true,timeoutMs:120000,conversation:true}),id=await f.start(),running=f.machine.run(id)
   const peer=await accountService()
   Object.assign(peer.state,{registered:true,verified:true,password:'controlled-streaming-password',name:'Streaming evaluator'})
   const vault=new SecretVault('vault',join(session.profile,'streaming-vault')),secrets=new Secrets(f.machine.state!,vault.storeIdentity)

@@ -1,23 +1,6 @@
 import type {CallToolResult, ContentBlock} from '@modelcontextprotocol/client'
-import {readContent, type Content, type Part} from '../../machine/ports/content.ts'
+import {readContent} from '../../machine/ports/content.ts'
 import type {Outcome} from '../../machine/control/call.ts'
-
-// Foreign links remain observations. Translating a result never fetches a URL,
-// reads a machine file, or treats an embedded resource as a new grant.
-export function mcpResultContent(result: CallToolResult): Content {
-  const parts: Part[] = result.content.map(block => {
-    switch (block.type) {
-      case 'text': return {text: block.text}
-      case 'image': case 'audio': return {mediaType: block.mimeType, raw: block.data}
-      case 'resource': return 'text' in block.resource ? {text: block.resource.text}
-        : {mediaType: block.resource.mimeType ?? 'application/octet-stream', raw: block.resource.blob}
-      case 'resource_link': return {text: JSON.stringify(block)}
-    }
-  })
-  const content = {parts}
-  if (parts.length) readContent(content)
-  return content
-}
 
 export function mcpOutcome(outcome: Outcome): CallToolResult {
   const native = readContent(outcome.content)

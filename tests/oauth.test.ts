@@ -147,7 +147,7 @@ async function fixture(t: TestContext, publicResult = false, metadata: 'well-kno
     holdExchange: (gate: Promise<void>) => {exchangeGate = gate},
     resourceFor: (client: OAuthClient) => new MCPConnectionResource('fixture', 'remote', {id: 'remote', transport: 'http', url: resource,
       tools: ['effect'], authorization: {secret: credential, issuer: origin, scopes: ['read']}}, undefined,
-      {version: 'no-static-credentials', async use() {throw new Error('OAuth cannot fall back to static credentials')}}, fetch, value => machine.retain(value), client)}
+      {version: 'no-static-credentials', async use() {throw new Error('OAuth cannot fall back to static credentials')}}, fetch, client)}
 }
 
 test('OAuth login retains the selected custody before queueing', async t => {

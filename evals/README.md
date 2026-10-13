@@ -232,9 +232,18 @@ finite budget and retains failed model behavior rather than retrying it invisibl
 `mcp-model-live.ts` runs the shipped Assistant or an independent nested Code/Model
 workflow with the configured live model. Input requires `budgetUSD` up to `"2"`;
 `nested:true` selects the independent workflow, and `preflight:true` uses no model.
-Only OpenRouter is live: the MCP peer uses captured public Higgsfield schemas and
-controlled delayed job results. It checks direct operation admission, one effect,
-unchanged-status silence, retained attachment parsing and receipt-only waits.
+Only OpenRouter is live: the MCP peer uses the full 39-operation public Tool
+selection retained in the 2026-10-13 trace, staggered preparation replies and
+controlled delayed job results. `protocol:"tasks"` selects an unrelated server
+with one standard task-augmented Tool. It checks direct operation admission, one
+effect, no duplicate metadata calls, unchanged-status silence, original Port
+attachments and batch joins. The task profile also bounds model calls independently
+of protocol polls. The nested workflow forwards its declared output Port.
+Grading reads the root Port's public answers and the admitted inference output
+connections: internal Tool-decision prose remains original evidence, but must not
+be published or streamed as a user answer. Explicit Tool publications remain
+connected. Ordinary and nested cases allow at most seven model decisions; Tasks
+allows three. The fixture verifies its complete protocol path before paid dispatch.
 This qualifies model decisions, not real provider availability or generated media.
 Original failed trials remain evidence when instructions or grading change.
 

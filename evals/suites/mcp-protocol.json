@@ -19,6 +19,7 @@
     "tests/mcp-protocol.test.ts",
     "tests/mcp-recovery.test.ts",
     "tests/mcp-schema.test.ts",
+    "tests/mcp-tasks.test.ts",
     "tests/mcp.test.ts",
     "tests/message-content.test.ts",
     "tests/oauth-discovery.test.ts",

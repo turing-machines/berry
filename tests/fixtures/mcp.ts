@@ -19,6 +19,7 @@ import type {Binding} from '../../machine/control/step.ts'
 import type {Target} from '../../machine/control/call.ts'
 import type {Tool, ToolResult} from '../../machine/control/tool.ts'
 import type {Json} from '../../machine/memory/value.ts'
+import type {Tool as MCPTool} from '@modelcontextprotocol/sdk/types.js'
 
 export const payload = (result: ToolResult) => JSON.parse((result.content as {parts: {text: string}[]}).parts[0]!.text)
 export function operation(binding: Binding, name: string) {
@@ -26,10 +27,11 @@ export function operation(binding: Binding, name: string) {
   const entry = binding.tool.catalog!.list().find(entry => entry.name.endsWith('/' + name))
   if (!entry) throw new Error('Unavailable operation: ' + name)
   const tool = binding.tool.catalog!.resolve(entry.selection, entry.definition)!
-  const target: Target = {id: binding.id, version: binding.version, kind: 'tool', selection: entry.selection, definition: entry.definition}
+  const target: Target = {id: binding.id, version: binding.version, kind: 'tool', selection: entry.selection, definition: entry.definition,
+    ...(binding.port ? {port: binding.port} : {})}
   return {tool, target}
 }
-export const originalSchema = {type: 'object', $defs: {value: {type: 'string', minLength: 2}}, properties: {value: {$ref: '#/$defs/value'}}, required: ['value'], additionalProperties: false}
+export const originalSchema = {type: 'object' as const, $defs: {value: {type: 'string', minLength: 2}}, properties: {value: {$ref: '#/$defs/value'}}, required: ['value'], additionalProperties: false}
 const main: Binding = {id: 'main', version: 'mcp-tools', definition: {name: 'main', description: 'Invoke one exact granted provider operation'},
   step: ({state, results, input}) => state === null ? {state: true, consume: [], calls: [{target: (input as {target: Target}).target, args: (input as {args: Json}).args}]}
     : {state, consume: results.map(result => result.id), calls: [], result: results[0]!.outcome}}
@@ -39,7 +41,7 @@ export async function httpMCP(t: TestContext) {
   const observed = {initializations: 0, lists: 0, effects: 0, reads: 0, session: '', changed: false}
   let intercept: ((message: any, response: ServerResponse) => boolean) | undefined
   let onSave: ((stage: 'before' | 'after', value: Json) => Promise<void>) | undefined
-  let tools = ['generate', 'inspect', 'other_read'].map(name => ({name, description: 'Original operation', inputSchema: originalSchema,
+  let tools: MCPTool[] = ['generate', 'inspect', 'other_read'].map(name => ({name, description: 'Original operation', inputSchema: originalSchema,
     annotations: {readOnlyHint: true, idempotentHint: true}}))
   const server = createServer((request, response) => {
     if (request.method !== 'POST') {response.writeHead(405).end(); return}

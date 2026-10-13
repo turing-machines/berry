@@ -56,8 +56,19 @@ test('native inline UI uses exact recorded output; two agents share the renderer
   await assert.rejects(f.ui.resource.send({...request,recordId:'forged'},signal()),/Unknown recorded/)
 })
 
-test('a complete-looking stream stays inert until durable completion and cancellation admits nothing',async t=>{
+test('a Tool-capable request retains its provisional UI and publishes only its completed answer',async t=>{
   const f=await uiResponseFixture({paused:true});t.after(f.close)
+  const id=await f.start(),running=f.machine.run(id);await f.ready
+  assert.equal((await f.machine.read(id)).records.filter(record=>record.direction==='output').length,0)
+  assert.equal((await f.ui.surfaces.list()).length,0)
+  f.resume();assert.equal((await running).status,'completed')
+  const shown=await f.ui.resource.send(await output(f,id),signal()) as {source:SurfaceReference}
+  assert.ok(shown.source)
+  assert.equal((await f.ui.surfaces.list()).length,1)
+})
+
+test('a complete-looking stream stays inert until durable completion and cancellation admits nothing',async t=>{
+  const f=await uiResponseFixture({paused:true,answerOnly:true});t.after(f.close)
   const id=await f.start(),running=f.machine.run(id)
   await f.ready
   // Wait for ordinary port forwarding; no synthetic completion is inserted.
@@ -71,7 +82,7 @@ test('a complete-looking stream stays inert until durable completion and cancell
 })
 
 test('successive streamed snapshots share one generation and publish once only after its durable completion',async t=>{
-  const f=await uiResponseFixture({chunks:inlineChunks,paused:true});t.after(f.close)
+  const f=await uiResponseFixture({chunks:inlineChunks,paused:true,answerOnly:true});t.after(f.close)
   const id=await f.start(),running=f.machine.run(id)
   await f.ready
   for await(const page of f.machine.subscribe(id,{signal:AbortSignal.timeout(5000)}))if(page.records.some(item=>typeof item.content==='string'))break
@@ -88,7 +99,7 @@ test('successive streamed snapshots share one generation and publish once only a
   const [one,two]=await Promise.all([f.ui.resource.send(completed,signal()),f.ui.resource.send(completed,signal())])
   assert.deepEqual(one,two)
   assert.equal((await f.ui.surfaces.list()).length,1)
-  assert.deepEqual(f.machine.inspect(id).calls.map(call=>call.target?.id),['model'])
+  assert.equal(f.machine.inspect(id).calls.filter(call=>call.target?.id==='model').length,1)
 })
 
 test('UI response authority is captured with the producing composition, not inferred from prose',async t=>{
@@ -122,7 +133,7 @@ test('changed renderers and ungranted actions cannot acquire fresh authority fro
 })
 
 test('a refused generation remains inspectable preview data and cannot admit actions',async t=>{
-  const f=await uiResponseFixture({status:'refused'});t.after(f.close)
+  const f=await uiResponseFixture({status:'refused',answerOnly:true});t.after(f.close)
   const id=await f.start();assert.equal((await f.machine.run(id)).status,'failed')
   const value=await f.ui.resource.send(await output(f,id,false),signal()) as {complete:boolean}
   assert.equal(value.complete,false)

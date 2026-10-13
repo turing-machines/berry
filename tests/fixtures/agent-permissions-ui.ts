@@ -94,7 +94,15 @@ export async function agentPermissionsUI(page: Page, expect: typeof Expect,
   await expect(card.getByText('Suggested for this task', {exact: false})).toHaveCount(0)
   await expect(card.getByText('Changes apply to this conversation.', {exact: false})).toHaveCount(0)
   const bubble=feed.getByTestId('message-bubble').filter({has:page.locator('.berry-prose')}).first()
-  const frameBox=(await feed.locator('iframe[title="Website Tool access"]').boundingBox())!
+  const cardFrame=feed.locator('iframe[title="Website Tool access"]')
+  // Visible controls can precede the renderer's resize receipt. Measure the
+  // admitted card after that receipt, rather than its initial 180 px placeholder.
+  await expect.poll(async()=>{
+    const box=(await cardFrame.boundingBox())!
+    const height=await card.locator('html').evaluate(node=>Math.max(node.scrollHeight,document.body.scrollHeight))
+    return Math.abs(box.height-height)
+  }).toBeLessThanOrEqual(1)
+  const frameBox=(await cardFrame.boundingBox())!
   const bubbleBox=(await bubble.boundingBox())!
   expect(Math.abs(frameBox.x-bubbleBox.x)).toBeLessThanOrEqual(1)
   expect(frameBox.width).toBeLessThanOrEqual(580)
@@ -209,7 +217,7 @@ export async function agentPermissionsUI(page: Page, expect: typeof Expect,
   expect(stableView).toBe(true)
   expect(await activity.getByText('generate', {exact: true}).count()).toBe(callsBefore)
   await page.getByRole('button', {name: 'Close activity', exact: true}).click()
-  const originalCardText=await card.locator('.access-card').innerText()
+  const originalCardText=await card.locator('.access-card').textContent()
   await control('replace')
   await send('Change the card purpose explicitly; retain the earlier publication in history.')
   // Superseding a card makes the existing document inert without replacing it.
@@ -228,7 +236,7 @@ export async function agentPermissionsUI(page: Page, expect: typeof Expect,
   const updated = feed.frameLocator('iframe[title="Updated Tool access"]')
   await expect(updated.getByText('A different purpose explicitly requested by the user.', {exact: true})).toBeVisible()
   await page.waitForTimeout(2200)
-  await expect(card.locator('.access-card')).toHaveText(originalCardText)
+  expect(await card.locator('.access-card').textContent()).toBe(originalCardText)
   await expect(card.getByRole('alert')).toHaveCount(0)
   await screenshot('retained-card-history.png')
   await page.reload()

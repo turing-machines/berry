@@ -250,7 +250,8 @@ test('the shared Client client sends and displays another answer while an attach
   const visible=(text:string)=>client.conversation!.snapshot().messages.some(m=>m.role==='assistant'&&m.content===text)
   try {
     await client.connect()
-    await until(()=>visible('Starting')&&f.control.executions.some(e=>e.target.id==='child2'&&e.waitingInput))
+    await until(()=>f.control.view(f.root).waitingInput&&f.control.executions.some(e=>e.target.id==='child2'&&e.waitingInput))
+    assert.equal(visible('Starting'),false,'Tool admission does not publish internal decision prose')
     assert.equal(client.snapshot().execution?.status,'running')
     await client.conversation!.edit({text:'Are you there?',attachments:[]})
     await client.conversation!.send()
@@ -261,7 +262,7 @@ test('the shared Client client sends and displays another answer while an attach
     assert.equal(f.control.executions.length,4)
     await f.control.send(child.id,{id:'done',content:'completed work'})
     await until(()=>visible('finished:completed'))
-    assert.ok(visible('Starting'))
+    assert.equal(visible('Starting'),false)
     assert.ok(visible('reply:Are you there?'))
   }finally{client.close();await host.close();await f.close()}
 })

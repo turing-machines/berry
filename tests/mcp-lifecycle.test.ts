@@ -32,8 +32,7 @@ test('stdio close cancels pending Services acquisition before joining start', {t
 for (const end of ['close', 'cancel'] as const) test(`MCP ${end} reaches the actual acquisition while SDK connect is pending`, {timeout: 3000}, async t => {
   const pending = pendingAcquisition(), abort = new AbortController()
   const resource = new MCPConnectionResource('controlled', 'stdio', {id: 'stdio', transport: 'stdio', command: 'owned-service', tools: []},
-    pending.acquire, {version: 'empty', use: async () => {throw new Error('No secret was configured')}}, fetch,
-    async () => {throw new Error('No result exists before transport acquisition')})
+    pending.acquire, {version: 'empty', use: async () => {throw new Error('No secret was configured')}}, fetch)
   t.after(async () => {pending.release(new Error('Witness cleanup')); await resource.close()})
   const opening = resource.open(abort.signal), failed = assert.rejects(opening, /abort|closed/i)
   const signal = await pending.acquired

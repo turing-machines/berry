@@ -102,7 +102,7 @@ test('idle conversations retain context across text, media, a Tool call and anot
     assert.equal(control.revision, revision)
     const media = { parts: [{ text: 'Use the picture and inspect the evidence.' }, { mediaType: 'image/png', raw: 'YWJj' }] }
     await control.send(id, { id: 'second', content: media })
-    await until(control, async () => (await answers(control, id)).length === 3)
+    await until(control, async () => (await answers(control, id)).length === 2)
     assert.equal(f.effects(), 1)
     assert.equal(f.requests.length, 3)
     assert.equal(f.requests[1].messages.some((message: any) => message.role === 'assistant' && message.content === 'First answer'), true)
@@ -110,7 +110,8 @@ test('idle conversations retain context across text, media, a Tool call and anot
     assert.equal(f.requests[2].messages.at(-2).content, 'Tool evidence')
     assert.deepEqual(control.view(id).limits, limits)
     const completion = (await answers(control, id)).at(-1)!
-    assert.equal(((await answers(control, id))[1]!.content as any).response.content, 'Checking evidence')
+    assert.equal((control.view(id).calls[1]!.outcome!.content as any).text, 'Checking evidence', 'Decision prose stays at its original inference')
+    assert.equal((await answers(control, id)).some(record => (record.content as any).response.content === 'Checking evidence'), false)
     assert.deepEqual(completion.content, { type: 'response.completed', response: { id: control.view(id).calls.at(-1)!.id, content: 'Second answer' } })
     const committed = history.commits.find(commit => commit.events.some((event: any) => event.type === 'port.message' && event.message.id === completion.id))!
     const step = committed.events.find((event: any) => event.type === 'execution.stepped') as any

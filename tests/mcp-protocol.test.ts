@@ -3,19 +3,17 @@ import assert from 'node:assert/strict'
 import {createServer, type RequestListener, type ServerResponse} from 'node:http'
 import {setTimeout as delay} from 'node:timers/promises'
 import {MCPConnectionResource} from '../components/mcp/resource.ts'
-import {address, type Json} from '../machine/memory/value.ts'
 import {stdioMCP, operation, payload} from './fixtures/mcp.ts'
 import {readFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {mcpConfiguration} from '../components/mcp/configuration.ts'
 
 async function peer(t: TestContext, handle: RequestListener) {
-  const http = createServer(handle), values = new Map<string, Json>()
+  const http = createServer(handle)
   await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve))
   const resource = new MCPConnectionResource('fixture', 'peer', {id: 'peer', transport: 'http',
     url: `http://127.0.0.1:${(http.address() as {port: number}).port}/mcp`, tools: ['*']}, undefined,
-    {version: 'none', async use() {throw new Error('No secret was configured')}}, fetch,
-    async value => {const id = address(value); values.set(id, value); return id})
+    {version: 'none', async use() {throw new Error('No secret was configured')}}, fetch)
   t.after(async () => {await resource.close(); http.closeAllConnections(); await new Promise<void>(resolve => http.close(() => resolve()))})
   return resource
 }

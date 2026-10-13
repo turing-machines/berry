@@ -12,7 +12,7 @@ export type ContentSelectors = ReadonlyMap<string, (value: Json) => readonly Dep
 export type ContentBindings = Readonly<{ content: Content; interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string>; selectors?: ContentSelectors;
   // Existing local supplier observations only. The requesting routine retains
   // these exact contracts before inference; reading never opens a supplier.
-  catalogs?: (permissions: readonly string[]) => readonly Dependency[] }>
+  catalogs?: (permissions: readonly string[], output?: boolean) => readonly Dependency[] }>
 
 // Names are provider-facing labels, never binding identity or authority.
 export function contentToolName(target: Target, asynchronous = false, output = false): string {
@@ -37,6 +37,32 @@ export function modelTools(tools: ReadonlyMap<string, Dependency>): ReadonlyMap<
     result.set(name, {...dependency, name})
   }
   return result
+}
+
+// A ready catalog uses its original operation vocabulary when unambiguous.
+// Names are captured with the request; Targets still own identity and authority.
+// Explicit reads keep their recorded names/modes, including across restart.
+export function catalogTools(catalogs: readonly Dependency[], existing: ReadonlyMap<string, Dependency>): readonly Dependency[] {
+  const identity = ({name: _name, ...dependency}: Dependency) => address(dependency)
+  const known = new Set([...existing.values()].map(identity))
+  const candidates = catalogs.filter(dependency => {
+    const key = identity(dependency)
+    if (known.has(key)) return false
+    known.add(key)
+    return true
+  })
+  const counts = new Map<string, number>()
+  for (const dependency of candidates) counts.set(dependency.target.definition.name, (counts.get(dependency.target.definition.name) ?? 0) + 1)
+  const occupied = new Set(existing.keys())
+  const fallbacks = new Set(candidates.map(dependency => dependency.name ?? contentToolName(dependency.target, dependency.async, dependency.output)))
+  return candidates.map(dependency => {
+    const original = dependency.target.definition.name
+    const fallback = dependency.name ?? contentToolName(dependency.target, dependency.async, dependency.output)
+    const name = /^[a-zA-Z0-9_-]{1,64}$/.test(original) && counts.get(original) === 1 && !occupied.has(original) && !fallbacks.has(original) ? original : fallback
+    if (occupied.has(name)) throw new Error('Offered provider Tool names are ambiguous: ' + name)
+    occupied.add(name)
+    return {...dependency, name}
+  })
 }
 
 export function contentTools(refs: readonly Reference[], bindings: ContentBindings, permissions: readonly string[], reads: readonly ContextRead[] = []): readonly Dependency[] {
