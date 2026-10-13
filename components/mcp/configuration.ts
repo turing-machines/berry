@@ -57,6 +57,8 @@ export function mcpConfiguration(input: unknown, configured = false): MCPConfigu
         || header.value !== undefined && (typeof header.value !== 'string' || /[\r\n\0]/.test(header.value))
         || header.secret !== undefined && (typeof header.secret !== 'string' || !header.secret)) throw new Error('Each MCP header needs a unique name and exactly one value or secret reference')
       used.add(header.name.toLowerCase())
+      if (/^mcp-/i.test(header.name) || ['accept', 'content-type', 'content-length', 'host', 'connection', 'transfer-encoding', 'last-event-id'].includes(header.name.toLowerCase()))
+        throw new Error('MCP framing and protocol headers belong to the transport; configure only provider headers')
     }
     if (server.authorization !== undefined) {
       const a = server.authorization

@@ -188,14 +188,16 @@ for await (const line of createInterface({input: process.stdin})) {
         const reply = await mcp('tools/call', {name:'call_tool', arguments:{input}});
         log({type:'resource-result', result:reply.result, error:reply.error});
         if (reply.error || reply.result.isError) return;
-        return JSON.parse(reply.result.content[0].text).content;
+        const envelope = JSON.parse(reply.result.content[0].text);
+        return Object.hasOwn(envelope, 'content') ? envelope.content : {parts: reply.result.content.slice(1).map(block =>
+          block.type === 'text' ? {text: block.text} : {mediaType: block.mimeType, raw: block.data})};
       };
       const schema = await invoke({id});
       if (!schema) {update('Resource access refused'); result(prompt,{stopReason:'end_turn'}); continue;}
       const selected = await invoke({id, operation:'remote/effect'});
       if (!selected?.value?.name) {update('Resource unavailable'); result(prompt,{stopReason:'end_turn'}); continue;}
       const effect = await invoke({id, operation:'remote/effect', arguments:'{}'});
-      update(effect && !effect.isError ? 'Connected resource: ' + effect.parts[0].text : 'Resource call refused');
+      update(effect && !effect.isError ? 'Connected resource: ' + effect.parts.filter(part => 'text' in part).map(part => part.text).join('\n') : 'Resource call refused');
       result(prompt,{stopReason:'end_turn'});
     } else if(text==='berry-tool') {
       const response=await mcp('tools/call',mcpNames.includes("computer.read_text")

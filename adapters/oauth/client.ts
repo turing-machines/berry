@@ -1,7 +1,7 @@
 import {randomBytes, randomUUID} from 'node:crypto'
-import {discoverAuthorizationServerMetadata, discoverOAuthProtectedResourceMetadata, exchangeAuthorization, refreshAuthorization, registerClient, startAuthorization} from '@modelcontextprotocol/sdk/client/auth.js'
-import type {AuthorizationServerMetadata, OAuthClientInformationFull, OAuthTokens} from '@modelcontextprotocol/sdk/shared/auth.js'
-import {OAuthTokensSchema} from '@modelcontextprotocol/sdk/shared/auth.js'
+import {discoverAuthorizationServerMetadata, discoverOAuthProtectedResourceMetadata, exchangeAuthorization, extractWWWAuthenticateParams, refreshAuthorization, registerClient, startAuthorization,
+  type AuthorizationServerMetadata, type OAuthClientInformationFull, type OAuthTokens} from '@modelcontextprotocol/client'
+import {OAuthTokensSchema} from '@modelcontextprotocol/core'
 import type {CredentialStoreSelection, ManagedCredential, ManagedCredentials} from '../../machine/secrets.ts'
 import {address, immutable, type Json} from '../../machine/memory/value.ts'
 import {isObject} from '../../utils/object.ts'
@@ -15,6 +15,21 @@ type Grant = {contract: 'oauth-pkce-v1'; configuration: string; id: string;
   tokens?: OAuthTokens; expiresAt?: number | null}
 export type OAuthObservation = Readonly<{status: 'disconnected' | 'pending' | 'ready' | 'reconnect'; issuer: string; resource: string; scopes: readonly string[]}>
 export type OAuthImport = Readonly<{tokens: OAuthTokens; expiresAt: number | null}>
+
+// Headers coalesces multiple WWW-Authenticate fields. The SDK currently reads
+// only the first challenge; isolate Bearer without splitting quoted commas or
+// accepting a resource_metadata parameter belonging to another auth scheme.
+function bearerChallenge(response: Response): Response {
+  const pieces = response.headers.get('www-authenticate')?.match(/(?:[^",]|"(?:\\.|[^"\\])*")+/g) ?? []
+  const challenges: {scheme: string; value: string}[] = []
+  for (const piece of pieces) {
+    const start = /^\s*([!#$%&'*+.^_`|~\w-]+)\s+(?!\s*=)(.*)$/s.exec(piece)
+    if (start) challenges.push({scheme: start[1]!.toLowerCase(), value: piece.trim()})
+    else if (challenges.length) challenges.at(-1)!.value += ',' + piece
+  }
+  const bearer = challenges.find(challenge => challenge.scheme === 'bearer')
+  return new Response(null, {headers: bearer ? {'www-authenticate': bearer.value} : {}})
+}
 
 export function oauthURL(value: string): URL {
   const url = new URL(value)
@@ -157,7 +172,17 @@ export class OAuthClient {
   async discoverResource(signal: AbortSignal): Promise<void> {
     const c = this.#configuration, lifetime = AbortSignal.any([signal, this.#stop.signal, AbortSignal.timeout(15000)])
     try {
-      const resource = await discoverOAuthProtectedResourceMetadata(c.resource, {}, this.#fetch(lifetime, url => url.origin === new URL(c.resource).origin))
+      // An unauthenticated observation obtains the resource's own challenge.
+      // Only headers are needed: cancel a public SSE body instead of waiting
+      // for its lifetime, and never send credentials to metadata discovery.
+      const response = await this.#send(c.resource, {method: 'GET', headers: {accept: 'application/json, text/event-stream'},
+        redirect: 'error', credentials: 'omit', signal: lifetime})
+      let resourceMetadataUrl: URL | undefined
+      try {if (response.status === 401) resourceMetadataUrl = extractWWWAuthenticateParams(bearerChallenge(response)).resourceMetadataUrl}
+      finally {await response.body?.cancel()}
+      if (resourceMetadataUrl) oauthURL(resourceMetadataUrl.href)
+      const resource = await discoverOAuthProtectedResourceMetadata(c.resource, resourceMetadataUrl ? {resourceMetadataUrl} : {},
+        this.#fetch(lifetime, url => url.origin === new URL(c.resource).origin || url.href === resourceMetadataUrl?.href))
       if (resource.resource !== c.resource || !resource.authorization_servers?.includes(c.issuer)) throw new Error('OAuth resource metadata differs')
     } catch {throw new Error('The resource does not advertise the configured OAuth issuer and exact audience')}
   }
