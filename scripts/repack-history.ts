@@ -1,6 +1,6 @@
-import {repackHistory} from '../adapters/stores/repack.ts'
+import {repackHistory} from '../composition/history-repack.ts'
 import {guardWorkload} from './workload.ts'
-export {repackHistory} from '../adapters/stores/repack.ts'
+export {repackHistory} from '../composition/history-repack.ts'
 
 if (import.meta.main) {
   await guardWorkload()

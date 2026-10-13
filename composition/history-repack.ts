@@ -3,14 +3,14 @@ import {createReadStream, existsSync} from 'node:fs'
 import {link, mkdtemp, rm, stat} from 'node:fs/promises'
 import {createHash} from 'node:crypto'
 import {dirname, join, resolve} from 'node:path'
-import {SqliteStore} from './sqlite.ts'
-import {FileStore} from './file.ts'
-import {History} from '../../machine/history/history.ts'
-import {createRecord} from '../../machine/history/record.ts'
-import type {Commit} from '../../machine/history/store.ts'
-import {address, encode, parse, type Json} from '../../machine/memory/value.ts'
-import {isReference, reference, references} from '../../machine/memory/reference.ts'
-import {hasKeys, isObject} from '../../utils/object.ts'
+import {SqliteStore} from '../adapters/stores/sqlite.ts'
+import {FileStore} from '../adapters/stores/file.ts'
+import {History} from '../machine/history/history.ts'
+import {createRecord} from '../machine/history/record.ts'
+import type {Commit} from '../machine/history/store.ts'
+import {address, encode, parse, type Json} from '../machine/memory/value.ts'
+import {isReference, reference, references} from '../machine/memory/reference.ts'
+import {hasKeys, isObject} from '../utils/object.ts'
 
 // Explicit offline conversion, never imported by the runtime. The source is a
 // read-only pinned snapshot; publication creates a separate verified file and
@@ -93,4 +93,3 @@ export async function repackHistory(source: string, output: string) {
     await rm(directory, {recursive: true, force: true})
   }
 }
-

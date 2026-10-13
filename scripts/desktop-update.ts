@@ -53,7 +53,7 @@ export async function updateDesktop(source: string, destination: string, state: 
       try {version = probe.prepare('PRAGMA user_version').get()!.user_version} finally {probe.close()}
       if (version === 1) {
         packed = state + '.repacked-' + randomUUID()
-        const {repackHistory} = await import(pathToFileURL(join(host, 'adapters/stores/repack.ts')).href)
+        const {repackHistory} = await import(pathToFileURL(join(host, 'composition/history-repack.ts')).href)
         conversion = await repackHistory(state, packed)
       }
     }
