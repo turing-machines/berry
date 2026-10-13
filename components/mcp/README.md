@@ -58,8 +58,9 @@ SDK-decoded result is retained by the original operation receipt as encoded
 Content, preserving foreign metadata, annotations and invalid output. The shared
 Content presenter excludes private `_meta` and opaque continuation state from
 model input; it does not publish a model-readable reference to that private
-receipt. Resource links
-never trigger an implicit fetch. Scoped ACP preserves media on the reverse path.
+receipt. Projection performs no network IO; eligible HTTPS resource links become
+native URL parts for the existing Content consumers. Scoped ACP preserves media
+on the reverse path.
 
 Protocol references: [versioning](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning),
 [transports](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports),

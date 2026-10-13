@@ -13,7 +13,7 @@ test('OAuth follows the original resource challenge before well-known metadata w
     if (request.url === '/mcp') {
       assert.equal(request.method, 'GET')
       if (publicStream) {response.writeHead(200, {'content-type': 'text/event-stream'}); response.write(': connected\n\n'); return}
-      response.writeHead(401, challenge ? {'www-authenticate': `Basic realm="irrelevant", Bearer resource_metadata="${origin}/metadata/resource", scope="extra"`} : {}).end(); return
+      response.writeHead(401, challenge ? {'www-authenticate': `Basic realm="irrelevant", Bearer realm="quoted, resource_metadata=wrong", resource_metadata = "${origin}/metadata/resource", scope="extra"`} : {}).end(); return
     }
     if (request.url === '/metadata/resource' || !challenge && request.url === '/.well-known/oauth-protected-resource/mcp') {
       response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({resource: origin + (wrongAudience ? '/other' : '/mcp'),

@@ -21,14 +21,21 @@ export type OAuthImport = Readonly<{tokens: OAuthTokens; expiresAt: number | nul
 // accepting a resource_metadata parameter belonging to another auth scheme.
 function bearerChallenge(response: Response): Response {
   const pieces = response.headers.get('www-authenticate')?.match(/(?:[^",]|"(?:\\.|[^"\\])*")+/g) ?? []
-  const challenges: {scheme: string; value: string}[] = []
+  const challenges: {scheme: string; parameters: string[]}[] = []
   for (const piece of pieces) {
     const start = /^\s*([!#$%&'*+.^_`|~\w-]+)\s+(?!\s*=)(.*)$/s.exec(piece)
-    if (start) challenges.push({scheme: start[1]!.toLowerCase(), value: piece.trim()})
-    else if (challenges.length) challenges.at(-1)!.value += ',' + piece
+    if (start) challenges.push({scheme: start[1]!.toLowerCase(), parameters: [start[2]!]})
+    else if (challenges.length) challenges.at(-1)!.parameters.push(piece)
   }
   const bearer = challenges.find(challenge => challenge.scheme === 'bearer')
-  return new Response(null, {headers: bearer ? {'www-authenticate': bearer.value} : {}})
+  // Match complete parameters, not substrings inside a quoted realm. Normalize
+  // optional whitespace for the SDK helper, and refuse ambiguous duplicates.
+  const metadata = bearer?.parameters.flatMap(parameter => {
+    const match = /^\s*resource_metadata\s*=\s*(?:"((?:\\.|[^"\\])*)"|([!#$%&'*+.^_`|~\w-]+))\s*$/i.exec(parameter)
+    return match ? [(match[1] ?? match[2]!).replace(/\\(.)/g, '$1')] : []
+  }) ?? []
+  const value = metadata.length === 1 && !/["\\\r\n]/.test(metadata[0]!) ? metadata[0] : undefined
+  return new Response(null, {headers: value ? {'www-authenticate': `Bearer resource_metadata="${value}"`} : {}})
 }
 
 export function oauthURL(value: string): URL {
