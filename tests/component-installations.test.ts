@@ -95,7 +95,7 @@ test('an acquired package uses retained programs, namespaced instances and the e
     admittedServices = (await owner.machine.state!.get('machine.services', 'entries')).value as typeof admittedServices ?? []
     if (admittedServices.length < 2) await setTimeout(10)
   }
-  const admitted = admittedServices.map(({id, binding}) => ({id, binding}))
+  const admitted = admittedServices.map(({id, binding}) => ({id, binding})).sort((a, b) => a.id.localeCompare(b.id))
   assert.equal(admitted.length, 2)
   await permissions.send({action: 'permissions', version: before.permissions.selected.version, permissions: desired}, signal())
   await assert.rejects(permissions.send({action: 'permissions', version: before.permissions.selected.version, permissions: []}, signal()), /version conflict/)
@@ -119,17 +119,23 @@ test('an acquired package uses retained programs, namespaced instances and the e
   const resources = owner.host.channels(owner.machine).filter(item => item.name.startsWith('component-'))
   assert.equal(resources.length, 2)
   assert.ok(resources.every(item => /^[a-z][a-z0-9-]{0,63}$/.test(item.name)))
-  for (const resource of resources) await resource.open!()
   for (const resource of resources) {
-    const observed = await resource.read(signal()) as {id: string; services: {service: string; observation: {state: string}}[]}
+    assert.equal(resource.open, undefined, 'Observation does not own service acquisition')
+    const deadline = performance.now() + 10000
+    let observed: {id: string; services: {service: string | null; observation: {state: string} | null}[]}
+    do {
+      assert.ok(performance.now() < deadline, 'The owned service must become ready')
+      observed = await resource.read(signal()) as typeof observed
+      if (observed.services[0]!.observation?.state !== 'running') await setTimeout(10)
+    } while (observed.services[0]!.observation?.state !== 'running')
     assert.ok(observed.services[0]!.service, JSON.stringify(observed))
-    assert.equal(observed.services[0]!.observation.state, 'running')
+    assert.equal(observed.services[0]!.observation!.state, 'running')
   }
   const hostView = await owner.host.channels(owner.machine).find(item => item.name === 'components')!.read(signal())
   assert.match(JSON.stringify(hostView), /first:worker/)
   assert.match(JSON.stringify(hostView), /second:worker/)
   const restored = (await owner.machine.state!.get('machine.services', 'entries')).value as {id: string; binding: string}[]
-  assert.deepEqual(restored.map(({id, binding}) => ({id, binding})), admitted,
+  assert.deepEqual(restored.map(({id, binding}) => ({id, binding})).sort((a, b) => a.id.localeCompare(b.id)), admitted,
     'Reopening after a grant change must reuse both original service identities and their narrower driver authority')
 })
 
