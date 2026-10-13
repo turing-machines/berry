@@ -12,12 +12,21 @@ import type {Service} from '../../machine/services.ts'
 import type {ComponentSnapshot} from '../../machine/components.ts'
 import type {SecretsSnapshot} from '../../machine/secrets.ts'
 import type {Account} from '../../server/account.ts'
+import {settings} from '../../tests/fixtures/client-navigation.ts'
 
 export default async function run(session: DesktopSession) {
   await session.connectLocal()
+  const components = await session.api.resource('components', session.signal) as ComponentSnapshot
+  const custody = await session.api.resource('secrets', session.signal) as SecretsSnapshot
+  const vault = custody.stores.find(item => item.id === 'vault')!, router = components.selections.find(item => item.id === 'openrouter')!
+  await session.api.resource('secrets', session.signal, {action: 'create', store: vault.id, identity: vault.identity, revision: vault.revision,
+    name: 'reset-services', value: 'unused-controlled-reset-key', uses: ['model:openrouter'], hint: 'Unused reset lifecycle witness'})
+  await session.api.resource('components', session.signal, {id: router.id, version: router.version,
+    selection: {package: router.selection!.package.id, revision: router.selection!.package.revision, enabled: true, configuration: {secret: 'reset-services'}}})
+  await session.close(); await session.launch(undefined, {credentials: false}); await session.attachLocal()
   const {signal, expect} = session
-  const grants = ["machine.service.start"]
-  const source = `---\nname: reset_service\ndescription: Finite reset cleanup witness.\nlanguage: javascript\ninput: {type: object}\noutput: {type: object}\ntools: [machine.service.start]\n---\nexport default (input, tools) => tools["machine.service.start"](input)`
+  const grants = ['start_service']
+  const source = `---\nname: reset_service\ndescription: Finite reset cleanup witness.\nlanguage: javascript\ninput: {type: object}\noutput: {type: object}\ntools: [start_service]\n---\nexport default (input, tools) => tools.start_service(input)`
   const root = (await session.api.prepare(await session.api.admit(buildComposition([{path: 'reset_service.md', content: source}], 'reset_service', [], grants), signal), grants, signal)).root
   const execution = await session.api.invoke(root, 'reset_service', 'reset-service-1', signal,
     {name: 'Finite reset witness', command: process.execPath, args: ['-e', 'setTimeout(()=>console.log("completed once"),250)'], restore: false})
@@ -73,16 +82,16 @@ export default async function run(session: DesktopSession) {
   const durations: number[] = []
   for (let round = 0; round < 2; round++) {
     const generation = (await session.api.info(signal)).generation
-    await session.page.getByRole('button', {name: 'Account menu', exact: true}).click()
-    await session.page.getByRole('button', {name: 'Settings', exact: true}).click()
-    await session.page.getByRole('button', {name: 'General', exact: true}).click()
+    await settings(session.page)
     await session.page.getByRole('button', {name: 'Advanced settings', exact: true}).click()
     await session.page.getByRole('button', {name: 'Reset machine', exact: true}).click()
     const started = Date.now()
     await session.page.getByRole('button', {name: 'Erase and restart', exact: true}).click()
     await expect(session.page.getByRole('progressbar', {name: 'Resetting machine…', exact: true})).toBeVisible()
     await expect(session.page.getByText('Resetting machine…', {exact: true})).toBeVisible()
+    await expect(session.page.getByLabel('Berry', {exact: true})).toBeVisible()
     await expect(session.page.getByTestId('taskbar')).toHaveCount(0)
+    await expect(session.page.getByRole('textbox', {name: 'Message', exact: true})).toHaveCount(0)
     await session.evidence.save('quiet-reset-'+round+'.png', await session.page.screenshot(), 'image/png')
     await session.wait(async () => {try {return (await session.api.info(signal)).generation} catch {return generation}}, value => value > generation)
     await expect(session.page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()

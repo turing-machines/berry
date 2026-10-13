@@ -15,7 +15,7 @@ import {configurationInput} from '../machine/context/configuration.ts'
 import type { RoutineDefinition, ModelRoutineDefinition } from './definition.ts'
 import {Compaction, compactUntil, summaryInput, prepareFragment} from '../machine/context/compaction.ts'
 import type { Message } from '../machine/ports/port.ts'
-import { contentTools, contentMessages, catalogTools, modelToolName, modelTools, retainContent, retainContentResult, type ContentBindings, type Dependency } from './content.ts'
+import { contentTools, contentMessages, catalogTools, modelToolNames, modelTools, retainContent, retainContentResult, type ContentBindings, type Dependency } from './content.ts'
 import { generationFeedbackPolicy } from './retry.ts'
 import { ModelConstraintError } from '../machine/models/constraints.ts'
 import type { InstructionTemplate } from './template.ts'
@@ -62,6 +62,7 @@ export class ModelRoutine {
   // so that a decision never lands where its consequence cannot be admitted.
   readonly #reserve: number
   readonly #content: ContentBindings | undefined
+  readonly #available: ((permissions: readonly string[], output?: boolean) => readonly Dependency[]) | undefined
   readonly #source: ModelRoutineDefinition
   readonly #model: TextModelBinding & { settings: Readonly<Record<string, Json>> }
   readonly #tools: ReadonlyMap<string, Dependency>
@@ -78,13 +79,15 @@ export class ModelRoutine {
     id = source.definition.name, content?: ContentBindings, transfer?: (input: Json | undefined, output: Json) => Step['next'],
     configuration?: Readonly<{policy: GenerationConfiguration; dependency: Dependency}>,
     template?: Readonly<{definition: InstructionTemplate; parts: readonly TemplatePart[]; readers: readonly Dependency[]}>,
-    reserve = 0, modelTargets: ReadonlyMap<string, Target> = new Map()) {
+    reserve = 0, modelTargets: ReadonlyMap<string, Target> = new Map(),
+    available?: (permissions: readonly string[], output?: boolean) => readonly Dependency[]) {
     this.#management = immutable(management)
     this.#template = template
     if (!Number.isSafeInteger(reserve) || reserve < 0) throw new Error('Invalid transfer call reserve')
     this.#reserve = reserve
     this.#source = immutable(source)
     this.#content = content
+    this.#available = available
     this.#transfer = transfer
     this.#tools = new Map(tools.map(dependency => [dependency.name ?? dependency.target.definition.name, immutable(dependency)]))
     if (this.#tools.size !== tools.length) throw new Error('Offered tool names are ambiguous')
@@ -168,7 +171,7 @@ export class ModelRoutine {
       // Captured authority is independent of lazy schema advertisement. Both
       // declared and loadable interfaces belong to the accepted preparation;
       // loading a schema neither grants nor removes a UI action capability.
-      for (const {target} of this.#content ? contentTools([...this.#content.interfaces.keys()].map(reference).concat(new Context(saved.context).references), this.#content, this.permissions, new Context(saved.context).reads) : [])
+      for (const {target} of this.#content ? contentTools([...this.#content.interfaces.keys()].map(reference).concat(new Context(saved.context).references), this.#content, this.permissions) : [])
         tools.set(address(target), target)
       for (const {target} of saved.catalogs ?? []) tools.set(address(target), target)
       return {generation: {
@@ -249,7 +252,7 @@ export class ModelRoutine {
     const offered = new Map<string, Dependency>([...this.#tools].filter(([, dependency]) => permissions.includes(dependency.target.id))
       .map(([name, dependency]) => [name, {...dependency, permissions: dependency.permissions.filter(id => permissions.includes(id))}]))
     for (const dependency of [...catalogs.filter(dependency => permissions.includes(dependency.target.id)),
-      ...(this.#content ? contentTools(context.references, this.#content, permissions, context.reads) : [])]) {
+      ...(this.#content ? contentTools(context.references, this.#content, permissions) : [])]) {
       const name = dependency.name!
       if (offered.has(name) && address(offered.get(name)) !== address(dependency)) throw new Error('Loaded tool name conflicts with an offered interface')
       offered.set(name, dependency)
@@ -262,10 +265,11 @@ export class ModelRoutine {
     if (this.#configuration && state.configuration !== undefined) {
       const selected = this.#configuration.policy.choose(state.configuration, state.configurationTools!, this.#source.definition.output !== undefined)
       const logical = this.#offered(new Context(state.context), permissions, state.catalogs, false)
+      const projected = modelToolNames(logical)
       return {...selected, tools: selected.tools.map(name => {
         const dependency = logical.get(name)
         if (!dependency) throw new Error('Configured Tool is no longer offered: ' + name)
-        return modelToolName(name, dependency)
+        return projected.get(name)!
       })}
     }
     return {model: this.#model, tools: [...this.#offered(new Context(state.context), permissions, state.catalogs).keys()], identity: undefined}
@@ -285,8 +289,8 @@ export class ModelRoutine {
     if (state.pending !== null) throw new Error('Cannot compile context with pending tools')
     const {configuration, configurationTools, toolChoice, repairs, ...next} = state
     const permissions = runtime.permissions ?? this.permissions
-    state = {...next, ...(this.#content?.catalogs ? {catalogs: immutable(catalogTools(
-      this.#content.catalogs(permissions, this.#source.port?.output === true),
+    state = {...next, ...(this.#available ? {catalogs: immutable(catalogTools(
+      this.#available(permissions, this.#source.port?.output === true),
       this.#offered(new Context(state.context), permissions)))} : {})}
     const before = new Context(state.context)
     const context = this.#context ? before.select(this.#context.select(before)) : before

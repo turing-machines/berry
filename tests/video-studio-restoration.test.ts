@@ -87,7 +87,7 @@ test(`Video Studio separates exact restoration from generation: ${mode}`, {timeo
   }
   if (mode !== 'continue') {
     assert.equal(machine.inspect(id).outcome?.status, 'failed')
-    assert.match(String(machine.inspect(id).outcome?.content), /not allowed/)
+    assert.match(String(machine.inspect(id).outcome?.content), mode === 'denied-loading' ? /not offered/ : /not allowed/)
     return
   }
   await machine.send(id, {id: 'create-input', content: 'Now continue my saved film.'})

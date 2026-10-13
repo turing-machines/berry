@@ -1,5 +1,5 @@
 {
-  "description": "Generic catalog batch joins, MCP Tasks receipt recovery, protocol content and original Port attachment delivery. Includes retained workflow authority, model media presentation, resident MCP restoration and packaged common viewers. Live model decisions are qualified separately.",
+  "description": "Direct Tool schemas and invocation across model, code and ACP; exact admitted authority and recovery; Higgsfield original-job completion without model polling; protocol projection and packaged attachments. Controlled scope; no live model or paid provider quality claim.",
   "tests": [
     "tests/content-loading.test.ts",
     "tests/routine-async.test.ts",
@@ -25,23 +25,40 @@
     "tests/request-configuration.test.ts",
     "tests/conversation.test.ts",
     "tests/client-inline-ui.test.ts",
-    "tests/conversation-access.test.ts"
+    "tests/conversation-access.test.ts",
+    "tests/higgsfield-jobs.test.ts",
+    "tests/video-studio-higgsfield.test.ts",
+    "tests/video-studio-restoration.test.ts",
+    "tests/acp.test.ts",
+    "tests/model-session.test.ts",
+    "tests/machine-description.test.ts",
+    "tests/mcp-protocol.test.ts",
+    "tests/mcp-schema.test.ts",
+    "tests/mcp-lifecycle.test.ts",
+    "tests/oauth.test.ts",
+    "tests/component-contracts.test.ts",
+    "tests/components.test.ts",
+    "tests/assembly.test.ts",
+    "tests/code-conversation.test.ts",
+    "tests/code-routines.test.ts",
+    "tests/resource-call-journey.test.ts",
+    "tests/ui-forward.test.ts",
+    "tests/assistant-permissions.test.ts",
+    "tests/agent-permissions-live.test.ts",
+    "tests/service-connections.test.ts"
   ],
   "cases": [
     {
       "scenario": "evals/scenarios/mcp-connections.ts"
     },
     {
-      "scenario": "evals/scenarios/agent-workspace.ts"
-    },
-    {
-      "scenario": "evals/scenarios/client-ux.ts"
+      "scenario": "evals/scenarios/acp-conversation.ts"
     },
     {
       "scenario": "evals/scenarios/agent-permissions.ts"
     },
     {
-      "scenario": "evals/scenarios/streaming-ui.ts"
+      "scenario": "evals/scenarios/agent-workspace.ts"
     }
   ]
 }

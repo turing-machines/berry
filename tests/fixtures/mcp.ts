@@ -20,6 +20,7 @@ import type {Target} from '../../machine/control/call.ts'
 import type {Tool, ToolResult} from '../../machine/control/tool.ts'
 import type {Json} from '../../machine/memory/value.ts'
 import type {Tool as MCPTool} from '@modelcontextprotocol/sdk/types.js'
+import type {Clock} from '../../machine/control/clock.ts'
 
 export const payload = (result: ToolResult) => JSON.parse((result.content as {parts: {text: string}[]}).parts[0]!.text)
 export function operation(binding: Binding, name: string) {
@@ -36,7 +37,7 @@ const main: Binding = {id: 'main', version: 'mcp-tools', definition: {name: 'mai
   step: ({state, results, input}) => state === null ? {state: true, consume: [], calls: [{target: (input as {target: Target}).target, args: (input as {args: Json}).args}]}
     : {state, consume: results.map(result => result.id), calls: [], result: results[0]!.outcome}}
 
-export async function httpMCP(t: TestContext) {
+export async function httpMCP(t: TestContext, options: {binding?: (binding: Binding, clock: Clock) => Binding; readOnly?: readonly string[]} = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'berry-mcp-tools-')), clock = new RetryClock(), vault = new SecretVault(join(directory, 'custody'))
   const observed = {initializations: 0, lists: 0, effects: 0, reads: 0, session: '', changed: false}
   let intercept: ((message: any, response: ServerResponse) => boolean) | undefined
@@ -53,7 +54,7 @@ export async function httpMCP(t: TestContext) {
         .end(JSON.stringify({jsonrpc: '2.0', id: message.id, error: {code: -32601, message: 'Legacy peer'}})); return}
       if (message.method === 'initialize') observed.initializations++
       if (message.method === 'tools/list') observed.lists++
-      if (message.method === 'tools/call') message.params.name === 'generate' ? observed.effects++ : observed.reads++
+      if (message.method === 'tools/call') message.params.name.startsWith('generate') ? observed.effects++ : observed.reads++
       if (intercept?.(message, response)) return
       const result = message.method === 'initialize' ? {protocolVersion: '2025-11-25', capabilities: {tools: {}}, serverInfo: {name: 'controlled', version: '1'}}
         : message.method === 'tools/list' ? {tools: tools.map(tool => ({...tool, description: observed.changed ? 'Changed operation' : tool.description}))}
@@ -71,10 +72,10 @@ export async function httpMCP(t: TestContext) {
     return new MCPConnections({component: 'controlled'}, {servers: [{id: 'remote', transport: 'http', url, tools: ['*'], headers: [{name: 'Authorization', secret: 'AUTH'}]}]}, undefined, vault, fetch,
       {...access, state: {...access.state, set: async (collection, key, version, value, signal) => {
         await onSave?.('before', value); const result = await access.state.set(collection, key, version, value, signal); await onSave?.('after', value); return result
-      }}}, undefined, {remote: ['inspect', 'other_read']})
+      }}}, undefined, {remote: ['inspect', 'other_read', ...options.readOnly ?? []]})
   }
   const open = async () => {machine = await compose(join(directory, 'history.sqlite'), async host => {
-    mcp = connect(host); await mcp.open(); binding = mcp.scope('resource', ['remote']); return [main, binding]
+    mcp = connect(host); await mcp.open(); binding = mcp.scope('resource', ['remote']); binding = options.binding?.(binding, clock) ?? binding; return [main, binding]
   }, 2, {clock})}
   await open()
   t.after(async () => {await mcp.close(); await machine.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); await rm(directory, {recursive: true, force: true})})

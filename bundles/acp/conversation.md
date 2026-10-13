@@ -6,7 +6,6 @@ catalog: true
 conversation: true
 tools:
   - machine.catalog.read
-  - call_tool
   - acp.session: {async: true}
   - machine.call.read
   - machine.call.send
@@ -30,7 +29,7 @@ export default async function(input, tools, context) {
   const instance = await tools["machine.instance.read"]({});
   const controls = new Set(['acp.session', 'machine.call.read', 'machine.call.send', 'machine.call.cancel', 'machine.user.request', 'machine.user.terminal', 'machine.ui.unpublish', 'machine.instance.read']);
   const a2uiReply = 'For this prepared A2UI input handler, use machine.ui.publish format:"a2ui", not a catalog or renderer version. The document is an array: {version:"v0.9.1",createSurface:{surfaceId:"form",catalogId:theLoadedCatalogId}}, {version:"v0.9.1",updateComponents:{surfaceId:"form",components:yourComponents}}, {version:"v0.9.1",updateDataModel:{surfaceId:"form",value:{note:""}}}. Define root and all children using the loaded component schemas. Set the Button action to {event:{name:yourBoundActionName,context:{content:{path:"/note"}}}}. The user click produces the original A2UI envelope; a2ui_input validates it and forwards its content text.';
-  const catalog = context.catalog().filter(item => !controls.has(item.name)).map(item => item.name === 'machine.ui.publish'
+  const catalog = context.catalog().filter(item => !controls.has(item.name)).map(({binding, operation, ...item}) => item).map(item => item.name === 'machine.ui.publish'
     ? {...item, description: item.description + '\nDelivery in this conversation: use this Tool to display UI. Text from this external session is prose, not the installed inline-spec producer. Read the advertised catalog with load, then call machine.ui.publish with the structured document; do not print its JSON or spec patches in your reply. A completed publication is already displayed, so follow with a short explanation. Action tool names are the canonical names in this catalog, such as "machine.instance.send"; MCP client prefixes are invocation addresses, never action tool names. To submit a json-render form to this same conversation, bind an action to tool:"machine.instance.send" with access:{input:"instance"}, uses:1 and limits:{calls:1,steps:2,concurrency:1,timeout:30000}. Its input is {content:theUserResponse}. A2UI emits an action envelope instead: bind its button to the existing prepared handler with ' + JSON.stringify({root:instance.preparation,entry:'a2ui_input',access:{input:'instance'},uses:1,limits:{calls:1,steps:4,concurrency:1,timeout:30000}}) + ', adding your action name. ' + a2uiReply + ' Do not call machine.instance.send yourself to simulate a click; wait for the user. Use machine.instance.state.read/machine.instance.state.write for retained instance data. Reading the catalog grants no other tools.'}
     : item);
   const offered = new Set(catalog.map(item => item.name));

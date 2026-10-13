@@ -59,8 +59,7 @@ export default scenario({id: 'acp-conversation', version: '13', boundary: 'deskt
     storage = new MemoryStore(records); owner = await open()
     const {machine, components} = owner, channels = components.channels(machine)
     const root = await machine.prepare(packageBundle(buildComposition([{path:'conversation.md',content:(await readFile('bundles/acp/conversation.md','utf8')).replace('tools:\n',"tools:\n  - computer.read_text\n")},
-      {path:'a2ui_input.md',content:await readFile('bundles/acp/a2ui_input.md','utf8')},
-      {path:'call_tool.md',content:await readFile('bundles/acp/call_tool.md','utf8')}],
+      {path:'a2ui_input.md',content:await readFile('bundles/acp/a2ui_input.md','utf8')}],
       'conversation',['a2ui_input'],['acp.session',...permissions]),{name:'test/acp-conversation',version:'1'},
       {conversation:{title:'Harness conversation',description:'Independent controlled ACP peer',entry:'conversation'}}),permissions,{'acp.session':'acp.session'})
     await machine.selectInstallation('acp-conversation',0,root)

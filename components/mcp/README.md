@@ -81,17 +81,20 @@ catalog is shared by agent reads and calls, with coalesced refresh, MCP
 `notifications/tools/list_changed` invalidation and a finite freshness bound.
 Native captures the ready permitted operation schemas directly before each model
 decision; the model calls business operations without discovery choreography.
-Code can select a callable locally with `load_tool`. No model-facing
-`list`/`describe`/catalog-token/JSON-string `call` protocol remains.
+Code and session routines use the same admitted Tool catalog. Code calls
+`tools[name](args)` and can inspect its invocation snapshot with `context.catalog()`.
+No executable schema loader or JSON-string call wrapper remains.
 Catalog discovery does not choose execution policy. Ordinary selected operations
-join their native call batch; explicit authored or loaded async connections retain
+join their native call batch; explicit authored async connections retain
 background semantics. Catalog output connects through the caller's existing Port
 only when that caller declares output. These are native catalog rules, independent
 of MCP or a concrete supplier.
 `<installation>.gateway` supplies the locally captured operation catalog.
 `<installation>.manage` is its separately granted connection management Tool.
 
-The native reader captures the granted supplier, not the supplier's whole catalog.
+Program identity captures explicitly authored dependencies. Each invocation records
+its exact admitted operation contracts; an unused supplier version cannot invalidate
+the entire preparation.
 A later account connection therefore needs no new agent preparation. Each selected
 operation becomes an exact Tool Target under that same supplier grant. An accepted
 model request retains its original catalog snapshot; code replay retains its

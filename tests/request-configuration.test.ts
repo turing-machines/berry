@@ -18,8 +18,6 @@ import {buildComposition, readComposition} from '../native/build.ts'
 import {loadComposition} from '../composition/native.ts'
 import {importBundle} from '../machine/memory/bundle.ts'
 import {setup, tool} from './helpers.ts'
-import {contentToolName} from '../native/content.ts'
-import {targetOf} from '../machine/control/step.ts'
 
 type ConfigurationInput = {request: {context: {completed_turns: number}}; evidence: {input: {text: string}}}
 
@@ -82,9 +80,9 @@ test('configuration selects logical names while providers and dispatch share exa
   const effects: string[] = []
   const selected = tool(async () => {effects.push('dotted'); return {isError: false, content: 'Read'}}, 'files.read')
   const sibling = tool(async () => {effects.push('underscore'); return {isError: false, content: 'Other'}}, 'files_read')
-  const label = contentToolName(targetOf(selected))
+  const label = 'files_read_2'
   const f = fixture(input => {
-    assert.deepEqual((input.state as any).input.request.tools, ['files.read', 'files_read', 'load_tool'])
+    assert.deepEqual((input.state as any).input.request.tools, ['files.read', 'files_read'])
     return 0
   }, input => {
     assert.deepEqual(input.toolChoice, {type: 'allowed_tools', tools: [label]})
@@ -165,7 +163,7 @@ test('a classifier configures each inference while tools, ports and caller argum
     {id: 'first', settings: {max_output_tokens: 250, effort: 'high', temperature: 0.7}, toolChoice: {type: 'allowed_tools', tools: ['alpha']}},
     {id: 'second', settings: {max_output_tokens: 250, effort: 'low', temperature: 0.7}, toolChoice: {type: 'allowed_tools', tools: ['beta']}},
   ])
-  assert.ok(f.requests.every(request => request.input.tools.map(tool => tool.name).join() === 'alpha,beta,load_tool'))
+  assert.ok(f.requests.every(request => request.input.tools.map(tool => tool.name).join() === 'alpha,beta'))
   assert.deepEqual(f.requests[1]!.input.tools, f.requests[0]!.input.tools)
   assert.ok(f.requests.every(request => JSON.stringify(request.input.input) === JSON.stringify(input)))
   assert.equal(f.requests[1]!.input.turns[0]!.replay, 'portable')
@@ -273,7 +271,7 @@ test('the model cannot execute a declared tool excluded from its accepted reques
   const host = await setup(b.bindings); t.after(() => host.control.close())
   const id = await host.control.start(b.entry.target, 'go', b.entry.permissions, budget())
   assert.equal((await host.control.run(id)).status, 'failed')
-  assert.deepEqual(f.requests[0]!.input.tools.map(tool => tool.name), ['alpha', 'load_tool'])
+  assert.deepEqual(f.requests[0]!.input.tools.map(tool => tool.name), ['alpha'])
   assert.equal(f.requests[0]!.input.toolChoice, 'none')
   assert.equal(effects, 0)
 })
@@ -344,7 +342,7 @@ test('changing masks and effort preserves every definition and same-model contin
   ])
   for (const request of f.requests) {
     assert.deepEqual(request.input.tools, f.requests[0]!.input.tools)
-    assert.deepEqual(request.input.callModes, {alpha: 'sync', beta: 'sync', load_tool: 'sync'})
+    assert.deepEqual(request.input.callModes, {alpha: 'sync', beta: 'sync'})
     assert.ok(request.input.turns.every(turn => turn.replay === undefined))
   }
   assert.deepEqual(f.requests[2]!.input.turns[0], f.requests[1]!.input.turns[0])
@@ -365,5 +363,5 @@ test('a mask rejects a mixed allowed and denied batch before any tool effect', a
   assert.equal(outcome.status, 'failed')
   assert.match(String(outcome.content), /not allowed/)
   assert.equal(effects, 0)
-  assert.deepEqual(f.requests[0]!.input.tools.map(tool => tool.name), ['alpha', 'beta', 'load_tool'])
+  assert.deepEqual(f.requests[0]!.input.tools.map(tool => tool.name), ['alpha', 'beta'])
 })

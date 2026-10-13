@@ -1,4 +1,4 @@
-import { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import {closeSync, openSync, existsSync, readFileSync, writeFileSync, renameSync, unlinkSync, fsyncSync, lstatSync} from 'node:fs'
 import {unlink} from 'node:fs/promises'
 import {dirname} from 'node:path'
@@ -17,6 +17,9 @@ export class SqliteStore {
   readonly #guard: DatabaseSync | undefined
   readonly #readOnly: boolean
   #closed = false
+  #reading: {sequence: number; record: Uint8Array} | undefined
+  #readRecord: StatementSync | undefined
+  #readValue: StatementSync | undefined
 
   constructor(path: string, options: Readonly<{readOnly?: boolean; erasing?: boolean}> = {}) {
     if (path === '' || path === ':memory:') throw new Error('SqliteStore requires a persistent file path')
@@ -78,10 +81,24 @@ export class SqliteStore {
   get(sequence: number, ref: string): string | undefined {
     if (!Number.isSafeInteger(sequence) || sequence < 0) throw new Error('Invalid journal sequence')
     reference(ref)
+    // Packed commits often hold hundreds of small values beside a large source
+    // or catalog. Keep one bounded SQLite parse tree, rather than parsing that
+    // entire immutable record for every selected value. It is disposable and
+    // local to this connection; the durable representation remains unchanged.
+    let record = this.#reading?.sequence === sequence ? this.#reading.record : undefined
+    if (!record) {
+      const row = (this.#readRecord ??= this.#db.prepare('SELECT jsonb(record) AS record FROM commits WHERE sequence = ?')).get(sequence)
+      if (!row) return undefined
+      if (!(row['record'] instanceof Uint8Array)) throw new Error('Invalid stored record')
+      record = row['record']
+      // A configuration admission can fill the ordinary 64 MiB bundle
+      // allowance even with zero messages. A value-cache-sized window would
+      // repeatedly parse precisely those large, packed configuration commits.
+      this.#reading = record.byteLength <= 64 * 1024 * 1024 ? {sequence, record} : undefined
+    }
     // -> preserves JSON null, booleans and number spelling; ->> would coerce
     // them into SQL types. Only the selected value crosses the worker boundary.
-    const row = this.#db.prepare('SELECT record -> ? AS value FROM commits WHERE sequence = ?')
-      .get(`$.values."${ref}"`, sequence)
+    const row = (this.#readValue ??= this.#db.prepare('SELECT ? -> ? AS value')).get(record, `$.values."${ref}"`)
     if (!row || row['value'] === null) return undefined
     if (typeof row['value'] !== 'string') throw new Error('Invalid stored value')
     return row['value']
@@ -119,6 +136,8 @@ export class SqliteStore {
     } finally {fresh.close()}
     writeFileSync(this.#path + '.reset', JSON.stringify({sequence, previous: head['hash'], record}), {flag: 'wx', mode: 0o600, flush: true})
     this.#syncDirectory()
+    this.#reading = undefined
+    this.#readRecord = this.#readValue = undefined
     this.#db.close()
     try {this.#replace()}
     catch (error) {this.#closed = true; this.#guard?.close(); throw error}
@@ -232,6 +251,8 @@ export class SqliteStore {
   close(): void {
     if (this.#closed) return
     this.#closed = true
+    this.#reading = undefined
+    this.#readRecord = this.#readValue = undefined
     this.#db.close()
     this.#guard?.close()
   }

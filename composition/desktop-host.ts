@@ -44,7 +44,8 @@ try {
   const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT', 'LANG', 'LC_ALL'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))
   environment.PATH = dirname(process.execPath) + delimiter + (environment.PATH ?? '')
   const token = randomBytes(32).toString('hex')
-  const reset = new Reset(directory, retainMachineSetup, progress)
+  const reset = new Reset(directory, retainMachineSetup, progress, log)
+  let source: Uint8Array | undefined
   let port = Number(process.env.BERRY_SERVER_PORT ?? '17890')
   let reopen = false
   do {
@@ -58,7 +59,11 @@ try {
     }
     await reset.complete()
     mkdirSync(workspace, { recursive: true })
-    const bytes = await buildAssembly(process.env.BERRY_MACHINE_CONFIG ?? fileURLToPath(new URL('../assemblies/assistant/machine.yaml', import.meta.url)))
+    // A generation reset preserves its configured source. The distribution's
+    // initialization default belongs to this host lifetime, not each reset.
+    const started = log.time()
+    const bytes = source ??= await buildAssembly(process.env.BERRY_MACHINE_CONFIG ?? fileURLToPath(new URL('../assemblies/assistant/machine.yaml', import.meta.url)))
+    log.scope('assembly').emit('info', 'assembly.built', {outcome: 'completed', durationMs: log.elapsed(started), bytes: bytes.byteLength})
     progress('components')
     installed = await new HostComponents({ workspace, state, environment, ...hostConfiguration(process.env), browserEndpoint: boot.browserEndpoint,
       credentialEnvironment: boot.credentials, accountModelsAvailable: modelsAvailable, ...(boot.keyProtection ? {keyProtection: new DesktopKeyProtection()} : {}) }, undefined, assemblyConfiguration(bytes), undefined, undefined, undefined, log).open()

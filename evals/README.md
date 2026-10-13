@@ -438,15 +438,14 @@ journey nor qualifies native Codex/Claude, macOS or native mobile behavior.
 `harness-native` version 4 explicitly borrows an observed Codex or Claude Code
 executable and its own native sign-in. A normally prepared conversation grants
 only one additional Berry Tool, `computer.read_text`. The native runtime must call it
-through the shipped `call_tool` routine and scoped MCP, loading its captured
-interface on demand to obtain a random file marker, then recall that marker after
+directly through its admitted schema on scoped MCP to obtain a random file marker, then recall that marker after
 Berry reconstruction without another Tool call. Segmented replies remain ordered.
 Only a once permission naming that exact read and fixture may be answered.
 Input names `profile`, `executable` and `nativeHome`. The API isolation resource
 mounts only the selected runtime locations and its native profile; it does not
 copy credential contents or expose the whole home. Host API credentials are
 omitted. Use `npm run eval -- run evals/scenarios/harness-native.ts --input FILE`.
-`harness-resource` exercises the same on-demand interface in a completed Windows
+`harness-resource` exercises the same direct interface in a completed Windows
 distribution. Its input selects `title`, `location`, and the exact `executable`;
 Windows-native CLI uses explicit `nativeHome` to borrow its existing sign-in.
 The journey grants only `computer.read_text` through Add's **Berry tools** review,

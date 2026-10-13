@@ -95,7 +95,7 @@ export default scenario({id: 'higgsfield-tools', version: '5', boundary: 'api', 
     const observation = await driver.api.resource(view.resource, signal) as {connections: {status: string}[]}
     assert.equal(observation.connections[0]?.status, 'ready')
     const prepare = async (tool: Probe['tool']) => {
-      const source = {path: 'probe.md', content: `---\nname: probe\ndescription: Execute one explicitly selected provider probe.\nlanguage: javascript\ntools: [${tool}]\n---\nexport default async function (input, tools) { ${tool === 'higgsfield.mcp' ? `const loaded = await tools.load_tool({id: "higgsfield.mcp", ...(input.operation ? {operation: input.operation} : {}), ...(input.after ? {after: input.after} : {})}); if (input.arguments === undefined) return loaded; return tools[loaded.value.name](input.arguments)` : `return tools[${JSON.stringify(tool)}](input)`} }`}
+      const source = {path: 'probe.md', content: `---\nname: probe\ndescription: Execute one explicitly selected provider probe.\nlanguage: javascript\ncatalog: true\ntools: [${tool}]\n---\nexport default async function (input, tools, context) { ${tool === 'higgsfield.mcp' ? `const catalog = context.catalog().filter(tool => tool.binding === "higgsfield.mcp"); if (input.arguments === undefined) return catalog; const selected = catalog.find(tool => tool.operation === input.operation); if (!selected) throw new Error('Operation unavailable'); return tools[selected.name](input.arguments)` : `return tools[${JSON.stringify(tool)}](input)`} }`}
       const root = await driver.api.admit(buildComposition([source], 'probe', [], [tool]), signal)
       return (await driver.api.prepare(root, [tool], signal)).root
     }

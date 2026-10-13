@@ -105,7 +105,7 @@ test('a declarative stdio MCP capability borrows its one declared resident proce
   await admin().send({action: 'permissions', version: snapshot.permissions.selected.version, permissions: ['word-count', 'provider.gateway']}, signal())
   await close(); owner = await open()
   assert.equal(await readFile(join(workspace, 'launches'), 'utf8'), 'once\n')
-  const bundle = buildComposition([{path: 'use.md', content: '---\nname: use\ndescription: Use a packaged operation\nlanguage: javascript\ntools: []\n---\nexport default async (_, tools) => {const read = await tools.load_tool({id: "provider.gateway", operation: "server/echo"}); return tools[read.value.name]({value: 12})}'}], 'use')
+  const bundle = buildComposition([{path: 'use.md', content: '---\nname: use\ndescription: Use a packaged operation\nlanguage: javascript\ntools: []\n---\nexport default (_, tools) => tools.echo({value: 12})'}], 'use')
   const prepared = await owner.machine.prepare(bundle, ['provider.gateway'])
   const invoke = async () => owner.machine.run(await owner.machine.invoke(prepared, 'use', {}, {calls: 8, steps: 24, concurrency: 1, deadline: Date.now() + 10000}))
   assert.equal((await invoke()).status, 'completed')
@@ -190,8 +190,7 @@ test('independent MCP implementations install as packages with optional UI and s
   for (const index of [0, 1]) {
     const name = 'consumer' + index, tool = 'provider' + index + '.gateway'
     const bundle = buildComposition([{path: name + '.md', content: `---\nname: ${name}\ndescription: Use an explicitly granted provider\nlanguage: javascript\ntools: [${tool}]\n---\nexport default async (_, tools) => {
-  const selected = await tools.load_tool({id: ${JSON.stringify(tool)}, operation: 'server/value'})
-  return tools[selected.value.name]({})
+  return tools.value({})
 }`}], name, [], [tool])
     const prepared = await owner.machine.prepare(bundle, [tool])
     await owner.machine.selectInstallation(name, 0, prepared)

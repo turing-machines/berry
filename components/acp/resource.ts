@@ -120,7 +120,7 @@ export class ACPResource extends Resource {
           {type: 'object', properties: {operation: {const: 'prompt'}, session: {type: 'string'}, content: {}, configuration}, required: ['operation', 'content'], additionalProperties: false},
           {type: 'object', properties: {operation: {const: 'configure'}, session: {type: 'string'}, revision: {type: 'string'}, id: {type: 'string'}, value: {oneOf: [{type: 'string'}, {type: 'boolean'}]}, configuration},
             required: ['operation', 'session', 'revision', 'id', 'value'], additionalProperties: false},
-        ] satisfies Schema[]).map(schema=>delegated ? {...schema,properties:{...schema.properties,tools:{type:'array' as const,items:{},maxItems:32}},required:[...schema.required,'tools']} : schema)}}, execute: (args, call) => {
+        ] satisfies Schema[]).map(schema=>delegated ? {...schema,properties:{...schema.properties,tools:{type:'array' as const,items:{},maxItems:1024}},required:[...schema.required,'tools']} : schema)}}, execute: (args, call) => {
           const request = read(args)
           return this.#use('', request.session, call, request)
         }, recover: (args, call) => this.#recover(call.id, read(args).session ?? call.id)}}

@@ -27,7 +27,7 @@ test('modern-only stdio uses one admitted Services process for discovery and the
   const f = await stdioMCP(t, true), binding = await f.start(), selected = operation(binding, 'echo')
   const result = await selected.tool.execute({value: 42}, {id: 'modern-stdio', signal: t.signal})
   assert.equal(result.isError, false, JSON.stringify(result))
-  assert.deepEqual(payload(result).result.structuredContent, {value: 42})
+  assert.deepEqual(payload(result), {value: 42})
   assert.equal(await readFile(join(f.root, 'launches'), 'utf8'), 'once\n', 'Negotiation cannot launch a disposable second process')
   assert.equal(await readFile(join(f.root, 'effects'), 'utf8'), 'echo\n')
   await f.mcp.close()

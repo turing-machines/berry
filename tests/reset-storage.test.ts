@@ -31,7 +31,10 @@ test('reset storage survives each publication boundary and excludes another writ
    child.stdout.once('data',chunk=>{clearTimeout(timer);String(chunk).includes('checkpoint')?resolve():reject(Error('Invalid checkpoint'))})
   })
   const second=spawnSync(process.execPath,[fileURLToPath(new URL('./fixtures/storage-process.ts',import.meta.url)),'open',path],{encoding:'utf8',timeout:5000})
-  assert.notEqual(second.status,0);assert.match(second.stderr,/locked/)
+  const observation=JSON.stringify({status:second.status,signal:second.signal,error:second.error?.message,stderr:second.stderr})
+  assert.equal(second.signal,null,'The competing writer must refuse normally, not crash: '+observation)
+  assert.equal(second.error,undefined,'The competing writer must finish its observation: '+observation)
+  assert.notEqual(second.status,0);assert.match(second.stderr,/locked/,observation)
   const exited=once(child,'exit');child.kill('SIGKILL');await exited
   const reopened=await History.open(new FileStore(path),()=>assert.fail('Original identity must survive'))
   assert.equal(reopened.machineId,'reset-storage')

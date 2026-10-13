@@ -86,14 +86,18 @@ export default async function run(session: DesktopSession) {
   await page.getByRole('button', {name: 'Reset machine', exact: true}).click()
   gate = new Promise<void>(resolve => {release = resolve})
   await page.route(resetURL, async route => {posts++; await gate; await route.continue()})
+  let resetStarted = 0
   try {
     await page.getByRole('button', {name: 'Erase and restart', exact: true}).click()
     await screen()
-  } finally {release()}
+  } finally {resetStarted = performance.now(); release()}
   await session.wait(async () => {try {return (await session.api.info(signal)).generation} catch {return original.generation}}, value => value > original.generation)
   await expect(composer).toBeEditable({timeout: 60000})
   await expect(composer).toHaveValue('')
   await expect(page.getByRole('progressbar', {name: 'Resetting machine…', exact: true})).toHaveCount(0)
+  await session.evidence.json('reset-timing', {durationMs: performance.now() - resetStarted,
+    boundary: 'released HTTP request through editable Home', beforeGeneration: original.generation,
+    afterGeneration: (await session.api.info(signal)).generation})
   assert.equal(posts, 2, 'Exactly one request per explicit reset')
   const usage = await session.api.resource('usage', signal) as {completed: number; outstanding: number; unknown: number}
   assert.equal(usage.completed, 0); assert.equal(usage.outstanding, 0); assert.equal(usage.unknown, 0)

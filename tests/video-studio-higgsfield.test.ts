@@ -12,16 +12,17 @@ import {ModelCatalog} from '../machine/models/catalog.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {evaluator} from '../adapters/code/evaluate.ts'
 import type {Binding} from '../machine/control/step.ts'
-import {TestClock} from './helpers.ts'
+import {RetryClock} from './helpers.ts'
+import {higgsfieldJobs} from '../components/higgsfield/jobs.ts'
 
 // Runs the shipped worker, its authored provider module and Native's actual
-// captured load_tool interfaces. Only external services and media encoding are
+// directly offered Tool contracts. Only external services and media encoding are
 // controlled here; real transport/media qualification is a separate journey.
 for (const scenario of ['text', 'image', 'input-preview', 'final-input-preview', 'foreign-job', 'foreign-model', 'seedance', 'invalid-bool', 'invalid-parameter', 'missing-upload', 'unknown-upload', 'recovered-upload', 'mismatched-upload', 'unknown-submit', 'failed-job', 'collect-failure', 'credit-cap', 'preset', 'preset-quote-failure', 'preset-repeated', 'preset-contradictory', 'preset-unadvertised', 'preset-with-job'] as const)
 test(`Higgsfield film uses captured resources and original jobs: ${scenario}`, {timeout: 60000}, async t => {
   // This witness checks retained jobs and effects, not real-time admission.
   // Keep the existing outer timeout, with Control's clock owned by the fixture.
-  const clock = new TestClock()
+  const clock = new RetryClock()
   const names = ['main.md', 'higgsfield_clip.md', 'higgsfield_preflight.md', 'higgsfield.mjs', 'revise_shot.md']
   const sources = await Promise.all(names.map(async path => ({path, content: await readFile(new URL('../bundles/video-studio/' + path, import.meta.url), 'utf8')})))
   sources.push({path: 'witness.md', content: `---
@@ -60,7 +61,7 @@ export default async (input, tools) => {
       execute: async input => {calls.push(id); return {isError: false, content: await run(input)}}}})
     const file = async (value: string) => ({$ref: await machine.retain(value)})
     const wire = (value: any) => ({parts: [{text: JSON.stringify(value)}]})
-    const names = ['models_explore', 'generate_video', 'job_status', 'media_upload', 'media_confirm']
+    const names = ['models_explore', 'generate_video', 'jobs_wait', 'media_upload', 'media_confirm']
     const provider = async (name: string, args: any) => {
       calls.push('provider:' + name)
       let output: any
@@ -91,18 +92,19 @@ export default async (input, tools) => {
           const id = 'original-job-' + requests.length; jobs.set(id, 0)
           output = {results: [{id, model: model.id, type: 'video', status: 'queued'}]}
         }
-      } else if (name === 'job_status') {
-        assert.ok(jobs.has(args.jobId), 'Only the original admitted job is observed')
+      } else if (name === 'jobs_wait') {
+        const jobId = args.jobs[0].job_id;
+        assert.ok(jobs.has(jobId), 'Only the original admitted job is observed')
         if (statusFailure) {statusFailure = false; throw Error('Original status observation failed')}
-        const observed = jobs.get(args.jobId)!; jobs.set(args.jobId, observed + 1)
+        const observed = jobs.get(jobId)!; jobs.set(jobId, observed + 1)
         const preview = scenario === 'final-input-preview' || scenario === 'input-preview' && !observed
-        output = {generation: {id: scenario === 'foreign-job' ? 'different-job' : args.jobId,
+        output = {jobs: [{index: 0, job_id: scenario === 'foreign-job' ? 'different-job' : jobId,
           model: scenario === 'foreign-model' ? 'different-model' : model.id, type: preview ? 'image' : 'video',
           status: scenario === 'failed-job' ? 'failed' : observed || scenario === 'final-input-preview' ? 'completed' : 'in_progress',
-          ...(preview ? {results: {previewSource: 'input', rawUrl: 'https://image.example.com/input.png'}}
-            : observed ? {results: {rawUrl: 'https://video.example.com/' + args.jobId}} : {})}}
+          ...(preview ? {result_url: 'https://image.example.com/input.png'}
+            : observed ? {result_url: 'https://video.example.com/' + jobId + '.mp4'} : {})}]}
       } else throw Error('Unexpected provider operation: ' + name)
-      return wire({result: {structuredContent: output, isError: false}})
+      return wire(output)
     }
     const definition = (name: string) => ({name, description: 'Controlled provider operation', input: {type: 'object' as const, document: JSON.stringify({type: 'object', properties: {params: {type: 'object',
       ...(scenario === 'preset-unadvertised' ? {} : {anyOf: [{properties: {declined_preset_id: {type: 'string'}}}]})}}})}, output: {type: 'object' as const}})
@@ -112,7 +114,7 @@ export default async (input, tools) => {
         list: () => names.map(name => ({name: 'higgsfield/' + name, selection: name, definition: definition(name)})),
         resolve: (name, selected) => names.includes(name) ? {definition: selected, execute: async args => ({isError: false, content: await provider(name, args)})} : undefined,
       }}}
-    const bindings = [...instanceTools(machine), mcp,
+    const bindings = [...instanceTools(machine), higgsfieldJobs(mcp, clock),
       ...(scenario === 'missing-upload' ? [] : [tool("web.upload", input => {
         assert.ok(input.file.$ref)
         if (['unknown-upload', 'recovered-upload', 'mismatched-upload'].includes(scenario)
@@ -173,14 +175,14 @@ export default async (input, tools) => {
     assert.equal(calls.filter(name => name === 'provider:media_confirm').length, 2)
   } else if (['final-input-preview', 'foreign-job', 'foreign-model'].includes(scenario)) {
     assert.ok(value.error); assert.ok(value.recoveryError)
-    assert.equal(requests.length, 1); assert.equal(value.held.pending.higgsfield.jobId, 'original-job-1')
+    assert.equal(requests.length, 1); assert.equal(value.held.pending.higgsfield.phase, 'submitting')
     assert.equal(calls.filter(name => name === "web.download").length, 0)
     assert.equal(renders.length, 0)
   } else if (scenario === 'failed-job') {
     assert.ok(value.error); assert.ok(value.recoveryError)
-    assert.equal(requests.length, 1); assert.equal(value.held.pending.higgsfield.jobId, 'original-job-1')
-    assert.equal(value.held.pending.higgsfield.status, 'failed'); assert.equal(renders.length, 0)
-  } else if (scenario === 'unknown-submit') {
+    assert.equal(requests.length, 1); assert.equal(value.held.pending.higgsfield.phase, 'submitting')
+    assert.equal(renders.length, 0)
+  } else if (scenario === 'unknown-submit' || scenario === 'collect-failure') {
     assert.ok(value.error); assert.ok(value.recoveryError)
     const trace = await machine.observe(id, {signal: AbortSignal.timeout(5000), limit: 128})
     assert.match(JSON.stringify(trace), /no confirmed job ID/)
@@ -201,7 +203,7 @@ export default async (input, tools) => {
     const result = value.first ?? value.continued
     assert.ok(result, JSON.stringify(value)); assert.equal(result.seconds, 8)
     assert.deepEqual(result.project.plan, plan)
-    assert.equal(requests.length, ['collect-failure', 'preset-quote-failure'].includes(scenario) ? 2 : 3)
+    assert.equal(requests.length, scenario === 'preset-quote-failure' ? 2 : 3)
     assert.deepEqual(requests.slice(0, 2).map(input => input.params.duration), [seedance ? 4 : 3, 6])
     assert.equal(calls.filter(name => name === 'video.music').length, 1)
     assert.deepEqual(renders[0].shots.map((shot: any) => shot.seconds), [2, 6])

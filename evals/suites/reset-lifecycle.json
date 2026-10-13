@@ -1,0 +1,35 @@
+{
+  "description": "Reset lifecycle and bounded immutable reads: exact configuration/custody, crash recovery, erasure, host cleanup, admission ownership and packaged Windows/WSL/UI acceptance. Controlled, no paid inference.",
+  "tests": [
+    "tests/reset.test.ts",
+    "tests/reset-storage.test.ts",
+    "tests/reset-configuration.test.ts",
+    "tests/reset-capture.test.ts",
+    "tests/workflow-authority.test.ts",
+    "tests/code-functions.test.ts",
+    "tests/code-routines.test.ts",
+    "tests/routines.test.ts",
+    "tests/installations.test.ts",
+    "tests/installation-selection.test.ts",
+    "tests/history-erasure-ownership.test.ts",
+    "tests/value-storage.test.ts",
+    "tests/demand-storage.test.ts",
+    "tests/async-storage.test.ts",
+    "tests/storage.test.ts",
+    "tests/assembly.test.ts",
+    "tests/restoration-ownership.test.ts",
+    "tests/host-computer.test.ts",
+    "tests/host-cross-scope.test.ts",
+    "tests/host-channel-ownership.test.ts",
+    "tests/host-opening.test.ts",
+    "tests/host-options-ownership.test.ts",
+    "tests/host-binding-inputs.test.ts",
+    "tests/host-delegation-compatibility.test.ts",
+    "tests/desktop.test.ts"
+  ],
+  "cases": [
+    {"scenario": "evals/scenarios/reset-services.ts"},
+    {"scenario": "evals/scenarios/reset-lifecycle.ts"},
+    {"scenario": "evals/scenarios/desktop-close-windows.ts"}
+  ]
+}

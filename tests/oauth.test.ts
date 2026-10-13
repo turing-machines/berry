@@ -295,6 +295,8 @@ test('The shared resource channel imports only the configured format and does no
 })
 
 test('two ACP conversations reuse a connected OAuth service through captured Berry tools without sharing credentials or replaying revoked work', {skip: process.platform !== 'linux', timeout: 60000}, async t => {
+  let close = async () => {}
+  t.after(() => close()) // Close native owners before the OAuth fixture removes their workspace.
   const f = await fixture(t, true), client = f.open(), clock = new SystemClock(), code = new JavaScript()
   const pending = await client.begin(f.origin + '/callback', await f.select(), signal())
   await client.complete(f.approve(pending.url), signal())
@@ -325,8 +327,8 @@ test('two ACP conversations reuse a connected OAuth service through captured Ber
       machineTool(machine, {host: {platform: 'linux', architecture: 'x64', mode: 'local'}, environment: new Map(), components: async () => [], observations: () => [], harnesses: async () => undefined, now: () => clock.now()}),
       ...new Communication(machine, clock, permissions).bindings, ...ui.bindings, ...instanceTools(machine, ui.instanceScope)]
   }, 8, {clock, load: compositionLoader(new ModelCatalog([]), permissions, code)})
-  t.after(async () => {await machine.close(); await resource.close(); await Promise.allSettled(runs); await ui.close(); await connections.close(); await computer.close(); await workspace.close(); await code.close()})
-  const sources = await Promise.all(['conversation', 'call_tool'].map(async name => ({path: name + '.md', content: await readFile(new URL('../bundles/acp/' + name + '.md', import.meta.url), 'utf8')})))
+  close = async () => {await machine.close(); await resource.close(); await Promise.allSettled(runs); await ui.close(); await connections.close(); await computer.close(); await workspace.close(); await code.close()}
+  const sources = await Promise.all(['conversation'].map(async name => ({path: name + '.md', content: await readFile(new URL('../bundles/acp/' + name + '.md', import.meta.url), 'utf8')})))
   const packageBytes = packageBundle(buildComposition(sources, 'conversation', [], permissions.filter(id => id !== 'creative.mcp' && id !== 'acp.session').concat('acp.session')),
     {name: 'test/connected-harness', version: '1'}, {conversation: {entry: 'conversation', title: 'Connected harness', description: 'Controlled OAuth witness'}})
   for (const name of ['alpha', 'beta', 'ungranted']) {
@@ -347,8 +349,8 @@ test('two ACP conversations reuse a connected OAuth service through captured Ber
   f.advance()
   await Promise.all(ids.map(async ({id, granted}) => {
     await machine.send(id, {id: 'first', content: 'berry-resource:creative.mcp'})
-    assert.match(await wait(id, 1), granted ? /Original connected-service result/ : /Resource access refused/)
-    const children = machine.inspect(id).calls.flatMap(call => call.childId ? machine.inspect(call.childId).calls : [])
+    assert.match(await wait(id, 1), granted ? /Original connected-service result/ : /Resource call refused/)
+    const children = machine.inspect(id).calls
     assert.equal(children.filter(call => call.target?.id === 'creative.mcp').length, granted ? 1 : 0)
   }))
   assert.deepEqual(f.counts(), {exchanges: 1, refreshes: 1, registrations: 1})

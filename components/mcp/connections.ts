@@ -18,7 +18,7 @@ export type {MCPConfiguration, MCPOptions} from './configuration.ts'
 type Connection = {configuration: MCPConfiguration; dynamic: boolean; request?: string; resource?: MCPConnectionResource; opening?: Promise<MCPConnectionResource>; error?: string; service?: string; unwatch?: () => void; incarnation?: number; maintenance?: Promise<void>}
 type Selection = {server: string; tool: string; catalog: string}
 
-// Component configuration owns connections. The common Tool reader selects
+// Component configuration owns connections. Native selects
 // ready original contracts locally; models do not operate the MCP protocol.
 export class MCPConnections {
   readonly #owner: Readonly<{component: string; id?: string; componentVersion?: number; ready?: () => Promise<void>; service?: () => Promise<{services: Services; id: string}>}>
@@ -66,9 +66,9 @@ export class MCPConnections {
     this.#policy = options.connect; this.#services = services; this.#secrets = secrets; this.#send = send; this.#access = access
     this.#authorization = new Map(authorization); this.#readOnly = immutable(readOnly)
     if (Object.keys(readOnly).some(id => !this.#connections.has(id))) throw new Error('Read-only qualification requires a configured MCP connection')
-    this.version = address({implementation: 'mcp-tools-v2', component: owner.component, scope: owner.id ?? null,
+    this.version = address({implementation: 'mcp-tools-v3', component: owner.component, scope: owner.id ?? null,
       options, secrets: secrets.version, readOnly})
-    const definition: ToolDefinition = {name: this.#owner.component + '.manage', description: 'Manage explicitly permitted MCP connections. Configured connections initialize with their component. refresh renews the local catalog; load_tool reads current contracts without agent preparation. Connection management never repeats a provider operation.',
+    const definition: ToolDefinition = {name: this.#owner.component + '.manage', description: 'Manage explicitly permitted MCP connections. Configured connections initialize with their component. refresh renews the local catalog for the next Tool selection. Connection management never repeats a provider operation.',
       input: {type: 'object', properties: {action: {type: 'string', enum: ['servers', 'connect', 'disconnect', 'refresh']}, server: {type: 'string'}, configuration: mcpConfigurationSchema}, required: ['action'], additionalProperties: false}, output: {type: 'object'}}
     this.tool = {definition, execute: async (args, call) => {
       validateInput(definition, args); call.signal.throwIfAborted()
@@ -112,11 +112,11 @@ export class MCPConnections {
     const held = Object.freeze([...servers])
     const includes = (server: string) => held.includes(server) || dynamic && this.#connections.get(server)?.dynamic === true && !!this.#policy
     if (!id || new Set(held).size !== held.length || held.some(name => !this.#connections.has(name))) throw new Error('MCP scope requires configured server IDs')
-    const version = address({implementation: 'mcp-tools-v2', component: this.#owner.component, scope: this.#owner.id ?? null, id,
+    const version = address({implementation: 'mcp-tools-v3', component: this.#owner.component, scope: this.#owner.id ?? null, id,
       servers: held.map(server => this.#connections.get(server)!.configuration), secrets: this.#secrets.version,
       readOnly: Object.fromEntries(held.map(server => [server, this.#readOnly[server] ?? []])), ...(dynamic ? {connect: this.#policy ?? null} : {})})
-    const definition: ToolDefinition = {name: id, description: 'Provider tools with locally captured original schemas. Use load_tool with this id to select an operation, then call it with business arguments. Account connection and agent permission are independent.', input: {type: 'object', additionalProperties: false}, output: {type: 'object'}}
-    const tool: Tool = {definition, execute: async () => this.#refuse('Select an operation through load_tool before invocation'), catalog: {
+    const definition: ToolDefinition = {name: id, description: 'Permitted provider operations are available directly with their original argument schemas. Account connection and agent permission are independent.', input: {type: 'object', additionalProperties: false}, output: {type: 'object'}}
+    const tool: Tool = {definition, execute: async () => this.#refuse('Invoke an offered provider operation'), catalog: {
       list: () => [...this.#connections.keys()].filter(includes).flatMap(server => {
         const connection = this.#connections.get(server)!, catalog = connection.resource?.catalog
         return catalog?.tools.filter(tool => mcpModelVisible(tool) && (connection.configuration.tools.includes('*') || connection.configuration.tools.includes(tool.name))).map(tool => ({

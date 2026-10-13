@@ -389,9 +389,9 @@ test('separately granted connection views retain identity when another account i
   assert.equal(boxes[0]!.receiving, null); assert.equal(boxes[0]!.sending.maximumTextBytes, 262144)
   assert.match(JSON.stringify(await run('mail.personal', {action: 'read', mailbox: 'personal', id: 'fixture'})), /does not support/)
   assert.match(JSON.stringify(await run('mail.personal', {action: 'read', mailbox: 'other', id: 'fixture'})), /outside this mail capability/)
-  const foreign = await second.prepare(buildComposition([{path: 'select.md', content: '---\nname: select\ndescription: Refuse a foreign account\nlanguage: javascript\ntools: []\n---\nexport default (_, tools) => tools.load_tool({id: "mcp.docs", operation: "other/write"})'}], 'select'), ['mcp.docs'])
+  const foreign = await second.prepare(buildComposition([{path: 'select.md', content: '---\nname: select\ndescription: Refuse a foreign account\nlanguage: javascript\ntools: []\n---\nexport default (_, tools) => tools.other_write({})'}], 'select'), ['mcp.docs'])
   const selection = await second.invoke(foreign, 'select', {}, {calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 10000})
-  assert.match(JSON.stringify(await second.run(selection)), /outside the admitted workflow permissions/)
+  assert.match(JSON.stringify(await second.run(selection)), /not declared/)
   const receiver = await second.prepare(buildComposition([{path: 'count.md', content: '---\nname: count\ndescription: Forward an admitted input\nlanguage: javascript\ntools: [machine.state.read]\n---\nexport default (input, tools) => tools["machine.state.read"](input)'}], 'count', [], ['machine.state.read']), ['machine.state.read'])
   assert.match(JSON.stringify(await run('mail.personal', {action: 'receive', mailbox: 'personal', recipient: {root: receiver, entry: 'count',
     limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}})), /Recipient exceeds caller resource grants: machine\.state\.read/)
@@ -505,7 +505,7 @@ test('two accepted agents reuse a scoped mailbox across reopening and refuse rep
   assert.deepEqual(owner.machine.selections.map(item => item.preparation), roots)
   assert.match(JSON.stringify(owner.machine.inspect(completed).outcome), /personal@example.com/)
   await assert.rejects(async () => owner.machine.invoke(roots[0]!, 'inbox_assistant', {action: 'addresses'},
-    {calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 10000}), /Retained Tool reader requires its exact granted implementations.*mail\.personal/)
+    {calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 10000}), /Installed resource is unavailable or changed: mail\.personal/)
 })
 
 test('a contributed model provider builds and binds without adding a branch to the assembly or catalog', async t => {

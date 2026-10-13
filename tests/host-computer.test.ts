@@ -7,6 +7,18 @@ import {fileURLToPath} from 'node:url'
 import {HostBridge} from '../adapters/discovery/bridge.ts'
 import {ProcessOwners} from '../components/computer/owner.ts'
 
+test('an idle host helper joins shutdown without paying the operation deadline', {timeout: 10000}, async t => {
+  const environment = Object.fromEntries(Object.entries(process.env).filter(([name, value]) => value !== undefined
+    && ['PATH', 'SYSTEMROOT', 'TEMP', 'TMP', 'USERPROFILE', 'HOME', 'USERNAME', 'APPDATA', 'LOCALAPPDATA'].includes(name.toUpperCase()))) as Record<string, string>
+  const bridge = new HostBridge({command: process.execPath,
+    args: [fileURLToPath(new URL('../components/computer/host-worker.ts', import.meta.url))], environment})
+  t.after(() => bridge.close())
+  await bridge.request({action: 'info'}, AbortSignal.timeout(5000))
+  const started = performance.now()
+  await bridge.close()
+  assert.ok(performance.now() - started < 750, 'Idle release must finish before the one-second forced-exit deadline')
+})
+
 test('host callbacks retain workspace CAS and ordered process output through the native bridge and owner journal',async t=>{
   const directory=await mkdtemp(join(tmpdir(),'berry-host-callbacks-')),workspace=join(directory,'workspace'),owners=join(directory,'owners')
   await mkdir(workspace)

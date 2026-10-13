@@ -22,7 +22,7 @@ documentation to the user or add a model turn merely to acknowledge rendering.
 Explicit machine.ui.publish serves custom formats, prepared handlers, repeated action
 allowances and requested revisions. A composition may also return a structured
 document for independent review before its coordinator publishes it. For these
-invocations, load_tool({id:"machine.ui.publish",output:true}) connects the output when needed.
+invocations, an output:true connection forwards machine.ui.publish to the conversation.
 Explicit actions declare finite uses and limits; timeout is in milliseconds.
 The catalog and validator are shared with inline responses. To update an owned card, inspect
 its current source, then call machine.ui.publish with previous set to that exact revision.

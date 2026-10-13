@@ -44,7 +44,6 @@ export type Assembly = Readonly<{
   startup?: true
   permissions: readonly string[]
   limits: MachineConfig['limits']
-  installations: readonly Readonly<{id: string; bundle: Uint8Array}>[]
   grants: readonly string[]
   entrySelection?: Readonly<{id: string; agent?: string}>
 }>
@@ -121,7 +120,7 @@ function readAssembly(bytes: Uint8Array) {
   readPackageRequests(data.packages.map(({content: _content, component: _component, ...request}) => request))
   validateMachineConfiguration(data)
   const modelPolicy = data.models ? readModelPolicy(memory.get(data.models.$ref), true) : {preference: []}
-  return { memory, data, modelPolicy }
+  return { memory, root, data, modelPolicy }
 }
 
 function readModelPolicy(value: unknown, retained = false): NonNullable<MachineConfig['models']> {
@@ -134,7 +133,10 @@ function readModelPolicy(value: unknown, retained = false): NonNullable<MachineC
 // Host construction uses the retained declaration before activating facilities.
 // These names select contributions; they do not grant execution authority.
 export function assemblyConfiguration(bytes: Uint8Array): HostConfiguration {
-  const {data, modelPolicy} = readAssembly(bytes)
+  return configurationOf(readAssembly(bytes))
+}
+
+function configurationOf({data, modelPolicy}: ReturnType<typeof readAssembly>): HostConfiguration {
   return {capabilities: data.capabilities, packages: data.packages, limits: data.limits, models: modelPolicy}
 }
 
@@ -150,6 +152,8 @@ function applicationEntry(data: AssemblyDefinition): Assembly['entrySelection'] 
 // installation recovery. No placeholder Tool can enter an accepted composition.
 export async function openAssembly(path: string | Store, bytes: Uint8Array, installed: readonly Binding[] | MachineComponents, keys: ModelKeys, send: typeof fetch, runtime?: CodeRuntime,
   environment: ReadonlyMap<string, string> = new Map(), files?: BuildFiles, budgetUSD?: string, log = Logger.silent()) {
+  bytes = new Uint8Array(bytes)
+  const lifecycle = log.scope('assembly')
   let content = readAssembly(bytes), { data } = content
   const snapshot = new Map(environment)
   const managed = 'bind' in installed && installed.managed === true
@@ -157,6 +161,7 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
     data.entry === null || applicationEntry(data) ? undefined : data.entry)
   let assembly!: Assembly
   const bind = async (machine: Machine) => {
+    const started = lifecycle.time()
     if (managed) {
       // Refuse a revoked host execution before component setup or credential
       // imports append State. Installed applications retain their own grants.
@@ -172,10 +177,10 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
       // content in an existing machine. Current selections remain domain-owned.
       const source = await machine.state!.get('machine.configuration', 'source')
       if (source.version) {
-        if (!isReference(source.value)) throw new Error('Invalid retained machine configuration source')
-        bytes = await machine.export(source.value.$ref)
-        content = readAssembly(bytes)
-        data = content.data
+        // The concurrency reader already selected and validated this source.
+        // Components and Control must consume that same captured declaration.
+        if (!isReference(source.value) || source.value.$ref !== content.root)
+          throw new Error('Machine configuration source changed during opening')
       } else {
         const root = await machine.admit(bytes)
         await machine.state!.set('machine.configuration', 'source', 0, reference(root))
@@ -187,7 +192,7 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
     // discovered through selections by the ordinary communication owner.
     const configured: ConfiguredExecutions = {version: address({entry: data.entry, permissions: data.permissions}),
       entries: () => assembly?.entrySelection === undefined && assembly?.entry ? [{name: data.entry!, ...assembly.entry}] : []}
-    const suppliedBindings = 'bind' in installed ? await installed.bind(machine, data.permissions, configured, assemblyConfiguration(bytes)) : installed
+    const suppliedBindings = 'bind' in installed ? await installed.bind(machine, data.permissions, configured, configurationOf(content)) : installed
     const ceiling = 'bind' in installed ? await installed.permissions?.(machine) ?? data.permissions : data.permissions
     const unavailable = 'bind' in installed ? installed.unavailable?.(machine) ?? [] : []
     const activeProviders = 'bind' in installed ? installed.activeProviders?.(machine) ?? [] : []
@@ -208,6 +213,7 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
         const metered = restored.map(binding => usage.bindTool(binding))
         return development ? development.resources(metered, expected) : metered
       }, 'bind' in installed ? async () => await installed.permissions?.(machine) ?? ceiling : undefined)
+    lifecycle.emit('info', 'assembly.bound', {machineId: machine.id, outcome: 'completed', durationMs: lifecycle.elapsed(started)})
     return assembly.bindings
   }
   const load: CompositionLoader = (...args) => assembly.load(...args)
@@ -223,6 +229,7 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
   const open = async (storage: string | Store) => {
     let owner: Machine | undefined
     try {return await compose(storage, machine => {owner = machine; return bind(machine)}, async (history, state) => {
+      const started = lifecycle.time()
       // Select the retained declaration before constructing Control. Loading it
       // only in bind would already have admitted a newer distribution's capacity.
       if (managed) {
@@ -234,6 +241,7 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
           data = content.data
         }
       }
+      lifecycle.emit('info', 'assembly.source', {machineId: history.machineId, outcome: 'completed', durationMs: lifecycle.elapsed(started), bytes: bytes.byteLength})
       return data.limits.concurrency
     }, options)}
     catch (error) {
@@ -247,12 +255,14 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
   }
   const machine = await open(path)
   try {
+    const started = lifecycle.time()
     // A new account-backed installation waits for its initial model authority.
     // No deferred application grants are frozen before those exact profiles exist.
     const awaitingAccount = managed && !!content.modelPolicy.account?.length && !machine.selections.length
       && !assembly.catalog.resources().some(resource => resource.descriptor.operation === 'generation'
         && resource.descriptor.tools && !resource.unavailable && assembly.grants.includes(resource.descriptor.connection))
-    if (!awaitingAccount) assembly = await initializeAssembly(machine, assembly, managed)
+    if (!awaitingAccount) assembly = await initializeAssembly(machine, assembly, content, managed)
+    lifecycle.emit('info', 'assembly.initialized', {machineId: machine.id, outcome: 'completed', durationMs: lifecycle.elapsed(started), count: machine.selections.length})
     return { machine, assembly }
   } catch (error) {
     try {await release(machine)} catch (cleanup) {throw new AggregateError([error, cleanup], 'Assembly initialization and cleanup failed')}
@@ -260,7 +270,7 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
   }
 }
 
-function bindAssembly(bytes: Uint8Array, { memory, data }: ReturnType<typeof readAssembly>, installed: readonly Binding[],
+function bindAssembly(bytes: Uint8Array, { data }: ReturnType<typeof readAssembly>, installed: readonly Binding[],
   usage: Usage,
   catalog: ModelCatalog, runtime?: CodeRuntime,
   environment: ReadonlyMap<string, string> = new Map(), unavailable: readonly string[] = [], managed = false, ceiling: readonly string[] = data.permissions,
@@ -300,27 +310,27 @@ function bindAssembly(bytes: Uint8Array, { memory, data }: ReturnType<typeof rea
   if (data.startup && entry) validateInput(entry.definition, undefined)
   return Object.freeze({ bundle: new Uint8Array(bytes), catalog, usage,
     load, grants, bindings: Object.freeze(configured.implementations),
-    installations: data.packages.flatMap(item => item.content ? [{id: item.id, bundle: exportBundle(memory, item.content.$ref)}] : []),
     ...(selected ? {entrySelection: selected} : {}),
     entry: entry === undefined ? undefined : immutable({target: entry.id, permissions: ceiling}),
     permissions: ceiling, limits: data.limits, ...(data.startup ? { startup: true as const } : {}) })
 }
 
-async function initializeAssembly(machine: Machine, assembly: Assembly, managed = false): Promise<Assembly> {
+async function initializeAssembly(machine: Machine, assembly: Assembly, {memory, data}: ReturnType<typeof readAssembly>, managed = false): Promise<Assembly> {
   try {
-    for (const item of assembly.installations) {
+    for (const item of data.packages) {
       // A selection (including a removal tombstone) is user-owned. Defaults only
       // initialize absent selections; opening a host never overwrites that choice.
-      if (machine.selections.some(selection => selection.id === item.id)) continue
+      if (!item.content || machine.selections.some(selection => selection.id === item.id)) continue
+      const bundle = exportBundle(memory, item.content.$ref)
       try {
-        const root = await machine.prepare(item.bundle, assembly.grants)
+        const root = await machine.prepare(bundle, assembly.grants)
         await machine.selectInstallation(item.id, 0, root)
       } catch (error) {
         // A missing optional resource must not hide machine administration.
         // Retain explicit selection intent at the same owner as other bundles.
         // Existing selections, including removal tombstones, stay exact.
         if (!managed || !(error instanceof UnavailableResource)) throw error
-        const root = await machine.admit(item.bundle)
+        const root = await machine.admit(bundle)
         await machine.selectInstallation(item.id, 0, root, assembly.grants)
       }
     }
