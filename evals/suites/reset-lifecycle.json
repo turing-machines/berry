@@ -21,8 +21,8 @@
     "tests/desktop.test.ts"
   ],
   "cases": [
-    {"scenario": "evals/scenarios/reset-lifecycle.ts"},
     {"scenario": "evals/scenarios/reset-services.ts"},
+    {"scenario": "evals/scenarios/reset-lifecycle.ts"},
     {"scenario": "evals/scenarios/desktop-close-windows.ts"}
   ]
 }
