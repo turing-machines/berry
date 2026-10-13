@@ -56,9 +56,13 @@ export default async function run(session: DesktopSession) {
     await session.expect(session.page.getByText('Remember my NOCTURNE website', {exact: true})).toBeVisible()
     await f.agents.sendInput(f.id, {id: 'fresh', content: 'Start a fresh task'}, {...f.limits, deadline: f.clock.now() + f.limits.timeout})
     await session.expect.poll(() => f.requests.length).toBe(requests + 1)
+    await session.expect.poll(() => f.machine.inspect(f.machine.queries.latest(f.id)).status).toBe('idle')
     assert.doesNotMatch(JSON.stringify(f.requests.at(-1).messages), /Remember my NOCTURNE website|Remembered the NOCTURNE website\./)
     await session.evidence.save('retained-history.png', await session.page.screenshot({fullPage: true}), 'image/png')
     await session.evidence.json('result', {retainedHistory: true, freshState: true, noReplay: f.effects.length === 0,
       sameInstance: f.machine.queries.first(next.executionId) === f.id, sameGeneration: f.machine.generation === generation})
-  } finally {await session.close(); await host.close(); await f.close(); await account.close(); vault.close(); await peer.close()}
+  } finally {
+    try {await session.capture()}
+    finally {await session.close(); await host.close(); await f.close(); await account.close(); vault.close(); await peer.close()}
+  }
 }
