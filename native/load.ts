@@ -16,7 +16,6 @@ import { UnavailableBinding } from '../machine/control/bindings.ts'
 import {contextManagement, type ContextManagement} from '../machine/context/policy.ts'
 import {isObject} from '../utils/object.ts'
 import {sessionConnections} from './session.ts'
-import {toolReader} from './tool-reader.ts'
 import {compare} from '../utils/string.ts'
 import {callablePresentation} from '../machine/control/callable-presentation.ts'
 
@@ -25,7 +24,7 @@ import {callablePresentation} from '../machine/control/callable-presentation.ts'
 function selectedConnections(read: (ref: string) => Json, root: string, input?: InstallationConnections): InstallationConnections | undefined {
   const selected = readInstallationConnections(input)
   if (!selected) return undefined
-  const required = new Set<string>(), local = new Set(['load', 'load_tool', 'read_resource']), visited = new Set<string>()
+  const required = new Set<string>(), local = new Set(['load', 'read_resource']), visited = new Set<string>()
   const visit = (ref: string, depth: number) => {
     if (depth > 128) throw new UnavailableBinding('Composition import depth exceeds 128 levels')
     if (visited.has(ref)) return
@@ -100,7 +99,7 @@ export function compositionLoader(management: ContextManagement, catalog: ModelC
           const {definition, unavailable, delegation} = binding.tool
           permissions.set(binding.id, {id: binding.id, title: definition.title ?? definition.name, optional: true,
             presentation: callablePresentation(targetOf(binding)),
-            description: 'Eligible for on-demand selection only when included in this preparation’s permissions. ' + definition.description,
+            description: 'Available directly when included in this preparation’s permissions. ' + definition.description,
             available: unavailable === undefined, ...(unavailable ? {reason: unavailable} : {}), ...(delegation === undefined ? {} : {delegation})})
         }
       }
@@ -142,9 +141,6 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
   const loaded = new Map<string, Loaded>(), active = new Set<string>()
   const capturedValues = new Map<string, Json>(), values = new Map<string, Json>()
   const selected = selectedConnections(read, root, connections)
-  const dynamic = toolReader(tools, permissions, captures)
-  for (const [ref, value] of dynamic.values) capturedValues.set(ref, value)
-  capturedValues.set(address(dynamic.capture), dynamic.capture)
   function load(ref: string, scoped: boolean): Loaded {
     const known = loaded.get(ref)
     if (known) return known
@@ -173,7 +169,6 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
       && value.routines.every(item => isObject(item) && item.source !== undefined)
       && address(value.routines.map(item => (item as {source: Json}).source)) === authored ? [value.content] : []))
     const rootsFor = (items: typeof documents) => [reference(ref), ...items.map(document => reference(document.root)),
-      ...[...dynamic.values.keys()].sort(compare).map(reference),
       ...[...libraries.values()].map(library => reference(library.content.root))]
     const rootFor = (items: typeof documents) => {const roots = rootsFor(items); return roots.length > 1 ? address(roots) : ref}
     if (contentRoots.size && !contentRoots.has(rootFor(documents))) {
@@ -187,10 +182,6 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
       if (matching.length !== 1) throw new UnavailableBinding('Retained composition documentation is unavailable or ambiguous')
       documents = matching[0]!
     }
-    imports.set('load_tool', {binding: dynamic.binding, permissions: dynamic.permissions})
-    dependencies.set(dynamic.binding.id, dynamic.binding)
-    for (const [ref, value] of dynamic.values) values.set(ref, value)
-    for (const [ref, tools] of dynamic.interfaces) interfaces.set(ref, tools)
     for (const document of documents) for (const id of closure(document.root, id => references(document.get(id)), bundleLimits.values)) {
       const value = document.get(id)
       if (address(value) !== id) throw new Error('Tool documentation does not match its address')
@@ -203,7 +194,7 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
     const contentRoot = roots.length > 1 ? address(roots) : ref
     if (roots.length > 1) values.set(contentRoot, roots)
     const reader = new Content(id => values.has(id) ? values.get(id)! : read(id), contentRoot)
-    const readers = new Set([reader.binding.id, dynamic.binding.id])
+    const readers = new Set([reader.binding.id])
     imports.set('load', { binding: reader.binding, permissions: [] })
     if (source.definition.resources) {
       const binding = new ContentResourceReader(read, source.definition.resources).binding()
@@ -223,14 +214,17 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
         imports.set(item.name, { binding, permissions: entry.permissions, source: definition })
       }
       for (const [ref, tools] of dependency.interfaces) {
-        if (interfaces.has(ref) && address(interfaces.get(ref)) !== address(tools)) throw new Error('Ambiguous imported content interface')
-        interfaces.set(ref, tools)
-        for (const tool of tools) {
+        const named = tools.map(tool => {
           const binding = dependency.bindings.find(binding => binding.id === tool.target.id)!
-          const name = contentToolName(tool.target)
+          let name = [...imports].find(([, entry]) => address(targetOf(entry.binding)) === address(tool.target))?.[0]
+            ?? tool.name ?? contentToolName(tool.target)
+          if (imports.has(name) && imports.get(name)!.binding.id !== binding.id) name = `${item.name}_${name}`
           if (imports.has(name) && imports.get(name)!.binding.id !== binding.id) throw new Error('Conflicting imported content binding')
           imports.set(name, { binding, permissions: tool.permissions })
-        }
+          return {...tool, name}
+        })
+        if (interfaces.has(ref) && address(interfaces.get(ref)) !== address(named)) throw new Error('Ambiguous imported content interface')
+        interfaces.set(ref, named)
       }
       for (const binding of dependency.bindings) dependencies.set(binding.id, binding)
     }
@@ -241,8 +235,7 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
     if (retained.length > 1) throw new UnavailableBinding('Ambiguous retained native construction')
     const ownConnections = selected && Object.fromEntries(source.definition.requirements.filter(name => Object.hasOwn(selected, name)).map(name => [name, selected[name]!]))
     const { routines, bindings: nativeBindings, interfaces: boundInterfaces, readers: boundReaders, capture } = composeRoutines(management, source.routines, catalog, tools,
-      granted, new Map(), scoped, imports, code, {reader, sources: source.sources, interfaces, readers, selectors: dynamic.selectors,
-        ...(dynamic.catalogs ? {catalogs: dynamic.catalogs} : {})}, environment, retained[0],
+      granted, new Map(), scoped, imports, code, {reader, sources: source.sources, interfaces, readers}, environment, retained[0],
       ownConnections && Object.keys(ownConnections).length ? ownConnections : undefined)
     const used = new Set(routines.flatMap(routine => routine.permissions))
     const bindings = [...tools, ...catalog.bindings].filter(binding => used.has(binding.id))

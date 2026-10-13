@@ -5,7 +5,7 @@ export const codeBytes = 1024 * 1024
 
 export type CodeOptions = Readonly<{
   tools?: readonly string[]
-  catalog?: readonly ToolDefinition[]
+  catalog?: readonly (ToolDefinition & Readonly<{binding?: string; operation?: string}>)[]
   continuation?: boolean
   port?: Readonly<{input: boolean; output: boolean}>
   module?: string

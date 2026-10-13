@@ -183,20 +183,9 @@ for await (const line of createInterface({input: process.stdin})) {
       update(response.error ? 'Machine read refused' : response.result.content[0].text)
       result(prompt,{stopReason:'end_turn'})
     } else if(text.startsWith('berry-resource:')) {
-      const id = text.slice('berry-resource:'.length);
-      const invoke = async input => {
-        const reply = await mcp('tools/call', {name:'call_tool', arguments:{input}});
-        log({type:'resource-result', result:reply.result, error:reply.error});
-        if (reply.error || reply.result.isError) return;
-        const envelope = JSON.parse(reply.result.content[0].text);
-        return Object.hasOwn(envelope, 'content') ? envelope.content : {parts: reply.result.content.slice(1).map(block =>
-          block.type === 'text' ? {text: block.text} : {mediaType: block.mimeType, raw: block.data})};
-      };
-      const schema = await invoke({id});
-      if (!schema) {update('Resource access refused'); result(prompt,{stopReason:'end_turn'}); continue;}
-      const selected = await invoke({id, operation:'remote/effect'});
-      if (!selected?.value?.name) {update('Resource unavailable'); result(prompt,{stopReason:'end_turn'}); continue;}
-      const effect = await invoke({id, operation:'remote/effect', arguments:'{}'});
+      const reply = await mcp('tools/call', {name:'effect', arguments:{input:{}}});
+      log({type:'resource-result', result:reply.result, error:reply.error});
+      const effect = !reply.error && !reply.result.isError ? {parts: reply.result.content.filter(block => block.type === 'text').map(block => ({text:block.text}))} : undefined;
       update(effect && !effect.isError ? 'Connected resource: ' + effect.parts.filter(part => 'text' in part).map(part => part.text).join('\n') : 'Resource call refused');
       result(prompt,{stopReason:'end_turn'});
     } else if(text==='berry-tool') {

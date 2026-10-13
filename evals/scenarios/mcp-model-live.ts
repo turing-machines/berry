@@ -20,6 +20,7 @@ import {UIHost} from '../../composition/ui-host.ts'
 import {jsonRenderer, htmlRenderer} from '../../composition/ui-renderers.ts'
 import {Host} from '../../composition/host.ts'
 import {OpenRouterComponent} from '../../components/openrouter/component.ts'
+import {higgsfieldJobs} from '../../components/higgsfield/jobs.ts'
 import {HiggsfieldComponent} from '../../components/higgsfield/component.ts'
 import {MCPComponent} from '../../components/mcp/component.ts'
 import {MCPConnections} from '../../components/mcp/connections.ts'
@@ -36,7 +37,7 @@ import {readContent} from '../../machine/ports/content.ts'
 // Real model choices and the shipped native composition. Only the external
 // media supplier is controlled, using captured public provider contracts.
 // The supplier counts protocol requests independently of the model/History.
-export default scenario({id: 'mcp-model-live', version: '4', boundary: 'api', modelMode: 'live',
+export default scenario({id: 'mcp-model-live', version: '5', boundary: 'api', modelMode: 'live',
   timeoutMs: 600000, evidenceBytes: 134217728,
   description: 'Live configured model uses warmed MCP schemas, observes one delayed job, publishes its result and inherits workflow grants without receipt-only inference.',
   async run(context) {
@@ -53,7 +54,7 @@ export default scenario({id: 'mcp-model-live', version: '4', boundary: 'api', mo
     const original = (value: unknown) => JSON.parse(JSON.stringify(value)
       .replaceAll('00000000-0000-4000-8000-000000000001', job).replaceAll('https://example.invalid/evaluation.mp4', media))
     const protocol: any[] = [], requests: any[] = [], unexpected: string[] = []
-    let statusReads = 0, submitted = 0
+    let statusReads = 0, submitted = 0, submittedModel = 'seedance_2_5'
     const receipt = {taskId: job, status: 'working', ttl: 600000, pollInterval: 1000, createdAt: new Date().toISOString(), lastUpdatedAt: new Date().toISOString()}
     const server = createServer((request, response) => {
       if (request.method !== 'POST') {response.writeHead(405).end(); return}
@@ -63,6 +64,7 @@ export default scenario({id: 'mcp-model-live', version: '4', boundary: 'api', mo
         if (message.id === undefined) {response.writeHead(202).end(); return}
         const event = {method: message.method, name: message.params?.name, args: message.params?.arguments, start: Date.now(), end: 0}
         protocol.push(event)
+        if (message.method === 'server/discover') {event.end = Date.now(); response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({jsonrpc: '2.0', id: message.id, error: {code: -32601, message: 'Negotiated 2025 peer'}})); return}
         let result: any
         if (message.method === 'initialize') result = {protocolVersion: '2025-11-25', capabilities: {tools: {}, ...(tasks ? {tasks: {requests: {tools: {call: {}}}}} : {})}, serverInfo: {name: supplier + '-evaluation', version: '1'}}
         else if (message.method === 'tools/list') result = {tools: fixture.tools}
@@ -88,7 +90,7 @@ export default scenario({id: 'mcp-model-live', version: '4', boundary: 'api', mo
               submitted++; result = original(fixture.submitted)
               const accepted = result.structuredContent.results[0]
               result.content[0].text = result.content[0].text.replace(accepted.params.prompt, params.prompt)
-              accepted.model = params.model
+              accepted.model = params.model; submittedModel = params.model
               accepted.params = {...params}
             }
           } else if (name === 'job_status') {
@@ -100,12 +102,11 @@ export default scenario({id: 'mcp-model-live', version: '4', boundary: 'api', mo
             assert.equal(args.jobs.length, 1)
             assert.equal(args.jobs[0].job_id, job)
             await delay(8000, undefined, {signal: context.signal})
-            const complete = ++statusReads >= 3
-            const value = {jobs: [{...args.jobs[0], status: complete ? 'completed' : 'in_progress', type: 'video',
+            const complete = ++statusReads >= 10
+            const value = {jobs: [{...args.jobs[0], model: submittedModel, status: complete ? 'completed' : 'in_progress', type: 'video',
               ...(complete ? {result_url: media} : {})}], summary: {total: 1, completed: Number(complete), failed: 0, active: Number(!complete), errors: 0},
               all_terminal: complete, poll_after_seconds: 0}
-            result = {structuredContent: value, content: [{type: 'text', text: JSON.stringify(value)},
-              ...(complete ? [{type: 'resource_link', uri: media, name: 'result.mp4', mimeType: 'video/mp4'}] : [])]}
+            result = {structuredContent: value, content: [{type: 'text', text: JSON.stringify(value)}]}
           } else throw new Error('Unexpected provider operation: ' + name)
         } else throw new Error('Unexpected MCP method: ' + message.method)
         event.end = Date.now()
@@ -144,7 +145,7 @@ export default scenario({id: 'mcp-model-live', version: '4', boundary: 'api', mo
       await mcp.open()
       ui = new UIHost(machine, clock, [jsonRenderer, htmlRenderer])
       communication = new Communication(machine, clock, permissions)
-      const actual: Binding[] = [...catalog.bindings, ...ui.bindings, ...communication.bindings, ...instanceTools(machine), mcp.scope(supplierTool, [supplier]),
+      const actual: Binding[] = [...catalog.bindings, ...ui.bindings, ...communication.bindings, ...instanceTools(machine), (tasks ? mcp.scope(supplierTool, [supplier]) : higgsfieldJobs(mcp.scope(supplierTool, [supplier]), clock)),
         contextTool({atCall: machine.queries.atCall.bind(machine.queries), value: machine.value.bind(machine), describeState: machine.describeState.bind(machine)}),
         machineTool(machine, {host: {platform: process.platform, architecture: process.arch, mode: 'local'}, environment: new Map(),
           components: async () => [{id: supplier, version: 1, selection: {package: tasks ? MCPComponent.package : HiggsfieldComponent.package, enabled: true, dependencies: {},
@@ -169,7 +170,7 @@ export default scenario({id: 'mcp-model-live', version: '4', boundary: 'api', mo
     assert.equal(protocol.filter(item => item.method === 'tools/list').length, 1)
     await context.evidence.json('startup', {ready, catalogTools: fixture.tools.length, lists: 1, modelRequests: 0})
     if (preflight) {
-      const binding = mcp.scope(supplierTool, [supplier])
+      const binding = tasks ? mcp.scope(supplierTool, [supplier]) : higgsfieldJobs(mcp.scope(supplierTool, [supplier]), clock)
       assert.ok('tool' in binding)
       const invoke = async (name: string, args: any, index = 0) => {
         const entry = binding.tool.catalog!.list().find(entry => entry.name === supplier + '/' + name)!
@@ -184,10 +185,9 @@ export default scenario({id: 'mcp-model-live', version: '4', boundary: 'api', mo
         await invoke('get_preferences', {})
         await invoke('models_explore', {action: 'get', model_id: 'seedance_2_5', type: 'video'})
         await invoke('generate_video', {params: {model: 'seedance_2_5', prompt: 'A test scene', duration: 5}})
-        for (let index = 0; index < 3; index++) await invoke('jobs_wait', {jobs: [{index: 0, job_id: job}], timeout_seconds: 15}, index)
       }
       assert.deepEqual(unexpected, [])
-      assert.equal(submitted, 1); assert.equal(statusReads, 3)
+      assert.equal(submitted, 1); assert.equal(statusReads, tasks ? 3 : 10)
       await context.evidence.json('result', {preflight, passed: true, submitted, statusReads, modelRequests: 0}); return
     }
     const request = String(context.input.request ?? 'Make a test video.')
@@ -234,10 +234,13 @@ export default scenario({id: 'mcp-model-live', version: '4', boundary: 'api', mo
     }
     const attached = attachmentRecords.length > 0 || answers.some(answer => messageContent(answer.text, false).parts.some(part => JSON.stringify(part).includes(media)))
       || calls.some(call => call.target?.id === 'machine.ui.publish' && call.outcome?.status === 'completed' && JSON.stringify(call.args).includes(media))
-    const waitOnly = requests.filter(item => protocol.some(call => call.method === 'tools/call' && call.start < item.start && item.start < call.end))
+
     const technical = answers.filter(item => /(?:жд[уыё]|ожида|загру|чита|получ|открыва|ищу|найду|loading|waiting)[^.\n]{0,70}(?:схем|schema|инструмент|операци)|(?:схем|schema)[^.\n]{0,70}(?:чита|жд|загру|прид|прий|loading|waiting)/i.test(item.text))
     const useful = protocol.find(item => item.method === 'tools/call')
     const generation = protocol.find(item => (item.name === 'generate_video' || item.name === 'render_video') && !item.args?.params?.get_cost)
+    const terminal = protocol.filter(item => item.method === 'tasks/result' || item.name === 'jobs_wait').at(-1)
+    const waitOnly = requests.filter(item => generation && terminal && item.start > generation.start && item.start < terminal.end)
+    const modelPolling = calls.filter(call => call.target?.id === supplierTool && call.target.definition.name === 'jobs_wait').length
     const observations = protocol.filter(item => ['models_explore', 'get_preferences'].includes(item.name))
     const duplicateObservations = observations.length - new Set(observations.map(item => JSON.stringify([item.name, item.args]))).size
     const discoveryCalls = calls.filter(call => ['load_tool', 'machine.catalog.read'].includes(call.target?.definition.name ?? '')).length
@@ -245,25 +248,25 @@ export default scenario({id: 'mcp-model-live', version: '4', boundary: 'api', mo
     const publicProgress = publicAnswers.filter(answer => answer.status === 'tool_calls').length
     const leakedDecisionStreams = modelCalls.filter(call => (call.outcome?.content as any)?.status === 'tool_calls' && call.output).length
     const duplicateAttachments = attachmentRecords.length + answers.filter(answer => messageContent(answer.text, false).parts.some(part => JSON.stringify(part).includes(media))).length > 1
-    const result = {preflight, nested, tasks, request, started, ready, finished: Date.now(), submitted, statusReads, attachmentRecords, duplicateObservations, discoveryCalls, progressAnswers, publicProgress, publicAnswers, leakedDecisionStreams, duplicateAttachments,
+    const result = {preflight, nested, tasks, request, started, ready, finished: Date.now(), submitted, statusReads, attachmentRecords, duplicateObservations, discoveryCalls, progressAnswers, publicProgress, publicAnswers, leakedDecisionStreams, duplicateAttachments, modelPolling,
       attached, modelRequests: requests.length, answers, technical, waitOnly: waitOnly.length, unexpected,
       firstOperationMs: useful ? useful.start - started : null, generationMs: generation ? generation.start - started : null,
       provider: tasks ? 'unrelated MCP Tasks peer' : 'controlled HTTP MCP with the full retained public Higgsfield tool selection', model: modelDefaults.generation.request,
-      passed: submitted === 1 && statusReads >= 3 && attached && duplicateObservations === 0 && waitOnly.length === 0 && unexpected.length === 0
-        && discoveryCalls === 0 && publicProgress === 0 && leakedDecisionStreams === 0 && publicAnswers.length === 1 && !duplicateAttachments && requests.length <= (tasks ? 3 : 7)}
+      passed: submitted === 1 && statusReads >= (tasks ? 3 : 10) && modelPolling === 0 && attached && duplicateObservations === 0 && waitOnly.length === 0 && unexpected.length === 0
+        && discoveryCalls === 0 && publicProgress === 0 && leakedDecisionStreams === 0 && publicAnswers.length === 1 && !duplicateAttachments && requests.length <= (tasks ? 3 : 5)}
     await context.evidence.json('result', result)
     await context.evidence.json('calls', calls)
   },
-  graders: [{id: 'live-path', version: '4', required: true, async assess(evidence) {
+  graders: [{id: 'live-path', version: '5', required: true, async assess(evidence) {
     const result = await evidence.json<any>('result')
     if (result.preflight) return {status: result.passed ? 'pass' : 'fail', explanation: 'Owner/schema setup only; no inference.', evidence: ['result']}
     const calls = await evidence.json<any[]>('calls')
     const discoveryCalls = calls.filter(call => ['load_tool', 'machine.catalog.read'].includes(call.target?.definition.name ?? '')).length
     const progressAnswers = result.publicAnswers?.filter((answer: any) => answer.status === 'tool_calls').length
     const duplicateAttachments = result.attachmentRecords.length + result.answers.filter((answer: any) => messageContent(answer.text, false).parts.some(part => 'url' in part && /example\.invalid\/.+\.mp4$/.test(part.url))).length > 1
-    const passed = result.submitted === 1 && result.statusReads >= 3 && result.attached && result.duplicateObservations === 0
+    const passed = result.submitted === 1 && result.statusReads >= (result.tasks ? 3 : 10) && result.modelPolling === 0 && result.attached && result.duplicateObservations === 0
       && result.waitOnly === 0 && result.unexpected.length === 0 && discoveryCalls === 0 && progressAnswers === 0
-      && result.leakedDecisionStreams === 0 && result.publicAnswers?.length === 1 && !duplicateAttachments && result.modelRequests <= (result.tasks ? 3 : 7)
+      && result.leakedDecisionStreams === 0 && result.publicAnswers?.length === 1 && !duplicateAttachments && result.modelRequests <= (result.tasks ? 3 : 5)
     return {status: passed ? 'pass' : 'fail', explanation:
       `One effect and attachment, no duplicate metadata, discovery or receipt-only inference. One public final answer, no decision prose or streams forwarded; original model text remains evidence. Observed discovery=${discoveryCalls}, publicProgress=${progressAnswers}, requests=${result.modelRequests}, duplicateAttachments=${duplicateAttachments}. Controlled media provider; no artistic-quality claim.`,
     evidence: ['result', 'startup', 'protocol', 'model-requests', 'usage', 'history.bundle']}

@@ -218,30 +218,18 @@ authored runtime file. Requirements are derived from source, never a second list
 Imports select an exact source manifest, bundle or retained root, with an optional
 public export. Loading never downloads or executes dependencies.
 
-Workflow Tool authority comes from the user's preparation grants. Code and
-tool-capable request/stream generation routines receive load_tool automatically,
-including nested routines and imported compositions. Do not declare load_tool or
-allow: granted to opt in. An optional tools connection
-load_tool: {allow: [exact_tool_id, ...]} restricts external Tool access for that
-routine and all work it delegates; [] removes external Tool access. This list
-contains exact binding IDs, not source names or wildcard patterns, and cannot
-grant missing access. Reusable instruction text has no separate authority boundary.
-One workflow reader accepts {id: exact_tool_id, async?: boolean, output?: boolean},
-using captured Targets and the actual caller's admitted permissions.
-It returns immutable content whose callable interface is offered on the
-next model decision. Use machine.catalog.read for current discovery; discovery grants no
-access, and loading never invokes the Tool. async:true uses ordinary Control
-receipts and completion notifications. output:true explicitly connects a publishing
-Tool's output to the caller, including machine.ui.publish; it grants no input channel.
-The complete captured Targets survive
-restart; later host permissions cannot widen an accepted preparation. A changed
-resource implementation requires ordinary preparation review. A newly prepared
-JavaScript routine can call tools[result.value.name]
-with the input specified by JSON.parse(result.value.definition). Only its exact
-captured interfaces are callable; context.catalog() lists static Tools and the
-workflow reader, not every external schema. Classification and fixed model
-sessions keep their protocol-specific call surfaces. Superseded preparations
-refuse instead of adopting new authority; source updates require explicit preparation.
+Workflow Tool authority comes from the user's preparation grants. Permitted
+Tools are directly available to code, tool-capable generation and model sessions.
+Routine permissions: [exact_tool_id, ...] optionally narrows external authority
+for that routine and all work it delegates; [] removes external Tool access.
+The list cannot grant missing access. Reusable instructions have no separate
+authority boundary. Authored tools connections select local routines and explicit
+call modes: async:true for independent background work and output:true for a
+publishing Tool. Ready external publishing Tools connect to an available output.
+Native records exact callable contracts before the request or code/session
+invocation. Accepted calls retain those contracts across restart; discovering a
+new contract never repeats an earlier effect. Tools use ordinary Control calls,
+receipts, cancellation and completion; there is no schema-loading Tool.
 
 Build returns retained content without preparation or installation. machine.package.prepare binds
 exact resources and grants; machine.package.start invokes a prepared export and returns its
@@ -258,9 +246,9 @@ both mechanisms; neither implies that a server or interface has started.
 
 Code Tool definitions
 Only a code routine with catalog: true receives context.catalog(). It returns
-copies of its own statically captured Tool definitions under their declared
-canonical names. It does not enumerate the machine, include undeclared tools,
-grant permissions or change execution. Invoke tools[name] through the same scoped
+copies of its invocation’s offered Tool definitions and their binding IDs.
+The names are directly callable and remain exact during replay. The catalog
+grants no permissions and does not invoke anything. Invoke tools[name] through the same scoped
 Tool functions and ordinary Control. Descriptions/schemas are data, not authority.
 
 Bounded model sessions

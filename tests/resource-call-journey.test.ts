@@ -63,21 +63,13 @@ test('a prepared agent loads a component connection, uses its MCP catalog and re
       let result: GenerationResult
       if (index === 0) {
         assert.equal(input.tools.length, 2)
-        assert.ok(input.tools.some(tool => tool.name === 'load_tool'))
-        assert.ok(input.tools.some(tool => tool.description.startsWith('Controlled media')),
-          'The ready operation is available before any interface read')
-        // Deliberately exercise explicit synchronous selection here; direct
-        // first-decision execution is covered by content-loading.test.ts.
-        result = call('load_tool', {id: 'creative.mcp'})
+        assert.ok(!input.tools.some(tool => tool.name === 'load_tool'))
+        result = call('create_media', {prompt: 'Original user request'})
       } else if (index === 1) {
-        assert.deepEqual(prior.value.operations.map((tool: {name: string}) => tool.name), ['account/create_media'])
-        result = call('load_tool', {id: 'creative.mcp', operation: 'account/create_media'})
-      } else if (index === 2) result = call(prior.value.name, {prompt: 'Original user request'})
-      else if (index === 3) {
-        mediaURL = JSON.parse(JSON.parse(prior.parts[0].text).result.content[0].text).url
-        result = call('load_tool', {id: "web.download"})
-      } else if (index === 4) result = call(prior.value.name, {url: mediaURL, filename: 'original.mp4'})
-      else {assert.equal(index, 5); result = answer(JSON.stringify(prior))}
+        mediaURL = JSON.parse(prior.parts[0].text).url
+        const download = input.tools.find(tool => /download/i.test(tool.name))!
+        result = call(download.name, {url: mediaURL, filename: 'original.mp4'})
+      } else {assert.equal(index, 2); result = answer(JSON.stringify(prior))}
       return {isError: false, content: result}
     },
   })])

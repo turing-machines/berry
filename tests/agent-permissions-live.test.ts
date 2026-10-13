@@ -36,14 +36,11 @@ Remember the site. Load Higgsfield only when the user asks.`}], 'main'),
 
 test('reviewed permission changes apply at an idle conversation boundary without reopening the host or replaying work', async t => {
   const requests: any[] = [], effects: string[] = [], clock = new SystemClock(), code = new JavaScript()
-  let reply: 'remember' | 'load' | 'invoke' | 'answer' = 'remember'
+  let reply: 'remember' | 'invoke' | 'answer' = 'remember'
   const catalog = models([new OpenRouterComponent()], {openrouter: 'fixture'}, async (_url, init) => {
     const request = JSON.parse(init!.body as string); requests.push(request)
     let message: any = {role: 'assistant', content: 'Remembered NOCTURNE'}
-    if (reply === 'load') {
-      reply = 'invoke'
-      message = {role: 'assistant', content: null, tool_calls: [{id: 'load', type: 'function', function: {name: 'load_tool', arguments: '{"id":"higgsfield.mcp"}'}}]}
-    } else if (reply === 'invoke') {
+    if (reply === 'invoke') {
       const tool = request.tools?.find((item: any) => item.function.description === 'Read the controlled Higgsfield balance.')
       reply = 'answer'
       message = tool ? {role: 'assistant', content: null, tool_calls: [{id: 'balance', type: 'function', function: {name: tool.function.name, arguments: '{}'}}]}
@@ -87,9 +84,9 @@ test('reviewed permission changes apply at an idle conversation boundary without
   assert.deepEqual(effects, []); assert.equal(requests.length, 1, 'Applying configuration does not invoke the model')
   await assert.rejects(machine.sendInstance(instance, {id: 'old-observer', content: 'Old delegated input'},
     {...limits, deadline: clock.now() + limits.timeout}), /authority changed/)
-  reply = 'load'
+  reply = 'invoke'
   await api.sendInput(instance, {id: 'check', content: 'Check my Higgsfield balance'}, signal)
-  await waitIdle(4)
+  await waitIdle(3)
   assert.deepEqual(effects, ['balance'])
   assert.match(JSON.stringify(requests[1].messages), /Remember my site NOCTURNE/)
   const revoked = await machine.prepare(bytes(), ['openrouter-haiku'])
@@ -97,9 +94,9 @@ test('reviewed permission changes apply at an idle conversation boundary without
   await until(() => machine.queries.latest(instance) !== next)
   const final = machine.queries.latest(instance)
   assert.equal(machine.inspect(final).permissions.includes('higgsfield.mcp'), false)
-  reply = 'load'
+  reply = 'invoke'
   await api.sendInput(instance, {id: 'after-revoke', content: 'Can you still check Higgsfield?'}, signal)
-  await waitIdle(6)
+  await waitIdle(4)
   assert.deepEqual(effects, ['balance'], 'Revoked loaded schemas cannot dispatch from the following turn')
   assert.deepEqual(requests.at(-1).tools ?? [], [], 'Revocation removes the previously loaded provider schema from subsequent model requests')
 })

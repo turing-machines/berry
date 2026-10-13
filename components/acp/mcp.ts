@@ -6,7 +6,7 @@ import {immutable} from '../../machine/memory/value.ts'
 import {isObject,hasKeys} from '../../utils/object.ts'
 
 export function delegatedTools(value:unknown):readonly ToolDefinition[]{
-  if(!Array.isArray(value) || value.length>32 || Buffer.byteLength(JSON.stringify(value))>65536)throw new Error('Scoped MCP requires at most 32 captured definitions within 64 KiB')
+  if(!Array.isArray(value) || value.length>1024 || Buffer.byteLength(JSON.stringify(value))>1048576)throw new Error('Scoped MCP requires at most 1024 captured definitions within 1 MiB')
   value.forEach(validateDefinition)
   if(new Set(value.map(item=>item.name)).size!==value.length)throw new Error('Scoped MCP names must be distinct')
   return immutable(value)
@@ -56,9 +56,9 @@ export class ACPToolBridge {
         if(page.truncated || page.timedOut || page.reason)throw new Error('Incomplete MCP transport')
         bytes+=Buffer.byteLength(page.stdout)+Buffer.byteLength(page.stderr)
         buffer+=page.stdout
-        if(bytes>8*1048576 || Buffer.byteLength(buffer)>1048576)throw new Error('MCP transport allowance exceeded')
+        if(bytes>8*1048576 || Buffer.byteLength(buffer)>2097152)throw new Error('MCP transport allowance exceeded')
         for(;;){const end=buffer.indexOf('\n');if(end<0)break;const line=buffer.slice(0,end);buffer=buffer.slice(end+1)
-          if(++lines>130 || Buffer.byteLength(line)>262144)throw new Error('MCP frame allowance exceeded')
+          if(++lines>130 || Buffer.byteLength(line)>2097152)throw new Error('MCP frame allowance exceeded')
           await this.#event(JSON.parse(line))
         }
         await this.#process.discard(cursor)
@@ -102,7 +102,7 @@ export class ACPToolBridge {
   }
   #write(value:Json){
     const line=JSON.stringify(value)+'\n'
-    if(Buffer.byteLength(line)>262144)return Promise.reject(new Error('MCP input frame exceeds allowance'))
+    if(Buffer.byteLength(line)>2097152)return Promise.reject(new Error('MCP input frame exceeds allowance'))
     const result=this.#writes.then(async()=>{await this.#process.ready;await this.#process.write(line,false,AbortSignal.any([this.#lifetime.signal,AbortSignal.timeout(2000)]))})
     this.#writes=result;return result
   }

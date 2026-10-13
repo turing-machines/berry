@@ -19,13 +19,13 @@ test('MCP media uses ordinary typed Content while private UI metadata stays outs
     ]}}}
   const before = address(original), {result} = mcpContent(original), content = readContent(result.content)!
   assert.equal(address(original), before)
-  assert.deepEqual(content.parts[1], {mediaType: 'video/mp4', url: 'https://example.invalid/result.mp4', filename: 'result.mp4'})
-  assert.deepEqual(content.parts[2], {mediaType: 'image/png', raw: 'aGVsbG8='})
-  assert.deepEqual(content.parts[3], {mediaType: 'text/plain', raw: Buffer.from('Original report').toString('base64')})
+  assert.deepEqual(content.parts[2], {mediaType: 'video/mp4', url: 'https://example.invalid/result.mp4', filename: 'result.mp4'})
+  assert.deepEqual(content.parts[3], {mediaType: 'image/png', raw: 'aGVsbG8='})
+  assert.deepEqual(content.parts[4], {mediaType: 'text/plain', raw: Buffer.from('Original report').toString('base64')})
   const text = (content.parts[0] as {text: string}).text
   assert.equal(text.includes('host-only'), false)
   assert.equal(text.includes('aGVsbG8='), false, 'Binary bytes are not repeated as JSON prose')
-  assert.equal(JSON.parse(text).presentation.ui, 'not-published')
+  assert.deepEqual(JSON.parse(text), {done: true})
 })
 
 test('unsafe resource links remain data and never become viewer attachments', () => {
@@ -42,7 +42,7 @@ test('MCP content audience controls model input and public attachment delivery i
     {type: 'text', text: 'Visible only to the user', annotations: {audience: ['user']}},
     {type: 'resource_link', uri: 'https://example.invalid/private.png', mimeType: 'image/png', name: 'private.png', annotations: {audience: ['assistant']}},
     {type: 'resource_link', uri: 'https://example.invalid/public.pdf', mimeType: 'application/pdf', name: 'public.pdf', annotations: {audience: ['user']}},
-  ]}}}, true)
+  ]}}})
   assert.equal(JSON.stringify(result).includes('Visible only to the user'), false)
   assert.equal(JSON.stringify(result).includes('public.pdf'), false)
   assert.equal(JSON.stringify(result).includes('private.png'), true)

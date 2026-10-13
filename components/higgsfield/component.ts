@@ -6,6 +6,8 @@ import {MCPConnections} from '../mcp/connections.ts'
 import {mcpAuthorization} from '../mcp/authorization.ts'
 import {validateValue} from '../../machine/control/tool-definition.ts'
 import {higgsfieldCLI, higgsfieldCredentialImport} from './authorization.ts'
+import {higgsfieldJobs} from './jobs.ts'
+import type {Clock} from '../../machine/control/clock.ts'
 
 export const higgsfieldWebsite = Object.freeze({resource: 'https://mcp.higgsfield.ai/mcp', issuer: 'https://clerk.higgsfield.ai',
   scopes: ['openid', 'email', 'offline_access']})
@@ -25,8 +27,10 @@ export class HiggsfieldComponent extends Component<ComponentContribution> {
       publisher: 'Berry', version: '2', family: 'integration'}}
   readonly #connections: MCPConnections
   readonly #authorization: ReturnType<typeof mcpAuthorization>
+  readonly #clock: Clock
   constructor(host: ComponentHost, record: ComponentRecord) {
     super(record.id)
+    this.#clock = host.clock
     const configuration = record.selection?.configuration ?? HiggsfieldComponent.package.defaults
     validateValue(configuration, HiggsfieldComponent.package.configuration)
     const {authorization, tools, authentication = 'browser'} = configuration as {authorization: string; tools: string[]; authentication?: 'browser' | 'cli'}
@@ -38,15 +42,16 @@ export class HiggsfieldComponent extends Component<ComponentContribution> {
       authentication === 'cli' ? new Map([['higgsfield', higgsfieldCredentialImport]]) : undefined, id => this.#connections.reconnect(id))
     if (!host.access) throw new Error('Higgsfield requires component State and Content')
     this.#connections = new MCPConnections({component: this.id}, options, undefined, host.secrets, fetch, host.access, this.#authorization.clients,
-      {higgsfield: ['balance', 'job_status', 'show_generation_by_ids', 'transactions', 'models_explore', 'list_workspaces',
+      {higgsfield: ['balance', 'job_status', 'jobs_wait', 'show_generation_by_ids', 'transactions', 'models_explore', 'list_workspaces',
         'list_voices', 'get_preferences', 'animation_actions', 'apps_search', 'apps_describe']})
   }
   start(): ComponentContribution {
     const connections = this.#connections
-    return {bindings: [connections.scope(this.id + '.mcp', ['higgsfield'])],
+    const scope = (id: string, servers: readonly string[]) => higgsfieldJobs(connections.scope(id, servers), this.#clock)
+    return {bindings: [scope(this.id + '.mcp', ['higgsfield'])],
       channels: [{...this.#authorization.channel, open: () => connections.open()}], views: [{id: 'authorization', title: 'Higgsfield account',
         profile: 'oauth-connections-v1', resource: this.#authorization.channel.name}],
-      get resources() {return connections.resources}, scope: connections.scope.bind(connections), observe: connections.observe.bind(connections)}
+      get resources() {return connections.resources}, scope, observe: connections.observe.bind(connections)}
   }
   override async close(): Promise<void> {
     await this.#authorization.channel.close?.()

@@ -52,7 +52,6 @@ export function buildComposition(sources: readonly Source[], entry: string | nul
   if (new Set(dependencies.map(item => item.name)).size !== dependencies.length) throw new Error('Duplicate import name')
   const names = new Set(dependencies.map(item => item.name))
   names.add('load')
-  names.add('load_tool')
   if (retained.length) names.add('read_resource')
   const compiled = new Compiler(sources).compile(entry, exports, [...requirements, ...names], importedSources)
   if ([...compiled.routines, ...compiled.exports].some(name => name === 'load' || name === 'load_tool' || retained.length && name === 'read_resource')) throw new Error('Source and native content Tool identities collide')
@@ -107,7 +106,7 @@ export function readComposition(read: (ref: string) => Json, root: string): Comp
   const names = new Set(routines.map(source => source.definition.name))
   if (names.size !== routines.length || definition.entry !== null && !names.has(definition.entry)
     || definition.requirements.some(id => names.has(id))) throw new Error('Invalid composition identities or entry')
-  const imported = new Set(['load', 'load_tool', ...(definition.imports ?? []).map(item => item.name)])
+  const imported = new Set(['load', ...(definition.imports ?? []).map(item => item.name)])
   if (['load', 'load_tool'].some(name => definition.requirements.includes(name) || definition.imports?.some(item => item.name === name))) throw new Error('Native content Tool identity is reserved')
   const foreign = new Set((definition.imports ?? []).map(item => {
     if ('content' in item) { read(item.content.$ref); return item.content.$ref }

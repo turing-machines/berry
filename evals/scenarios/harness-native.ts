@@ -60,8 +60,7 @@ export default scenario({id: 'harness-native', version: '4', boundary: 'api', mo
     const prepared = owner.machine.installations.find(item => item.root === selection.preparation)!, original = prepared.installation
     const permissions = [...original.permissions, "computer.read_text"]
     const source = await readFile('bundles/acp/conversation.md', 'utf8')
-    const resourceTool = {path: 'call_tool.md', content: await readFile('bundles/acp/call_tool.md', 'utf8')}
-    const root = await owner.machine.prepare(packageBundle(buildComposition([{path:'conversation.md',content:source}, resourceTool], 'conversation', [], ['acp.session', ...permissions]),
+    const root = await owner.machine.prepare(packageBundle(buildComposition([{path:'conversation.md',content:source}], 'conversation', [], ['acp.session', ...permissions]),
       {name:prepared.package!.name,version:'2'}, {conversation:{entry:'conversation',title:'Native MCP',description:'Explicit read-only delegation'}}), permissions, original.connections)
     await owner.machine.selectInstallation(selection.id, selection.version, root)
     let agents = new Agents(owner.machine, {limits: owner.assembly.limits}, clock)
@@ -112,11 +111,11 @@ export default scenario({id: 'harness-native', version: '4', boundary: 'api', mo
       }
     }
     const delegatedCalls = (id: string): Awaited<ReturnType<typeof owner.machine.inspect>>['calls'] => owner.machine.inspect(id).calls.flatMap(call => [call, ...(call.childId ? delegatedCalls(call.childId) : [])])
-    const readPrompt = (file: string) => `Use only the Berry MCP call_tool to first inspect id "computer.read_text" (omit arguments), then call the same id with arguments set to the JSON string ${JSON.stringify(JSON.stringify({path:file}))}. Do not use native file or terminal tools, inspect other paths or delegate. Remember the file's marker and reply with that marker only.`
+    const readPrompt = (file: string) => `Call the offered Berry computer.read_text Tool directly with input ${JSON.stringify({path:file})}. Do not use native file or terminal tools, inspect other paths or delegate. Remember the file's marker and reply with that marker only.`
     if (scopes) {
       const counterPermissions = [...original.permissions, 'word-count']
       const counterRoot = await owner.machine.prepare(packageBundle(buildComposition([{path:'conversation.md',
-        content:source}, resourceTool], 'conversation', [], ['acp.session', ...counterPermissions]),
+        content:source}], 'conversation', [], ['acp.session', ...counterPermissions]),
       {name:'test/native-counter',version:'1'}, {conversation:{entry:'conversation',title:'Counter',description:'A distinct captured catalog in the same native workspace'}}),counterPermissions,original.connections)
       await owner.machine.selectInstallation('native-counter',0,counterRoot)
       const counter = await agents.open(agentId('native-counter','conversation'))
@@ -124,7 +123,7 @@ export default scenario({id: 'harness-native', version: '4', boundary: 'api', mo
       const jobs = [{id, tool:"computer.read_text", scope:file,
         prompt:readPrompt(file)},
       {id:counter, tool:'word-count', scope:phrase,
-        prompt:`Use only the Berry MCP call_tool to inspect id "word-count" (omit arguments), then call that id with arguments set to the JSON string ${JSON.stringify(JSON.stringify(phrase))}. Do not use native file/terminal tools or any other tool. Reply with the resulting number only.`}]
+        prompt:`Call the offered Berry word-count Tool directly with input ${JSON.stringify(phrase)}. Do not use native file/terminal tools or any other tool. Reply with the resulting number only.`}]
       const running = jobs.map(job => owner.machine.run(job.id).catch(()=>{}))
       context.defer('scoped-conversations',async()=>{await close();await Promise.all(running)})
       await Promise.all(jobs.map(job => owner.machine.send(job.id,{id:'native-scope-' + job.tool,content:job.prompt})))

@@ -1,7 +1,7 @@
 import type {ToolResult} from '../../machine/control/tool.ts'
 import {readContent, type Part} from '../../machine/ports/content.ts'
 import {isObject} from '../../utils/object.ts'
-import {encode, type Json} from '../../machine/memory/value.ts'
+import {address, encode} from '../../machine/memory/value.ts'
 
 // The original protocol reply is retained by the operation owner. This is its
 // common Content projection, shared by model input, ports and file viewers.
@@ -9,10 +9,13 @@ import {encode, type Json} from '../../machine/memory/value.ts'
 export function mcpContent(outcome: ToolResult, output = false): {result: ToolResult; attachments: Part[]} {
   const envelope = outcome.content
   if (!isObject(envelope) || !isObject(envelope.result)) return {result: outcome, attachments: []}
-  const parts: Part[] = [], attachments: Part[] = [], content: Json[] = []
+  const parts: Part[] = [], attachments: Part[] = []
+  const structured = envelope.result.structuredContent
+  if (structured !== undefined) parts.push({text: encode(structured)})
+  if (envelope.validation !== undefined) parts.push({text: encode(envelope.validation)})
   let invalid = false
   for (const item of Array.isArray(envelope.result.content) ? envelope.result.content : []) {
-    if (!isObject(item)) {content.push(item); continue}
+    if (!isObject(item)) {parts.push({text: encode(item)}); continue}
     const {_meta, ...publicItem} = item
     const audience = isObject(item.annotations) && Array.isArray(item.annotations.audience) ? item.annotations.audience : undefined
     const model = !audience || audience.includes('assistant'), user = !audience || audience.includes('user')
@@ -28,24 +31,30 @@ export function mcpContent(outcome: ToolResult, output = false): {result: ToolRe
         : typeof resource.text === 'string' ? Buffer.from(resource.text).toString('base64') : undefined
       if (raw !== undefined) part = {mediaType: typeof resource.mimeType === 'string' ? resource.mimeType : 'text/plain', raw}
     }
-    if (!part) {if (model) content.push(publicItem as Json); continue}
+    if (!part) {
+      if (model) {
+        let duplicate = false
+        if (item.type === 'text' && typeof item.text === 'string' && structured !== undefined) {
+          try {duplicate = address(JSON.parse(item.text)) === address(structured)} catch { /* Prose is independent content. */ }
+        }
+        if (!duplicate) parts.push({text: item.type === 'text' && typeof item.text === 'string' ? item.text : encode(publicItem)})
+      }
+      continue
+    }
     try {
       readContent({parts: [part]})
       if (user) attachments.push(part)
       if (model) {
         parts.push(part)
-        content.push({type: String(item.type), mediaType: part.mediaType, attachment: parts.length,
-          ...('url' in part ? {uri: part.url} : {}), ...(part.filename ? {name: part.filename} : {})})
       }
     } catch {
       invalid = true
       // Preserve the exact original in the receipt; malformed external media
       // cannot become a local file or an executable URL through presentation.
-      if (model) content.push({type: String(item.type), error: 'The original media item could not be represented as an attachment. The reply is retained; do not replay the Tool.'})
+      if (model) parts.push({text: 'The original media item could not be represented as an attachment. The reply is retained; do not replay the Tool.'})
     }
   }
-  const {_meta, requestState, ...result} = envelope.result
-  return {result: {...outcome, isError: outcome.isError || invalid, content: {parts: [{text: encode({...envelope, result: {...result, content},
-    presentation: {ui: 'not-published', attachments: attachments.length, attachmentOutput: output ? 'connected' : 'result-only',
-      notice: 'This connection uses normal text/file delivery; no provider widget is mounted or expected. Pending external work still requires an available completion operation. Attachments with connected output are already delivered to the user; do not publish duplicates.'}})}, ...parts]}}, attachments}
+  if (output && attachments.length) parts.push({text: 'These attachments are already delivered to the conversation. Do not attach them again.'})
+  return {result: {...outcome, isError: outcome.isError || invalid,
+    content: {parts: parts.length ? parts : [{text: '{}'}]}}, attachments}
 }

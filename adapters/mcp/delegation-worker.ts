@@ -12,7 +12,7 @@ import {isObject,hasKeys} from '../../utils/object.ts'
 
 // Runs under Computer on the original native host. This owner carries a private
 // transport only. It has no machine token, Tool implementation or dispatch API.
-const maxBytes=262144
+const maxBytes=2097152
 if(process.argv.includes('--stdio-client')){
   const url=new URL(process.env.BERRY_SCOPED_MCP_URL!),token=process.env.BERRY_SCOPED_MCP_TOKEN!
   if(url.protocol!=='http:' || url.hostname!=='127.0.0.1' || url.pathname!=='/mcp' || !/^[a-f0-9]{64}$/.test(token))throw new Error('Invalid scoped MCP transport')
@@ -40,7 +40,7 @@ if(process.argv.includes('--stdio-client')){
   let definitions:ReadonlyMap<string,ToolDefinition>|undefined,sequence=0,buffer='',writing=Promise.resolve(),queued=0,requests=0
   const send=(value:unknown)=>{
     const line=JSON.stringify(value)+'\n',bytes=Buffer.byteLength(line)
-    if(bytes>maxBytes || queued+bytes>1048576)throw new Error('Scoped MCP output allowance exceeded')
+    if(bytes>maxBytes || queued+bytes>4194304)throw new Error('Scoped MCP output allowance exceeded')
     queued+=bytes
     const work=writing.then(()=>new Promise<void>((resolve,reject)=>process.stdout.write(line,error=>error ? reject(error) : resolve()))).finally(()=>{queued-=bytes})
     writing=work;return work
@@ -88,7 +88,7 @@ if(process.argv.includes('--stdio-client')){
   http.maxConnections=8;http.headersTimeout=10000;http.requestTimeout=30000
   const accept=async(value:unknown)=>{
     if(!definitions){
-      if(!isObject(value) || !hasKeys(value,['type','tools']) || value.type!=='configure' || !Array.isArray(value.tools) || !value.tools.length || value.tools.length>32)throw new Error('Invalid scoped Tool catalog')
+      if(!isObject(value) || !hasKeys(value,['type','tools']) || value.type!=='configure' || !Array.isArray(value.tools) || !value.tools.length || value.tools.length>1024)throw new Error('Invalid scoped Tool catalog')
       for(const item of value.tools)validateDefinition(item as ToolDefinition)
       definitions=new Map((value.tools as ToolDefinition[]).map(item=>[item.name,item]))
       if(definitions.size!==value.tools.length)throw new Error('Duplicate scoped Tool name')

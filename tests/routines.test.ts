@@ -63,7 +63,7 @@ test('Native publishes answers and explicit Tool output while retaining decision
       return {isError: false, content: 'Original result'}
     }, 'effect'), port}
     const routine = composeRoutines([parseRoutine(source('port: ' + JSON.stringify(port) + '\n'
-      + (withTools ? 'tools: [{effect: {output: true}}]\n' : '')))], model, [effect], ['test-model', 'effect']).routines[0]!
+      + (withTools ? 'tools: [{effect: {output: true}}]\n' : 'permissions: []\n')))], model, [effect], ['test-model', 'effect']).routines[0]!
     const {control} = await setup([...model.bindings, effect, routine.binding]); t.after(() => control.close())
     const id = await control.start('native', 'Work', routine.permissions, {...limits, steps: 40})
     assert.deepEqual(await control.run(id), {status: 'completed', content: 'Completed answer'})
@@ -450,7 +450,7 @@ test('mutual routine calls build independently of file order and narrow child pe
   assert.deepEqual(control.executions.find(e => e.parentCallId)!.permissions, ['a', 'b', 'echo', 'test-model'])
   await control.close()
 
-  const acyclic = composeRoutines([definitions[0]!, parseRoutine(source('', 'B task.', 'b'))], model, [echo], grants).routines
+  const acyclic = composeRoutines([definitions[0]!, parseRoutine(source('permissions: []\n', 'B task.', 'b'))], model, [echo], grants).routines
   const second = await setup([...model.bindings, echo, ...acyclic.map(r => r.binding)])
   const start = await second.control.start('a', 'start', acyclic.find(r => r.binding.id === 'a')!.permissions, limits)
   assert.equal((await second.control.run(start)).status, 'completed')
@@ -520,7 +520,7 @@ test('context selection retains receipts and later child results across reopenin
   } }
   const model = catalog(generation)
   const echo = tool(async args => ({ isError: false, content: String(args) }))
-  const routines = composeRoutines([parseRoutine(source('tools: [child: async, echo: async]\n')), parseRoutine(source('', 'Child task.', 'child'))],
+  const routines = composeRoutines([parseRoutine(source('tools: [child: async, echo: async]\n')), parseRoutine(source('permissions: []\n', 'Child task.', 'child'))],
     model, [echo], ['test-model', 'child', 'echo'], new Map([['native', policy]])).routines
   const parent = routines.find(r => r.binding.id === 'native')!
   const bindings = [...model.bindings, echo, ...routines.map(r => r.binding)]

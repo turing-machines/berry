@@ -188,7 +188,7 @@ test('configured service authority uses only the export dependencies and is inde
 name: echo
 description: Pure finite endpoint.
 language: javascript
-tools: [{load_tool: {allow: []}}]
+permissions: []
 input: {type: string}
 output: {type: string}
 ---

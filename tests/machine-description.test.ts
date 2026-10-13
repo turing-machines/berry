@@ -133,6 +133,16 @@ test('search traverses the full projection with bounded pages and invalidates ch
   assert.deepEqual(none.values[path].items, []); assert.equal(none.values[path].complete, true)
 })
 
+test('search does not mistake a broker delegation ceiling for the Tool identity', async t => {
+  const f = await fixture(t), path = '$.machine.tools'
+  const result = (await f.run({query: {path, text: 'write', details: true}})).outcome
+  assert.equal(result.status, 'completed')
+  assert.deepEqual((result.content as any).values[path].items, [])
+  const found = (await f.run({query: {path, text: 'dangerous'}})).outcome.content as any
+  assert.deepEqual(found.values[path].items.map((row: any) => row.id), ['dangerous'])
+  assert.equal(found.values[path].items[0].delegation, undefined)
+})
+
 test('Tool schema discovery is explicit and never turns metadata permission into admission', async t => {
   const f = await fixture(t), path = '$.machine.tools'
   const brief = (await f.run({query: {path, id: 'dangerous'}})).outcome.content as any
