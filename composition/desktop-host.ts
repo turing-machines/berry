@@ -79,7 +79,7 @@ try {
       host = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token, clientOrigin: origin,
         entrySelection: assembly.entrySelection, startup: assembly.startup,
         ...(executionId ? { executionId } : {}) }, new SystemClock(), () => [...installed!.channels(machine), usage],
-      () => reset.request(machine.id, machine.generation), () => reset.capture(machine), log)
+      () => reset.request(machine.id, machine.generation), () => reset.capture(machine), log, () => installed!.release(machine))
     } catch (error) { await machine.close(); throw error }
     progress('services')
     const url = await host.listen(port)

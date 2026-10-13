@@ -1,0 +1,90 @@
+import {test, type TestContext} from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtemp, writeFile, rm} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {stringify} from 'yaml'
+import {Component} from '../machine/component.ts'
+import type {ComponentContribution} from '../components/contracts.ts'
+import type {ComponentHost} from '../components/host.ts'
+import {HostComponents} from '../composition/components.ts'
+import {buildAssembly, openAssembly} from '../composition/assembly.ts'
+import {Host} from '../composition/host.ts'
+import {MemoryStore} from '../adapters/stores/memory.ts'
+import {SystemClock} from '../adapters/clock/system.ts'
+import {buildComposition} from '../native/build.ts'
+import {Logger} from '../utils/log.ts'
+
+async function fixture(t: TestContext) {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-acquisition-'))
+  const ready = Promise.withResolvers<void>(), entered = Promise.withResolvers<void>()
+  let acquired = false, closed = false, effects = 0, proposals = 0
+  class Supplier extends Component<ComponentContribution> {
+    static readonly package = {id: 'supplier', revision: '1', dependencies: [], capabilities: ['supplier']}
+    readonly access: ComponentHost['access']
+    constructor(host: ComponentHost) {super('supplier'); this.access = host.access}
+    start(): ComponentContribution {
+      const definition = {name: 'remote', description: 'Original operation', input: {type: 'object' as const}}
+      return {bindings: [{id: 'supplier', version: 'original', tool: {definition: {name: 'supplier', description: 'Original supplier'},
+        execute: async () => {throw new Error('Requires exact selection')}, catalog: {
+          ready: async () => {proposals++; await ready.promise; if (closed) throw new Error('Supplier closed')},
+          list: () => acquired ? [{name: 'remote', selection: 'original', definition}] : [],
+          resolve: selection => selection === 'original' ? {definition, execute: async () => {effects++; return {isError: false, content: 'original result'}}} : undefined,
+        }}}], channels: [{name: 'supplier', open: async () => {entered.resolve(); await ready.promise; if (!closed) acquired = true},
+          read: async () => ({state: closed ? 'closed' : acquired ? 'ready' : 'connecting'}), send: async () => null,
+          subscribe: async function* () {yield null}}]}
+    }
+    override async close() {
+      closed = true; ready.resolve()
+      await this.access!.state.set('termination', 'original', 0, {closed: true})
+    }
+  }
+  const path = join(directory, 'machine.yaml')
+  await writeFile(path, stringify({packages: {supplier: {version: '1'}}, capabilities: ['supplier'], permissions: ['supplier'], entry: null,
+    limits: {calls: 8, steps: 24, concurrency: 2, timeout: 10000}}))
+  const components = await new HostComponents(undefined, undefined, undefined, [], [], [Supplier]).open()
+  let host: Host | undefined
+  t.after(async () => {ready.resolve(); await host?.close(); await components.close(); await rm(directory, {recursive: true, force: true})})
+  const {machine, assembly} = await openAssembly(new MemoryStore(), await buildAssembly(path), components, {},
+    async () => {throw new Error('No inference is authorized')}, components.code)
+  let captured = false
+  host = new Host(machine, {token: 'a'.repeat(32), limits: assembly.limits}, new SystemClock(), () => components.channels(machine),
+    undefined, async () => {
+      assert.equal(machine.available, false, 'Control is closed before resource termination and final capture')
+      assert.equal(closed, true)
+      captured = true
+    }, Logger.silent(), () => components.release(machine))
+  await entered.promise
+  const url = await host.listen()
+  return {machine, host, url, ready, acquired: () => acquired, captured: () => captured, effects: () => effects, proposals: () => proposals}
+}
+
+test('HTTP and an independent agent remain usable while a granted supplier connects', {timeout: 15000}, async t => {
+  const f = await fixture(t)
+  const response = await fetch(f.url + '/machine', {headers: {authorization: 'Bearer ' + 'a'.repeat(32)}, signal: t.signal})
+  assert.equal(response.status, 200); assert.equal((await response.json()).machineId, f.machine.id)
+  assert.equal(f.acquired(), false)
+  const prepare = async (name: string, body: string, permissions: string[]) => f.machine.prepare(buildComposition([{path: name + '.md',
+    content: `---\nname: ${name}\ndescription: Controlled independent work\nlanguage: javascript\n---\nexport default ${body}`}], name), permissions)
+  const waiting = await prepare('waiting', '(_, tools) => tools.remote({})', ['supplier'])
+  const independent = await prepare('independent', '() => 42', [])
+  const limits = {calls: 8, steps: 24, concurrency: 2, deadline: Date.now() + 10000}
+  const id = await f.machine.invoke(waiting, 'waiting', {}, limits)
+  while (!f.proposals()) await new Promise(resolve => setImmediate(resolve))
+  assert.equal(f.proposals(), 1); assert.equal(f.effects(), 0)
+  const peer = await f.machine.invoke(independent, 'independent', {}, limits)
+  assert.deepEqual(await f.machine.run(peer), {status: 'completed', content: 42})
+  assert.equal(f.effects(), 0)
+  f.ready.resolve()
+  assert.deepEqual(await f.machine.run(id), {status: 'completed', content: 'original result'})
+  assert.equal(f.effects(), 1)
+})
+
+test('shutdown cancels component acquisition before final capture without waiting for remote readiness', {timeout: 15000}, async t => {
+  const f = await fixture(t)
+  assert.equal(f.acquired(), false)
+  await f.host.close(); await f.host.closed
+  assert.equal(f.captured(), true)
+  assert.equal(f.acquired(), false, 'A late acquisition cannot publish after release')
+  assert.equal(f.effects(), 0)
+})

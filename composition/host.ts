@@ -21,6 +21,7 @@ export class Host {
   readonly #unwatch: () => void
   readonly #settle: (error?: unknown) => void
   readonly #finalize: (() => Promise<void>) | undefined
+  readonly #release: (() => Promise<void>) | undefined
   #opening: Promise<string> | undefined
   #running: Promise<void> | undefined
   #configuring: Promise<void> | undefined
@@ -30,10 +31,11 @@ export class Host {
   #stopping = false
   #fault: unknown
 
-  constructor(machine: Machine, configuration: AgentConfiguration & ServerConfiguration, clock: Clock, resources: readonly HostChannel[] | (() => readonly HostChannel[]) = [], reset?: () => void, finalize?: () => Promise<void>, log = Logger.silent()) {
+  constructor(machine: Machine, configuration: AgentConfiguration & ServerConfiguration, clock: Clock, resources: readonly HostChannel[] | (() => readonly HostChannel[]) = [], reset?: () => void, finalize?: () => Promise<void>, log = Logger.silent(), release?: () => Promise<void>) {
     this.#log = log.scope('host').with({machineId: machine.id})
     this.#machine = machine
     this.#finalize = finalize
+    this.#release = release
     const agents = new Agents(machine, { ...(configuration.entry ? {entry: configuration.entry} : {}), limits: configuration.limits,
       ...(configuration.entrySelection ? {entrySelection: configuration.entrySelection} : {}),
       ...(configuration.startup ? {startup: configuration.startup} : {}),
@@ -147,10 +149,14 @@ export class Host {
       // Current discovery may omit previously opened channels. It cannot replace
       // their original cleanup authority; newly supplied channels are owned too.
       try {this.#resources()} catch (error) {this.#fault ??= error}
-      for (const {close} of [...this.#channels.values()].reverse()) {
-        try { await close?.() } catch (error) { this.#fault ??= error }
-      }
-      try { await this.#machine.close(this.#finalize) } catch (error) { this.#fault ??= error }
+      try { await this.#machine.close(this.#finalize, async () => {
+        // Control has closed admission, while History can still retain exact
+        // termination receipts. Resource owners cancel and join acquisition.
+        try {await this.#release?.()} catch (error) {this.#fault ??= error}
+        for (const {close} of [...this.#channels.values()].reverse()) {
+          try {await close?.()} catch (error) {this.#fault ??= error}
+        }
+      }) } catch (error) {this.#fault ??= error}
       await this.#running
       this.#log.emit(this.#fault === undefined ? 'info' : 'error', 'host.closed', {durationMs: this.#log.elapsed(started),
         outcome: this.#fault === undefined ? 'completed' : 'failed'})

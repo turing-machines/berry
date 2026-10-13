@@ -42,6 +42,9 @@ export class MCPProfile implements ComponentProfile {
     const client = new MCPConnections({...owner, ready, ...(service ? {service} : {})}, {servers: [selected]}, undefined, secrets, fetch, access)
     const binding = client.scope(owner.component + '.' + owner.id, ['server'])
     if (!('tool' in binding)) throw new Error('MCP requires a Tool binding')
-    return {value: binding, get resources() {return client.resources}, open: () => client.open(), close: () => client.close()}
+    // Publish readiness with the capability. stdio acquisition already joins
+    // its declared service; a caller cannot observe an unstarted empty catalog.
+    const opening = client.open()
+    return {value: binding, get resources() {return client.resources}, open: () => opening, close: () => client.close()}
   }
 }

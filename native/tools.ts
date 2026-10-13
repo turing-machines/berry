@@ -7,9 +7,10 @@ import type {Dependency} from './content.ts'
 // Each consumer records its selected contracts before execution; this view owns
 // neither another registry nor an executable schema-loading capability.
 export function availableTools(bindings: readonly Binding[]) {
-  return (permissions: readonly string[], output = false): readonly Dependency[] => bindings.flatMap(binding => {
+  return async (permissions: readonly string[], output = false): Promise<readonly Dependency[]> => (await Promise.all(bindings.map(async binding => {
     if (!permissions.includes(binding.id) || !('tool' in binding) || binding.tool.unavailable) return []
     const parent = targetOf(binding), catalog = binding.tool.catalog
+    await catalog?.ready?.()
     const entries = catalog?.list()
     if (entries && (entries.length > 1024 || new Set(entries.map(entry => entry.name)).size !== entries.length))
       throw new Error('Invalid Tool catalog')
@@ -18,5 +19,5 @@ export function availableTools(bindings: readonly Binding[]) {
       validateDefinition(target.definition)
       return {target: immutable(target), ...metadata, permissions: [], ...(output && target.port?.output ? {output: true} : {})}
     })
-  })
+  }))).flat()
 }

@@ -15,7 +15,7 @@ import {mcpContent} from './content.ts'
 import type {BindingContext} from '../contracts.ts'
 export type {MCPConfiguration, MCPOptions} from './configuration.ts'
 
-type Connection = {configuration: MCPConfiguration; dynamic: boolean; request?: string; resource?: MCPConnectionResource; opening?: Promise<MCPConnectionResource>; error?: string; service?: string; unwatch?: () => void; incarnation?: number; maintenance?: Promise<void>}
+type Connection = {configuration: MCPConfiguration; dynamic: boolean; request?: string; resource?: MCPConnectionResource; opening?: Promise<MCPConnectionResource>; initial?: Promise<void>; error?: string; service?: string; unwatch?: () => void; incarnation?: number; maintenance?: Promise<void>}
 type Selection = {server: string; tool: string; catalog: string}
 
 // Component configuration owns connections. Native selects
@@ -117,6 +117,11 @@ export class MCPConnections {
       readOnly: Object.fromEntries(held.map(server => [server, this.#readOnly[server] ?? []])), ...(dynamic ? {connect: this.#policy ?? null} : {})})
     const definition: ToolDefinition = {name: id, description: 'Permitted provider operations are available directly with their original argument schemas. Account connection and agent permission are independent.', input: {type: 'object', additionalProperties: false}, output: {type: 'object'}}
     const tool: Tool = {definition, execute: async () => this.#refuse('Invoke an offered provider operation'), catalog: {
+      ready: async () => {
+        await Promise.all([...this.#connections].filter(([server, connection]) => includes(server) && connection.configuration.tools.length)
+          .map(([, connection]) => connection.initial))
+        this.#lifetime.signal.throwIfAborted()
+      },
       list: () => [...this.#connections.keys()].filter(includes).flatMap(server => {
         const connection = this.#connections.get(server)!, catalog = connection.resource?.catalog
         return catalog?.tools.filter(tool => mcpModelVisible(tool) && (connection.configuration.tools.includes('*') || connection.configuration.tools.includes(tool.name))).map(tool => ({
@@ -165,10 +170,10 @@ export class MCPConnections {
   // agent inference. Failure remains observable without disabling account UI.
   async open(transport?: MCPConfiguration['transport']): Promise<void> {
     await Promise.all([...this.#connections.values()].filter(connection => !connection.dynamic
-      && (transport === undefined || connection.configuration.transport === transport)).map(async connection => {
+      && (transport === undefined || connection.configuration.transport === transport)).map(connection => connection.initial ??= (async () => {
       try {await (await this.#connect(connection)).discover(this.#lifetime.signal); delete connection.error}
       catch (error) {connection.error = error instanceof Error ? error.message : 'MCP connection is unavailable'}
-    }))
+    })()))
   }
   async refresh(id: string): Promise<void> {
     return this.#renew(id, false)
@@ -286,7 +291,7 @@ export class MCPConnections {
     // Cancel every admitted acquisition before joining opening or operations
     // that may be waiting on it. Each resource still joins its exact use.
     const results = await Promise.allSettled([...this.resources.map(resource => resource.close()), ...this.#operations,
-      ...[...this.#connections.values()].flatMap(connection => [connection.opening?.catch(() => {}), connection.maintenance].filter((value): value is Promise<void | MCPConnectionResource> => !!value))])
+      ...[...this.#connections.values()].flatMap(connection => [connection.opening?.catch(() => {}), connection.initial, connection.maintenance].filter((value): value is Promise<void | MCPConnectionResource> => !!value))])
     const errors = results.flatMap(result => result.status === 'rejected' ? [result.reason] : [])
     // Transport release joins its exact process use. Services owns shutdown
     // and restore intent; dynamic services were already admitted as nonresident.

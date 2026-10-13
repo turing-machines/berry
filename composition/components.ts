@@ -24,7 +24,7 @@ import {htmlRenderer, a2uiRenderer, mcpAppRenderer, jsonRenderer, createJsonRend
 import {UIHost} from './ui-host.ts'
 import {readCapturedCatalogs} from '../adapters/json-render/catalog.ts'
 import {Hosting} from './hosting.ts'
-import {Logger} from '../utils/log.ts'
+import {Logger, logError} from '../utils/log.ts'
 import {retainDelegatedBindings} from './delegated-bindings.ts'
 import type {Target} from '../machine/control/call.ts'
 import {Communication, communicationNames, type ConfiguredExecutions} from './communication.ts'
@@ -95,20 +95,22 @@ function describeResources(component: string, resources: readonly Resource[]): r
   }))
 }
 
-// The only forwarding view prevents a borrowing machine's HTTP host from closing
-// shared hardware. Resource operations themselves remain owned by the component.
+// HTTP borrows observations. Component acquisition and cleanup never belong to
+// opening a listener; the attachment starts and joins those owned operations.
 class BorrowedChannel implements HostChannel {
   readonly name: string
   readonly #resource: HostChannel
+  readonly #open: HostChannel['open']
   #opening: Promise<void> | undefined
   readonly stream?: NonNullable<HostChannel['stream']>
   readonly callback?: NonNullable<HostChannel['callback']>
   constructor(resource: HostChannel) {
     this.#resource = resource; this.name = resource.name
+    this.#open = resource.open?.bind(resource)
     if (resource.stream) this.stream = resource.stream.bind(resource)
     if (resource.callback) this.callback = resource.callback.bind(resource)
   }
-  open(): Promise<void> {return this.#opening ??= Promise.resolve().then(() => this.#resource.open?.())}
+  acquire(): Promise<void> {return this.#opening ??= Promise.resolve().then(() => this.#open?.())}
   read(signal: AbortSignal) {return this.#resource.read(signal)}
   send(value: Parameters<HostChannel['send']>[0], signal: AbortSignal) {return this.#resource.send(value, signal)}
   subscribe(signal: AbortSignal) {return this.#resource.subscribe(signal)}
@@ -139,6 +141,7 @@ type Attachment = {
 class ComponentAttachment {
   readonly #lifetime = new AbortController()
   readonly #owners: (() => Promise<void>)[] = []
+  readonly #acquisitions: Promise<void>[] = []
   #opening: Promise<readonly Binding[]> | undefined
   #activating: Promise<void> = Promise.resolve()
   #closing: Promise<void> | undefined
@@ -152,6 +155,16 @@ class ComponentAttachment {
   own(owner: {close(): Promise<void>}): void {
     if (this.#status === 'closed' || this.#status === 'unknown') throw new Error('Machine attachment is closed')
     this.#owners.push(owner.close.bind(owner))
+  }
+  acquire(channel: BorrowedChannel, log: Logger): void {
+    this.signal.throwIfAborted()
+    const started = log.time(), targetId = address(channel.name)
+    this.#acquisitions.push(channel.acquire().then(() => {
+      log.emit('info', 'component.resources', {targetId, durationMs: log.elapsed(started), outcome: this.signal.aborted ? 'cancelled' : 'completed'})
+    }, error => {
+      log.emit(this.signal.aborted ? 'info' : 'warn', 'component.resources', {...logError(error), targetId,
+        durationMs: log.elapsed(started), outcome: this.signal.aborted ? 'cancelled' : 'failed'})
+    }))
   }
   capture(value: Attachment): void {
     if (this.#value) throw new Error('Machine contributions are already captured')
@@ -190,6 +203,7 @@ class ComponentAttachment {
       await this.#activating.catch(() => {})
       const errors: unknown[] = []
       for (const close of [...this.#owners].reverse()) try {await close()} catch (error) {errors.push(error)}
+      await Promise.allSettled(this.#acquisitions)
       this.#status = errors.length ? 'unknown' : 'closed'
       if (errors.length) throw new AggregateError(errors, 'Machine attachment cleanup is unconfirmed')
     })
@@ -584,12 +598,13 @@ export class HostComponents implements MachineComponents {
             for (const id of fresh) if (observations.find(item => item.id === id)?.status === 'failed')
               throw new Error(observations.find(item => item.id === id)!.reason)
             const channels = added.flatMap(item => [...item.value.channels ?? [], ...item.attached?.value.channels ?? []])
-            for (const channel of channels) await channel.open?.()
+            const borrowed = channels.map(channel => new BorrowedChannel(channel))
+            for (const channel of borrowed) attachment.acquire(channel, this.#log.with({machineId: machine.id}))
             signal.throwIfAborted()
             if (this.#closing || this.#attachments.get(machine) !== attachment || !machine.available) throw new Error('Machine components are closing')
             machine.supply(added.flatMap(item => [...item.value.bindings ?? [], ...item.attached?.value.bindings ?? [], ...item.scoped]))
             published = true
-            held.channels.push(...channels)
+            held.channels.push(...borrowed)
             for (const id of fresh) {
               const observation = observations.find(item => item.id === id)!, supplied = added.find(item => item.registration.component.id === id)!
               observation.status = 'ready'
@@ -734,7 +749,7 @@ export class HostComponents implements MachineComponents {
               held.retainedBindings.set(address(target), new Bindings([binding]).implementations[0]!)
             }
           }
-          held.channels.push(...attached.value.channels ?? [])
+          held.channels.push(...(attached.value.channels ?? []).map(channel => new BorrowedChannel(channel)))
         }
         const viewIds = new Set<string>()
         for (const view of value.views ?? []) {
@@ -773,7 +788,7 @@ export class HostComponents implements MachineComponents {
           // Installation grants nothing to an existing agent or call.
           bindings.push(...admitted)
           for (const name of names) bindingNames.add(name)
-          held.channels.push(...value.channels ?? [])
+          held.channels.push(...(value.channels ?? []).map(channel => new BorrowedChannel(channel)))
           for (const resource of value.channels ?? []) channelNames.add(resource.name)
           held.views.push(...component.views.map(view => ({...view, owner: id, revision: entry.record.selection!.package.revision, available: true})))
           const observation = observations.find(item => item.id === id)!
@@ -789,12 +804,13 @@ export class HostComponents implements MachineComponents {
         if (declaration) held.unavailable.push(...componentCapabilities(declaration, id))
       }
       if (!drivers.some(driver => driver.definition?.name === 'machine.service.start')) held.unavailable.push('machine.service.start')
-      // Component channels own their runtime activation even without an HTTP
-      // observer. All drivers and declared services are assembled at this point;
-      // opening the client later borrows these same idempotent channel owners.
+      // All declared drivers/services now exist. Begin their acquisition under
+      // the attachment without making machine restoration wait for remote IO.
+      // A consumer joins only its granted supplier's catalog readiness.
       const componentChannels = new Set(contributions.flatMap(item => [...item.value.channels ?? [], ...item.attached?.value.channels ?? []]).map(channel => channel.name))
       for (const [id, component] of packages) if (available(id)) for (const channel of packageScope.get(component).channels ?? []) componentChannels.add(channel.name)
-      await Promise.all(held.channels.filter(channel => componentChannels.has(channel.name)).map(channel => channel.open?.()))
+      for (const channel of held.channels) if (componentChannels.has(channel.name) && channel instanceof BorrowedChannel)
+        attachment.acquire(channel, this.#log.with({machineId: machine.id}))
       attachment.signal.throwIfAborted()
       return bindings
     }

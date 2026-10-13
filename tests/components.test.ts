@@ -426,7 +426,8 @@ test('two machines share host construction and retain separate bound resources a
   const components = await resource(first, 'components').read(signal) as {activation: {views: {id: string; available: boolean}[]}}
   assert.equal(components.activation.views.find(item => item.id === 'observation')!.available, true)
   assert.equal(components.activation.views.find(item => item.id === 'unsupported')!.available, true, 'The host validates ownership; renderer support belongs to each client')
-  await Promise.all([resource(first, 'shared').open!(), resource(second, 'shared').open!()])
+  assert.equal(resource(first, 'shared').open, undefined, 'HTTP borrows observations, not component activation')
+  assert.equal(resource(second, 'shared').open, undefined)
   assert.equal(sharedOpens, 1)
   await resource(first, 'shared').close?.()
   assert.equal(await resource(first, 'owner').read(signal), first.id)

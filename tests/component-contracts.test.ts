@@ -104,14 +104,15 @@ test('a declarative stdio MCP capability borrows its one declared resident proce
   const snapshot = await admin().read(signal()) as ComponentSnapshot
   await admin().send({action: 'permissions', version: snapshot.permissions.selected.version, permissions: ['word-count', 'provider.gateway']}, signal())
   await close(); owner = await open()
-  assert.equal(await readFile(join(workspace, 'launches'), 'utf8'), 'once\n')
   const bundle = buildComposition([{path: 'use.md', content: '---\nname: use\ndescription: Use a packaged operation\nlanguage: javascript\ntools: []\n---\nexport default (_, tools) => tools.echo({value: 12})'}], 'use')
   const prepared = await owner.machine.prepare(bundle, ['provider.gateway'])
   const invoke = async () => owner.machine.run(await owner.machine.invoke(prepared, 'use', {}, {calls: 8, steps: 24, concurrency: 1, deadline: Date.now() + 10000}))
-  assert.equal((await invoke()).status, 'completed')
+  const result = await invoke()
+  assert.equal(result.status, 'completed', JSON.stringify(result))
+  assert.equal(await readFile(join(workspace, 'launches'), 'utf8'), 'once\n')
   await close(); owner = await open()
-  assert.equal(await readFile(join(workspace, 'launches'), 'utf8'), 'once\nonce\n', 'One declared process per host activation')
   assert.equal((await invoke()).status, 'completed', 'The original preparation restores with its exact supplier')
+  assert.equal(await readFile(join(workspace, 'launches'), 'utf8'), 'once\nonce\n', 'One declared process per host activation')
   const observed = await admin().read(signal()) as ComponentSnapshot
   assert.equal(observed.activation.services.length, 1)
 })

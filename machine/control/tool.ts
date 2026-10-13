@@ -46,6 +46,9 @@ export type ToolContent = Readonly<{root: string; get(address: string): Json}>
 // is local metadata, never an invocation or authority grant. The captured target
 // retains both the supplier identity and the selected original contract.
 export type ToolCatalog = Readonly<{
+  // Join this supplier's already-owned initial acquisition. Observation never
+  // starts or retries IO; unrelated grants and the host UI need not wait.
+  ready?(): Promise<void>
   list(): readonly Readonly<{name: string; selection: string; definition: ToolDefinition}>[]
   resolve(selection: string, definition: ToolDefinition): Tool | undefined
 }>

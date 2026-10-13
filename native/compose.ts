@@ -305,7 +305,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
       permissions: granted(adapter ? source.definition.name : route.name)}
   }
   const routines = nodes.map(({ source, model, instructions, configuration, template, templateParts }): BoundRoutine => {
-    const supplied = (permissions: readonly string[], output = false) => available(permissions, output).map(dependency => {
+    const supplied = async (permissions: readonly string[], output = false) => (await available(permissions, output)).map(dependency => {
       const name = toolNames(source).find(name => targets.get(name)?.id === dependency.target.id)
       return name ? {...dependency, ...connection(source, name)} : dependency
     })
@@ -315,7 +315,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
       // The replay program and its callable vocabulary share one invocation
       // snapshot. Restart never resolves a recorded name against a new catalog.
       const saved = input.state as {catalogs: readonly Dependency[]; replay: Json} | null
-      const catalogs = saved?.catalogs ?? catalogTools(supplied(input.permissions ?? granted(source.definition.name), source.port?.output === true), declared)
+      const catalogs = saved?.catalogs ?? catalogTools(await supplied(input.permissions ?? granted(source.definition.name), source.port?.output === true), declared)
       const offered = new Map<string, Dependency>([...declared, ...catalogs.map(dependency => [dependency.name!, dependency] as const)])
       const names = new Set(offered.keys()), aliases = new Map<string, string>()
       for (const name of names) {
@@ -341,7 +341,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
       id: identity(source.definition.name), version, definition: source.definition, ...(source.port ? {port: source.port} : {}),
       step: async (input: StepInput): Promise<Step> => {
         const saved = input.state as {catalogs: readonly Dependency[]; session: Json} | null
-        const catalogs = saved?.catalogs ?? catalogTools(model.descriptor.tools ? supplied(input.permissions ?? granted(source.definition.name)) : [], declared)
+        const catalogs = saved?.catalogs ?? catalogTools(model.descriptor.tools ? await supplied(input.permissions ?? granted(source.definition.name)) : [], declared)
         const routine = new SessionRoutine(immutable({...source, instructions: instructions!}), model, composition,
           [...[...declared].map(([name, dependency]) => ({...dependency, name})), ...catalogs],
           granted(source.definition.name), identity(source.definition.name), targets.get(model.descriptor.connection)!, targets.get('machine.call.read')!, targets.get('machine.call.send')!, targets.get('machine.call.cancel'))

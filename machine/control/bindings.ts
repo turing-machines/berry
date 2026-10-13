@@ -62,7 +62,8 @@ export class Bindings {
             ...(binding.tool.content.retained ? {retained:Object.freeze(binding.tool.content.retained.map(content=>Object.freeze({root:content.root,get:content.get.bind(content)})))} : {})})} : {}),
           ...(binding.tool.metering ? {metering: Object.freeze({descriptor: immutable(binding.tool.metering.descriptor),
             estimate: binding.tool.metering.estimate.bind(binding.tool.metering), measure: binding.tool.metering.measure.bind(binding.tool.metering)})} : {}),
-          ...(binding.tool.catalog ? {catalog: Object.freeze({list: binding.tool.catalog.list.bind(binding.tool.catalog), resolve: binding.tool.catalog.resolve.bind(binding.tool.catalog)})} : {}),
+          ...(binding.tool.catalog ? {catalog: Object.freeze({...(binding.tool.catalog.ready ? {ready: binding.tool.catalog.ready.bind(binding.tool.catalog)} : {}),
+            list: binding.tool.catalog.list.bind(binding.tool.catalog), resolve: binding.tool.catalog.resolve.bind(binding.tool.catalog)})} : {}),
           ...(binding.tool.observe ? {observe: binding.tool.observe.bind(binding.tool)} : {}),
           ...(binding.tool.recover ? {recover: binding.tool.recover.bind(binding.tool)} : {}) }) })
         : Object.freeze({ ...common, definition: target.definition, step: binding.step.bind(binding),

@@ -608,7 +608,7 @@ export class Control {
     })
   }
 
-  close(finalize?: () => Promise<void>): Promise<void> {
+  close(finalize?: () => Promise<void>, release?: () => Promise<void>): Promise<void> {
     if (this.#closing) return this.#closing
     const closing = Promise.withResolvers<void>()
     this.#closing = closing.promise
@@ -618,7 +618,15 @@ export class Control {
     for (const controller of this.#inFlight.values()) controller.abort()
     // Admission is closed before an owner captures its final durable setup.
     // The capture runs behind accepted writes, while addressed reads remain live.
-    void this.#history.close(finalize).then(closing.resolve, closing.reject)
+    void (async () => {
+      // Admission and dispatch stop first. Owned resources may still retain
+      // termination receipts in State before History captures and closes.
+      const errors: unknown[] = []
+      try {await release?.()} catch (error) {errors.push(error)}
+      try {await this.#history.close(finalize)} catch (error) {errors.push(error)}
+      if (errors.length === 1) throw errors[0]
+      if (errors.length) throw new AggregateError(errors, 'Machine cleanup is unconfirmed')
+    })().then(closing.resolve, closing.reject)
     return this.#closing
   }
 

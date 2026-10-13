@@ -19,12 +19,55 @@ async function until(check: () => boolean | Promise<boolean>) {
   while (!await check()) {if (Date.now() > end) throw new Error('Observation deadline'); await setTimeout(10)}
 }
 
+test('only a granted supplier joins its initial acquisition; cancellation closes that same connection', async t => {
+  const f = await httpMCP(t), entered = Promise.withResolvers<void>()
+  f.intercept(message => {if (message.method !== 'initialize') return false; entered.resolve(); return true})
+  const opening = f.reopen()
+  await entered.promise
+  let selected = false
+  const available = availableTools(new Bindings([f.mcp.scope('resource', ['remote'])]).implementations)
+  const selection = available(['resource']).finally(() => {selected = true})
+  void selection.catch(() => {})
+  assert.deepEqual(await available([]), [], 'Unrelated authority does not wait for the remote handshake')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(selected, false)
+  await f.mcp.close()
+  await opening
+  await assert.rejects(selection, /abort|closed/i)
+  assert.equal(f.observed.initializations, 2, 'Joining readiness never initiates another connection')
+  assert.equal(f.observed.effects, 0)
+})
+
+test('first catalog selection waits for complete original schemas without another discovery', async t => {
+  const f = await httpMCP(t), entered = Promise.withResolvers<void>()
+  let release!: () => void
+  f.intercept((message, response) => {
+    if (message.method !== 'tools/list') return false
+    release = () => response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({jsonrpc: '2.0', id: message.id,
+      result: {tools: [{name: 'original', description: 'Original remote schema', inputSchema: originalSchema}]}}))
+    entered.resolve(); return true
+  })
+  const opening = f.reopen()
+  await entered.promise
+  let selected = false
+  const selection = availableTools(new Bindings([f.mcp.scope('resource', ['remote'])]).implementations)(['resource']).then(entries => {selected = true; return entries})
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(selected, false)
+  release(); await opening
+  const entries = await selection
+  assert.deepEqual(entries.map(entry => entry.target.definition.name), ['original'])
+  assert.deepEqual(toolSchema(entries[0]!.target.definition), originalSchema)
+  assert.equal(f.observed.initializations, 2)
+  assert.equal(f.observed.lists, 2)
+  assert.equal(f.observed.effects, 0)
+})
+
 test('activation warms one complete catalog; selection and calls reuse original schemas without discovery choreography', async t => {
   const f = await httpMCP(t), owner = new Bindings([f.binding])
   assert.deepEqual(f.observed, {initializations: 1, lists: 1, effects: 0, reads: 0, session: '', changed: false})
   const available = availableTools([f.binding])
   const call = {id: 'select', signal: t.signal, permissions: ['resource']}
-  const entry = catalogTools(available(['resource']), new Map()).find(item => item.target.definition.name === 'generate')!
+  const entry = catalogTools(await available(['resource']), new Map()).find(item => item.target.definition.name === 'generate')!
   assert.equal(entry.name, 'generate')
   assert.deepEqual(toolSchema(entry.target.definition), originalSchema)
   assert.deepEqual(references(entry.target), [], 'Foreign schema references are not machine graph edges')
@@ -38,7 +81,7 @@ test('activation warms one complete catalog; selection and calls reuse original 
   assert.deepEqual(payload(result), {value: 'valid'})
   assert.equal(f.observed.lists, 1)
   assert.equal(f.observed.effects, 1)
-  assert.deepEqual(available([]), [])
+  assert.deepEqual(await available([]), [])
   assert.equal(f.observed.lists, 1, 'Denied selection cannot perform IO')
   const control = await f.run(entry.target)
   assert.equal(control.result.status, 'completed', JSON.stringify(control.result))
@@ -86,7 +129,7 @@ test('unrelated catalog changes preserve the selected operation and local metada
   f.mcp.resources[0]!.invalidate()
   assert.equal((await original.tool.execute({value: 'valid'}, {id: 'unchanged-contract', signal: t.signal})).isError, false)
   assert.equal(operation(f.binding, 'generate').target.selection, original.target.selection)
-  const selected = availableTools([f.binding])(['resource'])
+  const selected = await availableTools([f.binding])(['resource'])
   const seen = new Set(selected.map(item => item.target.selection))
   assert.equal(seen.size, 41); assert.equal(f.observed.lists, 2)
 })

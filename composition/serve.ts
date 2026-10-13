@@ -70,7 +70,7 @@ try {
         host = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token, bind,
           entrySelection: assembly.entrySelection, startup: assembly.startup,
           ...(process.env.BERRY_CLIENT_ORIGIN === undefined ? {} : { clientOrigin: process.env.BERRY_CLIENT_ORIGIN }),
-          ...(executionId === undefined ? {} : { executionId }) }, new SystemClock(), () => [...installed!.channels(machine), usage], undefined, undefined, log)
+          ...(executionId === undefined ? {} : { executionId }) }, new SystemClock(), () => [...installed!.channels(machine), usage], undefined, undefined, log, () => installed!.release(machine))
       } catch (error) {await machine.close(); throw error}
       try {
         if (stopping) await host.close()

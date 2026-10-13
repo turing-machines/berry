@@ -205,14 +205,14 @@ function lateCatalog() {
   return {binding, definition, connect() {connected = true}, disconnectCatalog() {connected = false}, get effects() {return effects}}
 }
 
-test('ready Tools share one offered Target and an authored connection owns its call mode', () => {
+test('ready Tools share one offered Target and an authored connection owns its call mode', async () => {
   const provider = lateCatalog(); provider.connect()
   const binding = {...provider.binding, port: {input: false, output: true, limits: {messages: 1, bytes: 1024, pending: 1}}}
-  const available = availableTools([binding]), dependency = available(['provider'], true)[0]!
+  const available = availableTools([binding]), dependency = (await available(['provider'], true))[0]!
   assert.equal(dependency.output, true)
   assert.equal(dependency.async, undefined)
-  assert.equal(available(['provider'])[0]!.output, undefined)
-  assert.deepEqual(available([], true), [])
+  assert.equal((await available(['provider']))[0]!.output, undefined)
+  assert.deepEqual(await available([], true), [])
   assert.equal(catalogTools([dependency], new Map())[0]!.name, 'business')
   assert.deepEqual(catalogTools([dependency], new Map([['background', {...dependency, async: true, output: false}]])), [],
     'One exact Tool is not offered twice with competing names or call modes')

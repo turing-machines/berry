@@ -61,7 +61,7 @@ export class ModelRoutine {
   // so that a decision never lands where its consequence cannot be admitted.
   readonly #reserve: number
   readonly #content: ContentBindings | undefined
-  readonly #available: ((permissions: readonly string[], output?: boolean) => readonly Dependency[]) | undefined
+  readonly #available: ((permissions: readonly string[], output?: boolean) => Promise<readonly Dependency[]>) | undefined
   readonly #source: ModelRoutineDefinition
   readonly #model: TextModelBinding & { settings: Readonly<Record<string, Json>> }
   readonly #tools: ReadonlyMap<string, Dependency>
@@ -79,7 +79,7 @@ export class ModelRoutine {
     configuration?: Readonly<{policy: GenerationConfiguration; dependency: Dependency}>,
     template?: Readonly<{definition: InstructionTemplate; parts: readonly TemplatePart[]; readers: readonly Dependency[]}>,
     reserve = 0, modelTargets: ReadonlyMap<string, Target> = new Map(),
-    available?: (permissions: readonly string[], output?: boolean) => readonly Dependency[]) {
+    available?: (permissions: readonly string[], output?: boolean) => Promise<readonly Dependency[]>) {
     this.#management = immutable(management)
     this.#template = template
     if (!Number.isSafeInteger(reserve) || reserve < 0) throw new Error('Invalid transfer call reserve')
@@ -283,13 +283,13 @@ export class ModelRoutine {
     return (this.#template?.definition.dynamic ? this.#template.readers.length : 0) + (this.#configuration ? 1 : 0)
   }
 
-  #request(state: State, consume: readonly string[], input: Json | undefined, messages: readonly Message[], runtime: Pick<StepInput, 'budget' | 'observation' | 'permissions'>): Step {
+  async #request(state: State, consume: readonly string[], input: Json | undefined, messages: readonly Message[], runtime: Pick<StepInput, 'budget' | 'observation' | 'permissions'>): Promise<Step> {
     if (!('generation' in this.#model)) throw new Error('Model routine does not use generation')
     if (state.pending !== null) throw new Error('Cannot compile context with pending tools')
     const {configuration, configurationTools, toolChoice, repairs, ...next} = state
     const permissions = runtime.permissions ?? this.permissions
     state = {...next, ...(this.#available ? {catalogs: immutable(catalogTools(
-      this.#available(permissions, this.#source.port?.output === true),
+      await this.#available(permissions, this.#source.port?.output === true),
       this.#offered(new Context(state.context), permissions)))} : {})}
     const before = new Context(state.context)
     const context = this.#context ? before.select(this.#context.select(before)) : before
@@ -654,7 +654,7 @@ export class ModelRoutine {
         ...(saved.observation === undefined ? {} : {observation: saved.observation}),
         ...(saved.callModes === undefined ? {} : {callModes: saved.callModes}),
         ...(saved.messages.length ? {messages: saved.messages} : {})}
-      const correct = (reason: string, guidance: string): Step => {
+      const correct = async (reason: string, guidance: string): Promise<Step> => {
         // Exhausted corrections end the position, but with its position and
         // exact input: a reader may continue it deliberately, as a checkpoint.
         if ((saved.feedback ?? 0) >= generationFeedbackPolicy.max_retries)
@@ -667,7 +667,7 @@ export class ModelRoutine {
           status: response.status, usage: response.usage,
           ...(response.text.trim() ? {partial_response: response.text} : {}),
         }}
-        const next = this.#request({...saved, feedback: (saved.feedback ?? 0) + 1,
+        const next = await this.#request({...saved, feedback: (saved.feedback ?? 0) + 1,
           notifications: [], queued: [...(saved.notifications ?? []), ...(saved.queued ?? [])],
           messages: [...saved.messages, feedback]}, consume, input, messages, runtime)
         return {...next, ...(calls.at(-1)?.output && response.text.trim() ? {updates: [{kind: 'message',
@@ -707,7 +707,7 @@ export class ModelRoutine {
         }
         if (messages.length || saved.queued?.length) {
           const context = new Context(saved.context).append({...turn, results: []})
-          return { ...this.#request({ ...accepted, messages: [], notifications: [], context: context.state }, consume, input, messages, runtime),
+          return { ...await this.#request({ ...accepted, messages: [], notifications: [], context: context.state }, consume, input, messages, runtime),
             ...(this.#source.conversation ? { updates: [{ kind: 'message',
               content: { type: 'response.completed', response: { id: received.id, content: value } } }] } : {}) }
         }

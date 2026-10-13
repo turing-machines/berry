@@ -27,6 +27,7 @@ export function higgsfieldJobs(binding: Binding, clock: Clock): Binding {
   if (!('tool' in binding) || !binding.tool.catalog) throw new Error('Higgsfield jobs require their MCP supplier')
   const supplier = binding.tool, catalog = supplier.catalog!
   return {...binding, version: address({implementation: 'higgsfield-jobs-v1', supplier: binding.version}), tool: {...supplier, catalog: {
+    ...(catalog.ready ? {ready: catalog.ready.bind(catalog)} : {}),
     list: () => catalog.list().map(entry => generation.has(entry.definition.name)
       ? {...entry, definition: {...entry.definition, description: completion + entry.definition.description}} : entry),
     resolve: (selection, definition) => {

@@ -65,7 +65,7 @@ export class Usage implements ModelAccounting {
     if (!('tool' in binding)) return binding
     if (binding.tool.catalog) {
       const catalog = binding.tool.catalog, owner = binding
-      binding = {...binding, tool: {...binding.tool, catalog: {list: catalog.list.bind(catalog), resolve: (selection, definition) => {
+      binding = {...binding, tool: {...binding.tool, catalog: {...(catalog.ready ? {ready: catalog.ready.bind(catalog)} : {}), list: catalog.list.bind(catalog), resolve: (selection, definition) => {
         const selected = catalog.resolve(selection, definition)
         if (!selected) return undefined
         if (selected.catalog) throw new Error('A selected Tool cannot expose another catalog')
