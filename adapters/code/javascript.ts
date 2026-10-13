@@ -5,7 +5,7 @@ import { encodeInput } from './input.ts'
 import type { Step, StepInput } from '../../machine/control/step.ts'
 import type { CodeRuntime, CodeOptions } from '../../machine/code.ts'
 
-const capacity = 32, timeout = 2000, idle = 1000
+const capacity = 32, timeout = 2000
 const queueTimeout = 30000
 
 // The adapter owns bounded compute transport, not call scheduling. Control
@@ -15,7 +15,6 @@ export class JavaScript implements CodeRuntime {
   #worker: Worker | undefined
   #closed = false
   readonly #terminating = new Set<Promise<number>>()
-  #idle: ReturnType<typeof setTimeout> | undefined
   #sequence = 0
   readonly #pending = new Map<number, { resolve: (step: Step) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>()
 
@@ -29,7 +28,6 @@ export class JavaScript implements CodeRuntime {
       if (this.#closed) throw new Error('JavaScript runtime is closed')
       if (Buffer.byteLength(encoded) > limits.bytes) throw new Error('JavaScript input limit exceeded')
       if (this.#pending.size >= capacity) throw new Error('JavaScript compute capacity exceeded')
-      clearTimeout(this.#idle)
       const worker = this.#worker ?? this.#open()
       const id = this.#sequence++
       worker.ref()
@@ -75,9 +73,10 @@ export class JavaScript implements CodeRuntime {
       if (error) pending.reject(new Error(error))
       else pending.resolve(step)
       if (!this.#pending.size) {
+        // The runtime owns one reusable evaluator. Waiting for a Tool must not
+        // repeatedly unload Node/QuickJS between a proposal and its result.
+        // Fresh guest heaps still isolate proposals; close releases the worker.
         worker.unref()
-        this.#idle = setTimeout(() => this.#fail(worker, new Error('JavaScript worker idle'), true), idle)
-        this.#idle.unref()
       }
     })
     worker.on('error', () => this.#fail(worker, new Error('JavaScript worker failed')))
@@ -88,7 +87,6 @@ export class JavaScript implements CodeRuntime {
   #fail(worker: Worker, error: Error, graceful = false): void {
     if (this.#worker !== worker) return
     this.#worker = undefined
-    clearTimeout(this.#idle)
     for (const pending of this.#pending.values()) { clearTimeout(pending.timer); pending.reject(error) }
     this.#pending.clear()
     // Normal cleanup joins initialization and closes the worker's own port.
