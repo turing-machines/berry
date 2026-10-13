@@ -65,7 +65,6 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
   })
   const following = useRef(!state.anchor && !conversation.hasNewer)
   const userScroll = useRef(false)
-  const scrolling = useRef(false)
   const resumeOnScroll = useRef(false)
   const scrollPosition = useRef(0)
   const [follow, setFollow] = useState(following.current)
@@ -136,25 +135,6 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
     defaultItemHeight={120} initialTopMostItemIndex={initial} followOutput={follow ? 'auto' : false}
     skipAnimationFrameInResizeObserver
     atBottomThreshold={3} increaseViewportBy={{top: 1000, bottom: 1000}}
-    isScrolling={value => {scrolling.current = value}}
-    totalListHeightChanged={() => {
-      // Follow only explicit end intent. Virtuoso already compensates measured
-      // rows while reading; reissuing scrollToIndex here starts a competing
-      // target/retry loop that can swallow a precision wheel's small movements.
-      if (following.current && state.messages.length) virtuoso.current?.scrollToIndex({index: 'LAST', align: 'end', behavior: 'auto'})
-      else if (!scrolling.current && !state.loadingHistory) {
-        // An idle reader still needs late media above the viewport compensated.
-        // Apply only the measured displacement, once. Never establish a target
-        // index: that API retries after future measurements and fights gestures.
-        const anchor = conversation.snapshot().anchor
-        const row = anchor && [...node?.querySelectorAll<HTMLElement>('[data-message-id]') ?? []]
-          .find(row => row.dataset.messageId === anchor.id)
-        if (!anchor || !row || getComputedStyle(row).visibility !== 'visible') return
-        const offset = node!.getBoundingClientRect().top - row.getBoundingClientRect().top
-        const correction = anchor.offset - offset
-        if (Math.abs(correction) > 1) virtuoso.current?.scrollBy({top: correction, behavior: 'auto'})
-      }
-    }}
     computeItemKey={(_index, message) => message.id}
     onScroll={() => {
       const view = node
