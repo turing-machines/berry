@@ -1,10 +1,10 @@
 import {spawn, execFileSync} from 'node:child_process'
 import {open, mkdir, mkdtemp, readFile, realpath, symlink, appendFile} from 'node:fs/promises'
-import {join, resolve} from 'node:path'
+import {dirname, join, resolve} from 'node:path'
 import {tmpdir} from 'node:os'
 import {snapshot, sealGeneratedSource, sourcePath, verifySource, type Snapshot} from './snapshot.ts'
 import {digest, writeJson, Redactor} from './evidence.ts'
-import {readSuite, planSuite} from './suite.ts'
+import {readSuite, planSuite, selectCases} from './suite.ts'
 import {runExperiment} from './runner.ts'
 import {inspectDesktop} from '../scripts/desktop-deploy.ts'
 import {identity, type ProcessIdentity} from './nightly/process.ts'
@@ -20,6 +20,7 @@ export type Qualification = {status: 'running' | 'pass' | 'fail' | 'error' | 'in
   resumedFrom?: string; toolchain?: string;
   completed?: {index: number; directory: string; reportHash: string}[];
   source?: Pick<Snapshot, 'directory' | 'hash' | 'commit'>; suite: string; steps: Step[];
+  caseSelection?: readonly string[];
   check?: {scope: 'suite' | 'full'; tests: readonly string[]};
   artifact?: {directory: string; identity: string; packagedFiles: number}; experiment?: string; error?: string}
 
@@ -28,10 +29,11 @@ export type Qualification = {status: 'running' | 'pass' | 'fail' | 'error' | 'in
 export async function qualify(options: {root: string; suite: string; directory?: string; signal: AbortSignal;
   hostSecrets?: readonly string[]; nativeSource?: string; browserDirectory?: string; windowsNode?: string; resume?: string;
   check?: 'suite' | 'full';
+  cases?: readonly string[];
   onProgress?: (directory: string, report: Qualification) => void}) {
   const root = resolve(options.root)
   const directory = options.directory ? resolve(options.directory) : await mkdtemp(join(tmpdir(), 'berry-qualification-'))
-  if (options.directory) await mkdir(directory)
+  if (options.directory) {await mkdir(dirname(directory), {recursive: true}); await mkdir(directory)}
   const report: Qualification = {status: 'running', started: new Date().toISOString(), suite: sourcePath(root, options.suite), steps: []}
   const redactor = new Redactor(options.hostSecrets)
   const environment = {...process.env, BERRY_BUILD_CACHE: resolve(root, '.build-cache'), BERRY_TEST_LOG_ROOT: join(directory, 'tests')}
@@ -87,6 +89,10 @@ export async function qualify(options: {root: string; suite: string; directory?:
       report.resumedFrom = resolve(options.resume!)
       release = await lease('qualification-source:' + previous.source!.directory, directory, undefined, options.signal)
     }
+    const caseSelection = options.cases ?? previous?.caseSelection
+    if (previous && JSON.stringify(caseSelection) !== JSON.stringify(previous.caseSelection))
+      throw new Error('Continuation case selection changed; start a new qualification')
+    if (caseSelection) report.caseSelection = caseSelection
     let source = await step('snapshot', async () => {
       if (!previous) return snapshot(root, join(directory, 'source'))
       const source: Snapshot = JSON.parse(await readFile(join(previous.source!.directory, 'snapshot.json'), 'utf8'))
@@ -97,7 +103,7 @@ export async function qualify(options: {root: string; suite: string; directory?:
     if (!previous) await writeJson(join(directory, 'captured-source.json'), source)
     report.source = {directory: source.directory, hash: source.hash, commit: source.commit}
     const selection = await step('plan', async () => {
-      const selected = await readSuite(source.directory, report.suite), plan = await planSuite(source.directory, selected)
+      const selected = selectCases(await readSuite(source.directory, report.suite), caseSelection), plan = await planSuite(source.directory, selected)
       await writeJson(join(directory, 'plan.json'), plan)
       return plan
     })
@@ -142,7 +148,7 @@ export async function qualify(options: {root: string; suite: string; directory?:
       if (previous && previous.toolchain === report.toolchain && previous.steps.some(step => step.name === 'check' && step.status === 'pass')) {
         entry.reusedFrom = report.resumedFrom!; return
       }
-      await command(entry, source.directory, [npm, 'run', 'check', ...(report.check!.tests.length ? ['--', ...report.check!.tests] : [])])
+      await command(entry, source.directory, [npm, 'run', 'check', '--', ...(report.check!.tests.length ? report.check!.tests : ['--all'])])
     })
     if (selection.desktop) {
       const buildEnvironment = {...environment}
@@ -205,7 +211,7 @@ export async function qualify(options: {root: string; suite: string; directory?:
       if (result.status !== 'pass') throw new Error('Scenario qualification failed; inspect ' + experiment)
     })
     // Complete coverage is the union of the selected check and its complement.
-    // An empty complement must never dispatch bare npm test (which runs all).
+    // An empty complement launches no command; full scope is always explicit.
     if (report.check.scope === 'full' && report.check.tests.length) await step('full-check', async entry => {
       entry.tests = testFiles(source.directory).filter(path => !report.check!.tests.includes(path))
       if (previous?.toolchain === report.toolchain && previous?.steps.some(step => step.name === 'full-check' && step.status === 'pass')) {

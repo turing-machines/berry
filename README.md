@@ -204,7 +204,7 @@ npm ci
 npm --prefix clients/ui-kit ci
 npm --prefix clients/app ci
 npm run browser:install
-npm run check
+npm run check -- --suite evals/suites/smoke.json
 ```
 
 Start one ordinary machine. Set `BERRY_SERVER_TOKEN` to a random 32–256 character
@@ -866,7 +866,10 @@ The current machine API is for its trusted owner, not a multi-user access bounda
 - [Jev use cases](docs/JEV_USE_CASES.md): public examples and remaining coverage gaps.
 - [Manifesto](MANIFESTO.md) and [product hypothesis](PRODUCT_HYPOTHESIS.md).
 
-`npm run check` runs typechecking, architecture checks, and tests. The tests cover
+`npm run check -- --suite <suite.json>` runs typechecking, architecture checks,
+and the suite's selected test files. Use `--plan` before `--suite` to inspect the
+scope, or `--all` for an intentional full regression. Unchanged successful static
+checks reuse verified logs; selected behavioral tests execute. The tests cover
 process termination during SQLite commits, writer exclusion, lost acknowledgements,
 restart, sibling budgets, cancellation races, and CLI runs across processes.
 The native-routine witness uses the actual SDK, local HTTP, a real Tool, SQLite,

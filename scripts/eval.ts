@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os'
 import {runExperiment, runTrial} from '../evals/runner.ts'
 import {credentials} from '../evals/evidence.ts'
 import {snapshot} from '../evals/snapshot.ts'
-import {readSuite, planSuite} from '../evals/suite.ts'
+import {readSuite, planSuite, selectCases} from '../evals/suite.ts'
 import {qualify} from '../evals/qualification.ts'
 import {alive} from '../evals/nightly/process.ts'
 
@@ -14,15 +14,15 @@ const operation = args.shift(), selected = args.shift()
 const options: Record<string, string> = {}
 while (args.length) {
   const key = args.shift()!, value = args.shift()
-  if (!['--input', '--repetitions', '--timeout-ms', '--scenario', '--resource', '--desktop', '--windows-node', '--resource-wait-ms', '--browser-directory', '--output', '--native-source', '--check'].includes(key) || !value || key in options) throw new Error('Invalid evaluation option: ' + key)
+  if (!['--input', '--repetitions', '--timeout-ms', '--scenario', '--resource', '--desktop', '--windows-node', '--resource-wait-ms', '--browser-directory', '--output', '--native-source', '--check', '--cases'].includes(key) || !value || key in options) throw new Error('Invalid evaluation option: ' + key)
   options[key] = value
 }
 if (!['run', 'assess', 'plan', 'suite', 'qualify', 'resume', 'status'].includes(operation ?? '') || !selected) throw new Error('Usage: npm run eval -- run <scenario.ts> | assess <trial-directory> | plan <suite.json> | suite <suite.json> [--desktop distribution] | qualify <suite.json> [--native-source distribution] [--output new-directory] | resume <qualification-directory> | status <directory>. See evals/README.md.')
 if (options['--windows-node'] && !options['--desktop'] && !['qualify', 'resume'].includes(operation!)) throw new Error('--windows-node requires --desktop or qualify/resume')
 const allowed: Record<string, readonly string[]> = {
-  plan: [], status: [],
-  suite: ['--desktop', '--windows-node', '--resource', '--resource-wait-ms', '--browser-directory', '--output'],
-  qualify: ['--native-source', '--windows-node', '--browser-directory', '--output', '--check'],
+  plan: ['--cases'], status: [],
+  suite: ['--desktop', '--windows-node', '--resource', '--resource-wait-ms', '--browser-directory', '--output', '--cases'],
+  qualify: ['--native-source', '--windows-node', '--browser-directory', '--output', '--check', '--cases'],
   resume: ['--native-source', '--windows-node', '--browser-directory', '--output'],
   assess: ['--scenario'],
   run: ['--input', '--repetitions', '--timeout-ms', '--resource', '--desktop', '--windows-node', '--resource-wait-ms', '--browser-directory', '--output'],
@@ -47,11 +47,12 @@ if (operation === 'status') {
   console.log(JSON.stringify({directory, ...report, ...(ownerAlive === undefined ? {} : {ownerAlive}),
     ...(interrupted ? {status: 'interrupted', recordedStatus: report.status, observation: 'The original supervisor no longer exists; its files are retained unchanged.'} : {})}, null, 2))
 } else if (operation === 'plan') {
-  console.log(JSON.stringify(await planSuite(process.cwd(), await readSuite(process.cwd(), selected)), null, 2))
+  console.log(JSON.stringify(await planSuite(process.cwd(), selectCases(await readSuite(process.cwd(), selected), options['--cases']?.split(','))), null, 2))
 } else if (operation === 'qualify' || operation === 'resume') {
   const previous = operation === 'resume' ? JSON.parse(await readFile(join(resolve(selected), 'qualification.json'), 'utf8')) : undefined
   const result = await qualify({root: process.cwd(), suite: previous?.suite ?? selected, signal: controller.signal, hostSecrets: credentials(process.env),
     ...(options['--check'] ? {check: options['--check'] as 'suite' | 'full'} : {}),
+    ...(options['--cases'] ? {cases: options['--cases'].split(',')} : {}),
     ...(previous ? {resume: resolve(selected)} : {}),
     ...(options['--output'] ? {directory: options['--output']} : {}),
     ...(options['--native-source'] ? {nativeSource: options['--native-source']} : {}),
@@ -62,7 +63,7 @@ if (operation === 'status') {
   process.exitCode = result.report.status === 'pass' ? 0 : 1
 } else if (operation === 'run' || operation === 'suite') {
   const input = options['--input'] ? JSON.parse(await readFile(options['--input'], 'utf8')) : {}
-  const selectedSuite = operation === 'suite' ? await readSuite(process.cwd(), selected) : undefined
+  const selectedSuite = operation === 'suite' ? selectCases(await readSuite(process.cwd(), selected), options['--cases']?.split(',')) : undefined
   const result = await runExperiment({root: process.cwd(), scenario: selectedSuite?.cases[0]!.scenario ?? module(selected), input, environment, hostSecrets: credentials(process.env), signal: controller.signal,
     ...(selectedSuite ? {cases: selectedSuite.cases, controlledOnly: true, stopOnFailure: true} : {}),
     ...(options['--output'] ? {directory: options['--output']} : {}),

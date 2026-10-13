@@ -315,6 +315,30 @@ without replacing files; canonical delivery completed from the identical verifie
 Windows-local package. No full-suite pass is claimed. Evidence:
 artifacts/desktop-replacement-2026-10-12/verified.json.
 
+Verification cost and desktop scope (user, 2026-10-14): use the affected test files
+or a maintained suite during development. Bare `npm test` and `npm run check`
+must not dispatch the whole platform; full regression requires explicit `--all`
+(`eval qualify --check full` remains explicit release-wide scope). Inspect
+`npm run check -- --plan --suite <suite.json>` before expensive work. Do not repeat
+successful unchanged checks or builds merely because a new task/capture started.
+Use `eval plan/qualify --cases <comma-separated-scenario-paths>` to select affected
+journeys before build admission; API-only selections do not require desktop.
+Static check logs and build outputs may be reused only with matching inputs and
+verified content. Behavioral tests still execute when selected; use `eval resume`
+for an unchanged interrupted qualification. A scoped pass is not a full-suite pass.
+
+Desktop builds/journeys are required for affected packaged-client behavior or an
+authorized application delivery, not for every runtime, test, evaluator or docs
+edit. This supersedes broader automatic rebuild requirements below: choose the
+narrowest boundary that proves the change. A retained exact build is valid when
+its actual inputs and outputs are unchanged. Delivery must still verify the final
+source/build/installed/running identities and preserve concurrent fixes and data.
+
+Create new task worktrees from current main after shared harness changes are
+integrated. Working-tree-only edits in another checkout are not inherited. Existing
+tasks may merge the harness commit before their next capture; never patch a frozen
+qualification source or silently upgrade its evaluator while resuming it.
+
 Verification scope (2026-10-12): maintained `eval qualify` suites declare their
 test files and run those with both typechecks, architecture and packaged journeys.
 Read `eval plan` before qualification. A suite pass is scoped, never a full-platform
@@ -324,7 +348,7 @@ requirement; record that reason before dispatch. Packaging or delivery alone doe
 not require it. That additional run follows the journeys so broken setup fails
 early and runs only the remaining files; selected files are not repeated. Both
 stages share npm test's inventory and report their files. Qualification refuses
-test sharding. `npm run check` remains the full suite, not the routine completion command.
+test sharding. `npm run check -- --all` explicitly selects the full suite.
 Do not start repeated full checks while fixing fixtures. Keep unrelated hosted
 migrations outside a model/configuration task. Resume only unchanged captured
 sources; original failures and native crashes remain evidence, not passing retries.

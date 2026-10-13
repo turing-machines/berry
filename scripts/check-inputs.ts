@@ -1,0 +1,23 @@
+import {relative, resolve} from 'node:path'
+import {API} from 'typescript/unstable/sync'
+import {fingerprint} from './build-cache.ts'
+
+// The compiler owns includes, references, extension resolution and type imports.
+// Do not maintain a second directory list that can silently omit a new source.
+export function projectFingerprint(root: string, configurations: readonly string[]): string {
+  const api = new API({cwd: root})
+  try {
+    const snapshot = api.updateSnapshot({openProjects: configurations.map(path => resolve(root, path))})
+    const projects = configurations.map(path => {
+      const project = snapshot.getProject(resolve(root, path))
+      if (!project || project.program.getConfigFileParsingDiagnostics().length) throw new Error('Invalid compiler project: ' + path)
+      return project
+    })
+    const files = [...configurations, ...projects.flatMap(project => [...project.program.getSourceFileNames()])]
+      .map(path => {
+        const absolute = resolve(root, path), local = relative(root, absolute).replaceAll('\\', '/')
+        return local.startsWith('../') ? absolute : local
+      })
+    return fingerprint(root, files) + JSON.stringify(projects.map(project => project.compilerOptions)).replaceAll(root, '<root>')
+  } finally {api.close()}
+}

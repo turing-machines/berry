@@ -31,6 +31,13 @@ export async function readSuite(root: string, path: string): Promise<Suite> {
   return suite(JSON.parse(await readFile(join(root, sourcePath(root, path)), 'utf8')))
 }
 
+export function selectCases(selected: Suite, paths?: readonly string[]): Suite {
+  if (!paths) return selected
+  if (!paths.length || new Set(paths).size !== paths.length || paths.some(path => !selected.cases.some(item => item.scenario === path)))
+    throw new Error('Select distinct scenario paths from the declared suite')
+  return {...selected, cases: selected.cases.filter(item => paths.includes(item.scenario))}
+}
+
 // Repository scenarios are trusted executable code. Planning calls no run() or
 // grader, opens no machine and supplies no provider credentials to a subject.
 export async function planSuite(root: string, selected: Suite) {

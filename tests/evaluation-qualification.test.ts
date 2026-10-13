@@ -76,7 +76,8 @@ test('continuation reuses an exact successful check and preserves failed build a
   const counter = join(root, 'checks.txt')
   await writeFile(join(root, 'package.json'), JSON.stringify({name: 'fixture', type: 'module', scripts: {
     check: 'node check.mjs', 'desktop:build': 'node build.mjs'}}))
-  await writeFile(join(root, 'check.mjs'), `import {appendFileSync} from 'node:fs'; appendFileSync(${JSON.stringify(counter)}, 'check\n')`.replace("'check\n'", "'check\\n'"))
+  await writeFile(join(root, 'check.mjs'), `import {appendFileSync} from 'node:fs'; import assert from 'node:assert/strict';
+    assert.deepEqual(process.argv.slice(2), ['--all']); appendFileSync(${JSON.stringify(counter)}, 'check\n')`.replace("'check\n'", "'check\\n'"))
   await writeFile(join(root, 'build.mjs'), 'process.exit(19)')
   await writeFile(join(root, 'selection.json'), JSON.stringify({description: 'Build failure', cases: [{scenario: 'evals/scenarios/fixture.ts'}]}))
   await writeFile(join(root, 'evals/scenarios/fixture.ts'), `export default {
@@ -85,7 +86,7 @@ test('continuation reuses an exact successful check and preserves failed build a
   const git = (...args: string[]) => execFileSync('git', args, {cwd: root, stdio: 'pipe'})
   git('init', '-q'); git('add', '.')
   git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture')
-  const first = await qualify({root, suite: 'selection.json', check: 'full', signal: new AbortController().signal})
+  const first = await qualify({root, suite: 'selection.json', cases: ['evals/scenarios/fixture.ts'], check: 'full', signal: new AbortController().signal})
   t.after(() => rm(first.directory, {recursive: true, force: true}))
   assert.equal(first.report.steps.at(-1)?.name, 'build', first.report.error)
   assert.equal(first.report.steps.at(-1)?.code, 19)
@@ -93,6 +94,7 @@ test('continuation reuses an exact successful check and preserves failed build a
   const second = await qualify({root, suite: 'selection.json', resume: first.directory, signal: new AbortController().signal})
   t.after(() => rm(second.directory, {recursive: true, force: true}))
   assert.equal(second.report.steps.find(step => step.name === 'check')?.reusedFrom, first.directory, second.report.error)
+  assert.deepEqual(second.report.caseSelection, first.report.caseSelection, 'Resume retains the reviewed case scope')
   assert.equal(second.report.steps.at(-1)?.code, 19)
   assert.equal(await readFile(counter, 'utf8'), 'check\n')
   assert.equal(await readFile(join(first.directory, 'qualification.json'), 'utf8'), receipt)

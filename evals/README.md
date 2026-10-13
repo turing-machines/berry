@@ -11,11 +11,15 @@ changes and their limits. Historical evidence is preserved.
 | --- | --- |
 | Inspect a controlled selection without running it | `node scripts/eval.ts plan evals/suites/desktop.json` |
 | Fast feedback on a changed mechanism | `npm test -- tests/<feature>.test.ts` |
+| Inspect static checks and selected test files without execution | `npm run check -- --plan --suite evals/suites/verification.json` |
+| Verify affected behavior without packaging | `npm run check -- --suite evals/suites/verification.json` |
+| Static checks only | `npm run check -- --static` |
 | Controlled API smoke | `npm run eval -- suite evals/suites/smoke.json` |
 | Several journeys against an existing exact distribution | `npm run eval -- suite evals/suites/desktop.json --desktop /absolute/distribution` |
 | Source/selected checks/build/packaged qualification | `npm run eval -- qualify evals/suites/desktop.json --output /absolute/new-directory` |
 | Release-wide regression after selected journeys pass | `npm run eval -- qualify evals/suites/desktop.json --check full --output /absolute/new-directory` |
 | Continue an unchanged interrupted qualification | `npm run eval -- resume /absolute/result-directory` |
+| Run only affected journeys from a mixed suite | `npm run eval -- qualify <suite.json> --cases evals/scenarios/<affected>.ts` |
 | Inspect progress or failure without taking a workload slot | `node scripts/eval.ts status /absolute/result-directory` |
 | Correct grading without executing the subject again | `npm run eval -- assess /absolute/trial-directory --scenario evals/scenarios/example.ts` |
 | Explicitly budgeted live quality campaign | See [nightly commands and accounting](nightly/README.md). |
@@ -36,7 +40,9 @@ Maintained suites declare explicit test files. This selection is reviewed scope,
 not automatic change-impact analysis or a full-platform pass. Use the suite that
 covers the changed behavior; add missing witnesses there. `--check full` checks the
 remaining platform test files **after** the journeys, so broken fixtures and cache setup
-fail first. `npm run check` still means all platform tests. A new qualification
+fail first. Bare `npm test` and `npm run check` refuse before dispatch; select test
+files, `--suite <suite.json>`, or explicitly request `--all`. CI's release check
+uses `npm run check -- --all`. A new qualification
 without declared tests refuses before execution; use `--check full` explicitly
 when the whole platform is the intended scope. The plan/report exposes the selection.
 Packaging or delivery alone does not require `--check full`. Name the affected
@@ -48,6 +54,27 @@ complement launches no command. Qualification refuses `BERRY_TEST_SHARD`, which
 would silently omit tests from its declared coverage; sharding remains available
 for standalone `npm test` runs.
 Do not expand an unrelated model/configuration change into hosted-state migration.
+
+`check` separately caches the two typechecks and architecture check by their source,
+configuration, dependency, toolchain and build-environment inputs. A cache hit
+verifies its successful output log. TypeScript's actual project graph supplies
+source and type dependencies, including newly imported directories and compiler
+options. A change outside a project does not repeat that typecheck. Architecture
+conservatively covers all three compiler projects and its explicit asset checks. This is
+stage-level reuse, not automatic test-impact analysis: affected test files/suites
+remain an explicit reviewed selection. Selected behavioral tests always execute;
+their timing, external processes and host capabilities are not cached as pure builds.
+
+Choose the narrowest boundary that proves a change. Runtime/API and harness work
+does not itself require desktop UI qualification or application replacement. A
+packaged-client change or authorized delivery still needs its exact final artifact.
+An evaluator-only change may exercise an existing verified desktop with `eval suite
+--desktop`; the build stage can also restore matching outputs into a new capture.
+`plan`, `suite` and `qualify` accept `--cases` with comma-separated scenario paths
+from the suite. Selection happens before desktop/build admission. An API-only
+selection from a mixed suite does not build desktop. Declared test coverage remains
+unchanged; qualification records the case selection and resume preserves it. Such
+a report covers only the selected journeys, not every case in the original suite.
 
 `npm test` shares Node's [module compilation cache](https://nodejs.org/api/module.html#module-compile-cache)
 between its workers and their CLI subprocesses. This reuses compilation, never
@@ -74,14 +101,22 @@ when invoked directly; there is no separate uncached UI entrypoint. Expo and
 Electron Builder are implementation tools invoked by their build owners.
 
 Local `ui:build`, `client:build` and `desktop:build` share bounded stage receipts
-in `.build-cache` (one small file per stage; `BERRY_BUILD_CACHE` may select a shared
-receipt directory). Content hashes include source closures, target, dependency
+in `.build-cache` (at most eight small input-keyed receipts per stage;
+`BERRY_BUILD_CACHE` may select a shared receipt directory). Different working
+copies no longer overwrite each other's sole stage receipt. Each receipt
+identifies its last output owner. A fresh capture
+with missing outputs restores a complete matching output closure using independent
+copies (copy-on-write where available), verifies those bytes, and skips the compiler
+or packager. There is no additional artifact archive or unbounded cache. Changed,
+corrupt or retired donors cause a miss; modified existing local outputs rebuild.
+Content hashes include source closures, target, dependency
 locks and build implementation; outputs are read and verified before reuse.
 Writer exclusion belongs to each output checkout's `.build-cache`, independently
 of the receipt directory. Separate captures do not lock each other; each publishes
 its receipt by a unique temporary file. The UI compiler test uses the normal source
 capture and its own receipt cache, without a second hand-maintained dependency list.
-Timestamps are never an identity. Missing or modified output rebuilds its owner.
+Timestamps are never an identity. Missing outputs restore only when their complete
+verified closure is available; otherwise their owner rebuilds.
 Dependencies are the existing lockfile-installed closure: direct edits inside
 `node_modules` are unsupported; reinstall through its package manager. Receipts
 are disposable, not test evidence. Each stage emits elapsed time and `reused`.

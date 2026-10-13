@@ -13,9 +13,11 @@ existing workload guard remain required.
 
 # Desktop build and delivery
 
-Follow the mandatory desktop completion rule in the repository root AGENTS.md.
-Client-affecting changes require a final desktop rebuild, packaged verification
-and, when delivery is in scope, verification of the installed/running artifact.
+Follow the verification cost and desktop scope rule in the repository root
+AGENTS.md. Build for affected packaged-client behavior or an authorized delivery.
+Harness-only checks do not require a desktop rebuild. Matching, verified stage
+outputs may be restored from another capture; this is reuse, not a fresh build.
+When delivery is in scope, verify the installed/running artifact.
 Keep the existing workload guard, manifest verification, user-state preservation
 and writer exclusion. An older isolated candidate cannot qualify later sources.
 See ../docs/CLIENTS.md, Mandatory desktop completion gate.
