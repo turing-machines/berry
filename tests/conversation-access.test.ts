@@ -80,3 +80,34 @@ test('an uncertain accepted selection is read back, never replayed, and closure 
   assert.equal(access.snapshot().settings?.version, 2)
   assert.equal(writes, 1)
 })
+
+
+test('retiring an access observation preserves its receipt across either ordering of a failed read', async () => {
+  for (const failureBeforeClose of [true, false]) {
+    const current = settings(1, true), late = Promise.withResolvers<ConversationSettings>()
+    let nextRead: Promise<ConversationSettings> | undefined, writes = 0
+    const access = new ConversationAccess({read: async () => nextRead ?? current,
+      select: async () => {writes++; return settings(2, false)}})
+    const close = access.open()
+    await access.refresh()
+    nextRead = late.promise
+    const reading = access.refresh()
+    if (!failureBeforeClose) close()
+    late.reject(Error('The owning document was superseded'))
+    await reading
+    if (failureBeforeClose) {
+      assert.match(access.snapshot().error!, /superseded/)
+      close()
+    }
+    assert.deepEqual(access.snapshot(), {settings: current, busy: false})
+    await access.choose('higgsfield.mcp', false)
+    assert.equal(writes, 0, 'Retained presentation cannot issue a selection')
+    nextRead = undefined
+    const closeNext = access.open()
+    await access.refresh()
+    close()
+    await access.choose('higgsfield.mcp', false)
+    assert.equal(writes, 1, 'An old cleanup cannot retire a new observation')
+    closeNext()
+  }
+})

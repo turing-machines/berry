@@ -24,7 +24,8 @@
     "tests/ui-response.test.ts",
     "tests/request-configuration.test.ts",
     "tests/conversation.test.ts",
-    "tests/client-inline-ui.test.ts"
+    "tests/client-inline-ui.test.ts",
+    "tests/conversation-access.test.ts"
   ],
   "cases": [
     {
