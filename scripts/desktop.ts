@@ -16,9 +16,11 @@ function run(command: string, args: string[], timeout = 600_000, environment: No
 }
 
 const args = process.argv.slice(2)
+const repackIndex = args.indexOf('--repack-history'), repack = repackIndex !== -1
+if (repack) args.splice(repackIndex, 1)
 if (args.length && (args[0] !== '--source' || ![2, 4].includes(args.length)
   || args.length === 4 && (args[2] !== '--expected-installed' || !/^sha256:[a-f0-9]{64}$/.test(args[3]!))))
-  throw new Error('Usage: npm run desktop -- [--source <verified-distribution> [--expected-installed sha256:<manifest>]]')
+  throw new Error('Usage: npm run desktop -- [--source <verified-distribution> [--expected-installed sha256:<manifest>]] [--repack-history]')
 const expectedInstalled = args[3]
 if (!args.length && !process.env.npm_execpath) throw new Error('Use npm run desktop')
 const windows = process.platform === 'win32'
@@ -39,7 +41,7 @@ if (!windows) {
   // Windows payload through WSL or verify it once per orchestration process.
   // The updater must survive stopping the target installation and replacing Node.
   run(join(source, 'resources/runtime/node/node.exe'), [nativePath(fileURLToPath(import.meta.url)), '--source', nativePath(source),
-    ...(expectedInstalled ? ['--expected-installed', expectedInstalled] : [])])
+    ...(expectedInstalled ? ['--expected-installed', expectedInstalled] : []), ...(repack ? ['--repack-history'] : [])])
   process.exit(0)
 }
 if (source.startsWith('\\\\')) {
@@ -65,7 +67,7 @@ try {
   // the candidate reader takes the SQLite transaction that excludes new writers.
   const receipt = await updateDesktop(source, 'C:\\Berry', profile.stdout.trim() + '\\Berry Language Machine\\machine\\machine.sqlite', () =>
     run(powershell, ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass',
-      '-File', fileURLToPath(new URL('desktop-quit.ps1', import.meta.url))], 30_000), undefined, expectedInstalled)
+      '-File', fileURLToPath(new URL('desktop-quit.ps1', import.meta.url))], 30_000), undefined, expectedInstalled, repack)
   console.log(JSON.stringify(receipt))
   run(powershell, ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass',
     '-File', fileURLToPath(new URL('desktop-launch.ps1', import.meta.url))], 30_000)

@@ -9,6 +9,11 @@ import {createHash} from 'node:crypto'
 import {compose} from '../composition/compose.ts'
 import {writeDesktopManifest} from '../scripts/desktop-deploy.ts'
 import {address} from '../machine/memory/value.ts'
+import {encode} from '../machine/memory/value.ts'
+import {DatabaseSync} from 'node:sqlite'
+import {History} from '../machine/history/history.ts'
+import {FileStore} from '../adapters/stores/file.ts'
+import {updateDesktop} from '../scripts/desktop-update.ts'
 
 test('installer bootstrap has no dependency on worktree packages or generated UI', t => {
   const root = mkdtempSync(join(tmpdir(), 'berry-installer-bootstrap-'))
@@ -21,6 +26,74 @@ test('installer bootstrap has no dependency on worktree packages or generated UI
   const result = spawnSync(process.execPath, ['--input-type=module', '--eval', `await import(${JSON.stringify(url)})`],
     {cwd: root, encoding: 'utf8', timeout: 10000})
   assert.equal(result.status, 0, result.stderr)
+})
+
+test('explicit desktop repacking preserves original bytes and all logical records under continuous writer exclusion', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'berry-desktop-repacking-'))
+  t.after(() => rmSync(root, {recursive: true, force: true}))
+  symlinkSync(realpathSync('node_modules'), join(root, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir')
+  const source = join(root, 'source'), host = join(source, 'resources/runtime/host'), state = join(root, 'machine.sqlite')
+  mkdirSync(join(host, 'composition'), {recursive: true})
+  for (const folder of ['machine', 'utils', 'adapters/stores', 'adapters/clock']) cpSync(folder, join(host, folder), {recursive: true})
+  cpSync('composition/runtime-compatibility.ts', join(host, 'composition/runtime-compatibility.ts'))
+  const readerPath = join(host, 'composition/runtime-compatibility.ts'), fenced = join(root, 'writer-fenced')
+  writeFileSync(readerPath, readFileSync(readerPath, 'utf8') + `
+    const originalOpen = RuntimeCompatibility.open.bind(RuntimeCompatibility)
+    RuntimeCompatibility.open = async path => {
+      const reader = await originalOpen(path), close = reader.close.bind(reader)
+      reader.close = async () => {
+        await close()
+        if (!path.includes('.repacked-')) return
+        const {SqliteStore} = await import('../adapters/stores/sqlite.ts')
+        let blocked = false
+        try {const writer = new SqliteStore(${JSON.stringify(state)}); writer.close()}
+        catch (error) {if (!/locked/.test(error.message)) throw error; blocked = true}
+        if (!blocked) throw new Error('Writer escaped the installation fence')
+        const {writeFileSync} = await import('node:fs')
+        writeFileSync(${JSON.stringify(fenced)}, 'continuous writer exclusion')
+      }
+      return reader
+    }
+  `)
+  writeFileSync(join(host, 'composition/distribution.ts'), 'export const distribution = {types: []}\n')
+  writeFileSync(join(source, 'package.json'), '{"type":"module"}')
+  writeFileSync(join(source, 'Berry.exe'), 'Controlled repacking distribution')
+  writeFileSync(join(source, 'resources/app.asar'), 'Controlled repacking client')
+  writeDesktopManifest(source)
+  const original = await compose(join(root, 'fixture.sqlite'), [], 1)
+  await original.state!.set('user', 'document', 0, {text: 'The exact original document'})
+  await original.close()
+  const history = await History.open(new FileStore(join(root, 'fixture.sqlite'), {readOnly: true}), () => assert.fail())
+  const rows = []
+  for (const commit of history.commits) rows.push({commit, hash: address(commit), values: Object.fromEntries(
+    await Promise.all(commit.values.map(async ref => [ref.$ref, await history.value(ref.$ref)])))})
+  await history.close()
+  const old = new DatabaseSync(state)
+  old.exec('CREATE TABLE commits (sequence INTEGER PRIMARY KEY, record TEXT NOT NULL) STRICT; PRAGMA application_id=1111839321; PRAGMA user_version=1')
+  for (const row of rows) old.prepare('INSERT INTO commits VALUES (?, ?)').run(row.commit.sequence, encode(row))
+  old.close()
+  const bytes = readFileSync(state), target = join(root, 'installed'), head = rows.at(-1)!.hash
+  await assert.rejects(updateDesktop(source, target, state, () => {}), /supported Berry history/)
+  assert.equal(existsSync(target), false)
+  assert.deepEqual(readFileSync(state), bytes)
+  const held = new DatabaseSync(state + '.lock')
+  held.exec('BEGIN EXCLUSIVE')
+  try {await assert.rejects(updateDesktop(source, target, state, () => {}, head, undefined, true), /locked/)}
+  finally {held.close()}
+  await assert.rejects(updateDesktop(source, target, state, () => {}, address('stale'), undefined, true), /machine changed/)
+  assert.equal(existsSync(target), false)
+  assert.deepEqual(readFileSync(state), bytes)
+  const result = await updateDesktop(source, target, state, () => {}, head, undefined, true)
+  assert.ok(result.backup)
+  assert.equal(readFileSync(fenced, 'utf8'), 'continuous writer exclusion')
+  assert.deepEqual(readFileSync(result.backup!), bytes)
+  assert.equal(result.compatibility!.head, head)
+  const restored = await compose(state, [], 1)
+  try {assert.deepEqual((await restored.state!.get('user', 'document')).value, {text: 'The exact original document'})}
+  finally {await restored.close()}
+  const repeated = await updateDesktop(source, target, state, () => {}, head, undefined, true)
+  assert.equal(repeated.conversion, undefined, 'The current format has no repeated copy or migration')
+  assert.equal(repeated.backup, undefined)
 })
 
 test('desktop update executes the staged reader, refuses a live or incompatible history, and retains data', async t => {
