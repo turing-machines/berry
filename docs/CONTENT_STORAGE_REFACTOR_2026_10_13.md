@@ -1,6 +1,7 @@
 # Shared content storage refactor
 
-Status: implementation integrated; final combined qualification and delivery in progress. Baseline `de09ee9b`, isolated branch
+Status: implementation integrated; rebuilt desktop installed and verified after restart
+on 2026-10-14, with the regression limits below. Baseline `de09ee9b`, isolated branch
 `refactor/content-storage-20261013`. Research checked 2026-10-13. The user
 explicitly authorizes direct format replacement without compatibility readers.
 This does not authorize deleting the original profile, History or credentials.
@@ -208,7 +209,73 @@ acknowledgement retry, restart, unchanged permissions and no inference at update
 The packaged witness additionally checks the old feed after reload and a fresh
 model context on the next controlled input.
 
-Still incomplete: final combined qualification, installed-profile conversion and
-running-artifact verification. Original failures and qualification attempts stay
-under `artifacts/content-storage-2026-10-13/`; no current full-platform pass or
-installed-app readiness is claimed here.
+## Final qualification and delivery
+
+Storage implementation is in main through `dda83c67`. The delivery branch combines
+it with the exact intervening `f9c95fcb` website, MCP, native-session and UI inputs;
+unfinished concurrent main drafts were not substituted for that delivered lineage.
+Final application source `00f2d5fe`, capture
+`38bb14cbdae8dabdab21ad8aea412392808326a275c55f0b8338176378224232`, built desktop
+`3781b07cc69cf5c8d95b1c50233cadf847a2bbe46a5301b153021fa321e17712`.
+That same artifact is installed in `C:\Berry` and verified running after a second
+start (desktop 9664, runtime 25440). Forty-five manifest entries change and none
+are removed. All six runtime files from the intervening website repair remain
+identical. The second installation check changes zero files.
+
+Both typechecks, the 589-file architecture check and 429 selected delivery tests
+pass. All eleven actual Windows scenarios pass across retained cohorts on this
+same application: fresh-state continuation, both Reset journeys, logging,
+permissions, streaming UI, feed geometry, attachments, generated UI actions,
+navigation and MCP connections. A fixture-only follow-up, `4327d763`, bounds CDP
+wheel acknowledgement and records progress; it changes no packaged application
+input. Its capture is `dcd6729318624cb59eb4ce0b4ba966fa81414f8a5b5a53bde0da831151796732`.
+The original stream fixture failure and interrupted wheel journey remain failures.
+The observed 16-pixel feed restoration drift was corrected by measuring the
+existing reading anchor after the virtual list commits its geometry. The browser
+and packaged witnesses check every restoration frame and precision wheel movement.
+
+Main's selected cohort has 431 passes. Its full complement has 2,089 passes,
+twelve skips and two native process crashes; both failed files subsequently pass
+unchanged in an eleven-test focused cohort. The delivery complement has 2,033
+passes, twelve skips and nineteen failures. All fifteen repeated assertion
+failures reproduce on the exact installed predecessor; the original MCP timer
+failure passes unchanged in the focused cohort. Native crashes remain unresolved.
+Cloud's storage cohort has 518 passes and three skips; its implementation is in
+Cloud main `00a10fc`, without a remote rollout. These results are not a clean
+full-suite or native stability claim. See [regression evidence](../artifacts/content-storage-2026-10-13/regression.json).
+
+The canonical installer converted the actual profile under writer exclusion,
+verified every original value and commit, and retained its immutable original
+database backup. All 4,114 original values, 596 commits, the exact History prefix,
+six original preparations and the three original instance identities remain.
+Five reviewed preparation selections retain the exact original packages,
+connections, metadata and 114/106/29/14/14 grants. Fresh working states continue
+Assistant, Builder and Video Studio at executions 28734/28735/28736, without
+reinterpreting old states. They remain available after restart. History advances
+from 28718 to 28740 within generation 28122; 4,173 values and eleven preparations
+remain. Configuration differs only in those five reviewed preparation identities
+and their exact selection versions. Usage, secret observations and all eight
+custody/workspace files are unchanged. No machine Reset or paid production call
+was made. Initial unavailable bindings and original failed segments remain History.
+
+The actual small profile is not a compression benchmark: its mostly unique
+content occupies 10,563,584 bytes before conversion, 10,747,904 immediately after,
+and 10,981,376 after the reviewed continuations. Page descriptors and indexes
+have fixed overhead. The growth workloads above demonstrate sharing across
+revisions; they do not imply every existing database becomes smaller.
+Full controlled Reset UI measurements remain 7,365/7,319 ms, including capture
+and polling, while database replacement itself is about 53 ms. Actual installed
+cold launch takes about fourteen seconds, with roughly ten seconds in the
+History/assembly phase. This delivery does not claim all startup latency is solved.
+
+The installed client logs its own artifact and successful renderer connection.
+Its stale saved CDP port refuses inspection; no installed screenshot is claimed.
+The actual packaged journeys retain their screenshots and geometry. Original
+observer, fixture, qualification and startup-connection failures remain evidence.
+All 232 originally recorded concurrent source files remain; 227 retain their
+exact bytes and five continued to receive peer edits outside this capture.
+
+The completion record distinguishes source, build, installation and running
+identities: [verified.json](../artifacts/content-storage-2026-10-13/verified.json),
+[preservation.json](../artifacts/content-storage-2026-10-13/preservation.json),
+[attempts.json](../artifacts/content-storage-2026-10-13/attempts.json).

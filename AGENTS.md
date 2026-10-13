@@ -1,3 +1,28 @@
+Content storage delivery (2026-10-14): History, Memory, bundles and resident
+Control outcomes use shared bounded physical pages with unchanged logical hashes.
+SQLite schema 2 and bundle v2 replace the old formats; Cloud retains binary pages
+under its existing journal owner. Main implementation is dda83c67. Final combined
+source 00f2d5fe / capture 38bb14cb passes both typechecks, 589-file architecture,
+429 selected checks and eleven actual Windows journeys across retained cohorts.
+Rebuilt desktop 3781b07cc69cf5c8d95b1c50233cadf847a2bbe46a5301b153021fa321e17712
+is installed and verified after restart in C:\Berry (desktop 9664/runtime 25440).
+It preserves the intervening f9c95fcb delivery; 45 manifest entries change, none
+are removed. All 4,114 original values, 596 commits, six preparations and three
+instance identities remain. Five reviewed preparations retain 114/106/29/14/14
+grants, original packages and connections. Explicit fresh states continue the
+same instances at 28734/28735/28736, available after restart; History 28718→28740,
+4,173 values and eleven preparations. Configuration changes only those reviewed
+preparation/version fields; custody, workspace and exact Usage remain unchanged.
+No machine Reset, paid production call, legacy reader or remote Cloud rollout.
+Growth controls show sharing; the small existing database has fixed page overhead.
+Full Reset remains about 7.3 seconds and cold launch about fourteen seconds.
+Full regression retains baseline assertion failures and native process crashes;
+no clean full-suite, native stability or universal latency claim. Original
+qualification, wheel timeout and observer failures remain evidence. Preserve
+concurrent source edits and this combined installed lineage. See
+artifacts/content-storage-2026-10-13/verified.json, preservation.json, regression.json
+and docs/CONTENT_STORAGE_REFACTOR_2026_10_13.md.
+
 Desktop installation I/O repair (2026-10-13): `npm run desktop` stages WSL/UNC
 candidates through the existing native Windows evaluation cache and verifies that
 local artifact once before stop. A cache hit reads the foreign source manifest
