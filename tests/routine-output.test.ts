@@ -45,83 +45,72 @@ async function until(control: Awaited<ReturnType<typeof setup>>['control'], cond
   throw new Error('Native output witness did not reach its boundary')
 }
 
-test('native commentary publishes once per tool batch before effects, reconnects by cursor and keeps one terminal result', async () => {
+test('tool-decision prose stays with inference while the final answer publishes once and reconnects by cursor', {timeout: 10000}, async () => {
   const completions: ((value: { isError: boolean; content: string }) => void)[] = []
   const f = fixture([reply(' Checking files.\n', ['echo', 'echo']), reply('Applying the correction.', ['echo']), reply('done')], port,
     tool(async () => new Promise(resolve => { completions.push(resolve) })))
-  const { control, history } = await setup(f.bindings), machine = new Machine(control)
+  const { control } = await setup(f.bindings), machine = new Machine(control)
   const id = await machine.start('main', 'Task', f.main.permissions, limits)
   const signal = new AbortController().signal
-  const reader = machine.subscribe(id, { signal }).getReader()
+  const reader = machine.subscribe(id, {signal}).getReader()
   try {
-    assert.equal((await reader.read()).value!.cursor, 0)
-    const waiting = reader.read()
+    const initial = (await reader.read()).value!
+    assert.equal(initial.cursor, 0)
     await until(control, () => completions.length === 2)
-    const page = (await waiting).value!
-    assert.deepEqual(page.records.map(record => [record.kind, textOf(record.content)]), [['message', ' Checking files.\n']])
-    assert.deepEqual(page.records[0]!.content, {type:'response.completed', response:{id:control.view(id).calls[0]!.id, content:' Checking files.\n'}})
-    assert.equal(page.outcome, null)
-    const publication = history.commits.find(commit => commit.events.some(event => (event as { type: string }).type === 'port.message'))!
-    const step = publication.events.find(event => (event as { type: string }).type === 'execution.stepped') as { consume: string[]; calls: { id: string }[] }
-    assert.equal(step.consume.length, 1)
-    assert.equal(step.calls.length, 2)
-    const dispatch = history.commits.find(commit => commit.events.some(event => (event as { type: string; callId?: string }).type === 'call.dispatched'
-      && (event as { callId: string }).callId === step.calls[0]!.id))!
-    assert.ok(dispatch.sequence > publication.sequence)
+    assert.deepEqual((await machine.read(id)).records, [])
+    assert.ok(JSON.stringify(control.view(id).calls[0]!.outcome).includes('Checking files.'))
     await reader.cancel()
-    const resumed = machine.subscribe(id, { signal, after: page.cursor }).getReader()
-    assert.equal((await resumed.read()).value!.records.length, 0)
-    completions[0]!({ isError: false, content: 'first' })
-    await flush()
-    await control.pump()
-    assert.ok((await machine.read(id)).records.length >= 1)
-    completions[1]!({ isError: false, content: 'second' })
+    const resumed = machine.subscribe(id, {signal, after: initial.cursor}).getReader()
+    assert.deepEqual((await resumed.read()).value!.records, [])
+    completions[0]!({isError: false, content: 'first'})
+    completions[1]!({isError: false, content: 'second'})
     await until(control, () => completions.length === 3)
-    let second = (await resumed.read()).value!
-    while(!second.records.some(record=>textOf(record.content)==='Applying the correction.')) second=(await resumed.read()).value!
-    assert.ok(second.records.some(record=>textOf(record.content)==='Applying the correction.'))
-    completions[2]!({ isError: false, content: 'third' })
-    const outcome = await machine.run(id)
-    let last = (await resumed.read()).value!
-    while(!last.outcome) last=(await resumed.read()).value!
-    assert.ok(last.records.every(record=>textOf(record.content)==='Waiting for accepted calls.'))
-    assert.deepEqual(last.outcome, { status: 'completed', content: 'done' })
-    assert.deepEqual(outcome, last.outcome)
-    assert.equal((await resumed.read()).done, true)
+    assert.ok((await machine.read(id)).records.every(record => textOf(record.content) === 'Waiting for accepted calls.'))
+    completions[2]!({isError: false, content: 'third'})
+    const outcome = await machine.run(id), records: Json[] = []
+    for (;;) {
+      const item = await resumed.read()
+      if (item.done) break
+      records.push(...item.value.records.map(record => textOf(record.content)))
+      if (item.value.outcome) assert.deepEqual(item.value.outcome, outcome)
+    }
+    assert.deepEqual(records.filter(text => text !== 'Waiting for accepted calls.'), ['done'])
+    assert.deepEqual(outcome, {status: 'completed', content: 'done'})
     assert.equal(f.requests(), 3)
-  } finally { await machine.close() }
-})
-
-test('output publication and outgoing intent recover atomically before commit and after lost acknowledgement', async () => {
-  for (const after of [false, true]) {
-    let tools = 0
-    const f = fixture([reply('Inspecting.', ['echo', 'echo']), reply('done')], port,
-      tool(async () => { tools++; return { isError: false, content: 'evidence' } }))
-    const store = new FaultStore(), first = await setup(f.bindings, store)
-    const id = await first.control.start('main', undefined, f.main.permissions, limits)
-    await until(first.control, () => first.control.view(id).calls[0]?.outcome?.status === 'completed')
-    store.failAt = first.control.revision
-    store.after = after
-    await assert.rejects(() => until(first.control, () => first.control.view(id).outcome !== null), /Injected/)
-    assert.equal(tools, 0)
-    assert.deepEqual((await first.control.read(id)).records, [])
-    await first.control.close()
-    const restored = await setup(f.bindings, new MemoryStore((await Array.fromAsync(store.read()))))
-    try {
-      assert.equal((await restored.control.read(id)).records.length, after ? 1 : 0)
-      assert.equal((await restored.control.run(id)).status, 'completed')
-      const output = (await restored.control.read(id))
-      assert.deepEqual(output.records.map(record => textOf(record.content)).filter(text=>text!=='Waiting for accepted calls.'), ['Inspecting.'])
-      assert.equal(tools, 2)
-      assert.equal(f.requests(), 2)
-      const tail = restored.control.subscribe(id, { after: output.cursor, signal: new AbortController().signal }).getReader()
-      assert.deepEqual((await tail.read()).value!.records, [])
-      assert.equal((await tail.read()).done, true)
-    } finally { await restored.control.close() }
+  } finally {
+    completions.forEach(finish => finish({isError: false, content: 'owned fixture cleanup'}))
+    await machine.close()
   }
 })
 
-test('blank commentary, input-only ports and refusals do not publish; a rejected tool keeps its commentary', async () => {
+test('final publication and outcome recover atomically without repeating completed tools', {timeout: 10000}, async () => {
+  for (const after of [false, true]) {
+    let tools = 0
+    const f = fixture([reply('Inspecting.', ['echo', 'echo']), reply('done')], port,
+      tool(async () => {tools++; return {isError: false, content: 'evidence'}}))
+    const store = new FaultStore(), first = await setup(f.bindings, store)
+    const id = await first.control.start('main', undefined, f.main.permissions, limits)
+    await until(first.control, () => tools === 2 && first.control.view(id).calls.at(-1)?.target?.id === 'openrouter-haiku'
+      && first.control.view(id).calls.at(-1)?.outcome?.status === 'completed')
+    assert.deepEqual((await first.control.read(id)).records, [])
+    store.failAt = first.control.revision; store.after = after
+    await assert.rejects(() => until(first.control, () => first.control.view(id).outcome !== null), /Injected/)
+    await first.control.close()
+    const restored = await setup(f.bindings, new MemoryStore(await Array.fromAsync(store.read())))
+    try {
+      assert.equal((await restored.control.read(id)).records.length, after ? 1 : 0)
+      assert.equal((await restored.control.run(id)).status, 'completed')
+      const output = await restored.control.read(id)
+      assert.deepEqual(output.records.map(record => textOf(record.content)), ['done'])
+      assert.equal(tools, 2); assert.equal(f.requests(), 2)
+      const tail = restored.control.subscribe(id, {after: output.cursor, signal: new AbortController().signal}).getReader()
+      assert.deepEqual((await tail.read()).value!.records, [])
+      assert.equal((await tail.read()).done, true)
+    } finally {await restored.control.close()}
+  }
+})
+
+test('blank or rejected tool-decision prose stays private and input-only ports and refusals publish nothing', {timeout: 10000}, async () => {
   const cases = [
     { responses: [reply(' \n', ['echo']), reply('done')], extra: port, outcome: 'completed' },
     { responses: [reply('Checking.', ['echo']), reply('done')], extra: port.replace('input: false, output: true', 'input: true, output: false'), outcome: 'completed' },
@@ -134,7 +123,7 @@ test('blank commentary, input-only ports and refusals do not publish; a rejected
     try {
       assert.equal((await control.run(id)).status, value.outcome)
       assert.deepEqual((await control.read(id)).records.map(record => textOf(record.content)),
-        value.responses[0]?.choices?.[0]?.message?.content === 'Unaccepted proposal.' ? ['Unaccepted proposal.'] : [])
+        value.outcome === 'completed' && value.extra === port ? ['done'] : [])
     } finally { await control.close() }
   }
 })
@@ -152,20 +141,19 @@ test('a superseded final answer remains context and structured completion is not
   } finally { await control.close() }
 })
 
-test('port bounds reject the entire publication step before its requested effect', async () => {
+test('output bounds validate the final publication without exposing private tool-decision prose', {timeout: 10000}, async () => {
   for (const byteLimit of [false, true]) {
     let tools = 0
-    const f = fixture([reply('First update.', ['echo']), reply('Second update.', ['echo'])],
+    const f = fixture([reply('Private tool decision.', ['echo']), reply('done')],
       byteLimit ? port.replace('bytes: 4096', 'bytes: 1') : port.replace('messages: 32', 'messages: 1'),
-      tool(async () => { tools++; return { isError: false, content: 'evidence' } }))
-    const { control } = await setup(f.bindings)
+      tool(async () => {tools++; return {isError: false, content: 'evidence'}}))
+    const {control} = await setup(f.bindings)
     const id = await control.start('main', undefined, f.main.permissions, limits)
     try {
-      assert.equal((await control.run(id)).status, 'failed')
-      assert.equal((await control.read(id)).records.length, byteLimit ? 0 : 1)
-      assert.equal(tools, byteLimit ? 0 : 1)
-      assert.equal(control.view(id).calls.filter(call => call.target?.id === 'echo').length, tools)
-    } finally { await control.close() }
+      assert.equal((await control.run(id)).status, byteLimit ? 'failed' : 'completed')
+      assert.deepEqual((await control.read(id)).records.map(record => textOf(record.content)), byteLimit ? [] : ['done'])
+      assert.equal(tools, 1)
+    } finally {await control.close()}
   }
 })
 
@@ -178,13 +166,13 @@ test('compaction uses its child privately and does not publish reasoning, tool r
   const id = await control.start('main', undefined, f.main.permissions, limits)
   try {
     assert.equal((await control.run(id)).status, 'completed')
-    assert.deepEqual((await control.read(id)).records.map(record => textOf(record.content)), ['Visible commentary.'])
+    assert.deepEqual((await control.read(id)).records.map(record => textOf(record.content)), ['done'])
     assert.equal(f.requests(), 3)
     assert.equal(control.executions.length, 2)
   } finally { await control.close() }
 })
 
-test('cancellation after commentary ends the subscription without further output or inference', async () => {
+test('cancellation during a Tool ends the subscription without publishing its decision prose', {timeout: 10000}, async () => {
   let finish!: (value: { isError: boolean; content: string }) => void
   const f = fixture([reply('Checking.', ['echo'])], port, tool(async () => new Promise(resolve => { finish = resolve })))
   const { control } = await setup(f.bindings), machine = new Machine(control)
@@ -200,7 +188,7 @@ test('cancellation after commentary ends the subscription without further output
     assert.equal((await pending).value!.outcome!.status, 'cancelled')
     assert.equal((await reader.read()).done, true)
     await flush()
-    assert.ok((await machine.read(id)).records.length >= 1)
+    assert.deepEqual((await machine.read(id)).records, [])
     assert.equal(f.requests(), 1)
-  } finally { await machine.close() }
+  } finally { finish?.({isError: false, content: 'owned fixture cleanup'}); await machine.close() }
 })
