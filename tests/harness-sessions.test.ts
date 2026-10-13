@@ -45,6 +45,25 @@ test('automatic native reader pages retained inventory without a phantom process
   assert.equal(retried.items.length, 32, 'A known prelaunch refusal leaves no unknown owner that blocks automatic retry')
   assert.equal((await f.trace()).some(item => ['session/load', 'session/new', 'session/prompt'].includes(item.method)), false)
 })
+
+test('foreground original reading cancels and joins only its background native inventory', {timeout: 60000}, async t => {
+  const f = await fixture(t), source = f.resource.historySource(f.memory)
+  const first = await source.list(undefined, signal())
+  await writeFile(join(f.home, 'hold-inventory'), '')
+  let refused = false
+  const background = source.list(undefined, signal()).catch(() => {refused = true})
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if ((await f.trace()).filter(item => item.method === 'session/list').length === 2) break
+    await delay(20)
+  }
+  assert.equal((await f.trace()).filter(item => item.method === 'session/list').length, 2)
+  const result = await tool(f.resource.historyBinding).execute({native: first.items[0]!.session},
+    {id: 'foreground-history', signal: signal(), memory: f.memory})
+  await background
+  assert.equal(refused, true); assert.equal(result.isError, false)
+  assert.equal((await f.state.get('history-worker', 'operation')).value, null)
+  assert.equal((await f.trace()).some(item => ['session/new', 'session/prompt'].includes(item.method)), false)
+})
 async function fixture(t: TestContext, count = 2) {
   const root = await mkdtemp(join(tmpdir(), 'berry-native-sessions-')), workspace = join(root, 'workspace'), home = join(root, 'profile'), project = join(root, 'project')
   await Promise.all([mkdir(workspace), mkdir(home), mkdir(project)])

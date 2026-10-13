@@ -1,7 +1,7 @@
 import type {Machine} from '../machine/machine.ts'
 import type {Clock} from '../machine/control/clock.ts'
 import type {Binding} from '../machine/control/step.ts'
-import type {ExecutionView} from '../machine/control/execution.ts'
+import {executionPermissions, type ExecutionView} from '../machine/control/execution.ts'
 import type {Tool} from '../machine/control/tool.ts'
 import {validateInput, type Schema} from '../machine/control/tool-definition.ts'
 import {address, immutable, type Json} from '../machine/memory/value.ts'
@@ -78,12 +78,13 @@ export class Communication {
         limit: {type: 'integer', minimum: 1, maximum: 16},
         cursor: {type: 'object', additionalProperties: true},
       }, ['query'], async (args, caller, call) => this.history.search(String(args.query), Number(args.limit ?? 6), async source => {
+        const current = executionPermissions(caller), permitted = grants.filter(grant => current.includes(grant))
         if (source.kind === 'berry') {
-          try {this.#recipient(String(source.history.execution), true, caller, grants); return source.history} catch {return undefined}
+          try {this.#recipient(String(source.history.execution), true, caller, permitted); return source.history} catch {return undefined}
         }
         const component = String(source.history.source)
-        if (!grants.includes(component + '.history')) return undefined
-        const selected = this.#entries(grants).find(entry => entry.agents.length && this.#machine.installations.some(item =>
+        if (!permitted.includes(component + '.history')) return undefined
+        const selected = this.#entries(permitted).find(entry => entry.agents.length && this.#machine.installations.some(item =>
           item.installation.exports.some(value => value.target === entry.target) && item.installation.connections?.['acp.session'] === component + '.session'))
         return selected ? {...source.history, agent: selected.agents[0]!} : undefined
       }, call.signal, args.cursor as HistorySearchCursor | undefined), true),
@@ -195,8 +196,8 @@ export class Communication {
         limit: {type: 'integer', minimum: 1, maximum: 32},
         record: {type: 'object', properties: {position: integer(Number.MAX_SAFE_INTEGER), read: historyReadSchema}, required: ['position', 'read'], additionalProperties: false},
       }, ['execution'], async (args, caller, call) => {
-        const id = String(args.execution)
-        const view = this.#recipient(id, true, caller, grants)
+        const id = String(args.execution), current = executionPermissions(caller), permitted = grants.filter(grant => current.includes(grant))
+        const view = this.#recipient(id, true, caller, permitted)
         const described = await describeExecution(machine, view, {context: false, access: 'context', configured: this.#configured?.entries()})
         const conversation = {title: described.agent?.title ?? described.description, ...(described.agent ? {agent: described.agent} : {})}
         if (args.record !== undefined) {
@@ -204,15 +205,16 @@ export class Communication {
           const selected = args.record as {position: number; read: HistoryRead}
           const item = machine.queries.messageReferences(id, selected.position, undefined, 1).records[0]
           if (!item) throw new Error('The original conversation record is unavailable')
-          this.#recipient(item.executionId, false, caller, grants)
+          this.#recipient(item.executionId, false, caller, permitted)
           const root = reference(item.record.content), content = await machine.value(root.$ref)
           const transcript = item.record.direction === 'output' && isObject(content) && content.type === 'conversation.history' && isReference(content.transcript!) ? content.transcript : undefined
           const page = await readHistoryValue({get: ref => machine.value(ref)}, root, selected.read, transcript)
           call.signal.throwIfAborted()
+          this.#recipient(id, true, caller, permitted)
           return {instance: id, position: selected.position, execution: item.executionId, sequence: item.record.sequence, conversation, ...page}
         }
         const page = machine.queries.messageReferences(id, Number(args.after ?? 0), args.until === undefined ? undefined : Number(args.until), Number(args.limit ?? 16))
-        for (const item of page.records) this.#recipient(item.executionId, false, caller, grants)
+        for (const item of page.records) this.#recipient(item.executionId, false, caller, permitted)
         call.signal.throwIfAborted()
         return {...page, conversation, records: page.records.map(({record, ...item}) => ({...item, ...record, content: reference(record.content)})),
           coverage: 'observed-conversation-prefix'}

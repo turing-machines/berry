@@ -37,6 +37,9 @@ test('history is automatically indexed, searched, verified and continued without
   assert.equal((await f.recall.inspect(AbortSignal.timeout(1000))).passages, 0, 'Automatic history search never publishes a shared corpus copy')
   assert.equal(result.hits[0].text, 'The original decision is strawberry.')
   assert.deepEqual(result.hits[0].metadata.source.history, history)
+  const restricted = await f.machine.prepare(library, f.grants.filter(name => name !== 'acp.history'))
+  const privateResult = await run('search_history', {query: 'strawberry'}, restricted)
+  assert.equal(privateResult.hits.length, 0, 'Native history text remains hidden without its original history grant')
   const original = await run('read_history', {history: result.hits[0].metadata.source.history, original: result.hits[0].metadata.source})
   assert.equal(original.items.length, 1); assert.equal(original.items[0].text, result.hits[0].text)
   assert.equal((await f.trace()).filter(item => item.method === 'session/load').length, 2, 'Exact source verification never replays native history')
@@ -53,6 +56,10 @@ test('history is automatically indexed, searched, verified and continued without
     await delay(50)
   }
   const berry = await run('read_history', {history: {execution: opened.instance}})
+  const narrowed = await f.machine.prepare(library, f.grants.filter(name => name !== 'acp.session'))
+  const hidden = await f.machine.invoke(narrowed, 'read_history', {history: {execution: opened.instance}},
+    {calls: 128, steps: 512, concurrency: 2, deadline: Date.now() + 30000})
+  assert.notEqual((await f.machine.run(hidden)).status, 'completed', 'Original Berry reads use the actual caller ceiling, not the host catalog')
   assert.ok(berry.items.every((item: any) => typeof item.title === 'string' && item.title.length > 0))
   assert.equal(berry.items.filter((item: any) => item.text.includes('original')).length, 2, JSON.stringify(berry))
   assert.equal(new Set(berry.items.map((item: any) => item.document)).size, berry.items.length, 'Imported transcript messages have distinct passage identities')
