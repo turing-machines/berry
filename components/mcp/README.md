@@ -29,6 +29,11 @@ Native captures the ready permitted operation schemas directly before each model
 decision; the model calls business operations without discovery choreography.
 Code can select a callable locally with `load_tool`. No model-facing
 `list`/`describe`/catalog-token/JSON-string `call` protocol remains.
+Catalog discovery does not choose execution policy. Ordinary selected operations
+join their native call batch; explicit authored or loaded async connections retain
+background semantics. Catalog output connects through the caller's existing Port
+only when that caller declares output. These are native catalog rules, independent
+of MCP or a concrete supplier.
 `<installation>.gateway` supplies the locally captured operation catalog.
 `<installation>.manage` is its separately granted connection management Tool.
 
@@ -73,6 +78,39 @@ acknowledgements can confirm only their exact nonce and value. Competing owners
 cannot mistake each other's accepted claims for their own. Cancellation aborts
 the actual HTTP request as well as the SDK waiter. This does not cancel a job
 already accepted by the provider.
+
+Negotiated [MCP Tasks](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/tasks)
+extend this same operation receipt. A Tool declaring optional/required task support
+uses the SDK task request only when the server advertises it. The original task
+receipt is saved before observation; a recovered call queries that task, never
+submits another effect. Protocol polling honors `pollInterval`, uses cancellable
+waits and returns the original result for every terminal state. Control owns the
+logical call's deadline, retry allowance and cancellation; individual protocol
+requests keep transport deadlines. Durable task acceptance releases server dispatch
+ordering without releasing logical capacity or the owner's joined lifetime.
+Aborting observation does not claim that the remote task was cancelled. Servers
+without Tasks keep ordinary Tool semantics: application-specific job receipts need
+their documented completion operation, chosen by the authored workflow. Arbitrary
+JSON fields or prose never define a second task protocol.
+
+Original replies and task receipts are opaque protocol JSON in existing scoped
+State/Content, so foreign `$ref` fields cannot create machine graph edges. The
+model/Port projection maps MCP media and resource links to common typed Content.
+Only HTTPS links without credentials become remote attachments; embedded resources
+retain their bytes. `_meta` stays outside model context, and content `audience`
+separately controls model visibility and public attachment emission. Completed
+media is delivered through the Tool's original output Port, including replay.
+The shared client viewer needs no MCP-specific path. Model adapters preserve
+unsupported completed media as explicit retained evidence, including async
+notifications and portable history, rather than aborting the next inference.
+
+[MCP Apps visibility](https://github.com/modelcontextprotocol/ext-apps/blob/main/specification/2026-01-26/apps.mdx)
+is enforced for agent catalogs and dispatch. App-only operations are not offered
+to models. This connection owner does not mount remote provider widgets or claim
+the Apps extension capability. Its result projection explicitly reports that fact;
+a provider's mention of a widget is not publication evidence. Existing authored
+MCP Apps publications remain under UIHost. Public typed attachments and the standard
+text fallback do not require a remote widget.
 
 Concrete supplying components may qualify specific read-only provider Tools
 for safe repetition through the same Control path. That policy is part of the

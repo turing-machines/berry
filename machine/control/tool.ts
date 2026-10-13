@@ -66,6 +66,8 @@ export interface Tool {
   // Sanitize external SDK errors here, as with ordinary ToolResult content.
   // Throwing leaves effects unknown; only an explicit result describes success/failure.
   execute(args: unknown, call: Readonly<{ id: string; attempt?: Readonly<{id: string; number: number}>; signal: AbortSignal; port?: Port; memory?: ContentReader;
+    // True only when this call's output is connected to its caller's output.
+    output?: boolean;
     // Original caller authority, before any later transfer. Absence from a
     // direct host is not permission to use an ambient installation ceiling.
     permissions?: readonly string[] }>): Promise<ToolResult>

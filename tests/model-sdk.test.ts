@@ -15,6 +15,26 @@ const connections = [
   { provider: 'openrouter', id: 'anthropic/claude-haiku-4.5' },
 ] as const
 
+test('unsupported completed Tool media remains usable across async notifications and model handoff', () => {
+  const notification = {id: 'original-call', outcome: {status: 'completed' as const,
+    content: {parts: [{text: 'Original result https://example.invalid/original.mp4'},
+      {mediaType: 'video/mp4', url: 'https://example.invalid/original.mp4'}]}}}
+  for (const connection of ['openrouter-haiku', 'anthropic-haiku']) {
+    const selected = models(source, {openrouter: 'fixture', anthropic: 'fixture'}, async () => {
+      throw new Error('Preparing retained evidence must not dispatch inference')
+    }, [connection]).resolve({select: {operation: 'generation'}}, {operation: 'generation', tools: false, structured_output: false})
+    const turn: GenerationTurn = {response: {status: 'completed', text: 'Previous response', calls: [], continuation: null, usage: {}, metadata: null},
+      results: [{id: notification.id, outcome: notification.outcome}], replay: 'portable'}
+    for (const extra of [{notifications: [notification]}, {turns: [{...turn, notifications: [notification]}]}, {turns: [turn]}]) {
+      const prepared = selected.generation.prepare({...input, ...extra}, selected.settings)
+      const body = JSON.stringify((prepared as {body: Json}).body)
+      assert.match(body, /Media omitted from model context: video\/mp4/)
+      assert.match(body, /Original result https:\/\/example.invalid\/original.mp4/)
+      assert.match(body, /original-call/)
+    }
+  }
+})
+
 test('structured completion accepts one complete JSON fence without guessing or weakening its schema', () => {
   const schema = {type: 'object' as const, properties: {done: {type: 'boolean' as const}}, required: ['done'], additionalProperties: false}
   for (const fence of ['```json\n', '```\n', '~~~json\r\n']) {

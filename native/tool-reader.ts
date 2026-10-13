@@ -92,7 +92,7 @@ export function toolReader(tools: readonly Binding[], permissions: readonly stri
     // label would reinterpret retained calls when presentation changes.
     return [{target, name: value.name, permissions: [], ...(value.async ? {async: true} : {}), ...(value.output ? {output: true} : {})}]
   }
-  const observe = (permissions: readonly string[]): readonly Dependency[] => catalogs.filter(id => permissions.includes(id)).flatMap(id => {
+  const observe = (permissions: readonly string[], output = false): readonly Dependency[] => catalogs.filter(id => permissions.includes(id)).flatMap(id => {
     const parent = available.get(id)!, catalog = 'tool' in parent && parent.tool.catalog
     if (!catalog) return []
     const entries = catalog.list()
@@ -100,7 +100,10 @@ export function toolReader(tools: readonly Binding[], permissions: readonly stri
     return entries.map(entry => {
       validateDefinition(entry.definition)
       const target = immutable({...targetOf(parent), selection: entry.selection, definition: entry.definition})
-      return {target, permissions: [], async: true, name: contentToolName(target, true)}
+      // Discovery supplies contracts, not scheduling policy. Ordinary calls
+      // join their batch; an authored/load_tool async connection is explicit.
+      const connected = output && target.port?.output === true
+      return {target, permissions: [], ...(connected ? {output: true} : {}), name: contentToolName(target, false, connected)}
     })
   })
   return {binding, capture, values, interfaces, selectors: catalogs.length ? new Map([[binding.id, select]]) : new Map(),

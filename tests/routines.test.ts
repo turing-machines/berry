@@ -45,6 +45,39 @@ const answer = (text: string): GenerationResult => ({ status: 'completed', text,
 const source = (extra = '', body = 'Perform the task.', name = 'native') => `---\nname: ${name}\ndescription: Test native routine\nmodel:\n  provider: test\n  id: text-model\n${extra}---\n${body}\n`
 function catalog(generation: Generation, d = descriptor) { return new ModelCatalog([new ControlledGeneration(d, generation, {identity: 'controlled-model'})]) }
 
+test('Native publishes answers and explicit Tool output while retaining decision prose at inference', async t => {
+  for (const withTools of [false, true]) {
+    const port = {input: false, output: true, limits: {messages: 16, bytes: 8192, pending: 8}}
+    let requests = 0, effects = 0
+    const base = new ScriptedGeneration()
+    const generation: Generation = {definition: base.definition, prepare: base.prepare.bind(base), async execute(_args, call) {
+      requests++
+      const deciding = withTools && requests === 1
+      await call.port!.emit({id: call.id + '/chunk', kind: 'message', content: deciding ? 'Routine internal planning' : 'Visible answer chunk'})
+      return {isError: false, content: deciding ? {...answer('Routine internal planning'), status: 'tool_calls',
+        calls: [{id: 'effect', name: 'effect', args: {}}]} : answer('Completed answer')}
+    }}
+    const model = catalog(generation, {...descriptor, interaction: 'stream', port})
+    const effect = {...tool(async (_args, call) => {
+      effects++; await call.port!.emit({id: 'publication', kind: 'message', content: 'Explicit publication'})
+      return {isError: false, content: 'Original result'}
+    }, 'effect'), port}
+    const routine = composeRoutines([parseRoutine(source('port: ' + JSON.stringify(port) + '\n'
+      + (withTools ? 'tools: [{effect: {output: true}}]\n' : '')))], model, [effect], ['test-model', 'effect']).routines[0]!
+    const {control} = await setup([...model.bindings, effect, routine.binding]); t.after(() => control.close())
+    const id = await control.start('native', 'Work', routine.permissions, {...limits, steps: 40})
+    assert.deepEqual(await control.run(id), {status: 'completed', content: 'Completed answer'})
+    const view = control.view(id)
+    const output = await Promise.all(view.ports[id]!.records.filter(record => record.direction === 'output').map(record => control.value(record.content)))
+    assert.equal(JSON.stringify(output).includes('Routine internal planning'), false)
+    assert.equal(output.includes('Explicit publication'), withTools)
+    assert.equal(output.includes('Visible answer chunk'), !withTools, 'Only a request known to answer directly forwards its stream')
+    assert.equal(output.filter(value => (value as any)?.response?.content === 'Completed answer').length, 1)
+    assert.equal(effects, Number(withTools)); assert.equal(requests, withTools ? 2 : 1)
+    if (withTools) assert.equal((view.calls[0]!.outcome!.content as any).text, 'Routine internal planning', 'The original decision is retained exactly')
+  }
+})
+
 function outcomes(input: GenerationInput, index = 0) {
   const notifications = [...input.turns.flatMap(turn => turn.notifications ?? []), ...(input.notifications ?? [])]
   const turn = input.turns.filter(turn => turn.response.calls.length)[index]!

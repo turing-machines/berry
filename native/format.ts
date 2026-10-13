@@ -105,6 +105,12 @@ concurrency, timeout} gives each invocation of that child an allowance of its
 own instead of a share of the caller's; the machine bounds every value by the
 caller's limits and the timeout by the caller's remaining time, in milliseconds.
 A Tool name grants no additional authority by itself.
+Model output publishes completed text answers. Text accompanying a Tool decision
+stays in the original inference and Context, not the routine's output Port.
+Requests that can choose Tools retain their stream until completion identifies
+an answer; requests with no available Tools may stream directly. Explicit Tool
+publications, attachments and declared call presentations keep their own output
+connections and do not depend on accompanying model prose.
 presentation: {when: accepted|completed, value: expression} declares a Gen UI
 publication for that exact call. It requires the caller output port and an explicit
 machine.ui.publish catalog grant. Async accepted calls publish without waiting for completion;

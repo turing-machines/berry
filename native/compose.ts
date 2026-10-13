@@ -36,7 +36,7 @@ export type ImportedBinding = BoundRoutine & Readonly<{ source?: RoutineDefiniti
 export function composeRoutines(management: ContextManagement, definitions: readonly RoutineDefinition[], catalog: ModelCatalog,
   bindings: readonly Binding[], permissions: readonly string[], context: ReadonlyMap<string, ContextPolicy> = new Map(), scoped = false,
   imports: ReadonlyMap<string, ImportedBinding> = new Map(), code?: CodeRuntime,
-  content?: Readonly<{ reader: Content; sources: ReadonlyMap<string, CompiledSource>; interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string>; selectors?: ContentSelectors; catalogs?: (permissions: readonly string[]) => readonly Dependency[] }>,
+  content?: Readonly<{ reader: Content; sources: ReadonlyMap<string, CompiledSource>; interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string>; selectors?: ContentSelectors; catalogs?: (permissions: readonly string[], output?: boolean) => readonly Dependency[] }>,
   environment: ReadonlyMap<string, string> = new Map(), captured?: Json, connections?: InstallationConnections): Readonly<{
     routines: readonly BoundRoutine[]; bindings: readonly Binding[]; interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string>; capture: Json
   }> {

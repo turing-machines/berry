@@ -8,9 +8,10 @@ import type {SecretResolver} from '../../machine/secrets.ts'
 import type {Services} from '../../machine/services.ts'
 import {isObject} from '../../utils/object.ts'
 import {mcpConfiguration, mcpConfigurationSchema, mcpPolicy, type MCPConfiguration, type MCPOptions} from './configuration.ts'
-import {MCPConnectionResource, MCPUncertain, mcpToolDefinition} from './resource.ts'
+import {MCPConnectionResource, MCPUncertain, mcpToolDefinition, mcpModelVisible} from './resource.ts'
 import type {OAuthClient} from '../../adapters/oauth/client.ts'
 import {mcpOperation} from './operation.ts'
+import {mcpContent} from './content.ts'
 import type {BindingContext} from '../contracts.ts'
 export type {MCPConfiguration, MCPOptions} from './configuration.ts'
 
@@ -65,7 +66,7 @@ export class MCPConnections {
     this.#policy = options.connect; this.#services = services; this.#secrets = secrets; this.#send = send; this.#access = access
     this.#authorization = new Map(authorization); this.#readOnly = immutable(readOnly)
     if (Object.keys(readOnly).some(id => !this.#connections.has(id))) throw new Error('Read-only qualification requires a configured MCP connection')
-    this.version = address({implementation: 'mcp-tools', component: owner.component, scope: owner.id ?? null,
+    this.version = address({implementation: 'mcp-tools-v2', component: owner.component, scope: owner.id ?? null,
       options, secrets: secrets.version, readOnly})
     const definition: ToolDefinition = {name: this.#owner.component + '.manage', description: 'Manage explicitly permitted MCP connections. Configured connections initialize with their component. refresh renews the local catalog; load_tool reads current contracts without agent preparation. Connection management never repeats a provider operation.',
       input: {type: 'object', properties: {action: {type: 'string', enum: ['servers', 'connect', 'disconnect', 'refresh']}, server: {type: 'string'}, configuration: mcpConfigurationSchema}, required: ['action'], additionalProperties: false}, output: {type: 'object'}}
@@ -111,14 +112,14 @@ export class MCPConnections {
     const held = Object.freeze([...servers])
     const includes = (server: string) => held.includes(server) || dynamic && this.#connections.get(server)?.dynamic === true && !!this.#policy
     if (!id || new Set(held).size !== held.length || held.some(name => !this.#connections.has(name))) throw new Error('MCP scope requires configured server IDs')
-    const version = address({implementation: 'mcp-tools', component: this.#owner.component, scope: this.#owner.id ?? null, id,
+    const version = address({implementation: 'mcp-tools-v2', component: this.#owner.component, scope: this.#owner.id ?? null, id,
       servers: held.map(server => this.#connections.get(server)!.configuration), secrets: this.#secrets.version,
       readOnly: Object.fromEntries(held.map(server => [server, this.#readOnly[server] ?? []])), ...(dynamic ? {connect: this.#policy ?? null} : {})})
     const definition: ToolDefinition = {name: id, description: 'Provider tools with locally captured original schemas. Use load_tool with this id to select an operation, then call it with business arguments. Account connection and agent permission are independent.', input: {type: 'object', additionalProperties: false}, output: {type: 'object'}}
     const tool: Tool = {definition, execute: async () => this.#refuse('Select an operation through load_tool before invocation'), catalog: {
       list: () => [...this.#connections.keys()].filter(includes).flatMap(server => {
         const connection = this.#connections.get(server)!, catalog = connection.resource?.catalog
-        return catalog?.tools.filter(tool => connection.configuration.tools.includes('*') || connection.configuration.tools.includes(tool.name)).map(tool => ({
+        return catalog?.tools.filter(tool => mcpModelVisible(tool) && (connection.configuration.tools.includes('*') || connection.configuration.tools.includes(tool.name))).map(tool => ({
           name: server + '/' + tool.name, selection: encode({server, tool: tool.name, catalog: catalog.contracts[tool.name]!}),
           definition: mcpToolDefinition(tool)})) ?? []
       }),
@@ -134,24 +135,30 @@ export class MCPConnections {
           const readOnly = this.#readOnly[selection.server]?.includes(selection.tool) === true
           // The selected contract is part of the receipt identity. Recovering a
           // completed result never needs to reconnect, refresh or start a process.
-          return this.#schedule(selection.server, readOnly, call.signal, async signal => {
+          return this.#schedule(selection.server, readOnly, call.signal, async (signal, release) => {
             const input = {...selection, arguments: args as Record<string, Json>}
-            const result = await mcpOperation(this.#access, address({version, key, selected}), input, call, readOnly, async dispatch => {
+            const result = await mcpOperation(this.#access, address({version, key, selected}), input, call, readOnly, async (dispatch, continuation) => {
               const connection = this.#connections.get(selection.server)
               if (!connection) return this.#refuse('Original MCP connection is unavailable')
               try {
                 const resource = await this.#connect(connection)
-                return await resource.call(input, signal, dispatch, readOnly, call.signal, selected)
+                if (continuation.task) release()
+                return await resource.call(input, signal, dispatch, readOnly, call.signal, selected, {...continuation,
+                  accept: async task => {await continuation.accept(task); release()},
+                })
               } catch (error) {return this.#failure(connection, error, signal, call.signal)}
             })
             if (!result) throw new MCPUncertain('Original MCP dispatch has no retained reply; effects may have occurred. No automatic replay was attempted.')
-            return result
+            const {result: projected, attachments} = mcpContent(result, call.output)
+            if (call.port && attachments.length)
+              await call.port.emit({id: call.id + '/attachments', kind: 'message', content: {parts: attachments}})
+            return projected
           })
         }
         return {definition: selected, execute: invoke, recover: invoke}
       },
     }}
-    return {id, version, tool}
+    return {id, version, tool, port: {input: false, output: true, limits: {messages: 1, bytes: 8388608, pending: 1}}}
   }
 
   // Component activation and authorization completion prepare connections, not
@@ -240,20 +247,27 @@ export class MCPConnections {
     connection.incarnation = lease.incarnation
     return lease
   }
-  #schedule(id: string, readOnly: boolean, admission: AbortSignal, run: (signal: AbortSignal) => Promise<ToolResult>): Promise<ToolResult> {
+  #schedule(id: string, readOnly: boolean, admission: AbortSignal, run: (signal: AbortSignal, release: () => void) => Promise<ToolResult>): Promise<ToolResult> {
     if (this.#closed) return Promise.resolve(this.#refuse('MCP owner is closed'))
     if (this.#operations.size >= 8) return Promise.resolve({...this.#refuse('MCP request capacity reached; nothing was dispatched'), retry: {kind: 'transient'}})
     const predecessors = [this.#barriers.get(id), ...(!readOnly ? this.#readers.get(id) ?? [] : [])]
-    const signal = AbortSignal.any([admission, this.#lifetime.signal, AbortSignal.timeout(60000)])
-    const operation = Promise.all(predecessors).then(() => {signal.throwIfAborted(); return run(signal)})
+    // Each protocol request has a transport deadline. Control owns the whole
+    // call's deadline; a durable remote task can legitimately outlive a request.
+    const signal = AbortSignal.any([admission, this.#lifetime.signal])
+    const gate = Promise.withResolvers<void>()
+    const operation = Promise.all(predecessors).then(() => {signal.throwIfAborted(); return run(signal, gate.resolve)})
     const settled = operation.then(() => {}, () => {})
+    void settled.then(gate.resolve)
     this.#operations.add(settled)
     if (readOnly) {
-      const readers = this.#readers.get(id) ?? new Set(); this.#readers.set(id, readers); readers.add(settled)
-    } else this.#barriers.set(id, settled)
-    void settled.then(() => {
-      this.#operations.delete(settled); this.#readers.get(id)?.delete(settled)
-      if (this.#barriers.get(id) === settled) this.#barriers.delete(id)
+      const readers = this.#readers.get(id) ?? new Set(); this.#readers.set(id, readers); readers.add(gate.promise)
+    } else this.#barriers.set(id, gate.promise)
+    void settled.then(() => this.#operations.delete(settled))
+    // Task acceptance releases server dispatch ordering, while the logical call
+    // still occupies capacity and belongs to this owner's joined lifetime.
+    void gate.promise.then(() => {
+      this.#readers.get(id)?.delete(gate.promise)
+      if (this.#barriers.get(id) === gate.promise) this.#barriers.delete(id)
     })
     return operation
   }
