@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {setTimeout as delay} from 'node:timers/promises'
 import {chromium} from 'playwright-core'
 import {scenario} from '../scenario.ts'
-import {button, manage, signIn, testCard} from '../fixtures/commercial-journey.ts'
+import {button, manage, observePayment, signIn, testCard} from '../fixtures/commercial-journey.ts'
 
 export default scenario({id: 'cloud-commercial-checkout', version: '1', boundary: 'api', modelMode: 'live', timeoutMs: 240000,
   evidenceBytes: 16777216, description: 'Observe or complete one retained sandbox purchase without creating a second checkout or submitting inference.',
@@ -14,6 +14,7 @@ export default scenario({id: 'cloud-commercial-checkout', version: '1', boundary
     const browser = await chromium.launch({headless: true, channel: 'chromium'})
     context.defer('browser', () => browser.close())
     const profile = await browser.newContext({viewport: {width: 1365, height: 1000}}), page = await profile.newPage()
+    const paymentEvents = await observePayment(page)
     const errors: string[] = [], events: unknown[] = []
     const origin = (url: string) => URL.canParse(url) ? new URL(url).origin : 'unavailable'
     page.on('pageerror', error => errors.push(error.message))
@@ -27,7 +28,7 @@ export default scenario({id: 'cloud-commercial-checkout', version: '1', boundary
       assert.equal(response.status(), 200); return response.json()
     }
     const capture = async (name: string) => {
-      await context.evidence.json(name, {account: await read('account'), billing: await read('billing'), errors, events,
+      await context.evidence.json(name, {account: await read('account'), billing: await read('billing'), errors, events, paymentEvents,
         frames: await Promise.all(page.frames().map(async frame => ({origin: origin(frame.url()),
           text: /(?:app.stage.strawberry.ai|js.stripe.com|checkout.stripe.com)$/.test(origin(frame.url())) ? (await frame.locator('body').innerText().catch(() => '')).slice(0,12000) : '',
           buttons: await frame.locator('button').evaluateAll(nodes => nodes.map(node => ({text: node.textContent, type: node.getAttribute('type'), id: node.id, testid: node.dataset.testid}))).catch(() => [])})))})

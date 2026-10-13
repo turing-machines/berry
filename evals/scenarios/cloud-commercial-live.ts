@@ -4,7 +4,7 @@ import {chromium} from 'playwright-core'
 import {Api} from '../../clients/shared/api.ts'
 import {hostedConnection, type Connection} from '../../clients/shared/connection.ts'
 import {scenario} from '../scenario.ts'
-import {button, manage, signIn, testCard, toolTurn} from '../fixtures/commercial-journey.ts'
+import {button, manage, observePayment, signIn, testCard, toolTurn} from '../fixtures/commercial-journey.ts'
 
 type Account = {account: {id: string}; quotas: {unit: string; charged: string; reserved: string; available: string}[]}
 export default scenario({id: 'cloud-commercial-live', version: '1', boundary: 'api', modelMode: 'live', timeoutMs: 900000,
@@ -23,6 +23,7 @@ export default scenario({id: 'cloud-commercial-live', version: '1', boundary: 'a
     const browser = await chromium.launch({headless: true, channel: 'chromium'})
     context.defer('browser', () => browser.close())
     const profile = await browser.newContext({viewport: {width: 1365, height: 1000}}), page = await profile.newPage()
+    const paymentEvents = await observePayment(page)
     page.setDefaultTimeout(30000)
     let connection: Connection | undefined, api: Api | undefined, accountId: string | undefined = resume ? String(context.input.accountId) : undefined
     let connecting: Promise<void> | undefined
@@ -74,6 +75,7 @@ export default scenario({id: 'cloud-commercial-live', version: '1', boundary: 'a
     context.collect('public-commercial', async () => {
       await Promise.all(observations)
       await save('machine-refusals', refusals)
+      await save('payment-events', paymentEvents)
       await save('payment-observation', await Promise.all(page.frames().filter(frame => URL.canParse(frame.url()) && new URL(frame.url()).hostname === 'js.stripe.com').map(async frame => ({text: (await frame.locator('body').innerText({timeout: 2000}).catch(() => '')).slice(0,10000)}))))
       await save('result', {checks, requests, errors, accountId, email, origin, apiOrigin, resumed: !!resume})
       await context.evidence.text('visible', await page.locator('body').innerText({timeout: 5000}))
