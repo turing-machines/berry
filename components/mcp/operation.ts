@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto'
 import {address, encode, type Json} from '../../machine/memory/value.ts'
 import type {Tool, ToolResult} from '../../machine/control/tool.ts'
 import type {BindingContext} from '../contracts.ts'
-import type {Task} from '@modelcontextprotocol/sdk/types.js'
+import type {Task} from '@modelcontextprotocol/client'
 
 type Original = {input: string; claim: string; phase: 'dispatched' | 'complete'; result?: string; task?: string}
 export type MCPContinuation = Readonly<{task?: Task; accept(task: Task): Promise<void>}>

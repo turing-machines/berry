@@ -37,7 +37,7 @@ import {packageBundle} from '../machine/package.ts'
 import {setTimeout as delay} from 'node:timers/promises'
 
 const signal = () => AbortSignal.timeout(15000)
-async function fixture(t: TestContext, publicResult = false) {
+async function fixture(t: TestContext, publicResult = false, metadata: 'well-known' | 'challenge' = 'well-known') {
   const directory = await mkdtemp(join(tmpdir(), 'berry-oauth-')), store = new MemoryStore(), machine = await compose(store, [], 1)
   const vault = new SecretVault('vault', join(directory, 'custody')), secrets = new Secrets(machine.state!, 'fixture-secrets')
   secrets.admit('vault', 'Isolated custody', vault)
@@ -56,10 +56,14 @@ async function fixture(t: TestContext, publicResult = false) {
       const text = Buffer.concat(parts).toString()
       response.setHeader('content-type', 'application/json')
       if (request.url === '/mcp') {
-        if (request.method !== 'POST') {response.writeHead(405).end(); return}
+        if (request.method !== 'POST') {
+          response.writeHead(metadata === 'challenge' ? 401 : 405,
+            metadata === 'challenge' ? {'www-authenticate': `Bearer resource_metadata="${origin}/resource-metadata"`} : {}).end(); return
+        }
         const message = JSON.parse(text)
         assert.equal(request.headers.authorization, 'Bearer ' + tokens.at(-1))
         if (message.id === undefined) {response.writeHead(202).end(); return}
+        if (message.method === 'server/discover') {response.end(JSON.stringify({jsonrpc: '2.0', id: message.id, error: {code: -32601, message: 'Legacy peer'}})); return}
         let result: unknown
         if (message.method === 'initialize') result = {protocolVersion: '2025-11-25', capabilities: {tools: {}}, serverInfo: {name: 'oauth-fixture', version: '1'}}
         else if (message.method === 'tools/list') {
@@ -73,7 +77,8 @@ async function fixture(t: TestContext, publicResult = false) {
         }
         response.end(JSON.stringify({jsonrpc: '2.0', id: message.id, result})); return
       }
-      if (request.url?.startsWith('/.well-known/oauth-protected-resource')) {
+      if (request.url === '/resource-metadata' || request.url?.startsWith('/.well-known/oauth-protected-resource')) {
+        if (metadata === 'challenge' && request.url !== '/resource-metadata') {response.writeHead(404).end(); return}
         response.end(JSON.stringify({resource, authorization_servers: [origin]})); return
       }
       if (request.url?.startsWith('/.well-known/')) {
@@ -293,10 +298,7 @@ test('two ACP conversations reuse a connected OAuth service through captured Ber
   const f = await fixture(t, true), client = f.open(), clock = new SystemClock(), code = new JavaScript()
   const pending = await client.begin(f.origin + '/callback', await f.select(), signal())
   await client.complete(f.approve(pending.url), signal())
-  const connections = new MCPConnections({component: 'creative'}, {servers: [{id: 'remote', transport: 'http', url: f.resource,
-    tools: ['effect'], authorization: {secret: 'RESOURCE_OAUTH', issuer: f.origin, scopes: ['read']}}]}, undefined,
-    {version: 'no-fallback', async use() {throw Error('No credential handoff')}}, fetch, new ComponentAccess(f.machine, clock, 'creative'), new Map([['remote', client]]))
-  await connections.open()
+  let connections!: MCPConnections
   const directory = join(f.directory, 'workspace'), home = join(f.directory, 'native-home'), bin = join(f.directory, 'bin')
   await Promise.all([mkdir(directory), mkdir(home), mkdir(bin)])
   const workspace = new Workspace(directory)
@@ -312,7 +314,11 @@ test('two ACP conversations reuse a connected OAuth service through captured Ber
     "machine.ui.publish", "machine.instance.read", "machine.instance.send", "machine.instance.state.read", "machine.instance.state.write", "machine.catalog.read"]
   let resource!: ACPResource, ui!: UIHost
   const runs: Promise<unknown>[] = []
-  const machine = await compose(new MemoryStore(), machine => {
+  const machine = await compose(new MemoryStore(), async machine => {
+    connections = new MCPConnections({component: 'creative'}, {servers: [{id: 'remote', transport: 'http', url: f.resource,
+      tools: ['effect'], authorization: {secret: 'RESOURCE_OAUTH', issuer: f.origin, scopes: ['read']}}]}, undefined,
+      {version: 'no-fallback', async use() {throw Error('No credential handoff')}}, fetch, new ComponentAccess(machine, clock, 'creative'), new Map([['remote', client]]))
+    await connections.open()
     resource = new ACPResource('acp', computer, config, workspace.root, machine.state!, undefined, clock, workspace, machine.retain.bind(machine))
     ui = new UIHost(machine, clock)
     return [resource.sessionBinding, connections.scope('creative.mcp', ['remote']),
@@ -386,6 +392,24 @@ test('OAuth uses real managed custody, PKCE and resource indicators; concurrent 
   await restored.disconnect(signal())
   await assert.rejects(restored.use(signal(), original.grant), /original ready grant/)
   assert.equal(f.counts().refreshes, 1)
+})
+
+test('header-only OAuth discovery completes login and one MCP effect through the original managed grant', async t => {
+  const f = await fixture(t, true, 'challenge'), client = f.open()
+  await client.discoverResource(signal())
+  const start = await client.begin(f.origin + '/callback', await f.select(), signal())
+  await client.complete(f.approve(start.url), signal())
+  const original = await client.use(signal()), resource = f.resourceFor(client)
+  t.after(() => resource.close())
+  await resource.open(signal())
+  const catalog = await resource.discover(signal())
+  const result = await resource.call({tool: 'effect', catalog: catalog.contracts.effect!, arguments: {}}, signal())
+  assert.equal(result.isError, false)
+  assert.deepEqual(f.effects(), {calls: 1, effects: 1})
+  assert.equal((await client.use(signal())).grant, original.grant)
+  assert.deepEqual(f.counts(), {exchanges: 1, refreshes: 1, registrations: 1})
+  const publicData = JSON.stringify([result, await f.machine.export(), await client.inspect()])
+  for (const token of f.tokens) assert.equal(publicData.includes(token), false)
 })
 
 test('public connection observations follow the original OAuth owner without refreshing, connecting or disclosing credentials', async t => {

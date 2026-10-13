@@ -8,9 +8,10 @@ import {encode, type Json} from '../../machine/memory/value.ts'
 // MCP _meta belongs to the host/app, never to the language model.
 export function mcpContent(outcome: ToolResult, output = false): {result: ToolResult; attachments: Part[]} {
   const envelope = outcome.content
-  if (!isObject(envelope) || !isObject(envelope.result) || !Array.isArray(envelope.result.content)) return {result: outcome, attachments: []}
+  if (!isObject(envelope) || !isObject(envelope.result)) return {result: outcome, attachments: []}
   const parts: Part[] = [], attachments: Part[] = [], content: Json[] = []
-  for (const item of envelope.result.content) {
+  let invalid = false
+  for (const item of Array.isArray(envelope.result.content) ? envelope.result.content : []) {
     if (!isObject(item)) {content.push(item); continue}
     const {_meta, ...publicItem} = item
     const audience = isObject(item.annotations) && Array.isArray(item.annotations.audience) ? item.annotations.audience : undefined
@@ -37,13 +38,14 @@ export function mcpContent(outcome: ToolResult, output = false): {result: ToolRe
           ...('url' in part ? {uri: part.url} : {}), ...(part.filename ? {name: part.filename} : {})})
       }
     } catch {
+      invalid = true
       // Preserve the exact original in the receipt; malformed external media
       // cannot become a local file or an executable URL through presentation.
-      if (model) content.push({type: String(item.type), error: 'The original media item could not be represented as an attachment.'})
+      if (model) content.push({type: String(item.type), error: 'The original media item could not be represented as an attachment. The reply is retained; do not replay the Tool.'})
     }
   }
-  const {_meta, ...result} = envelope.result
-  return {result: {...outcome, content: {parts: [{text: encode({...envelope, result: {...result, content},
+  const {_meta, requestState, ...result} = envelope.result
+  return {result: {...outcome, isError: outcome.isError || invalid, content: {parts: [{text: encode({...envelope, result: {...result, content},
     presentation: {ui: 'not-published', attachments: attachments.length, attachmentOutput: output ? 'connected' : 'result-only',
       notice: 'This connection uses normal text/file delivery; no provider widget is mounted or expected. Pending external work still requires an available completion operation. Attachments with connected output are already delivered to the user; do not publish duplicates.'}})}, ...parts]}}, attachments}
 }

@@ -18,7 +18,10 @@ export function documentValidator(document: string): (value: unknown) => string 
   const known = validators.get(document)
   if (known) return known
   const schema = schemaDocument({document}) as Record<string, unknown>
-  const options = {strict: true, strictRequired: false, strictTypes: false, addUsedSchema: false}
+  // Foreign documents may carry extension annotations. Keep schema syntax and
+  // known constraints enforced without treating every unknown keyword as a
+  // new assertion. Unknown dialects and unresolved references still refuse.
+  const options = {strict: false, strictNumbers: true, addUsedSchema: false}
   const ajv = schema.$schema === undefined || schema.$schema === 'https://json-schema.org/draft/2020-12/schema'
     ? new Ajv2020(options) : schema.$schema === 'http://json-schema.org/draft-07/schema#' ? new Ajv(options) : undefined
   if (!ajv) throw new Error('Supported schema documents are JSON Schema 2020-12 and draft-07')

@@ -50,7 +50,7 @@ export class MCPConnections {
         catch {grant = {kind: 'oauth', status: 'unavailable'}}
       }
       connections.push({id: configuration.id, transport: configuration.transport, dynamic,
-        state: this.#closed ? 'closed' : resource?.catalog ? 'ready' : opening ? 'connecting' : error ? 'unavailable' : 'configured',
+        state: this.#closed ? 'closed' : resource?.catalog ? 'ready' : opening ? 'connecting' : error || resource ? 'unavailable' : 'configured',
         authorization: grant, permittedTools: [...configuration.tools], tools: resource?.catalog?.tools.length ?? 0,
         ...(error ? {reason: error} : {})})
     }
@@ -215,7 +215,7 @@ export class MCPConnections {
     const component = this.#owner.componentVersion === undefined ? undefined : {id: this.#owner.component, version: this.#owner.componentVersion}
     const record = managed ? (await services.record(managed.id))! : await services.start(name, 'process', {name, ...configuration}, !connection.dynamic,
       'component:' + address({owner: this.#owner.component, scope: this.#owner.id ?? null, version: component?.version ?? null, server: connection.configuration, ...(connection.request ? {request: connection.request} : {})}),
-      this.#lifetime.signal, undefined, component, undefined, undefined, connection.dynamic ? undefined : {limit: 5, delay_ms: 500})
+      signal, undefined, component, undefined, undefined, connection.dynamic ? undefined : {limit: 5, delay_ms: 500})
     if (!record) throw new Error('Original component service is unavailable')
     connection.service = record.id
     if (!connection.dynamic && !connection.unwatch) {
@@ -282,8 +282,10 @@ export class MCPConnections {
   async close(): Promise<void> {
     this.#closed = true; this.#lifetime.abort()
     for (const connection of this.#connections.values()) connection.unwatch?.()
-    await Promise.all([...this.#operations, ...[...this.#connections.values()].flatMap(connection => [connection.opening?.catch(() => {}), connection.maintenance].filter((value): value is Promise<void | MCPConnectionResource> => !!value))])
-    const results = await Promise.allSettled(this.resources.map(resource => resource.close()))
+    // Cancel every admitted acquisition before joining opening or operations
+    // that may be waiting on it. Each resource still joins its exact use.
+    const results = await Promise.allSettled([...this.resources.map(resource => resource.close()), ...this.#operations,
+      ...[...this.#connections.values()].flatMap(connection => [connection.opening?.catch(() => {}), connection.maintenance].filter((value): value is Promise<void | MCPConnectionResource> => !!value))])
     const errors = results.flatMap(result => result.status === 'rejected' ? [result.reason] : [])
     // Transport release joins its exact process use. Services owns shutdown
     // and restore intent; dynamic services were already admitted as nonresident.

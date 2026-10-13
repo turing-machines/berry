@@ -49,6 +49,8 @@ export async function httpMCP(t: TestContext) {
     request.on('end', () => {
       const message = JSON.parse(body)
       if (message.id === undefined) {response.writeHead(202).end(); return}
+      if (message.method === 'server/discover') {response.writeHead(200, {'content-type': 'application/json'})
+        .end(JSON.stringify({jsonrpc: '2.0', id: message.id, error: {code: -32601, message: 'Legacy peer'}})); return}
       if (message.method === 'initialize') observed.initializations++
       if (message.method === 'tools/list') observed.lists++
       if (message.method === 'tools/call') message.params.name === 'generate' ? observed.effects++ : observed.reads++
@@ -89,7 +91,7 @@ export async function httpMCP(t: TestContext) {
   }
 }
 
-export async function stdioMCP(t: TestContext) {
+export async function stdioMCP(t: TestContext, modern = false) {
   const directory = await mkdtemp(join(tmpdir(), 'berry-mcp-resident-')), root = join(directory, 'workspace')
   await mkdir(root)
   const clock = new SystemClock(), workspace = new Workspace(root), vault = new SecretVault(join(directory, 'custody'))
@@ -98,7 +100,7 @@ export async function stdioMCP(t: TestContext) {
   const access = new ComponentAccess(machine, clock, 'resident'), driver = new ProcessServiceDriver(access.content, clock, workspace, computer)
   let services = new Services(machine.state!, [driver], () => true, Logger.silent(), clock), mcp: MCPConnections
   const open = () => new MCPConnections({component: 'resident', componentVersion: 1}, {servers: [{id: 'local', transport: 'stdio', command: process.execPath,
-    args: [fileURLToPath(new URL('./mcp-server.mjs', import.meta.url))], tools: ['echo', 'change', 'bad_output', 'uncertain']}],
+    args: [fileURLToPath(new URL(modern ? './mcp-modern.mjs' : './mcp-server.mjs', import.meta.url))], tools: ['echo', 'change', 'bad_output', 'uncertain']}],
     connect: {transports: ['stdio'], tools: ['echo']}}, () => services, vault, fetch, access)
   mcp = open()
   t.after(async () => {await mcp.close(); await services.close(); await machine.close(); await computer.close(); await workspace.close(); await rm(directory, {recursive: true, force: true})})

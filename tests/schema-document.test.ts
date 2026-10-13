@@ -20,7 +20,15 @@ test('foreign schemas retain their own references and original validation withou
   assert.throws(() => validateInput(definition, {value: 2, extra: true}), /additional/)
   assert.equal(documentValidator(encode(original)), documentValidator(encode(original)), 'Repeated selection reuses the bounded validator cache')
   assert.throws(() => documentValidator(encode({$ref: 'https://not-a-provider.invalid/schema'})), /resolve reference/)
-  assert.throws(() => documentValidator(encode({type: 'object', vendorValidation: true})), /unknown keyword/)
+  const annotated = {type: 'object', properties: {value: {type: 'integer', minimum: 2, 'x-display-order': 1}}, required: ['value'], additionalProperties: false}
+  const check = documentValidator(encode(annotated))
+  assert.equal(check({value: 2}), null)
+  assert.match(check({value: '2'})!, /integer/)
+  assert.match(check({value: 1})!, />= 2/)
+  assert.match(check({value: 2, extra: true})!, /additional/)
+  assert.throws(() => documentValidator(encode({$schema: 'https://unknown.invalid/assertion-vocabulary', type: 'object'})), /Supported schema documents/)
+  assert.throws(() => documentValidator(encode({type: 'object', required: 'value'})), /schema is invalid/)
+  assert.notEqual(documentValidator(encode({type: 'number'}))(Infinity), null)
   assert.throws(() => documentValidator(encode({$async: true, type: 'object', required: ['value']})), /Asynchronous schema/)
   assert.throws(() => schemaDocument({document: 'true'}), /must be an object/)
 })
@@ -39,4 +47,19 @@ test('provider envelopes rebase anonymous schema pointers and preserve instance 
     assert.match(check({input: {text: 'x'}})!, /fewer than 2/)
     assert.throws(() => codec.decode({input: args, other: true}), /without additional/)
   }
+})
+
+test('one bounded foreign schema cache remains correct after its working set exceeds capacity', () => {
+  const original = encode({type: 'integer', minimum: 1, description: 'Working set original'})
+  const first = documentValidator(original)
+  for (let i = 0; i < 140; i++) {
+    const document = encode({type: 'integer', minimum: i, description: 'Working set ' + i})
+    const check = documentValidator(document)
+    assert.equal(check(i), null)
+    assert.notEqual(check(i - 1), null)
+    assert.equal(documentValidator(document), check)
+  }
+  const restored = documentValidator(original)
+  assert.notEqual(restored, first, 'The old entry was evicted instead of escaping the shared capacity')
+  assert.equal(restored(1), null); assert.notEqual(restored(0), null)
 })

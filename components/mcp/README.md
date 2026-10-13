@@ -12,6 +12,60 @@ The generic implementation must not import its concrete consumers. Configuration
 comes from the supplying component, while the existing protocol, custody and
 execution owners retain their responsibilities.
 
+## Supported protocol profile
+
+The generic client and ACP scoped server use the official TypeScript SDK v2 for
+MCP `2026-07-28` and its supported initialization-based predecessors, including
+`2025-11-25`. HTTP and stdio negotiate through that SDK. Custom Services stdio
+probes the same admitted process; it never starts a disposable second process.
+The scoped HTTP server retains its legacy session for cancellation and uses the
+SDK's modern request handler with the same captured Tool definitions and parent.
+
+This is the Tools profile: discovery, complete bounded pagination, exact Tool
+calls, original foreign schemas, text/image/audio/embedded-resource/link content,
+structured output, protocol errors, deadlines, cancellation and catalog changes.
+Modern metadata and parameter headers, version errors and result discriminators
+belong to the SDK. Configured provider headers cannot override protocol framing.
+The connection keeps its own catalog and bypasses the SDK response cache.
+Modern response TTLs govern reuse before dispatch; passive native selections
+remain observations of an exact contract, which dispatch revalidates as needed.
+
+Legacy SSE observations have their connection lifetime, separately from finite
+calls. Modern `subscriptions/listen` uses the same catalog invalidation handler
+and explicitly reopens after its original stream ends. Bounded periodic discovery
+also covers stateless peers and unavailable notifications. An observation failure
+does not authorize repeating an effect or replacing an accepted Target.
+
+Client sampling, roots and elicitation are not advertised. Server prompts,
+resource discovery/read/subscription are not exposed by this Tools profile.
+Negotiated 2025 Tasks retain their original receipt in the existing operation
+State, release dispatch ordering after durable acceptance, and recover through
+SDK status/result requests without resubmission. The redesigned 2026 Tasks
+extension is not advertised; its different wire format is not treated as a
+2025 receipt. Required task execution without negotiated support refuses before
+dispatch. An `input_required`
+response is retained and reported as incomplete without an automatic continuation.
+Remote MCP Apps are not advertised by this connection. Berry's separately
+negotiated packaged MCP App surface retains its existing UI owner, sandbox and
+publications; a Tool's resource link does not implicitly publish or fetch an app.
+The fixed Playwright integration keeps its separately pinned SDK v1 peer and
+its browser owner. These are explicit capability boundaries, not claims to have
+implemented every optional MCP extension.
+
+Tool responses project into native Content parts. Images and audio reach the
+model as media, rather than serialized base64 prose. The complete received
+SDK-decoded result is retained by the original operation receipt as encoded
+Content, preserving foreign metadata, annotations and invalid output. The shared
+Content presenter excludes private `_meta` and opaque continuation state from
+model input; it does not publish a model-readable reference to that private
+receipt. Projection performs no network IO; eligible HTTPS resource links become
+native URL parts for the existing Content consumers. Scoped ACP preserves media
+on the reverse path.
+
+Protocol references: [versioning](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning),
+[transports](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports),
+and [SDK compatibility](https://ts.sdk.modelcontextprotocol.io/v2/protocol-versions).
+
 ## Connection and authorization contract
 
 MCP uses the existing Control retry contract. Transient
