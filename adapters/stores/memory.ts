@@ -18,7 +18,7 @@ export class MemoryStore implements Store {
     reference(ref)
     const record = this.#records[sequence - (this.#next - this.#records.length)]
     if (record === undefined) return undefined
-    const values = (JSON.parse(record) as { values: Record<string, Json> }).values
+    const values = (JSON.parse(record) as { blocks: Record<string, Json> }).blocks
     return Object.hasOwn(values, ref) ? encode(values[ref]) : undefined
   }
   async initialize(records: readonly Readonly<{ sequence: number; record: string }>[]): Promise<void> {

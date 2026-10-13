@@ -13,7 +13,7 @@ import {captureBinding, captureSources} from '../evals/fixtures/reset-capture.ts
 
 test('direct Tool preparations omit reader captures and retain unavailable predecessor evidence', async t => {
   const code = new JavaScript(), load = compositionLoader(new ModelCatalog([]), [captureBinding.id], code)
-  const prior = await readFile(new URL('./fixtures/retained-code-interfaces.bundle', import.meta.url))
+  const prior = await readFile(new URL('./fixtures/retained-code-interfaces.packed.bundle', import.meta.url))
   const machine = await compose(new MemoryStore(), [captureBinding], 1, {bundle: prior, load})
   t.after(async () => {await machine.close(); await code.close()})
   const original = machine.installations[0]!

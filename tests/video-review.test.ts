@@ -39,7 +39,7 @@ function rewritePackage(bytes: Uint8Array, edit: (source: string) => string): Ui
 }
 
 async function videoToolsPackage(): Promise<Uint8Array> {
-  const original = await readFile(new URL('./fixtures/video-tools-predecessor.bundle', import.meta.url))
+  const original = await readFile(new URL('./fixtures/video-tools-predecessor.packed.bundle', import.meta.url))
   let changed = 0
   // Keep the historical bundle exact. This fixture authors a distinct package
   // using the current supplier contract before any selection or acceptance.

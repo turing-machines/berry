@@ -82,8 +82,12 @@ test('reopening indexes large payloads without fetching them; shared reads and c
   await history.value(address(b))
   await history.value(address(a))
   assert.equal(reopenedStore.reads.length, 3)
-  for (let i = 0; i < 2; i++) assert.equal(await history.value(address(large)), large)
-  assert.equal(reopenedStore.reads.length, 5, 'Oversized values must not survive in the cache')
+  let prior = reopenedStore.reads.length
+  for (let i = 0; i < 2; i++) {
+    assert.equal(await history.value(address(large)), large)
+    assert.ok(reopenedStore.reads.length > prior, 'An oversized value must read its pages again instead of surviving in the cache')
+    prior = reopenedStore.reads.length
+  }
   assert.ok(history.cache.bytes <= 10)
 })
 

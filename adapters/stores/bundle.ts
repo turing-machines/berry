@@ -3,8 +3,13 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {BundleReader, bundleLimits, type BundleLimits} from '../../machine/memory/bundle.ts'
 import type {Store, Commit} from '../../machine/history/store.ts'
-import {encode, type Json} from '../../machine/memory/value.ts'
+import {address, encode, type Json} from '../../machine/memory/value.ts'
 import {isReference} from '../../machine/memory/memory.ts'
+import {readDocument, documentLinks, type StoredValue} from '../../machine/memory/document.ts'
+import {closure} from '../../machine/memory/closure.ts'
+import {packedRecord} from '../../machine/history/record.ts'
+import {utf8Length} from '../../utils/utf8.ts'
+import {ValueCache} from '../../machine/memory/cache.ts'
 
 // A read-only History source over a validated ordinary bundle. The spool is
 // private until the whole closure is verified; memory holds offsets, not payloads.
@@ -13,6 +18,9 @@ export class BundleStore implements Store {
   readonly #file: FileHandle
   readonly #signal: AbortSignal | undefined
   readonly #index = new Map<string, {offset: number; length: number; sequence?: number}>()
+  readonly #values = new Map<string, StoredValue>()
+  readonly #links = new Map<string, readonly string[]>()
+  readonly #cache = new ValueCache(1024 * 1024)
   readonly #chain: {ref: string; commit: Commit}[] = []
   #closed = false
 
@@ -28,16 +36,23 @@ export class BundleStore implements Store {
     try {
       store = new BundleStore(directory, await open(join(directory, 'values'), 'wx+', 0o600), signal)
       let offset = 0
-      for await (const chunk of chunks) for (const {ref, bytes} of reader.write(chunk)) {
+      for await (const chunk of chunks) for (const entry of reader.write(chunk)) {
         signal?.throwIfAborted()
-        await store.#file.writeFile(bytes)
-        store.#index.set(ref, {offset, length: bytes.length})
-        offset += bytes.length
+        store.#values.set(entry.ref, entry.stored)
+        for (const {ref, value, bytes} of entry.blocks) {
+          await store.#file.writeFile(bytes)
+          store.#index.set(ref, {offset, length: bytes.length})
+          store.#links.set(ref, documentLinks(value).blocks)
+          offset += bytes.length
+        }
       }
       let ref: string | null = reader.finish()
+      // Disk-backed admission checks one expanded value at a time. No mutable
+      // History or execution owner sees an unverified logical address.
+      for (const value of store.#values.keys()) await store.#value(value)
       while (ref !== null) {
         signal?.throwIfAborted()
-        const commit = JSON.parse(await store.#load(ref)) as Commit
+        const commit = await store.#value(ref) as Commit
         if (!commit || typeof commit !== 'object' || !Array.isArray(commit.values)
           || commit.values.some(value => !isReference(value))
           || commit.previous !== null && !isReference(commit.previous)) throw new Error('Bundle root is not a history')
@@ -45,11 +60,6 @@ export class BundleStore implements Store {
         ref = commit.previous?.$ref ?? null
       }
       store.#chain.reverse()
-      for (const {commit} of store.#chain) for (const value of commit.values) {
-        const location = store.#index.get(value.$ref)!
-        if (location.sequence !== undefined) throw new Error('History repeats a committed value')
-        location.sequence = commit.sequence
-      }
       return store
     } catch (error) {
       if (store) await store.close()
@@ -59,11 +69,39 @@ export class BundleStore implements Store {
   }
 
   async *read(): AsyncIterable<string> {
-    for (const {ref, commit} of this.#chain) {
-      const values: Record<string, Json> = {}
-      for (const value of commit.values) values[value.$ref] = JSON.parse(await this.#load(value.$ref)) as Json
-      yield encode({hash: ref, commit, values})
+    const emitted = new Set<string>(), committed = new Set<string>()
+    for (const {commit} of this.#chain) {
+      this.#signal?.throwIfAborted()
+      const values: Record<string, StoredValue> = {}, blocks: Record<string, Json> = {}
+      for (const value of commit.values) {
+        if (committed.has(value.$ref)) throw new Error('History repeats a committed value')
+        committed.add(value.$ref)
+        const stored = this.#values.get(value.$ref)
+        if (!stored) throw new Error('Bundle is missing a history value')
+        values[value.$ref] = stored
+        for (const ref of closure(stored.root.$ref, ref => emitted.has(ref) ? [] : this.#links.get(ref)!)) if (!emitted.has(ref)) {
+          blocks[ref] = JSON.parse(await this.#load(ref)) as Json
+          emitted.add(ref)
+          this.#index.get(ref)!.sequence = commit.sequence
+        }
+      }
+      yield encode(packedRecord(commit, values, blocks))
     }
+  }
+
+  async #value(ref: string): Promise<Json> {
+    const stored = this.#values.get(ref)
+    if (!stored) throw new Error('Bundle is missing a history value')
+    const value = await readDocument(stored.root, {get: async ref => {
+      const cached = this.#cache.get(ref)
+      if (cached !== undefined) return cached
+      const block = JSON.parse(await this.#load(ref)) as Json
+      if (address(block) !== ref) throw new Error('Corrupt bundle content block')
+      this.#cache.put(ref, block)
+      return block
+    }})
+    if (address(value) !== ref || utf8Length(encode(value)) !== stored.bytes) throw new Error('Invalid immutable value')
+    return value
   }
 
   async get(sequence: number, ref: string): Promise<string | undefined> {
@@ -92,6 +130,7 @@ export class BundleStore implements Store {
   async close(): Promise<void> {
     if (this.#closed) return
     this.#closed = true
+    this.#cache.clear()
     try {await this.#file.close()} finally {await rm(this.#directory, {recursive: true, force: true})}
   }
 }

@@ -1,96 +1,246 @@
-import {immutable, type Json} from './value.ts'
-import {isReference, type Reference} from './memory.ts'
+import {utf8Length} from '../../utils/utf8.ts'
+import {hasKeys, isObject} from '../../utils/object.ts'
+import {address, digest, encode, immutable, type Json} from './value.ts'
+import {reference, isReference, references, type Reference} from './reference.ts'
+import {retainText, decodeText, chunkLimits, type ChunkLimits} from './chunks.ts'
 import type {ContentReader, ContentWriter} from './retained.ts'
 
-// An exact JSON document over the ordinary content graph. Tagged entries keep
-// business objects distinct from graph syntax. Fixed array branches share old
-// prefixes without recording a growing vector of references on every append.
-type Entry = readonly [0, Json] | readonly [1, Reference] | readonly [2, Reference]
-type Node = Readonly<{value: Reference}> | Readonly<{object: readonly (readonly [string, Entry])[]}>
-  | Readonly<{array: readonly Entry[]}> | Readonly<{concat: readonly Reference[]}>
-const width = 32
+type Entry = readonly [0, Json] | readonly [1, Reference]
+type Item = Entry | readonly [Entry, Entry]
+type Kind = 'object' | 'array'
+const width = 32, inlineBytes = 128
+export const documentLimits = Object.freeze({bytes: chunkLimits.bytes, nodes: chunkLimits.nodes, entries: 1_000_000})
+export type DocumentLimits = ChunkLimits & Readonly<{entries: number}>
+export type StoredValue = Readonly<{root: Reference; bytes: number}>
 
-function small(value: Json, remaining = 256): boolean {
-  const pending = [value]
-  while (pending.length && remaining >= 0) {
-    const item = pending.pop()!
-    if (item && typeof item === 'object') {
-      for (const [key, child] of Object.entries(item)) {
-        remaining -= key.length + 4
-        pending.push(child)
-        if (pending.length > 64) return false
-      }
-    } else remaining -= typeof item === 'string' ? item.length + 2 : 16
+export function validateStoredValue(value: Json): asserts value is StoredValue {
+  if (!isObject(value) || !hasKeys(value, ['bytes', 'root']) || !isReference(value.root as Json)
+    || !Number.isSafeInteger(value.bytes) || (value.bytes as number) < 1 || (value.bytes as number) > documentLimits.bytes)
+    throw new Error('Invalid retained value descriptor')
+}
+
+export function packDocument(value: Json, put: (ref: string, block: Json) => void): StoredValue {
+  const root = retainDocument(value, {async get() {throw new Error('Content encoding cannot read storage')}, put(block) {
+    const ref = address(block)
+    validateBlock(ref, block)
+    put(ref, block)
+    return reference(ref)
+  }})
+  return immutable({root, bytes: utf8Length(encode(value))})
+}
+
+export function validateBlock(ref: string, block: Json): ReturnType<typeof documentLinks> {
+  if (address(block) !== ref || utf8Length(encode(block)) > 32768) throw new Error('Invalid retained content block')
+  return documentLinks(block)
+}
+
+export function documentReferences(root: string, links: (ref: string) => ReturnType<typeof documentLinks>): readonly string[] {
+  const pending = [root], seen = new Set<string>(), values = new Set<string>()
+  while (pending.length) {
+    const ref = pending.pop()!
+    if (seen.has(ref)) continue
+    seen.add(ref)
+    const item = links(ref)
+    for (const value of item.values) values.add(value)
+    pending.push(...item.blocks)
   }
-  return remaining >= 0
+  return [...values].sort()
 }
 
-export function retainDocument(value: Json, memory: ContentWriter): Reference {
+// Storage edges and caller content edges have different meanings. Index them
+// once per shared page, never as another growing reference list per document.
+export function documentLinks(node: Json): Readonly<{blocks: readonly string[]; values: readonly string[]}> {
+  const blocks = new Set<string>(), values = new Set<string>()
+  const invalid = (): never => {throw new Error('Invalid retained content block')}
+  const link = (value: Json) => {if (!isReference(value)) invalid(); blocks.add((value as Reference).$ref)}
+  const literal = (value: Json) => {if (!small(value)) invalid(); for (const ref of references(value)) values.add(ref)}
+  const entry = (value: Json) => {
+    if (!Array.isArray(value) || value.length !== 2) return invalid()
+    if (value[0] === 0) literal(value[1]!)
+    else if (value[0] === 1) link(value[1]!)
+    else invalid()
+  }
+  if (!isObject(node)) invalid()
+  const item = node as Record<string, Json>
+  if (hasKeys(item, ['text']) && typeof item.text === 'string' && utf8Length(item.text) <= chunkLimits.leafBytes) return {blocks: [], values: []}
+  if (hasKeys(item, ['bytes', 'parts']) && Number.isSafeInteger(item.bytes) && (item.bytes as number) > 0
+    && Array.isArray(item.parts) && item.parts.length > 0 && item.parts.length <= width) for (const part of item.parts) link(part)
+  else if (item.kind === 'value' && hasKeys(item, ['kind', 'value'])) literal(item.value!)
+  else if (item.kind === 'string' && hasKeys(item, ['kind', 'text'])) link(item.text!)
+  else if (item.kind === 'object' || item.kind === 'array') {
+    if (hasKeys(item, ['kind', 'parts']) && Array.isArray(item.parts) && item.parts.length > 0 && item.parts.length <= width) for (const part of item.parts) link(part)
+    else if (hasKeys(item, ['items', 'kind']) && Array.isArray(item.items) && item.items.length > 0 && item.items.length <= width) {
+      for (const value of item.items) {
+        if (item.kind === 'array') entry(value)
+        else {
+          if (!Array.isArray(value) || value.length !== 2) invalid()
+          const pair = value as readonly Json[]
+          entry(pair[0]!); entry(pair[1]!)
+        }
+      }
+    } else invalid()
+  } else invalid()
+  return {blocks: [...blocks].sort(), values: [...values].sort()}
+}
+
+function small(value: Json): boolean {
+  const pending = [value]
+  let size = 0
+  while (pending.length && size <= inlineBytes) {
+    const value = pending.pop()!
+    if (value !== null && typeof value === 'object') {
+      for (const key in value) {
+        size += key.length + 4
+        if (size > inlineBytes || pending.length >= inlineBytes) return false
+        pending.push((value as Record<string, Json>)[key]!)
+      }
+    } else size += typeof value === 'string' ? value.length + 2 : 16
+  }
+  return size <= inlineBytes && utf8Length(encode(value)) <= inlineBytes
+}
+
+// One representation for objects, sequences and strings. Keys anchor object
+// pages; values anchor ordered sequence pages. Both leaves and indexes share
+// unchanged subtrees instead of retaining a growing flat reference vector.
+export function retainDocument(value: Json, memory: ContentWriter, limits: DocumentLimits = documentLimits): Reference {
+  validateLimits(limits)
   value = immutable(value)
-  const entry = (value: Json): Entry => small(value) ? [0, value]
-    : value === null || typeof value !== 'object' ? [2, memory.put(value)] : [1, retainDocument(value, memory)]
-  let node: Node
-  if (small(value) || value === null || typeof value !== 'object') node = {value: memory.put(value)}
-  else if (Array.isArray(value)) {
-    if (value.length <= width) return memory.put({array: value.map(entry)})
-    let level: Reference[] = []
-    for (let offset = 0; offset < value.length; offset += width)
-      level.push(memory.put({array: value.slice(offset, offset + width).map(entry)}))
-    while (level.length > width) {
-      const next: Reference[] = []
-      for (let offset = 0; offset < level.length; offset += width)
-        next.push(memory.put({concat: level.slice(offset, offset + width)}))
-      level = next
+  if (utf8Length(encode(value)) > limits.bytes) throw new Error('Document byte limit exceeded')
+  let entries = 0, nodes = 0
+  const count = (value: Json) => {
+    if (++entries > limits.entries) throw new Error('Document entry limit exceeded')
+    if (value !== null && typeof value === 'object') for (const key in value) {
+      if (!Array.isArray(value)) count(key)
+      count((value as Record<string, Json>)[key]!)
     }
-    node = {concat: level}
-  } else node = {object: Object.entries(value).map(([key, value]) => [key, entry(value)])}
-  return memory.put(node)
+  }
+  count(value)
+  const target = memory
+  memory = {get: ref => target.get(ref), put: value => {
+    if (++nodes > limits.nodes) throw new Error('Document node limit exceeded')
+    return target.put(value)
+  }}
+  const write = (value: Json): Reference => {
+    if (small(value)) return memory.put({kind: 'value', value})
+    if (typeof value === 'string') return memory.put({kind: 'string', text: retainText(value, memory, limits)})
+    if (value === null || typeof value !== 'object') return memory.put({kind: 'value', value})
+    const kind: Kind = Array.isArray(value) ? 'array' : 'object'
+    const entry = (value: Json): Entry => small(value) ? [0, value] : [1, write(value)]
+    const items: readonly Readonly<{item: Item; anchor: string}>[] = Array.isArray(value)
+      ? value.map(value => {const item = entry(value); return {item, anchor: digest(encode(item))}})
+      : Object.entries(value).map(([key, value]) => ({item: [entry(key), entry(value)], anchor: digest(key)}))
+    type Part = Readonly<{ref: Reference; anchor: string}>
+    const page = <T>(items: readonly T[], anchor: (item: T) => string, make: (group: readonly T[]) => Reference, depth: number): Part[] => {
+      const result: Part[] = []
+      let group: T[] = []
+      const flush = () => {result.push({ref: make(group), anchor: anchor(group.at(-1)!)}); group = []}
+      for (const item of items) {
+        group.push(item)
+        const fingerprint = depth === 0 ? anchor(item) : digest(String(depth) + ':' + anchor(item))
+        if (group.length === width || group.length >= 2 && (parseInt(fingerprint.slice(-4), 16) & 15) === 0) flush()
+      }
+      if (group.length) flush()
+      return result
+    }
+    let level = page(items, item => item.anchor, group => memory.put({kind, items: group.map(item => item.item)}), 0), depth = 1
+    while (level.length > 1) level = page(level, item => item.anchor, group => memory.put({kind, parts: group.map(item => item.ref)}), depth++)
+    return level[0]!.ref
+  }
+  return write(value)
 }
 
-export async function readDocument(root: Reference, memory: ContentReader): Promise<Json> {
+function validateLimits(limits: DocumentLimits): void {
+  if (![limits.bytes, limits.nodes, limits.entries].every(value => Number.isSafeInteger(value) && value > 0)
+    || limits.bytes > documentLimits.bytes || limits.nodes > documentLimits.nodes || limits.entries > documentLimits.entries) throw new Error('Invalid document limits')
+}
+
+export async function readDocument(root: Reference, memory: ContentReader, limits: DocumentLimits = documentLimits): Promise<Json> {
+  const reader = decodeDocument(root, limits)
+  let next = reader.next()
+  while (!next.done) next = reader.next(await memory.get(next.value))
+  return next.value
+}
+
+export function readDocumentSync(root: Reference, get: (ref: string) => Json, limits: DocumentLimits = documentLimits): Json {
+  const reader = decodeDocument(root, limits)
+  let next = reader.next()
+  while (!next.done) next = reader.next(get(next.value))
+  return next.value
+}
+
+function* decodeDocument(root: Reference, limits: DocumentLimits): Generator<string, Json, Json> {
+  validateLimits(limits)
   const active = new Set<string>()
-  const read = async (ref: Reference): Promise<Json> => {
-    if (!isReference(ref) || active.has(ref.$ref)) throw new Error('Invalid retained document reference')
+  let bytes = 0, nodes = 0, entries = 0
+  const charge = (size: number) => {bytes += size; if (bytes > limits.bytes) throw new Error('Document byte limit exceeded')}
+  const item = () => {if (++entries > limits.entries) throw new Error('Document entry limit exceeded')}
+  const inline = (value: Json): Json => {
+    if (!small(value)) throw new Error('Invalid retained document inline value')
+    const count = (value: Json) => {
+      item()
+      if (value !== null && typeof value === 'object') for (const key in value) {
+        if (!Array.isArray(value)) item()
+        count((value as Record<string, Json>)[key]!)
+      }
+    }
+    count(value); charge(utf8Length(encode(value)))
+    return value
+  }
+  function* visit<T>(ref: Reference, depth: number, read: (node: Record<string, Json>) => Generator<string, T, Json>): Generator<string, T, Json> {
+    if (++nodes > limits.nodes) throw new Error('Document node limit exceeded')
+    if (!isReference(ref) || active.has(ref.$ref) || depth > 256) throw new Error('Invalid retained document reference')
     active.add(ref.$ref)
     try {
-      const node = await memory.get(ref.$ref) as Node
-      if (!node || typeof node !== 'object' || Array.isArray(node) || Object.keys(node).length !== 1)
-        throw new Error('Invalid retained document node')
-      if ('value' in node && isReference(node.value)) return await memory.get(node.value.$ref)
-      if ('object' in node && Array.isArray(node.object)) {
-        const pairs: [string, Json][] = []
-        const keys = new Set<string>()
-        for (const pair of node.object) {
-          if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== 'string' || keys.has(pair[0]))
-            throw new Error('Invalid retained document member')
-          keys.add(pair[0])
-          pairs.push([pair[0], await expand(pair[1])])
-        }
-        return Object.fromEntries(pairs)
-      }
-      if ('array' in node && Array.isArray(node.array) && node.array.length <= width) {
-        const result: Json[] = []
-        for (const item of node.array) result.push(await expand(item))
-        return result
-      }
-      if ('concat' in node && Array.isArray(node.concat) && node.concat.length <= width) {
-        const result: Json[] = []
-        for (const child of node.concat) {
-          const values = await read(child)
-          if (!Array.isArray(values)) throw new Error('Invalid retained document array branch')
-          for (const value of values) result.push(value)
-        }
-        return result
-      }
-      throw new Error('Invalid retained document node')
-    } finally { active.delete(ref.$ref) }
+      const node = yield ref.$ref
+      if (!isObject(node)) throw new Error('Invalid retained document node')
+      return yield* read(node)
+    } finally {active.delete(ref.$ref)}
   }
-  const expand = async (entry: Entry): Promise<Json> => {
+  function* expand(entry: Json, depth: number): Generator<string, Json, Json> {
     if (!Array.isArray(entry) || entry.length !== 2) throw new Error('Invalid retained document entry')
-    if (entry[0] === 0) return entry[1]
-    if (entry[0] === 1) return read(entry[1])
-    if (entry[0] === 2 && isReference(entry[1])) return memory.get(entry[1].$ref)
+    if (entry[0] === 0) return inline(entry[1]!)
+    if (entry[0] === 1 && isReference(entry[1])) return yield* read(entry[1], depth + 1)
     throw new Error('Invalid retained document entry')
   }
-  return immutable(await read(root))
+  function* read(ref: Reference, depth: number): Generator<string, Json, Json> {return yield* visit(ref, depth, function* (node) {
+    if (node.kind === 'value' && hasKeys(node, ['kind', 'value'])) return inline(node.value!)
+    if (node.kind === 'string' && hasKeys(node, ['kind', 'text']) && isReference(node.text!)) {
+      const reader = decodeText(node.text, {bytes: limits.bytes - bytes, nodes: Math.max(1, limits.nodes - nodes)})
+      let next = reader.next()
+      while (!next.done) {
+        if (++nodes > limits.nodes) throw new Error('Document node limit exceeded')
+        next = reader.next(yield next.value)
+      }
+      const text = next.value
+      item(); charge(utf8Length(encode(text)))
+      return text
+    }
+    const kind = node.kind
+    if (kind !== 'array' && kind !== 'object') throw new Error('Invalid retained document node')
+    item(); charge(2)
+    const values: Json[] = [], pairs: [string, Json][] = [], keys = new Set<string>()
+    function* collect(node: Record<string, Json>, depth: number): Generator<string, void, Json> {
+      if (node.kind !== kind) throw new Error('Invalid retained document branch')
+      if (hasKeys(node, ['kind', 'parts']) && Array.isArray(node.parts) && node.parts.length > 0 && node.parts.length <= width) {
+        for (const part of node.parts) yield* visit(part as Reference, depth + 1, node => collect(node, depth + 1))
+      } else if (hasKeys(node, ['items', 'kind']) && Array.isArray(node.items) && node.items.length > 0 && node.items.length <= width) {
+        for (const entry of node.items) {
+          if (kind === 'array') {
+            if (values.length) charge(1)
+            values.push(yield* expand(entry, depth))
+          } else {
+            if (!Array.isArray(entry) || entry.length !== 2) throw new Error('Invalid retained document member')
+            const key = yield* expand(entry[0]!, depth)
+            if (typeof key !== 'string' || keys.has(key)) throw new Error('Invalid retained document member')
+            keys.add(key)
+            charge(1 + (pairs.length ? 1 : 0))
+            pairs.push([key, yield* expand(entry[1]!, depth)])
+          }
+        }
+      } else throw new Error('Invalid retained document node')
+    }
+    yield* collect(node, depth)
+    return kind === 'array' ? values : Object.fromEntries(pairs)
+  })}
+  return immutable(yield* read(root, 0))
 }

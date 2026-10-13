@@ -18,7 +18,7 @@ export type ResetStore = Pick<Store, 'reset' | 'close'> & Readonly<{
 }>
 
 export interface Store {
-  // Return only the addressed value's canonical JSON from its accepted record.
+  // Return only the addressed physical content block from its accepted record.
   // Missing records/values are undefined; a stored JSON null is the text "null".
   get(sequence: number, ref: string): Promise<string | undefined>
   read(): AsyncIterable<string>

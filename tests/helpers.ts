@@ -6,7 +6,6 @@ import type { Tool } from '../machine/control/tool.ts'
 import type { Store } from '../machine/history/store.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
-import {readDocument} from '../machine/memory/document.ts'
 import {readTrajectory} from '../machine/context/trajectory.ts'
 import {readRequest} from '../machine/models/request.ts'
 import type {Reference} from '../machine/memory/memory.ts'
@@ -16,7 +15,7 @@ import {testLog} from './diagnostics.ts'
 export async function modelState(owner: {value(ref: string): Promise<Json>}, ref: string): Promise<Json> {
   const value = await owner.value(ref) as {data: Reference; context?: Reference}
   const memory = {get: (ref: string) => owner.value(ref)}
-  const data = await readDocument(value.data, memory)
+  const data = await memory.get(value.data.$ref)
   return value.context ? {...data as Record<string, Json>, context: (await readTrajectory(value.context, memory, true)).context} : data
 }
 

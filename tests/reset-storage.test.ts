@@ -12,6 +12,8 @@ import {FileStore} from '../adapters/stores/file.ts'
 import {State} from '../machine/history/state.ts'
 import {SqliteStore} from '../adapters/stores/sqlite.ts'
 import {address,encode} from '../machine/memory/value.ts'
+import {createRecord} from '../machine/history/record.ts'
+import type {Commit} from '../machine/history/store.ts'
 
 test('reset storage survives each publication boundary and excludes another writer across rename',async t=>{
  for(const mode of ['before-intent','after-intent','after-retire','after-publish'])await t.test(mode,async t=>{
@@ -69,12 +71,12 @@ test('replacement recovery refuses a changed original, foreign database or alter
   await history.commit(history.revision,[{type:'fixture'}],['private original'])
   const previous=address(history.commits.at(-1)!)
   await history.close()
-  const commit={version:1,machineId:'reset-boundary',sequence:2,previous:null,events:[],values:[]}
-  const record=encode({commit,hash:address(commit),values:{}})
+  const commit={version:1,machineId:'reset-boundary',sequence:2,previous:null,events:[],values:[]} satisfies Commit
+  const record=encode(createRecord(commit,{},()=>false))
   const staged=new SqliteStore(path+'.reset-new')
   staged.initialize([{sequence:2,record}]);staged.close()
   if(fault==='origin')commit.machineId='tampered'
-  await writeFile(path+'.reset',JSON.stringify({sequence:2,previous,record:fault==='origin'?encode({commit,hash:address('wrong'),values:{}}):record}))
+  await writeFile(path+'.reset',JSON.stringify({sequence:2,previous,record:fault==='origin'?encode({...createRecord(commit,{},()=>false),hash:address('wrong')}):record}))
   if(fault!=='origin'){
    const db=new DatabaseSync(path+(fault==='foreign-replacement'?'.reset-new':''))
    if(fault==='original-head')db.exec(`UPDATE commits SET record=json_set(record,'$.hash','${address('changed')}') WHERE sequence=1`)

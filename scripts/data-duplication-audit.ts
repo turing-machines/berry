@@ -1,13 +1,19 @@
-import {readFile, writeFile} from 'node:fs/promises'
+import {readFile, writeFile, mkdtemp, readdir, stat, rm} from 'node:fs/promises'
+import {join} from 'node:path'
+import {tmpdir} from 'node:os'
+import {performance} from 'node:perf_hooks'
 import {createHash} from 'node:crypto'
 import assert from 'node:assert/strict'
 import {History} from '../machine/history/history.ts'
 import {State} from '../machine/history/state.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
+import {FileStore} from '../adapters/stores/file.ts'
+import {BundleStore} from '../adapters/stores/bundle.ts'
 import {Memory, reference} from '../machine/memory/memory.ts'
 import {Retained} from '../machine/memory/retained.ts'
 import {retainDocument, readDocument} from '../machine/memory/document.ts'
-import {encode, type Json} from '../machine/memory/value.ts'
+import {address, encode, type Json} from '../machine/memory/value.ts'
+import {Services, type ServiceDriver} from '../machine/services.ts'
 import type {SurfaceReference} from '../machine/ui/content.ts'
 import type {Binding} from '../machine/control/step.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
@@ -15,26 +21,30 @@ import {compose} from '../composition/compose.ts'
 import {UIHost} from '../composition/ui-host.ts'
 import {RetainedIndexResource} from '../components/retained-index/resource.ts'
 import type {BindingContext} from '../components/contracts.ts'
-import {retainFile, fileLimits} from '../machine/files.ts'
+import {retainFile, fileBytes, fileLimits} from '../machine/files.ts'
 
 // Read-only archive analysis and disposable owner-level growth witnesses.
 // Reports contain sizes/addresses, never original values, text or credentials.
 class MeteredStore extends MemoryStore {
   bytes = 0
   valueBytes = 0
+  blockBytes = 0
+  blocks = 0
   values = 0
   counts = new Map<string, number>()
   override async append(sequence: number, record: string): Promise<void> {
     await super.append(sequence, record)
     this.bytes += Buffer.byteLength(record)
-    const values = (JSON.parse(record) as {values: Record<string, Json>}).values
+    const {values, blocks} = JSON.parse(record) as {values: Record<string, Json>; blocks: Record<string, Json>}
     for (const [ref, value] of Object.entries(values)) {
       this.values++
       this.valueBytes += Buffer.byteLength(encode(value))
       this.counts.set(ref, (this.counts.get(ref) ?? 0) + 1)
     }
+    this.blocks += Object.keys(blocks).length
+    this.blockBytes += Object.values(blocks).reduce<number>((sum, block) => sum + Buffer.byteLength(encode(block)), 0)
   }
-  observation(n: number) {return {n, journalBytes: this.bytes, valueBytes: this.valueBytes, values: this.values}}
+  observation(n: number) {return {n, journalBytes: this.bytes, descriptorBytes: this.valueBytes, blockBytes: this.blockBytes, values: this.values, blocks: this.blocks}}
 }
 
 async function fixture(name: string) {
@@ -158,16 +168,129 @@ async function expansion() {
   const samples = []
   for (const depth of [8, 10, 12]) {
     const memory = new Memory()
-    let root = reference(memory.put({array: [[0, 'x'.repeat(128)]]}))
-    for (let level = 0; level < depth; level++) root = reference(memory.put({concat: [root, root]}))
+    let root = reference(memory.put({kind: 'array', items: [[0, 'x'.repeat(64)]]}))
+    for (let level = 0; level < depth; level++) root = reference(memory.put({kind: 'array', parts: [root, root]}))
     const retained = [...memory.closure(root.$ref)]
-    const decoded = await readDocument(root, {get: async ref => memory.get(ref)})
-    assert.ok(Array.isArray(decoded)); assert.equal(decoded.length, 2 ** depth)
+    let reads = 0
+    await assert.rejects(readDocument(root, {get: async ref => {reads++; return memory.get(ref)}},
+      {bytes: 4096, entries: 64, nodes: 1000}), /Document (byte|entry|node) limit/)
     samples.push({depth, retainedNodes: retained.length,
       retainedBytes: retained.reduce((sum, ref) => sum + Buffer.byteLength(encode(memory.get(ref))), 0),
-      expandedEntries: decoded.length, expandedBytes: Buffer.byteLength(encode(decoded))})
+      boundedRefusal: true, reads})
   }
   return samples
+}
+
+async function storageProfile() {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-content-profile-')), path = join(directory, 'history.sqlite')
+  const disk = async () => Object.fromEntries(await Promise.all((await readdir(directory)).map(async name => [name, (await stat(join(directory, name))).size])))
+  const payload = Array.from({length: 1024}, (_, n) => createHash('sha256').update(String(n)).digest('hex')).join('')
+  const roots: string[] = [], samples = []
+  let history = await History.open(new FileStore(path), () => 'physical-growth', {cacheBytes: 0}), state = new State(history)
+  const started = performance.now(), cpu = process.cpuUsage()
+  try {
+    for (let n = 1; n <= 256; n++) {
+      const value = {payload, revision: n}
+      roots.push(address(value))
+      await state.set('profile', 'value', n - 1, value)
+      if ([64, 128, 256].includes(n)) {
+        const before = performance.now(), bytes = await history.export()
+        samples.push({n, archiveBytes: bytes.length, exportMs: performance.now() - before,
+          elapsedMs: performance.now() - started, cpu: process.cpuUsage(cpu), files: await disk(), memory: process.memoryUsage()})
+      }
+    }
+    const expected = history.commits, revision = history.revision, archive = await history.export()
+    await history.close()
+    const closedFiles = await disk(), reopenStarted = performance.now()
+    history = await History.open(new FileStore(path), () => 'must-not-replace', {cacheBytes: 0})
+    const reopenMs = performance.now() - reopenStarted
+    state = new State(history)
+    assert.deepEqual(history.commits, expected)
+    const readStarted = performance.now()
+    for (const n of [1, 128, 256]) assert.deepEqual(await history.value(roots[n - 1]!), {payload, revision: n})
+    const readsMs = performance.now() - readStarted
+    const restoredStarted = performance.now()
+    const restored = await History.open(await BundleStore.open((async function* () {
+      for (let offset = 0; offset < archive.length; offset += 4096) yield archive.subarray(offset, offset + 4096)
+    })()), () => 'must-not-replace', {cacheBytes: 0})
+    const archiveOpenMs = performance.now() - restoredStarted
+    try {
+      assert.deepEqual(restored.commits, expected)
+      for (const n of [1, 128, 256]) assert.deepEqual(await restored.value(roots[n - 1]!), {payload, revision: n})
+    } finally {await restored.close()}
+    const resetStarted = performance.now()
+    await history.reset(history.generation)
+    const resetMs = performance.now() - resetStarted
+    assert.equal(history.revision, revision + 1)
+    assert.equal((await new State(history).get('profile', 'value')).value, null)
+    assert.equal(history.has(roots[0]!), false)
+    await history.close()
+    return {samples, closedFiles, reopenMs, readsMs, archiveOpenMs, resetMs, resetFiles: await disk(),
+      processPeakRssBytes: process.resourceUsage().maxRSS * 1024,
+      limits: 'Local SQLite and disk-backed archive; no paid effects. Timings include this process and filesystem cache. RSS is the whole process peak, not cache payload size.'}
+  } finally {await history.close(); await rm(directory, {recursive: true, force: true})}
+}
+
+async function serviceCollections() {
+  const {store, history, state} = await fixture('service-growth'), samples = []
+  let started = 0, closed = 0
+  const driver: ServiceDriver = {name: 'controlled', version: '1', recoverable: false, validate: async () => {},
+    start: async () => {started++; return {read: () => null, close: async () => {closed++}}}}
+  const services = new Services(state, [driver]), configuration = {source: 'exact source\n'.repeat(2048)}
+  try {
+    for (let n = 1; n <= 32; n++) {
+      const item = await services.start('Service ' + n, 'controlled', configuration, false, 'request-' + n)
+      await services.stop(item.id)
+      if ([8, 16, 32].includes(n)) samples.push(store.observation(n))
+    }
+    const before = store.bytes
+    await services.start('Service 32', 'controlled', configuration, false, 'request-32')
+    assert.equal(store.bytes, before)
+    await services.close()
+    assert.equal(started, 32); assert.equal(closed, 32)
+    const records = await Array.fromAsync(store.read())
+    const restored = await History.open(new MemoryStore(records), () => 'must-not-replace')
+    const recovered = new Services(new State(restored), [driver])
+    try {
+      await recovered.open()
+      assert.equal((await recovered.list() as Json[]).length, 32)
+      assert.equal(started, 32, 'Restoring retained stopped intent cannot repeat an effect')
+    } finally {await recovered.close(); await restored.close()}
+    return {samples, afterClose: store.observation(32), sameRequestAddsBytes: 0, starts: started, closes: closed}
+  } finally {await services.close(); await history.close()}
+}
+
+async function fileProfile() {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-content-files-')), path = join(directory, 'history.sqlite')
+  const bytes = Buffer.alloc(2 * fileLimits.chunkBytes + 137)
+  for (let offset = 0; offset < bytes.length; offset += 32) createHash('sha256').update(String(offset)).digest().copy(bytes, offset)
+  let history = await History.open(new FileStore(path), () => 'physical-files')
+  class ObservedFileStore extends FileStore {
+    reads = 0; bytes = 0
+    override async get(sequence: number, ref: string) {
+      const value = await super.get(sequence, ref)
+      this.reads++; this.bytes += value === undefined ? 0 : Buffer.byteLength(value)
+      return value
+    }
+  }
+  try {
+    const started = performance.now()
+    const file = await retainFile(value => history.retain(value), (async function* () {yield bytes})(),
+      {filename: 'original.bin', mediaType: 'application/octet-stream'})
+    const retainMs = performance.now() - started
+    await history.close()
+    const diskBytes = (await stat(path)).size, store = new ObservedFileStore(path)
+    history = await History.open(store, () => 'must-not-replace')
+    const reader = {get: (ref: string) => history.value(ref)}, coldStarted = performance.now()
+    const hash = createHash('sha256')
+    for await (const chunk of fileBytes(reader, file.manifest)) hash.update(chunk)
+    assert.equal(hash.digest('hex'), createHash('sha256').update(bytes).digest('hex'))
+    const coldReadMs = performance.now() - coldStarted, reads = store.reads, readBytes = store.bytes
+    const range = Buffer.concat(await Array.fromAsync(fileBytes(reader, file.manifest, fileLimits.chunkBytes + 15, 32)))
+    assert.deepEqual(range, bytes.subarray(fileLimits.chunkBytes + 15, fileLimits.chunkBytes + 47))
+    return {fileBytes: bytes.length, diskBytes, retainMs, coldReadMs, physicalReads: reads, physicalReadBytes: readBytes,
+      warmRangeAdditionalReads: store.reads - reads, exactBytes: true}
+  } finally {await history.close(); await rm(directory, {recursive: true, force: true})}
 }
 
 async function archive(path: string) {
@@ -214,11 +337,11 @@ async function archive(path: string) {
 }
 
 const [output, source] = process.argv.slice(2)
-if (!output) throw new Error('Usage: data-duplication-audit.ts <new-report.json> [read-only-history.bundle]')
-const report = {version: 1, at: new Date().toISOString(),
+if (!output) throw new Error('Usage: data-duplication-audit.ts <new-report.json> [--profile | read-only-history.bundle]')
+const report = source === '--profile' ? {version: 3, at: new Date().toISOString(), storage: await storageProfile(), services: await serviceCollections(), files: await fileProfile()} : {version: 3, at: new Date().toISOString(),
   identical: await identical(), fixedPublications: await publications(false), growingPublications: await publications(true),
   corpus: await corpus(), sharedDocuments: await documents(), flatObjectDocuments: await documents(true), files: await files(),
   documentExpansion: await expansion(),
   ...(source ? {archive: await archive(source)} : {})}
 await writeFile(output, JSON.stringify(report, null, 2) + '\n', {flag: 'wx', mode: 0o600})
-process.stdout.write(JSON.stringify({output, completed: true, witnesses: 8}) + '\n')
+process.stdout.write(JSON.stringify({output, completed: true}) + '\n')

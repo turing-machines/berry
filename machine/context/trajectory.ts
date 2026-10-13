@@ -1,6 +1,5 @@
 import {address, immutable} from '../memory/value.ts'
 import {isReference, type Reference} from '../memory/memory.ts'
-import {readDocument, retainDocument} from '../memory/document.ts'
 import type {ContentReader, ContentWriter} from '../memory/retained.ts'
 import {Context, type ContextState, type ContextTurn, type ContextSelection} from './context.ts'
 
@@ -43,7 +42,7 @@ export async function readTrajectory(root: Reference, memory: ContentReader, ful
     const node = await memory.get(cursor.$ref) as Exchange
     if (!node || node.index !== index || !isReference(node.turn)
       || node.previous !== null && !isReference(node.previous)) throw new Error('Invalid retained context exchange')
-    const original = await readDocument(node.turn, memory) as ContextTurn
+    const original = await memory.get(node.turn.$ref) as ContextTurn
     const turn = index <= trajectory.portableThrough ? {...original, replay: 'portable' as const} : original
     exchanges.set(index, {ref: cursor, turn})
     turns.push(turn)
@@ -52,13 +51,13 @@ export async function readTrajectory(root: Reference, memory: ContentReader, ful
   }
   if ((cursor?.$ref ?? null) !== (full ? null : trajectory.base?.$ref ?? null)) throw new Error('Context base is outside its captured trajectory')
   turns.reverse()
-  const {derivation, ...selection} = await readDocument(trajectory.selection, memory) as Selection
-  const references = await readDocument(trajectory.references, memory) as readonly Reference[]
-  const inheritedCalls = await readDocument(full ? trajectory.originCalls : trajectory.inheritedCalls, memory) as readonly string[]
+  const {derivation, ...selection} = await memory.get(trajectory.selection.$ref) as Selection
+  const references = await memory.get(trajectory.references.$ref) as readonly Reference[]
+  const inheritedCalls = await memory.get((full ? trajectory.originCalls : trajectory.inheritedCalls).$ref) as readonly string[]
   const context = new Context({turns, offset, selection: {start: trajectory.omitted, ...selection,
     ...(derivation ? {derivation: {source: derivation.source.$ref, calls: derivation.calls}} : {})},
     ...(trajectory.lastReportedUsage ? {lastReportedUsage: trajectory.lastReportedUsage} : {}),
-    references, ...(trajectory.reads ? {reads: await readDocument(trajectory.reads, memory) as NonNullable<ContextState['reads']>} : {}), inheritedCalls}).state
+    references, ...(trajectory.reads ? {reads: await memory.get(trajectory.reads.$ref) as NonNullable<ContextState['reads']>} : {}), inheritedCalls}).state
   return {root, trajectory, context, exchanges}
 }
 
@@ -79,7 +78,7 @@ export function retainTrajectory(state: ContextState, previous: TrajectoryView |
       if (turn !== prior.turn && address(original) !== address(before)) throw new Error('Completed context exchanges are immutable')
       continue
     }
-    const ref = memory.put({previous: head, index, turn: retainDocument(original, memory)})
+    const ref = memory.put({previous: head, index, turn: memory.put(original)})
     exchanges.set(index, {ref, turn})
     head = ref
   }
@@ -93,10 +92,10 @@ export function retainTrajectory(state: ContextState, previous: TrajectoryView |
   }
   const {start: omitted, derivation, ...selection} = context.selection
   const trajectory: Trajectory = immutable({head, base, length: context.length, omitted, portableThrough,
-    selection: retainDocument({...selection, ...(derivation ? {derivation: {source: {$ref: derivation.source}, calls: derivation.calls}} : {})}, memory),
+    selection: memory.put({...selection, ...(derivation ? {derivation: {source: {$ref: derivation.source}, calls: derivation.calls}} : {})}),
     ...(context.observation.last_reported_usage ? {lastReportedUsage: context.observation.last_reported_usage} : {}),
-    ...(context.reads.length ? {reads: retainDocument(context.reads, memory)} : {}),
-    references: retainDocument(context.references, memory), originCalls: saved?.originCalls ?? retainDocument(context.inheritedCalls, memory),
-    inheritedCalls: retainDocument([...inherited], memory)})
+    ...(context.reads.length ? {reads: memory.put(context.reads)} : {}),
+    references: memory.put(context.references), originCalls: saved?.originCalls ?? memory.put(context.inheritedCalls),
+    inheritedCalls: memory.put([...inherited])})
   return memory.put(trajectory)
 }

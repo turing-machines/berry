@@ -11,7 +11,6 @@ import {History} from '../../machine/history/history.ts'
 import {eventJson, type Event} from '../../machine/control/events.ts'
 import {address, encode, type Json} from '../../machine/memory/value.ts'
 import {Retained} from '../../machine/memory/retained.ts'
-import {retainDocument} from '../../machine/memory/document.ts'
 import {retainRequest} from '../../machine/models/request.ts'
 import {readTrajectory, retainTrajectory, type TrajectoryView} from '../../machine/context/trajectory.ts'
 import {Context} from '../../machine/context/context.ts'
@@ -52,8 +51,8 @@ for (let index = 0; index < turns; index++) {
   logicalRequestBytes += Buffer.byteLength(encode(request))
   const args = retainRequest(request, scope.memory)
   const contextRoot = retainTrajectory(context.state, view, scope.memory)
-  const state = {context: contextRoot, data: retainDocument({phase: 'generation', composition, pending: null,
-    summaryUntil: null, messages}, scope.memory)}
+  const state = {context: contextRoot, data: scope.memory.put({phase: 'generation', composition, pending: null,
+    summaryUntil: null, messages})}
   const callId = `call-${index}`, argsRef = address(args)
   const planned: Event = {type: 'execution.stepped', executionId: id, at: index * 6 + 2, state: address(state), consume: [], calls: [
     {id: callId, target: modelTarget, args: argsRef, childId: null, dispatched: false, outcome: null},
@@ -68,7 +67,7 @@ for (let index = 0; index < turns; index++) {
   if (context.length > 8) context = context.select({start: context.length - 8, summary: 'Earlier fixture exchanges remain in History.'}).portable()
   const completed = new Retained(reader.get, ref => history.has(ref), [contextRoot.$ref])
   const nextRoot = retainTrajectory(context.state, view, completed.memory)
-  const nextState = {context: nextRoot, data: retainDocument({phase: 'waiting', composition, pending: null, summaryUntil: null, messages: []}, completed.memory)}
+  const nextState = {context: nextRoot, data: completed.memory.put({phase: 'waiting', composition, pending: null, summaryUntil: null, messages: []})}
   await history.commit(history.revision, [eventJson({type: 'execution.stepped', executionId: id, at: index * 6 + 5,
     state: address(nextState), consume: [callId], calls: [], wait: true})], [...completed.values, nextState])
   await history.commit(history.revision, [eventJson({type: 'port.message', executionId: id, portId: id, at: index * 6 + 6,

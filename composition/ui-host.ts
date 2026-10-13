@@ -13,7 +13,7 @@ import { exportBundle, importBundle } from '../machine/memory/bundle.ts'
 import { Surfaces, UIRefusal, type Publication, type UIAction } from '../machine/ui/surfaces.ts'
 import { readSurface, type SurfaceReference } from '../machine/ui/content.ts'
 import { hasKeys, isObject } from '../utils/object.ts'
-import { buildContentResources, readContentResources, type ContentResourceData, type ContentResource } from '../machine/content-resources.ts'
+import { readContentResources, type ContentResourceData } from '../machine/content-resources.ts'
 import { htmlRenderer, type UIRenderer } from './ui-renderers.ts'
 import { Site } from '../server/site.ts'
 import { uiClient, uiContext } from '../server/ui-client.ts'
@@ -145,8 +145,7 @@ export class UIHost {
               if (!context || action?.access?.publication !== 'document' || args.source !== undefined && address(args.source) !== address(context.interaction.source)
                 || !context.publication.active) throw new UIRefusal('This action has no document authority for this source')
               if (context.publication.document.format === 'input') throw new UIRefusal('Input requests are immutable; publish a new question')
-              const memory=new Memory(), document=await this.#prepareDocument(args,memory,context.publication.actions,args.format===context.publication.document.format?this.#renderer(context.publication.document):this.#renderers.get(args.format))
-              await this.#retain(memory,document)
+              const document=await this.#prepareDocument(args,context.publication.actions,args.format===context.publication.document.format?this.#renderer(context.publication.document):this.#renderers.get(args.format))
               const previous = context.publication
               const result = await this.surfaces.publish(previous.owner, call.id, {...previous, document, title: args.title, fallback: args.fallback,
                 allowanceRevision: previous.allowanceRevision ?? previous.revision}, context.interaction.source, call.signal)
@@ -391,7 +390,7 @@ export class UIHost {
   #document(root: string, index: string, format = 'html'): Publication['document'] {
     const renderer = this.#renderers.get(format)
     if (!renderer) throw new UIRefusal(`UI renderer is unavailable: ${format}`)
-    return {format, content: {root: reference(root), index, ...(format === 'html' && renderer.version === 'html-v1' ? {} : {renderer: renderer.version})}}
+    return {format, content: {root: reference(root), index, renderer: renderer.version}}
   }
 
   async #retain(memory: Memory, value: Json) {
@@ -413,29 +412,28 @@ export class UIHost {
       return bindInterfaceActions(this.#machine,root,[{name:item.name,entry:item.entry,uses:item.uses,limits:item.limits,...(item.access?{access:item.access}:{})}],permissions)[0]!
     }) }catch(error){throw new UIRefusal(error instanceof Error?error.message:'Invalid UI actions')}
     if(actions.some(action=>action.access?.input) && !this.#machine.inspect(owner).target.port?.input)throw new UIRefusal('UI input access requires a publishing instance with an input port')
-    const document=await this.#prepareDocument(args,memory,actions,renderer)
+    const document=await this.#prepareDocument(args,actions,renderer)
     await this.#retain(memory,{document,actions})
     const instanceId=args.previous ? (await this.surfaces.resolve(args.previous)).instanceId : owner
     return this.surfaces.publish(owner,id,{title:args.title,fallback:args.fallback,document,actions,active:true,
       ...(instanceId?{instanceId}:{})},args.previous,signal)
   }
 
-  async #prepareDocument(input: DocumentInput, memory: Memory, actions:readonly UIAction[],renderer:UIRenderer|undefined): Promise<Publication['document']> {
+  async #prepareDocument(input: DocumentInput, actions:readonly UIAction[],renderer:UIRenderer|undefined): Promise<Publication['document']> {
     if(!renderer?.document || renderer.format!==input.format)throw new UIRefusal('UI renderer has no structured document contract: '+input.format)
     try {
       const index='ui://document/index'
       const resources:ContentResourceData[]=[{uri:index,mimeType:renderer.document.mimeType,
         blob:Buffer.from(renderer.document.encode(input.document),'utf8').toString('base64')}]
-      const retained=buildContentResources(memory,resources)
       const rendered=await renderer.prepare(resources,index)
       if(rendered.actions?.some(name=>!actions.some(action=>action.name===name)))throw new UIRefusal('UI document names an action that is not bound by its publisher')
-      return {format:input.format,content:{resources:reference(memory.put(retained as Json)),index,renderer:renderer.version}}
+      return {format:input.format,content:{source:reference(await this.#machine.retain(input.document)),renderer:renderer.version}}
     }catch(error){throw new UIRefusal(error instanceof Error?error.message:'Invalid UI document')}
   }
 
   #renderer(document:Publication['document']) {
     const value=document.content
-    return isObject(value)?this.#versions.get(document.format+':'+String(value.renderer ?? (document.format==='html'?'html-v1':''))):undefined
+    return isObject(value) && typeof value.renderer === 'string' ? this.#versions.get(document.format+':'+value.renderer) : undefined
   }
 
   async #observe(owner: string, {source, after = '', limit = 4}: {source?: SurfaceReference; after?: string; limit?: number}): Promise<Json> {
@@ -463,14 +461,18 @@ export class UIHost {
 
   async #resources(document: Publication['document']) {
     const value = document.content, renderer = this.#renderer(document)
-    const direct=isObject(value) && value.resources !== undefined, key=direct ? 'resources' : 'root'
-    if (!renderer || !isObject(value) || !hasKeys(value, [key, 'index', ...(value.renderer === undefined ? [] : ['renderer'])])
-      || !isReference(value[key]!) || typeof value.index !== 'string'
-      || (value.renderer ?? (document.format === 'html' ? 'html-v1' : undefined)) !== renderer.version) throw new UIRefusal('UI renderer contract is unavailable or changed')
-    const root=(value[key] as {$ref:string}).$ref
-    const graph = importBundle(await this.#machine.export(direct ? root : this.#installed(root).composition.$ref))
+    if (!renderer || !isObject(value) || value.renderer !== renderer.version) throw new UIRefusal('UI renderer contract is unavailable or changed')
+    if (hasKeys(value, ['renderer', 'source']) && isReference(value.source as Json) && renderer.document) {
+      const source = await this.#machine.value((value.source as {$ref: string}).$ref), index = 'ui://document/index'
+      const resources: readonly ContentResourceData[] = [{uri: index, mimeType: renderer.document.mimeType,
+        blob: Buffer.from(renderer.document.encode(source), 'utf8').toString('base64')}]
+      return {renderer, resources, index}
+    }
+    if (!hasKeys(value, ['index', 'renderer', 'root']) || !isReference(value.root as Json) || typeof value.index !== 'string') throw new UIRefusal('UI renderer contract is unavailable or changed')
+    const root=(value.root as {$ref:string}).$ref
+    const graph = importBundle(await this.#machine.export(this.#installed(root).composition.$ref))
     const read = (ref: string) => graph.memory.get(ref)
-    const resources=direct ? read(graph.root) as readonly ContentResource[] : this.#machine.installations.find(item => item.root === root)!.description.resources ?? []
+    const resources=this.#machine.installations.find(item => item.root === root)!.description.resources ?? []
     return {renderer, resources: readContentResources(read,resources), index: value.index}
   }
 

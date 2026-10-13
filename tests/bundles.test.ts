@@ -12,6 +12,7 @@ import { Memory, reference } from '../machine/memory/memory.ts'
 import { exportBundle, importBundle } from '../machine/memory/bundle.ts'
 import { address, encode } from '../machine/memory/value.ts'
 import { History } from '../machine/history/history.ts'
+import {createRecord} from '../machine/history/record.ts'
 import { Control } from '../machine/control/control.ts'
 import { Bindings } from '../machine/control/bindings.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
@@ -148,10 +149,12 @@ test('restoring dispatched work retains uncertainty and cannot repeat its extern
 
 test('SQLite restoration is atomic even if a later record insertion fails', async t => {
   const dir = directory(t), path = join(dir, 'atomic.sqlite'), store = new FileStore(path)
-  await assert.rejects(() => store.initialize([{ sequence: 0, record: 'first' },
+  t.after(() => store.close())
+  const origin = (sequence: number) => encode(createRecord({version: 1, machineId: 'atomic-restore', sequence, previous: null, events: [], values: []}, {}, () => false))
+  await assert.rejects(() => store.initialize([{ sequence: 0, record: origin(0) },
     { sequence: 1, record: null as unknown as string }]))
   assert.deepEqual(await Array.fromAsync(store.read()), [])
-  const record = JSON.stringify({ commit: { sequence: 8 } })
+  const record = origin(8)
   await store.initialize([{ sequence: 8, record }])
   await assert.rejects(() => store.initialize([{ sequence: 0, record: 'replacement' }]), /empty storage/)
   assert.deepEqual(await Array.fromAsync(store.read()), [record])
@@ -246,6 +249,8 @@ test('valid bytes with an unsupported root or invalid native definition cannot b
     const history = await History.open(new MemoryStore(), () => 'wrong-root')
     await assert.rejects(async () => openAssembly(new MemoryStore(), (await history.export()), [], {}, noNetwork), /not an assembly/)
     await history.close()
-    assert.throws(() => importBundle(new TextEncoder().encode(encode({ version: 1, root, values: [memory.get(root)] }))), /Unresolved/)
+    const missing = JSON.parse(new TextDecoder().decode(exportBundle(memory, root)))
+    missing.values = missing.values.slice(-1)
+    assert.throws(() => importBundle(new TextEncoder().encode(encode(missing))), /Unresolved|missing/)
   } finally { await installed.close() }
 })

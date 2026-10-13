@@ -20,7 +20,6 @@ import { generationFeedbackPolicy } from './retry.ts'
 import { ModelConstraintError } from '../machine/models/constraints.ts'
 import type { InstructionTemplate } from './template.ts'
 import type { TemplatePart } from '../utils/template.ts'
-import {readDocument, retainDocument} from '../machine/memory/document.ts'
 import type {ContentReader, ContentWriter} from '../machine/memory/retained.ts'
 import {reference, type Reference} from '../machine/memory/memory.ts'
 import {readTrajectory, retainTrajectory, type TrajectoryView} from '../machine/context/trajectory.ts'
@@ -151,7 +150,7 @@ export class ModelRoutine {
   async #read(value: Json, memory: ContentReader, full: boolean): Promise<{state: Json; trajectory?: TrajectoryView}> {
     if (value === null) return {state: null}
     const saved = value as {data: Reference; context?: Reference}
-    const data = await readDocument(saved.data, memory)
+    const data = await memory.get(saved.data.$ref)
     if (!saved.context) return {state: data}
     const trajectory = await readTrajectory(saved.context, memory, full)
     return {state: {...data as Record<string, Json>, context: trajectory.context, contextSource: saved.context.$ref}, trajectory}
@@ -160,7 +159,7 @@ export class ModelRoutine {
   #write(value: Json, previous: TrajectoryView | undefined, memory: ContentWriter): Json {
     if (value === null) return null
     const {context, contextSource, ...data} = value as State
-    return {data: retainDocument(data, memory), ...(context ? {context: retainTrajectory(context, previous, memory)} : {})}
+    return {data: memory.put(data), ...(context ? {context: retainTrajectory(context, previous, memory)} : {})}
   }
 
   #describeState(state: Json): ModelState {

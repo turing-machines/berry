@@ -1,13 +1,15 @@
 import fs from 'node:fs'
 import {syncBuiltinESMExports} from 'node:module'
 import {SqliteStore} from '../../adapters/stores/sqlite.ts'
-import {address,encode} from '../../machine/memory/value.ts'
+import {encode} from '../../machine/memory/value.ts'
+import {createRecord} from '../../machine/history/record.ts'
+import type {Commit} from '../../machine/history/store.ts'
 
 const [mode,path]=process.argv.slice(2)
 if(!path)throw Error('Missing isolated storage path')
 const store=new SqliteStore(path)
 const sequence=store.boundaries().at(-1)!.sequence+1
-const commit={version:1,machineId:'reset-storage',sequence,previous:null,events:[],values:[]}
+const commit={version:1,machineId:'reset-storage',sequence,previous:null,events:[],values:[]} satisfies Commit
 const pause=()=>{
  fs.writeSync(1,'checkpoint\n')
  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,30000)
@@ -25,5 +27,5 @@ fs.renameSync=(...args:Parameters<typeof fs.renameSync>)=>{
  if(mode==='after-publish'&&args[0]===path+'.reset-new')pause()
 }
 syncBuiltinESMExports()
-store.reset(sequence,encode({commit,hash:address(commit),values:{}}))
+store.reset(sequence,encode(createRecord(commit,{},()=>false)))
 store.close()

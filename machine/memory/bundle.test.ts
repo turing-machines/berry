@@ -48,7 +48,7 @@ test('bundle admission rejects corruption, missing content, extras, duplicates a
   const bundle = exportBundle(memory, root)
   const value = JSON.parse(new TextDecoder().decode(bundle)) as { version: number; root: string; values: Json[] }
   for (const invalid of [
-    { ...value, version: 2 }, { ...value, root: address('absent') }, { ...value, unknown: true },
+    { ...value, version: 1 }, { ...value, root: address('absent') }, { ...value, unknown: true },
     { ...value, values: value.values.slice(1) }, { ...value, values: ['modified', value.values[1]!] },
     { ...value, values: [...value.values, 'unreachable'] }, { ...value, values: [...value.values, value.values[0]!] },
     { ...value, values: [...value.values].reverse() }, { ...value, values: [] },
@@ -83,7 +83,10 @@ test('streaming preserves canonical UTF-8 bytes and stops traversing when its bu
   const memory = new ObservedMemory()
   const leaf = memory.put({ text: 'Document: 🫐 漢字\n\"quoted\"', zero: -0 })
   const root = memory.put({ asset: reference(leaf) })
-  const expected = bytes({ root, values: [memory.get(leaf), memory.get(root)], version: 1 })
+  const expected = bytes({root, values: [leaf, root].map(ref => {
+    const value = memory.get(ref), block = {kind: 'value', value}
+    return {ref, root: reference(address(block)), bytes: Buffer.byteLength(encode(value)), blocks: [block]}
+  }), version: 2})
   const allowance = { bytes: expected.byteLength, values: 2 }
   assert.deepEqual(Buffer.concat([...streamBundle(memory, root, allowance)]), Buffer.from(expected))
   assert.deepEqual(exportBundle(memory, root, allowance), expected)
@@ -101,16 +104,19 @@ test('streaming preserves canonical UTF-8 bytes and stops traversing when its bu
 
 test('incremental bundle admission owns incomplete Buffer fragments after each write', () => {
   const memory = new Memory(), value = {text: 'Retained 🫐 evidence'}, root = memory.put(value)
-  const bundle = exportBundle(memory, root), reader = new BundleReader(), received: Json[] = []
+  const bundle = exportBundle(memory, root), reader = new BundleReader(), received: ReturnType<BundleReader['write']>[number][] = []
   const transport = Buffer.alloc(7)
   for (let offset = 0; offset < bundle.length; offset += transport.length) {
     const chunk = bundle.subarray(offset, offset + transport.length)
     transport.set(chunk)
-    received.push(...reader.write(transport.subarray(0, chunk.length)).map(item => item.value))
+    received.push(...reader.write(transport.subarray(0, chunk.length)))
     transport.fill(0)
   }
   assert.equal(reader.finish(), root)
-  assert.deepEqual(received, [value])
+  const restored = new Memory()
+  restored.admitPacked(new Map(received.map(item => [item.ref, item.stored])),
+    new Map(received.flatMap(item => item.blocks.map(block => [block.ref, block.value] as const))))
+  assert.deepEqual(restored.get(root), value)
 })
 
 test('incremental bundle admission preserves byte boundaries and refuses invalid closure or trailing data', () => {
@@ -119,13 +125,39 @@ test('incremental bundle admission preserves byte boundaries and refuses invalid
   const root = memory.put({child: reference(leaf)})
   const bundle = exportBundle(memory, root)
   for (const size of [1, 2, 7, 64, bundle.length]) {
-    const reader = new BundleReader({bytes: bundle.length, values: 2}), received: Json[] = []
-    for (let i = 0; i < bundle.length; i += size) received.push(...reader.write(bundle.subarray(i, i + size)).map(item => item.value))
+    const reader = new BundleReader({bytes: bundle.length, values: 2}), received: ReturnType<BundleReader['write']>[number][] = []
+    for (let i = 0; i < bundle.length; i += size) received.push(...reader.write(bundle.subarray(i, i + size)))
     assert.equal(reader.finish(), root)
-    assert.deepEqual(received, [memory.get(leaf), memory.get(root)])
+    const restored = new Memory()
+    restored.admitPacked(new Map(received.map(item => [item.ref, item.stored])),
+      new Map(received.flatMap(item => item.blocks.map(block => [block.ref, block.value] as const))))
+    assert.deepEqual([restored.get(leaf), restored.get(root)], [memory.get(leaf), memory.get(root)])
   }
   for (const source of [bundle.slice(0, -1), Buffer.concat([bundle, Buffer.from(' ')]),
     bytes({root, values: [memory.get(root), memory.get(leaf)], version: 1})]) {
     assert.throws(() => {const reader = new BundleReader(); for (const byte of source) reader.write(Uint8Array.of(byte)); reader.finish()})
   }
+})
+
+test('packed archives share unchanged data, preserve every revision and bound expansion work', () => {
+  class ObservedMemory extends Memory {
+    reads = 0
+    override get(ref: string): Json {this.reads++; return super.get(ref)}
+  }
+  const memory = new ObservedMemory(), snapshots: string[] = []
+  const text = Array.from({length: 4096}, (_, n) => `retained-${n.toString(36)}\n`).join('')
+  for (let revision = 0; revision < 256; revision++) snapshots.push(memory.put({text, revision}))
+  const root = memory.put(snapshots.map(reference)), packed = exportBundle(memory, root)
+  assert.equal(memory.reads, 0, 'Export reads stored pages without materializing logical snapshots')
+  assert.ok(packed.length < Buffer.byteLength(text) * 12, `Archive repeated the fixed payload: ${packed.length}`)
+  const restored = importBundle(packed)
+  for (const revision of [0, 127, 255]) assert.deepEqual(restored.memory.get(snapshots[revision]!), {text, revision})
+  assert.deepEqual(exportBundle(restored.memory, root), packed)
+  assert.throws(() => importBundle(packed, {bytes: packed.length, values: 257, expandedBytes: text.length}), /expanded byte limit/)
+  // Even with a valid physical graph and unchanged framing, admission must
+  // verify logical identity before any value can become visible.
+  const single = new Memory(), ref = single.put({text})
+  const forged = JSON.parse(new TextDecoder().decode(exportBundle(single, ref)))
+  forged.root = forged.values[0].ref = address('forged address')
+  assert.throws(() => importBundle(bytes(forged)), /Invalid immutable value/)
 })

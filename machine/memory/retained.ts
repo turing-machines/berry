@@ -1,5 +1,5 @@
 import {address, immutable, type Json} from './value.ts'
-import {reference, references, type Reference} from './memory.ts'
+import {reference, references, type Reference} from './reference.ts'
 
 export type ContentReader = Readonly<{get(ref: string): Promise<Json>}>
 export type ContentWriter = ContentReader & Readonly<{put(value: Json): Reference}>

@@ -61,9 +61,10 @@ test('a shared nested model receives the current branch grants with directly cal
 })
 
 test('an unsupported retained reader refuses its program without preventing machine restoration or explicit source replacement', async t => {
-  // Real accepted History produced by the predecessor desktop 05b2d9da….
+  // Real accepted History produced by the predecessor desktop 05b2d9da…,
+  // repacked without changing any logical value or original commit identity.
   // No compatibility compiler or rewritten original program participates.
-  const bundle = await readFile(new URL('./fixtures/retained-tool-reader.bundle', import.meta.url))
+  const bundle = await readFile(new URL('./fixtures/retained-tool-reader.packed.bundle', import.meta.url))
   const code = new JavaScript()
   const binding: Binding = {id: 'sample.read', version: 'fixture-read', tool: {
     definition: {name: 'read', description: 'Read controlled fixture text'},

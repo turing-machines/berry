@@ -95,8 +95,8 @@ test('an existing agent publishes interactive UI and durable Tool actions withou
   assert.equal((await f.ui.surfaces.accept(source,'save',{key:'notes',version:0,value:['Kept']},'save-once')).executionId,save.executionId)
   assert.equal(f.machine.installations.length,0)
   const retained=await f.ui.surfaces.resolve(source)
-  const closure=importBundle(await f.machine.export((retained.document.content as {resources:{$ref:string}}).resources.$ref))
-  assert.ok(Array.isArray(closure.memory.get(closure.root)))
+  const closure=importBundle(await f.machine.export((retained.document.content as {source:{$ref:string}}).source.$ref))
+  assert.deepEqual(closure.memory.get(closure.root),config.document)
 })
 
 test('UI publication cannot turn document content into capability grants or widen an existing instance',async t=>{
