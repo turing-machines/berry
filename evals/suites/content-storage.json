@@ -82,6 +82,12 @@
     },
     {
       "scenario": "evals/scenarios/gen-ui-actions.ts"
+    },
+    {
+      "scenario": "evals/scenarios/client-navigation.ts"
+    },
+    {
+      "scenario": "evals/scenarios/mcp-connections.ts"
     }
   ]
 }
