@@ -172,7 +172,7 @@ export function Surface({api, source, identity, onInstance, onOpen, autoOpen, on
     {!viewport && !inline && !input && !value?.url && <Text style={{color: color.ink, fontWeight: '600'}}>{value?.title ?? 'Published interface'}</Text>}
     {!viewport && !inline && !input && !value?.url && !!value?.fallback && <Text selectable style={{color: color.secondary}}>{value.fallback}</Text>}
     {!inline && !input && value?.instanceId && onInstance && <Button label="Open attached agent instance" icon="chatbubble-ellipses-outline" onPress={() => onInstance(value.instanceId!)} />}
-    {input && value?.current && !inputResponse && !opened && <Button label="Answer question" icon="open-outline" onPress={() => setOpened(true)} />}
+    {input && value?.current && !inactive && !inputResponse && !opened && <Button label="Answer question" icon="open-outline" onPress={() => setOpened(true)} />}
     {value?.inputRequest && <View style={inline?{paddingHorizontal:14,paddingVertical:12,borderRadius:18,borderBottomLeftRadius:5,backgroundColor:color.bubbleIn}:undefined}><InputRequestView request={value.inputRequest} answer={value.inputResponse?.answer}
       disabled={!opened || inactive || !outbox || pending.length>0}
       submit={async answer=>{
