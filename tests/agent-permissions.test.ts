@@ -6,6 +6,24 @@ import {agentId} from '../machine/agents.ts'
 import {address} from '../machine/memory/value.ts'
 import {agentPermissionsFixture, initialPermissions, permittedTools} from './fixtures/agent-permissions.ts'
 
+test('retained name grants keep catalog presentation without acquiring executable bindings', async t => {
+  const f = await agentPermissionsFixture(undefined, undefined, undefined, undefined, 1)
+  t.after(() => f.close())
+  const callback = 'machine.ui.update'
+  const installed = f.machine.installations.find(item => item.root === f.root)!.installation
+  assert.ok(installed.permissions.includes(callback))
+  assert.ok(!installed.bindings.some(target => target.id === callback))
+  const settings = await f.agents.settings(f.id)
+  const choice = settings.choices.find(item => item.id === callback)!
+  assert.deepEqual(choice.presentation, {category: 'internal', group: 'machine.ui', kind: 'tool'})
+  assert.equal(choice.available, false)
+  assert.equal(choice.selected, undefined)
+  assert.equal(choice.applied, undefined)
+  assert.deepEqual(settings.permissions, installed.permissions)
+  assert.equal(f.requests.length, 0)
+  assert.deepEqual(f.effects, [])
+})
+
 test('one agent selection governs existing and future instances, independent agents and immutable accepted history', async t => {
   const f = await agentPermissionsFixture()
   const host = new Host(f.machine, {limits: f.limits, token: 'agent-wide-permissions-controlled-owner-token'}, f.clock)

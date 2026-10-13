@@ -1,6 +1,7 @@
 {
   "description": "Centered conversation column, assistant card alignment and shared responsive Tool access: landscape desktop dialog, one to three columns, search, selection and scrolling. Controlled local providers only.",
   "tests": [
+    "tests/agent-permissions.test.ts",
     "tests/conversation-access.test.ts",
     "tests/ui-catalog-actions.test.ts",
     "tests/ui-catalog-retention.test.ts"
