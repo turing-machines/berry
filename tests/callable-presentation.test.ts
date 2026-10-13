@@ -8,7 +8,7 @@ test('catalog filters expose retained platform, provider and model owners withou
   t.after(() => f.close())
   const before = f.machine.revision
   const settings = await f.agents.settings(f.id)
-  assert.equal(settings.choices.find(item => item.id === initialPermissions[1])?.presentation?.category, 'platform')
+  assert.equal(settings.choices.find(item => item.id === initialPermissions.find(id => id !== 'openrouter-haiku'))?.presentation?.category, 'platform')
   assert.equal(settings.choices.find(item => item.id === 'higgsfield.mcp')?.presentation?.category, 'components')
   assert.equal(settings.choices.find(item => item.id === 'openrouter-haiku')?.presentation?.category, 'models')
   assert.equal(f.machine.revision, before)
