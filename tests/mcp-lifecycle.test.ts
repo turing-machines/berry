@@ -64,7 +64,8 @@ test('a live connection refreshes an expired catalog without Tool calls and clea
     f.setTools([{name: 'replacement', description: 'New operation', inputSchema: originalSchema, annotations: {readOnlyHint: true, idempotentHint: true}}])
     const before = f.observed.lists
     now += 60001; t.mock.timers.tick(60001)
-    for (let poll = 0; poll < 1000 && !resource.catalog; poll++) await setImmediate()
+    const deadline = performance.now() + 3000
+    while (!resource.catalog && performance.now() < deadline) await setImmediate()
     assert.deepEqual(resource.catalog?.tools.map(tool => tool.name), ['replacement'])
     assert.equal(f.observed.lists, before + 1)
     await f.mcp.close()

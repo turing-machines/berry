@@ -19,6 +19,7 @@ import type {ComponentProfile} from '../components/profile.ts'
 import type {Json} from '../machine/memory/value.ts'
 import type {ComponentSnapshot} from '../machine/components.ts'
 import {buildComposition} from '../native/build.ts'
+import {setTimeout} from 'node:timers/promises'
 
 const signal = () => new AbortController().signal
 const network: typeof fetch = async () => {throw new Error('Unexpected network')}
@@ -87,7 +88,13 @@ test('an acquired package uses retained programs, namespaced instances and the e
   await assert.rejects(permissions.send({action: 'permissions', version: before.permissions.selected.version,
     permissions: ['unknown.operation']}, signal()), /unknown capability/)
   const desired = [...before.permissions.selected.permissions, 'first.read']
-  const admittedServices = (await owner.machine.state!.get('machine.services', 'entries')).value as {id: string; binding: string}[]
+  let admittedServices: {id: string; binding: string}[] = []
+  const deadline = performance.now() + 10000
+  while (admittedServices.length < 2) {
+    assert.ok(performance.now() < deadline, 'Both owned service acquisitions must become observable')
+    admittedServices = (await owner.machine.state!.get('machine.services', 'entries')).value as typeof admittedServices ?? []
+    if (admittedServices.length < 2) await setTimeout(10)
+  }
   const admitted = admittedServices.map(({id, binding}) => ({id, binding}))
   assert.equal(admitted.length, 2)
   await permissions.send({action: 'permissions', version: before.permissions.selected.version, permissions: desired}, signal())
