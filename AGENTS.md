@@ -1,3 +1,32 @@
+Hosting recovery delivery (2026-10-14): Services owns restore intent and fresh
+incarnations; drivers return acquired resources or positive termination evidence.
+The recoverable boolean is removed. Computer captures local host/kernel boot
+identity before dispatch; missing/same-boot/remote evidence remains uncertain.
+Unknown journals never become acquired service handles. Static serving and process
+servers share a lifetime-bound HTTP endpoint contract, independently of their UI.
+Tunnels remain optional Components; no Cloud/public/LAN ingress is claimed.
+Main change a5365b21; final delivery source f2cee66b / capture 18b2701f passes both
+typechecks, 590-file architecture, 119 selected checks with one skip and three
+actual Windows journeys. Main focused regression passes 51 checks. A separate live
+Grok case passes static and process/API authoring, browser actions and persistent
+state through restart; two attempts cost USD 0.119286 estimated, none outstanding.
+Actual rebuilt desktop 2bafdcfeb18dbadf10dba1a519698df9ae024156a867cbe3f72c496ea96f558b
+is installed and verified after restart in C:\Berry (desktop 14616/runtime 31156).
+Twelve manifest entries differ from intervening content-storage 3781b07c; none are
+removed. Preserve its storage format, concrete Tool names and all concurrent fixes.
+Original Cairn rain is explicitly reconciled once with the user-reported reboot,
+then resumed as the same service/instance/configuration, incarnation 1. It serves
+the unchanged original HTML with HTTP 200 and reattaches after backend shutdown.
+No old boot identity or successful prior effect is invented. All 4,173 original
+values, History prefix 28740, eleven preparations, 208 Targets, three instances,
+105/95/46 permissions, configuration, installations, custody, website files and
+exact Usage are preserved; final History 28747 has 4,183 values. No Reset, source
+selection or paid production call. Original fixture, live browser-cache, legacy
+recovery and observer failures remain evidence. No physical OS reboot, full-suite
+or universal model-quality pass is claimed. Evidence:
+artifacts/hosting-architecture-2026-10-14/verified.json and preservation.json;
+architecture/research and remaining ingress scope: docs/WEB_RUNTIME.md.
+
 Content storage delivery (2026-10-14): History, Memory, bundles and resident
 Control outcomes use shared bounded physical pages with unchanged logical hashes.
 SQLite schema 2 and bundle v2 replace the old formats; Cloud retains binary pages
