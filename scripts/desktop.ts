@@ -37,8 +37,8 @@ const nativePath = (path: string) => {
 if (!windows) {
   // Windows owns filesystem verification and replacement. Never hash the
   // Windows payload through WSL or verify it once per orchestration process.
-  const installedNode = '/mnt/c/Berry/resources/runtime/node/node.exe'
-  run(existsSync(installedNode) ? installedNode : join(source, 'resources/runtime/node/node.exe'), [nativePath(fileURLToPath(import.meta.url)), '--source', nativePath(source),
+  // The updater must survive stopping the target installation and replacing Node.
+  run(join(source, 'resources/runtime/node/node.exe'), [nativePath(fileURLToPath(import.meta.url)), '--source', nativePath(source),
     ...(expectedInstalled ? ['--expected-installed', expectedInstalled] : [])])
   process.exit(0)
 }
