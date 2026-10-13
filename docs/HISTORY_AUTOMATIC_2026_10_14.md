@@ -72,3 +72,28 @@ model usage are recorded in `artifacts/history-recall/automatic-verified.json`.
 The earlier explicit report and all failed/superseded candidates remain evidence
 at their own revisions. No full-platform or native-process-stability claim is made.
 Production delivery status is recorded separately from build/test success.
+
+Final product source is `b5fda60803269249fe2b647b21a177df765399d7`, captured as
+`fbef3ea0fb1b92ddc9d23d63b8e02960ab88a8b5cb54d9f323cf4f33df8599b1`.
+The actual rebuilt Windows distribution is
+`sha256:038ebf9f1fb8919012fd9ad987db5671955782e2018d83eba758fe9791754012`.
+All 33 changed product inputs match both that capture and the packaged runtime.
+Both typechecks, the 593-file architecture check and 73 selected tests pass.
+
+`automatic-qualification-3` passes both actual desktop journeys, then retains
+an isolated Recall worker exit 139 without a report. Canonical
+`automatic-qualification-4` resumes the same source and artifact, reuses only
+verified passing receipts and passes the remaining Recall scenario. This is a
+successful resumed qualification, not a clean original cohort or crash repair.
+
+`automatic-live-2` passes on the final artifact with four real Home requests,
+zero publication calls, the original instance and USD 0.104770 estimated usage.
+Both automatic live trials together use eight requests and USD 0.240604 estimated,
+with zero pending, outstanding, unknown or unpriced usage. The final screenshot
+was inspected: Home reports the verified original and the dock visibly contains
+the new response from that same conversation. The first live trial's earlier
+artifact is superseded and does not qualify the narrowed-authority repair.
+
+The work is committed in `work/history-retrieval-20261014`. These are isolated
+builds and profiles. This task has not merged the change into main or replaced
+the user's installation, profiles, configuration, grants or credentials.
