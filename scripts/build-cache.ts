@@ -1,4 +1,5 @@
 import {createHash, randomUUID} from 'node:crypto'
+import {execFileSync} from 'node:child_process'
 import {closeSync, constants, lstatSync, openSync, readFileSync, readlinkSync, readSync, readdirSync, realpathSync, statSync, existsSync} from 'node:fs'
 import {cp, mkdir, mkdtemp, readFile, rename, rm, writeFile} from 'node:fs/promises'
 import {dirname, isAbsolute, join, relative, resolve} from 'node:path'
@@ -47,6 +48,16 @@ export function buildEnvironment(): string {
   return JSON.stringify(Object.entries(process.env).filter(([name]) => /^(NODE_OPTIONS|NODE_ENV|BABEL_ENV|CI|EXPO_|METRO_|BERRY_WEBRTC_NATIVE_ARCHIVE)/.test(name)).sort())
 }
 
+// Worktrees share receipts through Git's common directory. Output ownership and
+// writer exclusion remain local; non-Git fixtures retain a private cache.
+export function buildCacheDirectory(root: string): string {
+  if (process.env.BERRY_BUILD_CACHE) return resolve(process.env.BERRY_BUILD_CACHE)
+  try {
+    const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim()
+    return join(common, 'berry-build-cache')
+  } catch {return join(resolve(root), '.build-cache')}
+}
+
 // Borrow only a complete matching output closure. Copy-on-write (or ordinary
 // copies) keeps captures independent; hardlinks would let a build edit its donor.
 async function restoreOutputs(root: string, previous: {root: string; paths: string[]; output: string}): Promise<boolean> {
@@ -81,7 +92,7 @@ async function restoreOutputs(root: string, previous: {root: string; paths: stri
 // Edited existing outputs rebuild. Failed work never certifies a new result.
 export async function cachedBuild(options: {name: string; root?: string; inputs: () => string;
   outputs: () => readonly string[]; build: () => void | Promise<void>}): Promise<{reused: boolean; elapsedMs: number; input: string; output: string; restoredFrom?: string}> {
-  const root = resolve(options.root ?? process.cwd()), cache = resolve(process.env.BERRY_BUILD_CACHE ?? join(root, '.build-cache'))
+  const root = resolve(options.root ?? process.cwd()), cache = buildCacheDirectory(root)
   if (!/^[a-z0-9-]+$/.test(options.name)) throw new Error('Invalid build stage')
   await mkdir(cache, {recursive: true})
   // Writers share an output tree, not the receipt cache. An isolated test or
@@ -115,13 +126,18 @@ export async function cachedBuild(options: {name: string; root?: string; inputs:
         console.log(JSON.stringify({build: options.name, ...result})); return result
       }
     }
-    if (previous?.input === input && typeof previous.root === 'string' && paths.length
-      && JSON.stringify(previous.paths) === JSON.stringify(paths) && paths.some(path => !existsSync(resolve(root, path)))
+    if (previous?.input === input && typeof previous.root === 'string' && paths.length && Array.isArray(previous.paths)
+      && paths.every(path => previous.paths.includes(path)) && paths.some(path => !existsSync(resolve(root, path)))
       && await restoreOutputs(root, previous)) {
-      if (identity() !== input) throw new Error('Build inputs changed during ' + options.name + '; restored result was not cached')
-      const result = {reused: true, elapsedMs: Date.now() - started, input, output: previous.output as string, restoredFrom: previous.root as string}
-      await publish(result, paths)
-      console.log(JSON.stringify({build: options.name, ...result})); return result
+      // Some owners discover content-addressed filenames from generated outputs.
+      // Re-evaluate their closure after restoring it, before certifying a hit.
+      const restored = options.outputs()
+      if (JSON.stringify(restored) === JSON.stringify(previous.paths)) {
+        if (identity() !== input) throw new Error('Build inputs changed during ' + options.name + '; restored result was not cached')
+        const result = {reused: true, elapsedMs: Date.now() - started, input, output: previous.output as string, restoredFrom: previous.root as string}
+        await publish(result, restored)
+        console.log(JSON.stringify({build: options.name, ...result})); return result
+      }
     }
     console.log(JSON.stringify({build: options.name, status: 'building'}))
     await options.build()

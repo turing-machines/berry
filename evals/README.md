@@ -101,8 +101,10 @@ when invoked directly; there is no separate uncached UI entrypoint. Expo and
 Electron Builder are implementation tools invoked by their build owners.
 
 Local `ui:build`, `client:build` and `desktop:build` share bounded stage receipts
-in `.build-cache` (at most eight small input-keyed receipts per stage;
-`BERRY_BUILD_CACHE` may select a shared receipt directory). Different working
+in Git's common directory (`berry-build-cache`, at most eight small input-keyed
+receipts per stage). Linked worktrees share it automatically. `BERRY_BUILD_CACHE`
+may select an explicit directory; non-Git subjects use their own `.build-cache`.
+Qualifications pass their initiating repository's cache to isolated captures. Different working
 copies no longer overwrite each other's sole stage receipt. Each receipt
 identifies its last output owner. A fresh capture
 with missing outputs restores a complete matching output closure using independent
@@ -117,6 +119,8 @@ its receipt by a unique temporary file. The UI compiler test uses the normal sou
 capture and its own receipt cache, without a second hand-maintained dependency list.
 Timestamps are never an identity. Missing outputs restore only when their complete
 verified closure is available; otherwise their owner rebuilds.
+Owners that discover content-addressed filenames re-evaluate their output list
+after restoration; a hit requires the complete original closure to match.
 Dependencies are the existing lockfile-installed closure: direct edits inside
 `node_modules` are unsupported; reinstall through its package manager. Receipts
 are disposable, not test evidence. Each stage emits elapsed time and `reused`.

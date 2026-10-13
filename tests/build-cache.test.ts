@@ -1,9 +1,11 @@
 import {test} from 'node:test'
+import {execFileSync} from 'node:child_process'
+import {readdirSync} from 'node:fs'
 import assert from 'node:assert/strict'
 import {mkdtemp, mkdir, readFile, readdir, readlink, writeFile, rm, stat, symlink, utimes} from 'node:fs/promises'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
-import {cachedBuild, fingerprint} from '../scripts/build-cache.ts'
+import {buildCacheDirectory, cachedBuild, fingerprint} from '../scripts/build-cache.ts'
 
 test('build receipts reuse content, invalidate changed/missing outputs, and never use timestamps as identity', async t => {
   const root = await mkdtemp(join(tmpdir(), 'berry-build-cache-'))
@@ -133,4 +135,31 @@ test('restoring missing outputs verifies existing siblings before replacing them
     throw new Error('Required rebuild failed')
   }}), /Required rebuild failed/)
   assert.equal(await readFile(join(edited, 'one'), 'utf8'), 'locally changed', 'A cache miss cannot overwrite an existing edited output')
+})
+
+test('new Git worktrees share verified receipts by default, including discovered output names', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-build-worktrees-'))
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const prior = process.env.BERRY_BUILD_CACHE
+  delete process.env.BERRY_BUILD_CACHE
+  t.after(() => {if (prior !== undefined) process.env.BERRY_BUILD_CACHE = prior})
+  const root = join(directory, 'main'), first = join(directory, 'first'), second = join(directory, 'second')
+  await mkdir(root)
+  const git = (...args: string[]) => execFileSync('git', args, {cwd: root, stdio: 'pipe'})
+  git('init', '-q'); await writeFile(join(root, 'source'), 'unchanged'); git('add', 'source')
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture')
+  git('worktree', 'add', '--detach', first); git('worktree', 'add', '--detach', second)
+  let builds = 0
+  const run = (root: string) => cachedBuild({name: 'discovered', root,
+    inputs: () => fingerprint(root, ['source']),
+    outputs: () => ['manifest', ...readdirSync(root).filter(name => name.startsWith('asset-')).sort()],
+    async build() {builds++; await writeFile(join(root, 'manifest'), 'asset-123'); await writeFile(join(root, 'asset-123'), 'compiled')}})
+  assert.equal(buildCacheDirectory(first), buildCacheDirectory(second))
+  assert.equal((await run(first)).reused, false)
+  const result = await run(second)
+  assert.equal(result.reused, true); assert.equal(result.restoredFrom, first)
+  assert.equal(builds, 1, 'A new worktree never compiles matching verified outputs again')
+  assert.equal(await readFile(join(second, 'asset-123'), 'utf8'), 'compiled')
+  process.env.BERRY_BUILD_CACHE = join(directory, 'explicit')
+  assert.equal(buildCacheDirectory(second), process.env.BERRY_BUILD_CACHE, 'An explicit isolated cache remains authoritative')
 })
