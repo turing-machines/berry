@@ -130,16 +130,16 @@ function allowed(from: string, to: string): boolean {
     || from.startsWith('components/web/') && ['htmlparser2', 'html-to-text'].includes(to)
     || from.startsWith('components/mcp/') && ['components/computer/contract.ts'].includes(to)
     || from.startsWith('components/acp/') && ['components/computer/contract.ts', '@agentclientprotocol/sdk'].includes(to)
-    || from.startsWith('components/mcp/') && to.startsWith('@modelcontextprotocol/sdk/')
+    || from.startsWith('components/mcp/') && ['@modelcontextprotocol/client', '@modelcontextprotocol/core'].includes(to)
     || from === 'components/computer/pty.ts' && ['node-pty', '@xterm/headless', '@xterm/addon-serialize'].includes(to)
     || from.startsWith('components/browser/') && (['@playwright/mcp', 'playwright-core'].includes(to) || to.startsWith('@modelcontextprotocol/sdk/'))
     || (to.startsWith('machine/') && !['machine/machine.ts', 'machine/control/control.ts', 'machine/control/execution.ts', 'machine/history/history.ts'].includes(to))
   if (from.startsWith('adapters/')) return to.startsWith('node:') || to.startsWith('adapters/')
-    || from === 'adapters/oauth/client.ts' && ['@modelcontextprotocol/sdk/client/auth.js', '@modelcontextprotocol/sdk/shared/auth.js'].includes(to)
+    || from === 'adapters/oauth/client.ts' && ['@modelcontextprotocol/client', '@modelcontextprotocol/core'].includes(to)
     || from === 'adapters/packages/archive.ts' && to === 'yauzl'
     || from.startsWith('adapters/code/') && to === 'quickjs-emscripten'
     || from.startsWith('adapters/mcp-app/') && to === '@modelcontextprotocol/sdk/types.js'
-    || from.startsWith('adapters/mcp/') && to.startsWith('@modelcontextprotocol/sdk/')
+    || from.startsWith('adapters/mcp/') && ['@modelcontextprotocol/client', '@modelcontextprotocol/core', '@modelcontextprotocol/server', '@modelcontextprotocol/server/stdio', '@modelcontextprotocol/node'].includes(to)
     || from.startsWith('adapters/ag-ui/') && to === '@ag-ui/core/schemas'
     || (from.startsWith('adapters/a2ui/') || from.startsWith('adapters/json-render/')) && ['ajv/dist/2020.js', 'ajv-formats/dist/formats.js'].includes(to)
     || (to.startsWith('machine/') && !['machine/machine.ts', 'machine/control/control.ts', 'machine/control/execution.ts', 'machine/history/history.ts'].includes(to))
