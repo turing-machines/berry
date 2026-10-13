@@ -7,7 +7,7 @@ import resetPresentation from './reset-presentation.ts'
 
 export default async function run(session: DesktopSession) {
   await session.connectLocal()
-  const runtime = join(dirname(session.app.process().spawnfile), 'resources/runtime/host')
+  const runtime = join(dirname(await session.app.evaluate(() => process.execPath)), 'resources/runtime/host')
   const {HostComputerResource} = await import(pathToFileURL(join(runtime, 'components/computer/host-resource.ts')).href) as typeof import('../../components/computer/host-resource.ts')
   const {openHost, hostPath, wslDistributions} = await import(pathToFileURL(join(runtime, 'components/computer/host-location.ts')).href) as typeof import('../../components/computer/host-location.ts')
   const distribution = (await wslDistributions(session.signal))[0]

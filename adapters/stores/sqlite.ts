@@ -91,7 +91,10 @@ export class SqliteStore {
       if (!row) return undefined
       if (!(row['record'] instanceof Uint8Array)) throw new Error('Invalid stored record')
       record = row['record']
-      this.#reading = record.byteLength <= 8 * 1024 * 1024 ? {sequence, record} : undefined
+      // A configuration admission can fill the ordinary 64 MiB bundle
+      // allowance even with zero messages. A value-cache-sized window would
+      // repeatedly parse precisely those large, packed configuration commits.
+      this.#reading = record.byteLength <= 64 * 1024 * 1024 ? {sequence, record} : undefined
     }
     // -> preserves JSON null, booleans and number spelling; ->> would coerce
     // them into SQL types. Only the selected value crosses the worker boundary.

@@ -25,8 +25,8 @@ export default async function run(session: DesktopSession) {
     selection: {package: router.selection!.package.id, revision: router.selection!.package.revision, enabled: true, configuration: {secret: 'reset-services'}}})
   await session.close(); await session.launch(undefined, {credentials: false}); await session.attachLocal()
   const {signal, expect} = session
-  const grants = ["machine.service.start"]
-  const source = `---\nname: reset_service\ndescription: Finite reset cleanup witness.\nlanguage: javascript\ninput: {type: object}\noutput: {type: object}\ntools: [machine.service.start]\n---\nexport default (input, tools) => tools["machine.service.start"](input)`
+  const grants = ['start_service']
+  const source = `---\nname: reset_service\ndescription: Finite reset cleanup witness.\nlanguage: javascript\ninput: {type: object}\noutput: {type: object}\ntools: [start_service]\n---\nexport default (input, tools) => tools.start_service(input)`
   const root = (await session.api.prepare(await session.api.admit(buildComposition([{path: 'reset_service.md', content: source}], 'reset_service', [], grants), signal), grants, signal)).root
   const execution = await session.api.invoke(root, 'reset_service', 'reset-service-1', signal,
     {name: 'Finite reset witness', command: process.execPath, args: ['-e', 'setTimeout(()=>console.log("completed once"),250)'], restore: false})
@@ -88,8 +88,7 @@ export default async function run(session: DesktopSession) {
     const started = Date.now()
     await session.page.getByRole('button', {name: 'Erase and restart', exact: true}).click()
     await expect(session.page.getByRole('progressbar', {name: 'Resetting machine…', exact: true})).toBeVisible()
-    await expect(session.page.getByText('Resetting machine…', {exact: true})).toBeVisible()
-    await expect(session.page.getByTestId('taskbar')).toHaveCount(0)
+    assert.equal((await session.page.locator('body').innerText()).trim(), 'Resetting machine…')
     await session.evidence.save('quiet-reset-'+round+'.png', await session.page.screenshot(), 'image/png')
     await session.wait(async () => {try {return (await session.api.info(signal)).generation} catch {return generation}}, value => value > generation)
     await expect(session.page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()

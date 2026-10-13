@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {randomBytes} from 'node:crypto'
-import {mkdir, mkdtemp, writeFile, stat} from 'node:fs/promises'
+import {mkdir, mkdtemp, writeFile, readFile, stat} from 'node:fs/promises'
 import {resolve, join} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {Session} from 'node:inspector/promises'
@@ -18,6 +18,8 @@ const {SystemClock} = await import(moduleAt('adapters/clock/system.ts')) as type
 const {FileStore} = await import(moduleAt('adapters/stores/file.ts')) as typeof import('../adapters/stores/file.ts')
 const {NodeLogging} = await import(moduleAt('adapters/log/node.ts')) as typeof import('../adapters/log/node.ts')
 const {address} = await import(moduleAt('machine/memory/value.ts')) as typeof import('../machine/memory/value.ts')
+const {History} = await import(moduleAt('machine/history/history.ts')) as typeof import('../machine/history/history.ts')
+const {State} = await import(moduleAt('machine/history/state.ts')) as typeof import('../machine/history/state.ts')
 
 // Run through the workload owner. A fresh, retained disposable directory is
 // mandatory: this witness never accepts a user's machine path or credentials.
@@ -83,6 +85,28 @@ const open = async () => {
   await host.listen(0)
 }
 try {
+  if (process.argv[4]) {
+    // An exported observation may seed an isolated storage witness. Never bind
+    // its components, resume its calls or borrow its credentials: this branch
+    // exercises only History and the ordinary offline Reset retention owner.
+    const history = await measure('import-observation', () => readFile(resolve(process.argv[4]!)).then(bundle =>
+      History.open(new FileStore(file), () => assert.fail('Exported identity required'), {bundle})))
+    const id = history.machineId, generation = history.generation
+    const retained = await retainMachineSetup(new State(history), history)
+    report.configuration = {entries: retained.entries.length, preparations: retained.entries.filter(entry => entry.namespace === 'installations').length,
+      revision: history.revision, databaseBytes: (await stat(file)).size}
+    await history.close()
+    reset.request(id, generation)
+    await measure('observed-reset', () => reset.complete())
+    const restored = await History.open(new FileStore(file), () => assert.fail('Identity must survive'))
+    try {
+      assert.equal(restored.machineId, id); assert.ok(restored.generation > generation)
+      const state = new State(restored)
+      for (const entry of retained.entries) assert.equal(address((await state.get(entry.namespace, entry.key)).value), address(entry.value))
+      assert.equal(reset.pending, false)
+      report.correctness = 'observed configuration retained exactly; original identity; advanced generation; no components, calls or provider dispatch'
+    } finally {await restored.close()}
+  } else {
   await measure('initial-open', open)
   const machineId = opened!.machine.id
   const selections = () => opened!.machine.selections.map(({version: _version, ...selection}) => selection)
@@ -109,6 +133,7 @@ try {
     stages.push({name: count + '-total', operationMs, withProfilerMs: performance.now() - started, phases: phases.splice(0)})
   }
   report.correctness = 'same machine; advanced generation; exact preparations and selections; erased activity; no inference'
+  }
 } finally {
   await host?.close()
   await components?.close()
