@@ -18,9 +18,9 @@ export function SiteView({url, name, format, inline=false, onResize, onReady, in
   const [error, setError] = useState('')
   const appearance = useUIAppearance(inline)
   const dispatch = (value: unknown) => frame.current?.injectJavaScript(`window.dispatchEvent(new CustomEvent('berry-native',{detail:${scriptValue(value)}}));true;`)
-  const present = () => dispatch({nonce, type: 'appearance', appearance})
+  const present = () => dispatch({nonce, type: 'appearance', appearance, inert})
   useEffect(() => {alive.current = nonce; setError(''); return () => {alive.current = undefined}}, [nonce])
-  useEffect(present, [appearance, nonce])
+  useEffect(present, [appearance, nonce, inert])
   const unsupported = format === undefined ? undefined : formatUnavailable(format, formats)
   if (unsupported) return <Text accessibilityRole="alert">{unsupported}</Text>
   return <View style={{flex: 1}} pointerEvents={inert ? 'none' : 'auto'} accessibilityElementsHidden={inert} importantForAccessibility={inert ? 'no-hide-descendants' : 'auto'}>

@@ -209,6 +209,7 @@ export async function agentPermissionsUI(page: Page, expect: typeof Expect,
   expect(stableView).toBe(true)
   expect(await activity.getByText('generate', {exact: true}).count()).toBe(callsBefore)
   await page.getByRole('button', {name: 'Close activity', exact: true}).click()
+  const originalCardText=await card.locator('.access-card').innerText()
   await control('replace')
   await send('Change the card purpose explicitly; retain the earlier publication in history.')
   // Superseding a card makes the existing document inert without replacing it.
@@ -226,6 +227,9 @@ export async function agentPermissionsUI(page: Page, expect: typeof Expect,
   expect(permissionWrites).toBe(writesBeforeStaleAction)
   const updated = feed.frameLocator('iframe[title="Updated Tool access"]')
   await expect(updated.getByText('A different purpose explicitly requested by the user.', {exact: true})).toBeVisible()
+  await page.waitForTimeout(2200)
+  await expect(card.locator('.access-card')).toHaveText(originalCardText)
+  await expect(card.getByRole('alert')).toHaveCount(0)
   await screenshot('retained-card-history.png')
   await page.reload()
   const previous = feed.frameLocator('iframe[title="Interface preview"]')

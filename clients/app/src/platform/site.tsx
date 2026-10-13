@@ -1,5 +1,5 @@
 import {connectMcpApp} from './mcp-app.ts'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {Text, View} from 'react-native'
 import type {SiteViewProps} from './contracts.ts'
 import {uiHeight,useUIAppearance} from '../ui-appearance.ts'
@@ -23,9 +23,9 @@ export function SiteView({url, name, bridge, format, initial, onResize, onReady,
   const mcp=useRef<Awaited<ReturnType<typeof connectMcpApp>> | undefined>(undefined)
   const present=useCallback(()=>{
     if(format==='mcp-app')mcp.current?.present(appearance)
-    else if (document.current.loaded) frame.current?.contentWindow?.postMessage({protocol:'berry.ui.context/1',appearance},new URL(url).origin)
-  },[url,appearance,format])
-  useEffect(present,[present])
+    else if (document.current.loaded) frame.current?.contentWindow?.postMessage({protocol:'berry.ui.context/1',appearance,inert},new URL(url).origin)
+  },[url,appearance,format,inert])
+  useLayoutEffect(present,[present])
   useEffect(() => {
     setLoadError('')
     document.current.loaded = false

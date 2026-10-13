@@ -12,10 +12,10 @@
   ],
   "cases": [
     {
-      "scenario": "evals/scenarios/conversation-feed.ts"
+      "scenario": "evals/scenarios/agent-permissions.ts"
     },
     {
-      "scenario": "evals/scenarios/agent-permissions.ts"
+      "scenario": "evals/scenarios/conversation-feed.ts"
     },
     {
       "scenario": "evals/scenarios/client-ux.ts"
