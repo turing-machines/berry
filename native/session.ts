@@ -5,7 +5,7 @@ import {readGeneration, type GenerationResult} from '../machine/models/generatio
 import type {SessionBinding} from '../machine/models/catalog.ts'
 import type {Binding, Step, StepInput, StepHandler, CallRequest} from '../machine/control/step.ts'
 import type {SessionDescriptor} from '../machine/models/descriptor.ts'
-import type {Outcome, Target} from '../machine/control/call.ts'
+import {readOutcome, type Outcome, type Target} from '../machine/control/call.ts'
 import {validateInput} from '../machine/control/tool-definition.ts'
 import type {ModelRoutineDefinition} from './definition.ts'
 import {modelTools, type Dependency} from './content.ts'
@@ -46,7 +46,7 @@ export class SessionRoutine {
         step: liveSession(identity, prepared, model.descriptor, dependencies, modelTarget, read, send, cancel)})
       return
     }
-    this.binding = Object.freeze({id, version: identity, definition: source.definition, step: (input: StepInput): Step => {
+    this.binding = Object.freeze({id, version: identity, definition: source.definition, step: async (input: StepInput): Promise<Step> => {
       const state = input.state as State | null, consume = [...input.results, ...(input.notifications ?? [])].map(result => result.id)
       const step = (next: State, calls: Step['calls'] = []): Step => ({state: next, consume, calls})
       const fail = (message: string): Step => ({state: input.state, consume, calls: [], result: {status: 'failed', content: message}})
@@ -59,7 +59,7 @@ export class SessionRoutine {
       const session = input.calls.find(call => call.id === state.session) ?? input.calls[0]
       if (!session) return fail('Session call admission is missing')
       if (state.phase !== 'closing' && session.outcome) return {state, consume, calls: [], result: session.outcome.status === 'completed'
-        ? {status: 'failed', content: 'Model session ended before the prompt completed'} : session.outcome}
+        ? {status: 'failed', content: 'Model session ended before the prompt completed'} : await readOutcome(session.outcome, ref => input.memory!.get(ref))}
       const sendCommand = (content: Json, next = state): Step => step({...next, session: session.id, phase: 'sending'},
         [{target: send, args: {call: session.id, content}, permissions: []}])
       const readPage = (next = state): Step => step({...next, phase: 'reading'},
@@ -67,27 +67,27 @@ export class SessionRoutine {
       if (state.phase === 'opening') return sendCommand({type: 'respond', input: typeof input.input === 'string' ? input.input : encode(input.input ?? null)})
       if (state.phase === 'closing') {
         const last = input.calls.at(-1)!
-        if (last.outcome && last.outcome.status !== 'completed') return {state, consume, calls: [], result: last.outcome}
+        if (last.outcome && last.outcome.status !== 'completed') return {state, consume, calls: [], result: await readOutcome(last.outcome, ref => input.memory!.get(ref))}
         if (!session.outcome || !last.outcome) return step(state)
-        return {state, consume, calls: [], result: session.outcome.status === 'completed' ? state.final! : session.outcome}
+        return {state, consume, calls: [], result: session.outcome.status === 'completed' ? state.final! : await readOutcome(session.outcome, ref => input.memory!.get(ref))}
       }
       if (state.phase === 'tools') {
         const batch = input.calls.slice(state.toolOffset)
         if (batch.some(call => !call.outcome)) return step(state)
         let index = 0
-        const results = state.pending!.map(call => ({id: call.id, output: call.error
-          ? {status: 'failed', content: call.error} : batch[index++]!.outcome!}))
+        const results = await Promise.all(state.pending!.map(async call => ({id: call.id, output: call.error
+          ? {status: 'failed', content: call.error} : await readOutcome(batch[index++]!.outcome!, ref => input.memory!.get(ref))})))
         return sendCommand({type: 'respond', results}, {...state, pending: [], toolOffset: input.calls.length})
       }
       const last = input.calls.at(-1)!
       if (!last.outcome) return step(state)
-      if (last.outcome.status !== 'completed') return {state, consume, calls: [], result: last.outcome}
+      if (last.outcome.status !== 'completed') return {state, consume, calls: [], result: await readOutcome(last.outcome, ref => input.memory!.get(ref))}
       if (state.phase === 'sending') {
-        const receipt = last.outcome.content as {messageId: string}
+        const receipt = (await readOutcome(last.outcome, ref => input.memory!.get(ref))).content as {messageId: string}
         if (typeof receipt.messageId !== 'string') return fail('Session command has no input admission receipt')
         return readPage({...state, request: receipt.messageId})
       }
-      const page = last.outcome.content as {cursor: number; records: {direction: string; content: Json}[]; outcome: Outcome | null}
+      const page = (await readOutcome(last.outcome, ref => input.memory!.get(ref))).content as {cursor: number; records: {direction: string; content: Json}[]; outcome: Outcome | null}
       if (!Number.isSafeInteger(page.cursor) || !Array.isArray(page.records)) return fail('Invalid session observation page')
       const next = {...state, after: page.cursor}
       const event = page.records.filter(record => record.direction === 'output').map(record => record.content)
@@ -125,7 +125,7 @@ type LiveState = {composition: string; after: number; listen?: number; request?:
 // observations; all tool dispatch and cancellation remain ordinary child calls.
 function liveSession(identity: string, prepared: Json, descriptor: SessionDescriptor,
   dependencies: ReadonlyMap<string, Dependency>, model: Target, read: Target, send: Target, cancel: Target): StepHandler {
-  return input => {
+  return async input => {
     const consume = [...input.results, ...(input.notifications ?? [])].map(result => result.id)
     const fail = (message: string): Step => ({state: input.state, consume, calls: [], result: {status: 'failed', content: message}})
     if (input.messages.some(message => !isObject(message.content) || message.content.type !== 'close' || Object.keys(message.content).length !== 1))
@@ -167,14 +167,14 @@ function liveSession(identity: string, prepared: Json, descriptor: SessionDescri
     const finish = (): Step => ({state: state as Json, consume, calls, updates,
       consumeMessages: input.messages.map(message => message.id), wait: true})
     if (session.outcome) {
-      if (session.outcome.status !== 'completed') return {...fail('Model session ended unsuccessfully'), result: session.outcome}
+      if (session.outcome.status !== 'completed') return {...fail('Model session ended unsuccessfully'), result: await readOutcome(session.outcome, ref => input.memory!.get(ref))}
       for (let i = 1; i < input.calls.length; i++) if (input.calls[i]!.target?.id !== cancel.id) stop(i)
       if (calls.length || input.calls.some(call => !call.outcome)) return finish()
-      return {state: state as Json, consume, calls: [], result: session.outcome}
+      return {state: state as Json, consume, calls: [], result: await readOutcome(session.outcome, ref => input.memory!.get(ref))}
     }
     for (const index of state.checked) {
       const call = input.calls[index]
-      if (call?.outcome && call.outcome.status !== 'completed') return fail('Session command or cancellation was not admitted: ' + encode(call.outcome))
+      if (call?.outcome && call.outcome.status !== 'completed') return fail('Session command or cancellation was not admitted: ' + encode(await readOutcome(call.outcome, ref => input.memory!.get(ref))))
     }
     state.checked = state.checked.filter(index => !input.calls[index]?.outcome)
     if (state.listen === undefined) {
@@ -184,15 +184,15 @@ function liveSession(identity: string, prepared: Json, descriptor: SessionDescri
     }
     const admitted = input.calls[state.listen]?.outcome
     if (!state.request && admitted?.status === 'completed') {
-      const receipt = admitted.content
+      const receipt = (await readOutcome(admitted, ref => input.memory!.get(ref))).content
       if (!isObject(receipt) || typeof receipt.messageId !== 'string') return fail('Listen command has no input admission receipt')
       state.request = receipt.messageId
     }
     if (input.messages.length && !state.closing) {state.closing = true; command({type: 'close'})}
     const reading = state.reader === undefined ? undefined : input.calls[state.reader]
     if (reading?.outcome) {
-      if (reading.outcome.status !== 'completed') return fail('Session observation failed: ' + encode(reading.outcome))
-      const page = reading.outcome.content as {cursor: number; records: {direction: string; content: Json}[]}
+      if (reading.outcome.status !== 'completed') return fail('Session observation failed: ' + encode(await readOutcome(reading.outcome, ref => input.memory!.get(ref))))
+      const page = (await readOutcome(reading.outcome, ref => input.memory!.get(ref))).content as {cursor: number; records: {direction: string; content: Json}[]}
       if (!Number.isSafeInteger(page.cursor) || !Array.isArray(page.records)) return fail('Invalid session observation page')
       state.after = page.cursor
       delete state.reader
@@ -236,8 +236,8 @@ function liveSession(identity: string, prepared: Json, descriptor: SessionDescri
     for (const tool of state.tools) if (tool.cancelled && tool.call !== undefined) stop(tool.call)
     const active = state.tools.filter(tool => !tool.cancelled)
     if (!state.closing && active.length && active.every(tool => tool.error || input.calls[tool.call!]?.outcome)) {
-      command({type: 'respond', results: active.map(tool => ({id: tool.id, output: tool.error
-        ? {status: 'failed', content: tool.error} : input.calls[tool.call!]!.outcome!}))})
+      command({type: 'respond', results: await Promise.all(active.map(async tool => ({id: tool.id, output: tool.error
+        ? {status: 'failed', content: tool.error} : await readOutcome(input.calls[tool.call!]!.outcome!, ref => input.memory!.get(ref))})))})
       state.tools = state.tools.filter(tool => tool.cancelled && tool.call !== undefined && !input.calls[tool.call]?.outcome)
     } else state.tools = state.tools.filter(tool => !tool.cancelled || tool.call !== undefined && !input.calls[tool.call]?.outcome)
     if (state.request && state.reader === undefined) state.reader = add(read, {call: session.id, after: state.after, limit: 8, wait: 1000})

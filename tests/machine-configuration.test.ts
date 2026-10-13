@@ -167,7 +167,7 @@ test('one package configuration survives edits, removal, changed defaults and re
   await open()
   assert.equal(machine!.id, identity)
   assert.deepEqual(machine!.selections, [accepted])
-  assert.deepEqual(machine!.inspect(work).outcome, {status: 'completed', content: 'retained'})
+  assert.deepEqual(await machine!.outcome(machine!.inspect(work).outcome!), {status: 'completed', content: 'retained'})
   const manager = new ComponentManager(machine!.state!, [])
   assert.equal((await manager.read('web')).selection, null)
   assert.equal((await manager.read('serper')).version, 0, 'A later distribution never adds a new default to an existing machine')

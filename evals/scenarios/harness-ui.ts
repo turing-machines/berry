@@ -95,7 +95,7 @@ export default scenario({id:'harness-ui',version:'7',boundary:'api',modelMode:'l
           const choices=options.filter(option=>option.label.startsWith('Allow once: '))
           assert.equal(choices.length,1);assert.ok(answered.size<6);answered.add(call.id)
           const action=await ui().send!({operation:'act',machineId:machine.id,generation:machine.generation,
-            source:call.outcome.content,action:'answer',input:detailed ? {action:'accept',values:{permission:choices[0]!.id}}
+            source:(await machine.outcome(call.outcome)).content,action:'answer',input:detailed ? {action:'accept',values:{permission:choices[0]!.id}}
               : {status:'answered',selected:[choices[0]!.id],text:''},requestId:'ui-permission-'+answered.size},context.signal) as {executionId:string}
           assert.equal((await machine.run(action.executionId)).status,'completed')
         }
@@ -125,7 +125,7 @@ export default scenario({id:'harness-ui',version:'7',boundary:'api',modelMode:'l
       await client.page.getByRole('button',{name:'Send',exact:true}).click()
     }else await owner.machine.send(id,{id:'create-form',content:prompt})
     await wait(natural ? '' : 'Form ready: '+marker,1)
-    const calls=owner.machine.inspect(id).calls,publications=calls.filter(call=>call.target?.id==="machine.ui.publish" && call.outcome?.status==='completed')
+    const calls=(await owner.machine.details(id)).calls,publications=calls.filter(call=>call.target?.id==="machine.ui.publish" && call.outcome?.status==='completed')
     assert.equal(publications.length,1);assert.equal(publications[0]!.outcome?.status,'completed')
     assert.ok(calls.some(call=>call.target?.definition.name==='load' && call.outcome?.status==='completed'))
     const document=await owner.machine.value(publications[0]!.args!) as {format:string;document:Json;actions:{name:string;tool?:string;root?:string;entry?:string;access?:{input?:string}}[]}

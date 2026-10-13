@@ -69,7 +69,7 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
   assert.equal(fixture.machine.installations.length, 3, 'Two ordinary preinstalled agents plus the authored candidate')
   const candidate = fixture.machine.installations.find(item => Object.hasOwn(item.agents, 'notebook'))!
   assert.ok(candidate.installation.permissions.every(id => !developmentNames.includes(id)))
-  assert.ok(fixture.machine.executions.some(execution => execution.target.definition.name === 'format_note' && execution.outcome?.content === 'first: TRIAL'))
+  assert.ok((await Promise.all(fixture.machine.executions.filter(execution => execution.target.definition.name === 'format_note' && execution.outcome).map(execution => fixture.machine.outcome(execution.outcome!)))).some(outcome => outcome.content === 'first: TRIAL'))
   const trial = fixture.machine.executions.find(execution => execution.requestId?.startsWith('agent:'))!
   assert.equal(trial.waitingInput, true)
   assert.ok(!client.snapshot().instances!.some(instance => instance.id === trial.id), 'Development tests are executions, not opened user instances')
@@ -87,7 +87,7 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
   const revisionWork = fixture.machine.executions.findLast(execution => execution.target.definition.name === 'develop')!
   assert.notEqual(revisionWork.id, work.id)
   assert.deepEqual(await fixture.machine.value(revisionWork.input!), {goal: 'Revise the notebook prefix.'})
-  const inherited = fixture.machine.inspect(revisionWork.id).calls.find(call => call.target?.definition.name === "machine.context.read")!.outcome!.content as any
+  const inherited = (await fixture.machine.details(revisionWork.id)).calls.find(call => call.target?.definition.name === "machine.context.read")!.outcome!.content as any
   assert.ok(JSON.stringify(inherited).includes('Revise the notebook prefix.'))
   const priorRoot = candidate.root
   assert.ok(JSON.stringify(inherited).includes(priorRoot), 'The earlier installation receipt remains available through the ordinary context reader')

@@ -109,7 +109,7 @@ test('a malformed candidate report is corrected by the builder before any observ
   const contents = await Promise.all(port.records.filter(record => record.direction === 'output' && record.kind === 'message').map(record => run.machine.value(record.content)))
   const completed = contents.flatMap(content => (content as any)?.type === 'response.completed' ? [(content as any).response.content] : [])
   assert.ok(!completed.includes('Checking the workspace first.'), JSON.stringify(completed))
-  assert.ok(run.machine.executions.some(execution => JSON.stringify(run.machine.inspect(execution.id).calls).includes('Checking the workspace first.')))
+  assert.ok((await Promise.all(run.machine.executions.map(execution => run.machine.details(execution.id)))).some(execution => JSON.stringify(execution.calls).includes('Checking the workspace first.')))
   const text = JSON.stringify(contents)
   assert.ok(!text.includes('MALFORMED-ATTEMPT') && !text.includes('OBSERVED-ROW') && !text.includes('"coverage"'), 'Structured values stay off the conversation port: ' + text.slice(0, 400))
 })
@@ -137,7 +137,7 @@ test('a spent allowance ends at a checkpoint and the conversation continues at t
   const resumes = conversation.calls.filter(call => call.target?.definition.name === 'resume')
   assert.equal(develops.length, 1)
   assert.equal(resumes.length, 1, 'The conversation continued once, through resume')
-  const first = run.machine.inspect(develops[0]!.childId!)
+  const first = (await run.machine.details(develops[0]!.childId!))
   assert.equal(first.limits.calls, calls, 'The child allowance is the declared one, clamped to the caller')
   assert.equal(first.outcome!.status, 'failed')
   const checkpoint = first.outcome!.content as {reason: string; position: string; input: {goal: string; candidate: {plan: unknown[]}}}
@@ -153,7 +153,7 @@ test('a spent allowance ends at a checkpoint and the conversation continues at t
   assert.equal(chain.limits.calls, calls)
   assert.equal(chain.target.definition.name, 'verify', 'The continued chain starts at the observer')
   assert.equal(chain.position?.target.definition.name, "machine.package.select", 'and ends with the accepted installation')
-  assert.deepEqual(resumes[0]!.outcome, {status: 'completed', content: {status: 'completed', result: outcome.content}})
+  assert.deepEqual(await run.machine.outcome(resumes[0]!.outcome!), {status: 'completed', content: {status: 'completed', result: outcome.content}})
   assert.equal(run.installs().length, 1)
 })
 
@@ -169,7 +169,7 @@ test('handoff records the exact checkpoint and schedules continue_development, w
   }, {calls: 21, handoff: true})
   root = await run.sample()
   await run.ask(goal)
-  const conversation = run.machine.inspect(run.conversation)
+  const conversation = (await run.machine.details(run.conversation))
   const call = conversation.calls.find(item => item.target?.definition.name === 'develop')!
   assert.equal(call.outcome!.status, 'failed')
   const checkpoint = call.outcome!.content as {reason: string; position: string; input: {goal: string; candidate: Json}}

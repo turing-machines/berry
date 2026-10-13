@@ -147,7 +147,7 @@ test('two agents reuse finite audio composition with bounded overlap, ordered pa
     assert.equal(view.calls[0]!.target!.id, exported.target, 'Both public agents use the same reusable library target')
     assert.deepEqual(await owner.machine.value(view.input!), input)
     const child = owner.machine.executions.find(item => item.rootId === id && item.target.definition.name === 'transcribe_segments')!
-    const detail = owner.machine.inspect(child.id)
+    const detail = await owner.machine.details(child.id)
     assert.equal(detail.calls.length, 3, 'A refused branch is not retried and completed siblings are not repeated')
     assert.deepEqual(await Promise.all(detail.calls.map(call => owner.machine.value(call.args!))), input.segments.map(segment => ({pcm16: segment.pcm16})))
     for (const [sequence, call] of detail.calls.entries()) assert.deepEqual(call.outcome, result.segments[sequence]!.outcome)
@@ -173,11 +173,11 @@ test('two agents reuse finite audio composition with bounded overlap, ordered pa
     assert.match(preparation.reason!, /unavailable or changed/)
   }
   for (const snapshot of snapshots) {
-    const retained = owner.machine.inspect(snapshot.id)
+    const retained = await owner.machine.details(snapshot.id)
     assert.equal(retained.input, snapshot.input); assert.deepEqual(await owner.machine.value(retained.input!), input)
     assert.deepEqual(retained.outcome, snapshot.outcome)
     const child = owner.machine.executions.find(item => item.rootId === snapshot.id && item.target.definition.name === 'transcribe_segments')!
-    assert.deepEqual(owner.machine.inspect(child.id).calls, snapshot.calls)
+    assert.deepEqual((await owner.machine.details(child.id)).calls, snapshot.calls)
   }
   assert.equal(independent.requests.length, 0); assert.equal(posts, 6, 'Reopening and inspection never replay the completed or refused work')
   const replacement = await owner.machine.prepare(agents[0]!.bytes, ['audio.transcribe'])
@@ -200,11 +200,11 @@ test('two agents reuse finite audio composition with bounded overlap, ordered pa
   const invalid = partial.segments[1]!.outcome.content as {error: {type: string; expectedSamples: number}; result: Json}
   assert.equal(invalid.error.type, 'invalid_result'); assert.equal(invalid.error.expectedSamples, 320)
   const child = owner.machine.executions.find(item => item.rootId === malformed && item.target.definition.name === 'transcribe_segments')!
-  const call = owner.machine.inspect(child.id).calls[1]!
+  const call = (await owner.machine.details(child.id)).calls[1]!
   assert.equal(call.outcome!.status, 'completed', 'The original operation outcome is not rewritten by the composition compatibility assessment')
   assert.deepEqual(invalid.result, call.outcome!.content)
   assert.deepEqual(invalid.result, {model: 'independent-speech', revision: 'two', samples: 321, text: 'Independent segment 1', usage: {audioSeconds: 0.02}})
   assert.equal(independent.requests.length, 6)
   assert.equal(owner.machine.state!.keys('model-usage').filter(key => key !== 'total').length, 12)
-  assert.deepEqual(executions.map(id => owner.machine.inspect(id).outcome), snapshots.map(item => item.outcome))
+  assert.deepEqual(await Promise.all(executions.map(id => owner.machine.outcome(owner.machine.inspect(id).outcome!))), snapshots.map(item => item.outcome))
 })

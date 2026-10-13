@@ -1,3 +1,4 @@
+import {readOutcome} from '../machine/control/call.ts'
 import type { ExecutionView } from '../machine/control/execution.ts'
 import { immutable, type Json } from '../machine/memory/value.ts'
 import { SingularPath } from '../utils/json-path.ts'
@@ -73,9 +74,9 @@ export class ExecutionData {
             source = reference === null ? undefined : await this.#access.value(reference)
             offset++
           } else {
-            source = {...identity(call),
-              ...(call.outcome ? {outcome: call.outcome} : {}),
-              ...(call.outcome?.status === 'completed' ? {output: call.outcome.content} : {})}
+            const outcome = call.outcome ? await readOutcome(call.outcome, ref => this.#access.value(ref)) : null
+            source = {...identity(call), ...(outcome ? {outcome} : {}),
+              ...(outcome?.status === 'completed' ? {output: outcome.content} : {})}
           }
         }
       }

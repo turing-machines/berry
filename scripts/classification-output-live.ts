@@ -69,7 +69,7 @@ try {
       writeFileSync(join(directory,item.name+'.json'),JSON.stringify({id,outcome,calls:control.view(id).calls},null,2))
       assert.equal(outcome.status,'completed',JSON.stringify(outcome))
       assert.deepEqual(outcome.content,{address:expected,value:graph.memory.get(expected),retain:true})
-      const calls=control.view(id).calls, inference=calls.find(call=>call.target?.id==='openrouter-jev')!
+      const calls=(await control.details(id)).calls, inference=calls.find(call=>call.target?.id==='openrouter-jev')!
       const load=calls.find(call=>call.target?.definition.name==='load')!
       assert.ok(inference?.outcome,'The exact classification connection must be recorded')
       assert.equal(inference.outcome.status,'completed')

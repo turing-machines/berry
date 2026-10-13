@@ -103,7 +103,7 @@ test('independent media components reuse machine connections, Content, Services 
   service = (await services()).find(item => item.instanceId === id)
   assert.equal(service.status, 'running')
   assert.equal(await (await originalFetch(service.observation.url + 'media/0.mp4')).text(), 'retained-video')
-  assert.deepEqual(owner.machine.inspect(id).outcome, outcome)
+  assert.deepEqual(await owner.machine.outcome(owner.machine.inspect(id).outcome!), outcome)
   for (const [index, call] of calls.entries()) assert.deepEqual(await owner.machine.run(call), results[index])
   assert.equal(submissions, 2, 'Restoration and adding processing perform no inference')
   assert.ok(owner.machine.targets.some(target => target.id === 'editor.probe'))

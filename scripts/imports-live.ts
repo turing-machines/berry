@@ -63,7 +63,7 @@ After receiving both results, reply with their exact strings separated by a comm
     assert.equal(revised.status, 'completed')
     assert.ok(typeof revised.content === 'string' && revised.content.trim().length > 0)
     assert.deepEqual(machine.inspect(c).calls.map(call => call.target!.definition.name), ['generator', 'classify', 'prepare_revision', 'generator'])
-    const preparation = machine.inspect(c).calls[2]!
+    const preparation = (await machine.details(c)).calls[2]!
     const argument = (await machine.value(preparation.args!))
     const standalone = await machine.invoke(revisionRoot, 'prepare_revision', argument, budget())
     assert.deepEqual(await machine.run(standalone), preparation.outcome)

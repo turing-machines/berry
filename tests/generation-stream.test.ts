@@ -105,7 +105,7 @@ test('tool-capable streaming retains private decision fragments and publishes on
   assert.equal(completed.outcome?.status, 'completed')
   assert.deepEqual(completed.records.map(record => record.content), [final])
   assert.equal((await resumed.read()).done, true)
-  assert.equal(readGeneration(c.control.view(c.id).calls[0]!.outcome!.content).text, 'Checking.')
+  assert.equal(readGeneration((await c.control.details(c.id)).calls[0]!.outcome!.content).text, 'Checking.')
 })
 
 test('OpenRouter SDK streams recorded text before completion, flushes short fragments and retains final accounting', { timeout: 5000 }, async t => {
@@ -244,7 +244,7 @@ test('a transport interruption before publication retries only inference, retain
   c.event(next.response, chunk({ role: 'assistant', content: 'Done' }, 'stop'))
   c.end(next.response)
   assert.equal((await running).status, 'completed')
-  const failure = c.control.view(c.id).calls.find(entry => entry.id === call.id)!.attempts![0]!.outcome
+  const failure = (await c.control.details(c.id)).calls.find(entry => entry.id === call.id)!.attempts![0]!.outcome
   assert.equal(failure.status, 'failed')
   assert.match(JSON.stringify(failure.content), /UND_ERR_SOCKET/)
   assert.match(JSON.stringify(failure.content), /pending_tool_calls=1/)
@@ -267,7 +267,7 @@ test('API errors inside HTTP 200 streams use the same recorded retry path as HTT
       throw new Error(`Expected recorded retry, received ${JSON.stringify(outcome)}`)
     })])
     assert.deepEqual(next.body, first.body, 'Retry must preserve the accepted request')
-    const calls = c.control.view(c.id).calls
+    const calls = (await c.control.details(c.id)).calls
     assert.equal(calls.length, 1)
     const failed = calls[0]!.attempts![0]!.outcome
     assert.equal(failed.status, 'failed')
@@ -472,7 +472,7 @@ test('stream completion distinguishes schema validation, truncation and refusal 
     assert.equal(outcome.status, scenario.status)
     if ('content' in scenario) assert.equal(outcome.content, scenario.content)
     if (scenario.finish !== 'stop') {
-      const recorded = readGeneration(c.control.view(c.id).calls[0]!.outcome!.content)
+      const recorded = readGeneration((await c.control.details(c.id)).calls[0]!.outcome!.content)
       assert.equal((recorded.metadata as { finish_reason: string }).finish_reason, scenario.finish)
       if (scenario.finish === 'length') assert.equal(recorded.status, 'incomplete')
       if (scenario.finish === 'content_filter') assert.equal(recorded.status, 'refused')
@@ -505,9 +505,9 @@ test('output exhaustion gives bounded feedback without executing a truncated wri
     position: 'stream-test', input: 'Hello'}})
   assert.equal(writes, 0)
   assert.equal(c.requests.length, 3, 'Two corrective attempts share the original execution allowance')
-  assert.deepEqual(readGeneration(c.control.view(c.id).calls[0]!.outcome!.content).incomplete_details, {reason: 'max_output_tokens'})
+  assert.deepEqual(readGeneration((await c.control.details(c.id)).calls[0]!.outcome!.content).incomplete_details, {reason: 'max_output_tokens'})
   assert.deepEqual((await c.control.read(c.id)).records, [])
-  assert.equal(readGeneration(c.control.view(c.id).calls[0]!.outcome!.content).text, 'Writing the stylesheet.')
+  assert.equal(readGeneration((await c.control.details(c.id)).calls[0]!.outcome!.content).text, 'Writing the stylesheet.')
 })
 
 // A live build's 21,000-token response was refused as exceeding the stream's

@@ -105,12 +105,15 @@ export default scenario({id: 'harness-native', version: '4', boundary: 'api', mo
         answered.add(call.id)
         await context.evidence.json('permission-' + answered.size, {request, call:call.id})
         const ui = owner.host.channels(machine).find(channel => channel.name === 'ui')!
-        const action = await ui.send!({operation:'act',machineId:machine.id,generation:machine.generation,source:call.outcome.content as SurfaceReference,
+        const action = await ui.send!({operation:'act',machineId:machine.id,generation:machine.generation,source:(await machine.outcome(call.outcome)).content as SurfaceReference,
           action:'answer',input:{status:'answered',selected:[choices[0]!.id],text:''},requestId:'native-permission-' + answered.size}, context.signal) as {executionId:string}
         assert.equal((await machine.run(action.executionId)).status,'completed')
       }
     }
-    const delegatedCalls = (id: string): Awaited<ReturnType<typeof owner.machine.inspect>>['calls'] => owner.machine.inspect(id).calls.flatMap(call => [call, ...(call.childId ? delegatedCalls(call.childId) : [])])
+    const delegatedCalls = async (id: string): Promise<Awaited<ReturnType<typeof owner.machine.details>>['calls']> => {
+      const view = await owner.machine.details(id), children = await Promise.all(view.calls.map(call => call.childId ? delegatedCalls(call.childId) : []))
+      return view.calls.flatMap((call, index) => [call, ...children[index]!])
+    }
     const readPrompt = (file: string) => `Call the offered Berry computer.read_text Tool directly with input ${JSON.stringify({path:file})}. Do not use native file or terminal tools, inspect other paths or delegate. Remember the file's marker and reply with that marker only.`
     if (scopes) {
       const counterPermissions = [...original.permissions, 'word-count']
@@ -145,7 +148,7 @@ export default scenario({id: 'harness-native', version: '4', boundary: 'api', mo
       assert.ok(completed.get(id)!.includes(marker)); assert.match(completed.get(counter)!, /\b5\b/)
       const results = []
       for (const job of jobs) {
-        const calls = delegatedCalls(job.id).filter(call=>extra.includes(call.target?.id ?? ''))
+        const calls = (await delegatedCalls(job.id)).filter(call=>extra.includes(call.target?.id ?? ''))
         assert.equal(calls.length,1); assert.equal(calls[0]!.target!.id,job.tool); assert.equal(calls[0]!.outcome?.status,'completed')
         const args = await owner.machine.value(calls[0]!.args!)
         assert.deepEqual(args,job.tool==='word-count' ? phrase : {path:file})
@@ -184,7 +187,7 @@ export default scenario({id: 'harness-native', version: '4', boundary: 'api', mo
       }
       await context.evidence.json('turn-' + index, {reply: replies[index], marker})
       assert.ok(replies[index]!.includes(marker), 'Native reply did not complete the connection check; no second turn will be sent')
-      const delegated = delegatedCalls(id).filter(call => call.target?.id === "computer.read_text")
+      const delegated = (await delegatedCalls(id)).filter(call => call.target?.id === "computer.read_text")
       assert.equal(delegated.length, 1, 'The native harness must call the captured Berry Tool exactly once')
       assert.equal(delegated[0]!.outcome?.status, 'completed')
       assert.ok(JSON.stringify(delegated[0]!.outcome).includes(marker))

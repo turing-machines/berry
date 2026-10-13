@@ -19,7 +19,7 @@ import {ModelCatalog} from '../machine/models/catalog.ts'
 import {buildComposition} from '../native/build.ts'
 
 test('opening retained technical code cannot manufacture an agent or replace the accepted selection', async t => {
-  const fixture = JSON.parse(readFileSync(new URL('./fixtures/agent-manifest-history.json', import.meta.url), 'utf8')) as {
+  const fixture = JSON.parse(readFileSync(new URL('./fixtures/agent-manifest-history.packed.json', import.meta.url), 'utf8')) as {
     preparation: string; selection: {id: string; root: string; preparation: string; version: number}; execution: string; records: string[];
   }
   const capability: Binding = {id: 'echo', version: '1', tool: {definition: {name: 'echo', description: 'Controlled capability'},
@@ -39,13 +39,13 @@ test('opening retained technical code cannot manufacture an agent or replace the
   assert.deepEqual(new Agents(machine, {limits: {calls: 16, steps: 32, concurrency: 2, timeout: 30000}}, clock).list(), [])
   assert.equal(machine.installations.length, 1)
   assert.equal(machine.installations[0]!.root, fixture.preparation)
-  assert.deepEqual(machine.inspect(fixture.execution).outcome, {status: 'completed', content: 'Historical result'})
+  assert.deepEqual(await machine.outcome(machine.inspect(fixture.execution).outcome!), {status: 'completed', content: 'Historical result'})
   assert.deepEqual((await machine.state!.get('documents', 'saved')).value, {text: 'User-owned document'})
   assert.deepEqual(await Array.fromAsync(store.read()), fixture.records, 'Opening accepted code is observational, not a metadata migration')
 })
 
 test('an old retained assembly cannot gain agent declarations while opening or change its pinned source', async t => {
-  const fixture = JSON.parse(readFileSync(new URL('./fixtures/agent-manifest-pending-history.json', import.meta.url), 'utf8')) as {
+  const fixture = JSON.parse(readFileSync(new URL('./fixtures/agent-manifest-pending-history.packed.json', import.meta.url), 'utf8')) as {
     source: string; assembly: string; records: string[];
   }
   const store = new MemoryStore(fixture.records), runtime = new JavaScript()

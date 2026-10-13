@@ -38,7 +38,7 @@ export default async function run(session: DesktopSession) {
     await session.evidence.save('welcome.png', await page.screenshot(), 'image/png')
     await page.getByRole('button', {name: 'What can you help me with?', exact: true}).click()
     await expect(composer).toHaveValue('What can you help me with?')
-    assert.equal(f.machine.status(f.home).portCursor, 0, 'Suggestions only fill a draft')
+    assert.equal((await f.machine.status(f.home)).portCursor, 0, 'Suggestions only fill a draft')
     await page.getByRole('button', {name: 'Send', exact: true}).click()
     await expect(page.getByRole('heading', {name: 'A readable answer', exact: true})).toBeVisible()
     await expect(page.getByRole('table')).toBeVisible()

@@ -1,5 +1,5 @@
 import type {Binding, StepInput} from '../machine/control/step.ts'
-import type {Target} from '../machine/control/call.ts'
+import {readOutcome, type Target} from '../machine/control/call.ts'
 import {address, type Json} from '../machine/memory/value.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
 import type {Presentation} from './links.ts'
@@ -41,7 +41,7 @@ export function presentCalls(binding: Binding, declarations: readonly {target: T
         try {
           if(!isObject(declaration.value) || !hasKeys(declaration.value,['format','document','title','fallback']))throw new Error('Invalid declared publication')
           if(!input.memory)throw new Error('Presentation requires retained call input')
-          const values={input:call.args===null?null:await input.memory.get(call.args),call:{id:call.id,executionId:call.childId},output:call.outcome?.content??null}
+          const values={input:call.args===null?null:await input.memory.get(call.args),call:{id:call.id,executionId:call.childId},output:call.outcome ? (await readOutcome(call.outcome, ref => input.memory!.get(ref))).content : null}
           const format=evaluate(declaration.value.format!,values)
           const profile=formats.find(item=>item.format===format)
           if(!profile)throw new Error('Presentation format is outside the captured catalog')

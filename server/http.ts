@@ -366,7 +366,7 @@ export class Server {
         const pending = url.searchParams.get('pending') ?? undefined
         if (pending !== undefined && (!pending || pending.length > 256)) throw new HTTPError(400, 'Invalid pending input identity')
         if(resource==='instances')json(await this.#agents.history(id, options, pending) satisfies HistoryPage)
-        else json({...await this.#machine.queries.messages(id,options),execution:this.#machine.status(this.#machine.queries.latest(id)),
+        else json({...await this.#machine.queries.messages(id,options),execution:await this.#machine.status(this.#machine.queries.latest(id)),
           ...(pending===undefined?{}:{receipt:this.#machine.queries.inputReceipt(id,pending)})} satisfies HistoryPage)
       } else if (resource === 'agents' && id && action === 'start' && request.method === 'POST') {
         const data = object(await body(request), ['requestId', 'input'])
@@ -442,7 +442,7 @@ export class Server {
       } else if (resource === 'executions' && id && action === 'workspace' && request.method === 'GET') {
         json(await this.#agents.workspace(id))
       } else if (resource === 'executions' && id && action === 'status' && request.method === 'GET') {
-        try { json(this.#machine.status(id) satisfies ExecutionStatus) } catch { throw new HTTPError(404, 'Execution not found') }
+        try { json(await this.#machine.status(id) satisfies ExecutionStatus) } catch { throw new HTTPError(404, 'Execution not found') }
       } else if (resource === 'executions' && id && (request.method === 'GET' && action === undefined || request.method === 'POST' && (action === 'cancel' || action === 'interrupt'))) {
         try { this.#machine.inspect(id) } catch { throw new HTTPError(404, 'Execution not found') }
         if (action === 'cancel' || action === 'interrupt') {
@@ -452,7 +452,7 @@ export class Server {
           if (action === 'interrupt') await this.#machine.interrupt(id)
           else await this.#machine.cancel(id)
         }
-        json(this.#machine.inspect(id))
+        json(await this.#machine.details(id))
       } else if (resource === 'values' && id && path.length === 2 && request.method === 'GET') {
         let value: Json
         try { value = await this.#machine.value(id) } catch { throw new HTTPError(404, 'Value not found') }

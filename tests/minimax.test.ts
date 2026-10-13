@@ -90,7 +90,7 @@ test('failed site response remains evidence but cannot dispatch a write or becom
     assert.equal((await c.control.run(id)).status, 'failed')
     assert.equal(writes, 0)
     assert.equal(requests, 3, 'Malformed received output permits only two corrective attempts')
-    const call = c.control.view(id).calls[0]!
+    const call = (await c.control.details(id)).calls[0]!
     const result = readGeneration(call.outcome!.content)
     assert.equal(result.status, 'incomplete')
     assert.equal(result.text, '')
@@ -141,7 +141,7 @@ test('received tool markup gets bounded feedback while prior effects remain acce
       assert.match(messages, /saved once/)
       assert.equal(messages.includes('<function_calls>'), false)
     }
-    const observed = c.control.view(id).calls.filter(call => call.target?.definition.name === 'generate')
+    const observed = (await c.control.details(id)).calls.filter(call => call.target?.definition.name === 'generate')
     const rejected = readGeneration(observed[1]!.outcome!.content)
     assert.equal(!!rejected.error, recoverable)
     assert.equal(rejected.status, finish === 'content_filter' ? 'refused' : 'incomplete')

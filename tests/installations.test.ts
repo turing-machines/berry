@@ -645,7 +645,7 @@ test('an agent builds, starts and opens uninstalled work through ordinary calls,
   await machine.close()
   const reopened = await compose(path, bindings, 1, options)
   t.after(async () => await reopened.close())
-  assert.deepEqual(reopened.inspect(id).outcome, outcome)
+  assert.deepEqual(await reopened.outcome(reopened.inspect(id).outcome!), outcome)
   assert.equal(reopened.installations.length, 2)
   const reopenedAgents = new Agents(reopened, configuration, clock)
   assert.equal((await reopenedAgents.instances()).items[0]!.id, started[0]!.id)

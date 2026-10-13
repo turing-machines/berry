@@ -59,7 +59,7 @@ try {
     await new Promise(() => {})
   } else {
     await machine.run(id)
-    process.send({type: 'result', id, machineId: machine.id, view: machine.inspect(id), unresolved: machine.unresolvedCalls.length})
+    process.send({type: 'result', id, machineId: machine.id, view: await machine.details(id), unresolved: machine.unresolvedCalls.length})
   }
 } finally {
   await machine.close()

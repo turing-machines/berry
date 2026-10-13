@@ -76,7 +76,7 @@ test(`Video Studio separates exact restoration from generation: ${mode}`, {timeo
   const content = mode === 'continue' ? JSON.stringify(document) : mode === 'denied-loading' ? {parts: [{text: JSON.stringify(document)}]} : document
   await machine.send(id, {id: 'restore-input', content})
   await until(() => mode === 'continue' ? requests.length === 2 && machine.inspect(id).waitingInput : !!machine.inspect(id).outcome)
-  const calls = machine.inspect(id).calls
+  const calls = (await machine.details(id)).calls
   assert.deepEqual((calls.find(call => call.target?.definition.name === 'restore_project')!.outcome!.content as any).project, project)
   assert.deepEqual(effects, [])
   assert.ok(selected.every(id => id === 'restricted'), 'Restoration selects the mask-capable role before generation')
@@ -87,7 +87,7 @@ test(`Video Studio separates exact restoration from generation: ${mode}`, {timeo
   }
   if (mode !== 'continue') {
     assert.equal(machine.inspect(id).outcome?.status, 'failed')
-    assert.match(String(machine.inspect(id).outcome?.content), mode === 'denied-loading' ? /not offered/ : /not allowed/)
+    assert.match(String((await machine.details(id)).outcome?.content), mode === 'denied-loading' ? /not offered/ : /not allowed/)
     return
   }
   await machine.send(id, {id: 'create-input', content: 'Now continue my saved film.'})

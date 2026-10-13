@@ -1,6 +1,7 @@
 import {utf8Length} from '../../utils/utf8.ts'
 import { History } from '../history/history.ts'
 import { encode, immutable, type Json } from '../memory/value.ts'
+import {readOutcome} from './call.ts'
 import type {PortRecord} from '../ports/port.ts'
 import { Execution, executionStatus, type ExecutionView } from './execution.ts'
 import { readEvent, type Event } from './events.ts'
@@ -306,7 +307,7 @@ export class Executions {
     return immutable({ executionId: id, entry: execution.target.definition.name,
       ...(execution.position ? {position: {target: execution.position.target, input: execution.position.input, offset: execution.position.offset}} : {}),
       ...(execution.input === null || options.details === false ? {} : { input: await this.#history.value(execution.input) }),
-      status: executionStatus(execution), outcome: execution.outcome, waitingInput: execution.waitingInput, cursor, more: cursor < size,
+      status: executionStatus(execution), outcome: execution.outcome ? await readOutcome(execution.outcome, ref => this.#history.value(ref)) : null, waitingInput: execution.waitingInput, cursor, more: cursor < size,
       calls: await Promise.all(selected.map(async ({ executionId, call }) => {
         const progress = this.view(executionId).ports[call.id]?.records.findLast(record => record.direction === 'output' && record.kind === 'progress')
         return ({
@@ -316,11 +317,11 @@ export class Executions {
         ...(call.rejected ? {rejected: true as const} : {}),
         ...(call.async ? {async: true as const} : {}),
         ...(call.recoveries ? {recoveries: call.recoveries} : {}),
-        ...(call.attempts ? {attempts: call.attempts} : {}),
+        ...(call.attempts ? {attempts: await Promise.all(call.attempts.map(async attempt => ({...attempt, outcome: await readOutcome(attempt.outcome, ref => this.#history.value(ref))})))} : {}),
         ...(!call.outcome && call.retry ? {retry: call.retry} : {}),
         status: call.outcome?.status ?? (call.dispatched || call.childId ? 'running' as const : 'pending' as const),
         ...((detailed(call.target?.definition.name ?? '') || options.details !== false && call.target?.kind === 'step') && call.args !== null ? { args: await this.#history.value(call.args) } : {}),
-        ...(options.details !== false && call.outcome && (detailed(call.target?.definition.name ?? '') || call.target?.kind === 'step' || call.outcome.status !== 'completed') ? { outcome: call.outcome } : {}),
+        ...(options.details !== false && call.outcome && (detailed(call.target?.definition.name ?? '') || call.target?.kind === 'step' || call.outcome.status !== 'completed') ? { outcome: await readOutcome(call.outcome, ref => this.#history.value(ref)) } : {}),
         ...(progress ? {progress: {sequence: progress.sequence, content: await this.#history.value(progress.content)}} : {}),
       })})),
       ...(output && (options.output === true || options.details !== false) ? { output: await this.#history.value(output.content), outputSequence: output.sequence } : {}) })

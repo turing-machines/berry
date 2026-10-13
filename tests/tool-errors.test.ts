@@ -115,9 +115,9 @@ for (const provider of ['openrouter', 'anthropic']) {
     const id = await control.start('main', 'Perform the task.', routine.permissions, limits)
     try {
       await control.pump()
-      for (let pass = 0; pass < 100 && !control.view(id).calls[0]?.outcome; pass++) await flush()
+      for (let pass = 0; pass < 100 && !control.view(id).calls[0]?.outcome; pass++) {await control.pump(); await flush()}
       assert.equal(control.view(id).calls[0]?.outcome?.status, 'completed')
-      const generation = readGeneration(control.view(id).calls[0]!.outcome!.content)
+      const generation = readGeneration((await control.details(id)).calls[0]!.outcome!.content)
       if (!anthropic) assert.equal((generation.continuation as any).tool_calls[3].function.arguments, '{')
       assert.equal(generation.calls[0]!.error, undefined, 'Input schema validation belongs to Control')
       assert.equal(generation.calls[2]!.args, undefined, 'Rejected transport proposals cannot carry executable arguments')
@@ -177,7 +177,7 @@ test('code calls receive the same schema-derived diagnostics as direct input val
       let reason = ''
       try { validateInput(definition, inputs[index]) } catch (error) { reason = (error as Error).message }
       assert.ok(reason)
-      assert.deepEqual(call.outcome, { status: 'failed', content: `Call was rejected before dispatch: ${reason}` })
+      assert.deepEqual(await control.outcome(call.outcome!), { status: 'failed', content: `Call was rejected before dispatch: ${reason}` })
       assert.equal(call.dispatched, false)
     }
     assert.equal(invoked, 0)

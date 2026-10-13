@@ -125,7 +125,7 @@ export default async (input, tools) => tools.render_clip(input)
       const outputs = (await machine.read(assistant, cursor, 128)).records.filter(record => record.direction === 'output'
         && typeof record.content === 'object' && record.content !== null && 'type' in record.content && record.content.type === 'response.completed')
       const answers = outputs.map(record => (record.content as any).response.content)
-      const reads = machine.executions.flatMap(view => view.calls).filter(call => !before.has(call.id)
+      const reads = (await Promise.all(machine.executions.map(view => machine.details(view.id)))).flatMap(view => view.calls).filter(call => !before.has(call.id)
         && ["machine.catalog.read", "machine.execution.list", "machine.execution.inspect"].includes(call.target?.definition.name ?? '') && call.outcome?.status === 'completed')
       const observation = reads.some(call => JSON.stringify(call.outcome!.content).includes(worker)
         && JSON.stringify(call.outcome!.content).includes('"status":"' + status + '"'))

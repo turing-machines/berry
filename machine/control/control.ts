@@ -5,10 +5,10 @@ import { stateChange } from '../history/state.ts'
 import { address, immutable, type Json } from '../memory/value.ts'
 import { Retained } from '../memory/retained.ts'
 import { prepareValues, UnresolvedContentReference } from '../memory/memory.ts'
-import type { Call, Outcome, Target } from './call.ts'
+import {readCall, readOutcome, outcomeReference, type Call, type Outcome, type OutcomeReference, type Target} from './call.ts'
 import type { Clock } from './clock.ts'
 import { eventJson, readEvent, validateReconciliation, type Event } from './events.ts'
-import { Execution, executionPermissions, executionStatus, type ExecutionView } from './execution.ts'
+import { Execution, executionPermissions, executionStatus, type ExecutionDetails, type ExecutionView } from './execution.ts'
 import { Executions } from './executions.ts'
 import { childLimits, validateLimits, type Limits } from './limits.ts'
 import { type Step, type Binding } from './step.ts'
@@ -139,6 +139,22 @@ export class Control {
   }
 
   value(ref: string): Promise<Json> { return this.#history.value(ref) }
+  outcome(value: OutcomeReference): Promise<Outcome> { return readOutcome(value, ref => this.value(ref)) }
+  async details(id: string): Promise<ExecutionDetails> {
+    const view = this.view(id), calls = []
+    let bytes = 0
+    const read = async (ref: string) => {
+      const value = await this.value(ref)
+      bytes += Buffer.byteLength(JSON.stringify(value))
+      if (bytes > 16 * 1024 * 1024) throw new Error('Execution detail allowance exceeded; use paged observations')
+      return value
+    }
+    for (const call of view.calls) calls.push(await readCall(call, read))
+    return immutable({...view, calls, outcome: view.outcome ? await readOutcome(view.outcome, read) : null})
+  }
+  #operands(view: ExecutionView): string[] {
+    return view.calls.flatMap(call => [...(call.outcome ? [call.outcome.value.$ref] : []), ...call.attempts?.map(attempt => attempt.outcome.value.$ref) ?? []])
+  }
   // The caller supplies a retained execution view, including its exact position.
   // Interpret state only through that accepted implementation, never a newer one.
   async describeState(view: ExecutionView): Promise<Json> {
@@ -227,7 +243,7 @@ export class Control {
     const page = this.#page(id, after, limit)
     const records = []
     for (const record of page.records) records.push({ ...record, at: this.#executions.portTime(id, record.sequence), content: await this.value(record.content) })
-    return immutable({ ...page, records })
+    return immutable({ ...page, records, outcome: page.outcome ? await this.outcome(page.outcome) : null })
   }
 
   subscribe(id: string, options: Readonly<{ signal: AbortSignal; after?: number; limit?: number }>) {
@@ -325,12 +341,12 @@ export class Control {
     // Retire an idle segment only after the replacement has accepted its state.
     // Cancellation is a lifecycle receipt, not an invented agent result. No
     // running call, pending input or unconsumed result can cross this boundary.
-    const outcome: Outcome = previous.outcome ?? {status: 'cancelled', content: {reason: 'configuration-applied-at-idle-boundary'}}
+    const outcome: Outcome = previous.outcome ? await this.outcome(previous.outcome) : {status: 'cancelled', content: {reason: 'configuration-applied-at-idle-boundary'}}
     const granted = permissions ?? executionPermissions(previous)
     if (new Set(granted).size !== granted.length || granted.some(id => !this.#bindings.has(id))) throw new Error('Invalid continuation permissions')
     const inputRef = previous.position ? previous.position.input : previous.input
     const input = inputRef === null ? undefined : await this.value(inputRef)
-    const content = this.#retained([previous.state, inputRef].filter(ref => ref !== null))
+    const content = this.#retained([previous.state, inputRef, ...this.#operands(previous)].filter(ref => ref !== null))
     const retained = previous.state === null ? null : await content.memory.get(previous.state)
     const messages = []
     for (const messageId of previous.ports[id]!.pending) {
@@ -344,8 +360,8 @@ export class Control {
       budget: Object.freeze({ calls: limits.calls, steps: limits.steps, time_ms: limits.deadline - at }),
       calls: previous.calls.slice(previous.position?.offset ?? 0),
       background: previous.calls.slice(0, previous.position?.offset ?? 0),
-      notifications: previous.inbox.filter(id => previous.calls.slice(0, previous.position?.offset ?? 0).some(call => call.id === id)).map(id => ({id, outcome: previous.calls.find(call => call.id === id)!.outcome!})),
-      results: previous.inbox.filter(id => previous.calls.slice(previous.position?.offset ?? 0).some(call => call.id === id)).map(id => ({ id, outcome: previous.calls.find(call => call.id === id)!.outcome! })),
+      notifications: await Promise.all(previous.inbox.filter(id => previous.calls.slice(0, previous.position?.offset ?? 0).some(call => call.id === id)).map(async id => ({id, outcome: await this.outcome(previous.calls.find(call => call.id === id)!.outcome!)}))),
+      results: await Promise.all(previous.inbox.filter(id => previous.calls.slice(previous.position?.offset ?? 0).some(call => call.id === id)).map(async id => ({ id, outcome: await this.outcome(previous.calls.find(call => call.id === id)!.outcome!) }))),
       messages })
     const next = `${this.machineId}/execution/${this.revision}`
     await this.#commit(transaction, [
@@ -442,11 +458,11 @@ export class Control {
     for (;;) {
       this.#available()
       const execution = this.view(id)
-      if (execution.outcome) return execution.outcome
+      if (execution.outcome) return this.outcome(execution.outcome)
       if (signal?.aborted) await this.cancel(id)
       await this.pump()
       const outcome = this.view(id).outcome
-      if (outcome) return outcome
+      if (outcome) return this.outcome(outcome)
       await this.#clock.wait(Math.max(1, Math.min(20, execution.limits.deadline - this.#clock.now())))
     }
   }
@@ -486,11 +502,12 @@ export class Control {
         if (call.childId) await this.#terminationEvents(this.view(call.childId), outcome, events, at)
         else events.push({type: 'call.completed', executionId: id, callId: call.id, outcome, at, observed: false})
       }
-      const calls = execution.calls.map(call => foreground.includes(call) ? {...call, outcome} : call)
+      const calls = execution.calls.map(call => foreground.includes(call) ? {...call, outcome: outcomeReference(outcome)} : call)
       const consumed = [...execution.inbox, ...foreground.map(call => call.id)]
       const offset = execution.position?.offset ?? 0
       const inputRef = execution.position ? execution.position.input : execution.input
-      const retained = this.#retained([execution.state, inputRef].filter(ref => ref !== null))
+      const retained = this.#retained([execution.state, inputRef, ...this.#operands(execution)].filter(ref => ref !== null))
+      retained.memory.put(outcome)
       const messages = await Promise.all(pending.map(async messageId => {
         const record = execution.ports[id]!.records.find(record => record.id === messageId)!
         return {id: messageId, content: await this.value(record.content), ...messageProvenance(record)}
@@ -501,8 +518,8 @@ export class Control {
         state: execution.state === null ? null : await retained.memory.get(execution.state),
         input: inputRef === null ? undefined : await retained.memory.get(inputRef), memory: retained.memory, outcome,
         calls: calls.slice(offset), background: calls.slice(0, offset), messages,
-        results: calls.slice(offset).filter(call => consumed.includes(call.id)).map(call => ({id: call.id, outcome: call.outcome!})),
-        notifications: calls.slice(0, offset).filter(call => consumed.includes(call.id)).map(call => ({id: call.id, outcome: call.outcome!})),
+        results: await Promise.all(calls.slice(offset).filter(call => consumed.includes(call.id)).map(async call => ({id: call.id, outcome: await readOutcome(call.outcome!, ref => retained.memory.get(ref))}))),
+        notifications: await Promise.all(calls.slice(0, offset).filter(call => consumed.includes(call.id)).map(async call => ({id: call.id, outcome: await readOutcome(call.outcome!, ref => retained.memory.get(ref))}))),
         budget: {calls: Math.max(0, execution.limits.calls - usage.calls), steps: Math.max(0, execution.limits.steps - usage.steps),
           time_ms: Math.max(0, execution.limits.deadline - at)},
       }))
@@ -626,7 +643,7 @@ export class Control {
     }
     const expected = this.revision
     const inputRef = execution.position ? execution.position.input : execution.input
-    retained ??= this.#retained([execution.state, inputRef].filter(ref => ref !== null))
+    retained ??= this.#retained([execution.state, inputRef, ...this.#operands(execution)].filter(ref => ref !== null))
     let step: Step
     const updates: PortRecord[] = []
     try {
@@ -645,7 +662,7 @@ export class Control {
         executionId: execution.id, targetId: address(target), durationMs: this.#log.elapsed(started), outcome})
       try {proposal = computed ? computed() : configured.implementation.step(Object.freeze({ state, input, memory: retained.memory, permissions, calls: execution.calls.slice(offset),
         background: execution.calls.slice(0, offset),
-        notifications: execution.inbox.filter(id => execution.calls.slice(0, offset).some(call => call.id === id)).map(id => ({id, outcome: execution.calls.find(call => call.id === id)!.outcome!})),
+        notifications: await Promise.all(execution.inbox.filter(id => execution.calls.slice(0, offset).some(call => call.id === id)).map(async id => ({id, outcome: await this.outcome(execution.calls.find(call => call.id === id)!.outcome!)}))),
         observation: executionObservation(execution, target => {
           const bound = this.#bindings.get(target)
           return bound && 'tool' in bound.implementation && bound.implementation.tool.observe
@@ -653,7 +670,7 @@ export class Control {
         }, at, this.#observationCalls(execution)),
         budget: Object.freeze({ calls: Math.max(0, execution.limits.calls - usage.calls),
           steps: Math.max(0, execution.limits.steps - usage.steps), time_ms: Math.max(0, execution.limits.deadline - at) }),
-        results: immutable(execution.inbox.filter(id => execution.calls.slice(offset).some(call => call.id === id)).map(id => ({ id, outcome: execution.calls.find(call => call.id === id)!.outcome! }))),
+        results: immutable(await Promise.all(execution.inbox.filter(id => execution.calls.slice(offset).some(call => call.id === id)).map(async id => ({ id, outcome: await this.outcome(execution.calls.find(call => call.id === id)!.outcome!) })))),
         messages: immutable(messages) }))}
       catch (error) {if (!computed) observed('failed'); throw error}
       if (proposal instanceof Promise) {

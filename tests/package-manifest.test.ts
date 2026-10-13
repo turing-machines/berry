@@ -133,7 +133,7 @@ export default class Reader extends Component {
     enabled: true, trusted: true, configuration: {label: 'user choice'}}}, AbortSignal.timeout(10000))
   await reopen()
   assert.equal(((await snapshot()).selections.find(item => item.id === 'portable')!.selection!.configuration as {label: string}).label, 'user choice')
-  assert.deepEqual(owner.machine.inspect(work).outcome, outcome)
+  assert.deepEqual(await owner.machine.outcome(owner.machine.inspect(work).outcome!), outcome)
   const current = (await snapshot()).selections.find(item => item.id === 'portable')!
   await admin().send({id: 'portable', version: current.version, selection: null}, AbortSignal.timeout(10000))
   await reopen()
@@ -142,7 +142,7 @@ export default class Reader extends Component {
   const denied = await owner.machine.invoke(accepted, 'read', undefined, {...limits, deadline: Date.now() + 10000})
     .then(id => owner.machine.run(id), error => ({status: 'failed', error: String(error)}))
   assert.equal(denied.status, 'failed', 'Retained historical Targets cannot execute a removed component')
-  assert.deepEqual(owner.machine.inspect(work).outcome, outcome)
+  assert.deepEqual(await owner.machine.outcome(owner.machine.inspect(work).outcome!), outcome)
 })
 
 test('component capture refuses unsupported files and invalid runtime declarations before publication', async t => {

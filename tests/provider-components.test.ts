@@ -131,13 +131,13 @@ export default class LocalModels extends ModelProviderComponent {
   await admin().send({id: 'local', version: record.version, selection: {package: second.package.id, revision: second.package.revision, enabled: true, trusted: true}}, signal())
   await reopen()
   assert.ok(roots.every(root => owner.machine.installations.find(item => item.root === root)?.available === false))
-  for (const id of executions) assert.deepEqual(owner.machine.inspect(id).outcome, {status: 'completed', content: 'Reply one'})
+  for (const id of executions) assert.deepEqual(await owner.machine.outcome(owner.machine.inspect(id).outcome!), {status: 'completed', content: 'Reply one'})
   record = (await admin().read(signal()) as ComponentSnapshot).selections.find(item => item.id === 'local')!
   await admin().send({id: 'local', version: record.version, selection: null}, signal())
   await reopen()
   assert.equal(owner.assembly.catalog.bindings.length, 0)
   assert.deepEqual(owner.machine.selections.map(item => item.preparation), roots)
-  for (const id of executions) assert.deepEqual(owner.machine.inspect(id).outcome, {status: 'completed', content: 'Reply one'})
+  for (const id of executions) assert.deepEqual(await owner.machine.outcome(owner.machine.inspect(id).outcome!), {status: 'completed', content: 'Reply one'})
 })
 
 test('retained assembly model snapshots preserve exact bindings while installed components supply the catalog', async t => {

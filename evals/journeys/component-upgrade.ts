@@ -24,7 +24,7 @@ export default async function run(session: DesktopSession) {
     step: () => ({state: null, calls: [], consume: [], result: {status: 'completed' as const, content: 'retained before upgrade'}})}
   const machine = await compose(state, [search, recorded], 1,
     {load: compositionLoader(new ModelCatalog([]), ['web_search'], runtime)})
-  let execution: string, selection: typeof machine.selections[number], outcome: Awaited<ReturnType<typeof machine.inspect>>['outcome']
+  let execution: string, selection: typeof machine.selections[number], outcome: Awaited<ReturnType<typeof machine.run>>
   let retainedComponents: readonly ComponentRecord[]
   try {
     const old = {id: 'web', revision: '1', dependencies: [], capabilities: ['web_search', 'web_fetch', 'web_preview']}

@@ -123,7 +123,7 @@ test('stalled HTTP startup, heartbeats and role-only SSE frames share the first-
     assert.equal(c.control.view(c.id).calls[0]!.outcome, null)
     c.clock.advance(1)
     await until(() => !!c.control.view(c.id).calls[0]!.retry)
-    const failed = c.control.view(c.id).calls[0]!.attempts![0]!.outcome
+    const failed = (await c.control.details(c.id)).calls[0]!.attempts![0]!.outcome
     assert.equal(failed.status, 'failed')
     assert.match(JSON.stringify(failed.content), /first_data timeout after 30000ms/)
     await until(() => c.clock.pending.size > 0)
@@ -152,7 +152,7 @@ test('reasoning renews idle time; a later stall retries without dispatching unfi
   await until(() => [...c.clock.pending.values()].some(wait => wait.at === c.clock.now() + 30000))
   c.clock.advance(30000)
   await until(() => !!c.control.view(c.id).calls[0]!.retry)
-  assert.match(JSON.stringify(c.control.view(c.id).calls[0]!.attempts![0]!.outcome), /idle timeout after 30000ms/)
+  assert.match(JSON.stringify(await c.control.outcome(c.control.view(c.id).calls[0]!.attempts![0]!.outcome)), /idle timeout after 30000ms/)
   await until(() => c.clock.pending.size > 0)
   c.clock.advance(6000)
   c.done((await c.request(1)).response)
@@ -231,7 +231,7 @@ test('Luna timeout retains safe upstream evidence and the next recorded attempt 
   await delay(30)
   c.clock.advance(120000)
   await until(() => !!c.control.view(c.id).calls[0]!.retry)
-  const failure = c.control.view(c.id).calls[0]!.attempts![0]!.outcome.content as any
+  const failure = (await c.control.details(c.id)).calls[0]!.attempts![0]!.outcome.content as any
   assert.equal(failure.metadata.id, 'gen-stalled')
   assert.equal(failure.metadata.provider, 'OpenAI')
   assert.equal(failure.metadata.routing.endpoints.total, 7)
@@ -245,7 +245,7 @@ test('Luna timeout retains safe upstream evidence and the next recorded attempt 
   second.response.end(`data: ${JSON.stringify({id: 'gen-backup', provider: 'Azure', model: 'openai/gpt-6-luna',
     choices: [{index: 0, delta: {role: 'assistant', content: 'READY'}, finish_reason: 'stop'}]})}\n\ndata: [DONE]\n\n`)
   assert.deepEqual(await c.running, {status: 'completed', content: 'READY'})
-  const result = c.control.view(c.id).calls[0]!.outcome!.content as any
+  const result = (await c.control.details(c.id)).calls[0]!.outcome!.content as any
   assert.equal(result.metadata.provider, 'Azure')
 })
 

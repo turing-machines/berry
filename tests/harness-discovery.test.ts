@@ -461,7 +461,7 @@ for(const format of ['json-render','a2ui']) test(`discovered native agent publis
   assert.match(refused.refused,/allowance|exhaust|uses/i)
   await f.owner.machine.send(id,{id:'large-permission',content:'permission-large'})
   await wait(async()=>f.owner.machine.inspect(id).calls.some(call=>call.target?.id==="machine.user.request" && call.outcome?.status==='completed'))
-  const approval=f.owner.machine.inspect(id).calls.find(call=>call.target?.id==="machine.user.request")!
+  const approval=(await f.owner.machine.details(id)).calls.find(call=>call.target?.id==="machine.user.request")!
   const question=await f.owner.machine.value(approval.args!) as {details:string;fields:{choices:{value:string;label:string}[]}[]}
   assert.ok(question.details.length>2000)
   assert.equal(JSON.parse(question.details).rawInput.content,'Exact proposed content: '+'🍓'.repeat(1500)+' end-of-operation')

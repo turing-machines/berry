@@ -1,5 +1,5 @@
 import { immutable, type Json } from '../memory/value.ts'
-import type { Call, Outcome, Target } from './call.ts'
+import {outcomeReference, type Call, type CallDetails, type Outcome, type OutcomeReference, type Target} from './call.ts'
 import type { Event } from './events.ts'
 import type { Limits } from './limits.ts'
 import { appendMessage, consumeMessages, validatePort, type PortState } from '../ports/port.ts'
@@ -22,7 +22,7 @@ export type ExecutionView = Readonly<{
   calls: readonly Call[]
   inbox: readonly string[]
   steps: number
-  outcome: Outcome | null
+  outcome: OutcomeReference | null
   ports: Readonly<Record<string, PortState>>
   waitingInput: boolean
   again?: boolean
@@ -32,6 +32,9 @@ export type ExecutionView = Readonly<{
   previousExecutionId?: string
   position?: Readonly<{target: Target; input: string | null; permissions: readonly string[]; offset: number}>
 }>
+
+// An explicit read projection; never retained in the execution registry.
+export type ExecutionDetails = Omit<ExecutionView, 'calls' | 'outcome'> & Readonly<{calls: readonly CallDetails[]; outcome: Outcome | null}>
 
 // Use a historical view for delegated authority and a current view for new
 // admission. The opening grants are not the grants of a transferred position.
@@ -187,7 +190,7 @@ export class Execution {
         ports, waitingInput: event.wait ?? false, ...(event.again || current.again ? {again: event.again ?? false} : {}) })
     } else if (event.type === 'execution.completed') {
       if (current.outcome || (this.#replayOpen ? this.#replayOpen.size > 0 : current.calls.some(call => !call.outcome))) throw new Error('Execution cannot complete with open calls')
-      this.#view = this.#snapshot({ ...current, outcome: event.outcome, waitingInput: false })
+      this.#view = this.#snapshot({ ...current, outcome: outcomeReference(event.outcome), waitingInput: false })
     } else {
       const index = this.#callIndex(event.callId)
       const call = current.calls[index]
@@ -200,7 +203,7 @@ export class Execution {
         const attempts = call.attempts ?? []
         this.#view = this.#snapshot({...current, calls: this.#replaceCall(index, {...call, dispatched: false,
           attempts: [...attempts, {id: attempts.length ? `${call.id}/attempt/${attempts.length}` : call.id,
-            operation: call.retry?.operation ?? call.id, at: event.at, outcome: event.outcome}],
+            operation: call.retry?.operation ?? call.id, at: event.at, outcome: outcomeReference(event.outcome)}],
           retry: {at: event.at + event.delay_ms, delay_ms: event.delay_ms,
             operation: event.mode === 'recover' ? call.retry?.operation ?? call.id : `${call.id}/attempt/${attempts.length + 1}`,
             ...(event.mode ? {mode: event.mode} : {})}})})
@@ -212,7 +215,7 @@ export class Execution {
         return
       }
       if (event.type === 'call.dispatched' && (call.dispatched || call.childId || call.rejected)) throw new Error('Call cannot be dispatched')
-      const calls = this.#replaceCall(index, event.type === 'call.dispatched' ? { ...call, dispatched: true } : { ...call, outcome: event.outcome })
+      const calls = this.#replaceCall(index, event.type === 'call.dispatched' ? { ...call, dispatched: true } : { ...call, outcome: outcomeReference(event.outcome) })
       if (event.type === 'call.completed') {
         this.#replayOpen?.delete(call.id)
         this.#replaySync?.delete(call.id)

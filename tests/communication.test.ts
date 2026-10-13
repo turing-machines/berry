@@ -1,3 +1,4 @@
+import {testLog} from './diagnostics.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {Machine} from '../machine/machine.ts'
@@ -53,8 +54,9 @@ const replier: Binding = {id: 'replier', version: '1', definition: {name: 'repli
 }
 async function fixture(store: Store = new MemoryStore(), capacity = 1, configured?: ConfiguredExecutions) {
   const clock = new TestClock()
-  const history = await History.open(store, () => 'communication-test'), bindings = new Bindings([])
-  const control = await Control.open(history, bindings, clock, capacity)
+  const log = testLog()
+  const history = await History.open(store, () => 'communication-test', {log}), bindings = new Bindings([])
+  const control = await Control.open(history, bindings, clock, capacity, log)
   const machine = new Machine(control, undefined, new State(history))
   controls.set(machine, control)
   const communication = new Communication(machine, clock, [...communicationNames, 'worker', 'driver', 'replier'], configured ?? {version: 'test', entries: () => [
@@ -69,7 +71,7 @@ async function call(machine: Machine, tool: string, args: Json, resident = false
   await eventually(async () => { await controls.get(machine)!.pump(); return !!machine.inspect(id).calls[0]?.outcome })
   await controls.get(machine)!.pump()
   const view = machine.inspect(id)
-  return {id, call: view.calls[0]!, result: view.calls[0]!.outcome!}
+  return {id, call: view.calls[0]!, result: await machine.outcome(view.calls[0]!.outcome!)}
 }
 async function eventually(check: () => boolean | Promise<boolean>) {
   for (let i = 0; i < 100; i++) { if (await check()) return; await flush() }
@@ -111,7 +113,7 @@ test('separate consumers discover, send media, retain provenance and correlate e
     assert.deepEqual(accepted.records[0]!.source, {execution: sent.id, instance: sent.id, call: sent.call.id})
     assert.equal(accepted.records[0]!.correlation, 'request-7')
     await machine.run(peer)
-    const outcome = machine.inspect(peer).outcome!
+    const outcome = await machine.outcome(machine.inspect(peer).outcome!)
     assert.match(JSON.stringify(outcome.content), /request-7/)
     const formatted = portMessage({id: '1', content, source: {execution: sent.id, instance: sent.id, call: sent.call.id}}) as {parts: Json[]}
     assert.deepEqual(formatted.parts.slice(1), content.parts)
@@ -145,7 +147,7 @@ test('public work metadata is observable while its private context and commands 
   const invoke = async (tool: string, args: Json) => {
     const id = await machine.start('driver', {tool, args}, granted, limits)
     await machine.run(id)
-    return machine.inspect(id).calls[0]!.outcome!
+    return machine.outcome(machine.inspect(id).calls[0]!.outcome!)
   }
   const listed = await invoke("machine.execution.list", {})
   assert.equal(listed.status, 'completed')
@@ -198,20 +200,20 @@ test('starting a shared target refuses conflicting selected export grants instea
   await machine.selectInstallation('narrow', 0, narrow)
   const id = await machine.start('driver', {tool: "machine.execution.start", args: {target: worker.id, input: 'new work'}}, grants, limits)
   await machine.run(id)
-  const outcome = machine.inspect(id).calls[0]!.outcome!
+  const outcome = await machine.outcome(machine.inspect(id).calls[0]!.outcome!)
   assert.equal(outcome.status, 'failed')
   assert.match(JSON.stringify(outcome.content), /multiple selected delegations/)
   assert.equal(machine.queries.list({target: worker.id}).items.length, 0)
   const listId = await machine.start('driver', {tool: "machine.execution.list", args: {}}, grants, limits)
   await machine.run(listId)
-  const targets = (machine.inspect(listId).calls[0]!.outcome!.content as {targets: {id: string; target: string}[]}).targets
+  const targets = ((await machine.outcome(machine.inspect(listId).calls[0]!.outcome!)).content as {targets: {id: string; target: string}[]}).targets
   assert.deepEqual(targets.map(target => target.id).sort(), [agentId('broad', 'worker'), agentId('narrow', 'worker')].sort())
   for (const [selection, preparation, permissions] of [['broad', broad, ['secret']], ['narrow', narrow, []]] as const) {
     const destination = targets.find(target => target.id === agentId(selection, 'worker'))!
     assert.equal(destination.target, worker.id)
     const sender = await machine.start('driver', {tool: "machine.execution.start", args: {target: destination.id, input: selection}}, grants, limits)
     await machine.run(sender)
-    const receipt = machine.inspect(sender).calls[0]!.outcome!
+    const receipt = await machine.outcome(machine.inspect(sender).calls[0]!.outcome!)
     assert.equal(receipt.status, 'completed', JSON.stringify(receipt))
     const opened = machine.inspect((receipt.content as {executionId: string}).executionId)
     assert.deepEqual(opened.permissions, permissions)
@@ -450,7 +452,7 @@ test('ten independent workers finish out of order after restart with one call sl
           assert.equal(notice.type, 'execution.completed')
           assert.equal(notice.execution, peers[j])
           const retained = await system.machine.value(notice.value.$ref)
-          assert.deepEqual(retained, system.machine.inspect(peers[j]!).outcome)
+          assert.deepEqual(retained, await system.machine.outcome(system.machine.inspect(peers[j]!).outcome!))
         }
       }
     }

@@ -136,7 +136,7 @@ export default scenario({id:'routing-team',version:'5',boundary:'api',modelMode:
       const sent={id:'amend-'+item.name,content:input},at=Date.now(),sequence=await machine.send(caller,sent)
       if(index===4)assert.equal(await machine.send(caller,sent),sequence,'Exact transport retry must retain the original admission')
       await wait(()=>machine.inspect(caller).status==='idle'&&machine.executions.some(view=>view.target.definition.name==='route_request'&&view.parentCallId&&!before.has(view.parentCallId)&&view.outcome),'Routing must settle')
-      const calls=machine.executions.flatMap(view=>view.calls).filter(call=>!before.has(call.id)),route=calls.find(call=>call.target?.definition.name==='route_request')!
+      const calls=(await Promise.all(machine.executions.map(view => machine.details(view.id)))).flatMap(view => view.calls).filter(call=>!before.has(call.id)),route=calls.find(call=>call.target?.definition.name==='route_request')!
       const decision=route.outcome?.content as any
       const classification=calls.filter(call=>call.target?.definition.name==='classify')
       assert.equal(calls.filter(call=>call.target?.definition.name==='route_request').length,1,'One admitted routing operation owns each input')

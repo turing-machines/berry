@@ -23,9 +23,10 @@ export class JavaScript implements CodeRuntime {
     if (this.#closed) throw new Error('JavaScript runtime is closed')
     options = immutable(options)
     validateSource(source,options)
-    return (input: StepInput): Promise<Step> => {
+    return async (input: StepInput): Promise<Step> => {
       if (this.#closed) throw new Error('JavaScript runtime is closed')
-      const encoded = encodeInput(input)
+      const encoded = await encodeInput(input)
+      if (this.#closed) throw new Error('JavaScript runtime is closed')
       if (Buffer.byteLength(encoded) > limits.bytes) throw new Error('JavaScript input limit exceeded')
       if (this.#pending.size >= capacity) throw new Error('JavaScript compute capacity exceeded')
       clearTimeout(this.#idle)

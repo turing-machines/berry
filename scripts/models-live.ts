@@ -119,7 +119,7 @@ async function execute(composition: ReturnType<typeof assemble>, input: Json | u
       control = (await open(path, composition))
     }
     const outcome = await control.run(id)
-    const executions = control.executions
+    const executions = await Promise.all(control.executions.map(view => control.details(view.id)))
     const usage = executions.flatMap(e => e.calls.flatMap(call => {
       const content = call.outcome?.content
       return content && typeof content === 'object' && !Array.isArray(content) && 'usage' in content
@@ -216,7 +216,7 @@ for (const descriptor of selected) {
         await control.pump()
         await setTimeout(10)
       }
-      const generationCall = control.view(id).calls[0]!
+      const generationCall = (await control.details(id)).calls[0]!
       assert.equal(generationCall.target?.id, descriptor.connection, 'Exercise the exact requested connection, not another preferred route')
       assert.equal(generationCall.outcome!.status, 'completed', 'Initial model call must complete')
       const response = readGeneration(generationCall.outcome!.content)
@@ -269,7 +269,7 @@ for (const descriptor of selected) {
           assert.equal(requests.length, 1, 'Cancellation must not restart inference')
         } else {
           assert.equal(outcome.status, 'completed', 'Streamed routine must complete')
-          const generation = readGeneration(control.view(id).calls[0]!.outcome!.content)
+          const generation = readGeneration((await control.details(id)).calls[0]!.outcome!.content)
           assert.equal(records.map(record => record.content).join(''), generation.text, 'Fragments must reconstruct the generation text')
           if (mode === 'text') {
             assert.equal(String(outcome.content).trim(), Array.from({ length: 40 }, (_, i) => i + 1).join(' '), 'Number sequence must be complete')

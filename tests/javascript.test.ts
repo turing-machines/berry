@@ -14,24 +14,24 @@ after(() => worker.close())
 const input = { state: null, input: 'hello', calls: [], results: [], messages: [], budget: { calls: 20, steps: 20, time_ms: 9000 } }
 const completed = (expression: string) => `export default function(input) { return ${expression} }`
 
-test('portable JavaScript evaluates real code with lossless input and no hidden state between steps', () => {
+test('portable JavaScript evaluates real code with lossless input and no hidden state between steps', async () => {
   const step = javascript.compile(`let counter = 0
     export default function(input) { ++counter; return input }`)
-  assert.equal(step(input).result?.content, 'hello')
-  assert.equal(step(input).result?.content, 'hello')
+  assert.equal((await step(input)).result?.content, 'hello')
+  assert.equal((await step(input)).result?.content, 'hello')
   const value = JSON.parse('{"__proto__":{"data":true},"text":"Unicode: 日本語"}')
-  assert.deepEqual(step({ ...input, input: value }).result?.content, value)
-  assert.deepEqual(javascript.compile(completed('input'))(input).result?.content, input.input)
-  assert.deepEqual(javascript.compile(completed('typeof input'))({ ...input, input: undefined }).result?.content, 'undefined')
+  assert.deepEqual((await step({ ...input, input: value })).result?.content, value)
+  assert.deepEqual((await javascript.compile(completed('input'))(input)).result?.content, input.input)
+  assert.deepEqual((await javascript.compile(completed('typeof input'))({ ...input, input: undefined })).result?.content, 'undefined')
   assert.throws(() => parseSource('---\nname: invalid\ndescription: Invalid code\nlanguage: javascript\n---\nexport function step('))
-  assert.throws(() => javascript.compile('export function step() { return Promise.resolve({}) }')(input))
+  await assert.rejects(async () => (await javascript.compile('export function step() { return Promise.resolve({}) }')(input)))
 })
 
-test('guest code has no host capabilities, time or randomness and cannot load host modules', () => {
+test('guest code has no host capabilities, time or randomness and cannot load host modules', async () => {
   const step = javascript.compile(completed('[typeof process, typeof require, typeof fetch, typeof Date, typeof Math.random].join(",")'))
-  assert.equal(step(input).result?.content, 'undefined,undefined,undefined,undefined,undefined')
+  assert.equal((await step(input)).result?.content, 'undefined,undefined,undefined,undefined,undefined')
   assert.throws(() => parseSource('---\nname: invalid\ndescription: Invalid import\nlanguage: javascript\n---\nimport fs from "node:fs"; export default function() { return fs }'))
-  assert.throws(() => javascript.compile(completed('({}).constructor.constructor("return process")()'))(input))
+  await assert.rejects(async () => (await javascript.compile(completed('({}).constructor.constructor("return process")()'))(input)))
 })
 
 test('infinite computation and excessive allocation are bounded; the next step still works', async () => {
@@ -44,16 +44,16 @@ test('larger step envelopes retain independent source, input and output bounds',
   const source = completed('input')
   for (const runtime of [javascript, worker]) {
     assert.throws(() => runtime.compile(' '.repeat(limits.source + 1)), /source limit exceeded/)
-    assert.throws(() => runtime.compile(source)({...input,input:'x'.repeat(limits.bytes)}), /input limit exceeded/)
+    await assert.rejects(async () => (await runtime.compile(source)({...input,input:'x'.repeat(limits.bytes)})), /input limit exceeded/)
   }
   await assert.rejects(Promise.resolve(worker.compile(completed(`'x'.repeat(${limits.bytes})`))(input)), /output limit exceeded/)
   assert.equal((await worker.compile(source)(input)).result?.content, 'hello')
 })
 
-test('guest proposals reject lossy JSON, cycles, accessors and hidden properties before admission', () => {
+test('guest proposals reject lossy JSON, cycles, accessors and hidden properties before admission', async () => {
   for (const expression of ['undefined', 'NaN', 'Infinity', '1n', '(() => {const a = {}; a.x = a; return a})()',
     'Object.defineProperty({}, "secret", {value: 1})', '({get x() {return 1}})', '[,1]']) {
-    assert.throws(() => javascript.compile(completed(expression))(input), expression)
+    await assert.rejects(async () => (await javascript.compile(completed(expression))(input)), expression)
   }
 })
 
@@ -76,11 +76,11 @@ test('each host owns its runtime; closing one rejects pending work without affec
     assert.equal(first.code.version, second.code.version)
     const closedStep = first.code.compile(completed('"first"'))
     const pending = assert.rejects(first.code.compile('export default function() { while (true) {} }')(input), /closed/)
-    const survivor = second.code.compile(completed('"second"'))(input)
+    const survivor = (await second.code.compile(completed('"second"'))(input))
     await first.close()
     await pending
     assert.equal((await survivor).result?.content, 'second')
-    assert.throws(() => closedStep(input), /closed/)
+    await assert.rejects(async () => closedStep(input), /closed/)
     assert.throws(() => first.code.compile(completed('"late"')), /closed/)
     await first.close()
     assert.equal((await second.code.compile(completed('"still available"'))(input)).result?.content, 'still available')
@@ -92,7 +92,7 @@ test('queued proposals receive their own compute allowance after worker initiali
   try {
     const rows = Array.from({length: 4096}, (_, row) => ({row, text: 'bounded payload '.repeat(4)}))
     const step = runtime.compile('export default input => input.rows.reduce((sum, row) => sum + row.row, input.index)')
-    const results = await Promise.all(Array.from({length: 24}, (_, index) => step({...input, input: {index, rows}})))
+    const results = await Promise.all(Array.from({length: 24}, async (_, index) => (await step({...input, input: {index, rows}}))))
     for (const [index, result] of results.entries()) assert.equal(result.result?.content, 4096 * 4095 / 2 + index)
   } finally {await runtime.close()}
 })

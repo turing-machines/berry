@@ -97,7 +97,7 @@ try {
       }
       const view = machine.inspect(id)
       assert.ok((direct || view.waitingInput) && !view.calls.some(call => !call.outcome), 'Conversation did not finish its current work')
-      const tasks = machine.executions.filter(execution => execution.rootId === id && execution.target.definition.name === 'task')
+      const tasks = await Promise.all(machine.executions.filter(execution => execution.rootId === id && execution.target.definition.name === 'task').map(execution => machine.details(execution.id)))
       assert.equal(tasks.length, expected, 'The caller must distinguish simple answers from multi-step work')
       if (name === 'reconciliation') {
         const outcome = tasks[0]!.outcome
@@ -105,7 +105,7 @@ try {
         assert.equal((outcome?.content as any).status, 'completed', JSON.stringify(outcome))
         assert.equal(readFileSync(join(workspace, 'validate-orders.mjs'), 'utf8'), validationSource)
         assert.deepEqual(JSON.parse(readFileSync(join(workspace, 'summary.json'), 'utf8')), expectedSummary)
-        const commands = machine.executions.filter(execution => execution.rootId === id).flatMap(execution => execution.calls)
+        const commands = (await Promise.all(machine.executions.filter(execution => execution.rootId === id).map(execution => machine.details(execution.id)))).flatMap(execution => execution.calls)
           .filter(call => call.target?.definition.name === "computer.exec" && call.outcome?.status === 'completed')
         assert.ok(commands.some(call => (call.outcome!.content as any).exitCode === 0 && JSON.stringify(call.outcome!.content).includes('Reconciliation assertions passed')), 'Final validation must pass')
       }

@@ -58,6 +58,6 @@ test('missing optional operations warn without blocking available work or replay
   t.after(() => returned.close())
   assert.equal(returned.installations[0]!.available, true)
   assert.equal(returned.installations[0]!.reason, undefined)
-  assert.deepEqual(returned.inspect(working).outcome, {status: 'completed', content: 'available result'})
+  assert.deepEqual(await returned.outcome(returned.inspect(working).outcome!), {status: 'completed', content: 'available result'})
   assert.equal(effects, 1)
 })

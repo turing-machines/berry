@@ -53,7 +53,7 @@ test('configured TEI supplies two native consumers; update and removal retain or
   }
   assert.equal(posts, 2)
   assert.equal((await owner.assembly.usage.read() as {completed: number; unpriced: number}).completed, 2)
-  const outcomes = executions.map(id => owner.machine.inspect(id).outcome)
+  const outcomes = await Promise.all(executions.map(id => owner.machine.outcome(owner.machine.inspect(id).outcome!)))
   let record = (await admin().read(AbortSignal.timeout(10000)) as ComponentSnapshot).selections.find(record => record.id === 'tei')!
   const selected = record.selection!
   await admin().send({id: record.id, version: record.version, selection: {package: selected.package.id, revision: selected.package.revision,
@@ -61,14 +61,14 @@ test('configured TEI supplies two native consumers; update and removal retain or
   await reopen()
   assert.notEqual(owner.machine.targets.find(target => target.id === resource.id)!.version, original)
   assert.ok(roots.every(root => owner.machine.installations.find(item => item.root === root)?.available === false))
-  assert.deepEqual(executions.map(id => owner.machine.inspect(id).outcome), outcomes)
+  assert.deepEqual(await Promise.all(executions.map(id => owner.machine.outcome(owner.machine.inspect(id).outcome!))), outcomes)
   const bound = owner.assembly.catalog.bindings.find(binding => binding.id === resource.id)!; assert.ok('tool' in bound)
   assert.equal((await bound.tool.execute({space, purpose: 'query', texts: ['first', 'second']}, {id: 'old-index', signal: AbortSignal.timeout(10000)})).isError, true)
   assert.equal(posts, 2)
   record = (await admin().read(AbortSignal.timeout(10000)) as ComponentSnapshot).selections.find(record => record.id === 'tei')!
   await admin().send({id: record.id, version: record.version, selection: null}, AbortSignal.timeout(10000)); await reopen()
   assert.equal(owner.assembly.catalog.resources().length, 0)
-  assert.deepEqual(executions.map(id => owner.machine.inspect(id).outcome), outcomes)
+  assert.deepEqual(await Promise.all(executions.map(id => owner.machine.outcome(owner.machine.inspect(id).outcome!))), outcomes)
   assert.deepEqual(owner.machine.state!.keys('machine.services'), [])
 })
 

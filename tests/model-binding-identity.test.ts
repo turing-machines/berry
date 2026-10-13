@@ -92,7 +92,7 @@ test('price observations preserve prepared execution across reopen; changed reso
   await owner.machine.selectInstallation('reply', 0, root)
   const first = await owner.machine.invoke(root, 'reply', null, limits())
   assert.deepEqual(await owner.machine.run(first), {status: 'completed', content: 'Observed reply'})
-  const original = owner.machine.inspect(first)
+  const original = await owner.machine.details(first)
   const firstCall = original.calls[0]!.id
   const receipt = (await owner.machine.state!.get('model-usage', address(firstCall))).value
   assert.deepEqual((receipt as {pricing: Json}).pricing, {rates: descriptor.pricing, source: descriptor.source, observed_at: descriptor.observed_at})
@@ -107,7 +107,7 @@ test('price observations preserve prepared execution across reopen; changed reso
   await reopen(refreshed)
   assert.deepEqual(owner.machine.selections, selected)
   assert.equal(owner.machine.installations.find(item => item.root === root)?.available, true)
-  assert.deepEqual(owner.machine.inspect(first).outcome, original.outcome)
+  assert.deepEqual(await owner.machine.outcome(owner.machine.inspect(first).outcome!), original.outcome)
   assert.deepEqual((await owner.machine.state!.get('model-usage', address(firstCall))).value, receipt)
   const second = await owner.machine.invoke(root, 'reply', null, limits())
   assert.equal((await owner.machine.run(second)).status, 'completed')
@@ -115,7 +115,7 @@ test('price observations preserve prepared execution across reopen; changed reso
   await reopen(refreshed, 'local-account-two')
   assert.equal(owner.machine.installations.find(item => item.root === root)?.available, false)
   assert.deepEqual(owner.machine.selections, selected)
-  assert.deepEqual(owner.machine.inspect(first).outcome, original.outcome)
+  assert.deepEqual(await owner.machine.outcome(owner.machine.inspect(first).outcome!), original.outcome)
   await assert.rejects(async () => owner.machine.invoke(root, 'reply', null, limits()), /unavailable|changed/i)
   assert.equal(calls, 2)
 })

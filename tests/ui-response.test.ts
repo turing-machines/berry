@@ -156,7 +156,7 @@ test('catalog envelope fields in an inline spec refuse the entire publication, w
   const id = await f.start(); await f.machine.run(id)
   await assert.rejects(f.ui.resource.send(await output(f,id),signal()),/catalogId and catalogVersion belong to the machine\.ui\.publish document envelope/)
   assert.equal((await f.ui.surfaces.list()).length,0)
-  assert.equal(f.machine.inspect(id).outcome?.content,malformed)
+  assert.equal((await f.machine.details(id)).outcome?.content,malformed)
   const block = fencedCode(malformed,'spec')!
   assert.equal(block.before,'Here is your note.')
   assert.equal(block.after,'Saved in the machine when you submit.')

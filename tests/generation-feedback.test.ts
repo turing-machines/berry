@@ -60,7 +60,7 @@ test('generation feedback recovers reasoning exhaustion, empty output and invali
       ? {items: Array.from({length: 8}, (_, i) => i)} : {done: true}}, `${provider}/${failure}`)
     assert.equal(requests.length, 3)
     assert.equal(effects, 1)
-    const inference = f.control.view(id).calls.filter(call => call.target?.definition.name === 'generate')
+    const inference = (await f.control.details(id)).calls.filter(call => call.target?.definition.name === 'generate')
     assert.equal(inference.length, 3)
     const response = readGeneration(inference[1]!.outcome!.content)
     assert.equal(response.status, failure === 'length' ? 'incomplete' : 'completed')

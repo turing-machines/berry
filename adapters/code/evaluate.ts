@@ -20,7 +20,7 @@ export const evaluator = Object.freeze({
   version,
   compile(source: string, options: CodeOptions = {}) {
     const execute = compileReplay(source, options)
-    return input => execute(encodeInput(input))
+    return async input => execute(await encodeInput(input))
   },
 } satisfies CodeRuntime)
 

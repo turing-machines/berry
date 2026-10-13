@@ -471,7 +471,7 @@ export default async function(input,tools,context){
     await assert.rejects(binding.tool.execute({operation:'prompt',session:original.id,content:'Never repeat',tools:[]},{id:'blocked-after-mcp-loss',signal,port:port(signal).io}),/continuity/)
     assert.equal((await f.trace()).filter(item=>item.type==='prompt').length,1)
   } else {
-    assert.deepEqual(JSON.parse(response.result.content[0].text),call.outcome)
+    assert.deepEqual(JSON.parse(response.result.content[0].text),await machine.outcome(call.outcome!))
     assert.equal(response.result.isError,behavior==='failed')
   }
 })
@@ -538,7 +538,7 @@ test('the shipped conversation delegates only its captured tools across simultan
     await delay(10)
   }
   assert.ok((await machine.read(continued,0,100)).records.some(record=>(record.content as {recovery?:string}).recovery==='restart-session'))
-  const refused=machine.inspect(continued).calls.filter(call=>call.outcome?.status==='failed')
+  const refused=(await machine.details(continued)).calls.filter(call=>call.outcome?.status==='failed')
   // A completed read can precede the terminal native result in recorded replay.
   // Its next read remains fenced by the original invocation; no new mutation
   // or cancellation may be dispatched against that old child.
@@ -1189,7 +1189,7 @@ for (const contract of ['text predecessor', 'session predecessor', 'interactive'
   await machine.send(id, {id: 'approval', content: 'permission'})
   let publication: SurfaceReference | undefined
   await waitFor(async () => {
-    const call = machine.inspect(id).calls.find(call => call.target?.id === "machine.user.request" && call.outcome?.status === 'completed')
+    const call = (await machine.details(id)).calls.find(call => call.target?.id === "machine.user.request" && call.outcome?.status === 'completed')
     publication = call?.outcome?.content as SurfaceReference | undefined
     return !!publication
   })

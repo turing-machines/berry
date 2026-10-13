@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import type {DesktopSession} from '../windows/session.ts'
 import {allAgents, history} from '../../tests/fixtures/client-navigation.ts'
 import {readHarnesses} from '../../server/harnesses.ts'
-import type {Call} from '../../machine/control/call.ts'
+import type {CallDetails as Call} from '../../machine/control/call.ts'
 
 export default async function run(session: DesktopSession, input: {candidates: {title: string; location: string; executable: string}[]}) {
   assert.ok(Array.isArray(input.candidates) && input.candidates.length > 0 && input.candidates.length <= 8)

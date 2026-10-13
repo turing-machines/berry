@@ -51,7 +51,7 @@ test('a busy local file retries under Control and records one effect with every 
   assert.notEqual(contexts[0]!.id, contexts[1]!.attempt!.id, 'A new operation has its own accounting identity')
   const call = f.control.view(id).calls[0]!
   assert.equal(call.attempts!.length, 1)
-  assert.deepEqual(call.attempts![0]!.outcome, {status: 'failed', content: {code: 'BUSY'}})
+  assert.deepEqual(await f.control.outcome(call.attempts![0]!.outcome), {status: 'failed', content: {code: 'BUSY'}})
   const restored = await setup([main, resource(async () => {throw new Error('Completed work must not reopen')})], new MemoryStore(await Array.fromAsync(f.store.read())))
   t.after(() => restored.control.close())
   assert.deepEqual(restored.control.view(id).calls, f.control.view(id).calls)

@@ -216,7 +216,7 @@ export default scenario({id: 'mcp-model-live', version: '5', boundary: 'api', mo
       assert.ok(Date.now() - started < limits.timeout, 'Live task must settle within its finite allowance')
       await delay(100, undefined, {signal: context.signal})
     }
-    const calls = machine.executions.flatMap(view => view.calls)
+    const calls = (await Promise.all(machine.executions.map(view => machine.details(view.id)))).flatMap(view => view.calls)
     const modelCalls = calls.filter(call => connections.includes(call.target?.id ?? ''))
     const answers = modelCalls.flatMap(call => {
       const result = call.outcome?.content as any

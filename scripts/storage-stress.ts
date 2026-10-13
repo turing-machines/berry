@@ -1,3 +1,4 @@
+import {readOutcome} from '../machine/control/call.ts'
 import assert from 'node:assert/strict'
 import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir, release, arch } from 'node:os'
@@ -58,11 +59,11 @@ const bindings: readonly Binding[] = [{
   id: 'stress', version: '1',
   definition: { name: 'stress', description: 'Bounded concurrent storage witness', output: { type: 'array', items: { type: 'number' } } },
   port: { input: false, output: true, limits: { messages: calls, bytes: 131_072, pending: 1 } },
-  step: ({ state, results, calls: issued }) => {
+  step: async ({ state, results, calls: issued, memory }) => {
     if (state === null) return { state: 0, consume: [], calls: Array.from({ length: calls }, (_, index) => ({ target: 'work', args: index, output: true })) }
     const completed = Number(state) + results.length
     return { state: completed, consume: results.map(result => result.id), calls: [],
-      ...(completed === calls ? { result: { status: 'completed' as const, content: issued.map(call => call.outcome!.content) } } : {}) }
+      ...(completed === calls ? { result: { status: 'completed' as const, content: await Promise.all(issued.map(async call => (await readOutcome(call.outcome!, ref => memory!.get(ref))).content)) } } : {}) }
   },
 }, {
   id: 'work', version: '1',
@@ -141,7 +142,7 @@ try {
   elapsed.disable()
   const expected = Array.from({ length: calls }, (_, index) => index)
   for (const id of ids) {
-    const execution = machine.inspect(id)
+    const execution = await machine.details(id)
     assert.deepEqual(execution.outcome, { status: 'completed', content: expected })
     assert.equal(execution.calls.length, calls)
     assert.equal(execution.inbox.length, 0)
@@ -163,7 +164,7 @@ try {
   assert.equal(recovered.machineId, 'storage-stress')
   assert.equal(recovered.revision, revision)
   assert.deepEqual((await recovered.export()), hashes)
-  for (const id of ids) assert.deepEqual(recovered.view(id).outcome, { status: 'completed', content: expected })
+  for (const id of ids) assert.deepEqual((await recovered.details(id)).outcome, { status: 'completed', content: expected })
   await recovered.pump()
   assert.equal(effects.size, sessions * calls, 'Reopening must not repeat effects')
   await recovered.close()

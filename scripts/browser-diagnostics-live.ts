@@ -84,7 +84,7 @@ Complete the user's requested site repair. Observe the broken behavior in the br
       id = await machine.invoke(root, 'maintainer', `${item.goal}\nSite: ${url}`, {calls: 64, steps: 192, concurrency: 1, deadline: Date.now() + 240000})
       outcome = await machine.run(id)
       assert.equal((outcome as {status: string}).status, 'completed', JSON.stringify(outcome))
-      const calls = machine.inspect(id).calls
+      const calls = (await machine.details(id)).calls
       assert.ok(calls.some(call => call.target?.id === "browser.navigate" && call.outcome?.status === 'completed'))
       const observed = calls.filter(call => call.target?.id.startsWith('browser_')).map(call => JSON.stringify(call.outcome)).join('\n')
       assert.match(observed, item.name === 'exception' ? /formatLabel/ : item.name === 'network' ? /404/ : /renderSaved/)

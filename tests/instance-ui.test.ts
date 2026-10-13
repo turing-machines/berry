@@ -116,13 +116,13 @@ test('instance context returns the opened preparation and omits an ambiguous tec
   const declared = await f.start('declared-preparation')
   const technical = await f.machine.invoke(revised, 'notebook', undefined,
     {calls: 32, steps: 96, concurrency: 2, deadline: Date.now() + 60000})
-  const contexts = (id: string) => f.machine.executions.filter(execution => execution.rootId === id)
+  const contexts = (id: string) => Promise.all(f.machine.executions.filter(execution => execution.rootId === id)
     .flatMap(execution => execution.calls).filter(call => call.target?.definition.name === "machine.instance.read")
-    .map(call => call.outcome!.content)
+    .map(async call => (await f.machine.outcome(call.outcome!)).content))
   await f.chat(declared, 'load', 'declared-context')
   await f.chat(technical, 'load', 'technical-context')
-  assert.deepEqual(contexts(declared), [{instanceId: declared, preparation: revised}])
-  assert.deepEqual(contexts(technical), [{instanceId: technical}],
+  assert.deepEqual(await contexts(declared), [{instanceId: declared, preparation: revised}])
+  assert.deepEqual(await contexts(technical), [{instanceId: technical}],
     'Matching executable bindings alone cannot identify one of two package preparations')
 })
 

@@ -70,7 +70,7 @@ export class Communication {
         const child = caller.calls.find(child => child.id === args.call && child.target && !child.rejected)
         if (!child) throw new Error('Cancellation requires an admitted child owned by this invocation')
         await machine.cancelCall(child.id)
-        return {callId: child.id, outcome: machine.inspect(caller.id).calls.find(call => call.id === child.id)!.outcome!}
+        return {callId: child.id, outcome: await machine.outcome(machine.inspect(caller.id).calls.find(call => call.id === child.id)!.outcome!)}
       }),
       binding("machine.call.read", 'Read an exact retained Port page of your own admitted child call. Supply callId from its admission receipt, never a guessed endpoint. after is the returned cursor; records retain original content and direction. A terminal outcome with more:true still has unread records. wait permits bounded waiting for the first new record or terminal outcome and occupies an ordinary Tool slot. Reading never starts, resumes, retries or consumes the source. remaining counts retained records after this page, not elapsed audio or a reservation.', {
         call: {...string, description: 'Exact callId admitted by this invocation, including earlier next positions. Peers, parent calls and sibling calls are excluded.'},

@@ -105,7 +105,7 @@ test('recovery cannot invent a result or release an uncertain effect', async () 
     assert.equal(next.control.unresolvedCalls.length, 1, mode)
     assert.equal(executions, 1, mode)
     assert.equal(recoveries, mode === 'absent' ? 0 : 1, mode)
-    if (mode === 'throw') assert.match(JSON.stringify(call.outcome), /Recovery lookup failed/)
+    if (mode === 'throw') assert.match(JSON.stringify(await next.control.outcome(call.outcome!)), /Recovery lookup failed/)
     await next.control.close()
   }
 })

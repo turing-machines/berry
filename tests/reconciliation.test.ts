@@ -42,7 +42,7 @@ test('owner reconciliation durably releases capacity without replacing unknown o
   const accepted = control.view(id)
   const next = await control.start('main', undefined, ['echo'], limits)
   for (let i = 0; i < 8 && !control.view(next).outcome; i++) { await control.pump(); await flush() }
-  assert.deepEqual(control.view(next).outcome, { status: 'completed', content: ['completed'] })
+  assert.deepEqual(await control.outcome(control.view(next).outcome!), { status: 'completed', content: ['completed'] })
   assert.equal(effects, 1)
   const snapshot = (await control.export())
   const history = await History.open(new MemoryStore(), () => 'unused', { bundle: snapshot })

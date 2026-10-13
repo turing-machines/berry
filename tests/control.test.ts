@@ -34,7 +34,7 @@ test('Control records synchronous exceptions, rejected promises and invalid resu
     t.after(() => first.control.close())
     const id = await first.control.start('main', undefined, ['echo'], limits)
     await first.control.run(id)
-    const outcome = first.control.view(id).calls[0]!.outcome!
+    const outcome = await first.control.outcome(first.control.view(id).calls[0]!.outcome!)
     assert.equal(outcome.status, 'unknown')
     assert.deepEqual(received, [outcome])
     const content = outcome.content as { error: { phase: string; cause: { name: string; message: string; cause?: { code: string; message: string } } } }
@@ -53,7 +53,7 @@ test('Control records synchronous exceptions, rejected promises and invalid resu
     const restored = await setup(bindings, new MemoryStore(records))
     t.after(() => restored.control.close())
     await restored.control.run(id)
-    assert.deepEqual(restored.control.view(id).calls[0]!.outcome, outcome)
+    assert.deepEqual(await restored.control.outcome(restored.control.view(id).calls[0]!.outcome!), outcome)
     assert.equal(effects, 1)
   })
 })
@@ -177,7 +177,7 @@ test('step diagnostics preserve failure and cancel unfinished siblings without a
     release.resolve({ isError: false, content: 'late' })
     await flush()
     await control.pump()
-    assert.deepEqual(control.view(id).outcome, result)
+    assert.deepEqual(await control.outcome(control.view(id).outcome!), result)
     assert.equal(dispatches, 2)
   } finally { release.resolve({ isError: false, content: 'cleanup' }); await control.close() }
 })
@@ -197,7 +197,7 @@ test('equal calls have distinct identities; accepted results and incremental pro
   await first.control.close()
   const restored = await setup(bindings, new MemoryStore(records))
   assert.deepEqual(restored.control.executions, snapshots)
-  assert.deepEqual(await restored.control.run(id), snapshots[0]!.outcome)
+  assert.deepEqual(await restored.control.run(id), await restored.control.outcome(snapshots[0]!.outcome!))
   assert.equal(ids.length, 2)
   await restored.control.close()
 })
@@ -329,7 +329,7 @@ test('a deadline ends each program at a checkpoint with its position and exact i
   finish({ isError: false, content: 'too late' })
   await flush()
   for (let pass = 0; pass < 8 && !control.view(id).outcome; pass++) { await control.pump(); await flush() }
-  const outer = control.view(id), inner = control.view(outer.calls[0]!.childId!)
+  const outer = await control.details(id), inner = await control.details(outer.calls[0]!.childId!)
   // The inner tree and the outer program are closed by different passes; each names its own cause.
   const checkpoint = (outcome: unknown) => { const {content, ...rest} = outcome as {status: string; content: {reason: string}}; return {...rest, content: {...content, reason: content.reason.replace(/ (before|during) .*$/, '')}} }
   assert.deepEqual(checkpoint(outer.outcome), {status: 'deadline', content: {reason: 'Execution deadline reached', position: 'outer', input: {task: 'outer'}}})
@@ -466,7 +466,7 @@ test('a child with limits of its own has its own allowance, bounded by the calle
   assert.equal(children[0]!.allowance, children[0]!.id)
   assert.equal(children[0]!.limits.calls, 3)
   assert.ok(children[0]!.limits.deadline <= view.limits.deadline, 'A child deadline never exceeds the caller deadline')
-  assert.match(String(children[1]!.outcome!.content), /Shared call allowance exhausted/)
+  assert.match(String((await restored.control.outcome(children[1]!.outcome!)).content), /Shared call allowance exhausted/)
   assert.equal(children[1]!.outcome!.status, 'failed')
   assert.equal(view.outcome!.status, 'completed', 'A child allowance ends only its own subtree')
   // Declared limits are maxima: a child never receives more than its caller has.

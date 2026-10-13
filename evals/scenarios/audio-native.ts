@@ -26,7 +26,7 @@ import {compositionLoader} from '../../composition/native.ts'
 import {buildFile} from '../../composition/build.ts'
 import {Communication} from '../../composition/communication.ts'
 import type {AudioCaptureResult, AudioRecordingSegment} from '../../machine/audio.ts'
-import type {Call} from '../../machine/control/call.ts'
+import type {CallDetails as Call} from '../../machine/control/call.ts'
 import type {Json} from '../../machine/memory/value.ts'
 import {isObject} from '../../utils/object.ts'
 
@@ -137,7 +137,7 @@ export default scenario({
       await context.evidence.json('outcome', outcome)
       assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
       assert.equal((outcome.content as {complete: boolean}).complete, true, JSON.stringify(outcome))
-      const calls = owner.machine.executions.filter(item => item.rootId === execution).flatMap(item => owner.machine.inspect(item.id).calls)
+      const calls = (await Promise.all(owner.machine.executions.filter(item => item.rootId === execution).map(item => owner.machine.details(item.id)))).flatMap(item => item.calls)
       const captures = calls.filter(call => call.target?.id === 'microphone.record'), transcripts = calls.filter(call => call.target?.id === 'audio.transcribe')
       assert.equal(captures.length, 1); assert.equal(transcripts.length, 2)
       const source = await owner.machine.read(captures[0]!.id, 0, 8), output = await owner.machine.read(execution, 0, 8)
@@ -149,8 +149,8 @@ export default scenario({
       await context.evidence.save('captured.pcm', Buffer.concat(recorded.map(record => Buffer.from(record.segment.pcm16, 'base64'))), 'application/octet-stream')
       await owner.machine.close(); owner = await open()
       assert.deepEqual(await owner.machine.run(execution), outcome)
-      await context.evidence.json('restored-outcome', owner.machine.inspect(execution).outcome)
-      await context.evidence.json('restored-calls', owner.machine.executions.filter(item => item.rootId === execution).flatMap(item => owner.machine.inspect(item.id).calls) as unknown as Json)
+      await context.evidence.json('restored-outcome', (await owner.machine.details(execution)).outcome)
+      await context.evidence.json('restored-calls', (await Promise.all(owner.machine.executions.filter(item => item.rootId === execution).map(item => owner.machine.details(item.id)))).flatMap(item => item.calls) as unknown as Json)
       await context.evidence.json('restored-source-port', await owner.machine.read(captures[0]!.id, 0, 8) as unknown as Json)
       await context.evidence.json('restored-output-port', await owner.machine.read(execution, 0, 8) as unknown as Json)
       await context.evidence.json('result', {recording: true, execution, revision, elapsedMs} satisfies RecordingResult)
@@ -167,7 +167,7 @@ export default scenario({
     const captured = value.capture.content.segment!
     const captureCalls = owner.machine.inspect(execution).calls.filter(call => call.target?.id === 'microphone.capture')
     const children = owner.machine.executions.filter(item => item.rootId === execution)
-    const calls = children.flatMap(item => owner.machine.inspect(item.id).calls)
+    const calls = (await Promise.all(children.map(item => owner.machine.details(item.id)))).flatMap(item => item.calls)
     const transcriptionCalls = calls.filter(call => call.target?.id === 'audio.transcribe')
     await context.evidence.json('calls', calls as unknown as Json)
     assert.equal(captureCalls.length, 1)
@@ -178,10 +178,9 @@ export default scenario({
     const exactCapture = captured.pcm16 === pcm.toString('base64')
     assert.equal(exactCapture, true, 'The real ALSA path must retain exactly the known source bytes')
     await owner.machine.close(); owner = await open()
-    assert.deepEqual(owner.machine.inspect(execution).outcome, outcome)
-    await context.evidence.json('restored-outcome', owner.machine.inspect(execution).outcome)
-    await context.evidence.json('restored-calls', owner.machine.executions.filter(item => item.rootId === execution)
-      .flatMap(item => owner.machine.inspect(item.id).calls) as unknown as Json)
+    assert.deepEqual((await owner.machine.details(execution)).outcome, outcome)
+    await context.evidence.json('restored-outcome', (await owner.machine.details(execution)).outcome)
+    await context.evidence.json('restored-calls', (await Promise.all(owner.machine.executions.filter(item => item.rootId === execution).map(item => owner.machine.details(item.id)))).flatMap(item => item.calls) as unknown as Json)
     const result: Result = {execution, revision, source: speech, exactCapture, samples: captured.samples,
       text: value.transcription.content.text, captureCalls: captureCalls.length, transcriptionCalls: transcriptionCalls.length,
       elapsedMs, restored: true}

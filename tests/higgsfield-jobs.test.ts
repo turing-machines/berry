@@ -72,7 +72,7 @@ test('real pending/job result shapes complete inside one business call and two m
   assert.equal(requests.length, 2)
   assert.equal(p.polls, 10)
   assert.equal(p.submissions, 1)
-  const view = control.view(id)
+  const view = (await control.details(id))
   assert.deepEqual(view.calls.map(call => call.target!.definition.name), ['generate', 'generate_video', 'generate'])
   const result = view.calls[1]!.outcome!
   assert.deepEqual(readContent(result.content)!.parts.filter(part => 'url' in part), [{url: 'https://example.invalid/original.mp4', mediaType: 'video/mp4'}])

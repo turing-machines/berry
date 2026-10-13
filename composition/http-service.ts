@@ -93,10 +93,10 @@ export class HttpServiceDriver implements HostedServiceDriver {
           return {executionId}
         } finally { admitting-- }
       },
-      inspect: id => {
+      inspect: async id => {
         const execution = this.#machine.inspect(id)
         if (!execution.requestId?.startsWith(prefix)) throw new Error('Execution is outside this site')
-        return {executionId: id, outcome: execution.outcome}
+        return {executionId: id, outcome: execution.outcome ? await this.#machine.outcome(execution.outcome) : null}
       },
     })
     try { const url = await site.listen(); return {read: () => ({url, presentation: 'web/1', status: 'listening'}), close: () => site.close()} }

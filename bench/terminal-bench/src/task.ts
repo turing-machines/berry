@@ -93,7 +93,8 @@ export async function runTask(config: Configuration, keys: Readonly<{ openrouter
     for (const call of machine.executions.flatMap(execution => execution.calls)) {
       const model = call.target ? priced.get(call.target.id) : undefined
       if (!model) continue
-      const cost = modelCost(model, call.outcome?.status === 'completed' && isObject(call.outcome.content) ? call.outcome.content.usage : undefined)
+      const outcome = call.outcome ? await machine.outcome(call.outcome) : null
+      const cost = modelCost(model, outcome?.status === 'completed' && isObject(outcome.content) ? outcome.content.usage : undefined)
       if (cost.usd === null) unpriced++
       else usd = addUSD(usd, cost.usd)
     }

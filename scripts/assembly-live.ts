@@ -152,7 +152,7 @@ for (const name of cases.filter(name => !selected.length || selected.includes(na
       const verified = spawnSync(process.execPath, ['check.mjs'], { cwd: workspace, encoding: 'utf8', timeout: 5000 })
       writeFileSync(join(path, 'independent-check.txt'), verified.stdout + verified.stderr)
       assert.equal(verified.status, 0)
-      const commands = machine.inspect(id).calls.filter(call => call.target?.id === "computer.exec")
+      const commands = (await machine.details(id)).calls.filter(call => call.target?.id === "computer.exec")
       assert.ok(commands.length >= 2)
       assert.notEqual((commands[0]!.outcome!.content as { exitCode: number }).exitCode, 0)
       assert.equal((commands.at(-1)!.outcome!.content as { exitCode: number }).exitCode, 0)

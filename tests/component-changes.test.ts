@@ -94,7 +94,7 @@ test('a reviewed component change reports both agents, refuses stale confirmatio
   await machine.state!.set('user', 'ongoing-work', 0, 'unrelated progress')
   await admin.send({...request, review: current.review}, signal)
   assert.equal((await manager.read('reader')).selection, null)
-  assert.deepEqual(machine.inspect(execution).outcome, outcome)
+  assert.deepEqual(await machine.outcome(machine.inspect(execution).outcome!), outcome)
   assert.equal(calls, 1)
   assert.ok(machine.targets.some(target => target.id === 'shared_read'), 'Saved selection does not replace active bindings')
 })

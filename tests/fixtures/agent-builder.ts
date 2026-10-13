@@ -128,9 +128,10 @@ export async function builderMachine(t: Pick<TestContext, 'after'>, script: Scri
       // Finished development, its completion consumed and the conversation idle again. A checkpoint
       // may have been continued through resume; the last continuation's result is the development's.
       if (call?.outcome && last?.outcome && view.status === 'idle' && view.calls.indexOf(last) < view.calls.length - 1) {
-        const content = last.outcome.content as {status?: string; result?: Json; checkpoint?: Json; outcome?: Json}
-        if (last.target?.definition.name !== 'resume' || last.outcome.status !== 'completed') return last.outcome
-        return content.status === 'completed' ? {status: 'completed' as const, content: content.result!} : content.status === 'failed' ? content.outcome as typeof last.outcome
+        const outcome = await machine.outcome(last.outcome)
+        const content = outcome.content as {status?: string; result?: Json; checkpoint?: Json; outcome?: Json}
+        if (last.target?.definition.name !== 'resume' || last.outcome.status !== 'completed') return outcome
+        return content.status === 'completed' ? {status: 'completed' as const, content: content.result!} : content.status === 'failed' ? content.outcome as typeof outcome
           : {status: 'failed' as const, content: {reason: 'Call allowance exhausted before inference', ...(content.checkpoint as object)}}
       }
       assert.equal(view.outcome, null, 'The builder conversation terminated: ' + JSON.stringify({outcome: view.outcome, failures}))

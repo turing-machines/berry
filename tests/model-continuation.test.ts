@@ -36,7 +36,7 @@ test('rejected JSON arguments cannot poison the next provider request or execute
   const id=await control.start('witness','work',routine.permissions,limits)
   assert.deepEqual(await control.run(id),{status:'completed',content:'done'})
   assert.equal(effects,1);assert.equal(requests,3)
-  const original=control.view(id).calls[0]!.outcome!.content as any
+  const original=(await control.details(id)).calls[0]!.outcome!.content as any
   assert.equal(original.continuation.tool_calls[0].function.arguments,invalid,'Native received representation remains exact')
   const turn={response:original,results:[{id:'proposal-1',outcome:{status:'completed',content:'not a rejection'}}]} as GenerationTurn
   assert.throws(()=>replayContinuation(turn),/recorded rejection/)

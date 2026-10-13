@@ -172,7 +172,7 @@ test('concurrent children read exact caller inputs and completed outputs without
   const children = f.machine.executions.filter(item => item.target.definition.name === 'child')
   assert.equal(children.length, 2)
   for (const child of children) {
-    const read = f.machine.inspect(child.id).calls[0]!
+    const read = (await f.machine.details(child.id)).calls[0]!
     assert.equal(read.target?.definition.name, "machine.context.read")
     assert.deepEqual((read.outcome!.content as any).values['$.parent.calls[0].output'], {goal: 'Exact goal', steps: ['draft', 'review']})
     assert.equal((read.outcome!.content as any).sources['$.parent.input.goal'].executionId, result.id)

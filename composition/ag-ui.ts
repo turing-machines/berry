@@ -77,7 +77,7 @@ export async function instanceEvents(machine: Machine, instanceId: string, execu
   events.push(event({type: 'ACTIVITY_SNAPSHOT', messageId: `execution:${id}`, activityType: 'execution', metadata: {berry: {executionId: id, event: 'observation'}}, content: {executionId: id, instanceId, entry: view.target.definition.name,
     status: view.status, waitingInput: view.waitingInput, input: evidence(view.input === null ? null : await machine.value(view.input)),
     ...(view.position ? {position: {name: view.position.target.definition.name, target: view.position.target.id}} : {}),
-    outcome: view.outcome === null ? null : evidence(view.outcome), children,
+    outcome: view.outcome === null ? null : evidence(await machine.outcome(view.outcome)), children,
     ...(view.previousExecutionId ? {previousExecutionId: view.previousExecutionId} : {})}}))
   return {events, cursor: page.cursor, more: page.more}
 }

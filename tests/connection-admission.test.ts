@@ -40,7 +40,7 @@ test('service connection keeps its submitted recipient through asynchronous auth
   replacement = await machine.start('worker', null, [], limits)
   const caller = await machine.start('caller', null, ['connect'], limits)
   await machine.run(caller)
-  const result = machine.inspect(caller).calls[0]!.outcome!
+  const result = (await machine.details(caller)).calls[0]!.outcome!
   assert.equal(result.status, 'completed', JSON.stringify(result))
   assert.deepEqual((result.content as {recipient: unknown}).recipient, {execution: original})
 })

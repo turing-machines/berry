@@ -192,7 +192,7 @@ test('native startup runs from built definitions after source removal, using rec
   t.after(async () => await restored.close())
   assert.deepEqual(restored.inspect(id), view)
   checkAssembly(restored, assembly)
-  assert.deepEqual(await restored.run(id), view.outcome)
+  assert.deepEqual(await restored.run(id), await restored.outcome(view.outcome!))
   assert.equal(calls, 1)
 })
 

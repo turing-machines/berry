@@ -1,4 +1,5 @@
-import {after, test} from 'node:test'
+import {Memory, reference} from '../machine/memory/memory.ts'
+import {after, beforeEach, test} from 'node:test'
 import assert from 'node:assert/strict'
 import {compose} from '../composition/compose.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
@@ -10,13 +11,17 @@ import {compositionLoader} from '../composition/native.ts'
 import {ModelCatalog} from '../machine/models/catalog.ts'
 import {parseSource} from '../native/parse.ts'
 import {address, type Json} from '../machine/memory/value.ts'
-import type {Call} from '../machine/control/call.ts'
+import {outcomeReference, type Outcome, type Call} from '../machine/control/call.ts'
 import type {StepInput, Binding} from '../machine/control/step.ts'
 import {tool} from './helpers.ts'
 
 const runtime = new JavaScript()
 after(() => runtime.close())
-const base: StepInput = {state:null,input:'hello',calls:[],results:[],messages:[],budget:{calls:30,steps:30,time_ms:30000}}
+let retained = new Memory()
+beforeEach(() => {retained = new Memory()})
+const held = (outcome: Outcome) => {retained.put(outcome); return outcomeReference(outcome)}
+const result = (call: Call) => ({id: call.id, outcome: retained.get(call.outcome!.value.$ref) as Outcome})
+const base: StepInput = {memory: {get: async ref => retained.get(ref), put: value => reference(retained.put(value))},state:null,input:'hello',calls:[],results:[],messages:[],budget:{calls:30,steps:30,time_ms:30000}}
 const budget = () => ({calls:30,steps:30,concurrency:4,deadline:Date.now()+30000})
 const source = (body: string, tools: string[] = [], schema = 'input: {}\noutput: {}') => ({path:'main.md',content:
   `---\nname: main\ndescription: Ordinary function.\nlanguage: javascript\n${schema}\ntools: ${JSON.stringify(tools)}\n---\n${body}`})
@@ -27,7 +32,7 @@ async function machine(bindings: Binding[] = [], store = new MemoryStore()) {
   return compose(store,bindings,4,{load:compositionLoader(new ModelCatalog([]),bindings.map(b=>b.id),runtime)})
 }
 const call = (id: string, content: Json, args: Json = 'hello'): Call => ({id,args:address(args),target:{id:'save',version:'1',kind:'tool',definition:{name:'save',description:'save'}},childId:null,dispatched:true,
-  outcome:{status:'completed',content}})
+  outcome:held({status:'completed',content})})
 
 test('ordinary functions receive the argument directly and return checked JSON, synchronously or asynchronously', async () => {
   for (const body of ['export default value => value', 'export default async value => await Promise.resolve(value)']) {
@@ -43,28 +48,28 @@ test('ordinary functions receive the argument directly and return checked JSON, 
   await assert.rejects(Promise.resolve(runtime.compile('export default async () => {for(;;) await Promise.resolve()}')(base)),/microtask|interrupted/)
 })
 
-test('tool awaits replay retained results in completion order and do not repeat accepted effects', () => {
+test('tool awaits replay retained results in completion order and do not repeat accepted effects', async () => {
   const code = `export default async (input, tools) => {
     const winner = await Promise.race([tools.left(input), tools.right(input)]);
     return tools.save(winner);
   }`
   const execute = evaluator.compile(code,{tools:['left','right','save']})
-  const first = execute(base)
+  const first = (await execute(base))
   assert.deepEqual(first.calls,[{target:'left',args:'hello'},{target:'right',args:'hello'}])
   const right = call('right','R'), left = {...call('left','L'),outcome:null}
-  const second = execute({...base,state:first.state,calls:[left,right],results:[{id:right.id,outcome:right.outcome!}]})
+  const second = (await execute({...base,state:first.state,calls:[left,right],results:[result(right)]}))
   assert.deepEqual(second.calls,[{target:'save',args:'R'}])
   const saved = call('saved','saved R','R'), doneLeft = call('left','L')
-  const third = execute({...base,state:second.state,calls:[doneLeft,right,saved],results:[
-    {id:saved.id,outcome:saved.outcome!},{id:doneLeft.id,outcome:doneLeft.outcome!},
-  ]})
+  const third = (await execute({...base,state:second.state,calls:[doneLeft,right,saved],results:[
+    result(saved),result(doneLeft),
+  ]}))
   assert.deepEqual(third.result,{status:'completed',content:'saved R'})
   assert.deepEqual(third.calls,[])
   const modified = evaluator.compile(code.replace('tools.left(input)','tools.left("changed")'),{tools:['left','right','save']})
-  assert.throws(()=>modified({...base,state:first.state,calls:[left,right],results:[{id:right.id,outcome:right.outcome!}]}),/replay/)
+  await assert.rejects(async ()=>(await modified({...base,state:first.state,calls:[left,right],results:[result(right)]})),/replay/)
 })
 
-test('retained replay operands stay private while authored inputs, results and catalog copies remain mutable', () => {
+test('retained replay operands stay private while authored inputs, results and catalog copies remain mutable', async () => {
   const execute = evaluator.compile(`export default async (input, tools, context) => {
     input.nested.value = "requested";
     const catalog = context.catalog();
@@ -79,17 +84,17 @@ test('retained replay operands stay private while authored inputs, results and c
   }`, {tools:['save'],catalog:[{name:'save',description:'original'}],
     port:{input:false,output:true}})
   const argument = JSON.parse('{"nested":{"value":"original"},"__proto__":{"ordinary":"data"}}')
-  const first = execute({...base,input:argument})
+  const first = (await execute({...base,input:argument}))
   assert.deepEqual(first.calls,[{target:'save',args:{...argument,nested:{value:'requested'}}}])
   assert.deepEqual(first.updates,[{kind:'message',content:{...argument,nested:{value:'published'}}}])
   const outcome = {items:['retained result']}, accepted = call('saved',outcome,first.calls[0]!.args!)
-  const input = {...base,input:argument,state:first.state,calls:[accepted],results:[{id:accepted.id,outcome:accepted.outcome!}]}
-  const next = execute(input)
+  const input = {...base,input:argument,state:first.state,calls:[accepted],results:[result(accepted)]}
+  const next = (await execute(input))
   assert.deepEqual(next.calls,[])
   assert.deepEqual(next.updates,[])
   assert.deepEqual(next.result,{status:'completed',content:{input:{...argument,nested:{value:'after publication'}},
     result:{items:['retained result','authored change']},catalog:'original'}})
-  assert.deepEqual(execute(input),next,'The same retained facts produce the same proposal without another effect')
+  assert.deepEqual((await execute(input)),next,'The same retained facts produce the same proposal without another effect')
   assert.equal(argument.nested.value,'original')
   assert.deepEqual(outcome,{items:['retained result']})
 })
@@ -251,9 +256,9 @@ test('omitted schemas preserve JSON values and entry may live in a captured modu
   assert.throws(()=>parseSource(source('export function step(){}').content),/export a default function/)
 })
 
-test('replay state fingerprints large arguments instead of copying payloads into another state owner', () => {
+test('replay state fingerprints large arguments instead of copying payloads into another state owner', async () => {
   const input='x'.repeat(1024*1024)
-  const first=evaluator.compile('export default (x,t)=>t.save(x)',{tools:['save']})({...base,input})
+  const first=(await evaluator.compile('export default (x,t)=>t.save(x)',{tools:['save']})({...base,input}))
   assert.deepEqual(first.calls,[{target:'save',args:input}])
   assert.ok(JSON.stringify(first.state).length<200)
 })
@@ -284,13 +289,13 @@ test('a delivered result crosses the code boundary once while preserving its exa
   for (const engine of [evaluator, runtime]) {
     const execute = engine.compile('export default async (input, tools) => (await tools.save(input)).length', {tools: ['save']})
     const first = await execute(base), completed = call('large-result', content)
-    const final = await execute({...base, state: first.state, calls: [completed], results: [{id: completed.id, outcome: completed.outcome!}]})
+    const final = await execute({...base, state: first.state, calls: [completed], results: [result(completed)]})
     assert.deepEqual(final.result, {status: 'completed', content: content.length})
     assert.deepEqual(final.calls, [])
   }
 })
 
-test('ports replay received messages and publications once, interleaved with tool completion', () => {
+test('ports replay received messages and publications once, interleaved with tool completion', async () => {
   const execute = evaluator.compile(`export default async (_, tools, context) => {
     const first = await context.receive();
     context.emit(first.content, 'progress');
@@ -301,30 +306,30 @@ test('ports replay received messages and publications once, interleaved with too
     context.emit({saved, next: second.content, receipt});
     return second.content;
   }`, {tools:['save'], port:{input:true,output:true}})
-  const waiting = execute(base)
+  const waiting = (await execute(base))
   assert.equal(waiting.wait, true)
-  const first = execute({...base,state:waiting.state,messages:[{id:'one',content:'A'},{id:'two',content:'B'}]})
+  const first = (await execute({...base,state:waiting.state,messages:[{id:'one',content:'A'},{id:'two',content:'B'}]}))
   assert.deepEqual(first.consumeMessages,['one'])
   assert.deepEqual(first.updates,[{kind:'progress',content:'A'}])
   assert.deepEqual(first.calls,[{target:'save',args:'A'}])
   const completed={...call('saved','stored','A'),childId:'child'}
-  const second=execute({...base,state:first.state,calls:[completed],results:[{id:completed.id,outcome:completed.outcome!}],messages:[{id:'two',content:'B'}]})
+  const second=(await execute({...base,state:first.state,calls:[completed],results:[result(completed)],messages:[{id:'two',content:'B'}]}))
   assert.deepEqual(second.consumeMessages,['two'])
   assert.deepEqual(second.updates,[{kind:'message',content:{saved:'stored',next:'B',receipt:{callId:'saved',executionId:'child'}}}])
   assert.deepEqual(second.result,{status:'completed',content:'B'})
   assert.deepEqual(second.calls,[])
-  const reopened=execute({...base,state:second.state,calls:[completed]})
+  const reopened=(await execute({...base,state:second.state,calls:[completed]}))
   assert.deepEqual(reopened.updates,[])
   assert.deepEqual(reopened.result,second.result)
   assert.deepEqual(reopened.consumeMessages,[])
   const changed=evaluator.compile('export default async (_,t,c)=>{const m=await c.receive();c.emit("changed","progress");return t.save(m.content)}',
     {tools:['save'],port:{input:true,output:true}})
-  assert.throws(()=>changed({...base,state:first.state,calls:[completed],results:[{id:completed.id,outcome:completed.outcome!}]}),/replay/)
+  await assert.rejects(async ()=>(await changed({...base,state:first.state,calls:[completed],results:[result(completed)]})),/replay/)
   for(const code of ['export default (_,t,c)=>c.receive()', 'export default (_,t,c)=>{c.emit("secret");return null}'])
-    assert.throws(()=>evaluator.compile(code)(base),/no .* port/)
+    await assert.rejects(async ()=>(await evaluator.compile(code)(base)),/no .* port/)
 })
 
-test('a call receipt arrives before completion and replay does not repeat publication or the call', () => {
+test('a call receipt arrives before completion and replay does not repeat publication or the call', async () => {
   const code = `export default async (_,t,c) => {
     const work=t.save(null);
     const receipt=await c.receipt(work);
@@ -332,27 +337,27 @@ test('a call receipt arrives before completion and replay does not repeat public
     return await work;
   }`
   const execute=evaluator.compile(code,{tools:['save'],port:{input:false,output:true}})
-  const first=execute(base), open={...call('saved','OK',null),childId:'child',outcome:null}
+  const first=(await execute(base)), open={...call('saved','OK',null),childId:'child',outcome:null}
   assert.equal(first.again,true)
-  const admitted=execute({...base,state:first.state,calls:[open]})
+  const admitted=(await execute({...base,state:first.state,calls:[open]}))
   assert.deepEqual(admitted.updates,[{kind:'message',content:{callId:'saved',executionId:'child'}}])
   assert.equal(admitted.result,undefined)
   assert.deepEqual(admitted.calls,[])
-  const completed={...open,outcome:{status:'completed' as const,content:'OK'}}
-  const done=execute({...base,state:admitted.state,calls:[completed],results:[{id:completed.id,outcome:completed.outcome}]})
+  const completed={...open,outcome:held({status:'completed' as const,content:'OK'})}
+  const done=(await execute({...base,state:admitted.state,calls:[completed],results:[result(completed)]}))
   assert.deepEqual(done.result,{status:'completed',content:'OK'})
   assert.deepEqual(done.updates,[])
 })
 
-test('rejected call admission never produces an acceptance receipt, even when the target exists', () => {
+test('rejected call admission never produces an acceptance receipt, even when the target exists', async () => {
   const execute=evaluator.compile(`export default async (_,t,c)=>{
     const work=t.save(null);
     work.catch(()=>{});
     try {return await c.receipt(work)} catch(error) {return error.message}
   }`,{tools:['save']})
-  const first=execute(base)
+  const first=(await execute(base))
   const rejected={...call('rejected','unused',null),dispatched:false,rejected:true as const,
-    outcome:{status:'failed' as const,content:'Input does not satisfy the schema'}}
-  const done=execute({...base,state:first.state,calls:[rejected],results:[{id:rejected.id,outcome:rejected.outcome}]})
+    outcome:held({status:'failed' as const,content:'Input does not satisfy the schema'})}
+  const done=(await execute({...base,state:first.state,calls:[rejected],results:[result(rejected)]}))
   assert.deepEqual(done.result,{status:'completed',content:'A rejected call has no acceptance receipt'})
 })

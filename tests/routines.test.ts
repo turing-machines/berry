@@ -67,7 +67,7 @@ test('Native publishes answers and explicit Tool output while retaining decision
     const {control} = await setup([...model.bindings, effect, routine.binding]); t.after(() => control.close())
     const id = await control.start('native', 'Work', routine.permissions, {...limits, steps: 40})
     assert.deepEqual(await control.run(id), {status: 'completed', content: 'Completed answer'})
-    const view = control.view(id)
+    const view = (await control.details(id))
     const output = await Promise.all(view.ports[id]!.records.filter(record => record.direction === 'output').map(record => control.value(record.content)))
     assert.equal(JSON.stringify(output).includes('Routine internal planning'), false)
     assert.equal(output.includes('Explicit publication'), withTools)
@@ -317,8 +317,10 @@ test('native continuation survives restart after generation without repeating it
   const bindings = [...model.bindings, echo, routine.binding]
   const first = await setup(bindings)
   const id = await first.control.start('native', 'original', routine.permissions, limits)
-  await first.control.pump()
-  await flush()
+  for (let pass = 0; pass < 100 && !first.control.view(id).calls[0]?.outcome; pass++) {
+    await first.control.pump(); await flush()
+  }
+  assert.equal(first.control.view(id).calls[0]?.outcome?.status, 'completed')
   assert.equal(generation.requests.length, 1)
   const revision = first.control.revision
   const before = first.control.view(id)
@@ -345,8 +347,10 @@ test('recorded model selection cannot change during recovery', async () => {
   const firstRoutine = composeRoutines([parsed], firstCatalog, [], ['test-model']).routines[0]!
   const first = await setup([...firstCatalog.bindings, firstRoutine.binding])
   const id = await first.control.start('native', 'original', firstRoutine.permissions, limits)
-  await first.control.pump()
-  await flush()
+  for (let pass = 0; pass < 100 && !first.control.view(id).calls[0]?.outcome; pass++) {
+    await first.control.pump(); await flush()
+  }
+  assert.equal(first.control.view(id).calls[0]?.outcome?.status, 'completed')
   await first.control.close()
   const changed = catalog(generation, { ...descriptor, version: 'changed-account' })
   const newRoutine = composeRoutines([parsed], changed, [], ['test-model']).routines[0]!
@@ -371,7 +375,7 @@ test('native routine calls another routine as an attached execution', async () =
   const id = await control.start('native', undefined, parent.permissions, limits)
   assert.deepEqual(await control.run(id), { status: 'completed', content: 'parent result' })
   assert.equal(control.executions.length, 2)
-  assert.equal(control.executions.find(e => e.parentCallId !== null)?.outcome?.content, 'child result')
+  assert.equal((await control.outcome(control.executions.find(e => e.parentCallId !== null)!.outcome!)).content, 'child result')
   assert.equal(Object.hasOwn(generation.requests[0]!, 'input'), false)
   await control.close()
 })
@@ -471,7 +475,7 @@ test('self-recursion consumes the shared allowance and cannot create an unbounde
   assert.equal(control.executions.length, 2)
   // The child's last call is a tool-free final answer; its model proposes a call anyway, which is refused, and the child ends at its checkpoint.
   assert.equal(generation.requests.length, 3)
-  assert.deepEqual(control.executions.map(e => (e.outcome!.content as {reason: string; position: string}).reason), ['Call allowance exhausted before inference', 'Call allowance exhausted before inference'])
+  assert.deepEqual(await Promise.all(control.executions.map(async e => ((await control.outcome(e.outcome!)).content as {reason: string; position: string}).reason)), ['Call allowance exhausted before inference', 'Call allowance exhausted before inference'])
   assert.ok(control.executions.every(e => e.outcome !== null && e.calls.every(c => c.outcome !== null)))
   await control.close()
 })
@@ -485,8 +489,10 @@ test('a changed child invalidates the parent snapshot before a recorded tool pro
   const initial = composeRoutines(definitions, model, [], grants).routines
   const first = await setup([...model.bindings, ...initial.map(r => r.binding)])
   const id = await first.control.start('native', 'start', initial.find(r => r.binding.id === 'native')!.permissions, limits)
-  await first.control.pump()
-  await flush()
+  for (let pass = 0; pass < 100 && !first.control.view(id).calls[0]?.outcome; pass++) {
+    await first.control.pump(); await flush()
+  }
+  assert.equal(first.control.view(id).calls[0]?.outcome?.status, 'completed')
   assert.equal(first.control.view(id).calls[0]?.outcome?.status, 'completed')
   const state = (await modelState(first.control, first.control.view(id).state!)) as { composition: { routines: unknown[] } }
   assert.equal(state.composition.routines.length, 2)
@@ -631,8 +637,10 @@ test('changed context policy is rejected on recovery before any new model reques
   const initial = build('1')
   const first = await setup([...model.bindings, echo, initial.binding])
   const id = await first.control.start('native', undefined, initial.permissions, limits)
-  await first.control.pump()
-  await flush()
+  for (let pass = 0; pass < 100 && !first.control.view(id).calls[0]?.outcome; pass++) {
+    await first.control.pump(); await flush()
+  }
+  assert.equal(first.control.view(id).calls[0]?.outcome?.status, 'completed')
   await first.control.close()
   const changed = build('2')
   assert.notEqual(changed.binding.version, initial.binding.version)

@@ -67,7 +67,7 @@ try {
     if (messages.length && machine.inspect(id).status === 'idle') break
   }
   assert.ok(answer, 'Assistant must finish with an answer')
-  const calls = machine.inspect(id).calls
+  const calls = (await machine.details(id)).calls
   assert.ok(calls.some(call => call.target?.id === "machine.service.start" && call.outcome?.status === 'completed'), 'The assistant must start a persistent service')
   assert.ok(calls.some(call => call.target?.id === "browser.click" && call.outcome?.status === 'completed'), 'The assistant must check the interaction itself')
   assert.ok(calls.some(call => call.target?.id === "browser.navigate" && call.outcome?.status === 'completed'))

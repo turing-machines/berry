@@ -58,7 +58,7 @@ test('tool-decision prose stays with inference while the final answer publishes 
     assert.equal(initial.cursor, 0)
     await until(control, () => completions.length === 2)
     assert.deepEqual((await machine.read(id)).records, [])
-    assert.ok(JSON.stringify(control.view(id).calls[0]!.outcome).includes('Checking files.'))
+    assert.ok(JSON.stringify(await control.outcome(control.view(id).calls[0]!.outcome!)).includes('Checking files.'))
     await reader.cancel()
     const resumed = machine.subscribe(id, {signal, after: initial.cursor}).getReader()
     assert.deepEqual((await resumed.read()).value!.records, [])

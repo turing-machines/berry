@@ -76,7 +76,7 @@ test('an unsupported retained reader refuses its program without preventing mach
   assert.equal(original.available, false)
   assert.match(original.reason!, /load_tool is no longer supported/)
   const accepted = machine.executions.find(item => item.target.definition.name === 'retained')!
-  assert.deepEqual(machine.inspect(accepted.id).outcome, {status: 'completed', content: 'Original accepted answer'})
+  assert.deepEqual(await machine.outcome(machine.inspect(accepted.id).outcome!), {status: 'completed', content: 'Original accepted answer'})
   const agents = new Agents(machine, {limits: {calls: 24, steps: 72, concurrency: 1, timeout: 30000}}, new SystemClock())
   const settings = await agents.settings(accepted.id)
   assert.equal(settings.status, 'unavailable')
@@ -150,7 +150,7 @@ for (const imported of [false, true]) test(`explicit Tool restriction bounds nes
   store = new MemoryStore(await Array.fromAsync(store.read()))
   machine = await open()
   assert.deepEqual(machine.installations.find(item => item.root === root)!.installation, before)
-  assert.deepEqual(machine.inspect(published.id).outcome, published.outcome)
+  assert.deepEqual(await machine.outcome(machine.inspect(published.id).outcome!), published.outcome)
   await inspectRead()
   assert.equal(reads, 2)
   assert.equal(writes, 1, 'Restoration and denied loading do not repeat publication')

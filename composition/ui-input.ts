@@ -101,7 +101,8 @@ export class UIInputs {
   async view(publication: Publication) {
     const source: SurfaceReference={surface:publication.surface,revision:publication.revision}
     const response=(await this.#surfaces.interactions(source,'')).items[0]
-    const observed=response ? {answer:response.input,outcome:response.executionId ? this.#machine.inspect(response.executionId).outcome : null} : undefined
+    const outcome = response?.executionId ? this.#machine.inspect(response.executionId).outcome : null
+    const observed=response ? {answer:response.input,outcome:outcome ? await this.#machine.outcome(outcome) : null} : undefined
     return isObject(publication.document.content) && ['interaction-v1','terminal-v1'].includes(String(publication.document.content.version))
       ? {interactionRequest:this.interaction(publication),...(observed ? {interactionResponse:observed} : {})}
       : {inputRequest:this.read(publication),...(observed ? {inputResponse:observed} : {})}

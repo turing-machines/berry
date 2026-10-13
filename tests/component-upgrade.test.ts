@@ -74,7 +74,7 @@ test('an explicit Web component update preserves prior Targets, work and grants 
     opened = await openAssembly(store,bytes,host,{},noNetwork,runtime)
     assert.deepEqual(opened.machine.installations.find(item=>item.root===original.root)?.installation,original.installation)
     assert.deepEqual(opened.machine.selections,selected)
-    assert.deepEqual(opened.machine.inspect(execution).outcome,outcome)
+    assert.deepEqual(await opened.machine.outcome(opened.machine.inspect(execution).outcome!), outcome)
     for(const target of targets.filter(item=>original.installation.bindings.some(binding=>binding.id===item.id)))
       assert.deepEqual(opened.machine.targets.find(item=>item.id===target.id),target)
     assert.equal(opened.machine.installations.find(item=>item.root===original.root)?.available,true)
@@ -131,7 +131,7 @@ for (const Search of [DuckDuckGoComponent, SerperComponent]) test(`removed Web o
         const independent = await reopened.machine.invoke(prepared.root, 'agent', 'available-work', {...limits, deadline: Date.now() + limits.timeout})
         assert.deepEqual(await reopened.machine.run(independent), outcome)
       }
-      assert.deepEqual(reopened.machine.inspect(execution).outcome, outcome)
+      assert.deepEqual(await reopened.machine.outcome(reopened.machine.inspect(execution).outcome!), outcome)
       const components = new ComponentManager(reopened.machine.state!, [])
       assert.deepEqual(await components.read('web'), componentSelection, 'Opening cannot migrate a superseded component')
       assert.equal((await components.read('duckduckgo')).version, 0)
@@ -154,7 +154,7 @@ for (const Search of [DuckDuckGoComponent, SerperComponent]) test(`removed Web o
     const unavailable = await incompatible.machine.invoke(prepared.root, 'agent', 'search', {...limits, deadline: Date.now() + limits.timeout})
     assert.match(JSON.stringify(await incompatible.machine.run(unavailable)), /resource_unavailable/, 'A newly named supplier cannot satisfy the retained grant')
     assert.deepEqual(incompatible.machine.selections, [selected])
-    assert.deepEqual(incompatible.machine.inspect(execution).outcome, outcome)
+    assert.deepEqual(await incompatible.machine.outcome(incompatible.machine.inspect(execution).outcome!), outcome)
     const revised = await incompatible.machine.prepare(await incompatible.machine.export(prepared.installation.package?.$ref ?? prepared.installation.composition.$ref),
       [nextGrant], {web_search: nextGrant})
     assert.notEqual(revised, prepared.root, 'Changed resource contracts create another exact preparation')
@@ -169,6 +169,6 @@ for (const Search of [DuckDuckGoComponent, SerperComponent]) test(`removed Web o
     assert.deepEqual(await incompatible.machine.run(updated), outcome)
     assert.match(incompatible.machine.installations.find(item => item.root === prepared.root)!.reason!, /Unavailable resources: web_search/, 'Old preparations are never rebound to new semantics')
     assert.deepEqual(incompatible.machine.installations.find(item => item.root === prepared.root)!.installation, prepared.installation)
-    assert.deepEqual(incompatible.machine.inspect(execution).outcome, outcome)
+    assert.deepEqual(await incompatible.machine.outcome(incompatible.machine.inspect(execution).outcome!), outcome)
   } finally {await incompatible.machine.close(); await changed.close()}
 })

@@ -28,7 +28,7 @@ export async function inputFixture(store=new MemoryStore(), interaction:boolean|
     const id=await machine.start('agent',input,[request],limits())
     const result=await machine.run(id)
     if(result.status!=='completed')throw Error(JSON.stringify(result))
-    const source=machine.inspect(id).calls[0]!.outcome!.content as SurfaceReference
+    const source=(await machine.details(id)).calls[0]!.outcome!.content as SurfaceReference
     return{id,source}
   }
   const act=(source:SurfaceReference,input:Json,requestId='answer')=>ui.resource.send!({operation:'act',machineId:machine.id,generation:machine.generation,source,action:'answer',input,requestId},new AbortController().signal)

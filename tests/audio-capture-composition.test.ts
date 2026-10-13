@@ -27,7 +27,7 @@ test('capture composition retains original outcomes, reuses the finite library a
       definition: {name: 'audio.transcribe', description: 'Controlled finite ASR witness'},
       async execute(input: unknown) {
         requests++
-        const capture = machine.inspect(root).calls.find(call => call.target?.id === 'microphone.capture')!
+        const capture = (await machine.details(root)).calls.find(call => call.target?.id === 'microphone.capture')!
         assert.equal(capture.outcome?.status, 'completed', 'Capture must be in History before ASR dispatch')
         const segment = (capture.outcome!.content as AudioCaptureResult).segment!
         assert.deepEqual(input, {pcm16: segment.pcm16})
@@ -43,7 +43,7 @@ test('capture composition retains original outcomes, reuses the finite library a
     assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
     const result = outcome.content as {capture: {status: string; content: Json}; transcription: Json | null; complete: boolean; reason: string}
     const capture = machine.inspect(root).calls.find(call => call.target?.id === 'microphone.capture')!
-    assert.deepEqual(result.capture, capture.outcome)
+    assert.deepEqual(result.capture, await machine.outcome(capture.outcome!))
     assert.equal(result.complete, mode === 'complete')
     const expectedRequests = mode === 'complete' || mode === 'asr-failed' ? 1 : 0
     assert.equal(requests, expectedRequests)
@@ -55,14 +55,14 @@ test('capture composition retains original outcomes, reuses the finite library a
       assert.equal(transcript.content.text, null)
       const original = machine.executions.flatMap(item => machine.inspect(item.id).calls)
         .find(call => call.target?.id === 'audio.transcribe')!.outcome
-      assert.deepEqual(transcript.content.segments[0]!.outcome, original)
+      assert.deepEqual(transcript.content.segments[0]!.outcome, await machine.outcome(original!))
     } else assert.equal(result.transcription, null)
     if (mode === 'gap') assert.match(result.reason, /discontinuity/)
     if (mode === 'partial') assert.equal((result.capture.content as AudioCaptureResult).segment!.samples, 2)
     const saved = await Array.fromAsync(store.read())
     await machine.close()
     machine = await compose(new MemoryStore(saved), bindings, 2, {load: compositionLoader(new ModelCatalog([]), permissions, runtime)})
-    assert.deepEqual(machine.inspect(root).outcome, outcome)
+    assert.deepEqual(await machine.outcome(machine.inspect(root).outcome!), outcome)
     assert.deepEqual(await machine.value(machine.inspect(root).input!), input)
     assert.equal(requests, expectedRequests, 'Reopening never repeats capture or ASR')
   })

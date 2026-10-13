@@ -189,7 +189,7 @@ Route user requests through the supplied composition.`
     assert.equal(failures.length, 2, 'Only the intentionally invalid preflights are rejected: ' + JSON.stringify(failures.map(call => ({name: call.target?.id, outcome: call.outcome}))))
     for (const failure of failures) {
       assert.equal(failure.target?.definition.name, 'route_request')
-      assert.match(JSON.stringify(failure.outcome), /Delegation requires a nonempty self-contained message/)
+      assert.match(JSON.stringify(await machine.outcome(failure.outcome!)), /Delegation requires a nonempty self-contained message/)
     }
   }
   try {
@@ -281,7 +281,7 @@ Route user requests through the supplied composition.`
     const refusals = machine.inspect(id).calls.slice(previousCalls).filter(call => call.target?.definition.name === 'route_request')
     assert.equal(refusals.length, 2)
     assert.equal(refusals[0]!.outcome?.status, 'unknown', 'An unobserved classifier failure retains uncertainty')
-    assert.deepEqual(refusals[1]!.outcome, {status: 'completed', content: {decision: 'failed', callId: refusals[0]!.id,
+    assert.deepEqual(await machine.outcome(refusals[1]!.outcome!), {status: 'completed', content: {decision: 'failed', callId: refusals[0]!.id,
       reason: 'Use the original routing result; this request was not dispatched again.'}})
     assert.equal(decisions.filter(item => item === 'failed').length, 1, 'Valid failed admission is never reclassified')
     assert.equal(evidencePages.filter(page => page.request === 'Exercise original routing failure').length, 2,

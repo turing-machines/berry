@@ -253,7 +253,7 @@ test('one Control composition retains capture before separately granted catalog 
   id = await machine.start('main', undefined, ['independent.capture', model.id], limits)
   const outcome = await machine.run(id)
   assert.equal(outcome.status, 'completed')
-  const retained = machine.view(id).calls.find(item => item.target?.id === 'independent.capture')!.outcome!.content as AudioCaptureResult
+  const retained = (await machine.details(id)).calls.find(item => item.target?.id === 'independent.capture')!.outcome!.content as AudioCaptureResult
   assert.match(JSON.stringify(outcome), /Controlled audio transcript/)
   assert.deepEqual(received, {model: 'speech', revision: 'v1', operation: 'transcription', input: {pcm16: retained.segment!.pcm16}})
   assert.equal((await usage.read() as {completed: number}).completed, 1)

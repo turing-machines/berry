@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto'
 import {importBundle} from '../../machine/memory/bundle.ts'
 import type {Commit} from '../../machine/history/store.ts'
 import {readEvent} from '../../machine/control/events.ts'
-import type {Call, Outcome} from '../../machine/control/call.ts'
+import {readCall, type CallDetails as Call, type Outcome} from '../../machine/control/call.ts'
 
 // References and lifecycle facts only. Private provider continuations, reasoning,
 // credentials, user content and Tool payloads are not copied into the report.
@@ -30,7 +30,7 @@ export async function analyseInteractionTrace(bytes: Uint8Array, since: number) 
       if (event.type === 'execution.started') executions.set(event.executionId, {id: event.executionId,
         target: event.target.definition.name, rootId: event.rootId, parentCallId: event.parentCallId, at: event.at})
       if (event.type === 'execution.stepped') for (const call of event.calls)
-        calls.set(call.id, {...call, executionId: event.executionId, at: event.at})
+        calls.set(call.id, {...await readCall(call, async ref => memory.get(ref)), executionId: event.executionId, at: event.at})
       if (event.type === 'execution.completed') {
         const execution = executions.get(event.executionId)
         if (execution) execution.outcome = event.outcome.status

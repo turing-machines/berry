@@ -51,7 +51,7 @@ export class ServiceConnections {
         const page = this.#machine.queries.list({ active: true, after, limit: 128 })
         for (const execution of page.items) for (const call of execution.calls) {
           if (call.target?.id !== this.#target || call.outcome?.status !== 'completed') continue
-          const receipt = call.outcome.content
+          const receipt = (await this.#machine.outcome(call.outcome)).content
           if (!isObject(receipt) || receipt.connection !== call.id || typeof receipt.service !== 'string') continue
           if (receipt.recipient !== undefined) continue
           receipts.push({id: call.id, service: receipt.service, execution: execution.id})

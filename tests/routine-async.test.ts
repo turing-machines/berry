@@ -190,7 +190,7 @@ test('parent cancellation and generation failure terminate attached descendants 
       }
       const outcome=f.control.view(f.root).outcome
       assert.equal(outcome?.status,cancel?'cancelled':'failed')
-      if(!cancel) assert.deepEqual(outcome!.content,{diagnostic:'provider refused request'})
+      if(!cancel) assert.deepEqual((await f.control.outcome(outcome!)).content,{diagnostic:'provider refused request'})
       for(const execution of f.control.executions) {
         assert.deepEqual(execution.outcome,outcome)
         assert.ok(execution.calls.every(call=>call.outcome))

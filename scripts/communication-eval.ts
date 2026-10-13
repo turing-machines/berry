@@ -106,7 +106,7 @@ const readPort = async (id: string) => {
 }
 const peers = () => machine.queries.list({target: 'developer', roots: true, limit: 32}).items
 const calls = () => machine.executions.flatMap(view => view.calls)
-const payload = (call: ReturnType<typeof calls>[number]) => machine.value(call.args!)
+const payload = (call: Pick<ReturnType<typeof calls>[number], 'args'>) => machine.value(call.args!)
 const send = async (name: string, content: string, verify: (previous: Set<string>) => Promise<void>) => {
   activeScenario = name
   const before = new Set(calls().map(call => call.id)), started = Date.now(), count = requests.length
@@ -171,7 +171,7 @@ try {
     const actions = calls().filter(call => !before.has(call.id) && ["machine.execution.send", "machine.execution.start"].includes(call.target?.id ?? ''))
     assert.equal(actions.length, 0, 'Ambiguity must not cause delivery')
     const route = calls().find(call => !before.has(call.id) && call.target?.id === 'route_request')
-    assert.equal((route?.outcome?.content as {decision: string})?.decision, 'clarify')
+    assert.equal((route?.outcome ? (await machine.outcome(route.outcome)).content as {decision: string} : undefined)?.decision, 'clarify')
   })
   // All eight native agents receive fresh work before waiting for any result.
   // The coordinator must remain usable while notifications arrive independently.
@@ -202,7 +202,7 @@ try {
   })
   const recovered: {call: string; retry: string; error: Json}[] = []
   const modelIds = new Set(catalog.bindings.map(binding => binding.id))
-  for (const view of machine.executions) for (const [index, call] of view.calls.entries()) {
+  for (const view of await Promise.all(machine.executions.map(view => machine.details(view.id)))) for (const [index, call] of view.calls.entries()) {
     assert.ok(call.outcome, `Unfinished call: ${call.id}`)
     if (call.outcome.status === 'completed') continue
     const error = (call.outcome.content as {error?: {type?: string; retryable?: boolean}})?.error

@@ -207,7 +207,7 @@ test('the original Veo overload receipt retries through machine admission and ch
   t.after(() => control.close())
   assert.equal((await control.run(id)).status, 'completed')
   assert.equal(posts, 2)
-  const attempt = control.view(id).calls[0]!.attempts![0]!
+  const attempt = (await control.details(id)).calls[0]!.attempts![0]!
   assert.deepEqual(await history.value((attempt.outcome.content as any).receipt.$ref), originalFailure)
   const totals = await usage.read() as any
   assert.equal(totals.usd, '0.6'); assert.equal(totals.completed, 2)

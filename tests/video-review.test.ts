@@ -192,6 +192,6 @@ export default async function (input, tools) {
   const restored = current.find(service => service.id === result.next.id)
   assert.equal(restored.status, 'running')
   assert.equal(await (await fetch(restored.observation.url + 'media/1.mp4')).text(), 'retained-controlled-mp4')
-  assert.deepEqual(owner.machine.inspect(id).outcome, outcome)
+  assert.deepEqual(await owner.machine.outcome(owner.machine.inspect(id).outcome!), outcome)
   assert.equal((await owner.assembly.usage.read() as any).usd, '0')
 })

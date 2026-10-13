@@ -130,7 +130,7 @@ try{
     assert.equal(event.outcome,null,JSON.stringify(event.outcome))
     if(machine.inspect(id).status==='idle')break
   }
-  const calls=machine.inspect(id).calls
+  const calls=(await machine.details(id)).calls
   const loaded=calls.findIndex(call=>call.target?.definition.name==='load'&&call.outcome?.status==='completed')
   if(scenario!=='choices') assert.ok(loaded>=0,'The assistant must load the shared UI instructions')
   if(scenario==='choices')assert.ok(calls.some(call=>call.target?.definition.name==="machine.user.request"&&call.outcome?.status==='completed'))
@@ -160,7 +160,7 @@ try{
 }catch(cause){error=cause instanceof Error?cause.message:String(cause);process.exitCode=1}
 finally{
   // Keep public tool outcomes; never print model inference content or credentials.
-  const calls=machine.inspect(id).calls.map(call=>({name:call.target?.definition.name,status:call.outcome?.status,
+  const calls=(await machine.details(id)).calls.map(call=>({name:call.target?.definition.name,status:call.outcome?.status,
     ...(call.outcome?.status==='failed'?{failure:call.outcome.content}:{})}))
   const report={status:error?'failed':'passed',scenario,error,requests,calls,errors,baseline,installations:machine.installations.length}
   writeFileSync(join(directory,'report.json'),JSON.stringify(report,null,2))

@@ -49,7 +49,7 @@ try {
   const root = await machine.prepare(bytes, grants)
   const id = await machine.invoke(root, 'main', 'Run both worker calls.',
     {calls: 16, steps: 64, concurrency: 2, deadline: Date.now() + 120000}, 'configuration-witness')
-  const outcome = await machine.run(id), view = machine.inspect(id)
+  const outcome = await machine.run(id), view = await machine.details(id)
   assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
   const calls = view.calls.filter(call => call.target?.definition.name === 'worker')
   assert.equal(calls.length, 2)

@@ -68,7 +68,7 @@ try {
   const root = await machine.prepare(bytes, permissions)
   const id = await machine.invoke(root, 'main', 'Record the marker once and finish.',
     {calls: 12, steps: 48, concurrency: 2, deadline: Date.now() + 120000}, 'tool-choice-witness')
-  const outcome = await machine.run(id), view = machine.inspect(id)
+  const outcome = await machine.run(id), view = await machine.details(id)
   writeFileSync(join(directory, 'result.json'), JSON.stringify({requests, effects, id, outcome, view, wire}, null, 2))
   assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
   assert.equal(effects, subsets ? 2 : 1)

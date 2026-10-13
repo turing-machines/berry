@@ -43,7 +43,7 @@ test('benchmark host runs the production routine, changes the actual task worksp
   assert.equal(summary.unresolved_calls.length, 0)
   const reopened = await compose(join(config.logs, 'machine.sqlite'), [], 1)
   try {
-    const execution = reopened.inspect(summary.executionId)
+    const execution = (await reopened.details(summary.executionId))
     assert.equal(execution.outcome?.status, 'completed')
     const command = execution.calls.find(call => call.target?.id === "computer.exec")!
     assert.equal(command.outcome?.status, 'completed')

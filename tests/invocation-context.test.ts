@@ -14,7 +14,7 @@ test('a builder position reads the exact original conversation through the ordin
   })
   await run.ask(goal)
   const work = run.machine.executions.find(item => item.target.definition.name === 'develop')!
-  const read = run.machine.inspect(work.id).calls.find(call => call.target?.definition.name === "machine.context.read")!
+  const read = (await run.machine.details(work.id)).calls.find(call => call.target?.definition.name === "machine.context.read")!
   const context = read.outcome!.content as any
   assert.deepEqual(context.messages.map((message: any) => message.content), [goal])
   assert.deepEqual(context.calls.find((call: any) => call.childId === work.id).target, {id: work.target.id, name: 'develop'},
@@ -46,12 +46,12 @@ test('a position continued through resume reads the original conversation throug
   root = await run.sample()
   const outcome = await run.ask(goal)
   assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
-  const conversation = run.machine.inspect(run.conversation)
+  const conversation = (await run.machine.details(run.conversation))
   const develop = conversation.calls.find(call => call.target?.definition.name === 'develop')!
   assert.deepEqual((develop.outcome!.content as {position: string; input: unknown}).position, 'develop', 'The builder ran out before a valid report')
   const resume = conversation.calls.find(call => call.target?.definition.name === 'resume')!
   const continued = run.machine.inspect(resume.childId!).calls.find(call => call.target?.definition.name === 'develop')!
-  const read = run.machine.inspect(continued.childId!).calls.find(call => call.target?.definition.name === "machine.context.read")!
+  const read = (await run.machine.details(continued.childId!)).calls.find(call => call.target?.definition.name === "machine.context.read")!
   const context = read.outcome!.content as {messages: {content: unknown}[]; callId: string; calls: {id: string}[]}
   assert.equal(read.outcome!.status, 'completed', JSON.stringify(read.outcome))
   assert.deepEqual(context.messages.map(message => message.content), [goal], 'The continued position reads the conversation, not the code that re-invoked it')

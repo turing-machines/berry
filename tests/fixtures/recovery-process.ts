@@ -92,7 +92,7 @@ try {
       await delay(5)
     }
     const nested = machine.executions.find(e => e.parentCallId !== null)!
-    process.send!({type: 'result', machineId: machine.id, executions: machine.executions,
+    process.send!({type: 'result', machineId: machine.id, executions: await Promise.all(machine.executions.map(view => machine.details(view.id))),
       view: await machine.read(id), effects: await machine.state!.get('test', 'effects'), unresolved: machine.unresolvedCalls.length,
       child: {id: nested.id, allowance: nested.allowance, limits: nested.limits, position: nested.position?.target.definition.name ?? null,
         calls: nested.calls.map(c => c.target?.definition.name)}})

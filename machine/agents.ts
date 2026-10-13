@@ -107,7 +107,7 @@ export async function describeExecution(machine: Machine, view: ExecutionView,
     ...(!context || input === null ? {} : {request: executionEvidence(await machine.value(input))}),
     recent: await Promise.all(recent.map(async item => ({executionId: item.executionId, sequence: item.record.sequence,
       direction: item.record.direction, at: item.at, ...executionEvidence(await machine.value(item.record.content))}))),
-    ...(view.outcome ? {outcome: {status: view.outcome.status, ...(context ? executionEvidence(view.outcome) : {})}} : {})}
+    ...(view.outcome ? {outcome: {status: view.outcome.status, ...(context ? executionEvidence(await machine.outcome(view.outcome)) : {})}} : {})}
 }
 
 export async function describeWork(machine: Machine, scope: WorkScope, query: ExecutionQuery = {}, context = true) {
@@ -330,7 +330,8 @@ export class Agents {
 
   async describe(id: string) {
     const instance = this.instance(id), input = this.#machine.queries.activity(id).input
-    if (input === null) return {...instance, preview: ''}
+    const outcome = instance.outcome ? await this.#machine.outcome(instance.outcome) : null
+    if (input === null) return {...instance, outcome, preview: ''}
     // History owns bounded value caching; the projection retains no growing
     // inventory of every input ever visited in the work list.
     const value = await this.#machine.value(input)
@@ -347,7 +348,7 @@ export class Agents {
       // bytes or guess a task title from arbitrary nested fields.
       preview = Array.isArray(value) ? 'Structured input (array)' : isObject(value) ? 'Structured input (object)' : String(value)
     }
-    return {...instance, preview}
+    return {...instance, outcome, preview}
   }
 
   async instances(after = 0, limit = 64, target?: string) {
@@ -358,7 +359,7 @@ export class Agents {
 
   async history(id: string, options: Parameters<Machine['queries']['messages']>[1] = {}, pending?: string) {
     this.instance(id)
-    const execution = this.#machine.status(this.#machine.queries.latest(id))
+    const execution = await this.#machine.status(this.#machine.queries.latest(id))
     const page = await this.#machine.queries.messages(id, options)
     return {...page, execution,
       ...(pending === undefined ? {} : {receipt: this.#machine.queries.inputReceipt(id, pending)})}
@@ -369,7 +370,7 @@ export class Agents {
   async workspace(id: string) {
     const machine=this.#machine, view=machine.inspect(id)
     if(view.parentCallId===null && this.#opened(machine.inspect(machine.queries.first(id))))return this.describe(machine.queries.first(id))
-    const state=machine.status(id), activity=machine.queries.activity(id)
+    const state=await machine.status(id), activity=machine.queries.activity(id)
     return {id:view.id,target:view.target.id,name:view.target.definition.name,
       ...(view.target.definition.title ? {title:view.target.definition.title}:{}),description:view.target.definition.description,
       executionId:view.id,conversation:!!view.target.port?.output,available:machine.hasTarget(view.target),
@@ -377,7 +378,7 @@ export class Agents {
       preview:view.input===null?'':encode(executionEvidence(await machine.value(view.input))),
       acceptsInput:!view.outcome && !!view.target.port?.input && machine.hasTarget(view.target),
       status:view.outcome ? 'terminated' as const : state.status==='idle'?'idle' as const:'running' as const,
-      outcome:view.outcome,waitingInput:view.waitingInput}
+      outcome:state.outcome,waitingInput:view.waitingInput}
   }
 
   #accepted(target: string) {

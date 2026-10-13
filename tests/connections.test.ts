@@ -211,7 +211,7 @@ test('arbitrary returned read-shaped JSON cannot retain content, and knowing an 
     const {control,history}=await setup(b.bindings);t.after(()=>control.close());await history.admit(b.bytes)
     const id=await control.start(b.entry.target,'Work',b.entry.permissions,budget())
     assert.deepEqual(await control.run(id),{status:'completed',content:'0'})
-    if(mode==='outside')assert.match(JSON.stringify(control.executions.find(e=>e.parentCallId)!.outcome),/outside the readable graph/)
+    if(mode==='outside')assert.match(JSON.stringify(await control.outcome(control.executions.find(e=>e.parentCallId)!.outcome!)),/outside the readable graph/)
   })
 })
 

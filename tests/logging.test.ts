@@ -192,7 +192,7 @@ test('Control logs committed causality and uncertain Tool outcome without copyin
   const restoredHistory = await History.open(new MemoryStore(original), () => 'unused', {log})
   const restored = await Control.open(restoredHistory, bindings, clock, 2, log)
   t.after(() => restored.close())
-  assert.deepEqual(await restored.run(id), control.view(id).outcome)
+  assert.deepEqual(await restored.run(id), await restored.outcome(control.view(id).outcome!))
   assert.equal(records.some(record => record.name === 'call.dispatched' || record.name === 'call.completed'), false)
   assert.equal(records.filter(record => record.name === 'control.restore').length, 1)
 })

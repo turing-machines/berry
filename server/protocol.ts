@@ -1,6 +1,6 @@
 import {jsonCodec, type Json} from '../machine/memory/json.ts'
 import type {Call, Outcome, Target} from '../machine/control/call.ts'
-import type {ExecutionView} from '../machine/control/execution.ts'
+import type {ExecutionDetails} from '../machine/control/execution.ts'
 import type {Installation, InstallationSelection, InstallationReview, CompositionDescription, CompositionRequirements} from '../machine/installations.ts'
 import type {PackageDefinition, AgentDeclarations} from '../machine/package.ts'
 import {isAgentWelcome, type AgentWelcome} from '../machine/agent-welcome.ts'
@@ -12,7 +12,7 @@ import type {ConversationSettings} from '../machine/agents.ts'
 // contract. The server projects these values; clients validate before observing.
 export type {InstallationSelection, InstallationReview, Target, ConversationSettings}
 export type ExecutionState = 'running' | 'idle' | Outcome['status']
-export type Execution = ExecutionView & Readonly<{status: ExecutionState}>
+export type Execution = ExecutionDetails & Readonly<{status: ExecutionState}>
 export type ExecutionStatus = Readonly<{id: string; instanceId: string; status: ExecutionState;
   outcome: Outcome | null; waitingInput: boolean; portCursor: number;
   port?: Readonly<{input: boolean; output: boolean}>;
@@ -42,7 +42,7 @@ export type Observation = Readonly<{executionId: string; entry: string; input?: 
   position?: Readonly<{target: Target; input: string | null; offset: number}>;
   status: ExecutionState; outcome: Outcome | null; waitingInput: boolean; cursor: number; more: boolean;
   calls: readonly Readonly<{executionId: string; parentCallId: string | null; id: string; name: string | null; title?: string;
-    kind: 'tool' | 'step' | null; childId: string | null; rejected?: true; async?: true; recoveries?: number; attempts?: Call['attempts']; retry?: Call['retry'];
+    kind: 'tool' | 'step' | null; childId: string | null; rejected?: true; async?: true; recoveries?: number; attempts?: readonly {id: string; operation: string; at: number; outcome: Outcome}[]; retry?: Call['retry'];
     status: 'running' | 'pending' | Outcome['status']; args?: Json; outcome?: Outcome;
     progress?: Readonly<{sequence: number; content: Json}>;
     usage?: Readonly<{input_tokens: number | null; output_tokens: number | null; reasoning_tokens: number | null}>}>[]}>

@@ -45,6 +45,6 @@ try {
     console.log(JSON.stringify({ id }))
   } else {
     const outcome = await control.run(id)
-    console.log(JSON.stringify({ outcome, executions: control.executions }))
+    console.log(JSON.stringify({ outcome, executions: await Promise.all(control.executions.map(view => control.details(view.id))) }))
   }
 } finally { await control.close() }

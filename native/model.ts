@@ -1,7 +1,7 @@
 import { address, immutable, type Json } from '../machine/memory/value.ts'
 import type { Binding, Step, StepInput } from '../machine/control/step.ts'
 import { validateOutput } from '../machine/control/tool-definition.ts'
-import { callReceipt, type Call, type Outcome, type Target } from '../machine/control/call.ts'
+import { readOutcome, callReceipt, type Call, type Outcome, type Target } from '../machine/control/call.ts'
 import type {GenerationConfiguration} from '../machine/models/configuration.ts'
 import {readToolChoice, allowsTool, type ToolChoice} from '../machine/models/tool-choice.ts'
 import type {TextModelBinding} from '../machine/models/catalog.ts'
@@ -38,7 +38,7 @@ type State = Readonly<{ phase: 'template' | 'configuration' | 'generation' | 'to
   compaction?: Readonly<{part: number; offset: number; length?: number; summary: string; calls?: readonly string[]; feedback?: number}> }>
 
 
-function admittedTurn(turn: Omit<ContextTurn, 'results'>, calls: readonly Call[]): ContextTurn {
+async function admittedTurn(turn: Omit<ContextTurn, 'results'>, calls: readonly Call[], memory: ContentReader): Promise<ContextTurn> {
   // Only executable proposals enter Control. Adapter rejections stay in the
   // recorded model response; merge them with admitted outcomes in request order.
   const start = calls.findIndex(call => call.id === turn.id) + 1
@@ -47,10 +47,10 @@ function admittedTurn(turn: Omit<ContextTurn, 'results'>, calls: readonly Call[]
     throw new Error('Recorded tool batch does not match the model response')
   }
   let index = 0
-  return { ...turn, results: turn.response.calls.map(call => {
+  return { ...turn, results: await Promise.all(turn.response.calls.map(async call => {
     const accepted = call.error === undefined ? batch[index++]! : undefined
-    return {id: call.id, outcome: accepted ? accepted.outcome ?? callReceipt(accepted) : {status: 'failed', content: call.error!}}
-  }) }
+    return {id: call.id, outcome: accepted ? accepted.outcome ? await readOutcome(accepted.outcome, ref => memory.get(ref)) : callReceipt(accepted) : {status: 'failed' as const, content: call.error!}}
+  })) }
 }
 
 export class ModelRoutine {
@@ -109,20 +109,20 @@ export class ModelRoutine {
       ...(source.conversation ? { sourceUpdates: true as const, resume: async (input: StepInput & { outcome: Outcome }) => {
         const memory = this.#memory(input)
         const saved = await this.#read(input.state, memory, true)
-        return this.#write(this.#resume({...input, state: saved.state}), saved.trajectory, memory)
+        return this.#write(await this.#resume({...input, state: saved.state}), saved.trajectory, memory)
       }, interrupt: async (input: StepInput & {outcome: Outcome}) => {
         const memory = this.#memory(input)
         const saved = await this.#read(input.state, memory, true)
-        const state = this.#resume({...input, state: saved.state}, true)
+        const state = await this.#resume({...input, state: saved.state}, true)
         return {state: this.#write({...state, outstanding: [...input.calls, ...input.background ?? []]
           .filter(call => call.async && !call.outcome).map(call => call.id)}, saved.trajectory, memory),
           updates: [{kind: 'message' as const, content: {type: 'response.interrupted'}}]}
       } } : {}),
       definition: this.#source.definition, step: (input: StepInput) => {
         const memory = this.#memory(input)
-        const propose = (saved: {state: Json; trajectory?: TrajectoryView}): Step => {
+        const propose = async (saved: {state: Json; trajectory?: TrajectoryView}): Promise<Step> => {
           try {
-            const step = this.#step({...input, state: saved.state})
+            const step = await this.#step({...input, state: saved.state})
             const models = new Set([this.#model.descriptor.connection, ...(this.#configuration?.policy.connections ?? [])])
             return {...step, state: this.#write(step.state, saved.trajectory, memory),
               calls: step.calls.map(call => {
@@ -188,7 +188,7 @@ export class ModelRoutine {
       ...(saved.phase === 'configuration' ? {messages: saved.messages} : {pending: visible(saved.pending!)})}}
   }
 
-  #resume({ state, input, calls, messages, outcome, background = [], permissions = this.permissions }: StepInput & { outcome: Outcome }, interruptedResponse = false): State {
+  async #resume({ memory, state, input, calls, messages, outcome, background = [], permissions = this.permissions }: StepInput & { outcome: Outcome }, interruptedResponse = false): Promise<State> {
     const saved = state as State | null
     const changed = saved && address(saved.composition) !== address(this.#composition)
     if (changed) {
@@ -203,7 +203,7 @@ export class ModelRoutine {
     }
     let context = new Context(saved?.context)
     if (saved?.pending) {
-      const turn = admittedTurn(saved.pending, calls)
+      const turn = await admittedTurn(saved.pending, calls, memory!)
       context = context.append(turn)
       if (!changed && this.#content) context = retainContent(context, turn, this.#content, this.#offered(context, permissions, saved.catalogs))
     }
@@ -243,7 +243,7 @@ export class ModelRoutine {
       ...(changed || saved?.instructions === undefined ? {} : {instructions: saved.instructions}),
       ...(!changed && saved?.rendered ? {rendered: true} : {}),
       queued: [...(saved?.pending ? [] : saved?.notifications ?? []), ...(saved?.queued ?? []),
-        ...[...calls, ...background].filter(call => saved?.outstanding?.includes(call.id) && call.outcome).map(call => ({id: call.id, outcome: call.outcome!}))],
+        ...await Promise.all([...calls, ...background].filter(call => saved?.outstanding?.includes(call.id) && call.outcome).map(async call => ({id: call.id, outcome: await readOutcome(call.outcome!, ref => memory!.get(ref))})))],
       ...(saved?.contextChanged || changed || address(context.references) !== address(saved?.context.references ?? []) ? { contextChanged: true } : {}) }
   }
 
@@ -481,7 +481,7 @@ export class ModelRoutine {
       position: this.#source.definition.name, ...(input === undefined ? {} : {input})}}
   }
 
-  #step({ state, input, calls, results: localResults, messages, budget, observation, background = [], notifications = [], permissions = this.permissions }: StepInput, rendered?: string): Step {
+  async #step({ memory, state, input, calls, results: localResults, messages, budget, observation, background = [], notifications = [], permissions = this.permissions }: StepInput, rendered?: string): Promise<Step> {
     const results = [...localResults, ...notifications]
     const runtime = {budget, permissions, ...(observation === undefined ? {} : {observation})}
     if ('classification' in this.#model) {
@@ -489,9 +489,9 @@ export class ModelRoutine {
         const reads = calls.slice(-this.#template!.readers.length)
         if (reads.some(call => !call.outcome)) return {state, consume: [], calls: []}
         const failed = reads.find(call => call.outcome!.status !== 'completed')
-        if (failed) return {state, consume: results.map(item => item.id), calls: [], result: failed.outcome!}
-        const prepared = this.#renderTemplate(state as State, input, reads.map(call => call.outcome!.content))
-        return this.#step({state: null, input, calls, results: localResults, messages, budget, background, notifications, permissions,
+        if (failed) return {state, consume: results.map(item => item.id), calls: [], result: await readOutcome(failed.outcome!, ref => memory!.get(ref))}
+        const prepared = this.#renderTemplate(state as State, input, await Promise.all(reads.map(async call => (await readOutcome(call.outcome!, ref => memory!.get(ref))).content)))
+        return this.#step({memory: memory!, state: null, input, calls, results: localResults, messages, budget, background, notifications, permissions,
           ...(observation === undefined ? {} : {observation})}, prepared.instructions!)
       }
       const source = this.#source
@@ -527,8 +527,8 @@ export class ModelRoutine {
       const answers = {...saved.answers}
       for (const [index, received] of pending.entries()) {
         const batch = batches[index]!
-        if (received.outcome!.status !== 'completed') return {state, consume, calls: [], result: received.outcome!}
-        try { Object.assign(answers, readClassification(received.outcome!.content, batch.questions).answers) }
+        if (received.outcome!.status !== 'completed') return {state, consume, calls: [], result: await readOutcome(received.outcome!, ref => memory!.get(ref))}
+        try { Object.assign(answers, readClassification((await readOutcome(received.outcome!, ref => memory!.get(ref))).content, batch.questions).answers) }
         catch { return {state, consume, calls: [], result: {status: 'failed', content: 'Classification does not satisfy the routine output contract'}} }
       }
       const value = plan.decode(answers)
@@ -564,8 +564,8 @@ export class ModelRoutine {
       const reads = calls.slice(-this.#template!.readers.length)
       if (reads.some(call => !call.outcome)) return {state: saved, consume, calls: []}
       const failed = reads.find(call => call.outcome!.status !== 'completed')
-      if (failed) return {state: saved, consume, calls: [], result: failed.outcome!}
-      saved = this.#renderTemplate(saved, input, reads.map(call => call.outcome!.content))
+      if (failed) return {state: saved, consume, calls: [], result: await readOutcome(failed.outcome!, ref => memory!.get(ref))}
+      saved = this.#renderTemplate(saved, input, await Promise.all(reads.map(async call => (await readOutcome(call.outcome!, ref => memory!.get(ref))).content)))
       return this.#generate(saved, consume, input, new Context(saved.context), messages, runtime)
     }
     if (saved.phase === 'waiting') {
@@ -573,7 +573,7 @@ export class ModelRoutine {
       return this.#request(saved, consume, input, messages, runtime)
     }
     if (saved.phase === 'tools') {
-      const turn = admittedTurn(saved.pending!, calls)
+      const turn = await admittedTurn(saved.pending!, calls, memory!)
       const before = new Context(saved.context)
       let context = before.append(turn)
       if (this.#content) context = retainContent(context, turn, this.#content, this.#offered(before, permissions, saved.catalogs))
@@ -740,7 +740,7 @@ export class ModelRoutine {
       const {feedback, ...accepted} = saved
       const next: State = { ...accepted, phase: 'tools', messages: [], pending: bounded }
       if (!executable.length) {
-        const context = new Context(saved.context).append(admittedTurn(next.pending!, calls))
+        const context = new Context(saved.context).append(await admittedTurn(next.pending!, calls, memory!))
         return this.#request({ ...next, pending: null, context: context.state }, consume, input, messages, runtime)
       }
       return { state: next, consume, again: true, calls: executable.map(call => {

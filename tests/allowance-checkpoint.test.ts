@@ -63,7 +63,7 @@ test('an allowance ends at a checkpoint: the final call answers without tools an
   const id = await f.machine.invoke(root, 'coordinator', 'go', budget())
   const outcome = await f.machine.run(id)
   assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
-  const child = f.machine.inspect(f.machine.inspect(id).calls[0]!.childId!)
+  const child = (await f.machine.details(f.machine.inspect(id).calls[0]!.childId!))
   assert.equal(child.limits.calls, 3)
   assert.equal(child.position?.target.definition.name, 'review')
   // Three calls: inference (count proposed), the count Tool, the final inference without tools.
@@ -93,7 +93,7 @@ test('a classifier position with no call left ends at the checkpoint instead of 
   const id = await f.machine.invoke(root, 'coordinator', 'go', budget())
   const outcome = await f.machine.run(id)
   assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
-  const child = f.machine.inspect(f.machine.inspect(id).calls[0]!.childId!)
+  const child = (await f.machine.details(f.machine.inspect(id).calls[0]!.childId!))
   assert.equal(child.position?.target.definition.name, 'decide')
   assert.deepEqual(child.calls.map(call => call.target?.definition.name), ['generate'])
   assert.equal(child.outcome!.status, 'failed')

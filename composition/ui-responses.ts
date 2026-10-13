@@ -42,12 +42,12 @@ export class UIResponses {
     if(call.target.id!==generation.connection || !capability || !permissions.includes("machine.ui.publish"))throw new UIRefusal('This response has no matching installed UI output contract')
     const available=this.capabilities.some(item=>address(capability)===address(item))
     if(!complete && call.outcome?.status==='completed' && caller.outcome?.status==='completed' && caller.calls.at(-1)?.id===callId){
-      const response=readGeneration(call.outcome.content)
-      if(caller.outcome.content===response.text){text=response.text;complete=true}
+      const response=readGeneration((await this.machine.outcome(call.outcome)).content)
+      if((await this.machine.outcome(caller.outcome)).content===response.text){text=response.text;complete=true}
     }
     if(complete){
       if(call.outcome?.status!=='completed')throw new UIRefusal('UI generation has no successful durable outcome')
-      const response=readGeneration(call.outcome.content)
+      const response=readGeneration((await this.machine.outcome(call.outcome)).content)
       if(!['completed','tool_calls'].includes(response.status) || response.error || response.text!==text)throw new UIRefusal('UI response differs from its accepted generation')
     }
     return {text,complete,available,capability,owner:this.machine.queries.first(caller.rootId),id:`response:${callId}`,permissions,

@@ -95,10 +95,10 @@ test('configured Recall composes retained retrieval and TEI through Control, sup
     assert.equal(embeddingCalls(rejected.id).length, 0, 'Preflight must precede even model-call admission')
     assert.equal(requests.length, 3, 'Invalid retrieval input is refused before any query embedding')
   }
-  const outcomes = executions.map(id => owner.machine.inspect(id).outcome)
+  const outcomes = await Promise.all(executions.map(id => owner.machine.outcome(owner.machine.inspect(id).outcome!)))
   await reopen()
   assert.equal(requests.length, 3, 'Restoration does not recompute document embeddings')
-  assert.deepEqual(executions.map(id => owner.machine.inspect(id).outcome), outcomes)
+  assert.deepEqual(await Promise.all(executions.map(id => owner.machine.outcome(owner.machine.inspect(id).outcome!))), outcomes)
   assert.equal((await run(preparations[0]!, 'assistant', {query: 'invoice'})).outcome.status, 'completed')
   assert.equal(requests.length, 3)
   await assert.rejects(owner.machine.prepare(indexingLibrary, ['retained-index.inspect', 'retained-index.page', 'tei-embedding'], connections(indexingGrants)), /not granted/)
@@ -143,7 +143,7 @@ test('configured Recall composes retained retrieval and TEI through Control, sup
   const conflictUpdates = owner.machine.executions.filter(view => view.rootId === conflict.id)
     .flatMap(view => view.calls).filter(call => call.target?.id === 'retained-index.update')
   assert.equal(conflictUpdates.length, 1, 'The stale conditional update is attempted once')
-  assert.match(JSON.stringify(conflictUpdates[0]!.outcome), /Corpus version conflict/, 'The refusal must be the actual compared-version conflict')
+  assert.match(JSON.stringify(await owner.machine.outcome(conflictUpdates[0]!.outcome!)), /Corpus version conflict/, 'The refusal must be the actual compared-version conflict')
   const afterConflict = await run(preparations[0]!, 'assistant', {query: 'ruby'})
   assert.equal(afterConflict.outcome.status, 'completed')
   assert.equal((afterConflict.outcome.content as RetrievalResult).hits[0]!.text, competing.text)
@@ -178,7 +178,7 @@ test('configured Recall composes retained retrieval and TEI through Control, sup
     assert.match(retained.reason!, /Unavailable resources:.*retained-index\./)
   }
   assert.notEqual((await run(preparations[0]!, 'assistant', {query: 'release'})).outcome.status, 'completed')
-  assert.deepEqual(executions.map(id => owner.machine.inspect(id).outcome), outcomes)
+  assert.deepEqual(await Promise.all(executions.map(id => owner.machine.outcome(owner.machine.inspect(id).outcome!))), outcomes)
   assert.equal(requests.length, 7)
 })
 

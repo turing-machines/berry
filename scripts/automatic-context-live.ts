@@ -44,7 +44,7 @@ try {
     {calls: 64, steps: 128, concurrency: 2, deadline: Date.now() + 900000})
   const outcome = await control.run(id)
   const state = await control.value(control.view(id).state!) as any
-  const calls = control.view(id).calls
+  const calls = (await control.details(id)).calls
   assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
   assert.match(String(outcome.content), /ORBIT-73/)
   assert.match(String(outcome.content), /READY-29/)

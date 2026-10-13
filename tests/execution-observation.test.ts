@@ -1,4 +1,5 @@
 import {test} from 'node:test'
+import {readOutcome} from '../machine/control/call.ts'
 import assert from 'node:assert/strict'
 import {mkdtempSync, rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
@@ -64,13 +65,13 @@ test('an owner observes only its own child subtree, with paginated actual Tool e
   const bindings: Binding[] = [
     {id: 'echo', version: '1', tool: {definition: definition('echo'), execute: async args => ({isError: false, content: args as Json})}},
     {id: 'generate', version: '1', tool: {definition: definition('generate'), execute: async args => ({isError: false, content: args as Json})}},
-    ...['worker', 'leaf'].map((name): Binding => ({id: name, version: '1', definition: definition(name), step: ({state, input, results, calls}) => {
+    ...['worker', 'leaf'].map((name): Binding => ({id: name, version: '1', definition: definition(name), step: async ({state, input, results, calls, memory}) => {
       if (state === null) return {state: true, consume: [], calls: [
         ...(name === 'leaf' ? [{target: 'generate', args: 'private transport '.repeat(65536)}] : []),
         {target: name === 'worker' ? 'leaf' : 'echo', args: input!},
       ]}
       return {state, consume: results.map(result => result.id), calls: [],
-        ...(calls.every(call => call.outcome) ? {result: calls.at(-1)!.outcome!} : {})}
+        ...(calls.every(call => call.outcome) ? {result: await readOutcome(calls.at(-1)!.outcome!, ref => memory!.get(ref))} : {})}
     }})),
     {id: 'owner', version: '1', definition: definition('owner'), step: ({state, calls, results}) => {
       const consume = results.map(result => result.id)
@@ -157,7 +158,7 @@ test('child inspection preserves full authoring evidence and shares the invocati
   const read = calls.find((call: any) => call.name === "computer.read_text")
   assert.deepEqual(read.args, {path: 'record.json'})
   assert.deepEqual(read.outcome, {status: 'completed', content: {text: revision, version: 'exact-revision'}})
-  const child = machine.inspect(machine.inspect(id).calls[0]!.childId!)
+  const child = (await machine.details(machine.inspect(id).calls[0]!.childId!))
   assert.equal((child.calls[0]!.outcome!.content as {parts: {raw?: string}[]}).parts[1]!.raw, raw)
   const exactId = await machine.start('coordinator', false, grants,
     {calls: 32, steps: 64, concurrency: 4, deadline: Date.now() + 30000})

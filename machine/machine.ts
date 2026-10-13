@@ -41,15 +41,16 @@ export class Machine {
       ...(view.input === undefined ? {} : {input: evidence(view.input)}),
       ...(view.outcome ? {outcome: {...view.outcome, content: evidence(view.outcome.content)}} : {}),
       ...(view.output === undefined ? {} : {output: evidence(view.output)}),
-      calls: view.calls.map(call => {
-      const result = this.inspect(call.executionId).calls.find(item => item.id === call.id)?.outcome
+      calls: await Promise.all(view.calls.map(async call => {
+      const retained = this.inspect(call.executionId).calls.find(item => item.id === call.id)?.outcome
+      const result = retained && call.kind === 'tool' && retained.status === 'completed' ? await this.outcome(retained) : null
       const usage = call.kind === 'tool' && call.status === 'completed' && result?.status === 'completed'
         && isObject(result.content) ? tokenUsage(result.content.usage) : undefined
       return {...call, ...(usage ? {usage} : {}),
         ...(call.args === undefined ? {} : {args: evidence(call.args)}),
         ...(call.outcome ? {outcome: {...call.outcome, content: evidence(call.outcome.content)}} : {}),
         ...(call.progress ? {progress: {...call.progress, content: evidence(call.progress.content)}} : {})}
-    })}
+    }))}
   }
   watch(notify: (error?: Error) => void): () => void {
     const control = this.#control.watch(notify), installations = this.#installations?.watch(notify)
@@ -111,14 +112,16 @@ export class Machine {
     const observe = (view: ExecutionView) => Object.freeze({...view, status: executionStatus(view)})
     return revision === undefined ? observe(this.#control.view(id)) : this.#control.view(id, revision).then(observe)
   }
-  status(id: string) {
+  async status(id: string) {
     const view = this.inspect(id)
     return {id: view.id, instanceId: this.queries.first(id), status: view.status,
-      outcome: view.outcome, waitingInput: view.waitingInput, portCursor: view.ports[id]?.records.length ?? 0,
+      outcome: view.outcome ? await this.outcome(view.outcome) : null, waitingInput: view.waitingInput, portCursor: view.ports[id]?.records.length ?? 0,
       ...(view.target.port ? {port: {input: view.target.port.input, output: view.target.port.output}} : {}),
       calls: view.calls.slice(-16).map(call => ({id: call.id, target: call.target})),
       ...(view.previousExecutionId ? {previousExecutionId: view.previousExecutionId} : {})}
   }
+  async details(id: string) { const status = this.inspect(id).status; return {...await this.#control.details(id), status} }
+  outcome(value: Parameters<Control['outcome']>[0]) { return this.#control.outcome(value) }
   value(ref: string): Promise<Json> { return this.#control.value(ref) }
   describeState(view: ExecutionView): Promise<Json> { return this.#control.describeState(view) }
   export(root?: string, allowance?: BundleLimits): Promise<Uint8Array> { return this.#control.export(root, allowance) }

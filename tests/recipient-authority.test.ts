@@ -50,7 +50,7 @@ for (const narrowFirst of [true, false]) test(`recipient authority follows the e
   const invoke = async (execution: string, permissions = ['route']) => {
     const id = await machine.start('caller', {execution}, permissions, limits)
     await machine.run(id)
-    return machine.inspect(id).calls[0]!.outcome!
+    return machine.outcome(machine.inspect(id).calls[0]!.outcome!)
   }
   for (const restart of [false, true]) {
     if (restart) {await machine.close(); store = new MemoryStore(await Array.fromAsync(store.read())); machine = await open()}

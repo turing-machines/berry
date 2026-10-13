@@ -2,7 +2,7 @@ import {join} from 'node:path'
 import {EvidenceReader} from '../evidence.ts'
 import {closedUsage} from '../accounting.ts'
 import {importBundle} from '../../machine/memory/bundle.ts'
-import type {Call} from '../../machine/control/call.ts'
+import type {CallDetails as Call} from '../../machine/control/call.ts'
 
 // Read retained observations only. This never opens a runnable Machine or repeats
 // an inference; it also works when the original routing quality grade is red.

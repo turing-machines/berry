@@ -35,8 +35,8 @@ export class Observations {
   readonly #machine: Machine
   readonly #clock: Clock
   #tail: Promise<unknown> = Promise.resolve()
-  #unwatch?: () => void
-  #timer?: AbortController
+  #unwatch: (() => void) | undefined
+  #timer: AbortController | undefined
   #opened = false
   #requested = false
   #draining = false
@@ -55,17 +55,23 @@ export class Observations {
     this.#failure = undefined
     this.#opened = true
     this.#unwatch = this.#machine.watch(error => {
-      if (error) { this.#failure = error; return }
+      if (error) { this.#failure = error; this.#stop(); return }
       this.#wake()
     })
     await this.#serial(() => this.#reconcile())
   }
 
   async close(): Promise<void> {
+    this.#stop()
+    await this.#tail
+  }
+
+  #stop(): void {
     this.#opened = false
     this.#unwatch?.()
     this.#timer?.abort()
-    await this.#tail
+    this.#unwatch = undefined
+    this.#timer = undefined
   }
 
   register(callId: string, request: ObservationRequest): Promise<Registration> {
@@ -192,7 +198,7 @@ export class Observations {
         const key = record ? String(record.sequence) : 'completed'
         const content: Json | undefined = record
           ? {type: 'execution.output', execution: view.id, sequence: record.sequence, value: reference(record.content)}
-          : terminal ? {type: 'execution.completed', execution: view.id, status: terminal.status, value: reference(address(terminal))} : undefined
+          : terminal ? {type: 'execution.completed', execution: view.id, status: terminal.status, value: terminal.value} : undefined
         if (content === undefined) {
           if (this.#clock.now() >= request.limits.deadline) entry = {...entry, status: 'expired'}
           break

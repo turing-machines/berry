@@ -224,7 +224,7 @@ test('parallel calls configure their own inference without changing the shared r
   const host = await setup(b.bindings); t.after(() => host.control.close())
   const id = await host.control.start(b.entry.target, 'start', b.entry.permissions, budget())
   assert.equal((await host.control.run(id)).status, 'completed')
-  assert.deepEqual(host.control.view(id).calls.filter(call => call.childId).map(call => call.outcome?.content), ['first', 'second'])
+  assert.deepEqual((await host.control.details(id)).calls.filter(call => call.childId).map(call => call.outcome?.content), ['first', 'second'])
   assert.equal(f.choices.length, 2)
   const workers = f.requests.filter(request => request.input.instructions === 'worker')
   assert.deepEqual(workers.map(request => [request.input.input, request.id]).sort(), [['first', 'first'], ['second', 'second']])

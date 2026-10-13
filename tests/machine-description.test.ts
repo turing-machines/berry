@@ -55,7 +55,7 @@ test('one recorded projection serves all selected paths and never lends host gra
   const original = JSON.stringify(result)
   f.observations = [{id: 'new', revision: '1', appliedVersion: 1, status: 'ready', resources: []}]
   await f.run()
-  assert.equal(JSON.stringify(f.machine.inspect(id).outcome!.content), original, 'A later observation never rewrites an accepted result')
+  assert.equal(JSON.stringify((await f.machine.details(id)).outcome!.content), original, 'A later observation never rewrites an accepted result')
   const denied = await f.run({}, [])
   assert.equal(denied.outcome.status, 'failed')
   assert.equal(f.reads, 2, 'Denied reads perform no metadata IO')

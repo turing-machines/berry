@@ -120,5 +120,5 @@ export default class Vendor extends Component {
   const refused = await owner.machine.invoke(preparation, 'read', undefined, {calls: 8, steps: 16, concurrency: 2, deadline: Date.now() + 10000})
   assert.match(JSON.stringify(await owner.machine.run(refused)), /resource_unavailable/)
   assert.ok(owner.machine.targets.some(target => target.id === 'second.read'))
-  assert.deepEqual(owner.machine.inspect(execution).outcome, outcome)
+  assert.deepEqual(await owner.machine.outcome(owner.machine.inspect(execution).outcome!), outcome)
 })

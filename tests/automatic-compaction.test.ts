@@ -66,7 +66,7 @@ test('repeated default compaction advances durable base across restart and retai
       }
     }
     assert.equal(restarted, true)
-    assert.deepEqual(subject.control.view(id).outcome, {status: 'completed', content: 'done'})
+    assert.deepEqual(await subject.control.outcome(subject.control.view(id).outcome!), {status: 'completed', content: 'done'})
     assert.equal(effects, 64)
     assert.ok(summaries >= 40)
     assert.ok(requests.every(input => input.input === 'Exact original input'))

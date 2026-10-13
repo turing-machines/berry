@@ -89,7 +89,7 @@ test('publication preserves original Unicode spans, updates only its source and 
     .filter(call => call.target?.id === "computer.read_text")
   assert.ok(reads.length > 1, 'An actual authorized workspace reader supplies every complete bounded page')
   for (const {passage} of fileItems) assert.equal(passage.provenance!.revision,
-    (reads[0]!.outcome!.content as {version: string}).version)
+    ((await machine.outcome(reads[0]!.outcome!)).content as {version: string}).version)
   const deniedFile = await run(fileRoot, 'publish_file', {document: 'outside', path: '../outside.txt'})
   assert.notEqual(deniedFile.outcome.status, 'completed')
   assert.equal(machine.executions.filter(view => view.rootId === deniedFile.id).flatMap(view => view.calls)

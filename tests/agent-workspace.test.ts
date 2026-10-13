@@ -38,7 +38,7 @@ test('admitted delegation opens the original public workspace; settled output wa
   const notice = (await f.machine.read(f.home)).records.find(record => record.direction === 'input' && record.source)!.content as {value: {$ref: string}}
   assert.match(JSON.stringify(await f.machine.value(notice.value.$ref)), /Website ready and checked/)
   await f.machine.cancel(peer.id)
-  assert.equal(instanceStatus({...f.agents.instance(peer.id), preview: peer.preview}), 'Stopped', 'A resumable conversation is not still working after cancellation')
+  assert.equal(instanceStatus({...await f.agents.describe(peer.id), preview: peer.preview}), 'Stopped', 'A resumable conversation is not still working after cancellation')
   await api.send(f.home, {id: 'continue', content: 'Continue website'}, signal)
   await until(() => f.counts().notices === 2)
   assert.equal(f.counts().starts, 1)

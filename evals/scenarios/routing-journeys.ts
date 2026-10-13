@@ -253,20 +253,20 @@ export default scenario({id: 'routing-journeys', version: '12', boundary: 'api',
             && ["machine.execution.start", "machine.execution.send"].includes(call.target?.definition.name ?? '') && call.outcome?.status === 'completed')
           // Recipient idle can precede Communication's settled notification.
           // Closing in that gap interrupts the Assistant's final acknowledgment.
-          const observed = deliveries.every(call => {
-            const id = (call.outcome!.content as {executionId: string}).executionId
+          const observed = (await Promise.all(deliveries.map(async call => {
+            const id = ((await owner.machine.outcome(call.outcome!)).content as {executionId: string}).executionId
             const output = owner.machine.inspect(id).ports[id]!.records.slice(recipientCursors.get(id) ?? 0)
               .findLast(record => record.direction === 'output' && (record.content as any)?.type === 'response.completed')
             return !output || messages.some(record => {
               const content = record.content as any
               return content?.type === 'execution.output' && content.execution === id && content.sequence >= output.sequence
             })
-          })
+          }))).every(Boolean)
           if (replied && observed && view.waitingInput && views.every(v => v.outcome || v.waitingInput) && Date.now() - quietAt >= 750) break
           assert.ok(Date.now() < deadline, 'Original case exceeded 150 seconds; no replay')
           await delay(100, undefined, {signal: context.signal})
         }
-        const calls = owner.machine.executions.flatMap(v => v.calls).filter(call => !before.has(call.id))
+        const calls = (await Promise.all(owner.machine.executions.map(v => owner.machine.details(v.id)))).flatMap(v => v.calls).filter(call => !before.has(call.id))
         const deliveries = calls.filter(call => ["machine.execution.start", "machine.execution.send"].includes(call.target?.definition.name ?? '') && call.outcome?.status === 'completed')
         assert.equal(deliveries.length, item.mode === 'self' ? 0 : 1, 'Exactly the intended delivery; no duplicate or spurious work')
         if (item.mode !== 'self') {

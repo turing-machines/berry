@@ -454,9 +454,12 @@ export class UIHost {
       document: resource ? {mimeType: resource.mimeType, ...uiObservation(Buffer.from(resource.blob,'base64').toString('utf8'),16384)}
         : {mimeType:'application/json', ...uiObservation(publication.document.content,16384)},
       actions: publication.actions.map(action => ({name: action.name, uses: action.uses})),
-      interactions: {...actions, items: actions.items.map(item => ({id: item.id, action: item.action, input: uiObservation(item.input,2048),
-        ...(item.executionId ? {executionId: item.executionId, outcome: this.#machine.inspect(item.executionId).outcome
-          ? uiObservation(this.#machine.inspect(item.executionId).outcome!,2048) : null} : {outcome: null})}))}}
+      interactions: {...actions, items: await Promise.all(actions.items.map(async item => {
+        const outcome = item.executionId ? this.#machine.inspect(item.executionId).outcome : null
+        return {id: item.id, action: item.action, input: uiObservation(item.input,2048),
+          ...(item.executionId ? {executionId: item.executionId} : {}),
+          outcome: outcome ? uiObservation(await this.#machine.outcome(outcome),2048) : null}
+      }))}}
   }
 
   async #resources(document: Publication['document']) {
@@ -495,7 +498,8 @@ export class UIHost {
 
   async #inspect(source: SurfaceReference, id: string): Promise<Json> {
     const interaction = await this.surfaces.interaction(source, id)
-    return {interactionId: id, executionId: interaction.executionId!, outcome: this.#machine.inspect(interaction.executionId!).outcome}
+    const outcome = this.#machine.inspect(interaction.executionId!).outcome
+    return {interactionId: id, executionId: interaction.executionId!, outcome: outcome ? await this.#machine.outcome(outcome) : null}
   }
 
   async mount(source: SurfaceReference, mount: string): Promise<string> {
@@ -532,7 +536,7 @@ export class UIHost {
             const head = await this.surfaces.head(source)
             if (!head.active || head.revision !== source.revision) throw new UIRefusal('Historical UI files are unavailable')
             const outcome = context.interaction.executionId ? this.#machine.inspect(context.interaction.executionId).outcome : undefined
-            if (outcome?.status !== 'completed' || !references(outcome.content).includes(match[2]!)) throw new UIRefusal('File is outside this action output')
+            if (outcome?.status !== 'completed' || !references((await this.#machine.outcome(outcome)).content).includes(match[2]!)) throw new UIRefusal('File is outside this action output')
             signal.throwIfAborted()
             return {root: match[2]!, get: root => this.#machine.value(root)}
           },

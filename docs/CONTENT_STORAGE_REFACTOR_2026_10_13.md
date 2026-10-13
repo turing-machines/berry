@@ -152,8 +152,38 @@ the guarded canonical TypeScript command then passed. No failed attempt is a pas
 Cloud's separate isolated branch replaces full provider wire bodies with shared
 binary pages under the existing ProviderJournal transaction and enrollment scope.
 Its one-time forward migration validates original wire digests and removes the
-old payload columns; no fallback reader is introduced. Qualification is pending.
+old payload columns; no fallback reader is introduced. Its scoped branch passes
+the full Cloud check: 517 passed, three skipped. This does not certify later
+main integration or a remote rollout. A 64-version growing request/observation
+workload retains 361,908 bytes instead of 17,039,360; prefix/middle/suffix edits
+retain 243,876 bytes instead of 8,389,174.
 
-Still incomplete: the full boundary ledger and Cloud acceptance, final combined
+Control's resident execution projection now contains outcome references, not
+every historical response body. Explicit detail/observation reads materialize
+the requested results; Tool and public API outcomes remain ordinary values.
+The reference is an ordinary content edge, so continuation closure retains its
+original authority. The 64-result witness retains 8,519,680 logical result bytes
+with a 26,277-byte execution index, survives reopening and performs exactly
+64 effects and deliveries. The changed saved-call representation participates
+in the native/code implementation identity. No removed compiler is restored.
+
+`scripts/repack-history.ts` is an explicit offline physical conversion. It opens
+schema 1 read-only under the source's writer exclusion, validates original
+addresses and commits, constructs a separate schema-2 file, then verifies every
+logical value through the new reader before atomic publication to an absent
+output. It refuses corrupt input, a live writer, an existing output and pending
+Reset. It never installs or replaces the source. Original logical data remains
+unchanged; this is not a semantic migration of old native programs or UI formats.
+Both original agent-manifest fixtures remain; their packed counterparts record
+source digests and retain exact logical roots.
+
+The last consumer fixes pass 24/25, followed by a 62/62 check including the
+remaining audio assertion, ACP cancellation/continuation, resident outcomes and
+offline conversion. The original 182/189 and 24/25 failures remain evidence;
+the obsolete raw-outcome assertions were changed to explicit detail reads.
+Root and client typechecks and the 578-file architecture check have passed at
+their recorded sources. Final combined qualification remains necessary.
+
+Still incomplete: the full boundary ledger and Cloud integration, final combined
 qualification, desktop rebuild and installed-profile transition. No user app or
 profile has been changed by this worktree.

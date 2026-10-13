@@ -503,7 +503,7 @@ test('two accepted agents reuse a scoped mailbox across reopening and refuse rep
   owner = await open(false)
   assert.ok(roots.every(root => owner.machine.installations.find(item => item.root === root)?.available === false))
   assert.deepEqual(owner.machine.selections.map(item => item.preparation), roots)
-  assert.match(JSON.stringify(owner.machine.inspect(completed).outcome), /personal@example.com/)
+  assert.match(JSON.stringify(await owner.machine.outcome(owner.machine.inspect(completed).outcome!)), /personal@example.com/)
   await assert.rejects(async () => owner.machine.invoke(roots[0]!, 'inbox_assistant', {action: 'addresses'},
     {calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 10000}), /Installed resource is unavailable or changed: mail\.personal/)
 })

@@ -75,7 +75,7 @@ test('two declarations use the same machine with different entries, permissions 
   t.after(async () => await reopened.close())
   checkAssembly(reopened, second)
   assert.equal(reopened.id, identity)
-  assert.deepEqual(reopened.inspect(id).outcome, { status: 'completed', content: 'Words: 3' })
+  assert.deepEqual(await reopened.outcome(reopened.inspect(id).outcome!), { status: 'completed', content: 'Words: 3' })
   const next = await reopened.start(second.entry!.target, 'Separate application', second.entry!.permissions,
     { calls: second.limits.calls, steps: second.limits.steps, concurrency: second.limits.concurrency, deadline: Date.now() + second.limits.timeout })
   assert.deepEqual(await reopened.run(next), { status: 'completed', content: 'Separate application' })

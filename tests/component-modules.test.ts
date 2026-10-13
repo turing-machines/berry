@@ -102,7 +102,7 @@ export default class IndependentComponent extends Component {
   await assert.rejects(admin().send({id: 'reader', version: held.version, selection: {...request, revision: changed.package.revision}}, signal()), /Explicitly trust/)
   await admin().send({id: 'reader', version: held.version, selection: {...request, revision: changed.package.revision, trusted: true}}, signal())
   await reopen()
-  assert.deepEqual(machine.inspect(execution).outcome, outcome)
+  assert.deepEqual(await machine.outcome(machine.inspect(execution).outcome!), outcome)
   const updatedExecution = await machine.start('module-probe', undefined, ['independent.read'], {calls: 1, steps: 4, concurrency: 1, deadline: Date.now() + 10000})
   assert.deepEqual(await machine.run(updatedExecution), {status: 'completed', content: {implementation: 'two', label: 'Personal'}})
   let current = (await admin().read(signal()) as ComponentSnapshot).selections.find(record => record.id === 'reader')!
@@ -119,5 +119,5 @@ export default class IndependentComponent extends Component {
   await admin().send({id: 'reader', version: current.version, selection: null}, signal())
   await reopen()
   assert.ok(!machine.targets.some(target => target.id === 'independent.read'))
-  assert.deepEqual(machine.inspect(execution).outcome, outcome)
+  assert.deepEqual(await machine.outcome(machine.inspect(execution).outcome!), outcome)
 })
