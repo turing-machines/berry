@@ -143,6 +143,7 @@ export async function conversationFeedJourney(page: Page, expect: typeof Expect,
     const row = [...node.querySelectorAll<HTMLElement>('[data-message-id]')].find(row => getComputedStyle(row).visibility === 'visible' && row.getBoundingClientRect().bottom > top + 1)!
     return {id: row.dataset.messageId!, offset: top - row.getBoundingClientRect().top}
   })
+  await save('reading-anchor', anchor)
   for (let i = 0; i < 4; i++) {
     await page.getByRole('button', {name: 'Home', exact: true}).click()
     await expect(page.getByRole('heading', {name: 'A readable answer'})).toBeVisible()
@@ -152,7 +153,8 @@ export async function conversationFeedJourney(page: Page, expect: typeof Expect,
     const frames = (await stop('restore-frames-' + i)).filter(frame => frame.id)
     assert.ok(frames.length > 0)
     assert.ok(frames.every(frame => frame.id === anchor.id && Math.abs(frame.offset! - anchor.offset) <= 3),
-      'Every painted restored frame must retain the same message and offset')
+      'Every painted restored frame must retain the same message and offset: ' + JSON.stringify({anchor,
+        positions: [...new Set(frames.map(frame => JSON.stringify({id: frame.id, offset: frame.offset})))]}))
   }
   // Model a late attachment growing above the visible reader. Its actual DOM
   // measurement must preserve the visible message, even with native anchoring off.

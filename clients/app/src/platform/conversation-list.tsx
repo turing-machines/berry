@@ -14,7 +14,7 @@ export function ConversationList(props: ConversationListProps) {
 
 const column = {boxSizing: 'border-box' as const, width: '100%', maxWidth: metrics.contentWidth,
   marginInline: 'auto', paddingInline: 18, display: 'flow-root'}
-type Context = Pick<ConversationListProps, 'header' | 'footer' | 'inset'> & {empty: ConversationListProps['empty'] | null}
+type Context = Pick<ConversationListProps, 'header' | 'footer' | 'inset'> & {empty: ConversationListProps['empty'] | null; onLayout(): void}
 function Header({context}: {context?: Context}) {
   return <div style={{...column, paddingTop: 12}}>{context?.header}</div>
 }
@@ -29,7 +29,7 @@ type RetainedRow = {element: ReactElement<RowProps>; index: number; used: number
 // (even without a React remount) would reload its document and lose local state.
 // Hidden rows take no space and have no measurement index, focus or hit targets.
 // The virtualizer remains the only owner of visible row sizes and scroll offsets.
-function RetainedList({children, style, context: _, ...props}: ListProps & {context?: Context}) {
+function RetainedList({children, style, context, ...props}: ListProps & {context?: Context}) {
   const committed = useRef({tick: 0, rows: new Map<string, RetainedRow>()})
   const tick = committed.current.tick + 1, rows = new Map(committed.current.rows), visible = new Set<string>()
   for (const child of Children.toArray(children)) {
@@ -40,7 +40,7 @@ function RetainedList({children, style, context: _, ...props}: ListProps & {cont
   }
   const inactive = [...rows].filter(([key]) => !visible.has(key)).sort((a, b) => b[1].used - a[1].used)
   for (const [key] of inactive.slice(48)) rows.delete(key)
-  useLayoutEffect(() => {committed.current = {tick, rows}})
+  useLayoutEffect(() => {committed.current = {tick, rows}; context?.onLayout()})
   return <div {...props} style={{...style, position: 'relative'}}>
     {[...rows].sort((a, b) => a[1].index - b[1].index).map(([key, {element}]) => cloneElement(element, visible.has(key) ? {
       'data-retained': undefined,
@@ -129,10 +129,22 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
   const scroller = useCallback((value: HTMLElement | Window | null) => {
     setNode(value instanceof HTMLElement ? value : null)
   }, [])
+  const preserveReading = () => {
+    // Size notifications precede the virtualizer's DOM padding commit. Read the
+    // actual row only after that commit, before paint, including restoration.
+    // An in-flight user gesture remains authoritative over layout corrections.
+    if (following.current || userScroll.current && scrolling.current || performance.now()-lastGesture.current<250 || state.loadingHistory || !node) return
+    const anchor=conversation.snapshot().anchor
+    const row=anchor && [...node.querySelectorAll<HTMLElement>('[data-message-id]')].find(row=>row.dataset.messageId===anchor.id)
+    if (!anchor || !row || getComputedStyle(row).visibility!=='visible') return
+    const offset=node.getBoundingClientRect().top-row.getBoundingClientRect().top
+    const correction=anchor.offset-offset
+    if (Math.abs(correction)>1)virtuoso.current?.scrollBy({top:correction,behavior:'auto'})
+  }
   // Every output kind, including pending input and streaming output, belongs to
   // this keyed list. Completion changes content, never the row's measured owner.
   return <Virtuoso ref={virtuoso} scrollerRef={scroller} data={state.messages} components={components}
-    context={{header, footer, inset, empty: state.messages.length ? null : empty}}
+    context={{header, footer, inset, empty: state.messages.length ? null : empty, onLayout: preserveReading}}
     aria-label="Conversation history" data-testid="conversation-history" tabIndex={0}
     style={{flex: 1, minHeight: 0, background: color.ground, overflowAnchor: 'none', overscrollBehavior: 'contain', scrollbarGutter: 'stable'}}
     defaultItemHeight={120} initialTopMostItemIndex={initial} followOutput={follow ? 'auto' : false}
@@ -149,16 +161,6 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
         })
         return
       }
-      // An idle attachment can grow above the bookmark. Correct that measured
-      // displacement once, outside input/scroll activity. Never establish a
-      // target index whose retries could outlive the reader's next gesture.
-      if (following.current || scrolling.current || performance.now()-lastGesture.current<250 || state.loadingHistory || !node) return
-      const anchor=conversation.snapshot().anchor
-      const row=anchor && [...node.querySelectorAll<HTMLElement>('[data-message-id]')].find(row=>row.dataset.messageId===anchor.id)
-      if (!anchor || !row || getComputedStyle(row).visibility!=='visible') return
-      const offset=node.getBoundingClientRect().top-row.getBoundingClientRect().top
-      const correction=anchor.offset-offset
-      if (Math.abs(correction)>1)virtuoso.current?.scrollBy({top:correction,behavior:'auto'})
     }}
     computeItemKey={(_index, message) => message.id}
     onScroll={() => {
