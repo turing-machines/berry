@@ -70,15 +70,15 @@ test('expired transport cannot send observations, renewal or a mutation', async 
   assert.equal(requests, 0)
 })
 
-test('hosted ticket renewal survives initial runtime unavailability without replaying other actions', {timeout: 10000}, async () => {
+test('hosted ticket renewal observes its bounded startup allowance without replaying other actions', {timeout: 15000}, async () => {
   let attempts = 0
   const replacement = access(Date.now() + 299_000, 'bha1.controlled.reopened')
   const api = new Api(hostedConnection(access(), scope), async (_url, init) => {
     assert.deepEqual(JSON.parse(String(init?.body)), {action: 'machine-access', id: scope.machineId})
-    return ++attempts === 1 ? Response.json({error: 'Runtime is reopening'}, {status: 503}) : Response.json(replacement)
+    return ++attempts <= 3 ? Response.json({error: 'Runtime is reopening'}, {status: 503}) : Response.json(replacement)
   })
   const [first, second] = await Promise.all([api.renewHosted(signal()), api.renewHosted(signal())])
-  assert.equal(first, second); assert.equal(first.token, replacement.token); assert.equal(attempts, 2)
+  assert.equal(first, second); assert.equal(first.token, replacement.token); assert.equal(attempts, 4)
   for (const action of ['signin', 'complete-signin', 'checkout']) {
     let requests = 0
     const refused = new Api(hostedConnection(access(), scope), async () => {
@@ -90,12 +90,13 @@ test('hosted ticket renewal survives initial runtime unavailability without repl
 })
 
 test('foreign or lost renewal never changes the credential or repeats the private POST', async () => {
-  for (const kind of ['foreign', 'lost', 'cancelled']) {
+  for (const kind of ['foreign', 'lost', 'cancelled', 'denied']) {
     const original = hostedConnection(access(), scope), cancel = new AbortController()
     let requests = 0
     const api = new Api(original, async () => {
       requests++
       if (kind === 'lost') throw new TypeError('Response lost after issuance')
+      if (kind === 'denied') return Response.json({error: 'Original account authority refused'}, {status: 403})
       if (kind === 'cancelled') cancel.abort(new Error('View closed'))
       return Response.json({...access(), ...(kind === 'foreign' ? {machineId: randomUUID()} : {})})
     })

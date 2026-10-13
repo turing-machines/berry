@@ -106,9 +106,9 @@ export class Api {
         try {result = await this.#json('/resources/account', allowance, {action: 'machine-access', id: scope.machineId}); break}
         catch (error) {
           allowance.throwIfAborted()
-          if (!(error instanceof ApiError) || error.status !== 503 || attempt >= 2
+          if (!(error instanceof ApiError) || error.status !== 503
             || (error.retryAfterMs ?? 0) >= 30_000) throw error
-          await pause(allowance, Math.max(1000 * (attempt + 1), error.retryAfterMs ?? 0))
+          await pause(allowance, Math.max(Math.min(4000, 1000 * 2 ** attempt), error.retryAfterMs ?? 0))
         }
       }
       signal.throwIfAborted()
