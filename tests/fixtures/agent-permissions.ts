@@ -53,7 +53,8 @@ export async function agentPermissionsFixture(store = new MemoryStore(), timeout
       const document = replacing ? {...permissionDocument, spec: {...permissionDocument.spec, elements: {access: {
         ...permissionDocument.spec.elements.access, props: {...permissionDocument.spec.elements.access.props, reason: 'A different purpose explicitly requested by the user.'},
       }}}} : permissionDocument
-      message = call('machine.ui.publish', {format: 'json-render', title: replacing ? 'Updated Tool access' : 'Website Tool access', fallback: 'Choose access for the website conversation.',
+      // The authored output connection is part of its encoded provider label.
+      message = call('machine.ui.publish_output', {format: 'json-render', title: replacing ? 'Updated Tool access' : 'Website Tool access', fallback: 'Choose access for the website conversation.',
         document: JSON.stringify(document), actions: [], ...(previous ? {previous: {surface: previous.surface, revision: previous.revision}} : {})})
     } else if (stage === 'load') {stage = 'invoke'; message = call('check_balance', {id: 'higgsfield.mcp'})}
     else if (stage === 'invoke') {
