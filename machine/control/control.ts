@@ -275,11 +275,12 @@ export class Control {
   }
 
   async resume(id: string, limits: Limits, permissions?: readonly string[], replacement?: Readonly<{
-    target: Target; origin: Json; expected?: string; check(transaction: Transaction): void
+    target: Target; origin: Json; expected?: string; resetState?: true; check(transaction: Transaction): void
   }>): Promise<string> {
     const held = immutable(limits), grants = permissions === undefined ? undefined : immutable(permissions)
     const selected = replacement && immutable({target: replacement.target, origin: replacement.origin,
-      ...(replacement.expected === undefined ? {} : {expected: replacement.expected})})
+      ...(replacement.expected === undefined ? {} : {expected: replacement.expected}),
+      ...(replacement.resetState ? {resetState: true as const} : {})})
     const check = replacement?.check.bind(replacement)
     return this.#history.transaction(transaction => {
       check?.(transaction)
@@ -320,13 +321,13 @@ export class Control {
 
   // The binding selects retained state. A terminal execution is never reopened,
   // and its effects are never dispatched again. One predecessor has one successor.
-  async #resume(transaction: Transaction, id: string, limits: Limits, permissions?: readonly string[], replacement?: Readonly<{target: Target; origin: Json; expected?: string}>): Promise<string> {
+  async #resume(transaction: Transaction, id: string, limits: Limits, permissions?: readonly string[], replacement?: Readonly<{target: Target; origin: Json; expected?: string; resetState?: true}>): Promise<string> {
     this.#available()
     const previous = this.view(id)
     const existing = this.#executions.next(id)
     if (existing) {
       const successor = this.view(existing)
-      if (replacement && (address(successor.target) !== address(replacement.target)
+      if (replacement && (successor.resetState !== replacement.resetState || address(successor.target) !== address(replacement.target)
         || address(successor.origin ?? null) !== address(replacement.origin) || address(successor.permissions) !== address(permissions ?? null))) {
         throw new Error('Execution already has a different continuation')
       }
@@ -344,10 +345,13 @@ export class Control {
     const outcome: Outcome = previous.outcome ? await this.outcome(previous.outcome) : {status: 'cancelled', content: {reason: 'configuration-applied-at-idle-boundary'}}
     const granted = permissions ?? executionPermissions(previous)
     if (new Set(granted).size !== granted.length || granted.some(id => !this.#bindings.has(id))) throw new Error('Invalid continuation permissions')
+    if (replacement?.resetState && (previous.calls.some(call => !call.outcome) || previous.inbox.length
+      || previous.ports[id]?.pending.length || !this.supportsSourceUpdate(binding.target)))
+      throw new Error('Fresh conversation state requires settled work and a supported explicit source update')
     const inputRef = previous.position ? previous.position.input : previous.input
     const input = inputRef === null ? undefined : await this.value(inputRef)
     const content = this.#retained([previous.state, inputRef, ...this.#operands(previous)].filter(ref => ref !== null))
-    const retained = previous.state === null ? null : await content.memory.get(previous.state)
+    const retained = replacement?.resetState || previous.state === null ? null : await content.memory.get(previous.state)
     const messages = []
     for (const messageId of previous.ports[id]!.pending) {
       const record = previous.ports[id]!.records.find(record => record.id === messageId)!
@@ -368,6 +372,7 @@ export class Control {
       ...(idleUpdate ? [{type: 'execution.completed' as const, executionId: id, at, outcome}] : []),
       { type: 'execution.started', executionId: next, at, target: binding.target, input: inputRef,
         rootId: next, parentCallId: null, previousExecutionId: id, permissions: granted, limits,
+        ...(replacement?.resetState ? {resetState: true as const} : {}),
         ...(replacement ? {origin: replacement.origin} : {}) },
       { type: 'execution.stepped', executionId: next, at, state: address(state), consume: [], calls: [], wait: true },
     ], [...content.values, state])
@@ -1159,6 +1164,7 @@ export class Control {
       if ('outcome' in event) this.#validateOutcome(event.outcome)
       if (event.type === 'execution.started') {
         if (this.#executions.has(event.executionId) || changed.has(event.executionId)) throw new Error('Duplicate execution')
+        if (event.resetState !== undefined && (event.resetState !== true || event.previousExecutionId === undefined)) throw new Error('State reset requires an explicit continuation')
         if (event.origin !== undefined && event.parentCallId !== null) throw new Error('Only a root execution may declare origin')
         if (event.previousExecutionId !== undefined) {
           const previous = changed.get(event.previousExecutionId)?.view ?? this.#executions.get(event.previousExecutionId)?.view

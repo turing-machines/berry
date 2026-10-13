@@ -57,6 +57,9 @@
   ],
   "cases": [
     {
+      "scenario": "evals/scenarios/conversation-state-reset.ts"
+    },
+    {
       "scenario": "evals/scenarios/reset-services.ts"
     },
     {

@@ -28,8 +28,8 @@ ${instructions}`}], 'main'), {name: 'test/source-update', version: '1'},
 {assistant: {title: 'Assistant', description: 'Retained conversation.', entry: 'main',
   ...(welcome ? {welcome: {text: 'What would you like to work on?', suggestions: ['Help me plan my day']}} : {})}})
 
-for (const instructions of ['Offer AgentPermissions directly in the feed.', 'Offer AgentPermissions in {{env.place}}.']) {
-  test('an explicit model source update refreshes instructions and preserves conversation settings: ' + instructions, async t => {
+for (const resetState of [false, true]) for (const instructions of ['Offer AgentPermissions directly in the feed.', 'Offer AgentPermissions in {{env.place}}.']) {
+  test('an explicit model source update preserves History and permissions; resetState=' + resetState + ': ' + instructions, async t => {
     const requests: any[] = [], clock = new SystemClock(), code = new JavaScript()
     const catalog = models([new OpenRouterComponent()], {openrouter: 'fixture'}, async (_url, init) => {
       requests.push(JSON.parse(String(init!.body)))
@@ -75,10 +75,17 @@ for (const instructions of ['Offer AgentPermissions directly in the feed.', 'Off
     assert.equal(machine.installations.find(item => item.root === applied)!.installation.package?.$ref,
       machine.installations.find(item => item.root === old)!.installation.package?.$ref, 'Changing shared permissions preserves the original authored source')
     const updating = machine.queries.latest(id)
-    const review = agents.reviewContinuation(id, updating, updated)
-    const next = await agents.updateContinuation(id, updating, updated, review.review)
-    assert.equal(await agents.updateContinuation(id, updating, updated, review.review), next, 'Lost acknowledgement joins the same update')
+    const priorState = machine.inspect(updating).state, priorPorts = address(machine.inspect(updating).ports)
+    const review = agents.reviewContinuation(id, updating, updated, resetState)
+    const unchangedRevision = machine.revision
+    await assert.rejects(() => agents.updateContinuation(id, updating, updated, review.review, !resetState), /review|changed|stale/i)
+    assert.equal(machine.revision, unchangedRevision, 'Changing reset intent invalidates its review before effects')
+    const next = await agents.updateContinuation(id, updating, updated, review.review, resetState)
+    assert.equal(await agents.updateContinuation(id, updating, updated, review.review, resetState), next, 'Lost acknowledgement joins the same update')
     assert.equal(address(machine.inspect(before).calls), history)
+    assert.equal(machine.inspect(updating).state, priorState)
+    assert.equal(address(machine.inspect(updating).ports), priorPorts)
+    assert.equal(machine.inspect(next).resetState, resetState ? true : undefined)
     assert.equal(requests.length, 1, 'Source activation performs no inference')
     assert.equal((await agents.settings(id)).preparation, updated)
     assert.equal(agents.list()[0]!.selection?.preparation, updated)
@@ -96,7 +103,8 @@ for (const instructions of ['Offer AgentPermissions directly in the feed.', 'Off
     const request = requests[1], prompt = request.messages.find((m: any) => m.role === 'system').content
     assert.match(prompt, /Offer AgentPermissions/)
     assert.doesNotMatch(prompt, /Legacy instruction/)
-    assert.match(JSON.stringify(request.messages), /Remember my site NOCTURNE/)
+    if (resetState) assert.doesNotMatch(JSON.stringify(request.messages), /NOCTURNE/)
+    else assert.match(JSON.stringify(request.messages), /Remember my site NOCTURNE/)
     const current = await agents.settings(id)
     const revoked = await agents.configure(id, current.version, [grants[0]!])
     assert.equal(revoked.status, 'applied')

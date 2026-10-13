@@ -30,6 +30,7 @@ export type ExecutionView = Readonly<{
   // Opaque host provenance retained with the opening, independently of code.
   origin?: Json
   previousExecutionId?: string
+  resetState?: true
   position?: Readonly<{target: Target; input: string | null; permissions: readonly string[]; offset: number}>
 }>
 
@@ -68,6 +69,7 @@ export class Execution {
       ...(start.requestId === undefined ? {} : { requestId: start.requestId }),
       ...(start.origin === undefined ? {} : {origin: start.origin}),
       ...(start.previousExecutionId === undefined ? {} : { previousExecutionId: start.previousExecutionId }),
+      ...(start.resetState ? {resetState: true as const} : {}),
     } : start)
     if (replay) {
       this.#replayCalls = new Map(this.#view.calls.map((call, index) => [call.id, index]))

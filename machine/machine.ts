@@ -71,11 +71,11 @@ export class Machine {
   canResume(id: string): boolean { return this.#control.canResume(id) }
   reconcile(callId: string, reason: string): Promise<void> { return this.#control.reconcile(callId, reason) }
   resume(id: string, limits: Limits, permissions?: readonly string[]): Promise<string> { return this.#control.resume(id, limits, permissions) }
-  updateContinuation(id: string, target: Target, permissions: readonly string[], origin: Json, limits: Limits, conditions: readonly StateCondition[]) {
+  updateContinuation(id: string, target: Target, permissions: readonly string[], origin: Json, limits: Limits, conditions: readonly StateCondition[], resetState = false) {
     const state = this.state
     if (!state) throw new Error('Conversation updates require persistent State')
     const checked = immutable(conditions)
-    return this.#control.resume(id, limits, permissions, {target, origin, expected: address(this.#control.view(id)),
+    return this.#control.resume(id, limits, permissions, {target, origin, expected: address(this.#control.view(id)), ...(resetState ? {resetState: true as const} : {}),
       check: transaction => state.assertConditions(transaction, checked)})
   }
   executionOrigin(id: string): Json | undefined {

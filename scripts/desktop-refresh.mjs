@@ -1,16 +1,14 @@
 import assert from 'node:assert/strict'
-import {writeFile, readdir} from 'node:fs/promises'
-import {join} from 'node:path'
-import {setTimeout as delay} from 'node:timers/promises'
+import {writeFile} from 'node:fs/promises'
 import {request, snapshot, requireQuiescent} from './desktop-observe.mjs'
 
 // Explicit format replacement after desktop delivery. Re-prepare the ORIGINAL
-// selected packages through public owners. Discarding old work is a separate,
-// explicitly requested operation; this script never invents a state migration.
-const [artifact, output, discard, ...extra] = process.argv.slice(2)
+// selected packages through public owners. An explicitly requested state restart
+// appends a continuation; History, workspaces and Usage are never reset.
+const [artifact, output, restart, ...extra] = process.argv.slice(2)
 if (!/^sha256:[a-f0-9]{64}$/.test(artifact ?? '') || !output || extra.length
-  || discard !== undefined && discard !== '--discard-history')
-  throw Error('Usage: desktop-refresh.mjs <expected-artifact> <new-private-receipt.json> [--discard-history]')
+  || restart !== undefined && restart !== '--reset-state')
+  throw Error('Usage: desktop-refresh.mjs <expected-artifact> <new-private-receipt.json> [--reset-state]')
 const before = await snapshot('C:/Berry', output + '.before.bundle')
 assert.equal(before.artifact, artifact)
 requireQuiescent(before)
@@ -49,55 +47,53 @@ assert.equal(receipt.prepared.current.machineId, before.current.machineId)
 assert.equal(receipt.prepared.current.generation, before.current.generation)
 assert.deepEqual(receipt.prepared['/resources/usage'], before['/resources/usage'])
 await save('prepared-verified')
-if (discard) {
-  // The authorized operation removes old conversations, not unrelated projects
-  // or financial evidence. Refuse a broader deletion than the observed task.
-  const empty = async path => {
-    for (const entry of await readdir(path, {withFileTypes: true})) {
-      assert.ok(entry.isDirectory(), 'Workspace contains user data; history disposal requires a separate preservation plan')
-      await empty(join(path, entry.name))
-    }
+if (restart) {
+  receipt.continuations = []
+  for (const original of before['/instances?limit=128'].items) {
+    assert.equal(original.conversation, true)
+    const current = (await request('/machine')).agents.find(item => item.id === original.agentId)
+    assert.equal(current?.available, true)
+    const settings = await request('/instances/' + encodeURIComponent(original.id) + '/settings')
+    const retained = before['/preparations'].items.find(item => item.root === settings.preparation)
+    assert.ok(retained)
+    const defaults = receipt.updates.find(item => item.selected?.preparation === current.selection.preparation
+      || item.prepared.root === current.selection.preparation)
+    assert.ok(defaults)
+    // Preserve this instance's selected connections and the shared agent grants.
+    const prepared = await request('/preparations', {root: retained.installation.package.$ref,
+      permissions: defaults.prepared.installation.permissions,
+      ...(retained.installation.connections ? {connections: retained.installation.connections} : {})})
+    assert.equal(prepared.available, true)
+    const path = '/instances/' + encodeURIComponent(original.id) + '/update'
+    const input = {executionId: original.executionId, preparation: prepared.root, resetState: true}
+    const item = {original, prepared, review: await request(path, {...input, dryRun: true})}
+    receipt.continuations.push(item)
+    await save('state-restart-reviewed')
+    item.updated = await request(path, {...input, review: item.review.review})
+    await save('state-restarted')
   }
-  await empty(join(process.env.APPDATA, 'Berry Language Machine/machine/workspace'))
-  assert.deepEqual((await request('/resources/services')).items, [])
-  const usage = receipt.prepared['/resources/usage']
-  for (const key of ['completed', 'pending', 'outstanding', 'unknown', 'unpriced']) assert.equal(usage[key], 0)
-  assert.equal(usage.usd, '0')
-  // Export every accepted value before the explicit Reset; do not recreate or
-  // overwrite the old history after its generation has been retired.
-  receipt.resetBefore = await snapshot('C:/Berry', output + '.before-reset.bundle')
-  requireQuiescent(receipt.resetBefore)
-  assert.equal(receipt.resetBefore.artifact, artifact)
-  assert.equal(receipt.resetBefore.current.generation, before.current.generation)
-  await save('reset-authorized')
-  const started = performance.now()
-  receipt.reset = await request('/reset', {generation: receipt.resetBefore.current.generation})
-  await save('reset-accepted')
-  const deadline = Date.now() + 120000
-  for (;;) {
-    if (Date.now() > deadline) throw Error('Reset readiness deadline exceeded; inspect the original accepted receipt')
-    const current = await request('/machine').catch(() => undefined)
-    if (current?.generation > before.current.generation && current.home?.instanceId
-      && current.agents.every(agent => agent.available)) break
-    await delay(500)
-  }
-  receipt.resetMs = performance.now() - started
-  receipt.after = await snapshot('C:/Berry', output + '.after.bundle')
-  requireQuiescent(receipt.after)
-  assert.equal(receipt.after.artifact, artifact)
-  assert.equal(receipt.after.current.machineId, before.current.machineId)
-  assert.deepEqual(receipt.after['/resources/configuration'].configuration, receipt.prepared['/resources/configuration'].configuration)
-  assert.deepEqual(receipt.after['/resources/secrets'].entries, before['/resources/secrets'].entries)
-  assert.ok(receipt.after['/instances?limit=128'].items.every(item => !before['/instances?limit=128'].items.some(old => old.id === item.id)))
-  for (const update of receipt.updates) {
-    const selected = receipt.after['/installations'].selections.find(item => item.id === update.previous.id)
-    assert.equal(selected?.root, update.previous.root)
-    const held = receipt.after['/preparations'].items.find(item => item.root === selected.preparation)
-    assert.equal(held?.available, true)
-    assert.deepEqual(held.installation.permissions, update.prepared.installation.permissions)
-    assert.deepEqual(held.installation.connections, update.prepared.installation.connections)
-  }
+}
+receipt.after = await snapshot('C:/Berry', output + '.after.bundle')
+requireQuiescent(receipt.after)
+assert.equal(receipt.after.artifact, artifact)
+assert.equal(receipt.after.current.machineId, before.current.machineId)
+assert.equal(receipt.after.current.generation, before.current.generation)
+assert.equal(receipt.after.current.home?.instanceId, before.current.home?.instanceId)
+assert.deepEqual(receipt.after['/resources/usage'], before['/resources/usage'])
+assert.deepEqual(receipt.after['/resources/secrets'].entries, before['/resources/secrets'].entries)
+assert.deepEqual(receipt.after['/instances?limit=128'].items.map(item => item.id).sort(), before['/instances?limit=128'].items.map(item => item.id).sort())
+for (const item of receipt.continuations ?? []) {
+  const current = receipt.after['/instances?limit=128'].items.find(next => next.id === item.original.id)
+  assert.equal(current?.executionId, item.updated.executionId)
+  assert.equal(current.available, true)
+  const settings = await request('/instances/' + encodeURIComponent(current.id) + '/settings')
+  assert.deepEqual(settings.permissions, item.prepared.installation.permissions)
+  const execution = await request('/executions/' + encodeURIComponent(current.executionId))
+  assert.equal(execution.resetState, true)
+  const original = await request('/executions/' + encodeURIComponent(item.original.executionId))
+  const prior = before.executions.find(value => value.id === original.id)
+  for (const key of ['calls', 'ports', 'state', 'input', 'target', 'origin']) assert.deepEqual(original[key], prior[key])
 }
 await save('verified')
 console.log(JSON.stringify({stage: receipt.stage, artifact, selections: receipt.updates.length,
-  discarded: !!discard, generation: receipt.after?.current.generation ?? before.current.generation, resetMs: receipt.resetMs}))
+  restartedStates: receipt.continuations?.length ?? 0, generation: receipt.after.current.generation}))
