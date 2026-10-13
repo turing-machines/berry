@@ -28,3 +28,28 @@ operations, HTTP Activity, and packaged MCP/resource/ACP/permission journeys.
 The permission journey checks an actual Activity row's visible title. Results,
 source/build identities and original failed attempts are recorded separately in
 `artifacts/mcp-tool-names-2026-10-13/`.
+
+Delivery on 2026-10-13 is complete. Main includes the fix through `47622b14`
+and remote main contains that merge. The actual installed runtime includes its
+intervening service release; the same MCP and Activity fix was applied to that
+qualified source, preserving its existing shared provider projection. Frozen
+delivery source `6870e5472a806760ef70918899144120bc9cd23515edb4fd187160965b3ae288`
+at `786ac8a4` passed both typechecks, the 578-file architecture check, 122 selected
+tests and all four packaged Windows journeys. Rebuilt desktop
+`edf01578dbda7645ce8910ae4f312d79500183b4f3e7cb01cf6b3600dc03a031` is installed
+and verified running; exactly eight distribution files changed.
+
+Read-only observations of the real profile confirm all six retained MCP calls
+now expose their original readable titles. History remains at revision 27146:
+all 3,257 values, six preparations, 238 Targets, configuration, secret observations,
+instance selection and Usage remain unchanged. MCP session and Windows audio
+observation identities refresh on restart. No preparation update, grant change,
+History rewrite or paid inference was performed.
+
+The main-source cohort also passed its 122 tests and rebuilt the desktop; its
+resumed MCP journey passed, but a separate resource-discovery OAuth browser
+navigation case failed. That failure and earlier setup/thermal interruptions are
+retained. The delivered source passed all four journeys; no full-platform pass
+is claimed. Exact source, built, installed and running identities, original
+incidents and preservation results are in
+`artifacts/mcp-tool-names-2026-10-13/verified.json`.
