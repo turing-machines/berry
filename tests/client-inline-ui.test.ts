@@ -35,7 +35,7 @@ test('a nested native UI publication remains visible and its replay cannot open 
 
 test('stream fragments and their completed replay keep one feed identity and source position', async t => {
   const prefix='Here is your note.\n'
-  const fixture=await uiResponseFixture({chunks:[prefix,inlineChunks[0]!.slice(prefix.length),inlineChunks[1]!],paused:true,conversation:true})
+  const fixture=await uiResponseFixture({chunks:[prefix,inlineChunks[0]!.slice(prefix.length),inlineChunks[1]!],paused:true,answerOnly:true,conversation:true})
   const id=await fixture.start(),running=fixture.machine.run(id),token=randomUUID()+randomUUID()
   const host=new Host(fixture.machine,{token,entry:fixture.entry,executionId:id,limits:fixture.limits},fixture.clock,[fixture.ui.resource])
   const client=new Client(new Api({url:await host.listen(),token},fetch,'poll'),{read:async()=>null,write:async()=>{}},randomUUID)
