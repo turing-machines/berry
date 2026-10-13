@@ -7,6 +7,21 @@ import {fileURLToPath} from 'node:url'
 import {HostBridge} from '../adapters/discovery/bridge.ts'
 import {ProcessOwners} from '../components/computer/owner.ts'
 
+test('host discovery serves observations without acquiring execution dependencies', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-host-observation-'))
+  const bridge = new HostBridge({command: process.execPath,
+    args: [fileURLToPath(new URL('./fixtures/host-observation.mjs', import.meta.url))],
+    environment: Object.fromEntries(Object.entries(process.env).filter(([name, value]) => value !== undefined
+      && ['PATH', 'SYSTEMROOT', 'TEMP', 'TMP', 'USERPROFILE', 'HOME', 'USERNAME'].includes(name.toUpperCase()))) as Record<string, string>})
+  t.after(async () => {await bridge.close(); await rm(directory, {recursive: true, force: true})})
+  const info = await bridge.request<{platform: string}>({action: 'info'}, t.signal)
+  assert.equal(info.platform, process.platform)
+  const scan = await bridge.request<{candidates: unknown[]}>({action: 'scan', workspace: directory, profiles: []}, t.signal)
+  assert.deepEqual(scan.candidates, [])
+  await assert.rejects(bridge.request({action: 'configure', component: 'explicit', workspace: directory,
+    directory: join(directory, 'owners')}, t.signal), /Execution graph was requested/)
+})
+
 test('an idle host helper joins shutdown without paying the operation deadline', {timeout: 10000}, async t => {
   const environment = Object.fromEntries(Object.entries(process.env).filter(([name, value]) => value !== undefined
     && ['PATH', 'SYSTEMROOT', 'TEMP', 'TMP', 'USERPROFILE', 'HOME', 'USERNAME', 'APPDATA', 'LOCALAPPDATA'].includes(name.toUpperCase()))) as Record<string, string>

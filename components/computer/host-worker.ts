@@ -9,8 +9,7 @@ import type {RuntimeCandidate, RuntimeProfile} from '../../adapters/discovery/ex
 import {Workspace, Refusal} from '../../adapters/workspace/workspace.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
 import {isObject} from '../../utils/object.ts'
-import {LocalComputerResource} from './resource.ts'
-import {ProcessOwners} from './owner.ts'
+import type {LocalComputerResource} from './resource.ts'
 import type {Launch, ProcessHandle} from '../../machine/computer.ts'
 import type {Environment} from '../../machine/secrets.ts'
 import type {Json} from '../../machine/memory/value.ts'
@@ -21,18 +20,23 @@ const environment = Object.fromEntries(Object.entries(process.env).filter(([key,
   && ['PATH', 'LANG', 'LC_ALL', 'SYSTEMROOT', 'TEMP', 'TMP', 'PATHEXT', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'PROGRAMFILES'].includes(key.toUpperCase()))) as Record<string, string>
 // WSL interoperability inherits a Linux PATH. Read only the native account's
 // registered search path through a fixed system command, without startup files.
-if (process.platform === 'win32') {
-  const root = process.env.SystemRoot ?? 'C:\\Windows'
-  const {stdout} = await promisify(execFile)(win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-    ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
-      "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); [Environment]::ExpandEnvironmentVariables([Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User'))"],
-    {timeout: 5000, maxBuffer: 65536, windowsHide: true})
-  for (const name of Object.keys(environment)) if (name.toUpperCase() === 'PATH') delete environment[name]
-  environment.PATH = stdout.trim()
-}
-environment.PATH = dirname(process.execPath) + delimiter + (environment.PATH ?? environment.Path ?? '')
-  + delimiter + join(homedir(), '.local', 'bin')
 const lifetime = new AbortController(), handles = new Map<string, ProcessHandle>()
+let readyEnvironment: Promise<void> | undefined
+function prepareEnvironment(): Promise<void> {
+  return readyEnvironment ??= (async () => {
+    if (process.platform === 'win32') {
+      const root = process.env.SystemRoot ?? 'C:\\Windows'
+      const {stdout} = await promisify(execFile)(win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+        ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
+          "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); [Environment]::ExpandEnvironmentVariables([Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User'))"],
+        {timeout: 5000, maxBuffer: 65536, windowsHide: true, signal: lifetime.signal})
+      for (const name of Object.keys(environment)) if (name.toUpperCase() === 'PATH') delete environment[name]
+      environment.PATH = stdout.trim()
+    }
+    environment.PATH = dirname(process.execPath) + delimiter + (environment.PATH ?? environment.Path ?? '')
+      + delimiter + join(homedir(), '.local', 'bin')
+  })()
+}
 let computer: LocalComputerResource | undefined, configured: string | undefined
 const requests = new Set<Promise<void>>()
 async function ownerDirectory(scope: Json | undefined): Promise<string> {
@@ -48,6 +52,8 @@ async function execute(input: Json): Promise<unknown> {
     principal: process.getuid?.().toString() ?? process.env.USERNAME ?? '', node: process.execPath}
   if (input.action === 'scan' || input.action === 'review') {
     if (typeof input.workspace !== 'string' || !Array.isArray(input.profiles)) throw new Error('Discovery requires an explicit workspace and profiles')
+    await prepareEnvironment()
+    signal.throwIfAborted()
     const source = new LocalExecutableSource(input.workspace, environment)
     return input.action === 'scan' ? source.scan(input.profiles as unknown as RuntimeProfile[], signal)
       : source.review(input.candidate as RuntimeCandidate, input.profiles as unknown as RuntimeProfile[], signal)
@@ -60,6 +66,10 @@ async function execute(input: Json): Promise<unknown> {
     const directory = input.scope === undefined ? input.directory : await ownerDirectory(input.scope)
     if (typeof input.component !== 'string' || typeof directory !== 'string' || typeof input.workspace !== 'string') throw new Error('Invalid host process scope')
     const identity = JSON.stringify([input.component, directory, input.workspace])
+    // Observation helpers do not load the execution/sandbox graph. Its owner
+    // acquires it only when this connection receives an explicit process scope.
+    const [{LocalComputerResource}] = await Promise.all([import('./resource.ts'), prepareEnvironment()])
+    signal.throwIfAborted()
     if (configured !== undefined && configured !== identity) throw new Error('A host connection cannot change its process scope')
     computer ??= new LocalComputerResource(input.component, environment, new SystemClock(), undefined, undefined, directory, new Workspace(input.workspace))
     configured = identity
@@ -68,6 +78,8 @@ async function execute(input: Json): Promise<unknown> {
   if (input.action === 'erase') {
     const directory = await ownerDirectory(input.scope)
     if (input.directory !== directory) throw new Error('The original native process owner location changed')
+    const {ProcessOwners} = await import('./owner.ts')
+    signal.throwIfAborted()
     await ProcessOwners.erase(directory)
     return null
   }
