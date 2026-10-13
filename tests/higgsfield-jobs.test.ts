@@ -1,6 +1,5 @@
 import {test, type TestContext} from 'node:test'
 import assert from 'node:assert/strict'
-import {setTimeout} from 'node:timers/promises'
 import {httpMCP, operation, payload} from './fixtures/mcp.ts'
 import {higgsfieldJobs} from '../components/higgsfield/jobs.ts'
 import {readContent} from '../machine/ports/content.ts'
@@ -19,7 +18,7 @@ async function peer(t: TestContext, terminal = 'completed') {
     inputSchema: {type: 'object', additionalProperties: true}})))
   await f.mcp.refresh('remote')
   let polls = 0, quotations = 0, submitted = 0, held = false
-  const release = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>(), observing = Promise.withResolvers<void>()
   t.after(() => release.resolve())
   f.intercept((message, response) => {
     if (message.method !== 'tools/call') return false
@@ -29,17 +28,19 @@ async function peer(t: TestContext, terminal = 'completed') {
         : (submitted++, {results: [{id: job, model: 'kling3_0', status: 'pending', type: 'video'}]})
       : {jobs: [{index: 0, job_id: job, model: 'kling3_0', status: ++polls < 10 ? 'in_progress' : terminal,
         type: polls < 10 ? 'image' : 'video', ...(polls >= 10 && terminal === 'completed' ? {result_url: 'https://example.invalid/original.mp4'} : {})}], all_terminal: polls >= 10}
-    if (message.params.name === 'jobs_wait') assert.deepEqual(args.jobs, [{index: 0, job_id: job}])
+    if (message.params.name === 'jobs_wait') {
+      assert.deepEqual(args.jobs, [{index: 0, job_id: job}]); observing.resolve()
+    }
     const respond = () => response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({jsonrpc: '2.0', id: message.id,
       result: {structuredContent: data, content: [{type: 'text', text: JSON.stringify(data)}]}}))
     if (held && message.params.name === 'jobs_wait') void release.promise.then(respond); else respond()
     return true
   })
-  return {f, get polls() {return polls}, get submissions() {return submitted}, get quotations() {return quotations},
+  return {f, observing: observing.promise, get polls() {return polls}, get submissions() {return submitted}, get quotations() {return quotations},
     hold() {held = true}, release() {held = false; release.resolve()}}
 }
 
-test('real pending/job result shapes complete inside one business call and two model requests', async t => {
+test('real pending/job result shapes complete inside one business call and two model requests', {timeout: 30000}, async t => {
   const p = await peer(t), requests: GenerationInput[] = []
   p.hold()
   const models = new ModelCatalog([new ControlledGeneration({connection: 'model', version: '1', provider: 'controlled', id: 'direct',
@@ -63,7 +64,7 @@ test('real pending/job result shapes complete inside one business call and two m
   for (const capture of prepared.captures!) await history.retain(capture)
   const entry = prepared.exports[0]!, id = await control.start(entry.target, 'A test video', entry.permissions, {...limits, steps: 80})
   const running = control.run(id)
-  for (let n = 0; n < 500 && p.polls === 0; n++) await setTimeout(5)
+  await p.observing
   assert.equal(p.submissions, 1)
   assert.equal(requests.length, 1, 'No inference while the external call is pending')
   p.release()
@@ -97,12 +98,12 @@ test('a quotation has no generation or job polling and duplicate structured text
   assert.equal(p.quotations, 1); assert.equal(p.submissions, 0); assert.equal(p.polls, 0)
 })
 
-test('cancelling local observation retains the original job and recovery observes it without regenerating', async t => {
+test('cancelling local observation retains the original job and recovery observes it without regenerating', {timeout: 30000}, async t => {
   const p = await peer(t), controller = new AbortController()
   p.hold()
   const work = operation(p.f.binding, 'generate_video').tool.execute({params: {}}, {id: 'cancelled-observation', signal: controller.signal})
   const failed = assert.rejects(work)
-  for (let n = 0; n < 500 && p.polls === 0; n++) await setTimeout(5)
+  await p.observing
   assert.equal(p.submissions, 1); assert.equal(p.polls, 1)
   controller.abort(); await failed; p.release()
   await p.f.reopen()
