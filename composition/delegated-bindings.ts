@@ -29,7 +29,10 @@ export async function retainDelegatedBindings(machine: Machine, grants: readonly
   accept(current, true)
   const allowed = (value: unknown): value is readonly string[] => Array.isArray(value)
     && value.every(id => typeof id === 'string' && grants.includes(id)) && new Set(value).size === value.length
+  const versions = new Set<string>()
   for (const target of [...expected.values()]) {
+    if (!expected.has(address(target)) || versions.has(target.version)) continue
+    versions.add(target.version)
     const captured = await machine.value(target.version).catch(error => {
       if (error instanceof Error && error.message.startsWith('Unknown value')) return undefined
       throw error

@@ -1,6 +1,6 @@
 import {utf8Length} from '../../utils/utf8.ts'
 import {hasKeys, isObject} from '../../utils/object.ts'
-import {address, digest, encode, immutable, type Json} from './value.ts'
+import {digest, encode, immutable, type Json} from './value.ts'
 import {reference, isReference, references, type Reference} from './reference.ts'
 import {retainText, decodeText, chunkLimits, type ChunkLimits} from './chunks.ts'
 import type {ContentReader, ContentWriter} from './retained.ts'
@@ -21,16 +21,20 @@ export function validateStoredValue(value: Json): asserts value is StoredValue {
 
 export function packDocument(value: Json, put: (ref: string, block: Json) => void): StoredValue {
   const root = retainDocument(value, {async get() {throw new Error('Content encoding cannot read storage')}, put(block) {
-    const ref = address(block)
-    validateBlock(ref, block)
-    put(ref, block)
+    // The encoder constructs the page grammar. Own it once before publishing;
+    // external pages still enter through validateBlock below.
+    const owned = immutable(block), encoded = encode(owned)
+    if (utf8Length(encoded) > 32768) throw new Error('Invalid retained content block')
+    const ref = digest(encoded)
+    put(ref, owned)
     return reference(ref)
   }})
   return immutable({root, bytes: utf8Length(encode(value))})
 }
 
 export function validateBlock(ref: string, block: Json): ReturnType<typeof documentLinks> {
-  if (address(block) !== ref || utf8Length(encode(block)) > 32768) throw new Error('Invalid retained content block')
+  const encoded = encode(block)
+  if (digest(encoded) !== ref || utf8Length(encoded) > 32768) throw new Error('Invalid retained content block')
   return documentLinks(block)
 }
 

@@ -319,8 +319,11 @@ export class Development {
     })
     const expected = new Map(content.installations.flatMap(item => item.installation.bindings)
       .filter(target => developmentNames.includes(target.id)).map(target => [address(target), target]))
-    for (const [key, target] of expected) {
-      if (this.bindings.some(binding => address(targetOf(binding)) === key)) continue
+    for (const binding of this.bindings) expected.delete(address(targetOf(binding)))
+    const versions = new Set<string>()
+    for (const target of expected.values()) {
+      if (versions.has(target.version)) continue
+      versions.add(target.version)
       let data = await read(target.version)
       if (isObject(data) && hasKeys(data, ['version', 'files']) && typeof data.version === 'string'
         && data.files === this.#files?.version) data = await read(data.version)
@@ -333,10 +336,14 @@ export class Development {
       try {owner = new Development(this.#machine, data.grants as string[],
         data.limits as Development['configuration']['limits'], this.#clock, data.defaults as string[], this.#files)}
       catch {continue}
-      const binding = owner.bindings.find(binding => address(targetOf(binding)) === key)
-      if (!binding) continue
-      this.#restored.set(key, binding)
-      capture(owner)
+      let accepted = false
+      for (const binding of owner.bindings) {
+        const key = address(targetOf(binding))
+        if (!expected.delete(key)) continue
+        this.#restored.set(key, binding)
+        accepted = true
+      }
+      if (accepted) capture(owner)
     }
     await content.admit(exportBundle(memory, memory.put([...new Map(roots.map(root => [root.$ref, root])).values()])))
   }

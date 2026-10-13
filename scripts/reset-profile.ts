@@ -5,6 +5,8 @@ import {resolve, join} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {Session} from 'node:inspector/promises'
 import {monitorEventLoopDelay} from 'node:perf_hooks'
+import {existsSync} from 'node:fs'
+import type {Json} from '../machine/memory/value.ts'
 
 // An explicit immutable distribution may be the subject. The script and its
 // output stay outside it; no installed application files or profiles are changed.
@@ -66,11 +68,14 @@ async function measure<T>(name: string, operation: () => Promise<T>): Promise<T>
   }
 }
 let components: InstanceType<typeof HostComponents> | undefined, opened: Awaited<ReturnType<typeof openAssembly>> | undefined, host: InstanceType<typeof Host> | undefined
+let sourceBytes: Uint8Array | undefined
 const phases: {phase: string; at: number}[] = []
 const reset = new Reset(directory, retainMachineSetup, phase => phases.push({phase, at: performance.now()}), logging.log)
 const open = async () => {
   await mkdir(join(directory, 'workspace'), {recursive: true})
-  const bytes = await buildAssembly(join(source, 'assemblies/assistant/machine.yaml'))
+  const compiled = join(source, 'assemblies/assistant/machine.bundle')
+  const bytes = sourceBytes ??= existsSync(compiled) ? await readFile(compiled)
+    : await buildAssembly(join(source, 'assemblies/assistant/machine.yaml'))
   components = await new HostComponents({workspace: join(directory, 'workspace'), state: file,
     environment: {}, credentialEnvironment: {OPENROUTER_API_KEY: 'controlled-unused-reset-key'}},
   undefined, assemblyConfiguration(bytes), undefined, undefined, undefined, logging.log).open()
@@ -132,10 +137,12 @@ try {
     const operationMs = stages.slice(firstStage).reduce((sum, stage) => sum + Number(stage.durationMs), 0)
     stages.push({name: count + '-total', operationMs, withProfilerMs: performance.now() - started, phases: phases.splice(0)})
   }
-  const exported = JSON.parse(Buffer.from(await opened!.machine.export()).toString('utf8')) as {values: Record<string, unknown>[]}
-  const captures = exported.values.filter(value => value && typeof value === 'object' && value.implementation === 'routine-v1')
-  report.captures = {count: captures.length, bytes: captures.reduce((sum, value) => sum + Buffer.byteLength(JSON.stringify(value)), 0),
-    interfaceCopies: captures.reduce((sum, value) => sum + (value.routines as Record<string, unknown>[]).filter(routine => routine.codeInterfaces !== undefined).length, 0)}
+  const {importBundle} = await import(moduleAt('machine/memory/bundle.ts')) as typeof import('../machine/memory/bundle.ts')
+  const exported = importBundle(await opened!.machine.export())
+  const captures = [...exported.memory.closure(exported.root)].map(ref=>exported.memory.get(ref))
+    .filter((value):value is Record<string,Json> => !!value && typeof value === 'object' && 'implementation' in value && value.implementation === 'routine-v1')
+  report.captures = {count: captures.length, bytes: captures.reduce<number>((sum, value) => sum + Buffer.byteLength(JSON.stringify(value)), 0),
+    interfaceCopies: captures.reduce<number>((sum, value) => sum + (value.routines as Record<string, unknown>[]).filter(routine => routine.codeInterfaces !== undefined).length, 0)}
   report.correctness = 'same machine; advanced generation; exact preparations and selections; erased activity; no inference'
   }
 } finally {

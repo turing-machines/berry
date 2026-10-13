@@ -2,7 +2,7 @@ import {readFileSync,existsSync,readdirSync} from 'node:fs'
 import {createHash} from 'node:crypto'
 import {Ajv2020} from 'ajv/dist/2020.js'
 import {fullFormats} from 'ajv-formats/dist/formats.js'
-import {immutable, type Json} from '../../machine/memory/value.ts'
+import {address, immutable, type Json} from '../../machine/memory/value.ts'
 import {isReference} from '../../machine/memory/memory.ts'
 import {isObject, hasKeys} from '../../utils/object.ts'
 import {readContent} from '../../machine/ports/content.ts'
@@ -16,17 +16,25 @@ export function readCatalogArtifacts(directory=new URL('./dist/',import.meta.url
     style:readFileSync(new URL('style.css',directory)),stream:readFileSync(new URL('stream.js',directory))}
 }
 const streamRuntime=readFileSync(new URL('./dist/stream.js',import.meta.url))
-export function createCatalog(artifacts:CatalogArtifacts) {
+function schemaCompiler() {
+  const ajv=new Ajv2020({strict:false,allErrors:false})
+  ajv.addFormat('uri',fullFormats.uri)
+  ajv.addFormat('email',fullFormats.email)
+  return {ajv,compile(schema:Json) {
+    const key=address(schema)
+    if(!ajv.getSchema(key))ajv.addSchema(schema as object,key)
+    return ajv.getSchema(key)!
+  }}
+}
+export function createCatalog(artifacts:CatalogArtifacts) {return readCatalog(artifacts,schemaCompiler())}
+function readCatalog(artifacts:CatalogArtifacts,{ajv,compile}:ReturnType<typeof schemaCompiler>) {
 if(!Buffer.from(artifacts.stream).equals(streamRuntime))throw Error('UI catalog requires a different stream protocol implementation')
 const original=JSON.parse(artifacts.descriptor) as Record<string,Json>
 const {version,...definition}=original
 const clientBytes=Buffer.from(artifacts.client),styleBytes=Buffer.from(artifacts.style)
 if(createHash('sha256').update(JSON.stringify(definition)).update(clientBytes).update(styleBytes).update(artifacts.stream).digest('hex')!==version)throw Error('Installed UI catalog artifacts do not match their version; rebuild the UI kit')
 const descriptor=immutable(original) as {id:string;version:string;title:string;components:Record<string,Component>}
-const ajv=new Ajv2020({strict:false,allErrors:false})
-ajv.addFormat('uri',fullFormats.uri)
-ajv.addFormat('email',fullFormats.email)
-const validators=new Map(Object.entries(descriptor.components).map(([name,value])=>[name,ajv.compile(value.schema)]))
+const validators=new Map(Object.entries(descriptor.components).map(([name,value])=>[name,compile(value.schema)]))
 
 const instructions=`Installed catalog
 Catalog ID: ${descriptor.id}
@@ -81,7 +89,7 @@ const documentSchema:Json=objectSchema({catalogId:{const:descriptor.id},catalogV
     visible:{oneOf:[{type:'boolean'},objectSchema({$state:pathSchema,eq:{}})]},
     on:{type:'object',additionalProperties:actionSchema},
   },['type','props'])}})})
-const envelope=ajv.compile(documentSchema as object)
+const envelope=compile(documentSchema)
 function fail(message:string):never {throw Error('JSON-render: '+message)}
 function pointer(path:unknown):string[] {
   if(typeof path!=='string' || !/^\/[^/]/.test(path) || path.length>512 || /~(?![01])/.test(path))fail('invalid state path')
@@ -124,7 +132,7 @@ function readDocument(bytes:Uint8Array):{spec:CatalogSpec;actions:string[]} {
     const properties=descriptor.components[element.type]!.schema.properties as Record<string,{anyOf:Json[]}>
     for(const [name,prop] of Object.entries(element.props))if(isObject(prop) && ('$state' in prop || '$bindState' in prop)){
       const current=lookup(spec.state,prop.$state ?? prop.$bindState)
-      if(!ajv.validate(properties[name]!.anyOf[0] as object,current))fail('incompatible binding for '+id+'.'+name+': state path '+String(prop.$state ?? prop.$bindState)+'. Initialize the path with the value type required by this component prop.')
+      if(!compile(properties[name]!.anyOf[0]!)(current))fail('incompatible binding for '+id+'.'+name+': state path '+String(prop.$state ?? prop.$bindState)+'. Initialize the path with the value type required by this component prop.')
     }
     if(element.type==='ReferenceChip'){
       const prop=element.props.reference
@@ -184,9 +192,12 @@ export const {descriptor,clientBytes,styleBytes,instructions,documentSchema,read
 // register renderer bytes. Every snapshot uses this same admission code.
 export function readCapturedCatalogs(directory=new URL('./dist/captured/',import.meta.url)):JsonRenderCatalog[] {
   if(!existsSync(directory))return []
+  // Captured catalogs share many identical component schemas. Compile each
+  // exact schema once in this resource set, while retaining every version.
+  const compiler=schemaCompiler()
   return readdirSync(directory,{withFileTypes:true}).sort((a,b)=>a.name.localeCompare(b.name)).map(entry=>{
     if(!entry.isDirectory() || !/^[a-f0-9]{64}$/.test(entry.name))throw Error('Invalid captured UI catalog resource')
-    const selected=createCatalog(readCatalogArtifacts(new URL(entry.name+'/',directory)))
+    const selected=readCatalog(readCatalogArtifacts(new URL(entry.name+'/',directory)),compiler)
     if(selected.descriptor.version!==entry.name)throw Error('Captured UI catalog identity differs from its resource name')
     return selected
   })

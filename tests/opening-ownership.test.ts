@@ -17,6 +17,34 @@ import {address, type Json} from '../machine/memory/value.ts'
 import {compositionLoader} from '../composition/native.ts'
 import {ModelCatalog} from '../machine/models/catalog.ts'
 import {buildComposition} from '../native/build.ts'
+import {Memory} from '../machine/memory/memory.ts'
+import {exportBundle} from '../machine/memory/bundle.ts'
+import {targetOf} from '../machine/control/step.ts'
+
+test('restoring a delegated configuration does not reconstruct it once per accepted Tool', async t => {
+  const runtime = new JavaScript(), names = Array.from({length: 16}, (_, index) => 'delegate_' + index)
+  let constructions = 0
+  const create = (grants: readonly string[]) => {
+    constructions++
+    const configuration = {implementation: 'bounded-delegation', grants: [...grants]}
+    return {configurations: [configuration], bindings: names.map(id => ({id, version: address(configuration), tool: {
+      definition: {name: id, description: 'Controlled delegation'}, execute: async () => ({isError: false, content: null}),
+    }}))}
+  }
+  const old = create(['read.old']), memory = new Memory()
+  const machine = await compose(new MemoryStore(), old.bindings, 1,
+    {load: compositionLoader(new ModelCatalog([]), names, runtime)})
+  t.after(async () => {await machine.close(); await runtime.close()})
+  await machine.admit(exportBundle(memory, memory.put(old.configurations[0]!)))
+  await machine.prepare(buildComposition([{path: 'entry.md', content: '---\nname: entry\ndescription: Controlled code\nlanguage: javascript\ntools: [' + names.join(', ') + ']\n---\nexport default () => null'}], 'entry', [], names), names)
+  constructions = 0
+  const retained = await retainDelegatedBindings(machine, ['read.old', 'read.new'], create)
+  assert.equal(retained.size, names.length)
+  assert.ok(constructions <= 3, 'One current and two candidates for the captured configuration, independent of its Tool count')
+  for (const binding of old.bindings) assert.deepEqual(targetOf(retained.get(address(targetOf(binding)))!), targetOf(binding))
+  const revoked = await retainDelegatedBindings(machine, ['read.new'], create)
+  assert.equal(revoked.size, 0, 'A captured configuration never restores revoked grants')
+})
 
 test('opening retained technical code cannot manufacture an agent or replace the accepted selection', async t => {
   const fixture = JSON.parse(readFileSync(new URL('./fixtures/agent-manifest-history.packed.json', import.meta.url), 'utf8')) as {

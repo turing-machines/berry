@@ -2,7 +2,6 @@ import {DesktopKeyProtection} from './key-protection.ts'
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
 import { randomBytes } from 'node:crypto'
-import { fileURLToPath } from 'node:url'
 import { HostComponents } from './components.ts'
 import { assemblyConfiguration, buildAssembly, openAssembly, startAssembly } from './assembly.ts'
 import { Host } from './host.ts'
@@ -62,7 +61,9 @@ try {
     // A generation reset preserves its configured source. The distribution's
     // initialization default belongs to this host lifetime, not each reset.
     const started = log.time()
-    const bytes = source ??= await buildAssembly(process.env.BERRY_MACHINE_CONFIG ?? fileURLToPath(new URL('../assemblies/assistant/machine.yaml', import.meta.url)))
+    const bytes = source ??= process.env.BERRY_MACHINE_CONFIG
+      ? await buildAssembly(process.env.BERRY_MACHINE_CONFIG)
+      : readFileSync(new URL('../assemblies/assistant/machine.bundle', import.meta.url))
     log.scope('assembly').emit('info', 'assembly.built', {outcome: 'completed', durationMs: log.elapsed(started), bytes: bytes.byteLength})
     progress('components')
     installed = await new HostComponents({ workspace, state, environment, ...hostConfiguration(process.env), browserEndpoint: boot.browserEndpoint,

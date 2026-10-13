@@ -58,6 +58,11 @@ await cachedBuild({name: 'runtime',
       cpSync(resolve(path), join(host, path), { recursive: true, filter: path => path !== historicalBuilder && !path.endsWith('.test.ts')
         && path.split(/[\\/]/).at(-1) !== 'node_modules' && path !== resolve('components/computer/runtime') })
     }
+    // Distribution sources are compiled for the target at build time. Starting
+    // a desktop never recompiles the shipped default packages.
+    const {buildAssembly} = await import('../composition/assembly.ts')
+    writeFileSync(join(host, 'assemblies/assistant/machine.bundle'),
+      await buildAssembly(resolve('assemblies/assistant/machine.yaml'), platform))
     if (process.env.BERRY_UI_CATALOG_SOURCE) await retainUICatalogs(resolve(process.env.BERRY_UI_CATALOG_SOURCE),join(host,'adapters/json-render/dist'))
     if (platform === 'win32') buildWindowsAudio(join(host, 'components/audio/wasapi.exe'), retained)
     const npm = process.env.npm_execpath

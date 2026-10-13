@@ -192,7 +192,9 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
     // discovered through selections by the ordinary communication owner.
     const configured: ConfiguredExecutions = {version: address({entry: data.entry, permissions: data.permissions}),
       entries: () => assembly?.entrySelection === undefined && assembly?.entry ? [{name: data.entry!, ...assembly.entry}] : []}
+    const resourcesStarted = lifecycle.time()
     const suppliedBindings = 'bind' in installed ? await installed.bind(machine, data.permissions, configured, configurationOf(content)) : installed
+    lifecycle.emit('info', 'assembly.resources', {machineId: machine.id, outcome: 'completed', durationMs: lifecycle.elapsed(resourcesStarted), count: suppliedBindings.length})
     const ceiling = 'bind' in installed ? await installed.permissions?.(machine) ?? data.permissions : data.permissions
     const unavailable = 'bind' in installed ? installed.unavailable?.(machine) ?? [] : []
     const activeProviders = 'bind' in installed ? installed.activeProviders?.(machine) ?? [] : []
@@ -206,7 +208,9 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
     const permissions = ceiling.filter(id => !developmentNames.includes(id))
     const development = data.capabilities.some(id => developmentNames.includes(id))
       ? new Development(developmentAccess(machine), permissions, data.limits, new SystemClock(), permissions, files) : undefined
+    const retainedStarted = lifecycle.time()
     if (development) await development.retain(machine)
+    lifecycle.emit('info', 'assembly.retained', {machineId: machine.id, outcome: 'completed', durationMs: lifecycle.elapsed(retainedStarted), count: machine.installations.length})
     assembly = bindAssembly(bytes, content, [...supplied, ...development?.bindings ?? []], usage, catalog, runtime, currentEnvironment, unavailable, managed, ceiling,
       (resources, expected) => {
         const restored = 'bind' in installed ? installed.bindingsFor?.(machine, resources, expected) ?? resources : resources
@@ -236,9 +240,11 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
         const source = await state.get('machine.configuration', 'source')
         if (source.version) {
           if (!isReference(source.value)) throw new Error('Invalid retained machine configuration source')
-          bytes = await history.export(source.value.$ref)
-          content = readAssembly(bytes)
-          data = content.data
+          if (source.value.$ref !== content.root) {
+            bytes = await history.export(source.value.$ref)
+            content = readAssembly(bytes)
+            data = content.data
+          }
         }
       }
       lifecycle.emit('info', 'assembly.source', {machineId: history.machineId, outcome: 'completed', durationMs: lifecycle.elapsed(started), bytes: bytes.byteLength})

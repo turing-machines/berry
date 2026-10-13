@@ -4,6 +4,27 @@ import { History } from './history.ts'
 import { address, encode, immutable } from '../memory/value.ts'
 import { MemoryStore } from '../../adapters/stores/memory.ts'
 
+test('local content retention snapshots and commits its closure once without a transport round trip', async t => {
+  const store = new MemoryStore(), history = await History.open(store, () => 'local-content')
+  t.after(() => history.close())
+  const child = {text: 'original'}, ref = address(child), root = {child: {$ref: ref}}
+  const pending = history.retain(root, [child])
+  child.text = 'changed'
+  assert.equal(await pending, address(root))
+  assert.deepEqual(await history.value(ref), {text: 'original'})
+  assert.deepEqual(await history.value(address(root)), root)
+  const revision = history.revision
+  await history.retain(root, [{text: 'original'}])
+  assert.equal(history.revision, revision)
+  const missing = {child: {$ref: address('missing')}}
+  await assert.rejects(history.retain(missing), /Unresolved/)
+  assert.equal(history.revision, revision)
+  assert.equal(history.has(address(missing)), false)
+  const restored = await History.open(new MemoryStore(await Array.fromAsync(store.read())), () => 'unused')
+  t.after(() => restored.close())
+  assert.deepEqual(await restored.value(ref), {text: 'original'})
+})
+
 test('canonical immutable values deduplicate without merging commits', async () => {
   const store = new MemoryStore()
   const history = await History.open(store, () => 'history-test')

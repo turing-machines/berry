@@ -1,7 +1,7 @@
 import {Memory} from './memory.ts'
 import {reference} from './reference.ts'
 import {closure} from './closure.ts'
-import { address, encode, immutable, type Json } from './value.ts'
+import { address, encode, immutable, parse, type Json } from './value.ts'
 import {decodeUtf8, utf8Length} from '../../utils/utf8.ts'
 import {hasKeys, isObject} from '../../utils/object.ts'
 import {documentLinks, documentReferences, packDocument, validateBlock, validateStoredValue, type StoredValue} from './document.ts'
@@ -170,7 +170,7 @@ export class BundleReader {
         this.#append(chunk.subarray(start, i))
         const bytes = this.#buffer.subarray(0, this.#length)
         const text = decodeUtf8(bytes)
-        const value = JSON.parse(text) as Json
+        const value = parse(text)
         if (encode(value) !== text) throw new Error('Invalid canonical bundle value')
         values.push(this.#value(value))
         this.#length = 0; start = i + 1
