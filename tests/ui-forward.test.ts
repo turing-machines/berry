@@ -11,25 +11,24 @@ description: Explicit presentation connection.
 language: javascript
 input: {}
 output: {}
-tools: ${JSON.stringify(tools.filter(name=>name!=='load_tool').map(name=>forward.includes(name)?{[name]:{output:true}}:name))}
+tools: ${JSON.stringify(tools.map(name=>forward.includes(name)?{[name]:{output:true}}:name))}
 port: {input: false, output: true, limits: {messages: 32, bytes: 65536, pending: 1}}
 ---
 ${body}`})
 
-test('dynamically loaded UI uses the same explicit output connection as a declared Tool', async t => {
-  const f=await presentationFixture();t.after(f.close)
-  for(const output of [false,true]) {
-    const grants=["machine.ui.publish","machine.state.read","machine.state.write"]
-    const root=await f.machine.prepare(buildComposition([source('dynamic',`export default async (input,tools) => {
-      const loaded=await tools.load_tool({id:'machine.ui.publish',output:${output}});
-      return tools[loaded.value.name](input);
-    }`,['load_tool'],[])],'dynamic',[],grants),grants)
-    const id=await f.machine.invoke(root,'dynamic',f.configuration,limits())
-    const outcome=await f.machine.run(id)
-    assert.equal(outcome.status,output?'completed':'failed',JSON.stringify(outcome))
-    assert.equal((await f.machine.read(id)).records.filter(r=>r.direction==='output').length,output?1:0)
-    assert.equal((await f.ui.surfaces.list()).length,output?1:0)
-  }
+test('a directly offered publishing Tool uses the caller output without schema loading', async t => {
+  const f = await presentationFixture(); t.after(f.close)
+  const grants = ['machine.ui.publish', 'machine.state.read', 'machine.state.write']
+  const definition = source('direct', `export default (input, tools, context) => {
+    const selected = context.catalog().find(tool => tool.binding === 'machine.ui.publish');
+    return tools[selected.name](input);
+  }`, [], [])
+  definition.content = definition.content.replace('language: javascript', 'language: javascript\ncatalog: true')
+  const root = await f.machine.prepare(buildComposition([definition], 'direct', [], grants), grants)
+  const id = await f.machine.invoke(root, 'direct', f.configuration, limits())
+  assert.equal((await f.machine.run(id)).status, 'completed')
+  assert.equal(f.machine.inspect(id).calls.length, 1)
+  assert.equal((await f.machine.read(id)).records.filter(row => row.direction === 'output').length, 1)
 })
 
 test('one UI Tool call forwards through nested routines without a publication Tool or handler execution',async t=>{

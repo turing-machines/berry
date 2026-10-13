@@ -71,8 +71,7 @@ export default scenario({id: 'acp-client-projection', version: '15', boundary: '
     }, 4, {log: context.log, clock, load: compositionLoader(new ModelCatalog([]), permissions, code)})
     context.defer('runtime', async () => {await resource.close(); await machine.close(); await ui.close(); await code.close(); await computer.close(); await workspace.close()})
     const root = await machine.prepare(packageBundle(buildComposition([{path: 'conversation.md',
-      content: (await readFile(new URL('../../bundles/acp/conversation.md', import.meta.url), 'utf8')).replace('tools:\n',"tools:\n  - computer.read_text\n")},
-      {path: 'call_tool.md', content: await readFile(new URL('../../bundles/acp/call_tool.md', import.meta.url), 'utf8')}], 'conversation', [], ['acp.session',...permissions]),
+      content: (await readFile(new URL('../../bundles/acp/conversation.md', import.meta.url), 'utf8')).replace('tools:\n',"tools:\n  - computer.read_text\n")}], 'conversation', [], ['acp.session',...permissions]),
     {name: 'test/acp-client', version: '1'}, {conversation: {title: 'Independent agent', description: 'Controlled ACP peer', entry: 'conversation'}}), permissions,{'acp.session':'acp.session'})
     await machine.selectInstallation('acp-client', 0, root)
     const entry = machine.installations.find(item => item.root === root)!.installation.exports[0]!

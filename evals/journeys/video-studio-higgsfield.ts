@@ -81,7 +81,7 @@ export default async function run(session: DesktopSession, input: {job: string; 
     id: call.id, target: call.target && {id: call.target.id, version: call.target.version}, args: call.args,
     childId: call.childId, async: call.async ?? false, status: call.outcome?.status ?? 'pending',
   })))
-  const request = `Use the connected Higgsfield resource to read the current balance and collect my existing completed video job ${input.job}. Discover the permitted tools and their schemas, read that original job, then download its original video into Berry and report its retained file reference and original media link. Use background resource calls so the chat stays responsive. This is collection only: no generation, no new film, no planning, no workspace change and no payment. Do not put this clip into the project editor. Reply briefly.`
+  const request = `Use the connected Higgsfield resource to read the current balance and collect my existing completed video job ${input.job}. Use the already offered balance and job_status Tools, read that original job, then download its original video into Berry and report its retained file reference and original media link. Use background resource calls so the chat stays responsive. This is collection only: no generation, no new film, no planning, no workspace change and no payment. Do not put this clip into the project editor. Reply briefly.`
   await session.evidence.text('request', request)
   const composer = session.page.getByRole('textbox', {name: 'Message', exact: true})
   await composer.fill(request); await composer.press('Enter')
@@ -105,13 +105,13 @@ export default async function run(session: DesktopSession, input: {job: string; 
   await expect(composer).toBeEditable()
   const calls = await trace()
   await retainCalls(calls)
-  assert.ok(calls.some(call => call.target?.id === "machine.catalog.read" && call.outcome?.status === 'completed'))
-  assert.ok(calls.some(call => call.target?.definition.name === 'load_tool' && call.outcome?.status === 'completed'))
+  assert.ok(!calls.some(call => call.target?.definition.name === 'load_tool'))
   const provider = calls.filter(call => call.target?.id === 'higgsfield.mcp')
-  const operations = await Promise.all(provider.map(async call => ({call, args: await session.api.value(call.args!, signal) as {action: string; tool?: string; arguments?: string}})))
-  for (const {args} of operations) if (args.action === 'call') assert.ok(['balance', 'job_status'].includes(args.tool!))
-  assert.ok(operations.some(({call, args}) => args.tool === 'balance' && call.outcome?.status === 'completed'))
-  assert.ok(operations.some(({call, args}) => args.tool === 'job_status' && args.arguments?.includes(input.job) && call.outcome?.status === 'completed'))
+  assert.ok(provider.every(call => ['balance', 'job_status'].includes(call.target?.definition.name ?? '')))
+  assert.ok(provider.some(call => call.target?.definition.name === 'balance' && call.outcome?.status === 'completed'))
+  const job = provider.find(call => call.target?.definition.name === 'job_status' && call.outcome?.status === 'completed')
+  assert.ok(job?.args)
+  assert.ok(JSON.stringify(await session.api.value(job.args, signal)).includes(input.job))
   const file = (completed!.outcome!.content as {file: {$ref: string}}).file
   const manifest = readManifest(await session.api.value(file.$ref, signal))
   const bytes = Buffer.concat(await Array.fromAsync(session.api.file(file.$ref, signal)))

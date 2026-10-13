@@ -16,7 +16,6 @@ export class CodeRoutine {
   readonly binding: Binding
   readonly permissions: readonly string[]
   constructor(source: CodeRoutineDefinition, compiled: StepHandler, id: string, version: string, permissions: readonly string[],
-    connect: (call: Step['calls'][number], index: number, input: StepInput) => Step['calls'][number],
     transfer?: (input: Json | undefined, output: Json) => Step['next']) {
     this.permissions = Object.freeze([...permissions])
     const conversation = source.conversation === true
@@ -44,7 +43,7 @@ export class CodeRoutine {
         if (!step || !Array.isArray(step.calls)) throw new Error('Invalid JavaScript adapter proposal: calls must be an array')
         const next = transfer && step.result?.status === 'completed' ? transfer(input.input, step.result.content) : undefined
         const carried = new Set([...saved?.results ?? [], ...saved?.notifications ?? []].map(item => item.id))
-        return {...step, ...(next ? {next} : {}), calls: step.calls.map((call, index) => connect(call, index, replayInput)),
+        return {...step, ...(next ? {next} : {}),
           ...(saved ? {consume: step.consume.filter(id => !carried.has(id)),
             state: {implementation: 'code-conversation-v1', replay: step.state,
               ...(saved.previous ? {previous: saved.previous} : {})} as Json} : {})}

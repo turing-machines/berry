@@ -17,6 +17,13 @@ export function sessionConnections(descriptor: SessionDescriptor): readonly stri
   return descriptor.session.trigger === 'voice_activity' ? ["machine.call.read", "machine.call.send", "machine.call.cancel"] : ["machine.call.read", "machine.call.send"]
 }
 
+export function validateSessionRoutine(source: ModelRoutineDefinition, descriptor: SessionDescriptor,
+  tools: readonly {async?: boolean; output?: boolean}[]): void {
+  const live = descriptor.session.trigger === 'voice_activity'
+  if ((!live && source.port) || source.conversation || source.compaction || source.configure || source.next || source.definition.output
+      || tools.some(tool => tool.async || tool.output)) throw new Error('The bounded session routine supports finite input and synchronous tools; conversation resume, live input, configuration, compaction, transfers and async tool protocols need an explicit supported profile')
+}
+
 // One prompt owns one bounded model use. Calls and observations still cross
 // Control; SDK callbacks cannot execute dependencies or select another prompt.
 export class SessionRoutine {
@@ -26,8 +33,7 @@ export class SessionRoutine {
     composition: Json, tools: readonly Dependency[], permissions: readonly string[], id: string,
     modelTarget: Target, read: Target, send: Target, cancel?: Target) {
     const live = model.descriptor.session.trigger === 'voice_activity'
-    if ((!live && source.port) || source.conversation || source.compaction || source.configure || source.next || source.definition.output
-      || tools.some(tool => tool.async || tool.output)) throw new Error('The bounded session routine supports finite input and synchronous tools; conversation resume, live input, configuration, compaction, transfers and async tool protocols need an explicit supported profile')
+    validateSessionRoutine(source, model.descriptor, tools)
     const identity = address(composition)
     const dependencies = modelTools(new Map(tools.map(tool => [tool.name ?? tool.target.definition.name, immutable(tool)])))
     if (dependencies.size !== tools.length) throw new Error('Offered session tool names are ambiguous')

@@ -48,6 +48,7 @@ function page(machine: Machine, groups: List[], groupPaths: string[][], query: Q
   const words = (query.text ?? '').trim().toLocaleLowerCase('en-US').split(/\s+/).filter(Boolean)
   const rows = groups[index]!.items.filter(value => {
     const row = value as Record<string, Json>, model = row.model as Record<string, Json> | undefined
+    const {delegation: _delegation, details: _details, definition: _definition, ...searchable} = row
     return (query.id === undefined || row.id === query.id)
       && (query.component === undefined || row.component === query.component || Array.isArray(row.components) && row.components.includes(query.component))
       && (query.interface === undefined || Array.isArray(row.interfaces) && row.interfaces.some(item => typeof item === 'object' && item !== null && !Array.isArray(item) && item.name === query.interface))
@@ -55,10 +56,10 @@ function page(machine: Machine, groups: List[], groupPaths: string[][], query: Q
       && (query.permission === undefined || row.permission === query.permission)
       && (query.kind === undefined || row.kind === query.kind)
       && (query.category === undefined || row.category === query.category)
-      && words.every(word => encode(row).toLocaleLowerCase('en-US').includes(word))
+      && words.every(word => encode(searchable).toLocaleLowerCase('en-US').includes(word))
   }).map(value => {
     const row = value as Record<string, Json>
-    if (!query.details) {const {details: _, ...brief} = row; return brief}
+    if (!query.details) {const {details: _, delegation: _delegation, ...brief} = row; return brief}
     if (query.path !== '$.machine.tools') return row
     return {...row, definition: machine.targets.find(target => target.id === row.id)!.definition}
   })

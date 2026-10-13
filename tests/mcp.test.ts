@@ -7,14 +7,12 @@ import {setTimeout} from 'node:timers/promises'
 import {httpMCP, stdioMCP, operation, payload, originalSchema} from './fixtures/mcp.ts'
 import {Bindings} from '../machine/control/bindings.ts'
 import {toolSchema} from '../adapters/models/format.ts'
-import {Memory, reference, references} from '../machine/memory/memory.ts'
-import {toolReader} from '../native/tool-reader.ts'
+import {Memory, references} from '../machine/memory/memory.ts'
+import {availableTools} from '../native/tools.ts'
 import type {Tool} from '../machine/control/tool.ts'
 import {isObject} from '../utils/object.ts'
 import {address, encode} from '../machine/memory/value.ts'
-import {contentTools, readInterfaces} from '../native/content.ts'
-import {Content} from '../machine/content.ts'
-import {targetOf} from '../machine/control/step.ts'
+import {catalogTools} from '../native/content.ts'
 
 async function until(check: () => boolean | Promise<boolean>) {
   const end = Date.now() + 10000
@@ -24,15 +22,10 @@ async function until(check: () => boolean | Promise<boolean>) {
 test('activation warms one complete catalog; selection and calls reuse original schemas without discovery choreography', async t => {
   const f = await httpMCP(t), owner = new Bindings([f.binding])
   assert.deepEqual(f.observed, {initializations: 1, lists: 1, effects: 0, reads: 0, session: '', changed: false})
-  const reader = toolReader([f.binding], ['resource'], new Map())
+  const available = availableTools([f.binding])
   const call = {id: 'select', signal: t.signal, permissions: ['resource']}
-  assert.ok('tool' in reader.binding)
-  const page = await reader.binding.tool.execute({id: 'resource'}, call)
-  assert.equal((page.content as any).value.operations.length, 3)
-  const selected = await reader.binding.tool.execute({id: 'resource', operation: 'remote/generate'}, call)
-  const entry = reader.selectors.get(reader.binding.id)!((selected.content as any).value)[0]!
-  assert.equal(entry.target.definition.name, 'generate', 'The original MCP name is the Tool name')
-  assert.match((selected.content as any).value.name, /^generate_[a-f0-9]{32}$/, 'Only the shared provider projection adds an exact Target discriminator')
+  const entry = catalogTools(available(['resource']), new Map()).find(item => item.target.definition.name === 'generate')!
+  assert.equal(entry.name, 'generate')
   assert.deepEqual(toolSchema(entry.target.definition), originalSchema)
   assert.deepEqual(references(entry.target), [], 'Foreign schema references are not machine graph edges')
   assert.doesNotThrow(() => new Memory().put(entry.target))
@@ -42,12 +35,11 @@ test('activation warms one complete catalog; selection and calls reuse original 
   assert.equal(f.observed.effects, 0)
   const result = await resolved.implementation.tool.execute({value: 'valid'}, {...call, id: 'invoke'})
   assert.equal(result.isError, false, JSON.stringify(result))
-  assert.deepEqual(payload(result).result.structuredContent, {value: 'valid'})
+  assert.deepEqual(payload(result), {value: 'valid'})
   assert.equal(f.observed.lists, 1)
   assert.equal(f.observed.effects, 1)
-  const denied = await reader.binding.tool.execute({id: 'resource', operation: 'remote/generate'}, {...call, permissions: []})
-  assert.equal(denied.isError, true)
-  assert.equal(f.observed.lists, 1, 'Denied loading cannot perform IO')
+  assert.deepEqual(available([]), [])
+  assert.equal(f.observed.lists, 1, 'Denied selection cannot perform IO')
   const control = await f.run(entry.target)
   assert.equal(control.result.status, 'completed', JSON.stringify(control.result))
   assert.equal(f.observed.effects, 2, 'Control admits the original contract under the existing provider grant')
@@ -57,31 +49,21 @@ test('retained MCP calls use their captured label without replacing the original
   const f = await httpMCP(t), current = operation(f.binding, 'generate')
   const definition = {...current.target.definition, name: 'mcp_' + address(['remote', 'generate']).slice(7, 39)}
   const target = {...current.target, definition}, owner = new Bindings([f.binding])
-  const reader = toolReader([f.binding], ['resource'], new Map())
-  const name = 'resource_' + address(target).slice(7, 39)
-  const value = {tool: target.id, version: target.version, name, async: false, definition: encode(definition), selection: target.selection!}
-  const before = encode(value), root = address(value)
-  const read = {reader: reader.binding.id, address: root, value}
-  const dependencies = contentTools([reference(root)], {content: new Content(() => value, root), interfaces: reader.interfaces,
-    readers: new Set([reader.binding.id]), selectors: reader.selectors}, ['resource'], [read])
-  assert.equal(dependencies[0]!.name, name, 'A completed read keeps its original callable label')
-  assert.deepEqual(dependencies[0]!.target, target)
+  const before = encode(target)
   const resolved = owner.get(target)!
   assert.ok('tool' in resolved.implementation)
   const run = await f.run(target, {value: 'original operation'})
   assert.equal(run.result.status, 'completed')
-  assert.equal(payload({isError: false, content: run.result.content}).tool, 'generate')
+  assert.deepEqual(payload({isError: false, content: run.result.content}), {value: 'original operation'})
   assert.equal(f.observed.effects, 1)
   const recorded = run.view.calls.find(call => call.target?.id === target.id)!
   assert.deepEqual(recorded.target, target)
-  assert.equal(readInterfaces([{...recorded, target: targetOf(reader.binding), outcome: {status: 'completed',
-    content: {address: root, value, retain: true}}}], reader.selectors)[0]!.name, name)
   await f.reopen()
   const observation = await f.machine.queries.observe(run.id, {signal: t.signal, details: false})
   const call = observation.calls.find(call => call.name === definition.name)!
   assert.equal(call.title, 'generate', 'Activity reads the original title after restart without renaming History')
   assert.deepEqual(f.machine.inspect(run.id).calls.find(call => call.target?.id === target.id)!.target, target)
-  assert.equal(encode(value), before, 'No stored read or Target is rewritten')
+  assert.equal(encode(target), before, 'The original Target is not rewritten')
 })
 
 test('catalog invalidation refuses a stale captured contract before effects; fresh selection uses the new schema', async t => {
@@ -104,17 +86,8 @@ test('unrelated catalog changes preserve the selected operation and local metada
   f.mcp.resources[0]!.invalidate()
   assert.equal((await original.tool.execute({value: 'valid'}, {id: 'unchanged-contract', signal: t.signal})).isError, false)
   assert.equal(operation(f.binding, 'generate').target.selection, original.target.selection)
-  const reader = toolReader([f.binding], ['resource'], new Map())
-  assert.ok('tool' in reader.binding)
-  const seen = new Set<string>(); let after = 0
-  for (;;) {
-    const result = await reader.binding.tool.execute({id: 'resource', after}, {id: 'local-page-' + after, signal: t.signal, permissions: ['resource']})
-    const page = (result.content as any).value
-    assert.ok(page.operations.length <= 16)
-    for (const entry of page.operations) {assert.ok(!seen.has(entry.name)); seen.add(entry.name)}
-    if (page.after === undefined) break
-    after = page.after
-  }
+  const selected = availableTools([f.binding])(['resource'])
+  const seen = new Set(selected.map(item => item.target.selection))
   assert.equal(seen.size, 41); assert.equal(f.observed.lists, 2)
 })
 
@@ -182,7 +155,7 @@ test('resident stdio activation uses Services, validates foreign schemas and res
   assert.equal(records[0]!.restore, true); assert.ok(records[0]!.restart)
   const result = await original.tool.execute({value: 12}, {id: 'first', signal: t.signal})
   assert.equal(result.isError, false, JSON.stringify(result))
-  assert.deepEqual(payload(result).result.structuredContent, {value: 12})
+  assert.deepEqual(payload(result), {value: 12})
   const denied = (binding as {tool: Tool}).tool.catalog!.list().find(entry => entry.name.endsWith('/forbidden'))
   assert.equal(denied, undefined)
   await f.reopen()

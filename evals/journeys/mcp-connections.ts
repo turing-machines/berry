@@ -44,6 +44,7 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
 name: witness
 description: Select and invoke an original operation through ordinary Control.
 language: javascript
+catalog: true
 tools: [mcp.manage]
 port:
   input: true
@@ -55,9 +56,10 @@ export default async function(input, tools, context) {
     const result = await tools['mcp.manage'](input);
     return input.action === 'servers' ? {connections: result.connections.map(item => ({id: item.id}))} : result;
   }
-  const selected = await tools.load_tool({id:'mcp.gateway', operation:input.operation});
+  const selected = context.catalog().find(tool => tool.binding === 'mcp.gateway' && tool.operation === input.operation);
+  if (!selected) throw new Error('Operation is unavailable in this invocation');
   if(input.hold) {context.emit({selected}); await context.receive();}
-  return tools[selected.value.name](input.arguments);
+  return tools[selected.name](input.arguments);
 }`
   const content = await session.api.admit(buildComposition([{path: 'witness.md', content: source}], 'witness', [], ['mcp.manage']), session.signal)
   const preparation = await session.api.prepare(content, ['mcp.gateway', 'mcp.manage'], session.signal)

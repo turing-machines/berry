@@ -239,7 +239,7 @@ export class MCPConnectionResource extends Resource {
     }
     const server = this.configuration
     if (!input.tool || !input.catalog || input.arguments === undefined) return this.#refuse('The selected MCP contract is incomplete')
-    if (input.catalog !== catalog.contracts[input.tool]) return this.#refuse('MCP catalog changed; no Tool was dispatched. Select the current operation through load_tool before a new call.')
+    if (input.catalog !== catalog.contracts[input.tool]) return this.#refuse('MCP catalog changed; no Tool was dispatched. Use a currently offered contract for a new decision; do not replay an earlier effect.')
     const selected = catalog.tools.find(tool => tool.name === input.tool)
     if (!selected || !this.#allowed(selected.name) || !mcpModelVisible(selected)) return this.#refuse('MCP Tool is outside this server grant or agent visibility; no Tool was dispatched')
     // The exact selection above owns the upstream name and schema. A recorded

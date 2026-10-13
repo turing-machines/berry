@@ -1,5 +1,5 @@
 import {utf8Length} from '../utils/utf8.ts'
-import {validateTools, validateNext, toolNames, connection, connectionPresentation, type ToolLink, type Next} from './links.ts'
+import {validateTools, validatePermissions, validateNext, toolNames, connection, connectionPresentation, type ToolLink, type Next} from './links.ts'
 import { hasKeys, isObject } from '../utils/object.ts'
 import {readFrontmatter, type SourceReference} from './references.ts'
 import { codeBytes, moduleName } from '../machine/code.ts'
@@ -16,9 +16,10 @@ import { sourceFields, isRoutine, type RoutineDefinition, type ModelRoutineDefin
 export function readCodeRoutine(value: Json): CodeRoutineDefinition {
   const raw = immutable(value) as CodeRoutineDefinition
   if (!isObject(raw)
-    || Object.keys(raw).some(key => !['definition', 'language', 'code', 'tools', 'port', 'conversation', 'module', 'modules', 'next', 'catalog'].includes(key))
+    || Object.keys(raw).some(key => !['definition', 'language', 'code', 'tools', 'permissions', 'port', 'conversation', 'module', 'modules', 'next', 'catalog'].includes(key))
     || raw.language !== 'javascript' || typeof raw.code !== 'string' || !raw.code.trim()) throw new Error('Invalid JavaScript routine')
   validateTools(raw.tools)
+  validatePermissions(raw.permissions)
   if(raw.catalog!==undefined && raw.catalog!==true)throw new Error('Code catalog must be explicitly enabled with true')
   if (raw.next !== undefined) validateNext(raw.next)
   validateDefinition(raw.definition)
@@ -119,16 +120,18 @@ export function parseSource(source: string, references?: SourceReference[]): Sou
     ? 'This source declares neither model nor language, so it is non-callable instructions. A callable routine declares model with select, or language: javascript.'
     : kind === 'model' ? 'Model settings belong inside model, alongside select.' : 'This source declares language, so it is a code routine.'}`)
   if (Object.hasOwn(raw, 'language')) {
-    const { language, tools = [], next, port, conversation, catalog, ...definition } = raw
+    const { language, tools = [], permissions, next, port, conversation, catalog, ...definition } = raw
     return readCodeRoutine({ definition, language: language!, tools, code: match[2]!, ...(next === undefined ? {} : {next}),
+      ...(permissions === undefined ? {} : {permissions}),
       ...(port === undefined ? {} : { port }), ...(conversation === undefined ? {} : {conversation}), ...(catalog===undefined ? {} : {catalog}) })
   }
   if (!Object.hasOwn(raw, 'model')) {
     const { tools, ...definition } = raw
     return readInstructions({ definition, instructions: match[2]!, ...(tools === undefined ? {} : { tools }) })
   }
-  const { model, tools = [], next, compaction, port, conversation, configure, ...definition } = raw
+  const { model, tools = [], permissions, next, compaction, port, conversation, configure, ...definition } = raw
   return readModelRoutine({ definition, model: model ?? null, tools, instructions: match[2]!, ...(next === undefined ? {} : {next}),
+    ...(permissions === undefined ? {} : {permissions}),
     ...(compaction === undefined ? {} : { compaction }), ...(configure === undefined ? {} : {configure}),
     ...(port === undefined ? {} : { port }), ...(conversation === undefined ? {} : { conversation }) })
 }
@@ -149,7 +152,7 @@ export function readInstructions(value: Json): Instructions {
 export function readModelRoutine(value: Json): ModelRoutineDefinition {
   const raw = immutable(value) as ModelRoutineDefinition
   if (!isObject(raw)
-    || Object.keys(raw).some(key => !['definition', 'model', 'tools', 'instructions', 'compaction', 'port', 'conversation', 'next', 'configure'].includes(key))) {
+    || Object.keys(raw).some(key => !['definition', 'model', 'tools', 'permissions', 'instructions', 'compaction', 'port', 'conversation', 'next', 'configure'].includes(key))) {
     throw new Error('Unsupported routine field')
   }
   const { definition, model, tools, next, instructions, compaction, port, conversation, configure } = raw
@@ -167,6 +170,7 @@ export function readModelRoutine(value: Json): ModelRoutineDefinition {
     throw new Error(error.message + hint, {cause: error})
   }
   validateTools(tools)
+  validatePermissions(raw.permissions)
   if (next !== undefined) validateNext(next)
   if (typeof instructions !== 'string' || !instructions.trim()) throw new Error('Routine instructions are empty')
   new InstructionTemplate(instructions)
@@ -189,6 +193,7 @@ export function readModelRoutine(value: Json): ModelRoutineDefinition {
     || !(port as PortDefinition | undefined)?.output)) throw new Error('Conversation requires generation and both input and output ports')
   if (classification && (tools.length > 0 || definition.output === undefined)) throw new Error('Classification routines require an output schema and no model-directed tools')
   return immutable({ definition: definition as ToolDefinition, model: model as ModelSelection, tools: tools as ToolLink[], instructions, ...(next === undefined ? {} : {next: next as Next}),
+    ...(raw.permissions === undefined ? {} : {permissions: raw.permissions}),
     ...(window === undefined ? {} : { compaction: window }), ...(configure === undefined ? {} : {configure}),
     ...(port === undefined ? {} : { port: port as PortDefinition }), ...(conversation === undefined ? {} : { conversation: true }) })
 }

@@ -92,12 +92,13 @@ export default (input, tools) => tools.call_provider(input)
 name: call_provider
 description: Use the user's selected provider under the workflow grant.
 language: javascript
+catalog: true
 input: {type: object, properties: {id: {type: string}}, required: [id], additionalProperties: false}
 ---
-export default async (input, tools) => {
+export default async (input, tools, context) => {
   try {
-    const selected = await tools.load_tool({id: input.id});
-    return await tools[selected.value.name]({});
+    const selected = context.catalog().find(tool => tool.binding === input.id);
+    return await tools[selected.name]({});
   } catch (_) {return {permitted: false};}
 }`}], 'main', [], ["machine.ui.publish"]),
   {name: 'test/agent-permissions', version: '1'}, {builder: {title: 'Website builder', description: 'Website conversation', entry: 'main'}})

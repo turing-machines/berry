@@ -435,7 +435,7 @@ port:
   limits: {messages: 100, bytes: 1048576, pending: 16}
 ---
 export default async function(input,tools,context){
-  const work=tools['acp.session']({operation:'prompt',content:input,tools:context.catalog().filter(item=>item.name==='echo')});
+  const work=tools['acp.session']({operation:'prompt',content:input,tools:context.catalog().filter(item=>item.name==='echo').map(({binding,operation,...definition})=>definition)});
   void work.catch(()=>{});
   const receipt=await context.receipt(work);
   let after=0;
@@ -478,22 +478,22 @@ export default async function(input,tools,context){
 
 test('the shipped conversation delegates only its captured tools across simultaneous native sessions in the same workspace',linux,async t=>{
   const f=await fixture(t, {interaction: true, authentication: true, workspace: true, tools: true, attachments: false}),code=new JavaScript(),invocations:string[]=[],runs:Promise<unknown>[]=[],controls=["machine.call.read","machine.call.send","machine.call.cancel","machine.user.request","machine.user.terminal","machine.ui.unpublish","machine.instance.read"]
+  const supplied = Array.from({length: 80}, (_, index) => 'operation_' + index)
   const presentation=["machine.ui.publish","machine.instance.send","machine.instance.state.read","machine.instance.state.write","machine.catalog.read"]
-  const permissions=['acp.session','echo','beta',...controls,...presentation]
+  const permissions=['acp.session','echo','beta',...supplied,...controls,...presentation]
   let ui!:UIHost
   const machine=await compose(new MemoryStore(),machine=>{
     ui=new UIHost(machine,clock)
     return [machineTool(machine, {host: {platform: 'linux', architecture: 'x64', mode: 'local'}, environment: new Map(),
       components: async () => [], observations: () => [], harnesses: async () => undefined, now: () => clock.now()}),
-      f.resource.sessionBinding,...['echo','beta'].map(name=>testTool(async args=>{invocations.push(name);return {isError:false,content:args as Json}},name)),
+      f.resource.sessionBinding,...supplied.map(name => ({id: name, version: '1', tool: {definition: {name, description: 'A complete provider schema. '.repeat(50)}, execute: async () => {throw new Error('Unrequested operation')}}})),...['echo','beta'].map(name=>testTool(async args=>{invocations.push(name);return {isError:false,content:args as Json}},name)),
       ...new Communication(machine,clock,permissions).bindings,...ui.bindings,...instanceTools(machine,ui.instanceScope)]
   },6,{clock,load:compositionLoader(new ModelCatalog([]),permissions,code)})
   t.after(async()=>{await machine.close();await Promise.allSettled(runs);await ui.close();await code.close()})
   const base=await readFile(new URL('../bundles/acp/conversation.md',import.meta.url),'utf8')
-  const resourceTool = {path: 'call_tool.md', content: await readFile(new URL('../bundles/acp/call_tool.md', import.meta.url), 'utf8')}
   for(const name of ['echo','beta']){
-    const granted=['acp.session',name,...controls,...presentation],source=base.replace('tools:\n','tools:\n  - '+name+'\n')
-    const root=await machine.prepare(packageBundle(buildComposition([{path:'conversation.md',content:source},resourceTool],'conversation',[],granted),
+    const granted=['acp.session',name,...supplied,...controls,...presentation],source=base.replace('tools:\n','tools:\n  - '+name+'\n')
+    const root=await machine.prepare(packageBundle(buildComposition([{path:'conversation.md',content:source}],'conversation',[],granted),
       {name:'test/mcp-'+name,version:'1'},{conversation:{entry:'conversation',title:name,description:'Scoped native MCP'}}),granted,{'acp.session':'acp.session'})
     await machine.selectInstallation(name,0,root)
   }
@@ -519,9 +519,10 @@ test('the shipped conversation delegates only its captured tools across simultan
   const offered=(await f.trace()).filter(event=>event.type==='mcp-tools').map(event=>event.names)
   assert.equal(offered.length,2,'Each opened conversation keeps its original scoped MCP connection for its next turn')
   for(const names of offered){
-    assert.deepEqual(names.filter((name:string)=>!presentation.includes(name) && !['load','call_tool','load_tool'].includes(name)),names.includes('echo') ? ['echo'] : ['beta'])
-    assert.ok(names.includes('call_tool'))
-    assert.ok(names.includes('load_tool'))
+    assert.deepEqual(names.filter((name:string)=>!presentation.includes(name) && !supplied.includes(name) && name!=='load'),names.includes('echo') ? ['echo'] : ['beta'])
+    assert.equal(names.filter((name: string) => supplied.includes(name)).length, 80, 'The native peer receives the full catalog beyond the former 32 Tool and 64 KiB ceilings')
+    assert.ok(!names.includes('call_tool'))
+    assert.ok(!names.includes('load_tool'))
     for(const name of [...presentation,'load'])assert.ok(names.includes(name))
   }
   const interrupted=ids[0]!

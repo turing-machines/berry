@@ -6,16 +6,12 @@ import {evaluate, choose, validateValue, validatePath, type ValueExpression} fro
 
 export type Presentation = Readonly<{when: 'accepted' | 'completed'; value: ValueExpression}>
 export type Connection = Readonly<{async?: true; output?: true; limits?: ChildLimits; presentation?: Presentation}>
-export type ToolSelection = readonly string[]
-type ToolOptions = Connection & Readonly<{allow?: ToolSelection}>
-export const connectionFields = Object.freeze(['async', 'output', 'limits', 'presentation', 'allow'])
+type ToolOptions = Connection
+export const connectionFields = Object.freeze(['async', 'output', 'limits', 'presentation'])
 const limitFields = Object.freeze(['calls', 'steps', 'concurrency', 'timeout'])
 // A connection may give the child an allowance of its own; the machine bounds
 // it by the caller's limits at admission. Here only the shape is checked.
-const validConnectionOption = (key: string, value: unknown): boolean => key === 'allow'
-  ? Array.isArray(value) && value.length <= 4096
-    && value.every(id => typeof id === 'string' && id.length > 0 && id.length <= 512 && !id.includes('\0')) && new Set(value).size === value.length
-  : key === 'presentation'
+const validConnectionOption = (key: string, value: unknown): boolean => key === 'presentation'
   ? isObject(value) && hasKeys(value, ['value', 'when'])
     && ['accepted', 'completed'].includes(String(value.when)) && validPresentationValue(value.value)
   : key === 'limits'
@@ -36,14 +32,16 @@ export function toolNames(source: {tools?: readonly ToolLink[]}): string[] {
   return (source.tools ?? []).map(link => typeof link === 'string' ? link : Object.keys(link)[0]!)
 }
 export function connection(source: {tools?: readonly ToolLink[]}, name: string): Connection {
-  const {presentation: _presentation, allow: _allow, ...execution} = connectionOptions(source, name)
+  const {presentation: _presentation, ...execution} = connectionOptions(source, name)
   return execution
 }
 export function connectionPresentation(source: {tools?: readonly ToolLink[]}, name: string): Presentation | undefined {
   return connectionOptions(source, name).presentation
 }
-export function toolSelection(source: {tools?: readonly ToolLink[]}): ToolSelection | undefined {
-  return connectionOptions(source, 'load_tool').allow
+export function validatePermissions(value: unknown): void {
+  if (value !== undefined && (!Array.isArray(value) || value.length > 4096
+    || value.some(id => typeof id !== 'string' || !id.trim() || id.length > 512 || id.includes('\0'))
+    || new Set(value).size !== value.length)) throw new Error('Permissions require distinct external Tool IDs')
 }
 function connectionOptions(source: {tools?: readonly ToolLink[]}, name: string): ToolOptions {
   const link = source.tools?.find(link => typeof link !== 'string' && Object.hasOwn(link, name))
@@ -55,14 +53,13 @@ export function validateTools(tools: unknown): asserts tools is readonly ToolLin
   if (!Array.isArray(tools)) throw new Error('Tools require an array of distinct connections')
   for (const link of tools) {
     if (typeof link === 'string' && link.trim()) {
-      if (link === 'load_tool') throw new UnavailableBinding('load_tool is supplied by the workflow; declare only an optional allow list to narrow it')
+      if (link === 'load_tool') throw new UnavailableBinding('load_tool is no longer supported; permitted Tools are available directly')
       continue
     }
     if (!isObject(link) || Object.keys(link).length !== 1 || !Object.keys(link)[0]?.trim()) throw new Error('A tool connection requires one target name')
     const name = Object.keys(link)[0]!, options = Object.values(link)[0]
-    if (name === 'load_tool' && (!isObject(options) || !Array.isArray(options.allow))) throw new UnavailableBinding('load_tool is supplied by the workflow; declare only an optional allow list to narrow it')
+    if (name === 'load_tool') throw new UnavailableBinding('load_tool is no longer supported; use routine permissions to narrow authority')
     if (options === 'async') continue
-    if (isObject(options) && options.allow !== undefined && name !== 'load_tool') throw new Error('allow belongs to the native load_tool reader')
     if (!isObject(options) || !Object.keys(options).length || Object.entries(options).some(([key, value]) => !connectionFields.includes(key) || !validConnectionOption(key, value))) throw new Error('Tool connection options are async:true and output:true')
     if(options.async===true && isObject(options.presentation) && options.presentation.when==='completed')throw new Error('Completed presentation requires a synchronous connection; async work declares its accepted presentation')
   }

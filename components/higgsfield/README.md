@@ -133,14 +133,18 @@ must select eligible provider Tools and grant `<installation>.mcp`; a new or
 explicitly reviewed agent preparation must capture that permission. `tools: []`
 continues to mean discovery only. Do not silently rewrite that saved policy.
 
-Native tool-capable request/stream agents receive the workflow's `load_tool`
-automatically, including nested routines. Authors need no provider inventory.
-They discover the installed Tool
-through `machine.catalog.read`, and load its exact already-permitted interface. They then
-call `list`, read the provider's actual catalog and permitted names, and invoke
-the chosen operation with its exact catalog token and JSON arguments. Slow calls
-can use the ordinary asynchronous receipt/notification path. MCP is still a
-protocol implementation; no Higgsfield knowledge belongs in its component.
+Native model, code and session routines receive the same already-permitted
+business Tool schemas. The agent calls the chosen operation directly with its
+structured arguments. No discovery or schema-loading call is needed.
+
+The Higgsfield component joins the website's asynchronous generation jobs inside
+that one call, using the original generation receipt and `jobs_wait`. The existing
+MCP operation records preserve submission and observation results across recovery;
+a lost submission response never authorizes resubmission. Terminal results and
+validated image/video attachments return through the existing caller Port. Local
+cancellation ends observation without claiming provider cancellation. Failed jobs
+are reported, never silently regenerated. MCP transport and standard Tasks remain
+provider-agnostic in the MCP component.
 
 The website catalog controls supported models, parameters, input media and result
 formats. Reference uploads are separate provider operations; a Berry attachment

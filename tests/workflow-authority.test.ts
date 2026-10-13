@@ -9,8 +9,6 @@ import {compositionLoader} from '../composition/native.ts'
 import {buildComposition} from '../native/build.ts'
 import {ModelCatalog} from '../machine/models/catalog.ts'
 import type {Binding} from '../machine/control/step.ts'
-import {contentToolName} from '../native/content.ts'
-import {targetOf} from '../machine/control/step.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import type {ToolLink} from '../native/links.ts'
 import {executionPermissions} from '../machine/control/execution.ts'
@@ -22,7 +20,7 @@ const source = (name: string, tools: readonly ToolLink[], body: string, fields: 
   content: `---\n${stringify({name, description: name, language: 'javascript', tools, ...fields})}---\n${body}`})
 const limits = () => ({calls: 24, steps: 72, concurrency: 2, deadline: Date.now() + 30000})
 
-test('a shared nested model receives the current branch grants and only then loads a provider schema', async t => {
+test('a shared nested model receives the current branch grants with directly callable schemas', async t => {
   const code = new JavaScript(), effects: string[] = [], requests: GenerationInput[] = []
   const answer = (text: string): GenerationResult => ({status: 'completed', text, calls: [], continuation: null, usage: {}, metadata: null})
   const catalog = new ModelCatalog([new ControlledGeneration({connection: 'model', version: '1', provider: 'controlled', id: 'worker',
@@ -34,9 +32,7 @@ test('a shared nested model receives the current branch grants and only then loa
     execute: async args => {
       const input = args as GenerationInput; requests.push(input)
       const provider = input.tools.find(tool => tool.description === 'Perform the selected user operation')
-      const result: GenerationResult = !input.turns.length
-        ? {...answer(''), status: 'tool_calls', calls: [{id: 'load', name: 'load_tool', args: {id: 'private-video.mcp'}}]}
-        : !provider ? answer('denied') : input.turns.length === 1
+      const result: GenerationResult = !provider ? answer('denied') : input.turns.length === 0
         ? {...answer(''), status: 'tool_calls', calls: [{id: 'invoke', name: provider.name, args: {}}]} : answer('permitted')
       return {isError: false, content: result}
     },
@@ -49,7 +45,7 @@ test('a shared nested model receives the current branch grants and only then loa
   const worker = {path: 'worker.md', content: '---\nname: worker\ndescription: Shared provider-neutral model\nmodel: {select: {operation: generation}}\n---\nUse the selected provider.'}
   const bytes = buildComposition([worker,
     source('main', ['narrow', 'wide'], 'export default (input, tools) => tools[input.branch](input)'),
-    source('narrow', ['worker', {load_tool: {allow: []}}], 'export default (input, tools) => tools.worker(input)'),
+    source('narrow', ['worker'], 'export default (input, tools) => tools.worker(input)', {permissions: []}),
     source('wide', ['worker'], 'export default (input, tools) => tools.worker(input)'),
   ], 'main')
   const root = await machine.prepare(bytes, ['model', provider.id])
@@ -57,7 +53,7 @@ test('a shared nested model receives the current branch grants and only then loa
     const start = requests.length
     const id = await machine.invoke(root, 'main', {branch}, limits())
     assert.deepEqual(await machine.run(id), {status: 'completed', content: branch === 'narrow' ? 'denied' : 'permitted'})
-    assert.deepEqual(requests[start]!.tools.map(tool => tool.name), ['load_tool'], 'Provider schemas stay lazy')
+    assert.deepEqual(requests[start]!.tools.map(tool => tool.name), branch === 'wide' ? ['operation'] : [])
     const worker = machine.executions.find(item => item.rootId === id && item.target.definition.name === 'worker')!
     assert.equal(worker.permissions.includes(provider.id), branch === 'wide')
   }
@@ -77,7 +73,7 @@ test('an unsupported retained reader refuses its program without preventing mach
   t.after(async () => {await machine.close(); await code.close()})
   const original = machine.installations[0]!
   assert.equal(original.available, false)
-  assert.match(original.reason!, /Missing or ambiguous retained Tool reader construction/)
+  assert.match(original.reason!, /load_tool is no longer supported/)
   const accepted = machine.executions.find(item => item.target.definition.name === 'retained')!
   assert.deepEqual(machine.inspect(accepted.id).outcome, {status: 'completed', content: 'Original accepted answer'})
   const agents = new Agents(machine, {limits: {calls: 24, steps: 72, concurrency: 1, timeout: 30000}}, new SystemClock())
@@ -88,10 +84,10 @@ test('an unsupported retained reader refuses its program without preventing mach
   assert.equal(settings.choices[0]!.available, false)
   assert.equal(settings.choices[0]!.selected?.version, 'fixture-read')
   const revision = machine.revision
-  await assert.rejects(async () => machine.invoke(original.root, 'retained', null, limits()), /Missing or ambiguous retained Tool reader construction/)
+  await assert.rejects(async () => machine.invoke(original.root, 'retained', null, limits()), /load_tool is no longer supported/)
   assert.equal(machine.revision, revision, 'Refusing an old program does not rewrite or retry accepted work')
   const current = buildComposition([source('retained', [],
-    'export default async (_, tools) => { const loaded = await tools.load_tool({id: "sample.read"}); return tools[loaded.value.name]({}); }')], 'retained')
+    'export default (_, tools) => tools.read({})')], 'retained')
   const replacement = await machine.prepare(current, ['sample.read'])
   assert.notEqual(replacement, original.root)
   const invocation = await machine.invoke(replacement, 'retained', null, limits())
@@ -108,19 +104,13 @@ for (const imported of [false, true]) test(`explicit Tool restriction bounds nes
     {id: 'files.publish', version: '1', tool: {definition: {name: 'publish', description: 'Count actual publication'},
       execute: async () => ({isError: false, content: ++writes})}},
   ]
-  const reader = source('reader', [{load_tool: {allow: ['files.read']}}], `export default async (input, tools) => {
-    const accepted = await tools.load_tool({id: 'files.read'});
-    const read = await tools[accepted.value.name]({});
-    let refused;
-    try {refused = await tools.load_tool({id: 'files.publish'});} catch (error) {refused = error.outcome.content;}
+  const reader = source('reader', [], `export default async (input, tools) => {
+    const read = await tools.read({});
     let forged = false;
     try {await tools[input.publish]({}); forged = true;} catch (_) {}
-    return {read, refused, forged};
-  }`)
-  const publisher = source('publisher', [{load_tool: {allow: ['files.publish']}}], `export default async (input, tools) => {
-    const loaded = await tools.load_tool({id: 'files.publish'});
-    return tools[loaded.value.name]({});
-  }`)
+    return {read, forged};
+  }`, {permissions: ['files.read']})
+  const publisher = source('publisher', [], 'export default (_, tools) => tools.publish({})', {permissions: ['files.publish']})
   const parent = source('parent', ['reader', 'publisher'], `export default (input, tools) => input.mode === 'read' ? tools.reader(input) : tools.publisher(input);`)
   const library = buildComposition([reader, publisher], null, ['reader', 'publisher'])
   const bytes = imported ? buildComposition([parent], 'parent', [], [],
@@ -131,7 +121,7 @@ for (const imported of [false, true]) test(`explicit Tool restriction bounds nes
   t.after(async () => {await machine.close(); await code.close()})
   const root = await machine.prepare(bytes, ['files.read', 'files.publish'])
   const before = machine.installations.find(item => item.root === root)!.installation
-  const publish = contentToolName(targetOf(resources[1]!))
+  const publish = 'publish'
   const run = async (mode: string) => {
     const id = await machine.invoke(root, 'parent', {mode, publish}, limits())
     return {id, outcome: await machine.run(id)}
@@ -141,7 +131,6 @@ for (const imported of [false, true]) test(`explicit Tool restriction bounds nes
     assert.equal(result.outcome.status, 'completed', JSON.stringify(result.outcome))
     const value = result.outcome.content as {read: number; refused: {error: string}; forged: boolean}
     assert.equal(value.read, reads)
-    assert.match(value.refused.error, /outside the admitted workflow/)
     assert.equal(value.forged, false, 'Knowing a sibling interface name cannot grant it')
     const child = machine.executions.filter(item => item.target.definition.name === 'reader').at(-1)!
     assert.ok(child, 'The witness must execute an ordinary nested reader')
@@ -176,14 +165,14 @@ test(`workflow grants reach undeclared nested Tools, imports and transfers: impo
   }}))
   // The same worker bytes work with either user's component. No source lists
   // those provider IDs or opts in to a loader at any level of the call chain.
-  const worker = source('worker', [], `export default async (input, tools) => {
+  const worker = source('worker', [], `export default async (input, tools, context) => {
     try {
-      const loaded = await tools.load_tool({id: input.id});
-      return await tools[loaded.value.name]({});
+      const selected = context.catalog().find(tool => tool.binding === input.id);
+      return await tools[selected.name]({});
     } catch (error) {return {denied: true};}
-  }`)
+  }`, {catalog: true})
   const relay = source('relay', [], 'export default input => input', {next: 'worker'})
-  const narrow = source('narrow', ['relay', {load_tool: {allow: ['files.read']}}], 'export default (input, tools) => tools.relay(input)')
+  const narrow = source('narrow', ['relay'], 'export default (input, tools) => tools.relay(input)', {permissions: ['files.read']})
   const wide = source('wide', ['relay'], 'export default (input, tools) => tools.relay(input)')
   const main = source('main', ['narrow', 'wide'], 'export default (input, tools) => tools[input.branch](input)')
   const library = buildComposition([relay, worker], 'relay')
@@ -195,8 +184,8 @@ test(`workflow grants reach undeclared nested Tools, imports and transfers: impo
   t.after(async () => {await machine.close(); await code.close()})
   const root = await machine.prepare(bytes, grants)
   const preparation = machine.installations.find(item => item.root === root)!.installation
-  assert.equal(preparation.bindings.filter(item => item.definition.name === 'load_tool').length, 1,
-    'The complete workflow, including imported compositions, has one captured Tool reader')
+  assert.equal(preparation.bindings.filter(item => item.definition.name === 'load_tool').length, 0,
+    'No schema-loading implementation remains in the workflow')
   const run = async (branch: string, id: string) => {
     const execution = await machine.invoke(root, 'main', {branch, id}, limits())
     const outcome = await machine.run(execution)

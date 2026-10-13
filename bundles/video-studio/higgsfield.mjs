@@ -7,37 +7,27 @@ function document(value) {
   return JSON.parse(text);
 }
 
-function result(wire) {
-  const response = wire.result;
-  if (!response || response.isError || wire.validation) throw new Error('Higgsfield refused the operation: ' + JSON.stringify(wire));
-  const data = response.structuredContent ?? (() => {
-    const text = response.content?.find(part => part.type === 'text')?.text;
-    if (typeof text !== 'string') throw new Error('Higgsfield returned no structured result');
-    return JSON.parse(text);
-  })();
-  if (!data || typeof data !== 'object' || Array.isArray(data) || data.error)
-    throw new Error('Higgsfield refused the operation: ' + JSON.stringify(data));
-  return data;
+function result(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || value.error)
+    throw new Error('Higgsfield refused the operation: ' + JSON.stringify(value));
+  return value;
 }
 
-async function connection(tools, profile) {
+function selectTool(tools, catalog, binding, name) {
+  const selected = catalog.filter(item => item.binding === binding && (name === undefined || item.operation === 'higgsfield/' + name));
+  if (selected.length !== 1) throw new Error('The selected Tool is unavailable or ambiguous: ' + binding + (name ? '/' + name : ''));
+  return {call: tools[selected[0].name], definition: selected[0]};
+}
+
+function connection(tools, profile, catalog) {
   if (profile?.kind !== 'higgsfield' || typeof profile.connection !== 'string' || !profile.connection
     || typeof profile.model !== 'string' || !profile.model || !Number.isFinite(profile.maxCredits) || profile.maxCredits <= 0)
     throw new Error('Higgsfield needs an explicit captured connection, model and finite project credit allowance');
-  const selected = new Map();
-  const load = async name => {
-    if (!selected.has(name)) {
-      const loaded = await tools.load_tool({id: profile.connection, operation: 'higgsfield/' + name});
-      if (!loaded.value?.name || !loaded.value.definition) throw new Error('Higgsfield operation is unavailable in the captured permissions: ' + name);
-      selected.set(name, {call: tools[loaded.value.name], definition: JSON.parse(loaded.value.definition)});
-    }
-    return selected.get(name);
-  };
-  const describe = async name => {
-    const {definition} = await load(name);
+  const describe = name => {
+    const {definition} = selectTool(tools, catalog, profile.connection, name);
     return {name, inputSchema: definition.input?.document ? JSON.parse(definition.input.document) : definition.input};
   };
-  const invoke = async (name, parameters) => result(document(await (await load(name)).call(parameters)));
+  const invoke = async (name, parameters) => result(document(await selectTool(tools, catalog, profile.connection, name).call(parameters)));
   return {invoke, describe};
 }
 
@@ -78,22 +68,22 @@ function selectedRequest(profile, model, seconds, reference) {
   return {...parameters, model: model.id, count: 1, duration: generated, aspect_ratio: '16:9', use_unlim: false};
 }
 
-export async function higgsfieldPreflight(tools, profile, shots, images) {
-  const {invoke, describe} = await connection(tools, profile);
-  for (const name of ['models_explore', 'generate_video', 'job_status', ...(images ? ['media_upload', 'media_confirm'] : [])]) await describe(name);
-  for (const id of ["web.download", ...(images ? ["web.upload"] : [])]) await tools.load_tool({id});
+export async function higgsfieldPreflight(tools, profile, shots, images, catalog) {
+  const {invoke, describe} = connection(tools, profile, catalog);
+  for (const name of ['models_explore', 'generate_video', 'jobs_wait', ...(images ? ['media_upload', 'media_confirm'] : [])]) await describe(name);
+  for (const id of ["web.download", ...(images ? ["web.upload"] : [])]) selectTool(tools, catalog, id);
   const discovered = await invoke('models_explore', {action: 'get', model_id: profile.model});
   const model = discovered.model ?? discovered;
   for (const shot of shots) selectedRequest(profile, model, shot.seconds, images);
   return model;
 }
 
-export async function higgsfieldClip(tools, project, save, args) {
+export async function higgsfieldClip(tools, project, save, args, catalog) {
   const profile = project.videoProvider;
   const pending = project.pending ?? {kind: 'clip', role: args.role, index: args.index};
   if (pending.kind !== 'clip' || pending.role !== args.role || pending.index !== args.index)
     throw new Error('Higgsfield video requires the original pending shot');
-  const {invoke, describe} = await connection(tools, profile);
+  const {invoke, describe} = connection(tools, profile, catalog);
   let operation = pending.higgsfield;
   if (!operation) {
     if (!Number.isInteger(args.seconds) || args.seconds < 1 || typeof args.prompt !== 'string' || !args.prompt.trim())
@@ -122,8 +112,8 @@ export async function higgsfieldClip(tools, project, save, args) {
       if (typeof expected.sha256 !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(expected.sha256)
         || !Number.isSafeInteger(expected.bytes) || expected.bytes <= 0)
         throw new Error('The original reference has no complete retained file identity');
-      const downloader = await tools.load_tool({id: "web.download"});
-      const observed = await tools[downloader.value.name]({url: operation.upload.url, filename: expected.filename});
+      const downloader = selectTool(tools, catalog, "web.download");
+      const observed = await downloader.call({url: operation.upload.url, filename: expected.filename});
       if (observed.sha256 !== expected.sha256 || observed.bytes !== expected.bytes)
         throw new Error('The original provider upload does not match the retained reference; do not repeat the upload or generate video');
       operation.uploadObservation = observed;
@@ -137,8 +127,8 @@ export async function higgsfieldClip(tools, project, save, args) {
       if (!Array.isArray(upload) || upload.length !== 1 || upload[0].method !== 'PUT' || upload[0].content_type !== metadata.mediaType)
         throw new Error('Higgsfield returned an unsupported upload contract');
       operation.phase = 'uploading'; operation.upload = upload[0]; await save();
-      const uploader = await tools.load_tool({id: "web.upload"});
-      const receipt = await tools[uploader.value.name]({url: upload[0].upload_url, file: operation.reference});
+      const uploader = selectTool(tools, catalog, "web.upload");
+      const receipt = await uploader.call({url: upload[0].upload_url, file: operation.reference});
       if (receipt.status !== 200 || !receipt.accepted) throw new Error('Higgsfield reference upload was not confirmed as HTTP 200');
       operation.uploadReceipt = receipt; operation.phase = 'uploaded'; await save();
     }
@@ -178,29 +168,17 @@ export async function higgsfieldClip(tools, project, save, args) {
     // Reserve the quote before dispatch. Unknown charges keep this reservation;
     // it is not a USD conversion, account invoice or provider price guarantee.
     operation.quote = quoted.cost; operation.phase = 'submitting'; project.higgsfieldCredits = already + credits; await save();
-    const submitted = await invoke('generate_video', operation.request);
-    const job = submitted.results?.length === 1 ? submitted.results[0] : undefined;
-    if (!job?.id || job.type !== 'video' || job.model !== profile.model)
-      throw new Error('The original generation returned no unique matching video job; inspect its retained response before any further submission');
-    operation.jobId = job.id; operation.phase = 'collecting'; operation.submission = {id: job.id, model: job.model, status: job.status}; await save();
-    return {pending: true};
+    const completed = await invoke('generate_video', operation.request);
+    const job = completed.jobs?.length === 1 ? completed.jobs[0] : undefined;
+    if (!job?.job_id || job.status !== 'completed' || job.model !== profile.model || typeof job.result_url !== 'string')
+      throw new Error('The original generation returned no matching completed video; inspect its retained call before further submission');
+    operation.jobId = job.job_id; operation.phase = 'completed'; operation.resultUrl = job.result_url; await save();
   }
-  const status = await invoke('job_status', {jobId: operation.jobId, sync: true});
-  const job = status.generation;
-  if (job?.id !== operation.jobId || job.model !== operation.model)
-    throw new Error('Higgsfield returned a different job while observing the original video');
-  operation.status = job.status; await save();
-  if (['failed', 'canceled', 'nsfw', 'ip_detected'].includes(job.status))
-    throw new Error('The original Higgsfield job ended without a usable video: ' + JSON.stringify(status));
-  if (job.status !== 'completed') return {pending: true};
-  // A pending image-to-video job can expose its starting image as type:image.
-  // Identity remains the original submitted ID/model; only completed video
-  // output may enter the editor, never that intermediate input preview.
-  if (job.type !== 'video' || job.results?.previewSource === 'input' || job.results?.exrUrl || typeof job.results?.rawUrl !== 'string')
-    throw new Error('Higgsfield returned no final video output for this original job');
-  const downloader = await tools.load_tool({id: "web.download"});
-  const asset = await tools[downloader.value.name]({url: job.results.rawUrl, filename: operation.jobId + '.mp4'});
+  if (operation.phase !== 'completed' || typeof operation.resultUrl !== 'string')
+    throw new Error('The saved shot has no completed generation result; inspect its original call before continuing');
+  const downloader = selectTool(tools, catalog, "web.download");
+  const asset = await downloader.call({url: operation.resultUrl, filename: operation.jobId + '.mp4'});
   if (asset.mediaType !== 'video/mp4') throw new Error('The original completed job did not download as an MP4');
   return {assets: [{file: asset.file}], provider: {kind: 'higgsfield', connection: profile.connection, model: operation.model,
-    jobId: operation.jobId, quote: operation.quote, originalUrl: job.results.rawUrl}, billingUnknown: true};
+    jobId: operation.jobId, quote: operation.quote, originalUrl: operation.resultUrl}, billingUnknown: true};
 }

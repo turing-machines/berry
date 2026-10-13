@@ -87,7 +87,7 @@ export default async function run(session: DesktopSession, input: {title: string
       if(await details.getAttribute('aria-expanded')!=='true')await details.click()
     }
     const question = await form.innerText()
-    assert.ok(question.includes(scope) || input.resourceOnly && question.includes('call_tool') && question.includes("computer.read_text") && !question.includes('"arguments"')
+    assert.ok(question.includes(scope) || input.resourceOnly && question.includes("computer.read_text")
       || uiPhase && question.includes('load') && catalogAddresses.some(address=>question.includes(address)),
       'An unexpected native operation must not be automatically authorized')
     await session.evidence.json('permission-' + permissionCount, {question})
@@ -147,7 +147,7 @@ export default async function run(session: DesktopSession, input: {title: string
   await session.evidence.json('opening-latency', {documentPreserved:true,idle:true,timings})
   if (input.resourceOnly) {
     const args = {path: scope + '/input.json'}
-    await send(`Use only the Berry MCP call_tool to first inspect id "computer.read_text" without arguments, then call it with arguments set to the JSON string ${JSON.stringify(JSON.stringify(args))}. Do not use native tools or read other files. Reply with the marker from that file only and remember it.`)
+    await send(`Call the offered Berry computer.read_text Tool directly with input ${JSON.stringify(args)}. Do not use native tools or read other files. Reply with the marker from that file only and remember it.`)
     await completed(marker)
     const calls = async (execution: string): Promise<Awaited<ReturnType<typeof session.api.inspect>>['calls']> => {
       const view = await session.api.inspect(execution, session.signal)
