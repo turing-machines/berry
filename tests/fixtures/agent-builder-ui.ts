@@ -54,20 +54,25 @@ export async function agentBuilderFixture(path: string, bytes?: Uint8Array) {
       const text = messages.findLast(message => message.role === 'user')!.content as string
       const names = request.tools?.map(tool => tool.function.name) ?? []
       const offered = offeredTools(names)
-      assert.ok(!offered.has("machine.package.select"), 'No model is offered installation')
-      if (offered.has('develop')) {
+      const instructions = messages.find(message => message.role === 'system')?.content
+      assert.equal(typeof instructions, 'string')
+      if (instructions.startsWith('You are Agent Builder.')) {
         if (last.role !== 'tool') return call('develop', {goal: text}, 'Checking the requested agent.')
         const receipt = JSON.parse(last.content)
         assert.deepEqual(receipt.agents, ['notebook'], 'The delivered receipt names the public agents in the selected package')
         assert.ok(receipt.preparation)
         return answer('Verified and selected the requested revision.')
       }
+      if (instructions.startsWith('Call format_note with the supplied text.')) {
+        assert.ok(offered.has('format_note'))
+        return last.role === 'tool' ? answer(last.content) : call('format_note', { input: text })
+      }
       // The one development invocation moves through its positions; read the current position's exact input.
       const chain = opened.machine.executions.findLast(item => item.target.definition.name === 'develop')!
       const view = opened.machine.inspect(chain.id)
       const scope = await opened.machine.value(view.position ? view.position.input! : view.input!) as any
       const previousTool = messages.findLast(message => message.tool_calls)?.tool_calls[0].function.name
-      if (offered.has("browser.take_screenshot") && !offered.has("machine.package.build")) {
+      if (instructions.startsWith('You are the independent observer.')) {
         assert.equal(view.position?.target.definition.name, 'verify')
         if (last.role !== 'tool') return call("machine.package.start", {root: scope.candidate.artifacts[0].root, entry: 'notebook', input: 'trial'})
         const observed = JSON.parse(last.content)
@@ -81,10 +86,7 @@ export async function agentBuilderFixture(path: string, bytes?: Uint8Array) {
         }
         return call("machine.execution.observe", {execution: observed.executionId})
       }
-      if (!offered.has("machine.package.build")) {
-        assert.ok(request.tools?.some(tool => tool.function.name === 'format_note'))
-        return last.role === 'tool' ? answer(last.content) : call('format_note', { input: text })
-      }
+      assert.ok(instructions.startsWith('You build what the goal asks for'), 'Expected the authored development position')
       assert.ok(!view.position || view.position.target.definition.name === 'develop')
       const revision = scope.goal.includes('Revise') ? 'second' : 'first'
       if (last.role === 'user') return call("machine.context.read", {})

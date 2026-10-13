@@ -124,7 +124,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
     if ('code' in source) {
       if (!code) throw new UnavailableResource('JavaScript runtime is unavailable')
       if (policies.has(source.definition.name)) throw new Error('Generation context policy cannot be used for code')
-      return {source, model: undefined, configuration: undefined, environment: undefined,
+      return {source, retained, model: undefined, configuration: undefined, environment: undefined,
         instructions: undefined, template: undefined, templateParts: undefined}
     }
     if (source.compaction && policies.has(source.definition.name)) throw new Error('A routine has one context policy')
@@ -178,7 +178,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
     }
     catch (error) { throw new UnavailableBinding(`${source.definition.name}: ${error instanceof Error ? error.message : 'Invalid environment'}`) }
     const used = Object.fromEntries(parts.flatMap(part => typeof part === 'string' || !part.key.startsWith('env.') ? [] : [[part.key.slice(4), selectedEnvironment.get(part.key.slice(4))!]]))
-    return { source, model, instructions, environment: used, configuration, ...(template.paths.size ? {template, templateParts} : {}) }
+    return { source, retained, model, instructions, environment: used, configuration, ...(template.paths.size ? {template, templateParts} : {}) }
   })
   const byName = new Map(nodes.map(node => [node.source.definition.name, node]))
   const required = new Map<string, readonly string[]>()
@@ -186,7 +186,12 @@ export function composeRoutines(management: ContextManagement, definitions: read
     [...new Set(nextNames(source.next))].filter(name => targets.get(name)?.kind === 'tool')]))
   const requiredOperations = new Map<string, readonly string[]>()
   for (const node of nodes) {
-    const needed = new Set<string>(), operations = new Set<string>()
+    // Reopening preserves accepted authority when supplier discovery changes.
+    // A new preparation computes its grants from the current supplied Tools.
+    const heldPermissions = isObject(node.retained) ? node.retained.permissions : undefined
+    if (heldPermissions !== undefined && (!Array.isArray(heldPermissions) || heldPermissions.some(id => typeof id !== 'string')
+      || new Set(heldPermissions).size !== heldPermissions.length)) throw new UnavailableBinding('Invalid retained native permissions')
+    const needed = new Set<string>(heldPermissions as readonly string[] | undefined), operations = new Set<string>()
     const visited = new Set<string>()
     const pending = [node.source.definition.name]
     while (pending.length) {
@@ -195,7 +200,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
       visited.add(name)
       const current = byName.get(name)!
       if (!current.model || !('classification' in current.model) && current.model.descriptor.tools)
-        for (const binding of bindings) if (grants.has(binding.id)
+        for (const binding of bindings) if (heldPermissions === undefined && grants.has(binding.id)
           && (current.source.permissions === undefined || current.source.permissions.includes(binding.id))) needed.add(binding.id)
       if (current.model) needed.add(current.model.descriptor.connection)
       if (current.model && 'session' in current.model) for (const id of sessionConnections(current.model.descriptor)) needed.add(id)

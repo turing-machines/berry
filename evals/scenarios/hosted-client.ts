@@ -16,7 +16,7 @@ export default scenario({
   id: 'hosted-client', version: '1', boundary: 'desktop', modelMode: 'controlled', timeoutMs: 240_000, evidenceBytes: 134217728,
   description: 'Packaged shared client opens a hosted mount with independent account custody, renews access and retains separate machine drafts.',
   async run(context) {
-    const desktop = await DesktopDriver.open(context, {credentials: []}), peer = await hostedAccountPeer(), clock = new SystemClock()
+    const desktop = await DesktopDriver.open(context, {credentials: []}), peer = await hostedAccountPeer({unavailableFirstRenewal: true}), clock = new SystemClock()
     context.defer('hosted-account-peer', () => peer.close())
     const owners = []
     for (const name of ['local', 'hosted']) {
@@ -45,12 +45,12 @@ export default scenario({
   },
   graders: [{id: 'hosted-client-owners', version: '1', required: true, async assess(evidence) {
     const owners = await evidence.json<{differentRuntimeIdentities: boolean; independentSessions: boolean; signins: number; logouts: number[];
-      issuances: {session: number}[]; errors: string[]; requests: number[]}>('owners')
+      unavailableRenewals: number; issuances: {session: number}[]; errors: string[]; requests: number[]}>('owners')
     const ui = await evidence.json<{localDraft: boolean; hostedDraft: boolean; independentLogout: boolean}>('desktop/result')
     return {status: owners.differentRuntimeIdentities && owners.independentSessions && owners.signins === 3 && owners.logouts.length === 1
       && owners.logouts[0] === 1 && owners.issuances.length >= 4 && owners.issuances[0]!.session === 1 && owners.issuances[1]!.session === 2
       && owners.issuances[2]!.session === 2 && owners.errors.length === 0 && owners.requests[0] === 1 && owners.requests[1] === 2
-      && ui.localDraft && ui.hostedDraft && ui.independentLogout ? 'pass' : 'fail',
+      && owners.unavailableRenewals === 1 && ui.localDraft && ui.hostedDraft && ui.independentLogout ? 'pass' : 'fail',
     explanation: 'Actual shared Electron UI and two machine owners, with controlled account/ingress responses; no real Auth, Fleet, gVisor or WAN claim.', evidence: ['owners', 'desktop/result']}
   }}],
 })

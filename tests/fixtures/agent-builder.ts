@@ -41,9 +41,11 @@ export async function builderMachine(t: Pick<TestContext, 'after'>, script: Scri
   const host = await new HostComponents({workspace, state: path, environment: {PATH: process.env.PATH ?? '/usr/bin:/bin'}}, undefined, undefined, undefined, undefined, undefined, log).open()
   const rounds: Record<Role, number> = {agent_builder: 0, develop: 0, verify: 0, conclude: 0}
   const seen: {role: Role | 'evaluate'; text: string}[] = []
+  const failures: string[] = []
   let decisions = 0
   const opened = await openAssembly(path, await (assembly ??= buildAssembly(fileURLToPath(new URL('../../examples/machines/agent-builder/machine.yaml',import.meta.url)))), host,
     {openrouter: 'controlled-builder-flow'}, async (_url, init) => {
+      try {
       const request = JSON.parse(String(init!.body))
       if ('questions' in request) {
         const decision = script.evaluate[decisions++]
@@ -58,9 +60,14 @@ export async function builderMachine(t: Pick<TestContext, 'after'>, script: Scri
       }
       const names: string[] = (request.tools ?? []).map((tool: any) => tool.function.name)
       const offered = offeredTools(names)
-      const role: Role = offered.has('develop') ? 'agent_builder' : offered.has("machine.package.build") ? 'develop'
-        : offered.has("browser.take_screenshot") ? 'verify' : 'conclude'
-      assert.ok(!offered.has("machine.package.select"), 'No model is offered installation: ' + role)
+      // External Tools follow the caller's grants throughout the workflow. Identify
+      // a scripted position by its authored instructions, never by missing grants.
+      const instructions = request.messages.find((message: any) => message.role === 'system')?.content
+      const positions = ([['agent_builder', 'You are Agent Builder.'], ['develop', 'You build what the goal asks for'],
+        ['verify', 'You are the independent observer.'], ['conclude', 'Write the final report of a development round']] as const)
+        .filter(([, prefix]) => typeof instructions === 'string' && instructions.startsWith(prefix))
+      assert.equal(positions.length, 1, 'The controlled provider must identify one authored workflow position')
+      const role: Role = positions[0]![0]
       // Runtime observations accompany every request; the script reads the exchange itself.
       const {messages, pending} = modelCalls(request.messages.filter((message: any) =>
         !(typeof message.content === 'string' && message.content.startsWith('Execution budget'))))
@@ -94,6 +101,10 @@ export async function builderMachine(t: Pick<TestContext, 'after'>, script: Scri
       if (!request.stream) return Response.json({choices: [{finish_reason, message}], usage})
       return new Response(`data: ${JSON.stringify({id: 'fixture', choices: [{index: 0, delta: message, finish_reason}], usage})}\n\ndata: [DONE]\n\n`,
         {headers: {'content-type': 'text/event-stream'}})
+      } catch (error) {
+        failures.push(String(error))
+        return Response.json({error: 'Controlled provider assertion failed'}, {status: 400})
+      }
     }, options.runtime ?? host.code, undefined, host.files, undefined, log)
   const {machine} = opened
   // The ordinary Host drives accepted work exactly as it does for a served machine.
@@ -122,7 +133,7 @@ export async function builderMachine(t: Pick<TestContext, 'after'>, script: Scri
         return content.status === 'completed' ? {status: 'completed' as const, content: content.result!} : content.status === 'failed' ? content.outcome as typeof last.outcome
           : {status: 'failed' as const, content: {reason: 'Call allowance exhausted before inference', ...(content.checkpoint as object)}}
       }
-      assert.equal(view.outcome, null, 'The builder conversation terminated: ' + JSON.stringify(view.outcome))
+      assert.equal(view.outcome, null, 'The builder conversation terminated: ' + JSON.stringify({outcome: view.outcome, failures}))
       assert.ok(Date.now() < deadline, 'The controlled development did not finish: ' + seen.map(item => item.role).join(','))
       await delay(10)
     }

@@ -75,5 +75,12 @@ export async function testCard(page: Page, email: string, beforeSubmit?: () => P
     && response.request().method() === 'POST', {timeout: 60000})
   void confirmed.catch(() => {})
   await checkout.getByTestId('hosted-payment-submit-button').click()
-  assert.equal((await confirmed).status(), 200, 'Stripe must confirm the original sandbox payment')
+  const response = await confirmed
+  assert.equal(response.status(), 200, 'Stripe must confirm the original sandbox payment')
+  const receipt = await response.json()
+  const phase = (value: unknown) => typeof value === 'string' && /^[a-z_]{1,64}$/.test(value) ? value : undefined
+  // Retain outcome diagnostics without card data, client secrets or session URLs.
+  return {httpStatus: response.status(), fields: Object.keys(receipt), status: phase(receipt.status),
+    state: phase(receipt.state), paymentStatus: phase(receipt.payment_status), error: phase(receipt.error?.code),
+    paymentIntentStatus: phase(receipt.payment_intent?.status), setupIntentStatus: phase(receipt.setup_intent?.status)}
 }

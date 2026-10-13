@@ -133,9 +133,9 @@ export default scenario({id: 'cloud-commercial-live', version: '1', boundary: 'a
     await manage(page); await billing()
     if (!resume) await page.getByText('Personal', {exact: true}).locator('..').getByRole('button', {name: 'Choose plan', exact: true}).click()
     if (!(await billing()).subscriptions.length) {
-      await button(page, 'Continue payment').click(); await testCard(page, email, async () => {
+      await button(page, 'Continue payment').click(); await save('checkout-confirmation', await testCard(page, email, async () => {
         await context.evidence.save('checkout-before-submit.png', await page.screenshot({timeout: 5000}), 'image/png')
-      })
+      }))
     }
     await until(async () => tokens(await account()).some(q => q.available === '1000000'), 'Original sandbox payment did not fund Personal')
     await save('billing-paid', await billing()); checks.push('actual-checkout-funded')

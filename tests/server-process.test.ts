@@ -259,7 +259,7 @@ test('the personal assistant continues after SIGKILL with retained context, medi
       const body = JSON.parse(Buffer.concat(chunks).toString())
       requests.push(body)
       assert.equal(body.stream, true)
-      const readers=body.tools.filter((tool:any)=>/^computer_read_text_[a-f0-9]{32}$/.test(tool.function.name))
+      const readers=body.tools.filter((tool:any)=>tool.function.name === 'computer_read_text')
       assert.equal(readers.length,1,'The controlled provider selects the exact advertised file reader')
       const reader=readers[0].function.name
       const count = requests.length
