@@ -511,7 +511,9 @@ export class Agents {
     // no longer eligible must still be visible and removable by its owner.
     const choices = [...permissions]
     for (const id of installed.permissions) if (!choices.some(choice => choice.id === id)) {
-      const target = installed.bindings.find(target => target.id === id)
+      // A name grant need not be an executable dependency. Use the current
+      // catalog for its display only when no retained definition was captured.
+      const target = installed.bindings.find(target => target.id === id) ?? this.#machine.targets.find(target => target.id === id)
       choices.push({id, title: target?.definition.title ?? target?.definition.name ?? id,
         ...(target ? {presentation: preparedCallablePresentation(target, this.#machine.installations)} : {}),
         description: target?.definition.description ?? 'Retained Tool access', available: false,
