@@ -70,6 +70,25 @@ test('expired transport cannot send observations, renewal or a mutation', async 
   assert.equal(requests, 0)
 })
 
+test('hosted ticket renewal survives initial runtime unavailability without replaying other actions', {timeout: 10000}, async () => {
+  let attempts = 0
+  const replacement = access(Date.now() + 299_000, 'bha1.controlled.reopened')
+  const api = new Api(hostedConnection(access(), scope), async (_url, init) => {
+    assert.deepEqual(JSON.parse(String(init?.body)), {action: 'machine-access', id: scope.machineId})
+    return ++attempts === 1 ? Response.json({error: 'Runtime is reopening'}, {status: 503}) : Response.json(replacement)
+  })
+  const [first, second] = await Promise.all([api.renewHosted(signal()), api.renewHosted(signal())])
+  assert.equal(first, second); assert.equal(first.token, replacement.token); assert.equal(attempts, 2)
+  for (const action of ['signin', 'complete-signin', 'checkout']) {
+    let requests = 0
+    const refused = new Api(hostedConnection(access(), scope), async () => {
+      requests++; return Response.json({error: 'Unavailable'}, {status: 503})
+    })
+    await assert.rejects(refused.resource('account', signal(), {action}), e => e instanceof ApiError && e.status === 503)
+    assert.equal(requests, 1)
+  }
+})
+
 test('foreign or lost renewal never changes the credential or repeats the private POST', async () => {
   for (const kind of ['foreign', 'lost', 'cancelled']) {
     const original = hostedConnection(access(), scope), cancel = new AbortController()

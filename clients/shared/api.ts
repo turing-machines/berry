@@ -96,7 +96,21 @@ export class Api {
     if (this.#renewing) return this.#renewing
     const original = this.#settings, scope = original.hosted!
     const pending = (async () => {
-      const result = await this.#json('/resources/account', signal, {action: 'machine-access', id: scope.machineId})
+      // Initial model discovery can briefly reopen the same hosted runtime.
+      // Issuing a transport ticket can recover from an explicit unavailable
+      // response. A lost response, login exchange and other POSTs stay single
+      // attempt; no accepted application work is replayed by this owner.
+      const allowance = AbortSignal.any([signal, AbortSignal.timeout(30_000)])
+      let result: unknown
+      for (let attempt = 0; ; attempt++) {
+        try {result = await this.#json('/resources/account', allowance, {action: 'machine-access', id: scope.machineId}); break}
+        catch (error) {
+          allowance.throwIfAborted()
+          if (!(error instanceof ApiError) || error.status !== 503 || attempt >= 2
+            || (error.retryAfterMs ?? 0) >= 30_000) throw error
+          await pause(allowance, Math.max(1000 * (attempt + 1), error.retryAfterMs ?? 0))
+        }
+      }
       signal.throwIfAborted()
       const next = hostedConnection(result, {origin: new URL(original.url).origin, accountId: scope.accountId, machineId: scope.machineId})
       if (next.hosted!.expiresAt <= Date.now() + 60_000 || next.hosted!.expiresAt > Date.now() + 300_000) throw new Error('Hosted sign-in is ending; reopen this machine from your account')
