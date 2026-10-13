@@ -1,5 +1,14 @@
 {
   "description": "Windows desktop delivery: verified replacement with History writer exclusion, stable launch environment and packaged restart. No live inference.",
-  "tests": ["tests/desktop.test.ts", "tests/desktop-update.test.ts"],
-  "cases": [{"scenario": "evals/scenarios/desktop-delivery.ts"}]
+  "tests": [
+    "tests/desktop.test.ts",
+    "tests/desktop-update.test.ts",
+    "tests/evaluation-cache.test.ts",
+    "tests/ui-catalog-retention.test.ts"
+  ],
+  "cases": [
+    {
+      "scenario": "evals/scenarios/desktop-delivery.ts"
+    }
+  ]
 }

@@ -10,6 +10,19 @@ import {compose} from '../composition/compose.ts'
 import {writeDesktopManifest} from '../scripts/desktop-deploy.ts'
 import {address} from '../machine/memory/value.ts'
 
+test('installer bootstrap has no dependency on worktree packages or generated UI', t => {
+  const root = mkdtempSync(join(tmpdir(), 'berry-installer-bootstrap-'))
+  t.after(() => rmSync(root, {recursive: true, force: true}))
+  mkdirSync(join(root, 'scripts')); mkdirSync(join(root, 'clients/desktop'), {recursive: true})
+  writeFileSync(join(root, 'package.json'), '{"type":"module"}')
+  for (const file of ['desktop-update.ts', 'desktop-deploy.ts', 'ui-catalogs.ts']) cpSync(join('scripts', file), join(root, 'scripts', file))
+  cpSync('clients/desktop/deployment.ts', join(root, 'clients/desktop/deployment.ts'))
+  const url = pathToFileURL(join(root, 'scripts/desktop-update.ts')).href
+  const result = spawnSync(process.execPath, ['--input-type=module', '--eval', `await import(${JSON.stringify(url)})`],
+    {cwd: root, encoding: 'utf8', timeout: 10000})
+  assert.equal(result.status, 0, result.stderr)
+})
+
 test('desktop update executes the staged reader, refuses a live or incompatible history, and retains data', async t => {
   const root = mkdtempSync(join(tmpdir(), 'berry-desktop-update-')), source = join(root, 'source'), target = join(root, 'installed')
   t.after(() => rmSync(root, {recursive: true, force: true}))

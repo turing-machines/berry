@@ -1,3 +1,15 @@
+Desktop installation I/O repair (2026-10-13): `npm run desktop` stages WSL/UNC
+candidates through the existing native Windows evaluation cache and verifies that
+local artifact once before stop. A cache hit reads the foreign source manifest
+only; cache selection never waives integrity verification. Catalog validation
+loads the verified candidate's own runtime/dependencies, not a worktree's Linux
+node_modules. Full `inspectDesktop` scans across WSL/Windows now refuse immediately.
+Do not restore direct UNC candidate scans or manually copy installer dependencies.
+The same artifact edf01578 took 294.252 s to verify on the former path; the canonical
+command's final read-only preflight takes 11.304 s, including staging and its
+cache-use lease (first probe: 7.534 s). The witness deliberately supplied a mismatched predecessor and refused before stopping
+Berry. See artifacts/desktop-native-io-2026-10-13/verified.json for scope and tests.
+
 MCP main integration completion (2026-10-13): owned lifecycle/authority refactor
 and shared silent-wait guidance are committed and pushed at 1dafa6fc. The model
 formatter no longer asks for waiting narration; no UI filter or second lifecycle

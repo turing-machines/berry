@@ -1,11 +1,31 @@
 import {createHash, randomUUID} from 'node:crypto'
 import {readFileSync, mkdirSync, existsSync, renameSync, rmSync, readdirSync, linkSync, writeFileSync,
-  statSync, lstatSync, openSync, readSync, closeSync} from 'node:fs'
-import {join, dirname} from 'node:path'
+  statSync, lstatSync, openSync, readSync, closeSync, utimesSync} from 'node:fs'
+import {join, dirname, resolve} from 'node:path'
+import {tmpdir} from 'node:os'
+import {fileURLToPath} from 'node:url'
 import {deployDesktop, inspectDesktop} from '../../scripts/desktop-deploy.ts'
 
 const receipt = '.berry-desktop-files.json'
 const hash = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+
+// Delivery already verifies the whole candidate before executing its reader.
+// Locate the same native cache without a second payload scan over WSL. The
+// returned manifest identity is provenance, not an integrity certificate.
+export function stageDesktopDelivery(source: string, root: string) {
+  const bytes = readFileSync(join(source, receipt)), identity = hash(bytes)
+  const destination = join(root, 'desktop', identity)
+  if (existsSync(destination)) {
+    if (lstatSync(destination).isSymbolicLink()) throw new Error('Desktop cache cannot be a symbolic link')
+    if (existsSync(join(destination, receipt)) && readFileSync(join(destination, receipt)).equals(bytes)) {
+      utimesSync(destination, new Date(), new Date())
+      return {identity, destination, reused: true}
+    }
+  }
+  const staged = prepareCachedDesktop(source, root)
+  utimesSync(staged.destination, new Date(), new Date())
+  return {...staged, reused: false}
+}
 
 // The caller holds windows-cache.ps1's preparation/cleanup lock. Cache files
 // are disposable: only verified bytes may seed a new immutable distribution.
@@ -20,7 +40,13 @@ export function prepareCachedDesktop(source: string, root: string) {
     } catch {}
     // Never replace an artifact a retained trial may still reopen. A failure
     // stays visible; it cannot authorize stopping that trial or its processes.
-    if (readdirSync(root).some(name => /^berry-eval-lease-.*\.json$/.test(name)))
+    if (readdirSync(root).some(name => {
+      if (!/^berry-eval-lease-.*\.json$/.test(name)) return false
+      try {
+        const held = JSON.parse(readFileSync(join(root, name), 'utf8')).resource?.match(/^desktop-cache-use:([a-f0-9]{64}):[a-f0-9-]+$/)
+        return !held || held[1] === identity
+      } catch {return true}
+    }))
       throw new Error('Damaged desktop cache is in use; wait for the existing evaluation to release it')
   }
   const temporary = destination + '.' + randomUUID()
@@ -75,4 +101,11 @@ export function prepareCachedDesktop(source: string, root: string) {
     renameSync(temporary, destination)
     return {identity, destination}
   } finally {rmSync(temporary, {recursive: true, force: true})}
+}
+
+// Invoked under windows-cache.ps1's existing preparation/cleanup lock. A cache
+// miss uses the same donor/copy owner as evaluations, without Playwright setup.
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (process.platform !== 'win32' || !process.argv[2]) throw new Error('Desktop delivery staging requires Windows and a source directory')
+  console.log(JSON.stringify(stageDesktopDelivery(process.argv[2], join(tmpdir(), 'berry-evaluations'))))
 }

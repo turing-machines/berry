@@ -29,3 +29,10 @@ The maintained Windows launcher owns the normal user environment and detaches
 the application without inheriting installer pipes. Installer-only changes can
 be exercised against the current qualified artifact; preserve later product
 deliveries. The focused suite is `evals/suites/desktop-delivery.json`.
+
+Windows delivery must stage WSL/UNC candidates into the shared native desktop
+cache before full verification. The canonical command owns this selection; a
+matching cache receipt does not waive the candidate integrity check. Catalog
+verification loads the staged runtime's dependencies. Do not manually materialize
+worktree packages for Windows, hash C:\Berry from Linux, or inspect a UNC candidate
+from Windows. `inspectDesktop` rejects those full scans before reading payloads.

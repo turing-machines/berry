@@ -120,7 +120,7 @@ test('a provisional old response selects an inert preview of its exact renderer'
   await f.machine.cancel(id);await running
 })
 
-test('distribution resource carry is repeatable and captures survive the next packaging step',t=>{
+test('distribution resource carry is repeatable and captures survive the next packaging step',async t=>{
   const root=mkdtempSync(join(tmpdir(),'berry-ui-catalog-'));t.after(()=>rmSync(root,{recursive:true,force:true}))
   const save=(name:string,value:typeof artifacts)=>{
     const dir=join(root,name);mkdirSync(dir)
@@ -128,18 +128,18 @@ test('distribution resource carry is repeatable and captures survive the next pa
     return dir
   }
   const original=save('original',artifacts),next=save('next',changed()),later=save('later',changed())
-  assert.throws(()=>verifyUICatalogs(original,next),/omits an installed UI catalog/)
-  assert.deepEqual(retainUICatalogs(original,next),[catalog.descriptor.version])
-  assert.deepEqual(retainUICatalogs(original,next),[catalog.descriptor.version])
-  assert.deepEqual(retainUICatalogs(next,later),[catalog.descriptor.version])
-  assert.doesNotThrow(()=>verifyUICatalogs(original,next))
-  assert.doesNotThrow(()=>verifyUICatalogs(next,later))
+  await assert.rejects(()=>verifyUICatalogs(original,next),/omits an installed UI catalog/)
+  assert.deepEqual(await retainUICatalogs(original,next),[catalog.descriptor.version])
+  assert.deepEqual(await retainUICatalogs(original,next),[catalog.descriptor.version])
+  assert.deepEqual(await retainUICatalogs(next,later),[catalog.descriptor.version])
+  await assert.doesNotReject(()=>verifyUICatalogs(original,next))
+  await assert.doesNotReject(()=>verifyUICatalogs(next,later))
   const restored=readCapturedCatalogs(pathToFileURL(join(later,'captured')+'/'))
   assert.equal(restored.length,1);assert.equal(restored[0]!.descriptor.version,catalog.descriptor.version)
   assert.deepEqual(restored[0]!.clientBytes,catalog.clientBytes)
   renameSync(join(next,'captured',catalog.descriptor.version),join(next,'captured','0'.repeat(64)))
-  assert.throws(()=>verifyUICatalogs(next,later),/identity differs/)
-  assert.throws(()=>retainUICatalogs(next,later),/identity differs/)
+  await assert.rejects(()=>verifyUICatalogs(next,later),/identity differs/)
+  await assert.rejects(()=>retainUICatalogs(next,later),/identity differs/)
 })
 
 

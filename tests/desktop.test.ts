@@ -4,10 +4,18 @@ import fs, { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, sy
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { deployDesktop, writeDesktopManifest, readDesktopInputs } from '../scripts/desktop-deploy.ts'
+import { deployDesktop, writeDesktopManifest, readDesktopInputs, inspectDesktop } from '../scripts/desktop-deploy.ts'
 import { EventEmitter } from 'node:events'
 import {createServer} from 'node:http'
 import {requireCompleteDeployment} from '../clients/desktop/deployment.ts'
+
+test('whole-artifact inspection refuses foreign filesystem traversal before reading payloads', t => {
+  t.mock.method(fs, 'realpathSync', () => process.platform === 'win32' ? '\\\\wsl.localhost\\Ubuntu\\artifact' : '/mnt/c/Berry')
+  t.mock.method(fs, 'readFileSync', () => {throw new Error('Payload must not be read')})
+  syncBuiltinESMExports()
+  try {assert.throws(() => inspectDesktop('foreign'), /native filesystem/)}
+  finally {t.mock.restoreAll(); syncBuiltinESMExports()}
+})
 
 test('retained native inputs verify only requested bytes and reject tampering or substituted links', t => {
   const root = mkdtempSync(join(tmpdir(), 'berry-desktop-inputs-'))

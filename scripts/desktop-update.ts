@@ -25,7 +25,8 @@ export async function updateDesktop(source: string, destination: string, state: 
   const started = performance.now(), candidate = inspectDesktop(source)
   const installedCatalog = join(destination, 'resources/runtime/host/adapters/json-render/dist')
   if (existsSync(join(installedCatalog, 'catalog.json')))
-    verifyUICatalogs(installedCatalog, join(source, 'resources/runtime/host/adapters/json-render/dist'))
+    await verifyUICatalogs(installedCatalog, join(source, 'resources/runtime/host/adapters/json-render/dist'),
+      pathToFileURL(join(source, 'resources/runtime/host/adapters/json-render/catalog.ts')).href)
   const verifiedMs = performance.now() - started
   requireInstalled()
   stop()

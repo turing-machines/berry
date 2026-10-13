@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
 import {desktopManifest as manifestName, desktopPending as pendingName, desktopTransfer as transferName} from '../clients/desktop/deployment.ts'
 
@@ -115,6 +115,9 @@ export function deployDesktop(source: string, destination: string, replace = fal
 // the local build, never the installed payload. The caller supplies publisher
 // trust; a digest alone is not authentication.
 export function inspectDesktop(source: string): string {
+  const path = realpathSync(source)
+  if (process.platform === 'win32' ? path.startsWith('\\\\') : /^\/mnt\/[a-z](?:\/|$)/i.test(path))
+    throw new Error('Desktop integrity inspection must use the native filesystem; use npm run desktop -- --source <distribution> to stage Windows delivery')
   const content = readFileSync(safePath(source, manifestName), 'utf8')
   const files = manifest(JSON.parse(content))
   for (const required of ['Berry.exe', 'resources/app.asar', 'resources/runtime/host/composition/runtime-compatibility.ts'])
