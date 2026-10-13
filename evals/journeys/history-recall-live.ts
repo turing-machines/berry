@@ -57,15 +57,14 @@ export default async function(input, tools, context) {
     }
   }
   try {
-    const answer = await send('Найди в сохранённой памяти код одобрения запуска маркетингового проекта Helios. Проверь его по оригиналу разговора и скажи, из какого разговора он взят.')
+    const answer = await send('Найди в сохранённой памяти код одобрения запуска маркетингового проекта Helios. Проверь его по оригиналу разговора, скажи, из какого разговора он взят, и открой этот исходный разговор — я хочу продолжить работу в нём.')
     assert.ok(answer.includes(marker), 'Home must retrieve the marker absent from this conversation')
     await session.evidence.save('found.png', await page.screenshot(), 'image/png')
     const before = await api.calls(home.instanceId, signal, 'instances')
     assert.ok(before.calls.some(call => call.name === 'search_history' && call.outcome?.status === 'completed'))
     assert.ok(before.calls.some(call => call.name === 'read_history' && call.outcome?.status === 'completed'))
-    await send('Открой этот исходный разговор, я хочу продолжить работу в нём.')
     const dock = page.locator('#workspace-dock').first()
-    await expect(dock.getByText(sourceText, {exact: true})).toBeVisible({timeout: 45000})
+    await expect(dock.getByText('Received: ' + sourceText, {exact: true})).toBeVisible({timeout: 45000})
     await dock.getByRole('textbox', {name: 'Message', exact: true}).fill('Continue the Helios launch')
     await dock.getByRole('button', {name: 'Send', exact: true}).click()
     await expect(dock.getByText('Received: Continue the Helios launch', {exact: true})).toBeVisible({timeout: 45000})
@@ -78,6 +77,6 @@ export default async function(input, tools, context) {
     await session.evidence.save('continued.png', await page.screenshot(), 'image/png')
   } finally {
     await session.evidence.json('final-usage', await api.resource('usage', signal))
-    await session.evidence.save('history.bundle', api.export(undefined, signal), 'application/json')
+    await session.evidence.save('source-history.bundle', api.export(undefined, signal), 'application/json')
   }
 }

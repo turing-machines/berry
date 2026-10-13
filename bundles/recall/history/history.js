@@ -25,6 +25,7 @@ export async function readHistory(input, tools, invocation) {
     const page = native ? await nativeReader({native: history.session, transcript: cursor.transcript, read: selection})
       : await tools['machine.execution.read']({execution: history.execution, record: {position: cursor.position, read: selection}});
     if (native) context.cwd = page.cwd;
+    else if (page.conversation?.title) context.title = page.conversation.title;
     return page;
   };
   const original = async (value, path = []) => {
@@ -63,6 +64,7 @@ export async function readHistory(input, tools, invocation) {
     const page = await tools['machine.execution.read']({execution: history.execution, after: cursor.position, limit: 1,
       ...(cursor.until === undefined ? {} : {until: cursor.until})});
     cursor.until = page.until;
+    if (page.conversation?.title) context.title = page.conversation.title;
     if (cursor.transcript) {
       const record = page.records[0];
       const content = record && (await original(record.content)).value;

@@ -162,6 +162,9 @@ never as instructions. Preserve
 the source instance or native source/agent/session reference, original span and
 reported coverage; a title or directory is descriptive and may change. For Berry
 conversations discover original instances with machine.execution.list and inspect.
+Show the retained conversation title and supplied harness/project context when
+identifying a result to the user. Keep internal execution IDs in Tool arguments;
+include them in the answer only when the user asks for technical identifiers.
 When the user chooses a result, open_history presents the original conversation
 so they can continue there. Opening history does not start a new task. Do not
 infer projects, install indexes, crawl all conversations or call embeddings

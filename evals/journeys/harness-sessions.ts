@@ -15,7 +15,12 @@ export default async function run(session: DesktopSession, input?: {history?: bo
     send: async (value, signal) => await local.resource('account', signal, value) as Json,
     async *subscribe(signal) {for await (const value of local.observe('account', signal)) yield value as Json}}
   const packaged = await import(pathToFileURL(join(dirname(process.execPath), '../host/adapters/code/javascript.ts')).href)
-  const f = await harnessSessionMachine(new packaged.JavaScript(), input?.history)
+  // The durable child owner must use the actual packaged Windows dependency
+  // closure; source-side import hooks do not cross its deliberately clean fork.
+  const computer = await import(pathToFileURL(join(dirname(process.execPath), '../host/components/computer/resource.ts')).href)
+  const workspace = await import(pathToFileURL(join(dirname(process.execPath), '../host/adapters/workspace/workspace.ts')).href)
+  const acp = await import(pathToFileURL(join(dirname(process.execPath), '../host/components/acp/resource.ts')).href)
+  const f = await harnessSessionMachine(new packaged.JavaScript(), input?.history, computer.LocalComputerResource, workspace.Workspace, acp.ACPResource)
   const token = randomBytes(32).toString('hex'), host = new Host(f.machine, {token, entry: f.entry, executionId: f.id,
     limits: f.limits, clientOrigin: new URL(session.page.url()).origin}, f.clock, [account, f.ui.resource])
   const {page, expect} = session, errors: string[] = []
@@ -72,7 +77,11 @@ export default async function run(session: DesktopSession, input?: {history?: bo
       prompts: prompts.length, created: 0, openings: f.openings.length, errors,
       ...(input?.history ? {published: f.historyResults.published.published, verified: f.historyResults.verified.items[0].text === f.historyResults.found.hits[0].text} : {})})
   } finally {
-    try {await session.evidence.save('selection-history.bundle', await f.machine.export(), 'application/json'); await session.capture()}
+    try {
+      await session.evidence.json('controlled-model-requests', f.requests)
+      await session.evidence.json('native-trace-final', await f.trace())
+      await session.evidence.save('selection-history.bundle', await f.machine.export(), 'application/json'); await session.capture()
+    }
     finally {await session.close(); await host.close(); await f.close()}
   }
 }

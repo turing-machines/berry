@@ -26,6 +26,7 @@ export default async function(input, tools, invocation) {
   const passages = page.items.map(item => ({id: 'history:' + item.document + ':' + item.field + ':' + item.source.startByte,
     text: item.text, provenance: {document: 'history:' + item.document + ':' + item.field, revision: item.source.digest,
       startByte: item.source.startByte, endByte: item.source.endByte}, metadata: {kind: 'conversation', source: item.source, role: item.role,
+      ...(item.title ? {title: item.title} : {}),
       ...(item.at === undefined ? {} : {at: item.at}), ...(item.harness ? {harness: item.harness, location: item.location, cwd: item.cwd} : {})}}));
   const previous = [], final = new Map(page.items.filter(item => item.complete).map(item => ['history:' + item.document + ':' + item.field, item.source.endByte]));
   let after = 0;

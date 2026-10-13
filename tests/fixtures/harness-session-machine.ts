@@ -33,7 +33,8 @@ import {ControlledGeneration} from './model-resource.ts'
 
 // Only inference and the external native program are controlled. Production
 // imports, preparation, grants, component provenance, ACP and navigation run.
-export async function harnessSessionMachine(code: CodeRuntime & {close(): Promise<void>} = new JavaScript(), historyFlow = false) {
+export async function harnessSessionMachine(code: CodeRuntime & {close(): Promise<void>} = new JavaScript(), historyFlow = false,
+  Computer: typeof LocalComputerResource = LocalComputerResource, Files: typeof Workspace = Workspace, ACP: typeof ACPResource = ACPResource) {
   const directory = await mkdtemp(join(tmpdir(), 'berry-session-machine-'))
   const home = join(directory, 'profile'), project = join(directory, 'original-project'), workspace = join(directory, 'workspace')
   await Promise.all([mkdir(home), mkdir(project), mkdir(workspace)])
@@ -46,9 +47,9 @@ export async function harnessSessionMachine(code: CodeRuntime & {close(): Promis
   const scope = {platform: process.platform, paths: [dirname(process.execPath)], workspace}
   const discovery = await discoverRuntimes(profiles, scope, signal), runtime = await inspectRuntime(discovery.candidates[0]!, scope, profiles, signal)
   const configuration = readACPConfiguration({runtime, cwd: workspace, home, session: {interaction: true, authentication: true, workspace: true, tools: true, attachments: true}, timeouts: {setup: 60, work: 60, human: 60}})
-  const clock = new SystemClock(), files = new Workspace(workspace)
+  const clock = new SystemClock(), files = new Files(workspace)
   const environment = Object.fromEntries(Object.entries(process.env).filter(([key, value]) => value !== undefined && ['PATH', 'SystemRoot', 'TEMP', 'TMP'].includes(key))) as Record<string, string>
-  const computer = new LocalComputerResource('computer', environment, clock, undefined, undefined, join(directory, 'owners'), files, [project])
+  const computer = new Computer('computer', environment, clock, undefined, undefined, join(directory, 'owners'), files, [project])
   let acp!: ACPResource, recall!: RetainedIndexResource, communication!: Communication, ui!: UIHost, listed: any, stage: 'list' | 'open' | 'publish' | 'search' | 'read' | undefined
   const historyResults: {published?: any; found?: any; verified?: any} = {}
   const requests: GenerationInput[] = [], openings: Json[] = []
@@ -64,7 +65,11 @@ export async function harnessSessionMachine(code: CodeRuntime & {close(): Promis
       if (stage) {
         const outcome = input.turns.at(-1)?.results.at(-1)?.outcome
         assert.equal(outcome?.status, 'completed', JSON.stringify(outcome))
-        if (stage === 'list') {listed = outcome!.content; result = answer('Recent: Original project · Native witness · ' + process.platform + ' · ' + project)}
+        if (stage === 'list') {
+          listed = outcome!.content
+          assert.ok(listed.sources?.[0]?.items?.length, 'The native source must be readable: ' + JSON.stringify(listed))
+          result = answer('Recent: Original project · Native witness · ' + process.platform + ' · ' + project)
+        }
         else if (stage === 'publish') {historyResults.published = outcome!.content; result = answer('The selected original conversation is searchable.')}
         else if (stage === 'search') {
           historyResults.found = outcome!.content
@@ -96,7 +101,7 @@ export async function harnessSessionMachine(code: CodeRuntime & {close(): Promis
   const grants = [...new Set(['model', 'acp.sessions', 'acp.history', 'retained-index.inspect', 'retained-index.page', 'retained-index.search', 'retained-index.update', 'machine.context.read', ...harnessGrants])]
   const machine = await compose(new MemoryStore(), machine => {
     const access = new ComponentAccess(machine, clock, 'acp')
-    acp = new ACPResource('acp', computer, configuration, workspace, access.state, undefined, clock, files, access.content.retain!, {scope: computer.identity, origin: access.origin})
+    acp = new ACP('acp', computer, configuration, workspace, access.state, undefined, clock, files, access.content.retain!, {scope: computer.identity, origin: access.origin})
     recall = new RetainedIndexResource('retained-index', new ComponentAccess(machine, clock, 'retained-index'), 'history', clock)
     communication = new Communication(machine, clock, grants)
     ui = new UIHost(machine, clock, [jsonRenderer, htmlRenderer])

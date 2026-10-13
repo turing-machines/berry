@@ -53,6 +53,7 @@ test('native history is explicitly published, searched, read and opened through 
     await delay(50)
   }
   const berry = await run('read_history', {history: {execution: opened.instance}})
+  assert.ok(berry.items.every((item: any) => typeof item.title === 'string' && item.title.length > 0))
   assert.equal(berry.items.filter((item: any) => item.text.includes('original')).length, 2, JSON.stringify(berry))
   assert.equal(new Set(berry.items.map((item: any) => item.document)).size, berry.items.length, 'Imported transcript messages have distinct passage identities')
   const berryPublication = await run('publish_history', {corpus: 'retained-index', history: {execution: opened.instance}})

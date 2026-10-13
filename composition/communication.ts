@@ -178,7 +178,9 @@ export class Communication {
         record: {type: 'object', properties: {position: integer(Number.MAX_SAFE_INTEGER), read: historyReadSchema}, required: ['position', 'read'], additionalProperties: false},
       }, ['execution'], async (args, caller, call) => {
         const id = String(args.execution)
-        this.#recipient(id, true, caller, grants)
+        const view = this.#recipient(id, true, caller, grants)
+        const described = await describeExecution(machine, view, {context: false, access: 'context', configured: this.#configured?.entries()})
+        const conversation = {title: described.agent?.title ?? described.description, ...(described.agent ? {agent: described.agent} : {})}
         if (args.record !== undefined) {
           if (['after', 'until', 'limit'].some(key => args[key] !== undefined)) throw new Error('Choose a message page or an exact original record')
           const selected = args.record as {position: number; read: HistoryRead}
@@ -189,12 +191,12 @@ export class Communication {
           const transcript = item.record.direction === 'output' && isObject(content) && content.type === 'conversation.history' && isReference(content.transcript!) ? content.transcript : undefined
           const page = await readHistoryValue({get: ref => machine.value(ref)}, root, selected.read, transcript)
           call.signal.throwIfAborted()
-          return {instance: id, position: selected.position, execution: item.executionId, sequence: item.record.sequence, ...page}
+          return {instance: id, position: selected.position, execution: item.executionId, sequence: item.record.sequence, conversation, ...page}
         }
         const page = machine.queries.messageReferences(id, Number(args.after ?? 0), args.until === undefined ? undefined : Number(args.until), Number(args.limit ?? 16))
         for (const item of page.records) this.#recipient(item.executionId, false, caller, grants)
         call.signal.throwIfAborted()
-        return {...page, records: page.records.map(({record, ...item}) => ({...item, ...record, content: reference(record.content)})),
+        return {...page, conversation, records: page.records.map(({record, ...item}) => ({...item, ...record, content: reference(record.content)})),
           coverage: 'observed-conversation-prefix'}
       }, true),
       binding("machine.execution.start", "Start a granted target from machine.execution.list as independent bounded work. Targets come from configured entries and selected installations within this caller grant. Returns admission, not its answer. Reuse the receipt; do not start again to poll. Use machine.package.start for an unselected prepared export.", {
