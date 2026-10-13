@@ -38,7 +38,8 @@
     "tests/desktop-update.test.ts",
     "tests/runtime-compatibility.test.ts",
     "tests/model-continuation.test.ts",
-    "tests/workflow-authority.test.ts"
+    "tests/workflow-authority.test.ts",
+    "tests/evaluation-bootstrap.test.ts"
   ],
   "cases": [
     {

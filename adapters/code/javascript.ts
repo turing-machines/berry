@@ -53,9 +53,11 @@ export class JavaScript implements CodeRuntime {
 
   #open(): Worker {
     const worker = new Worker(new URL('./worker.ts', import.meta.url), {
-      // This worker needs only native TypeScript support. Explicitly copying
-      // execArgv can include process-only V8 flags from the Node test runner.
-      execArgv: [],
+      // Preserve explicit module preloads, but exclude process-only V8 flags.
+      // Workers must resolve the same captured dependencies as their owner.
+      execArgv: process.execArgv.flatMap((arg, index, args) =>
+        arg === '--import' || arg === '--require' ? [arg, args[index + 1]!]
+        : arg.startsWith('--import=') || arg.startsWith('--require=') ? [arg] : []),
       resourceLimits: { maxOldGenerationSizeMb: 64 },
     })
     this.#worker = worker

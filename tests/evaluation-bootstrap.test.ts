@@ -16,6 +16,7 @@ test('Windows evaluator bootstrap resolves captured Cloud exports without using 
   await writeFile(join(subject, 'package.json'), JSON.stringify({type: 'module'}))
   const bootstrap = join(subject, 'evals/windows/bootstrap.mjs'), bridge = join(subject, 'evals/windows/bridge.ts')
   await writeFile(bootstrap, await readFile(new URL('../evals/windows/bootstrap.mjs', import.meta.url)))
+  await writeFile(join(subject, 'evals/windows/dependencies.mjs'), await readFile(new URL('../evals/windows/dependencies.mjs', import.meta.url)))
   await writeFile(join(client, 'package.json'), JSON.stringify({name: '@berry/cloud-client', type: 'module', exports: {
     '.': {types: './index.d.ts', default: './index.js'}, './machines': {types: './machines.d.ts', default: './machines.js'},
   }}))
@@ -39,6 +40,13 @@ test('Windows evaluator bootstrap resolves captured Cloud exports without using 
   const accepted = run()
   assert.equal(accepted.status, 0, accepted.stderr)
   assert.equal(accepted.stdout, 'captured-client:captured-operation:recorded-dependency')
+  await writeFile(join(subject, 'worker.mjs'), ordinary)
+  await writeFile(bridge, `import {Worker} from 'node:worker_threads';
+    const worker = new Worker(new URL('../../worker.mjs', import.meta.url), {execArgv: process.execArgv});
+    await new Promise((resolve, reject) => {worker.on('error', reject); worker.on('exit', code => code ? reject(Error('Worker failed')) : resolve())})`)
+  const worker = run()
+  assert.equal(worker.status, 0, worker.stderr)
+  assert.equal(worker.stdout, 'captured-client:captured-operation:recorded-dependency')
   await writeFile(bridge, 'import {value} from "@berry/cloud-client/ambient-only"; process.stdout.write(value)')
   const unknown = run()
   assert.notEqual(unknown.status, 0)
