@@ -528,7 +528,7 @@ test('failed and uncertain installation commits cannot publish live bindings; re
     const restoredResources = new Bindings(m.catalog.bindings), restored = (await Installations.open(restoredHistory, restoredResources))
     await restored.bind(compositionLoader(m.catalog, ['model']))
     assert.equal(restored.entries.length, after ? 1 : 0)
-    assert.equal(restoredResources.targets.length, after ? 3 : 1, 'Only an accepted installation publishes its routine and workflow reader')
+    assert.equal(restoredResources.targets.length, after ? 2 : 1, 'Only an accepted installation publishes its routine')
     await restoredHistory.close()
   }
 })

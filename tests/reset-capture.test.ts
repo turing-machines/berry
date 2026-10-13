@@ -11,16 +11,19 @@ import {importBundle} from '../machine/memory/bundle.ts'
 import {isObject} from '../utils/object.ts'
 import {captureBinding, captureSources} from '../evals/fixtures/reset-capture.ts'
 
-test('new native preparations keep Tool interfaces with their reader, while exact predecessor work still runs', async t => {
+test('direct Tool preparations omit reader captures and retain unavailable predecessor evidence', async t => {
   const code = new JavaScript(), load = compositionLoader(new ModelCatalog([]), [captureBinding.id], code)
   const prior = await readFile(new URL('./fixtures/retained-code-interfaces.bundle', import.meta.url))
   const machine = await compose(new MemoryStore(), [captureBinding], 1, {bundle: prior, load})
   t.after(async () => {await machine.close(); await code.close()})
   const original = machine.installations[0]!
-  assert.equal(original.available, true)
+  assert.equal(original.available, false)
   assert.equal(Buffer.compare(await machine.export(), prior), 0, 'Opening preserves exact original History and identities')
-  const root = await machine.prepare(buildComposition(captureSources, 'main'), [captureBinding.id])
+  const root = await machine.prepare(buildComposition(captureSources.map(source => source.path === 'worker.md' ? {...source, content: source.content.slice(0, source.content.indexOf('export default')) + 'export default (input, tools) => tools.read(input)'} : source), 'main', [], [captureBinding.id]), [captureBinding.id])
   assert.notEqual(root, original.root)
+  const explicit = await machine.prepare(buildComposition(captureSources.map(source => source.path === 'worker.md'
+    ? {...source, content: source.content.slice(0, source.content.indexOf('export default')).replace('tools: []', 'tools: [sample.read]')
+      + 'export default (input, tools) => tools.read(input)'} : source), 'main', [], [captureBinding.id]), [captureBinding.id])
   const bundle = importBundle(await machine.export())
   const capture = async (prepared: string) => {
     const installation = machine.installations.find(item => item.root === prepared)!.installation
@@ -35,18 +38,27 @@ test('new native preparations keep Tool interfaces with their reader, while exac
     assert.ok(isObject(value) && Array.isArray(value.routines))
     for (const routine of value.routines) assert.ok(isObject(routine) && !Object.hasOwn(routine, 'codeInterfaces'))
   }
-  for (const prepared of [original.root, root]) {
+  await assert.rejects(async () => machine.invoke(original.root, 'main', 'Old source', {calls: 12, steps: 32, concurrency: 1, deadline: Date.now() + 10000}), /unavailable|no longer supported/i)
+  for (const prepared of [root]) {
     const execution = await machine.invoke(prepared, 'main', 'Original permitted answer',
       {calls: 12, steps: 32, concurrency: 1, deadline: Date.now() + 10000})
     assert.deepEqual(await machine.run(execution), {status: 'completed', content: 'Original permitted answer'})
   }
   const restored = await compose(new MemoryStore(), [captureBinding], 1, {bundle: await machine.export(), load})
   try {
-    assert.ok(restored.installations.every(item => item.available))
+    assert.equal(restored.installations.find(item => item.root === original.root)!.available, false)
+    assert.equal(restored.installations.find(item => item.root === root)!.available, true)
     assert.deepEqual(restored.installations.map(item => item.root), machine.installations.map(item => item.root))
   } finally {await restored.close()}
   const changed = await compose(new MemoryStore(), [{...captureBinding, version: 'different-tool'}], 1,
     {bundle: await machine.export(), load})
-  try {assert.ok(changed.installations.every(item => !item.available), 'Removing duplicate catalogs never admits a changed Tool contract')}
+  try {
+    assert.equal(changed.installations.find(item => item.root === original.root)!.available, false)
+    assert.equal(changed.installations.find(item => item.root === root)!.available, true, 'A new invocation can select the current granted Tool without rebuilding its program')
+    assert.equal(changed.installations.find(item => item.root === explicit)!.available, false, 'An authored dependency still pins its exact contract')
+    const execution = await changed.invoke(root, 'main', 'Current permitted answer',
+      {calls: 12, steps: 32, concurrency: 1, deadline: Date.now() + 10000})
+    assert.deepEqual(await changed.run(execution), {status: 'completed', content: 'Current permitted answer'})
+  }
   finally {await changed.close()}
 })

@@ -45,7 +45,11 @@
     "tests/ui-forward.test.ts",
     "tests/assistant-permissions.test.ts",
     "tests/agent-permissions-live.test.ts",
-    "tests/service-connections.test.ts"
+    "tests/service-connections.test.ts",
+    "tests/reset-capture.test.ts",
+    "tests/installations.test.ts",
+    "tests/composition-imports.test.ts",
+    "tests/native-authoring.test.ts"
   ],
   "cases": [
     {

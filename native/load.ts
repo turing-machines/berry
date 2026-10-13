@@ -234,12 +234,12 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
     const retained = [...captures.values()].filter(value => isObject(value) && value.implementation === 'routine-v1' && value.content === reader.root)
     if (retained.length > 1) throw new UnavailableBinding('Ambiguous retained native construction')
     const ownConnections = selected && Object.fromEntries(source.definition.requirements.filter(name => Object.hasOwn(selected, name)).map(name => [name, selected[name]!]))
-    const { routines, bindings: nativeBindings, interfaces: boundInterfaces, readers: boundReaders, capture } = composeRoutines(management, source.routines, catalog, tools,
+    const { routines, bindings: nativeBindings, interfaces: boundInterfaces, readers: boundReaders, capture, dependencies: requiredBindings } = composeRoutines(management, source.routines, catalog, tools,
       granted, new Map(), scoped, imports, code, {reader, sources: source.sources, interfaces, readers}, environment, retained[0],
       ownConnections && Object.keys(ownConnections).length ? ownConnections : undefined)
     const used = new Set(routines.flatMap(routine => routine.permissions))
-    const bindings = [...tools, ...catalog.bindings].filter(binding => used.has(binding.id))
-    bindings.push(...dependencies.values(), ...nativeBindings)
+    // Grants describe authority. Only authored dependencies pin external versions.
+    const bindings = [...requiredBindings, ...dependencies.values(), ...nativeBindings]
     if (used.has(reader.binding.id)) bindings.push(reader.binding)
     for (const selected of boundInterfaces.values()) for (const dependency of selected) {
       if (bindings.some(binding => binding.id === dependency.target.id)) continue

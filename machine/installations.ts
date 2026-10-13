@@ -159,7 +159,7 @@ function readInstallation(value: Json): Installation {
     if (!entry || !hasKeys(entry, ['name', 'permissions', 'target', ...('conversation' in entry ? ['conversation'] : [])])
       || typeof entry.name !== 'string' || !entry.name || targets.get(entry.target)?.kind !== 'step'
       || entry.conversation !== undefined && (entry.conversation !== true || !targets.get(entry.target)?.port?.input || !targets.get(entry.target)?.port?.output)
-      || !strings(entry.permissions) || entry.permissions.some((id: string) => !targets.has(id))) throw new Error('Invalid installed export')
+      || !strings(entry.permissions) || entry.permissions.some((id: string) => !targets.has(id) && !data.permissions.includes(id))) throw new Error('Invalid installed export')
   }
   return data
 }

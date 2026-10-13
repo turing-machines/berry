@@ -176,7 +176,7 @@ test('code receives granted Tools directly and records no schema-loading calls',
   const restored = loadComposition(read, root, models, [{...foreign, version: 'changed'}, {...spare, version: 'changed'}, local], [local.id, spare.id], javascript, true, new Map(), captured)
   assert.deepEqual(restored.exports, bound.exports, 'An unused granted supplier version cannot invalidate the program')
   assert.deepEqual(restored.captures, bound.captures)
-  const {control, history} = await setup(restored.bindings)
+  const {control, history} = await setup([local, foreign, {...spare, version: 'changed'}, ...restored.bindings])
   try {
     await history.admit(bytes)
     for (const value of restored.captures!) await history.retain(value)
@@ -247,7 +247,7 @@ test('staggered catalog results resume the model once with both original outcome
   const bytes = buildComposition([main({tools: []}, 'Read both observations.')], 'main')
   const decoded = importBundle(bytes)
   const b = loadComposition(ref => decoded.memory.get(ref), decoded.root, f.catalog, [provider], ['model', provider.id], javascript)
-  const {control, history} = await setup(b.bindings)
+  const {control, history} = await setup([provider, ...b.bindings])
   try {
     await history.admit(bytes)
     for (const value of b.captures!) await history.retain(value)
@@ -287,7 +287,7 @@ for (const allowed of [true, false]) test(`nested model receives ready catalog c
   const b = loadComposition(ref => decoded.memory.get(ref), decoded.root, f.catalog, [provider.binding], ['model', 'provider'], javascript)
   // Account readiness after preparation requires no recompile or source update.
   provider.connect()
-  const {control, history} = await setup(b.bindings)
+  const {control, history} = await setup([provider.binding, ...b.bindings])
   try {
     await history.admit(bytes)
     for (const value of b.captures!) await history.retain(value)
@@ -311,7 +311,7 @@ test('a pending model decision restores its exact catalog snapshot after supplie
   const decoded = importBundle(bytes), read = (ref: string) => decoded.memory.get(ref)
   const b = loadComposition(read, decoded.root, f.catalog, [provider.binding], ['model', 'provider'], javascript)
   provider.connect()
-  const first = await setup(b.bindings)
+  const first = await setup([provider.binding, ...b.bindings])
   await first.history.admit(bytes)
   for (const value of b.captures!) await first.history.retain(value)
   const entry = b.exports[0]!, id = await first.control.start(entry.target, 'Task', entry.permissions, {...limits, steps: 80})
@@ -322,7 +322,7 @@ test('a pending model decision restores its exact catalog snapshot after supplie
   provider.disconnectCatalog()
   const restored = loadComposition(read, decoded.root, f.catalog, [provider.binding], ['model', 'provider'], javascript,
     true, new Map(), new Map(b.captures!.map(value => [address(value), value])))
-  const reopened = await setup(restored.bindings, new MemoryStore(records))
+  const reopened = await setup([provider.binding, ...restored.bindings], new MemoryStore(records))
   try {
     assert.deepEqual(await reopened.control.run(id), {status: 'completed', content: 'Completed once'})
     assert.equal(provider.effects, 1)
@@ -343,7 +343,7 @@ test('an existing code workflow selects a newly connected operation and replays 
   const captures = new Map(original.captures!.map(value => [address(value), value]))
   const restored = loadComposition(read, decoded.root, catalog, [provider.binding], ['provider'], javascript, true, new Map(), captures)
   assert.deepEqual(restored.captures, original.captures, 'Connection metadata does not replace the accepted workflow')
-  const {control, history} = await setup(restored.bindings)
+  const {control, history} = await setup([provider.binding, ...restored.bindings])
   try {
     await history.admit(bytes)
     for (const value of restored.captures!) await history.retain(value)

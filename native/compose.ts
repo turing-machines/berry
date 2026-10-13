@@ -38,7 +38,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
   imports: ReadonlyMap<string, ImportedBinding> = new Map(), code?: CodeRuntime,
   content?: Readonly<{ reader: Content; sources: ReadonlyMap<string, CompiledSource>; interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string> }>,
   environment: ReadonlyMap<string, string> = new Map(), captured?: Json, connections?: InstallationConnections): Readonly<{
-    routines: readonly BoundRoutine[]; bindings: readonly Binding[]; interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string>; capture: Json
+    routines: readonly BoundRoutine[]; bindings: readonly Binding[]; interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string>; capture: Json; dependencies: readonly Binding[]
   }> {
   management = contextManagement(management)
   if (!definitions.length && !content) throw new Error('Composition requires at least one routine')
@@ -408,5 +408,6 @@ export function composeRoutines(management: ContextManagement, definitions: read
       ? 'Installed resource is unavailable or changed: ' + changed.id
       : 'Retained native construction is unavailable or changed')
   }
-  return Object.freeze({ routines: Object.freeze(admitted), bindings: Object.freeze([...admitted.map(routine => routine.binding), ...operations.values()]), interfaces, readers, capture: composition })
+  return Object.freeze({ routines: Object.freeze(admitted), bindings: Object.freeze([...admitted.map(routine => routine.binding), ...operations.values()]), interfaces, readers, capture: composition,
+    dependencies: Object.freeze(external.filter(binding => composition.tools.some(target => target.id === binding.id))) })
 }
