@@ -86,6 +86,7 @@ test('idle conversations retain context across text, media, a Tool call and anot
   const id = await control.start('main', undefined, f.main.permissions, limits)
   try {
     await control.pump()
+    await until(control, () => control.view(id).waitingInput)
     const waiting = control.revision
     for (let i = 0; i < 4; i++) await control.pump()
     assert.equal(control.revision, waiting)

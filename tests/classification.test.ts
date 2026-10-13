@@ -141,7 +141,7 @@ test('classification decodes its declared output after restart without repeating
   const first = await setup(bindings)
   const id = await first.control.start(routine.binding.id, undefined, routine.permissions, limits)
   await first.control.pump()
-  for (let i = 0; i < 20 && !first.control.view(id).calls[0]?.outcome; i++) await flush()
+  for (let i = 0; i < 20 && !first.control.view(id).calls[0]?.outcome; i++) {await first.control.pump(); await flush()}
   assert.equal(first.control.view(id).calls[0]?.outcome?.status, 'completed')
   const prepared = (await modelRequest(first.history, first.control.view(id).calls[0]!.args!)) as { state: Record<string, Json> }
   assert.equal(Object.hasOwn(prepared.state, 'input'), false)

@@ -84,7 +84,7 @@ export class Endpoint {
         let outcome = null
         try {
           const view = this.#machine.inspect(executionId)
-          outcome = view.outcome
+          outcome = view.outcome ? await this.#machine.outcome(view.outcome) : null
           if (!outcome) {
             const remaining = view.limits.deadline - this.#clock.now()
             if (remaining <= 0) throw new Error('Execution deadline reached before an outcome was observed')

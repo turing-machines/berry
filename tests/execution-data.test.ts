@@ -1,3 +1,5 @@
+import {outcomeReference, type Outcome} from '../machine/control/call.ts'
+import {address as contentAddress} from '../machine/memory/value.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ExecutionData } from '../composition/execution-data.ts'
@@ -34,15 +36,15 @@ test('selecting the input of a caller started without one names the conversation
 test('the bare calls list selects identities, and an index selects one recorded result', async () => {
   const checkpoint = {status: 'failed', content: {reason: 'Call allowance exhausted before inference', position: 'verify', input: {goal: 'g'}}}
   const conversation = {id: 'root/execution/1', parentCallId: null, input: null, position: undefined, target: {id: 'conv', version: 1}, calls: [
-    {id: 'root/call/2/0', args: 'sha256:a', outcome: {status: 'completed', content: 'text'}, target: {definition: {name: 'generate'}}},
-    {id: 'root/call/3/0', args: 'sha256:b', outcome: checkpoint, childId: 'root/call/3/0/execution', target: {definition: {name: 'develop'}}},
+    {id: 'root/call/2/0', args: 'sha256:a', outcome: outcomeReference({status: 'completed', content: 'text'}), target: {definition: {name: 'generate'}}},
+    {id: 'root/call/3/0', args: 'sha256:b', outcome: outcomeReference(checkpoint as Outcome), childId: 'root/call/3/0/execution', target: {definition: {name: 'develop'}}},
     {id: 'root/call/5/0', args: null, outcome: undefined, dispatched: true, target: {definition: {name: 'resume'}}},
   ]} as unknown as ExecutionView
   const child = {id: 'root/call/5/0/execution', parentCallId: 'root/call/5/0', input: 'sha256:in', position: undefined, target: {id: 'resume', version: 1},
     calls: [{id: 'root/call/6/0', args: null, outcome: undefined, dispatched: false, target: {definition: {name: "machine.context.read"}}}]} as unknown as ExecutionView
   const data = new ExecutionData({
     atCall: async id => id === 'root/call/5/0' ? conversation : id === 'root/call/6/0' ? child : (() => { throw new Error('unknown call ' + id) })(),
-    value: async address => ({'sha256:in': {call: 'root/call/3/0'}, 'sha256:b': {goal: 'g'}} as Record<string, Json>)[address] ?? (() => { throw new Error('unknown ' + address) })(),
+    value: async address => ({[contentAddress(checkpoint)]: checkpoint, 'sha256:in': {call: 'root/call/3/0'}, 'sha256:b': {goal: 'g'}} as Record<string, Json>)[address] ?? (() => { throw new Error('unknown ' + address) })(),
   })
   const list = await data.select('root/call/6/0', ['$.parent.calls']) as {values: Record<string, {id: string; name: string; status: string}[]>}
   assert.deepEqual(list.values['$.parent.calls'], [

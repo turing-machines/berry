@@ -230,7 +230,7 @@ test('one Control composition retains capture before separately granted catalog 
   const vault = {version: 'controlled-custody', use: async () => ({value: 'controlled-key', version: 'controlled-revision'})}
   const client = new ModelServerClient({url: 'http://127.0.0.1:9901', secret: 'ASR'}, vault, 'controlled-revision', async (url, options) => {
     if (String(url).endsWith('/v1/models')) return Response.json({models: [{id: 'speech', revision: 'v1', ready: true, operations: [{name: 'transcription'}]}]})
-    const saved = machine.view(id).calls.find(item => item.target?.id === 'independent.capture')!.outcome!
+    const saved = (await machine.details(id)).calls.find(item => item.target?.id === 'independent.capture')!.outcome!
     assert.equal(saved.status, 'completed', 'Capture acknowledgement precedes ASR dispatch')
     assert.deepEqual(await machine.value(address(saved)), saved, 'Exact capture evidence precedes ASR')
     dispatched++; received = JSON.parse(String(options?.body))
@@ -252,7 +252,7 @@ test('one Control composition retains capture before separately granted catalog 
   t.after(async () => {await machine.close(); await owner.close(); client.close()})
   id = await machine.start('main', undefined, ['independent.capture', model.id], limits)
   const outcome = await machine.run(id)
-  assert.equal(outcome.status, 'completed')
+  assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
   const retained = (await machine.details(id)).calls.find(item => item.target?.id === 'independent.capture')!.outcome!.content as AudioCaptureResult
   assert.match(JSON.stringify(outcome), /Controlled audio transcript/)
   assert.deepEqual(received, {model: 'speech', revision: 'v1', operation: 'transcription', input: {pcm16: retained.segment!.pcm16}})

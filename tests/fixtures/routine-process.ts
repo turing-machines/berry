@@ -33,6 +33,7 @@ try {
     const end = Date.now() + 5_000
     while (!control.view(id).calls[0]?.outcome) {
       if (Date.now() > end) throw new Error('HTTP witness timed out')
+      await control.pump()
       await setTimeout(5)
     }
     console.log(JSON.stringify({ id, revision: history.revision }))

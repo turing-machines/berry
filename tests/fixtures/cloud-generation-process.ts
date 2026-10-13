@@ -26,7 +26,7 @@ try {
       await delay(5)
     }
   } else await machine.run(id)
-  const view = machine.inspect(id), call = view.calls[0]!
+  const view = await machine.details(id), call = view.calls[0]!
   const prepared = await readRequest(await machine.value(call.args!), {get: ref => machine.value(ref)})
   process.send({id, machineId: machine.id, view, prepared, unresolved: machine.unresolvedCalls.length})
   if (mode === 'start') await new Promise(() => {})

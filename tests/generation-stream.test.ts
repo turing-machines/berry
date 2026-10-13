@@ -67,6 +67,7 @@ async function fixture(t: TestContext, tools: readonly Binding[] = [], catalogSo
   t.after(async () => await c.control.close())
   const id = await c.control.start('stream-test', 'Hello', routines[0]!.permissions, {...limits, deadline: 1000000})
   await c.control.pump()
+  for (let count = 0; !c.control.view(id).calls.length && count < 100; count++) {await c.control.pump(); await flush()}
   const callId = c.control.view(id).calls[0]!.id
   const request = () => pending.length ? Promise.resolve(pending.shift()!) : new Promise<Request>(resolve => receivers.push(resolve))
   const event = (response: ServerResponse, value: Json) => {

@@ -112,7 +112,9 @@ test('invalid descriptors, collisions and corrupt resource content fail before p
   assert.deepEqual(machine.targets, targets)
   const archive = JSON.parse(Buffer.from(bytes).toString())
   const ref = definition.resources![0]!.blob.$ref
-  archive.values[archive.values.findIndex((value: Json) => address(value) === ref)] = 'AQID'
+  const entry = archive.values.find((value: {ref: string}) => value.ref === ref)
+  assert.ok(entry?.blocks.length, 'The original resource must have a retained physical page')
+  entry.blocks[0] = {kind: 'value', value: 'AQID'}
   await assert.rejects(machine.prepare(Buffer.from(JSON.stringify(archive)), []))
   assert.equal(machine.revision, before)
 })
