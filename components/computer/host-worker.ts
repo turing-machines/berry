@@ -33,7 +33,8 @@ if (process.platform === 'win32') {
 environment.PATH = dirname(process.execPath) + delimiter + (environment.PATH ?? environment.Path ?? '')
   + delimiter + join(homedir(), '.local', 'bin')
 const lifetime = new AbortController(), handles = new Map<string, ProcessHandle>()
-let computer: LocalComputerResource | undefined, configured: string | undefined, active = 0
+let computer: LocalComputerResource | undefined, configured: string | undefined
+const requests = new Set<Promise<void>>()
 async function ownerDirectory(scope: Json | undefined): Promise<string> {
   if (typeof scope !== 'string' || !/^[a-f0-9]{64}$/.test(scope)) throw new Error('An exact machine process scope is required')
   const home = await realpath(homedir())
@@ -119,9 +120,15 @@ function disconnect(code: number) {
   exiting = true; lifetime.abort(); process.stdin.destroy()
   // Transport loss is not process cleanup. Original native owners retain their
   // finite deadlines and can only be attached/stopped by subsequent recovery.
-  setTimeout(() => process.exit(code), 1000)
+  // Join admitted callbacks and pending output. The deadline bounds an
+  // uncooperative operation; an idle helper has no reason to wait a full second.
+  const deadline = setTimeout(() => process.exit(code), 1000)
+  void Promise.allSettled([...requests]).then(() => output.catch(() => {})).finally(() => {
+    clearTimeout(deadline); process.exit(code)
+  })
 }
 function respond(value: unknown) {
+  if (exiting) return
   const bytes = JSON.stringify(value) + '\n'
   const size = Buffer.byteLength(bytes)
   if (size > 4 * 1048576 || queued + size > 8 * 1048576) {disconnect(1); return}
@@ -141,11 +148,11 @@ process.stdin.on('data', (chunk: Buffer) => {
     let frame: {id: number; value: Json}
     try {
       frame = JSON.parse(line) as typeof frame
-      if (!Number.isSafeInteger(frame.id) || active >= 32 || lifetime.signal.aborted) throw new Error('Host capacity refused')
+      if (!Number.isSafeInteger(frame.id) || requests.size >= 32 || lifetime.signal.aborted) throw new Error('Host capacity refused')
     } catch {disconnect(1); return}
-    active++
-    void execute(frame.value).then(value => respond({id: frame.id, value}), error => respond({id: frame.id,
-      error: error instanceof Error ? error.message : 'Host operation failed'})).finally(() => active--)
+    const request = execute(frame.value).then(value => respond({id: frame.id, value}), error => respond({id: frame.id,
+      error: error instanceof Error ? error.message : 'Host operation failed'})).finally(() => requests.delete(request))
+    requests.add(request)
   }
 })
 process.stdin.once('end', () => disconnect(0))

@@ -40,6 +40,9 @@ export class HostComputerResource extends ProcessResource {
   readonly description = 'Execution uses the selected host account and is not an OS sandbox.'
   readonly #bridge: HostBridge
   readonly #endpoint: HostEndpoint
+  readonly #directory: string
+  readonly #route: OwnerRoute
+  #retaining: Promise<void> | undefined
   get location() {return this.#endpoint}
   readonly #handles = new Set<HostProcess>()
   override get interfaces() {return Object.freeze([
@@ -49,10 +52,12 @@ export class HostComputerResource extends ProcessResource {
     {name: 'berry.workspace.text', version: 1},
     {name: 'berry.process.ordered-output', version: 1},
   ])}
-  private constructor(component: string, endpoint: HostEndpoint, bridge: HostBridge, configuration: Readonly<{version: string; platform: string}>, runtime: string) {
+  private constructor(component: string, endpoint: HostEndpoint, bridge: HostBridge, configuration: Readonly<{version: string; platform: string}>, runtime: string,
+    directory: string, route: OwnerRoute) {
     super(component, 'host-computer', address({endpoint, version: configuration.version}),
       address({implementation: 'host-computer-v1', endpoint, native: configuration.version}))
     this.#bridge = bridge
+    this.#directory = directory; this.#route = immutable(route)
     this.platform = configuration.platform; this.runtime = runtime; this.#endpoint = endpoint
   }
   static async open(component: string, endpoint: HostEndpoint, directory: string, workspace: string, signal: AbortSignal) {
@@ -61,20 +66,8 @@ export class HostComputerResource extends ProcessResource {
       const information = await bridge.request<HostInformation>({action: 'info'}, signal)
       const scope = address({directory: resolve(directory), endpoint}).slice(7)
       const configuration = await bridge.request<{version: string; platform: string; directory: string}>({action: 'configure', component, scope, workspace}, signal)
-      // Retain only the original native owner's address, before any process can
-      // start. Reset must still reach it after a component is removed or disabled.
-      // Process state and termination evidence remain in ProcessOwners alone.
-      await mkdir(directory, {recursive: true, mode: 0o700})
-      await routeDirectory(directory)
-      const file = join(directory, scope + '.json'), route: OwnerRoute = {endpoint, scope, directory: configuration.directory}
-      const existing = await readdir(directory)
-      if (!existing.includes(scope + '.json') && existing.length >= 64) throw new Error('Host process route capacity reached')
-      try {await writeFile(file, JSON.stringify(route), {flag: 'wx', mode: 0o600, flush: true})}
-      catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-        if (address(ownerRoute(await ownerRead(file))) !== address(route)) throw new Error('The original native process owner location changed')
-      }
-      return new HostComputerResource(component, endpoint, bridge, configuration, information.node)
+      return new HostComputerResource(component, endpoint, bridge, configuration, information.node,
+        directory, {endpoint, scope, directory: configuration.directory})
     } catch (error) {await bridge.close(); throw error}
   }
   static async erase(directory: string): Promise<void> {
@@ -116,7 +109,24 @@ export class HostComputerResource extends ProcessResource {
     return this.#open(id, {action: 'own', call: id, launch: captured, environment: selected} as Json, signal)
   }
   attach(id: string): Promise<ProcessHandle> {return this.#open(id, {action: 'attach', call: id}, AbortSignal.timeout(35000))}
+  async #retain(): Promise<void> {
+    const directory = this.#directory, route = this.#route, name = route.scope + '.json'
+    // Discovery and filesystem access own no durable process. Retain the exact
+    // cleanup route immediately before acquiring a process, and join that write
+    // before dispatch. Reset still reaches removed/disabled original owners.
+    await mkdir(directory, {recursive: true, mode: 0o700})
+    await routeDirectory(directory)
+    const existing = await readdir(directory), file = join(directory, name)
+    if (!existing.includes(name) && existing.length >= 64) throw new Error('Host process route capacity reached')
+    try {await writeFile(file, JSON.stringify(route), {flag: 'wx', mode: 0o600, flush: true})}
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      if (address(ownerRoute(await ownerRead(file))) !== address(route)) throw new Error('The original native process owner location changed')
+    }
+  }
   async #open(id: string, request: Json, signal: AbortSignal): Promise<ProcessHandle> {
+    await (this.#retaining ??= this.#retain())
+    signal.throwIfAborted()
     const value = await this.#bridge.request<{context: {cwd: string; deadline: number | null} | null}>(request, signal, 35000)
     const handle = new HostProcess(this.#bridge, id, value.context ?? undefined)
     this.#handles.add(handle)
