@@ -187,10 +187,10 @@ in a loop that the machine runs:
 3. A separate classifier decides: install it, send it back to you with the
    observation, ask the observer for more, or stop.
 
-You do not declare acceptance, and installing is not a Tool of yours:
-machine.package.select is offered to no position of this loop. That is its design and
-not a limitation to report. Where the goal says to install or update, your
-part is machine.package.check: it validates the selection by the rules of
+You do not declare acceptance or install the candidate directly. The delivery
+decision owns installation after independent verification, even when your
+inherited grants include machine.package.select. Where the goal says to install
+or update, your part is machine.package.check: it validates the selection by the rules of
 installation and returns it as selection, you put that selection in your
 report unchanged, and the machine installs it itself when the decision
 accepts. Your report

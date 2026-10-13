@@ -5,11 +5,11 @@ import {HostingPeer} from '../../tests/fixtures/hosting.ts'
 
 /** Controlled account/ingress peer for the packaged client journey. It is not
  * Auth, CORS security, TLS, Fleet placement or gVisor qualification. */
-export async function hostedAccountPeer() {
+export async function hostedAccountPeer(options: {unavailableFirstRenewal?: boolean} = {}) {
   const accountId = randomUUID(), machineId = randomUUID(), subject = randomUUID(), password = 'controlled-hosted-password', email = 'hosted@example.invalid'
   const hosting = new HostingPeer(accountId), sessions = new Map<string, number>(), enrollments = new Map<string, Record<string, unknown>>()
   const tickets = new Map<string, {session: string; expiresAt: number}>()
-  const observations = {signins: 0, logouts: [] as number[], issuances: [] as {session: number; expiresAt: number}[], errors: [] as string[]}
+  const observations = {signins: 0, unavailableRenewals: 0, logouts: [] as number[], issuances: [] as {session: number; expiresAt: number}[], errors: [] as string[]}
   let route: {url: string; token: string} | undefined, origin = ''
   hosting.handle(new URL('https://fixture.invalid/api/hosted-machines'), 'POST', {id: machineId, profileRevision: hosting.profile!.revision})
   hosting.machines[0]!.hosting.observed = {phase: 'running', expiresAt: new Date(Date.now() + 3_600_000).toISOString()}
@@ -21,6 +21,11 @@ export async function hostedAccountPeer() {
       const ticket = tickets.get(authorization)
       if (!route || !ticket || !sessions.has(ticket.session) || Date.now() >= ticket.expiresAt) {res.writeHead(403, {'content-type': 'application/json'}).end('{"error":"Hosted access ended"}'); return}
       const bytes = Buffer.concat(await Array.fromAsync(req))
+      if (options.unavailableFirstRenewal && !observations.unavailableRenewals && req.method === 'POST'
+        && url.pathname.endsWith('/resources/account') && JSON.parse(bytes.toString()).action === 'machine-access') {
+        observations.unavailableRenewals++
+        res.writeHead(503, {'content-type': 'application/json'}).end('{"error":"Initial runtime is reopening"}'); return
+      }
       const response = await fetch(route.url + url.pathname.slice(('/api/machines/' + machineId).length) + url.search,
         {method: req.method!, redirect: 'error', headers: {authorization: 'Bearer ' + route.token, 'content-type': 'application/json'},
           ...(bytes.length ? {body: bytes} : {}), signal: AbortSignal.timeout(15_000)})

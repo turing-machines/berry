@@ -273,6 +273,14 @@ export class Client extends ObservableState<Snapshot> {
       }
       const instances = await this.#api.instances(signal)
       signal.throwIfAborted()
+      // First account discovery can finish after the empty shell connects. Join
+      // the server's existing Home; observation never creates a conversation or
+      // replaces selected work, a draft, or an explicitly addressed view.
+      if (this.#viewId === 'main' && !this.#expected && !this.#selected && !this.#conversation && !this.#work
+        && info.home?.instanceId && instances.some(instance => instance.id === info.home!.instanceId && instance.available)) {
+        await this.connect()
+        return
+      }
       this.publish({agents: info.agents, pending: info.pending ?? [], instances, entry: info.entry, home: info.home, resources: info.resources ?? []})
       const selected = this.#work ? await this.#api.workspace(this.#work,signal) : instances.find(item => item.id === this.state.instanceId)
       if(this.#work)this.publish({work:selected})

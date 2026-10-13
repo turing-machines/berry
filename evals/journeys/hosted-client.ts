@@ -16,6 +16,7 @@ export default async function run(session: DesktopSession, input: {email: string
   }
   const openHosted = async () => {
     await account()
+    await page.getByRole('button', {name: 'Developer settings', exact: true}).click()
     await page.getByRole('button', {name: 'Manage machines', exact: true}).click()
     await page.getByRole('button', {name: 'View machine status', exact: true}).click()
     await page.getByRole('button', {name: 'Open machine', exact: true}).click()

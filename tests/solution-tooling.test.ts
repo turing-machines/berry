@@ -46,7 +46,7 @@ export default class Solution extends Component {
       definition: {name: 'solution.run', description: 'Invoke the packaged solution helper', input: {type: 'object', properties: {value: {type: 'string'}}, required: ['value'], additionalProperties: false}},
       metering: {descriptor: {currency: 'USD', source: 'Controlled solution tariff, no real charge', observed_at: '2026-10-09', rates: {jobs: '0.1'}},
         estimate: () => ({jobs: '1'}), measure: result => {
-          const receipt = JSON.parse(result.content.parts[0].text).result.structuredContent;
+          const receipt = JSON.parse(result.content.parts[0].text);
           return {quantities: {jobs: receipt.units}, evidence: receipt};
         }},
       execute: async (input, call) => {

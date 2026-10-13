@@ -44,6 +44,7 @@ Record the effect exactly once, then hand the task over.
 `), parseRoutine(`---
 name: reviewer
 description: Finish the handed-over task.
+permissions: []
 model:
   select:
     operation: generation
@@ -78,7 +79,7 @@ try {
   const until = Date.now() + 20000
   if (mode === 'start') {
     while (!(await machine.read(id)).records.some(r => r.content === 'Already visible.')) {
-      if (Date.now() > until) throw new Error('Partial stream was not retained')
+      if (machine.inspect(id).outcome || Date.now() > until) throw new Error('Partial stream was not retained: ' + JSON.stringify(machine.executions.map(execution => ({id: execution.id, outcome: execution.outcome, calls: execution.calls.map(call => ({name: call.target?.definition.name, outcome: call.outcome}))}))))
       await delay(5)
     }
     await machine.send(id, {id: 'follow-up', content: 'Keep this queued input'})

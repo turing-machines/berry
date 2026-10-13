@@ -406,8 +406,10 @@ export function checkAssembly(machine: Machine, assembly: Assembly): void {
     check(execution.target)
     const installed = machine.installations.find(item => item.installation.bindings.some(target =>
       target.id === execution.target.id && address(target) === address(execution.target)))?.installation
-    const permitted = installed ? new Set(installed.bindings.map(target => target.id)) : granted
-    checkPermissions(execution.permissions, permitted, targets)
+    // Captured dependencies pin implementations; accepted dynamic grants do not.
+    // A missing optional Tool refuses its call without blocking unrelated work.
+    const permitted = installed ? new Set([...installed.permissions, ...installed.bindings.map(target => target.id)]) : granted
+    checkPermissions(execution.permissions, permitted, installed ? undefined : targets)
     for (const call of execution.calls) if (!call.outcome && call.target) check(call.target)
   }
 }

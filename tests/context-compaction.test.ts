@@ -93,7 +93,7 @@ test('usage threshold summarizes only the newly excluded prefix, preserves a suf
     assert.deepEqual(state.context.turns.map((turn: any) => turn.results[0].outcome.content), ['alpha', 'beta', 'gamma'])
     assert.equal(state.context.selection.start, 2)
     assert.equal(control.view(id).calls.length, 9)
-    for (const child of control.executions.filter(execution => execution.parentCallId)) assert.deepEqual(child.permissions, ['model'])
+    for (const child of control.executions.filter(execution => execution.parentCallId)) assert.deepEqual(child.permissions, ['echo', 'model'])
   } finally { await control.close() }
 })
 
