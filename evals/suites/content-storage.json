@@ -39,7 +39,21 @@
     "tests/runtime-compatibility.test.ts",
     "tests/model-continuation.test.ts",
     "tests/workflow-authority.test.ts",
-    "tests/evaluation-bootstrap.test.ts"
+    "tests/evaluation-bootstrap.test.ts",
+    "tests/service-connections.test.ts",
+    "tests/audio-capture.test.ts",
+    "tests/classification.test.ts",
+    "tests/cloud-generation-recovery.test.ts",
+    "tests/conversation.test.ts",
+    "tests/execution-data.test.ts",
+    "tests/generation-stream.test.ts",
+    "tests/javascript.test.ts",
+    "tests/routine-http.test.ts",
+    "tests/resources.test.ts",
+    "tests/gen-ui-continuation.test.ts",
+    "tests/ui-input.test.ts",
+    "tests/ui-interaction.test.ts",
+    "tests/input-presentation.test.ts"
   ],
   "cases": [
     {
@@ -62,6 +76,9 @@
     },
     {
       "scenario": "evals/scenarios/client-attachments.ts"
+    },
+    {
+      "scenario": "evals/scenarios/gen-ui-actions.ts"
     }
   ]
 }
