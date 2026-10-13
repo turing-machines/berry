@@ -15,7 +15,8 @@ export default scenario({id: 'cloud-commercial-desktop', version: '1', boundary:
   graders: [{id: 'native-commercial-cycle', version: '1', required: true, async assess(evidence) {
     const result = await evidence.json<{checks: string[]}>('desktop/result')
     const expected = ['provider-keys-absent', 'same-paid-account', 'home-ready-without-setup', 'real-tool-settled',
-      'undo-cancellation', 'cancel-renewal', 'same-home-after-restart', 'balance-retained', 'signout-signin']
+      'undo-cancellation', 'cancel-renewal', 'same-home-after-restart', 'balance-retained', 'signout-signin',
+      'continued-tool-after-restart-and-signin']
     return {status: expected.every(name => result.checks.includes(name)) ? 'pass' : 'fail',
       explanation: 'Actual Windows package with an isolated profile, real public Cloud, original sandbox subscription and no local provider keys. This qualifies the retained commercial journey, not production payments or capacity.',
       evidence: ['desktop/result']}

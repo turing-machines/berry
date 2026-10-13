@@ -18,6 +18,8 @@ export default scenario({id: 'cloud-commercial-live', version: '1', boundary: 'a
     const password = process.env.BERRY_CLOUD_ACCEPTANCE_PASSWORD, mailKey = process.env.RESEND_API_KEY
     assert.ok(password && (resume || mailKey))
     const checks: string[] = [], requests: {path: string; method: string; status: number}[] = [], errors: string[] = []
+    const refusals: {path: string; status: number; code: string; message: string}[] = []
+    const observations = new Set<Promise<void>>()
     const browser = await chromium.launch({headless: true, channel: 'chromium'})
     context.defer('browser', () => browser.close())
     const profile = await browser.newContext({viewport: {width: 1365, height: 1000}}), page = await profile.newPage()
@@ -29,6 +31,15 @@ export default scenario({id: 'cloud-commercial-live', version: '1', boundary: 'a
     page.on('response', response => {
       const path = new URL(response.url()).pathname
       if (path.startsWith('/api/')) requests.push({path, method: response.request().method(), status: response.status()})
+      if (!response.ok() && /^\/api\/machines\/[a-f0-9-]+\//.test(path)) {
+        const observation = response.json().then(value => {
+          const error = value.error
+          if (error && ['authority', 'state', 'capacity', 'invalid', 'absent', 'conflict'].includes(error.code)
+            && typeof error.message === 'string' && error.message.length <= 512)
+            refusals.push({path, status: response.status(), code: error.code, message: error.message})
+        }).catch(() => {}).finally(() => observations.delete(observation))
+        observations.add(observation)
+      }
       const match = path.match(/^\/api\/hosted-machines\/([a-f0-9-]+)\/access$/)
       if (match && response.ok() && !api) {
         connecting = response.json().then(value => {
@@ -61,6 +72,8 @@ export default scenario({id: 'cloud-commercial-live', version: '1', boundary: 'a
     }
     const save = (name: string, value: unknown) => context.evidence.json(name, value)
     context.collect('public-commercial', async () => {
+      await Promise.all(observations)
+      await save('machine-refusals', refusals)
       await save('payment-observation', await Promise.all(page.frames().filter(frame => URL.canParse(frame.url()) && new URL(frame.url()).hostname === 'js.stripe.com').map(async frame => ({text: (await frame.locator('body').innerText({timeout: 2000}).catch(() => '')).slice(0,10000)}))))
       await save('result', {checks, requests, errors, accountId, email, origin, apiOrigin, resumed: !!resume})
       await context.evidence.text('visible', await page.locator('body').innerText({timeout: 5000}))
