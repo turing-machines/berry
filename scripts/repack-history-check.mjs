@@ -25,7 +25,7 @@ if (process.platform !== 'win32') {
       windowsPath(resolve(original)), windowsPath(resolve(output))].map(windowsArgument).join(' ')
     const child = spawn(hostPath(desktop.job), ['120000', desktop.root, command,
       ...(process.env.BERRY_WORKLOAD_ID ? [process.env.BERRY_WORKLOAD_TELEMETRY, process.env.BERRY_WORKLOAD_SESSION] : [])],
-      {stdio: 'inherit', windowsHide: true, timeout: 150000})
+      {stdio: ['pipe', 'inherit', 'inherit'], windowsHide: true, timeout: 150000})
     const code = await new Promise((resolve, reject) => {child.once('error', reject); child.once('exit', resolve)})
     if (code !== 0) throw Error('Native history replacement witness failed: ' + code)
   } finally {await release()}
