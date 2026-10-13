@@ -24,6 +24,7 @@ import {SystemClock} from '../adapters/clock/system.ts'
 import {SecretVault} from './fixtures/secrets.ts'
 import {targetOf} from '../machine/control/step.ts'
 import {readACPConfiguration} from '../components/acp/configuration.ts'
+import {httpMCP} from './fixtures/mcp.ts'
 
 const clock = new SystemClock()
 
@@ -145,7 +146,7 @@ test('FFmpeg refuses a durable-only process supplier before publishing direct la
   assert.equal(launched, 0)
 })
 
-test('MCP requires the process service driver for stdio and keeps HTTP independent of that role', async t => {
+test('MCP requires the stdio driver; HTTP opens during construction and joins once at host readiness', {timeout: 5000}, async t => {
   const f = await fixture(t)
   class DurableProcess extends ProcessResource {
     readonly interfaces = [{name: 'berry.durable-host-process', version: 1}]
@@ -162,10 +163,30 @@ test('MCP requires the process service driver for stdio and keeps HTTP independe
     selection: {package: MCPComponent.package, enabled: true, dependencies: {computer: supplier.id}, configuration: {servers}}}, dependencies)
   f.scope.add([component([{id: 'stdio', transport: 'stdio', command: process.execPath, tools: ['echo']}])])
   await assert.rejects(f.scope.open(), /process service driver/)
-  const http = component([{id: 'remote', transport: 'http', url: 'https://example.invalid/mcp', tools: ['echo']}])
+  const remote = await httpMCP(t), started = Promise.withResolvers<void>(), reply = Promise.withResolvers<void>()
+  t.after(() => reply.resolve())
+  remote.intercept((message, response) => {
+    if (message.method !== 'initialize') return false
+    started.resolve()
+    void reply.promise.then(() => response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({
+      jsonrpc: '2.0', id: message.id, result: {protocolVersion: '2025-11-25', capabilities: {tools: {}}, serverInfo: {name: 'controlled', version: '1'}},
+    })))
+    return true
+  })
+  const http = component([{id: 'remote', transport: 'http', url: remote.url, tools: ['*']}])
   const scope = new ComponentScope([http])
   t.after(() => scope.close())
   await scope.open()
-  assert.equal(scope.get(http).bindings?.length, 2)
-  assert.equal(scope.get(http).resources?.length, 0, 'Observation does not connect to the remote endpoint')
+  const supplied = scope.get(http), binding = supplied.bindings![0]!
+  assert.ok('tool' in binding)
+  await started.promise
+  assert.deepEqual(binding.tool.catalog!.list(), [], 'Construction continues while acquisition is pending')
+  reply.resolve()
+  for (const channel of supplied.channels ?? []) await channel.open?.()
+  assert.equal(supplied.bindings?.length, 2)
+  assert.equal(binding.tool.catalog!.list().length, 3, 'Readiness waits for the original acquisition and catalog')
+  assert.equal(supplied.resources?.length, 1)
+  assert.equal(supplied.resources?.length, 1)
+  assert.equal(remote.observed.initializations, 2, 'One fixture and one component session; no second acquisition at readiness')
+  assert.equal(remote.observed.lists, 2, 'Each session discovers once; resource observation performs no IO')
 })

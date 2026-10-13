@@ -1,6 +1,15 @@
 {
   "description": "Startup and Reset critical path: exact retained configuration and Tool identities, atomic local content, canonical pages, historical UI catalogs and real packaged reset/restart. No model calls.",
   "tests": [
+    "tests/components.test.ts",
+    "tests/component-installations.test.ts",
+    "tests/component-rejection-lifetime.test.ts",
+    "tests/component-process-dependencies.test.ts",
+    "tests/mcp.test.ts",
+    "tests/mcp-lifecycle.test.ts",
+    "tests/mcp-recovery.test.ts",
+    "tests/mcp-tasks.test.ts",
+    "tests/higgsfield.test.ts",
     "machine/history/history.test.ts",
     "machine/memory/json.test.ts",
     "machine/memory/bundle.test.ts",

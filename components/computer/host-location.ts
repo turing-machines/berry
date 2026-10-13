@@ -51,11 +51,13 @@ export async function openHost(endpoint: HostEndpoint, signal: AbortSignal): Pro
   let launch: HostLaunch
   if (endpoint.kind === 'wsl') {
     const {runtime, worker} = helper('linux')
-    const [node, source] = await Promise.all([hostPath(endpoint, runtime, signal), hostPath(endpoint, worker, signal)])
     // No login shell or startup script runs. Only system env and our pinned
     // helper execute; candidate programs remain inert throughout discovery.
+    // Translate both paths inside this one WSL launch, avoiding two additional
+    // Windows-to-WSL process launches just to locate the shipped helper.
     launch = {command: wslExecutable(), args: ['--distribution', endpoint.distribution, '--exec', '/bin/sh', '-c',
-      'exec /usr/bin/env -i HOME="$HOME" USER="$USER" PATH=/usr/local/bin:/usr/bin:/bin "$@"', 'berry-host', node, source], environment: hostEnvironment()}
+      'berry_node=$(/usr/bin/wslpath -a -u "$1") && berry_worker=$(/usr/bin/wslpath -a -u "$2") && exec /usr/bin/env -i HOME="$HOME" USER="$USER" PATH=/usr/local/bin:/usr/bin:/bin "$berry_node" "$berry_worker"',
+      'berry-host', runtime, worker], environment: hostEnvironment()}
   } else {
     const {runtime, worker} = helper('win32'), source = await hostPath(endpoint, worker, signal)
     launch = {command: runtime, args: [source], environment: hostEnvironment()}

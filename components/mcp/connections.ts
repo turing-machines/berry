@@ -163,8 +163,9 @@ export class MCPConnections {
 
   // Component activation and authorization completion prepare connections, not
   // agent inference. Failure remains observable without disabling account UI.
-  async open(): Promise<void> {
-    await Promise.all([...this.#connections.values()].filter(connection => !connection.dynamic).map(async connection => {
+  async open(transport?: MCPConfiguration['transport']): Promise<void> {
+    await Promise.all([...this.#connections.values()].filter(connection => !connection.dynamic
+      && (transport === undefined || connection.configuration.transport === transport)).map(async connection => {
       try {await (await this.#connect(connection)).discover(this.#lifetime.signal); delete connection.error}
       catch (error) {connection.error = error instanceof Error ? error.message : 'MCP connection is unavailable'}
     }))

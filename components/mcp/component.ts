@@ -43,8 +43,13 @@ export class MCPComponent extends Component<ComponentContribution> {
     if (!services && this.#configuration.servers?.some(server => server.transport === 'stdio'))
       throw new Error('MCP stdio requires the process service driver from its Computer dependency')
     const connections = this.#connections = custody ? new MCPConnections({component: this.id, componentVersion: this.#version}, this.#configuration, services, custody, fetch, this.#access, this.#authorization?.clients) : undefined
+    // HTTP has no dependency on the not-yet-assembled Services owner. Acquire
+    // it with the component; stdio still waits for the contributed drivers.
+    const http = connections?.open('http')
     return {bindings: connections ? [connections.scope(this.id + '.gateway', (this.#configuration.servers ?? []).map(server => server.id), true), {id: this.id + '.manage', version: connections.version, tool: connections.tool}] : [],
-      channels: [...(connections ? [connections.channel(this.#host.clock)] : []), ...(this.#authorization ? [this.#authorization.channel] : [])],
+      channels: [...(connections ? [{...connections.channel(this.#host.clock), open: async () => {
+        await Promise.all([http, connections.open('stdio')])
+      }}] : []), ...(this.#authorization ? [this.#authorization.channel] : [])],
       ...(this.#authorization ? {views: [{id: 'authorization', title: 'Resource connections',
         profile: 'oauth-connections-v1', resource: this.#authorization.channel.name}]} : {}),
       get resources() {return connections?.resources ?? []}, ...(connections ? {scope: connections.scope.bind(connections), observe: connections.observe.bind(connections)} : {})}

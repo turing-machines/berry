@@ -47,9 +47,10 @@ export class HiggsfieldComponent extends Component<ComponentContribution> {
   }
   start(): ComponentContribution {
     const connections = this.#connections
+    const opening = connections.open()
     const scope = (id: string, servers: readonly string[]) => higgsfieldJobs(connections.scope(id, servers), this.#clock)
     return {bindings: [scope(this.id + '.mcp', ['higgsfield'])],
-      channels: [{...this.#authorization.channel, open: () => connections.open()}], views: [{id: 'authorization', title: 'Higgsfield account',
+      channels: [{...this.#authorization.channel, open: () => opening}], views: [{id: 'authorization', title: 'Higgsfield account',
         profile: 'oauth-connections-v1', resource: this.#authorization.channel.name}],
       get resources() {return connections.resources}, scope, observe: connections.observe.bind(connections)}
   }
