@@ -11,7 +11,7 @@ import {formatUnavailable} from '../presentation.ts'
 
 const origin = 'https://berry-native.invalid'
 
-export function SiteView({url, name, format, inline=false, onResize, onReady, bridge}: SiteViewProps) {
+export function SiteView({url, name, format, inline=false, onResize, onReady, inert=false, bridge}: SiteViewProps) {
   const nonce = useMemo(randomUUID, [url])
   const document = useMemo(() => nativeDocument(url, nonce), [url, nonce])
   const frame = useRef<WebView>(null), alive = useRef<string | undefined>(nonce)
@@ -23,7 +23,7 @@ export function SiteView({url, name, format, inline=false, onResize, onReady, br
   useEffect(present, [appearance, nonce])
   const unsupported = format === undefined ? undefined : formatUnavailable(format, formats)
   if (unsupported) return <Text accessibilityRole="alert">{unsupported}</Text>
-  return <View style={{flex: 1}}>
+  return <View style={{flex: 1}} pointerEvents={inert ? 'none' : 'auto'} accessibilityElementsHidden={inert} importantForAccessibility={inert ? 'no-hide-descendants' : 'auto'}>
     {!!error && <Text accessibilityRole="alert">{error}</Text>}
     <WebView key={nonce} ref={frame} accessibilityLabel={name} source={{html: document, baseUrl: origin + '/'}}
       originWhitelist={['https://*', 'http://*', 'about:blank']} javaScriptEnabled

@@ -211,13 +211,25 @@ export async function agentPermissionsUI(page: Page, expect: typeof Expect,
   await page.getByRole('button', {name: 'Close activity', exact: true}).click()
   await control('replace')
   await send('Change the card purpose explicitly; retain the earlier publication in history.')
-  const previous = feed.frameLocator('iframe[title="Interface preview"]')
-  await expect(previous.getByText('Create imagery with Higgsfield and show a preview of your NOCTURNE website.', {exact: true})).toBeVisible()
+  // Superseding a card makes the existing document inert without replacing it.
+  // Reload can reconstruct an inert snapshot; the live transition keeps its DOM.
+  await expect(frame).toHaveAttribute('inert', '')
+  await expect(card.getByText('Create imagery with Higgsfield and show a preview of your NOCTURNE website.', {exact: true})).toBeVisible()
+  expect(await page.evaluate(() => (window as any).accessHistoryWitness.frame.isConnected)).toBe(true)
+  const writesBeforeStaleAction=permissionWrites
+  const staleAction=await higgsfield.evaluate(() => new Promise<string>(resolve => {
+    const channel=new MessageChannel()
+    channel.port1.onmessage=event=>{channel.port1.close();resolve(event.data.error ?? 'unexpected acceptance')}
+    parent.postMessage({protocol:'berry.ui/1',command:{operation:'configure_conversation',version:0,permissions:[]}},'*',[channel.port2])
+  }))
+  expect(staleAction).toContain('saved version')
+  expect(permissionWrites).toBe(writesBeforeStaleAction)
   const updated = feed.frameLocator('iframe[title="Updated Tool access"]')
   await expect(updated.getByText('A different purpose explicitly requested by the user.', {exact: true})).toBeVisible()
-  await expect(previous.locator('main')).toHaveAttribute('inert', '')
   await screenshot('retained-card-history.png')
   await page.reload()
+  const previous = feed.frameLocator('iframe[title="Interface preview"]')
+  await expect(previous.locator('main')).toHaveAttribute('inert', '')
   await expect(previous.getByText('Create imagery with Higgsfield and show a preview of your NOCTURNE website.', {exact: true})).toBeVisible()
   await expect(updated.getByText('A different purpose explicitly requested by the user.', {exact: true})).toBeVisible()
   await updated.getByRole('checkbox', {name: 'Higgsfield', exact: true}).uncheck()
