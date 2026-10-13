@@ -99,7 +99,7 @@ function allowed(from: string, to: string): boolean {
     || ['machine/history/state.ts', 'machine/control/clock.ts', 'machine/control/tool-definition.ts', 'machine/control/limits.ts'].includes(to)
   if (from.startsWith('machine/context/')) return to.startsWith('machine/context/')
     || to.startsWith('machine/memory/')
-    || ['machine/models/generation.ts', 'machine/models/constraints.ts', 'machine/models/usage.ts', 'machine/memory/value.ts', 'machine/memory/memory.ts', 'machine/ports/port.ts', 'machine/ports/content.ts'].includes(to)
+    || ['machine/models/generation.ts', 'machine/models/classification.ts', 'machine/models/constraints.ts', 'machine/models/usage.ts', 'machine/memory/value.ts', 'machine/memory/memory.ts', 'machine/ports/port.ts', 'machine/ports/content.ts'].includes(to)
   if (from.startsWith('machine/models/')) return to.startsWith('machine/models/') || to.startsWith('machine/memory/') || [
     'machine/resource.ts', 'machine/audio-attachment.ts', 'machine/money.ts',
     'machine/control/tool.ts', 'machine/control/tool-definition.ts', 'machine/control/step.ts', 'machine/control/bindings.ts',
