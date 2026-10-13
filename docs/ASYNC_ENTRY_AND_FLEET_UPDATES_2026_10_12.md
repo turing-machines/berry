@@ -359,3 +359,26 @@ skipped. The next candidate selects public `f33a2b44`; its branch pin is a test
 input, not a promotion of the qualified channel or a staging deployment. Physical
 host inspection, operational retained authority, bounded durable fleet cohorts
 and migration/deployment gates remain as described above.
+
+The retained-service desktop continuation is now delivered too. Capture
+`650a5778` at private retained-source revision `9c4a3ebf` passes both typechecks,
+architecture, all 225 tests in the twenty-file selection and both actual Windows
+account/smoke journeys. Rebuilt artifact `75b25138` is installed and verified
+running (desktop 22328, runtime 8288). Exactly four owned runtime files differ
+from `5c077bba`; its shell, renderer and captured catalogs are unchanged. All 3,257
+original values, History revision 27146, generation, preparations, installations,
+Targets, configuration, secret observations and exact Usage remain. All five
+original agent entries are available. No source selection, Reset or paid request
+was made. The initial fixture adaptation errors, missing generated fixture input
+and guard refusals remain in the evidence; no clean aggregate attempt is claimed.
+
+Cloud candidate `38323019565` passes both full machine shards (2,387 passes,
+thirteen skips), Cloud checks and exported-account journeys. The hosted image
+then fails because its context omitted the new common UI build owner inputs.
+Public `5d705487` fixes the build closure without adding another packager or
+shipping client build dependencies in the runtime. A further Cloud correction
+places the reviewed declaration at the parent's canonical
+`assemblies/hosted/machine.yaml`; the published command and declaration bytes
+must pass the existing artifact verifier on the disposable runner before staging.
+These candidate corrections still require successful image/physical CI and
+deployment; the installed desktop evidence does not qualify the server rollout.

@@ -106,7 +106,18 @@ export async function conversationFeedJourney(page: Page, expect: typeof Expect,
         return {id: row.dataset.messageId!, top: row.getBoundingClientRect().top}
       })
       const requested = direction * (step % 2 ? 7.5 : 12.5)
-      await page.mouse.wheel(0, requested)
+      if(step%32===0)await save('precision-wheel-progress-'+direction+'-'+wheelSamples.length,{
+        direction,step,samples:wheelSamples.length,
+        page:await page.evaluate(()=>({visibility:document.visibilityState,focused:document.hasFocus()})),
+      })
+      // CDP wheel delivery has no Playwright action timeout. Bound its receipt
+      // separately so an unacknowledged input retains a useful failure witness.
+      let deadline:ReturnType<typeof setTimeout>|undefined
+      try {
+        await Promise.race([page.mouse.wheel(0,requested),new Promise<never>((_,reject)=>{
+          deadline=setTimeout(()=>reject(new Error('Wheel input acknowledgement exceeded 15 seconds')),15000)
+        })])
+      } finally {clearTimeout(deadline)}
       await page.waitForTimeout(35)
       const after = await feed.locator(`[data-message-id="${marker.id}"]`).evaluate(row => row.getBoundingClientRect().top)
       wheelSamples.push({direction, before: marker.top, after, requested})

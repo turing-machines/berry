@@ -164,6 +164,7 @@ export function Surface({api, source, identity, onInstance, onOpen, autoOpen, on
   }
   const unavailable = value ? publicationUnavailable(value.format, formats, api.sameHost) : undefined
   const input=value?.format==='input'
+  const inactive=historical || value?.current===false
   const inline=conversation && (input || value?.format==='json-render' || value?.format==='a2ui')
   // A workspace owns its viewport and close action; documents in history retain
   // intrinsic height and explicit opening. Both use the same mount and outbox.
@@ -171,16 +172,16 @@ export function Surface({api, source, identity, onInstance, onOpen, autoOpen, on
     {!viewport && !inline && !input && !value?.url && <Text style={{color: color.ink, fontWeight: '600'}}>{value?.title ?? 'Published interface'}</Text>}
     {!viewport && !inline && !input && !value?.url && !!value?.fallback && <Text selectable style={{color: color.secondary}}>{value.fallback}</Text>}
     {!inline && !input && value?.instanceId && onInstance && <Button label="Open attached agent instance" icon="chatbubble-ellipses-outline" onPress={() => onInstance(value.instanceId!)} />}
-    {input && value?.current && !inputResponse && !opened && <Button label="Answer question" icon="open-outline" onPress={() => setOpened(true)} />}
+    {input && value?.current && !inactive && !inputResponse && !opened && <Button label="Answer question" icon="open-outline" onPress={() => setOpened(true)} />}
     {value?.inputRequest && <View style={inline?{paddingHorizontal:14,paddingVertical:12,borderRadius:18,borderBottomLeftRadius:5,backgroundColor:color.bubbleIn}:undefined}><InputRequestView request={value.inputRequest} answer={value.inputResponse?.answer}
-      disabled={!opened || !value.current || !outbox || pending.length>0}
+      disabled={!opened || inactive || !outbox || pending.length>0}
       submit={async answer=>{
         try {await bridge({operation:'submit',action:'answer',input:answer,requestId:identity()});setError('')}
         catch(error){setError(error instanceof Error ? error.message : 'Answer delivery is unconfirmed')}
       }} /></View>}
     {value?.interactionRequest && outbox && <View style={inline?{paddingHorizontal:14,paddingVertical:12,borderRadius:18,borderBottomLeftRadius:5,backgroundColor:color.bubbleIn}:undefined}>
       <InteractionView key={source.surface+':'+source.revision+':'+attempt} api={api} request={value.interactionRequest} answer={value.interactionResponse?.answer} draft={dispatch}
-        disabled={!opened || !value.current || !outbox || pending.length>0}
+        disabled={!opened || inactive || !outbox || pending.length>0}
         submit={async answer=>{await bridge({operation:'submit',action:'answer',input:answer,requestId:identity()});setError('')}} />
     </View>}
     {inputResponse && <Text style={{color:color.secondary}}>{!inputResponse.outcome ? 'Delivering answer…'
@@ -188,9 +189,9 @@ export function Surface({api, source, identity, onInstance, onOpen, autoOpen, on
       : inputResponse.outcome.status==='unknown' ? 'Answer delivery is unconfirmed. See Activity.' : 'Answer delivery failed. See Activity.'}</Text>}
     {!!error && <><Notice>{error}</Notice><Button label="Retry interface" onPress={() => setAttempt(value => value + 1)} /></>}
     {!!unavailable && <Text accessibilityRole="alert" style={{color: color.secondary}}>{unavailable}</Text>}
-    {value && !value.current && <>
-      {value.snapshot ? <Preview api={api} spec={value.snapshot.spec} renderer={value.snapshot.renderer} />
-        : !input && inline && <Text selectable style={{color:color.secondary}}>{value.fallback}</Text>}
+    {value && inactive && <>
+      {!value.url && value.snapshot ? <Preview api={api} spec={value.snapshot.spec} renderer={value.snapshot.renderer} />
+        : !value.url && !input && inline && <Text selectable style={{color:color.secondary}}>{value.fallback}</Text>}
       <Text style={{color: color.muted}}>{input ? 'This question is closed.' : 'Saved version · controls are inactive.'}</Text>
     </>}
     {pending.map(item => <View key={item.requestId} style={{gap: 4}}>
@@ -204,8 +205,8 @@ export function Surface({api, source, identity, onInstance, onOpen, autoOpen, on
     {!unavailable && value?.url && !outbox && !error && <Text style={{color: color.secondary}}>Preparing interface…</Text>}
     {/* A document may call its bridge immediately on load. Its scoped durable
         outbox must be ready before executing any of that document's scripts. */}
-    {!unavailable && value?.url && outbox && <View style={viewport?{flex:1,minHeight:0}:{height}}><SiteView url={value.url} name={value.title} format={value.format} initial={value.initial} bridge={bridge} onResize={viewport?undefined:setHeight} onReady={onReady} inline={inline} /></View>}
-    {!unavailable && !viewport && value?.current && !inputResponse && !(inline && opened) && (!input || opened) && <Button label={input ? 'Hide answer controls'
+    {!unavailable && value?.url && outbox && <View style={viewport?{flex:1,minHeight:0}:{height}}><SiteView url={value.url} name={value.title} format={value.format} initial={value.initial} bridge={bridge} onResize={viewport?undefined:setHeight} onReady={onReady} inert={inactive} inline={inline} /></View>}
+    {!unavailable && !viewport && value?.current && !inactive && !inputResponse && !(inline && opened) && (!input || opened) && <Button label={input ? 'Hide answer controls'
       : opened ? 'Close interface' : `Open interface: ${value.title}`} icon={opened ? 'close-outline' : 'open-outline'} onPress={() => setOpened(!opened)} />}
   </View>
 }
