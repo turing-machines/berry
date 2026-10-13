@@ -94,7 +94,15 @@ export async function agentPermissionsUI(page: Page, expect: typeof Expect,
   await expect(card.getByText('Suggested for this task', {exact: false})).toHaveCount(0)
   await expect(card.getByText('Changes apply to this conversation.', {exact: false})).toHaveCount(0)
   const bubble=feed.getByTestId('message-bubble').filter({has:page.locator('.berry-prose')}).first()
-  const frameBox=(await feed.locator('iframe[title="Website Tool access"]').boundingBox())!
+  const cardFrame=feed.locator('iframe[title="Website Tool access"]')
+  // Visible controls can precede the renderer's resize receipt. Measure the
+  // admitted card after that receipt, rather than its initial 180 px placeholder.
+  await expect.poll(async()=>{
+    const box=(await cardFrame.boundingBox())!
+    const height=await card.locator('html').evaluate(node=>Math.max(node.scrollHeight,document.body.scrollHeight))
+    return Math.abs(box.height-height)
+  }).toBeLessThanOrEqual(1)
+  const frameBox=(await cardFrame.boundingBox())!
   const bubbleBox=(await bubble.boundingBox())!
   expect(Math.abs(frameBox.x-bubbleBox.x)).toBeLessThanOrEqual(1)
   expect(frameBox.width).toBeLessThanOrEqual(580)
