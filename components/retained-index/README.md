@@ -1,12 +1,12 @@
 # Berry Retained Index
 
-Optional `berry/retained-index@2` supplies one `RetrievalResource` over an explicit
+Optional `berry/retained-index@3` supplies one `RetrievalResource` over an explicit
 bounded corpus. It uses existing machine Content and component-scoped State;
 there is no extra database, background worker or model connection.
 
 ```yaml
 packages:
-  - package: berry/retained-index@2
+  - package: berry/retained-index@3
     id: index
     config:
       corpus: notes
@@ -17,6 +17,14 @@ The package supplies `index.inspect`, `index.page`, `index.update` and
 machine History or enable agents automatically. Normal component management
 shows the concrete name, description and corpus setting; removing the selection
 removes access while preserving accepted content and execution history.
+
+Version 3 additionally accepts bounded caller-declared `metadata` on passages
+(4096 UTF-8 bytes). Metadata changes retain compatible vectors when text is
+unchanged; pages and results count metadata toward their byte allowance. Metadata
+never grants original-source access. The retained version 2 package preserves
+its original update definition and descriptor until an explicit update. Corpus
+identity and accepted Content/State remain unchanged. See the ordinary
+[conversation publication library](../../bundles/recall/history/README.md).
 
 Populate via `index.update` with the exact version returned by `index.inspect`:
 

@@ -31,8 +31,9 @@ import {readInteractionAnswer, readInteractionRequest, type InteractionRequest} 
 import {terminalControl} from '../../adapters/terminal/control.ts'
 import {terminalAuthentication, authenticationObservation} from './authentication.ts'
 import {isReference, reference, type Reference} from '../../machine/memory/memory.ts'
-import {listNativeSessions, nativeReferenceSchema, readNativeSession, type NativeSessionReference, type NativeSessionPage} from './inventory.ts'
+import {listNativeSessions, readNativeHistory, nativeReferenceSchema, readNativeSession, type NativeSessionReference, type NativeSessionPage} from './inventory.ts'
 import {TranscriptWriter, appendTranscript} from './transcript.ts'
+import {historyReadSchema, readHistoryValue, type HistoryRead} from '../../machine/history-read.ts'
 
 const inherited = ['PATH', 'LANG', 'LC_ALL', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT']
 const cancelled: RequestPermissionResponse = {outcome: {outcome: 'cancelled'}}
@@ -142,25 +143,63 @@ export class ACPResource extends Resource {
           if (typeof held.cursor !== 'string') throw new Error('This discovery page has no continuation')
           cursor = held.cursor
         }
-        if (this.#discovering) throw new Error('Session discovery is already in progress for this source')
-        this.#discovering = true
-        const discovery = this.#discovery = Promise.withResolvers<void>()
-        const signal = AbortSignal.any([call.signal, this.#lifetime.signal, AbortSignal.timeout(60000)]), config = this.#configuration
-        try {
-          const cwd = await this.#computer.directory(config.cwd)
-          const home = this.#execution ? await this.#execution.home(config.home, signal) : await realpath(config.home)
-          if (cwd !== config.cwd || home !== config.home) throw new Error('ACP directory changed')
-          if (this.#execution) await this.#execution.verify(config, signal); else await verifyACPRuntime(config, this.#workspace, signal)
-          const limits = {inputBytes: 65536, bytes: 8 * 1048576}
-          const selected = this.#execution ? await this.#execution.launch(config, cwd, signal, limits)
-            : {launch: {command: config.runtime.candidate.path, args: config.runtime.candidate.args, cwd, timeout: 60000, ...limits, inheritEnvironment: inherited}, environment: [{name: 'HOME', value: config.home}, {name: 'USERPROFILE', value: config.home}]}
-          const process = await this.#computer.own(call.id, {...selected.launch, timeout: 60000}, selected.environment, signal)
-          const page = await listNativeSessions(process, signal, this.component, this.#scope, this.#retain,
+        return this.#readNative(call, this.#configuration.cwd, 8 * 1048576, async (process, signal) => {
+          const page = await listNativeSessions(process, signal, this.component, this.#scope, this.#retain!,
             {...(args.cwd === undefined ? {} : {cwd: args.cwd as string}), ...(cursor === undefined ? {} : {cursor})})
           return this.#inventoryPage(page, args.cwd as string | undefined)
-        } finally {this.#discovering = false; discovery.resolve()}
+        })
       }, recover: (_args, call) => this.#recover(call.id),
     }}
+  }
+  get historyBinding(): Binding {
+    const name = this.component + '.history'
+    return {id: name, version: address({implementation: 'acp-history-v1', resource: this.identity, scope: this.#scope}), tool: {
+      definition: {name, description: 'Capture the original selected native conversation through ACP session/load, or read bounded pages from its returned transcript using transcript and read. Requires this separate history grant. Capture requires an approved original project directory. No conversation instance, prompt, tool access or navigation is created. Coverage describes this replay only; partial/unavailable is not an empty or complete archive.',
+        input: {oneOf: [
+          {type: 'object', properties: {native: nativeReferenceSchema}, required: ['native'], additionalProperties: false},
+          {type: 'object', properties: {native: nativeReferenceSchema, transcript: nativeReferenceSchema, read: historyReadSchema}, required: ['native', 'transcript', 'read'], additionalProperties: false},
+        ]}},
+      execute: async (args, call) => {
+        if (!isObject(args) || !hasKeys(args, ['native'], ['transcript', 'read']) || !this.#retain) throw new Error('History reading requires a captured native reference and retained Content')
+        const selected = args.native as Reference, native = await readNativeSession(selected, call.memory, this.component, this.#scope)
+        if (args.transcript !== undefined || args.read !== undefined) {
+          const transcript = args.transcript as Json
+          if (!isReference(transcript) || !isObject(args.read) || !call.memory) throw new Error('Transcript and read must be supplied together')
+          const receipt = (await this.#state.get('history-captures', transcript.$ref)).value
+          if (!isObject(receipt) || receipt.native !== selected.$ref) throw new Error('Transcript was not captured by this source for the selected native session')
+          const page = await readHistoryValue(call.memory, transcript, args.read as HistoryRead, transcript)
+          call.signal.throwIfAborted()
+          return {isError: false, content: {source: this.component, cwd: native.cwd, ...page}}
+        }
+        const association = await this.#findNative(native, call.signal)
+        if (association.pending) throw new Error('The original native conversation has an operation in progress; no competing replay was opened')
+        return this.#readNative(call, native.cwd, 64 * 1048576, async (process, signal) => {
+          const captured = await readNativeHistory(process, signal, native, selected, call.id, this.#retain!)
+          const receipt = await this.#state.get('history-captures', captured.transcript.$ref)
+          await this.#state.set('history-captures', captured.transcript.$ref, receipt.version, {native: selected.$ref, transcript: captured.transcript}, call.signal)
+          return {isError: false, content: {source: this.component, native: selected, cwd: native.cwd, ...captured}}
+        })
+      }, recover: (_args, call) => this.#recover(call.id),
+    }}
+  }
+  async #readNative<T>(call: Parameters<Tool['execute']>[1], directory: string, bytes: number,
+    read: (process: ProcessHandle, signal: AbortSignal) => Promise<T>): Promise<T> {
+    if (this.#discovering) throw new Error('Native source reading is already in progress')
+    this.#discovering = true
+    const discovery = this.#discovery = Promise.withResolvers<void>()
+    const signal = AbortSignal.any([call.signal, this.#lifetime.signal, AbortSignal.timeout(60000)]), config = this.#configuration
+    try {
+      const project = await computerWorkspaceAccess(this.#computer)?.workspace(directory, signal)
+      const cwd = await (project ?? this.#computer).directory(directory)
+      const home = this.#execution ? await this.#execution.home(config.home, signal) : await realpath(config.home)
+      if (cwd !== directory || home !== config.home) throw new Error('ACP directory changed')
+      if (this.#execution) await this.#execution.verify(config, signal); else await verifyACPRuntime(config, this.#workspace, signal)
+      const limits = {inputBytes: 65536, bytes}
+      const selected = this.#execution ? await this.#execution.launch(config, cwd, signal, limits)
+        : {launch: {command: config.runtime.candidate.path, args: config.runtime.candidate.args, cwd, timeout: 60000, ...limits, inheritEnvironment: inherited}, environment: [{name: 'HOME', value: config.home}, {name: 'USERPROFILE', value: config.home}]}
+      const process = await this.#computer.own(call.id, {...selected.launch, timeout: 60000}, selected.environment, signal)
+      return await read(process, signal)
+    } finally {this.#discovering = false; discovery.resolve()}
   }
   async #inventoryPage(page: NativeSessionPage, cwd: string | undefined): Promise<ToolResult> {
     const items = page.items.slice(0, 32), remaining = page.items.slice(32), more = remaining.length > 0 || !!page.next

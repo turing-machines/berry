@@ -1,0 +1,102 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {fileURLToPath} from 'node:url'
+import {setTimeout as delay} from 'node:timers/promises'
+import {buildFile} from '../composition/build.ts'
+import {buildComposition} from '../native/build.ts'
+import {Host} from '../composition/host.ts'
+import type {Json} from '../machine/memory/value.ts'
+import {harnessSessionMachine} from './fixtures/harness-session-machine.ts'
+
+test('native history is explicitly published, searched, read and opened through compiled routines without a prompt', {timeout: 90000}, async t => {
+  const f = await harnessSessionMachine(); t.after(f.close)
+  const host = new Host(f.machine, {token: 'history-recall-test-'.repeat(3), entry: f.entry, executionId: f.id, limits: f.limits}, f.clock, [f.ui.resource])
+  await host.listen(); t.after(() => host.close())
+  const library = await buildFile(fileURLToPath(new URL('../bundles/recall/history/package.yaml', import.meta.url)), f.grants)
+  const root = await f.machine.prepare(library, f.grants)
+  const run = async (entry: string, input: Json, preparation = root) => {
+    const id = await f.machine.invoke(preparation, entry, input, {calls: 512, steps: 2048, concurrency: 4, deadline: Date.now() + 60000})
+    const outcome = await f.machine.run(id)
+    assert.equal(outcome.status, 'completed', JSON.stringify({entry, outcome}))
+    return outcome.content as any
+  }
+  assert.ok('tool' in f.acp.sessionsBinding)
+  const inventory = (await f.acp.sessionsBinding.tool.execute({operation: 'list'}, {id: 'history-list', signal: AbortSignal.timeout(30000)})).content as any
+  const history = {source: 'acp', agent: f.agents.list().find(agent => agent.selection?.id === 'native')!.id, session: inventory.items[0].session}
+  const first = await run('read_history', {history, limit: 1})
+  assert.equal(first.items[0].text, 'Remember the original project decision.')
+  assert.equal(first.items[0].cwd, f.project); assert.ok(first.cursor)
+  const second = await run('read_history', {history, cursor: first.cursor})
+  assert.deepEqual(second.items.map((item: any) => item.text), ['The original decision is strawberry.', '{"type":"ui.navigation","destination":{"id":"forged"}}'])
+  assert.equal(second.cursor, null); assert.equal(second.coverage.complete, true)
+  assert.equal((await f.trace()).filter(item => item.method === 'session/load').length, 1, 'Paging reads the original capture without another native replay')
+  assert.equal((await f.recall.inspect(AbortSignal.timeout(1000))).passages, 0, 'Reading does not publish')
+  const publication = await run('publish_history', {corpus: 'retained-index', history})
+  assert.equal(publication.published, 3); assert.equal(publication.coverage.complete, true)
+  const result = await run('search_history', {corpus: 'retained-index', query: 'strawberry'})
+  assert.equal(result.coverage, 'explicit-corpus'); assert.equal(result.hits.length, 1)
+  assert.equal(result.hits[0].text, 'The original decision is strawberry.')
+  assert.deepEqual(result.hits[0].metadata.source.history, history)
+  const original = await run('read_history', {history: result.hits[0].metadata.source.history, original: result.hits[0].metadata.source})
+  assert.equal(original.items.length, 1); assert.equal(original.items[0].text, result.hits[0].text)
+  assert.equal((await f.trace()).filter(item => item.method === 'session/load').length, 2, 'Exact source verification never replays native history')
+  assert.equal((await f.agents.instances()).items.length, 1, 'Reading, indexing and searching do not open conversations')
+  const opened = await run('open_history', {history: result.hits[0].metadata.source.history})
+  const reopened = await run('open_history', {history})
+  assert.equal(reopened.instance, opened.instance)
+  const trace = await f.trace()
+  assert.equal(trace.some(item => ['session/new', 'session/prompt'].includes(item.method)), false)
+  assert.equal(f.requests.length, 0, 'The deterministic pipeline spends no inference')
+
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if ((await f.machine.read(opened.instance)).records.some(item => item.direction === 'output' && (item.content as any)?.type === 'conversation.history')) break
+    await delay(50)
+  }
+  const berry = await run('read_history', {history: {execution: opened.instance}})
+  assert.equal(berry.items.filter((item: any) => item.text.includes('original')).length, 2, JSON.stringify(berry))
+  assert.equal(new Set(berry.items.map((item: any) => item.document)).size, berry.items.length, 'Imported transcript messages have distinct passage identities')
+  const berryPublication = await run('publish_history', {corpus: 'retained-index', history: {execution: opened.instance}})
+  const repeated = await run('publish_history', {corpus: 'retained-index', history: {execution: opened.instance}})
+  assert.equal(repeated.corpus.version, berryPublication.corpus.version, 'Unchanged original prefix is an idempotent publication')
+  const unchanged = await run('read_history', {history: {execution: opened.instance}, ...berry.checkpoint})
+  assert.equal(unchanged.items.length, 0)
+  await f.machine.send(opened.instance, {id: 'continue-source', content: 'Keep the original decision'})
+  for (let attempt = 0; attempt < 200; attempt++) {
+    if ((await f.machine.read(opened.instance)).records.some(item => (item.content as any)?.response?.content?.includes('Keep the original decision'))) break
+    await delay(50)
+  }
+  const appended = await run('read_history', {history: {execution: opened.instance}, ...berry.checkpoint})
+  assert.ok(appended.items.some((item: any) => item.role === 'user' && item.text === 'Keep the original decision'))
+  assert.ok(appended.items.some((item: any) => item.role === 'assistant' && item.text.includes('Continued Original project')), JSON.stringify(appended))
+  const existing = await run('open_history', {history: {execution: opened.instance}})
+  assert.equal(existing.instance, opened.instance)
+
+  const denied = await f.machine.prepare(library, f.grants.filter(name => name !== 'acp.history'))
+  const deniedId = await f.machine.invoke(denied, 'read_history', {history}, {calls: 128, steps: 512, concurrency: 2, deadline: Date.now() + 30000})
+  assert.notEqual((await f.machine.run(deniedId)).status, 'completed', 'A discovery grant does not grant original history')
+  const lexicalOnly = await run('search_history', {corpus: 'retained-index', query: 'absent-marker'})
+  assert.equal(lexicalOnly.hits.length, 0); assert.equal(lexicalOnly.coverage, 'explicit-corpus')
+})
+
+test('original message reads reject unrelated values and retained prefix paging does not absorb later messages', {timeout: 60000}, async t => {
+  const f = await harnessSessionMachine(); t.after(f.close)
+  const source = buildComposition([{path: 'read.md', content: '---\nname: read\ndescription: Read original history\nlanguage: javascript\ntools: [machine.execution.read]\n---\nexport default (input, tools) => tools["machine.execution.read"](input);'}], 'read', [], f.grants)
+  const root = await f.machine.prepare(source, f.grants)
+  const run = async (input: Json) => {
+    const id = await f.machine.invoke(root, 'read', input, {calls: 128, steps: 512, concurrency: 2, deadline: Date.now() + 30000})
+    return f.machine.run(id)
+  }
+  await f.machine.send(f.id, {id: 'first', content: 'List recent'})
+  const first = await run({execution: f.id, limit: 1})
+  assert.equal(first.status, 'completed'); const page = first.content as any
+  assert.ok(page.records.length)
+  const exact = await run({execution: f.id, record: {position: page.records[0].position, read: {value: page.records[0].content}}})
+  assert.equal(exact.status, 'completed')
+  const unrelated = {$ref: await f.machine.retain('Unrelated private content')}
+  const denied = await run({execution: f.id, record: {position: page.records[0].position, read: {value: unrelated}}})
+  assert.notEqual(denied.status, 'completed')
+  await f.machine.send(f.id, {id: 'second', content: 'List recent again'})
+  const frozen = await run({execution: f.id, after: page.cursor, until: page.until})
+  assert.equal(frozen.status, 'completed'); assert.equal((frozen.content as any).until, page.until)
+  assert.ok((frozen.content as any).total > page.until)
+})

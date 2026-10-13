@@ -8,14 +8,14 @@ import {Host} from '../../composition/host.ts'
 import type {HostChannel} from '../../server/channel.ts'
 import type {Json} from '../../machine/memory/value.ts'
 
-export default async function run(session: DesktopSession) {
+export default async function run(session: DesktopSession, input?: {history?: boolean}) {
   await session.connectLocal()
   const local = session.api
   const account: HostChannel = {name: 'account', read: async signal => await local.resource('account', signal) as Json,
     send: async (value, signal) => await local.resource('account', signal, value) as Json,
     async *subscribe(signal) {for await (const value of local.observe('account', signal)) yield value as Json}}
   const packaged = await import(pathToFileURL(join(dirname(process.execPath), '../host/adapters/code/javascript.ts')).href)
-  const f = await harnessSessionMachine(new packaged.JavaScript())
+  const f = await harnessSessionMachine(new packaged.JavaScript(), input?.history)
   const token = randomBytes(32).toString('hex'), host = new Host(f.machine, {token, entry: f.entry, executionId: f.id,
     limits: f.limits, clientOrigin: new URL(session.page.url()).origin}, f.clock, [account, f.ui.resource])
   const {page, expect} = session, errors: string[] = []
@@ -27,6 +27,19 @@ export default async function run(session: DesktopSession) {
     await send('List recent')
     await expect(main.getByText('Recent: Original project', {exact: false})).toBeVisible({timeout: 45000})
     assert.equal((await f.trace()).some(item => ['session/new', 'session/load', 'session/prompt'].includes(item.method)), false)
+    if (input?.history) {
+      await send('Make it searchable')
+      await expect(main.getByText('The selected original conversation is searchable.', {exact: true})).toBeVisible({timeout: 45000})
+      assert.equal(f.historyResults.published?.coverage.complete, true)
+      assert.equal(f.historyResults.published?.published, 3)
+      await send('Find the earlier decision')
+      await expect(main.getByText('Verified original: The original decision is strawberry.', {exact: true})).toBeVisible({timeout: 45000})
+      assert.equal(f.historyResults.verified?.items[0].text, f.historyResults.found?.hits[0].text)
+      assert.equal((await f.trace()).filter(item => item.method === 'session/load').length, 1, 'Exact source read reuses the original capture')
+      assert.equal((await f.trace()).some(item => item.method === 'session/prompt'), false)
+      await session.evidence.save('retrieved.png', await page.screenshot(), 'image/png')
+      await session.evidence.json('retrieval', f.historyResults)
+    }
     await send('Open the selected one')
     const dock = page.locator('#workspace-dock').first(), selectedComposer = dock.getByRole('textbox', {name: 'Message', exact: true})
     await expect(dock.getByTestId('conversation-transcript')).toBeVisible({timeout: 45000})
@@ -56,7 +69,8 @@ export default async function run(session: DesktopSession) {
     await session.evidence.save('continued.png', await page.screenshot(), 'image/png')
     await session.evidence.json('native-trace', trace)
     await session.evidence.json('result', {sameInstance: true, imported: true, native: prompts[0].params.sessionId,
-      prompts: prompts.length, created: 0, openings: f.openings.length, errors})
+      prompts: prompts.length, created: 0, openings: f.openings.length, errors,
+      ...(input?.history ? {published: f.historyResults.published.published, verified: f.historyResults.verified.items[0].text === f.historyResults.found.hits[0].text} : {})})
   } finally {
     try {await session.evidence.save('selection-history.bundle', await f.machine.export(), 'application/json'); await session.capture()}
     finally {await session.close(); await host.close(); await f.close()}

@@ -4,3 +4,4 @@ version: "1"
 exports:
   - recent_sessions
   - open_session
+  - read_session

@@ -11,9 +11,14 @@ export async function appendTranscript(writer: TranscriptWriter, update: Session
     const text = content.type === 'text' ? content.text : content.type === 'resource_link' ? `[Native resource: ${content.name}]`
       : content.type === 'resource' ? 'text' in content.resource ? content.resource.text : '[Native attachment]' : `[Native ${content.type}]`
     // Bounded entries keep each retained chunk independently readable.
-    for (let offset = 0; offset < text.length; offset += 16384)
-      await writer.append({role: update.sessionUpdate === 'user_message_chunk' ? 'user' : 'assistant', text: text.slice(offset, offset + 16384),
+    for (let offset = 0; offset < text.length;) {
+      let end = Math.min(offset + 16384, text.length)
+      if (end < text.length && text.charCodeAt(end - 1) >= 0xd800 && text.charCodeAt(end - 1) <= 0xdbff
+        && text.charCodeAt(end) >= 0xdc00 && text.charCodeAt(end) <= 0xdfff) end--
+      await writer.append({role: update.sessionUpdate === 'user_message_chunk' ? 'user' : 'assistant', text: text.slice(offset, end),
         ...(update.messageId ? {nativeId: update.messageId} : {})})
+      offset = end
+    }
   } else if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
     await writer.append({role: 'activity', nativeId: update.toolCallId,
       text: [update.title, update.status].filter(Boolean).join(' — ').slice(0, 4096) || 'Native operation'})

@@ -56,6 +56,11 @@ permissions:
   - openrouter-opus-5.5-stream
   - machine.execution.list
   - machine.execution.inspect
+  - machine.execution.read
+  - retained-index.inspect
+  - retained-index.page
+  - retained-index.update
+  - retained-index.search
   - machine.execution.start
   - machine.agent.open
   - machine.instance.present
@@ -160,6 +165,7 @@ capabilities:
   - web.download
   - machine.execution.list
   - machine.execution.inspect
+  - machine.execution.read
   - machine.execution.start
   - machine.agent.open
   - machine.instance.present
@@ -238,6 +244,8 @@ capabilities:
   - machine.execution.observe
   - computer.inspect_directory
 packages:
+  berry/retained-index:
+    version: "3"
   berry/retained-files:
     version: "2"
   berry/vault:

@@ -61,6 +61,52 @@ async function fixture(t: TestContext, count = 2) {
 }
 type Page = {items: {session: Reference; cwd: string}[]; cursor?: Reference; complete: boolean; supported: boolean}
 
+test('native history captures are inert, scoped, bounded and readable after resource replacement', async t => {
+  const f = await fixture(t), page = (await f.list()).content as Page, native = page.items[0]!.session
+  const result = await tool(f.resource.historyBinding).execute({native}, {id: 'capture-history', signal: signal(), memory: f.memory})
+  assert.equal(result.isError, false)
+  const captured = result.content as {transcript: Reference; coverage: string}
+  assert.equal(captured.coverage, 'complete')
+  const manifest = readTranscript(await f.memory.get(captured.transcript.$ref))
+  const chunk = manifest.chunks[0]!
+  await f.resource.close()
+  const replacement = f.open(), reader = tool(replacement.historyBinding)
+  const original = await reader.execute({native, transcript: captured.transcript, read: {value: chunk, path: [1, 'text'], limit: 8}}, {id: 'page-history', signal: signal(), memory: f.memory})
+  assert.equal(original.isError, false); assert.equal((original.content as {text: string}).text, 'Same ori')
+  const secret = {$ref: await f.history.retain('Unrelated private value')}
+  await assert.rejects(reader.execute({native, transcript: captured.transcript, read: {value: secret}}, {id: 'wrong-value', signal: signal(), memory: f.memory}), /outside this original/)
+  const forged = {$ref: await f.history.retain({...manifest, chunks: [secret]})}
+  await assert.rejects(reader.execute({native, transcript: forged, read: {value: secret}}, {id: 'forged-capture', signal: signal(), memory: f.memory}), /not captured by this source/)
+  await assert.rejects(reader.execute({native: page.items[1]!.session, transcript: captured.transcript, read: {value: chunk}}, {id: 'wrong-session', signal: signal(), memory: f.memory}), /not captured by this source/)
+  assert.equal(f.state.keys('sessions').length, 0, 'Capture creates no native conversation association')
+  const trace = await f.trace()
+  assert.equal(trace.filter(item => item.method === 'session/load').length, 1)
+  assert.equal(trace.some(item => ['session/new', 'session/resume', 'session/prompt'].includes(item.method)), false)
+  assert.ok(trace.filter(item => item.method === 'initialize').every(item => JSON.stringify(item.params.clientCapabilities) === '{}'))
+  await writeFile(join(f.home, 'resume-only'), '')
+  const unsupported = await reader.execute({native}, {id: 'unsupported-history', signal: signal(), memory: f.memory})
+  assert.equal((unsupported.content as {coverage: string}).coverage, 'unavailable')
+})
+
+test('independent history capture preserves Unicode boundaries and partial replay evidence', async t => {
+  const f = await fixture(t), text = 'A'.repeat(16383) + '🫐' + 'B'.repeat(40000)
+  f.entries[0]!.messages = Array.from({length: 6}, (_, i) => ({role: 'assistant', text: i === 0 ? text : 'original-' + i}))
+  await writeFile(join(f.home, 'sessions.json'), JSON.stringify(f.entries))
+  const native = ((await f.list()).content as Page).items[0]!.session
+  const read = async (id: string) => {
+    const result = await tool(f.resource.historyBinding).execute({native}, {id, signal: signal(), memory: f.memory})
+    const transcript = readTranscript(await f.memory.get((result.content as {transcript: Reference}).transcript.$ref))
+    const entries = (await Promise.all(transcript.chunks.map(chunk => f.memory.get(chunk.$ref).then(readTranscriptChunk)))).flat()
+    assert.ok(entries.every(entry => entry.text.isWellFormed()))
+    return {transcript, text: entries.map(entry => entry.text).join('')}
+  }
+  const complete = await read('unicode-history')
+  assert.equal(complete.transcript.coverage, 'complete'); assert.equal(complete.text, text + 'original-1original-2original-3original-4original-5')
+  await writeFile(join(f.home, 'lose-load'), '')
+  const partial = await read('partial-history')
+  assert.equal(partial.transcript.coverage, 'partial'); assert.ok(partial.text.startsWith(text)); assert.ok(!partial.text.endsWith('original-5'))
+})
+
 test('native discovery pages preserve every reference and never create/load/prompt a session or advertise callbacks', async t => {
   const f = await fixture(t, 75), items: Page['items'] = []
   let cursor: Reference | undefined, page: Page, index = 0

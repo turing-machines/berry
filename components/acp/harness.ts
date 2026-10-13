@@ -42,16 +42,18 @@ function configuration(input: Json): HarnessConfiguration {
 }
 
 export class HarnessComponent extends Component<ComponentContribution> {
-  static readonly package: ComponentPackage = {id: 'harness', revision: '9', dependencies: ['computer'], capabilities: ['{id}.prompt', '{id}.session', '{id}.sessions'],
+  static readonly package: ComponentPackage = {id: 'harness', revision: '10', dependencies: ['computer'], capabilities: ['{id}.prompt', '{id}.session', '{id}.sessions', '{id}.history'],
     presentation: {name: 'Installed harness', description: 'Use an existing agent in its original host environment and native account.',
       publisher: 'Berry', version: '1', family: 'harness'}, configuration: harnessConfiguration}
   readonly #host: ComponentHost
   readonly #sessions: boolean
+  readonly #history: boolean
   readonly #computer: Component<ComponentContribution>
   readonly #configuration: HarnessConfiguration
   constructor(host: ComponentHost, installation: ComponentRecord, dependencies: ReadonlyMap<string, Component<ComponentContribution>>) {
     super(installation.id, [...dependencies.values()])
     this.#sessions = !!installation.selection?.package.capabilities.includes('{id}.sessions')
+    this.#history = !!installation.selection?.package.capabilities.includes('{id}.history')
     const computer = dependencies.get('computer')
     if (!computer || !host.workspace || !host.state) throw new Error('Harness access requires a configured Computer, workspace and durable state')
     this.#host = host; this.#computer = computer
@@ -97,10 +99,14 @@ export class HarnessComponent extends Component<ComponentContribution> {
         const {location: _location, bridge: _bridge, ...acp} = config
         const scope = address({location: config.location, principal: config.location.kind === 'local' ? process.getuid?.().toString() ?? host.environment.USERNAME ?? '' : config.location.principal, home: config.home, family: profile.id})
         const resource = new ACPResource(this.id, computer, acp, config.cwd, state, execution, host.clock, host.workspace, content.retain?.bind(content), {scope, sessions: this.#sessions, ...(origin ? {origin} : {})})
-        return {value: {resources: [resource], bindings: [resource.binding, resource.sessionBinding, ...(this.#sessions ? [resource.sessionsBinding] : [])], channels: [resource.terminalChannel]}, close: () => resource.close()}
+        return {value: {resources: [resource], bindings: [resource.binding, resource.sessionBinding, ...(this.#sessions ? [resource.sessionsBinding] : []), ...(this.#history ? [resource.historyBinding] : [])], channels: [resource.terminalChannel]}, close: () => resource.close()}
       }
     }}
   }
+}
+
+export class HarnessV9 extends HarnessComponent {
+  static override readonly package: ComponentPackage = {...HarnessComponent.package, revision: '9', capabilities: ['{id}.prompt', '{id}.session', '{id}.sessions']}
 }
 
 export class HarnessV8 extends HarnessComponent {

@@ -222,6 +222,7 @@ test('public work metadata is observable while its private context and commands 
   assert.doesNotMatch(JSON.stringify(inspection.content), /private task/)
   for (const [tool, args] of [
     ["machine.execution.inspect", {execution: hidden, sequence: 1}],
+    ["machine.execution.read", {execution: hidden}],
     ["machine.execution.send", {execution: hidden, content: 'injected'}],
     ["machine.execution.subscribe", {execution: hidden}],
   ] as const) {
@@ -237,6 +238,7 @@ test('public work metadata is observable while its private context and commands 
   assert.equal((continuedInspection.content as any).access, 'metadata', 'Continuation inherits the original preparation boundary')
   assert.doesNotMatch(JSON.stringify(continuedInspection.content), /private task/)
   assert.equal((await invoke("machine.execution.send", {execution: hidden, instance: true, content: 'injected'})).status, 'failed')
+  assert.equal((await invoke("machine.execution.read", {execution: hidden})).status, 'failed', 'Continuation does not weaken original history access')
 })
 
 test('starting a shared target refuses conflicting selected export grants instead of choosing a preparation by order', async t => {

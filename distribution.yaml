@@ -9,8 +9,10 @@
 - ./components/mcp/package.yaml
 - ./components/acp/package.yaml
 - ./components/acp/releases/v1/package.yaml
+- ./components/acp/releases/v2/package.yaml
 - ./components/acp/harness/package.yaml
 - ./components/acp/harness/v1/package.yaml
+- ./components/acp/harness/v2/package.yaml
 - ./bundles/acp/package.yaml
 - ./bundles/harness-sessions/package.yaml
 - ./components/mail/package.yaml
@@ -25,6 +27,7 @@
 - ./components/anthropic/package.yaml
 - ./components/tei/package.yaml
 - ./components/retained-index/package.yaml
+- ./components/retained-index/v2/package.yaml
 - ./components/openrouter/package.yaml
 - ./components/openai-realtime/package.yaml
 - ./components/gemini-live/package.yaml
@@ -36,6 +39,7 @@
 - ./bundles/recall/publication/package.yaml
 - ./bundles/recall/files/package.yaml
 - ./bundles/recall/results/package.yaml
+- ./bundles/recall/history/package.yaml
 - ./bundles/recall-assistant/package.yaml
 - ./bundles/assistant/package.yaml
 - ./bundles/agent-builder/package.yaml

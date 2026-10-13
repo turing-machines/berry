@@ -31,9 +31,9 @@ export class RetainedIndexResource extends RetrievalResource implements HostChan
   readonly #access: BindingContext
   readonly #corpus: string
   readonly #lifetime = new AbortController()
-  constructor(component: string, access: BindingContext, corpus: string, clock: Clock = new SystemClock()) {
+  constructor(component: string, access: BindingContext, corpus: string, clock: Clock = new SystemClock(), metadata = true) {
     // This is the original access-scope recipe, not the current Tool revision.
-    super(component, address({implementation: 'berry.retained-index/1', machine: access.machineId, component, corpus}))
+    super(component, address({implementation: 'berry.retained-index/1', machine: access.machineId, component, corpus}), metadata)
     if (!access.content.retain) throw new Error('Retained index requires ordinary Content retention')
     this.#access = access; this.#corpus = corpus; this.#clock = clock; this.name = RetainedIndexResource.channelName(component)
   }
@@ -126,7 +126,7 @@ export class RetainedIndexResource extends RetrievalResource implements HostChan
       throw new RetrievalRefusal('Page requires a valid ordinal and limit between 1 and 64')
     const items: CorpusPage['items'][number][] = []; let size = 0, next = after
     for (const row of loaded.rows.slice(after, after + limit)) {
-      const length = bytes(row.passage.text)
+      const length = bytes(row.passage.text) + (row.passage.metadata ? bytes(JSON.stringify(row.passage.metadata)) : 0)
       if (size + length > retrievalLimits.pageBytes) break
       size += length; next++
       items.push({passage: row.passage, source: row.source.$ref, contentHash: address(row.passage.text), indexed: row.vector !== undefined})
@@ -245,8 +245,9 @@ export class RetainedIndexResource extends RetrievalResource implements HostChan
     const hits: RetrievalResult['hits'][number][] = []; let size = 0
     for (const row of ranked.slice(0, limit)) {
       const source = loaded.rows[row.index]!, length = bytes(source.passage.text)
-      if (size + length > retrievalLimits.resultBytes) break
-      size += length
+      const metadataBytes = source.passage.metadata ? bytes(JSON.stringify(source.passage.metadata)) : 0
+      if (size + length + metadataBytes > retrievalLimits.resultBytes) break
+      size += length + metadataBytes
       hits.push({...source.passage, source: source.source.$ref, contentHash: address(source.passage.text), startByte: 0, endByte: length, score: row.score})
     }
     await this.#current(loaded.view.version, signal)

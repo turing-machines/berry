@@ -6,6 +6,7 @@ import type {ContentReader} from '../../machine/memory/retained.ts'
 import type {ProcessHandle} from '../../machine/computer.ts'
 import {hasKeys, isObject} from '../../utils/object.ts'
 import {ACPTransport} from './transport.ts'
+import {TranscriptWriter, appendTranscript} from './transcript.ts'
 
 export type NativeSessionReference = Readonly<{source: string; scope: string; nativeId: string; cwd: string}>
 export type NativeSessionPage = Readonly<{capabilities: ReturnType<typeof sessionCapabilities>; supported: boolean; complete: boolean; next?: string;
@@ -27,6 +28,44 @@ export async function readNativeSession(value: Reference, memory: ContentReader 
 }
 export function sessionCapabilities(capabilities: AgentCapabilities) {
   return {list: !!capabilities.sessionCapabilities?.list, load: capabilities.loadSession === true, resume: !!capabilities.sessionCapabilities?.resume}
+}
+
+// Read native replay through ACP without attaching a Berry conversation, tools,
+// filesystem callbacks or a prompt. The original session owner is unchanged.
+export async function readNativeHistory(process: ProcessHandle, signal: AbortSignal, native: NativeSessionReference,
+  selected: Reference, capture: string, retain: (value: Json) => Promise<string>) {
+  const transport = new ACPTransport(process, signal, {frameBytes: 4 * 1048576, outputBytes: 65536, totalBytes: 64 * 1048576, frames: 100000})
+  const writer = new TranscriptWriter(retain, selected, capture)
+  let failure: unknown, loading = false, replay = Promise.resolve()
+  const app = client({name: 'Berry history reader'})
+    .onRequest('session/request_permission', () => ({outcome: {outcome: 'cancelled'}}))
+    .onNotification('session/update', ({params}) => {
+      replay = replay.then(async () => {
+        try {
+          if (!loading || params.sessionId !== native.nativeId) throw new Error('History replay belongs to another session')
+          if (!failure) await appendTranscript(writer, params.update)
+        } catch (error) {failure ??= error}
+        finally {transport.notificationHandled()}
+      })
+      return replay
+    })
+  const connection = app.connect(transport.stream)
+  try {
+    const initialized = await connection.agent.request('initialize', {protocolVersion: PROTOCOL_VERSION,
+      clientInfo: {name: 'Berry', version: '1'}, clientCapabilities: {}})
+    if (initialized.protocolVersion !== PROTOCOL_VERSION) throw new Error('History reading requires ACP v1')
+    if (!initialized.agentCapabilities?.loadSession) return {transcript: await writer.finish('unavailable', 'This harness does not support ACP history replay.'), coverage: 'unavailable' as const}
+    loading = true
+    await connection.agent.request('session/load', {sessionId: native.nativeId, cwd: native.cwd, mcpServers: []})
+    await replay
+    if (failure) throw failure
+    signal.throwIfAborted()
+    return {transcript: await writer.finish('complete'), coverage: 'complete' as const}
+  } catch {
+    // Retain only observed messages; a partial replay is never an empty archive.
+    await replay
+    return {transcript: await writer.finish('partial', 'Native history replay did not complete.'), coverage: 'partial' as const}
+  } finally {connection.close(); await transport.close()}
 }
 
 // One explicit metadata read. The caller owns the process; no session, callbacks,

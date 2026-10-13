@@ -34,6 +34,28 @@ const passages: Passage[] = [{id: 'deployment', text: 'The deployment code is am
   {id: 'billing', text: 'The billing code is violet.'}]
 const initial = {version: 0, upsert: passages.map((passage, i) => ({passage, vector: i ? [0, 1] : [1, 0]})), space}
 
+test('bounded declared metadata preserves original copies and vectors while retained v2 rejects its new update spelling', async t => {
+  const history = await History.open(new MemoryStore(), () => 'metadata-recall'), context = access(history)
+  t.after(() => history.close())
+  const current = new RetainedIndexResource('index', context, 'notes'), old = new RetainedIndexResource('index', context, 'notes', undefined, false)
+  const input = {version: 0, space, upsert: Array.from({length: 16}, (_, i) => ({passage: {id: 'passage-' + i, text: 'Original strawberry passage ' + i,
+    metadata: {label: 'x'.repeat(4000), source: {history: {execution: 'claimed-instance'}}}}, vector: [1, 0]}))}
+  const legacy = old.bindings.find(binding => binding.id === 'index.update')!
+  assert.ok('tool' in legacy)
+  assert.equal((await legacy.tool.execute(input, {id: 'legacy', signal: signal()})).isError, true)
+  assert.equal((await current.inspect(signal())).passages, 0)
+  const first = await current.update(input, signal())
+  const selected = await current.page({version: first.version, limit: 64}, signal())
+  assert.ok(selected.next !== null)
+  const result = await current.search({version: first.version, query: 'strawberry', mode: 'lexical', limit: 16}, signal())
+  assert.ok(result.omitted > 0)
+  assert.ok(result.hits.reduce((sum, hit) => sum + Buffer.byteLength(hit.text) + Buffer.byteLength(JSON.stringify(hit.metadata)), 0) <= retrievalLimits.resultBytes)
+  const changed = await current.update({version: first.version, upsert: [{passage: {...input.upsert[0]!.passage, metadata: {source: 'a changed caller declaration'}}}]}, signal())
+  assert.equal(changed.indexed, 16, 'Metadata changes do not invalidate embeddings of unchanged text')
+  assert.deepEqual(await history.value(selected.items[0]!.source), selected.items[0]!.passage)
+  await assert.rejects(current.update({version: changed.version, upsert: [{passage: {id: 'oversized', text: 'Original', metadata: {label: 'x'.repeat(4097)}}}]}, signal()), /metadata exceeds/)
+})
+
 async function original(history: History, context: BindingContext, index: RetainedIndexResource, corpus = 'notes', supplied: readonly Passage[] = passages) {
   const entries = []
   for (const [i, passage] of supplied.entries()) entries.push({source: reference(await history.retain(passage)), vector: i ? [0, 1] : [1, 0]})

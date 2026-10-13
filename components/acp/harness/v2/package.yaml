@@ -1,0 +1,5 @@
+kind: component
+name: berry/harness
+version: "2"
+component:
+  module: ../../harness.ts#HarnessV9

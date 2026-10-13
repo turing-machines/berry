@@ -1,0 +1,13 @@
+{
+  "description": "Original conversation retrieval foundation: bounded source reads, explicit Recall copies, exact provenance, independent access and original conversation continuation.",
+  "tests": [
+    "tests/history-recall.test.ts", "tests/harness-sessions.test.ts", "tests/communication.test.ts",
+    "tests/retained-index.test.ts", "tests/recall-publication.test.ts", "tests/context-projection.test.ts",
+    "tests/component-contracts.test.ts", "tests/runtime-compatibility.test.ts", "tests/agent-source-update.test.ts"
+  ],
+  "cases": [
+    {"scenario": "evals/scenarios/history-recall.ts"},
+    {"scenario": "evals/scenarios/harness-sessions.ts"},
+    {"scenario": "evals/scenarios/recall.ts"}
+  ]
+}

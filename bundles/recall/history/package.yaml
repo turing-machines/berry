@@ -1,0 +1,16 @@
+kind: library
+name: berry/history-recall
+version: "1"
+description: Read permitted original conversations, publish bounded history pages into a selected corpus, and search with exact source locators. No automatic inference or global archive claim.
+exports:
+  - read_history
+  - publish_history
+  - search_history
+  - open_history
+imports:
+  - name: open_session
+    manifest: ../../harness-sessions/package.yaml
+    export: open_session
+  - name: read_session
+    manifest: ../../harness-sessions/package.yaml
+    export: read_session
