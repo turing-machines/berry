@@ -23,7 +23,8 @@
     "tests/generation-feedback.test.ts",
     "tests/ui-response.test.ts",
     "tests/request-configuration.test.ts",
-    "tests/conversation.test.ts"
+    "tests/conversation.test.ts",
+    "tests/client-inline-ui.test.ts"
   ],
   "cases": [
     {
@@ -37,6 +38,9 @@
     },
     {
       "scenario": "evals/scenarios/agent-permissions.ts"
+    },
+    {
+      "scenario": "evals/scenarios/streaming-ui.ts"
     }
   ]
 }
