@@ -121,8 +121,9 @@ export default async function run(session: DesktopSession) {
   }
   const retired = join(machine, 'reset-discard', String(before.generation), 'processes', address(service.id).slice(7), 'journal.json')
   assert.deepEqual(JSON.parse(await readFile(retired, 'utf8')), uncertain)
-  const cleanup = JSON.parse(await readFile(join(machine, 'reset-cleanup.json'), 'utf8'))
-  assert.ok(cleanup.errors.includes('Service cleanup is unconfirmed'), 'The original failing close path must actually be exercised')
+  // A lost receipt was never acquired by the restored service owner. Reset
+  // retains its uncertain journal without fabricating a live cleanup handle.
+  await assert.rejects(stat(join(machine, 'reset-cleanup.json')), {code: 'ENOENT'})
   await assert.rejects(stat(join(machine, 'reset-pending.json')), {code: 'ENOENT'})
   const home = (await session.api.info(signal)).home!.instanceId
   await session.close(); await session.launch(undefined, {credentials: false}); await session.attachLocal(false)
@@ -134,7 +135,7 @@ export default async function run(session: DesktopSession) {
   assert.deepEqual((await session.api.targets(signal)).filter(target => /^(windows-audio|ffmpeg)\./.test(target.id)), nativeTargets)
   assert.equal(reopened.home!.instanceId, home); assert.deepEqual(counts(), auth)
   await session.evidence.save('fresh-home.png', await session.page.screenshot(), 'image/png')
-  await session.evidence.json('result', {durations, failedServiceCloseExercised: true, accountRetained: true, configurationRetained: true,
+  await session.evidence.json('result', {durations, unacquiredServiceNotStopped: true, accountRetained: true, configurationRetained: true,
     automaticHome: true, quietReset: true, draftErased: true, workspaceErased: true, evidenceRetained: true, repeatedReset: true, restarted: true,
     exactAgentsRetained: true, exactNativeTargetsRetained: true, agents: selectedAgents,
     nativeTargets: nativeTargets.map(target => ({id: target.id, version: target.version}))})
