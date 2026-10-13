@@ -44,7 +44,6 @@ export class ProcessServiceDriver implements HostedServiceDriver {
   readonly definition: ToolDefinition
   readonly delegation?: ToolDelegation
   readonly version: string
-  readonly recoverable = false
   readonly recover?: NonNullable<ServiceDriver['recover']>
   readonly inspect?: NonNullable<ServiceDriver['inspect']>
   readonly #content: Pick<ComponentContent, 'export'>
@@ -62,7 +61,16 @@ export class ProcessServiceDriver implements HostedServiceDriver {
     this.#descriptor = immutable({implementation: 'process-service-v2', workspace: workspace.version, computer: computer.version, durable: computer.durable, grants: grants ?? null, authority: 'admitted-recipient', bytes: processIOBytes, inputBytes: processIOBytes, diagnostics: 1024, io: true, definition: native})
     this.version = address(this.#descriptor)
     if (computer.durable) {
-      this.recover = async (id, configuration, signal, desired) => this.#handle(id, configuration, signal, await computer.attach(id), undefined, desired === 'running')
+      this.recover = async (id, configuration, signal, desired, serviceId) => {
+        const stopped = await computer.termination(id)
+        signal.throwIfAborted()
+        if (stopped) return {stopped}
+        const process = await computer.attach(id), observation = await process.read()
+        // A journal-only unknown observation is not an acquired live owner.
+        // It must not publish endpoint/IO access or prevent operator resolution.
+        if (observation.state === 'unknown') throw new ServiceUncertain(observation.reason ?? 'Original process ownership is unconfirmed')
+        return this.#handle(serviceId, configuration, signal, process, undefined, desired === 'running')
+      }
       this.inspect = this.#inspect.bind(this)
     }
   }
@@ -111,7 +119,7 @@ export class ProcessServiceDriver implements HostedServiceDriver {
       }
       const project = (screen: NonNullable<Awaited<ReturnType<ProcessHandle['read']>>['screen']>) =>
         ({cols: screen.cols, rows: screen.rows, x: screen.x, y: screen.y, lines: screen.lines})
-      const handle: ServiceHandle = {read: async () => {
+      const handle: ServiceHandle = {...(args.url ? {endpoint: {protocol: 'http' as const, url: args.url}} : {}), read: async () => {
         const {stdout, stderr, diagnostics, cursor, more, screen, ...observation} = await process.read()
         return {...observation, cursor, more, stdout: stdout.slice(0, 1024), stderr: diagnostics ?? stderr.slice(-1024),
           ...(screen ? {screen: project(screen)} : {}), ...(terminal ? {url: terminal.url, presentation: 'terminal/1'} : {}),
@@ -202,7 +210,7 @@ export class ProcessServiceDriver implements HostedServiceDriver {
     }
     await this.#workspace.directory(args.cwd ?? '.')
   }
-  async start(id: string, configuration: Json, signal: AbortSignal): Promise<ServiceHandle> {
+  async start(id: string, configuration: Json, signal: AbortSignal, serviceId = id): Promise<ServiceHandle> {
     const args = this.#configuration(configuration)
     if (args.recipient) {this.#requireGrant(args.authority); await this.#connection().verify(args.recipient, args.authority)}
     const cwd = await this.#workspace.directory(args.cwd ?? '.')
@@ -216,6 +224,6 @@ export class ProcessServiceDriver implements HostedServiceDriver {
       if (error instanceof OwnerUnavailable || error instanceof SandboxUncertain) throw new ServiceUncertain(error.message)
       await program?.close(); throw error
     }
-    return this.#handle(id, configuration, signal, process, this.#computer.durable ? undefined : program?.close)
+    return this.#handle(serviceId, configuration, signal, process, this.#computer.durable ? undefined : program?.close)
   }
 }

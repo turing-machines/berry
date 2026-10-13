@@ -9,7 +9,7 @@ test('closing while reading retained intent does not restore a resource afterwar
   const history = await History.open(new MemoryStore(), () => 'retained-opening')
   const state = new State(history), entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>()
   let starts = 0
-  const driver = {name: 'process', version: 'original', recoverable: true, validate: async () => {},
+  const driver = {name: 'process', version: 'original', recover: async () => ({stopped: {reason: 'Original fixture runtime ended'}}), validate: async () => {},
     start: async () => {starts++; return {read: () => null, close: async () => {}}}}
   const first = new Services(state, [driver])
   await first.start('Worker', 'process', {}, true, 'one')
@@ -35,7 +35,7 @@ test('closing while reading retained intent does not restore a resource afterwar
 
 for (const fails of [false, true]) test(`shutdown also owns a retained stop recovery with ${fails ? 'uncertain' : 'confirmed'} cleanup`, async t => {
   const store = new MemoryStore(), original = await History.open(store, () => 'revoked')
-  const first = new Services(new State(original), [{name: 'process', version: 'original', recoverable: false,
+  const first = new Services(new State(original), [{name: 'process', version: 'original',
     validate: async () => {}, start: async () => ({read: () => null, close: async () => {throw new Error('Lost stop acknowledgement')}})}])
   const record = await first.start('Worker', 'process', {}, true, 'one')
   await assert.rejects(first.stop(record.id), /Lost stop acknowledgement/)
@@ -45,7 +45,7 @@ for (const fails of [false, true]) test(`shutdown also owns a retained stop reco
   const history = await History.open(new MemoryStore(saved), () => 'unused')
   const entered = Promise.withResolvers<AbortSignal>(), finish = Promise.withResolvers<void>()
   let closes = 0
-  const services = new Services(new State(history), [{name: 'process', version: 'original', recoverable: false,
+  const services = new Services(new State(history), [{name: 'process', version: 'original',
     validate: async () => {}, start: async () => {throw new Error('Recovery must not start a replacement')},
     recover: async (id, _configuration, signal, desired) => {
       assert.equal(id, record.id); assert.equal(desired, 'stopped')
@@ -71,7 +71,7 @@ test('admitted service use retains its original callable surface and one uncerta
   const history = await History.open(new MemoryStore(), () => 'captured-use')
   let original = 0, replacement = 0
   const handle = {read: () => 'original', close: async (): Promise<void> => {original++; throw new Error('Original release unconfirmed')}}
-  const services = new Services(new State(history), [{name: 'process', version: 'original', recoverable: false,
+  const services = new Services(new State(history), [{name: 'process', version: 'original',
     validate: async () => {}, start: async () => handle}])
   t.after(async () => {await services.close().catch(() => {}); await history.close()})
   const accepted = await services.start('Worker', 'process', {}, true, 'one')
@@ -90,7 +90,7 @@ test('a late resource with failed cleanup remains owned and is never released tw
   const history = await History.open(new MemoryStore(), () => 'late-cleanup')
   const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>()
   let closes = 0
-  const services = new Services(new State(history), [{name: 'process', version: 'original', recoverable: false,
+  const services = new Services(new State(history), [{name: 'process', version: 'original',
     validate: async () => {}, start: async () => {
       entered.resolve(); await finish.promise
       return {read: () => null, close: async () => {closes++; throw new Error('Late cleanup unconfirmed')}}
@@ -118,7 +118,7 @@ test('shutdown withdraws a service opening before joining it and never publishes
     const result = await state.set(...args)
     statuses.push(...(result.value as {status: string}[]).map(record => record.status))
     return result
-  }}, [{name: 'process', version: 'original', recoverable: false, validate: async () => {},
+  }}, [{name: 'process', version: 'original', validate: async () => {},
     start: async (_id, _configuration, signal) => {
       entered.resolve(signal); await finish.promise
       return {read: () => null, close: async () => {closes++}}
@@ -144,7 +144,7 @@ test('shutdown during service validation prevents a later new dispatch', async t
   const history = await History.open(new MemoryStore(), () => 'validation')
   const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>()
   let starts = 0
-  const services = new Services(new State(history), [{name: 'process', version: 'original', recoverable: false,
+  const services = new Services(new State(history), [{name: 'process', version: 'original',
     validate: async () => {entered.resolve(); await finish.promise},
     start: async () => {starts++; return {read: () => null, close: async () => {}}}}])
   const opening = services.start('Worker', 'process', {}, true, 'one')

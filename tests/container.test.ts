@@ -100,7 +100,7 @@ test('container resources pin their supplying component and refuse changed or hi
   assert.equal(await replacement.read(receipt.id), undefined)
   const unscopedVersion = address({implementation: 'docker-container-v1', custody: vault.version, docker: docker.version, owner: machine.id})
   assert.notEqual(resource.version, unscopedVersion)
-  const legacy = new Services(machine.state!, [{name: 'container', version: unscopedVersion, recoverable: false,
+  const legacy = new Services(machine.state!, [{name: 'container', version: unscopedVersion,
     validate: async () => {}, start: async () => {throw new ServiceUncertain('Controlled missing acknowledgement')}}])
   const prior = await legacy.start('historical', 'container', configuration, true, 'historical-start')
   const restored = new Services(machine.state!, [repeated])

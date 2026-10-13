@@ -9,7 +9,7 @@ for (const fails of [false, true]) test(`service shutdown joins every caller and
   const history = await History.open(new MemoryStore(), () => 'shutdown')
   const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>()
   let closes = 0
-  const services = new Services(new State(history), [{name: 'process', version: 'original', recoverable: false,
+  const services = new Services(new State(history), [{name: 'process', version: 'original',
     validate: async () => {}, start: async () => ({read: () => null, close: async () => {
       closes++; entered.resolve(); await finish.promise; if (fails) throw new Error('Original cleanup is uncertain')
     }})}])

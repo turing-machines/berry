@@ -234,7 +234,7 @@ async function storageProfile() {
 async function serviceCollections() {
   const {store, history, state} = await fixture('service-growth'), samples = []
   let started = 0, closed = 0
-  const driver: ServiceDriver = {name: 'controlled', version: '1', recoverable: false, validate: async () => {},
+  const driver: ServiceDriver = {name: 'controlled', version: '1', validate: async () => {},
     start: async () => {started++; return {read: () => null, close: async () => {closed++}}}}
   const services = new Services(state, [driver]), configuration = {source: 'exact source\n'.repeat(2048)}
   try {

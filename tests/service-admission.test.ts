@@ -13,7 +13,7 @@ import {TestClock} from './helpers.ts'
 test('service admission captures caller configuration before opening or queueing', async t => {
   const history = await History.open(new MemoryStore(), () => 'service-input')
   const observed: Json[] = []
-  const services = new Services(new State(history), [{name: 'process', version: '1', recoverable: false,
+  const services = new Services(new State(history), [{name: 'process', version: '1',
     validate: async () => {}, start: async (_id, configuration) => {
       observed.push(configuration)
       return {read: () => null, close: async () => {}}
@@ -32,7 +32,7 @@ test('service admission captures caller configuration before opening or queueing
 test('service implementations pin their executable surface for current and retained versions', async t => {
   const history = await History.open(new MemoryStore(), () => 'service-implementation')
   const events: string[] = []
-  const driver = (version: string) => ({name: 'process', version, recoverable: false, validate: async () => {},
+  const driver = (version: string) => ({name: 'process', version, validate: async () => {},
     start: async () => {events.push(version); return {read: () => null, close: async () => {}}}} satisfies ServiceDriver)
   const current = driver('current'), prior = driver('prior')
   const services = new Services(new State(history), [current])
@@ -47,7 +47,7 @@ test('service implementations pin their executable surface for current and retai
 test('hosted self-delegation pins its owner without activating a parallel predecessor implementation', async t => {
   const machine = await compose(new MemoryStore(), [], 1)
   const connected: string[] = [], prepared: string[] = []
-  const driver = (version: string): HostedServiceDriver => ({name: 'fixture', version, recoverable: false,
+  const driver = (version: string): HostedServiceDriver => ({name: 'fixture', version,
     definition: {name: 'start_fixture', description: 'Original schema', input: {type: 'object'}},
     connect() {assert.ok(!connected.includes(version)); connected.push(version)},
     delegated() {return {driver: this, configuration: {version}}},

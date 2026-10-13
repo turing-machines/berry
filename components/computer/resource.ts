@@ -148,6 +148,10 @@ export class LocalComputerResource extends ProcessResource implements ProcessExe
     if (!this.#owners) return undefined
     return this.#owners.inspect(id)
   }
+  async termination(id: string) {
+    if (!this.#owners || this.#sandbox) return
+    return this.#owners.termination(id)
+  }
   #hold(id: string, operation: () => Promise<ProcessHandle>): Promise<ProcessHandle> {
     const held = this.#owned.get(id)
     if (held) return held

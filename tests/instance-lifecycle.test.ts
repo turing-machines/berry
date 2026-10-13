@@ -110,7 +110,7 @@ test('a detached service retains its own lifecycle after its initiating instance
       return {isError: false, content: receipt}
     }),
   ])
-  services = new Services(new State(fixture.history), [{name: 'process', version: 'test', recoverable: false,
+  services = new Services(new State(fixture.history), [{name: 'process', version: 'test',
     validate: async () => {}, start: async () => ({read: () => ({listening: true}), close: async () => {}})}])
   const entry = {target: 'main', permissions: ['echo']}
   const machine = await hostAgentMachine(fixture, entry)

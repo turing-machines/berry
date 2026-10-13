@@ -22,7 +22,6 @@ export class HttpServiceDriver implements HostedServiceDriver {
   readonly name = 'http'
   readonly definition = web
   readonly version = address({implementation: 'http-service-v1', definition: web, authority: 'admitted-exports'})
-  readonly recoverable = true
   readonly restoreDefault = true
   readonly #machine: Machine
   readonly #clock: Clock
@@ -67,10 +66,11 @@ export class HttpServiceDriver implements HostedServiceDriver {
     return {...input as Record<string, Json>, root, authority}
   }
   async validate(configuration: Json): Promise<void> {await this.#content(configuration)}
-  async start(id: string, configuration: Json): Promise<ServiceHandle> {
+  async recover() {return {stopped: {reason: 'The site listener belonged to the previous machine runtime'}}}
+  async start(id: string, configuration: Json, _signal?: AbortSignal, serviceId = id): Promise<ServiceHandle> {
     const {root, authority} = this.#configuration(configuration)
     const files = await this.#content(configuration)
-    const prefix = `site:${address(id).slice(7, 39)}:`
+    const prefix = `site:${address(serviceId).slice(7, 39)}:`
     let admitting = 0
     const site = new Site({...files,
       call: async (name, input, requestId) => {
@@ -99,7 +99,7 @@ export class HttpServiceDriver implements HostedServiceDriver {
         return {executionId: id, outcome: execution.outcome ? await this.#machine.outcome(execution.outcome) : null}
       },
     })
-    try { const url = await site.listen(); return {read: () => ({url, presentation: 'web/1', status: 'listening'}), close: () => site.close()} }
+    try { const url = await site.listen(); return {endpoint: {protocol: 'http', url}, read: () => ({url, presentation: 'web/1', status: 'listening'}), close: () => site.close()} }
     catch (error) { await site.close(); throw error }
   }
 }

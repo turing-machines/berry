@@ -33,13 +33,13 @@ test('transport configuration refuses embedded ICE credentials and incomplete re
   const first = component(), second = component({...configuration, maxSeconds: 10})
   assert.notEqual(first.resource.identity, second.resource.identity)
   assert.notEqual(first.resource.version, second.resource.version)
-  assert.equal(first.resource.recoverable, false)
+  assert.equal('recover' in first.resource, false)
 })
 
 test('service terminal evidence survives stop, retry and reopening without replay or a second store', async () => {
   const store = new MemoryStore(), history = await History.open(store, () => 'rtc-evidence')
   let starts = 0, closed = false
-  const driver: ServiceDriver = {name: 'media', version: '1', recoverable: false, validate: async () => {},
+  const driver: ServiceDriver = {name: 'media', version: '1', validate: async () => {},
     start: async () => {starts++; return {read: () => ({closed}), close: async () => {closed = true}, result: () => ({release: closed ? 'confirmed' : 'unknown', finalReport: null})}}}
   const services = new Services(new State(history), [driver])
   try {
@@ -57,7 +57,7 @@ test('service terminal evidence survives stop, retry and reopening without repla
 
 test('a missing terminal report remains uncertain; invalid diagnostics do not erase confirmed cleanup', async () => {
   const history = await History.open(new MemoryStore(), () => 'rtc-failure'), completion = Promise.withResolvers<void>()
-  const driver: ServiceDriver = {name: 'media', version: '1', recoverable: false, validate: async () => {},
+  const driver: ServiceDriver = {name: 'media', version: '1', validate: async () => {},
     start: async () => ({read: () => null, close: async () => {}, done: completion.promise, result: () => {throw new Error('Private native text')}})}
   const services = new Services(new State(history), [driver])
   try {

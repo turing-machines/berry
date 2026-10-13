@@ -12,11 +12,12 @@ import type {SandboxConfiguration} from '../sandbox/contract.ts'
 import type {Launch, ProcessHandle, ProcessObservation} from '../../machine/computer.ts'
 import {Refusal} from '../../adapters/workspace/workspace.ts'
 import {hasKeys, isObject} from '../../utils/object.ts'
+import {processBoot, readProcessBoot, type ProcessBoot} from './boot.ts'
 
 export type OwnerConfiguration = {version: string; component: string; directory: string; workspace?: string; environment: Readonly<Record<string, string>>; secretNamespace?: string;
   sandbox?: {component: string; configuration: SandboxConfiguration; workspace: string; environment: Readonly<Record<string, string>>; endpoint: string}}
 export type OwnerStart = {configuration: OwnerConfiguration; launch: Launch; added: Environment; redactions: readonly string[]; cleanup?: string}
-export type OwnerIdentity = {token: string; version: string; port?: number; context: {cwd: string; deadline: number | null}}
+export type OwnerIdentity = {token: string; version: string; port?: number; context: {cwd: string; deadline: number | null}; boot?: ProcessBoot}
 export type OwnerJournal = {token: string; version: string; observation: ProcessObservation; offset: number;
   pages: {after: number; value: ProcessObservation}[]; finished: boolean; failure?: string; cleanupFailure?: string}
 export class OwnerUnavailable extends Error {}
@@ -53,13 +54,14 @@ export async function ownerRead<T>(path: string): Promise<T> {
 }
 
 export function ownerIdentity(value: unknown): OwnerIdentity {
-  if (!isObject(value) || !hasKeys(value, ['token', 'version', 'context'], ['port'])
+  if (!isObject(value) || !hasKeys(value, ['token', 'version', 'context'], ['port', 'boot'])
     || typeof value.token !== 'string' || !/^[a-f0-9]{64}$/.test(value.token)
     || typeof value.version !== 'string' || !value.version || !isObject(value.context)
     || !hasKeys(value.context, ['cwd', 'deadline']) || typeof value.context.cwd !== 'string'
     || !value.context.cwd || value.context.deadline !== null && (!Number.isSafeInteger(value.context.deadline) || Number(value.context.deadline) < 0)
     || value.port !== undefined && (!Number.isInteger(value.port) || Number(value.port) < 1 || Number(value.port) > 65535))
     throw new OwnerUnavailable('Invalid retained process owner identity')
+  if (value.boot !== undefined) readProcessBoot(value.boot)
   return value as OwnerIdentity
 }
 function ownerObservation(value: unknown): value is ProcessObservation {
@@ -81,7 +83,7 @@ function ownerObservation(value: unknown): value is ProcessObservation {
 function ownerJournal(value: unknown, identity: OwnerIdentity): OwnerJournal {
   if (!isObject(value) || value.token !== identity.token || value.version !== identity.version)
     throw new OwnerUnavailable('Retained journal identity mismatch')
-  if (!hasKeys(value, ['token', 'version', 'observation', 'offset', 'pages', 'finished'], ['port', 'context', 'failure', 'cleanupFailure'])
+  if (!hasKeys(value, ['token', 'version', 'observation', 'offset', 'pages', 'finished'], ['port', 'context', 'boot', 'failure', 'cleanupFailure'])
     || typeof value.finished !== 'boolean' || !Number.isSafeInteger(value.offset) || Number(value.offset) < 0
     || !ownerObservation(value.observation) || !Array.isArray(value.pages) || value.pages.length > 257
     || !value.pages.every(page => isObject(page) && hasKeys(page, ['after', 'value'])
@@ -132,8 +134,27 @@ export class ProcessOwners {
   readonly #directory: string
   readonly #configuration: Omit<OwnerConfiguration, 'sandbox'>
   readonly #clock: Clock
+  #boot: Promise<ProcessBoot | undefined> | undefined
   constructor(directory: string, configuration: Omit<OwnerConfiguration, 'sandbox'>, clock: Clock) {
     this.#directory = directory; this.#configuration = configuration; this.#clock = clock
+  }
+  #currentBoot() {return this.#boot ??= processBoot(this.#configuration.environment)}
+
+  async #termination(identity: OwnerIdentity) {
+    if (!identity.boot) return
+    const current = await this.#currentBoot()
+    if (!current || current.host !== identity.boot.host || current.boot === identity.boot.boot) return
+    return {reason: 'The original local operating system boot ended; prior process effects remain unconfirmed',
+      host: current.host, previousBoot: identity.boot.boot, currentBoot: current.boot}
+  }
+
+  async termination(id: string) {
+    // A missing journal must not prevent authenticating a surviving owner.
+    // The launch identity was written before fork and is sufficient for boot
+    // evidence; no old exit status or cleanup result is inferred from it.
+    const identity = ownerIdentity(await ownerRead(join(await this.#path(id), 'owner.json')))
+    if (identity.version !== this.#configuration.version) throw new OwnerUnavailable('Retained process owner binding changed')
+    return this.#termination(identity)
   }
   // Reset can stop original owners that survived a previous backend. It has no
   // launch authority. Validate the entire inventory before contacting any owner,
@@ -185,8 +206,10 @@ export class ProcessOwners {
         }
       }
       signal?.throwIfAborted()
+      const boot = sandbox ? undefined : await this.#currentBoot()
+      signal?.throwIfAborted()
       const identity: OwnerIdentity = {token: randomBytes(32).toString('hex'), version: this.#configuration.version,
-        context: {cwd: launch.cwd, deadline: launch.timeout === null ? null : this.#clock.now() + launch.timeout}}
+        context: {cwd: launch.cwd, deadline: launch.timeout === null ? null : this.#clock.now() + launch.timeout}, ...(boot ? {boot} : {})}
       token = identity.token
       await writeFile(join(directory, 'starting/token'), token, {mode: 0o600})
       await ownerWrite(join(directory, 'owner.json'), identity)
@@ -236,7 +259,11 @@ export class ProcessOwners {
       if (!entry.isDirectory() || !/^[a-f0-9]{64}$/.test(entry.name)) {active.set(entry.name, 'unknown'); continue}
       let kind: 'command' | 'service' | 'unknown' = 'unknown'
       try {
-        const {identity, journal} = await ownerRecords(join(this.#directory, entry.name))
+        const directory = join(this.#directory, entry.name)
+        await ownerDirectory(directory)
+        const identity = ownerIdentity(await ownerRead(join(directory, 'owner.json')))
+        if (await this.#termination(identity)) continue
+        const {journal} = await ownerRecords(directory)
         kind = identity.context.deadline === null ? 'service' : 'command'
         if (ownerFinished(journal)) continue
       } catch {}
@@ -254,8 +281,10 @@ export class ProcessOwners {
     for (const entry of entries) {
       const directory = join(this.#directory, entry.name)
       try {
-        const {journal} = await ownerRecords(directory)
-        if (ownerFinished(journal)) completed.push({directory, time: (await lstat(join(directory, 'journal.json'))).mtimeMs})
+        await ownerDirectory(directory)
+        const identity = ownerIdentity(await ownerRead(join(directory, 'owner.json')))
+        if (await this.#termination(identity) || ownerFinished((await ownerRecords(directory)).journal))
+          completed.push({directory, time: (await lstat(join(directory, 'owner.json'))).mtimeMs})
       } catch {}
     }
     completed.sort((a, b) => a.time - b.time)

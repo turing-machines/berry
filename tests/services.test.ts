@@ -8,7 +8,7 @@ import { FaultStore, flush } from './helpers.ts'
 
 test('a reconstructed service driver cannot substitute a different admitted implementation', async t => {
   const history = await History.open(new MemoryStore(), () => 'resolved-driver'), starts: string[] = []
-  const driver = (version: string): ServiceDriver => ({name: 'process', version, recoverable: true, validate: async () => {},
+  const driver = (version: string): ServiceDriver => ({name: 'process', version, recover: async () => ({stopped: {reason: 'Original fixture runtime ended'}}), validate: async () => {},
     start: async () => {starts.push(version); return {read: () => ({version}), close: async () => {}}}})
   const first = new Services(new State(history), [driver('original')])
   await first.start('Retained', 'process', {}, true, 'accepted')
@@ -26,7 +26,7 @@ test('a reconstructed service driver cannot substitute a different admitted impl
 
 test('retained driver versions resolve exactly without changing the current driver or replaying an old start', async t => {
   const history = await History.open(new MemoryStore(), () => 'retained-driver'), starts: string[] = []
-  const driver = (version: string): ServiceDriver => ({name: 'process', version, recoverable: true, validate: async () => {},
+  const driver = (version: string): ServiceDriver => ({name: 'process', version, recover: async () => ({stopped: {reason: 'Original fixture runtime ended'}}), validate: async () => {},
     start: async () => {starts.push(version); return {read: () => ({version}), close: async () => {}}}})
   const first = new Services(new State(history), [driver('old')])
   await first.start('Old', 'process', {}, false, 'accepted')
@@ -47,7 +47,7 @@ test('retained driver versions resolve exactly without changing the current driv
 
 test('exact replacement joins the old owner, leaves copies alone and refuses competing replacements', async () => {
   const history = await History.open(new MemoryStore(), () => 'replacement'), events: string[] = []
-  const driver: ServiceDriver = {name: 'http', version: '1', recoverable: true, validate: async configuration => {
+  const driver: ServiceDriver = {name: 'http', version: '1', recover: async () => ({stopped: {reason: 'Original fixture runtime ended'}}), validate: async configuration => {
     if (configuration === 'invalid') throw new Error('Invalid configuration')
   }, start: async id => {events.push('start:' + id); return {read: () => null, close: async () => {events.push('stop:' + id)}}}}
   const services = new Services(new State(history), [driver])
@@ -71,7 +71,7 @@ test('exact replacement joins the old owner, leaves copies alone and refuses com
 test('unconfirmed replacement cleanup blocks launch and a failed successor never revives the old run', async () => {
   for (const stopFails of [true, false]) {
     const store = new MemoryStore(), history = await History.open(store, () => 'failure'), starts: string[] = []
-    const driver: ServiceDriver = {name: 'process', version: '1', recoverable: false, validate: async () => {},
+    const driver: ServiceDriver = {name: 'process', version: '1', validate: async () => {},
       start: async id => {starts.push(id); if (starts.length > 1) throw new Error('New program failed'); return {read: () => null,
         close: async () => {if (stopFails) throw new Error('Stop acknowledgement lost')}}}}
     const services = new Services(new State(history), [driver])
@@ -105,7 +105,7 @@ test('unconfirmed replacement cleanup blocks launch and a failed successor never
 test('component removal with a missing driver revokes intent without claiming the original process stopped', async () => {
   const store = new MemoryStore(), history = await History.open(store, () => 'component-removal')
   let starts = 0
-  const driver: ServiceDriver = {name: 'owned', version: '1', recoverable: false, validate: async () => {},
+  const driver: ServiceDriver = {name: 'owned', version: '1', validate: async () => {},
     start: async () => {starts++; return {read: () => null, close: async () => {}}}}
   const first = new Services(new State(history), [driver], () => true)
   await first.start('Component service', 'owned', {}, true, 'one', undefined, undefined, {id: 'device', version: 1})
@@ -127,7 +127,7 @@ test('resource observations report confirmed asynchronous exits from the owner w
   const history = await History.open(new MemoryStore(), () => 'observations')
   const done = Promise.withResolvers<void>()
   let probes = 0
-  const services = new Services(new State(history), [{name: 'process', version: '1', recoverable: false, validate: async () => {},
+  const services = new Services(new State(history), [{name: 'process', version: '1', validate: async () => {},
     start: async () => ({read: () => {probes++; return {status: 'running'}}, close: async () => {}, done: done.promise})}])
   try {
     await services.start('Worker', 'process', {secret: 'configuration'}, false, 'call')
@@ -145,7 +145,7 @@ test('resource observations report confirmed asynchronous exits from the owner w
 
 test('durable service intent survives restart without blindly repeating an uncertain process', async () => {
   let starts = 0, stops = 0
-  const driver: ServiceDriver = {name: 'process', version: '1', recoverable: false, validate: async () => {},
+  const driver: ServiceDriver = {name: 'process', version: '1', validate: async () => {},
     start: async () => { starts++; return {read: () => ({alive: true}), close: async () => { stops++ }} }}
   const store = new MemoryStore(), history = await History.open(store, () => 'services')
   const first = new Services(new State(history), [driver])
@@ -171,7 +171,7 @@ test('durable service intent survives restart without blindly repeating an uncer
 test('storage failure never precedes an external start, and driver changes do not hide uncertainty', async () => {
   for (const after of [false, true]) {
     let starts = 0
-    const driver: ServiceDriver = {name: 'process', version: '1', recoverable: false, validate: async () => {},
+    const driver: ServiceDriver = {name: 'process', version: '1', validate: async () => {},
       start: async () => { starts++; return {read: () => null, close: async () => {}} }}
     const store = new FaultStore(), history = await History.open(store, () => 'services'), services = new Services(new State(history), [driver])
     await services.open(); store.failAt = history.revision; store.after = after
@@ -192,7 +192,7 @@ test('storage failure never precedes an external start, and driver changes do no
 test('recovery of a retained revocation closes only the authenticated original resource without accepting input', async () => {
   const store = new MemoryStore(), history = await History.open(store, () => 'revocation'), state = new State(history)
   let starts = 0, closed = 0, recovered: string | undefined
-  const driver: ServiceDriver = {name: 'owned', version: '1', recoverable: false, validate: async () => {},
+  const driver: ServiceDriver = {name: 'owned', version: '1', validate: async () => {},
     start: async () => {starts++; return {read: () => null, close: async () => {throw new Error('Lost stop acknowledgement')}}},
     recover: async (_id, _configuration, _signal, desired) => {
       recovered = desired

@@ -12,7 +12,7 @@ test('service connection keeps its submitted recipient through asynchronous auth
   const clock = new TestClock()
   let services!: Services, connections!: ServiceConnections, service = '', original = '', replacement = ''
   const machine = await compose(new MemoryStore(), machine => {
-    services = new Services(machine.state!, [{name: 'fixture', version: '1', recoverable: false, validate: async () => {},
+    services = new Services(machine.state!, [{name: 'fixture', version: '1', validate: async () => {},
       start: async () => ({read: () => null, close: async () => {}, io: {bytes: 1024,
         read: async () => ({cursor: 0, content: '', closed: true}), acknowledge: () => {}, write: async () => {}}})}])
     connections = new ServiceConnections(machine, services, 'connect', clock)

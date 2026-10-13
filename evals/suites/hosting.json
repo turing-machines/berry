@@ -1,0 +1,15 @@
+{
+  "description": "Service restoration and endpoint ownership: private packaged sites, process servers, predecessor reconciliation and lifecycle isolation. No public ingress or live model quality claim.",
+  "tests": [
+    "tests/services.test.ts", "tests/service-restoration.test.ts", "tests/service-endpoints.test.ts",
+    "tests/services-resident.test.ts", "tests/service-opening-ownership.test.ts", "tests/service-shutdown.test.ts", "tests/service-admission.test.ts",
+    "tests/process-boot.test.ts", "tests/website-restoration.test.ts", "tests/process-evidence.test.ts", "tests/process-ownership.test.ts",
+    "tests/hosting.test.ts", "tests/service-connections.test.ts", "tests/http-authority.test.ts", "tests/site-ownership.test.ts",
+    "tests/container.test.ts", "tests/realtime-audio.test.ts"
+  ],
+  "cases": [
+    {"scenario": "evals/scenarios/service-restoration.ts"},
+    {"scenario": "evals/scenarios/local-services.ts"},
+    {"scenario": "evals/scenarios/mcp-connections.ts"}
+  ]
+}

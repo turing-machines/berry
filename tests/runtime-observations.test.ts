@@ -63,7 +63,7 @@ test('model observes its service owner, preserves receipts across restart and fi
   const routine = composeRoutines([definition], catalog, [start, stop], ['model', 'start_resource', 'stop_resource']).routines[0]!
   const bindings = [...catalog.bindings, start, stop, routine.binding]
   const first = await setup(bindings)
-  const driver = {name: 'process', version: '1', recoverable: false,
+  const driver = {name: 'process', version: '1',
     validate: async () => {}, start: async () => {starts++; return {read: () => {reads++; return {private: 'stdout'}}, close: async () => {}}}}
   services = new Services(new State(first.history), [driver])
   t.after(async () => {await services.close(); await first.control.close()})

@@ -22,7 +22,7 @@ async function resident() {
     signal!.addEventListener('abort', abort, {once: true})
     waits.push({ms, signal: signal!, release() {signal!.removeEventListener('abort', abort); resolve()}})
   })}
-  const driver: ServiceDriver = {name: 'process', version: '1', recoverable: false, validate: async () => {}, start: async id => {
+  const driver: ServiceDriver = {name: 'process', version: '1', validate: async () => {}, start: async id => {
     events.push('start:' + id); const done = Promise.withResolvers<void>(); lifetimes.push(done)
     return {read: () => null, done: done.promise, close: async () => {events.push('close:' + id); if (cleanupFailure) throw new Error('Unconfirmed termination')},
       io: {bytes: 1024, read: async () => ({cursor: 0, closed: false, content: {stdout: ''}}), acknowledge() {}, write: async () => {}}}

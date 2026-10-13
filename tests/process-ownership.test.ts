@@ -83,7 +83,7 @@ await c.own(${JSON.stringify(id)},${JSON.stringify(launch)},[{name:'KEY',secret:
   backend.kill('SIGKILL'); await once(backend, 'exit')
   const replacement = new LocalComputerResource('computer', environment, clock, custody, undefined, owners)
   handle = await replacement.attach(id)
-  assert.match((await handle.read()).stdout, /READY \[secret withheld\]/)
+  await until(() => handle!.read(), page => /READY \[secret withheld\]/.test(page.stdout))
   await assert.rejects(new LocalComputerResource('replacement-installation', environment, clock, custody, undefined, owners).attach(id), /binding changed/)
   assert.equal(await readFile(join(directory, 'starts'), 'utf8'), 'once\n')
   await handle.write('AFTER_RESTART\n', false, AbortSignal.timeout(5000))

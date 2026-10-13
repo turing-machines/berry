@@ -210,6 +210,17 @@ export class Hosting {
       read: async () => ({items: await this.services.list(), io: this.connections.observations(), ...(this.services.error ? {error: this.services.error} : {})}),
       send: async (value, signal) => {
         signal.throwIfAborted()
+        // Reconciliation is an explicit administrative observation, not an
+        // agent Tool for declaring its own uncertain effects successful.
+        if (isObject(value) && value.action === 'reconcile') {
+          if (!hasKeys(value, ['action', 'id', 'incarnation', 'reason']) || typeof value.id !== 'string'
+            || typeof value.incarnation !== 'number' || typeof value.reason !== 'string') throw new HTTPError(400, 'Service reconciliation requires id, incarnation and reason')
+          return this.services.reconcile(value.id, value.incarnation, value.reason)
+        }
+        if (isObject(value) && value.action === 'resume') {
+          if (!hasKeys(value, ['action', 'id']) || typeof value.id !== 'string') throw new HTTPError(400, 'Service resume requires its exact id')
+          return this.services.resume(value.id)
+        }
         validateInput(stop.tool!.definition, value)
         return this.services.stop((value as {id: string}).id)
       },

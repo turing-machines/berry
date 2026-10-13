@@ -44,7 +44,6 @@ function configuration(value: Json): Configuration {
 // Releasing the component does not independently delete containers or images.
 export class ContainerServiceDriver extends Resource implements ServiceDriver {
   readonly name = 'container'
-  readonly recoverable = false
   readonly #docker: DockerClient
   readonly #state: ComponentState
   readonly #secrets: SecretResolver

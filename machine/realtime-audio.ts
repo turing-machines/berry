@@ -65,7 +65,6 @@ export function realtimeAudioBinding(resource: RealtimeAudioResource): Binding {
 // is the Services driver; there is no independent call/session registry.
 export abstract class RealtimeAudioResource extends Resource implements ServiceDriver {
   get interfaces() {return [realtimeAudioInterface]}
-  readonly recoverable = false
   get taskMaxSeconds(): number {return 300}
   abstract readonly name: string
   abstract readonly version: string

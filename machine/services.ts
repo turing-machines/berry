@@ -15,25 +15,31 @@ export type ServiceIO = Readonly<{
   write(chars: string, end: boolean, signal: AbortSignal): Promise<void>
 }>
 export type ServiceIOUse = Readonly<{io: ServiceIO; signal: AbortSignal; incarnation: number; recovered: boolean; done?: Promise<void>; close(): Promise<void>}>
+// An application network endpoint is independent of a graphical presentation.
+// It names access to this running incarnation, not permission to publish it.
+export type ServiceEndpoint = Readonly<{protocol: 'http'; url: string}>
+export type ServiceEndpointUse = Readonly<{endpoint: ServiceEndpoint; signal: AbortSignal; incarnation: number}>
 export type ServiceHandle = Readonly<{
   read(): Json | Promise<Json>
   close(): Promise<void>
   done?: Promise<void>
   io?: ServiceIO
+  endpoint?: ServiceEndpoint
   // Bounded terminal evidence from the original owner, after done/close. This
   // is retained in the existing service record, never a periodic media journal.
   result?(): Json
 }>
+// Recovery either attaches the original owner or supplies positive termination
+// evidence. Missing contact is neither of these and must remain uncertain.
+export type ServiceRecovery = ServiceHandle | Readonly<{stopped: Json}>
 export type ServiceDriver = Readonly<{
   name: string
   version: string
-  // Only reconstructible local resources can recover an uncertain old start.
-  recoverable: boolean
   validate(configuration: Json): Promise<void>
-  start(id: string, configuration: Json, signal: AbortSignal): Promise<ServiceHandle>
+  start(id: string, configuration: Json, signal: AbortSignal, serviceId: string): Promise<ServiceHandle>
   // Authenticate and observe the original resource. This operation must never
   // launch a replacement, even when the previous start had no acknowledgement.
-  recover?(id: string, configuration: Json, signal: AbortSignal, desired: Service['desired']): Promise<ServiceHandle>
+  recover?(id: string, configuration: Json, signal: AbortSignal, desired: Service['desired'], serviceId: string): Promise<ServiceRecovery>
   inspect?(id: string, configuration: Json): Promise<Json | undefined>
 }>
 export type Service = Readonly<{
@@ -57,12 +63,12 @@ export type Service = Readonly<{
 
 // Pin the admitted implementation without freezing the driver's live owner.
 export function captureServiceDriver(driver: ServiceDriver): ServiceDriver {
-  const {name, version, recoverable, validate, start, recover, inspect} = driver
-  if (!/^[a-z][a-z0-9_-]{0,63}$/.test(name) || !version || typeof recoverable !== 'boolean'
+  const {name, version, validate, start, recover, inspect} = driver
+  if (!/^[a-z][a-z0-9_-]{0,63}$/.test(name) || !version
     || typeof validate !== 'function' || typeof start !== 'function'
     || recover !== undefined && typeof recover !== 'function' || inspect !== undefined && typeof inspect !== 'function')
     throw new Error('Invalid service driver')
-  return Object.freeze({name, version, recoverable, validate: validate.bind(driver), start: start.bind(driver),
+  return Object.freeze({name, version, validate: validate.bind(driver), start: start.bind(driver),
     ...(recover ? {recover: recover.bind(driver)} : {}), ...(inspect ? {inspect: inspect.bind(driver)} : {})})
 }
 type Store = Pick<State, 'get' | 'set'>
@@ -78,30 +84,48 @@ function validRestart(value: unknown): value is NonNullable<Service['restart']> 
 // service intent stays in Services; the supplier still owns its actual resource.
 class ServiceUse {
   readonly #lifetime = new AbortController()
+  readonly #availability = new AbortController()
   readonly signal: AbortSignal
+  readonly endpointSignal: AbortSignal
   readonly #opening: Promise<void>
-  #handle: Readonly<Pick<ServiceHandle, 'read' | 'result' | 'io' | 'done'>> | undefined
+  #handle: Readonly<Pick<ServiceHandle, 'read' | 'result' | 'io' | 'done' | 'endpoint'>> | undefined
   #release: (() => Promise<void>) | undefined
   #closing: Promise<void> | undefined
   #ended: ServiceEnd | undefined
+  #stopped: Readonly<{evidence: Json}> | undefined
 
   readonly recovered: boolean
-  constructor(owner: AbortSignal, open: (signal: AbortSignal) => Promise<ServiceHandle>, ended: (status: ServiceEnd, error?: unknown) => void, recovered = false) {
+  constructor(owner: AbortSignal, open: (signal: AbortSignal) => Promise<ServiceRecovery>, ended: (status: ServiceEnd, error?: unknown) => void, recovered = false) {
     this.recovered = recovered
     this.signal = AbortSignal.any([owner, this.#lifetime.signal])
+    this.endpointSignal = AbortSignal.any([this.signal, this.#availability.signal])
     this.#opening = Promise.resolve().then(async () => {
       this.signal.throwIfAborted()
       const handle = await open(this.signal)
+      if ('stopped' in handle) {
+        const evidence = immutable(handle.stopped)
+        if (JSON.stringify(evidence).length > 32768) throw new Error('Oversized service termination evidence')
+        this.#stopped = {evidence}
+        return
+      }
       this.#release = handle.close.bind(handle)
+      const endpoint = handle.endpoint && immutable(handle.endpoint)
+      if (endpoint) {
+        const url = new URL(endpoint.url)
+        if (endpoint.protocol !== 'http' || !['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.hash)
+          throw new ServiceRefusal('Invalid HTTP service endpoint')
+      }
       // Capture methods, not the supplier's mutable fields or heap lifetime.
       const io = handle.io
       this.#handle = Object.freeze({read: handle.read.bind(handle), ...(handle.done ? {done: handle.done} : {}),
+        ...(endpoint ? {endpoint} : {}),
         ...(handle.result ? {result: handle.result.bind(handle)} : {}),
         ...(io ? {io: Object.freeze({bytes: io.bytes, read: io.read.bind(io),
           acknowledge: io.acknowledge.bind(io), write: io.write.bind(io)})} : {})})
       const complete = (error?: unknown) => {
         if (this.signal.aborted) return
         this.#ended = error === undefined ? 'completed' : error instanceof ServiceUncertain ? 'unknown' : 'failed'
+        this.#availability.abort(new ServiceRefusal('The original service execution ended'))
         ended(this.#ended, error)
       }
       void handle.done?.then(() => complete(), error => complete(error))
@@ -110,6 +134,7 @@ class ServiceUse {
   get handle() {return this.#handle}
   get acquired(): boolean {return this.#release !== undefined}
   get ended() {return this.#ended}
+  get stopped() {return this.#stopped}
   async open(): Promise<void> {await this.#opening; this.signal.throwIfAborted()}
   close(): Promise<void> {
     if (this.#closing) return this.#closing
@@ -214,13 +239,11 @@ export class Services {
         if (record.status === 'completed' || record.status === 'failed') {this.#restartLater(record); continue}
         if (!driver || driver.version !== record.binding) {
           await this.#save({ ...record, status: ['starting', 'running', 'unknown'].includes(record.status) ? 'unknown' : 'failed', reason: 'Service driver is unavailable or changed; no replacement was started' })
-        } else if (['starting', 'running', 'unknown'].includes(record.status) && !driver.recoverable) {
+        } else if (['starting', 'running', 'unknown'].includes(record.status)) {
           if (driver.recover) await this.#start(record, driver, true)
           else await this.#save({ ...record, status: 'unknown', reason: 'Previous host resource is unconfirmed; no replacement was started' })
-        } else if (record.restore && (record.status === 'stopped' || driver.recoverable)) {
-          await this.#start(record, driver)
-        } else if (driver.recoverable && record.status === 'running') {
-          await this.#save({ ...record, status: 'stopped' })
+        } else if (record.restore && record.status === 'stopped') {
+          await this.#start({...record, incarnation: (record.incarnation ?? 0) + 1}, driver)
         }
       }
     })
@@ -284,6 +307,42 @@ export class Services {
     return this.#serialize(() => this.#stop(id))
   }
 
+  // Explicit operator evidence can resolve a retained application owner for
+  // which automatic recovery has no historical proof. It grants no launch,
+  // invents no exit code and cannot override a currently acquired resource.
+  async reconcile(id: string, incarnation: number, reason: string): Promise<Service> {
+    await this.open()
+    return this.#serialize(async () => {
+      this.#lifetime.signal.throwIfAborted()
+      if (!Number.isSafeInteger(incarnation) || incarnation < 0 || typeof reason !== 'string' || !reason.trim() || reason.length > 4096)
+        throw new ServiceRefusal('Service reconciliation requires its exact incarnation and a bounded termination explanation')
+      const record = this.#records.find(item => item.id === id)
+      if (!record || record.component || (record.incarnation ?? 0) !== incarnation || this.#live.has(id))
+        throw new ServiceRefusal('Only an unacquired application service in its original incarnation can be reconciled')
+      const evidence = {reconciliation: {incarnation, reason}}
+      if (record.status === 'stopped' && record.desired === 'stopped' && address(record.result ?? null) === address(evidence)) return record
+      if (record.status !== 'unknown') throw new ServiceRefusal('Only unknown service termination requires reconciliation')
+      this.#restarting.get(id)?.abort.abort()
+      const {reason: _, ...held} = record
+      return this.#save({...held, desired: 'stopped', status: 'stopped', result: evidence})
+    })
+  }
+
+  async resume(id: string): Promise<Service> {
+    await this.open()
+    return this.#serialize(async () => {
+      this.#lifetime.signal.throwIfAborted()
+      const record = this.#records.find(item => item.id === id)
+      if (!record || record.component || record.status !== 'stopped' || this.#live.has(id))
+        throw new ServiceRefusal('Resume requires a stopped application service')
+      const driver = this.#implementations.get(address([record.driver, record.binding]))
+      if (!driver) throw new ServiceRefusal('The original service driver is unavailable; review a replacement configuration')
+      if (this.#records.filter(item => item.id !== id && item.desired === 'running' && !['failed', 'completed'].includes(item.status)).length >= 8)
+        throw new ServiceRefusal('Service capacity reached')
+      return this.#start({...record, desired: 'running', incarnation: (record.incarnation ?? 0) + 1}, driver)
+    })
+  }
+
   async #stop(id: string): Promise<Service> {
     const record = this.#records.find(record => record.id === id)
     if (!record) throw new ServiceRefusal("Unknown service ID. No stop was performed. Copy the exact id from machine.service.start or machine.service.inspect; names, driver bindings and execution IDs are not service IDs.")
@@ -320,6 +379,21 @@ export class Services {
     await this.open()
     const live = this.#live.get(id)
     return live?.handle ? await live.handle.read() : undefined
+  }
+
+  // Borrow only an actually acquired endpoint. Optional ingress components and
+  // other callers must detach when this use ends; they own their own route and
+  // access policy. Closing a route never closes or restarts the application.
+  async endpoint(id: string, consumer: AbortSignal): Promise<ServiceEndpointUse> {
+    await this.open()
+    return this.#serialize(async () => {
+      consumer.throwIfAborted()
+      const record = this.#records.find(item => item.id === id), live = this.#live.get(id)
+      if (this.#closing || this.#fault || record?.desired !== 'running' || record.status !== 'running'
+        || !live?.handle?.endpoint || live.endpointSignal.aborted) throw new ServiceRefusal('Service endpoint is unavailable')
+      return {endpoint: live.handle.endpoint, incarnation: record.incarnation ?? 0,
+        signal: AbortSignal.any([live.endpointSignal, consumer])}
+    })
   }
 
   // Read retained ownership/admission without invoking unrelated live drivers.
@@ -422,7 +496,8 @@ export class Services {
       if (!recovery) await driver.validate(record.configuration)
       signal.throwIfAborted()
       dispatched = true
-      return recovery ? driver.recover!(processIdentity(record), record.configuration, signal, record.desired) : driver.start(processIdentity(record), record.configuration, signal)
+      return recovery ? driver.recover!(processIdentity(record), record.configuration, signal, record.desired, record.id)
+        : driver.start(processIdentity(record), record.configuration, signal, record.id)
     }, (status, error) => {
       if (this.#closing) return
       void this.#serialize(async () => {
@@ -436,6 +511,16 @@ export class Services {
     this.#live.set(record.id, use)
     try {
       await use.open()
+      if (use.stopped) {
+        this.#live.delete(record.id)
+        const stopped = await this.#save({...definition, result: use.stopped.evidence, status: 'stopped'})
+        this.#log.emit('info', 'service.recovered', {targetId: record.id, durationMs: this.#log.elapsed(started), outcome: 'stopped'})
+        // Termination evidence is durable before admitting a different process.
+        // The original service and its observed outcome remain in History.
+        if (record.desired === 'running' && record.restore && !this.#lifetime.signal.aborted)
+          return this.#start({...stopped, incarnation: (record.incarnation ?? 0) + 1}, driver)
+        return stopped
+      }
       this.#log.emit('info', 'service.opened', {targetId: record.id, durationMs: this.#log.elapsed(started), recovering: recovery, outcome: 'completed'})
       if (record.desired === 'stopped') {
         await use.close(); this.#live.delete(record.id)
