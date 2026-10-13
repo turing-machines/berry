@@ -140,7 +140,8 @@ export default async (input, tools) => {
       tool('inspect_edit', () => ({verdict: 'accept', replace: -1, observations: 'Controlled', instruction: ''}))]
     const grants = bindings.map(binding => binding.id).concat('video_studio', 'revise_shot', 'higgsfield_clip', 'higgsfield_preflight')
     const {memory, root} = importBundle(buildComposition(sources, 'witness', [], grants))
-    return loadComposition(ref => memory.get(ref), root, new ModelCatalog([]), bindings, grants, evaluator, false).bindings
+    const prepared = loadComposition(ref => memory.get(ref), root, new ModelCatalog([]), bindings, grants, evaluator, false)
+    return [...new Map([...bindings, ...prepared.bindings].map(binding => [binding.id, binding])).values()]
   }, 3, {clock})
   let machine = await open()
   t.after(async () => {await machine.close(); if (directory) await rm(directory, {recursive: true, force: true})})

@@ -20,7 +20,8 @@ for (const subject of permissionSubjects) test(`the actual ${subject} supplies c
   t.after(async () => {await host.close(); await f.close()})
   const published = f.ui.bindings.find(item => item.id === "machine.ui.publish")!
   const installed = f.machine.installations.find(item => item.root === f.root)!
-  assert.equal(address(installed.installation.bindings.find(item => item.id === "machine.ui.publish")), address(targetOf(published)))
+  assert.equal(address(f.machine.targets.find(item => item.id === "machine.ui.publish")), address(targetOf(published)))
+  assert.ok(installed.installation.permissions.includes(published.id))
   assert.ok('tool' in published && published.tool.content)
   const content = published.tool.content, index = content.get(content.root) as any
   const json = index.formats.find((format: any) => format.format === 'json-render')

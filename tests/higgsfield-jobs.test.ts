@@ -57,7 +57,7 @@ test('real pending/job result shapes complete inside one business call and two m
   const bytes = buildComposition([{path: 'main.md', content: '---\nname: main\ndescription: Generate the requested video\nmodel: {select: {operation: generation}}\nport: {input: false, output: true, limits: {messages: 32, bytes: 1048576, pending: 4}}\n---\nUse the offered generation Tool.'}], 'main')
   const {root, memory} = importBundle(bytes)
   const prepared = loadComposition(id => memory.get(id), root, models, [p.f.binding], ['model', 'resource'])
-  const {control, history} = await setup(prepared.bindings)
+  const {control, history} = await setup([p.f.binding, ...prepared.bindings])
   t.after(() => control.close())
   await history.admit(bytes)
   for (const capture of prepared.captures!) await history.retain(capture)
