@@ -1,6 +1,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <CoreAudio/CoreAudio.h>
+#include <ApplicationServices/ApplicationServices.h>
 #include <Cocoa/Cocoa.h>
 #include <memory>
 #include <type_traits>
@@ -14,5 +15,5 @@ NSUInteger BerrySDKProbe(NSExtensionContext *context, CFAttributedStringRef text
       kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal,
       kAudioObjectPropertyElementMain};
   return static_cast<NSUInteger>(CFAttributedStringGetLength(text)) +
-         property.mElement + (context == nil);
+         property.mElement + (context == nil) + UAZoomEnabled();
 }

@@ -175,3 +175,13 @@
        }
      }
  
+--- a/modules/desktop_capture/mac/screen_capturer_mac.mm
++++ b/modules/desktop_capture/mac/screen_capturer_mac.mm
+@@ -8,6 +8,7 @@
+  *  be found in the AUTHORS file in the root of the source tree.
+  */
+ 
++#include <ApplicationServices/ApplicationServices.h>
+ #include <utility>
+ 
+ #include "modules/desktop_capture/mac/screen_capturer_mac.h"

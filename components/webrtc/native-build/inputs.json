@@ -19,7 +19,7 @@
     "license": "MPL-2.0"
   },
   "macos": {
-    "sdkPatchSha256": "70c275715f59b81cedd17eeb1db25dcd669078f5a4a3585c62313461c98cfdf1",
+    "sdkPatchSha256": "474a4a39146e1ce1684e233411f18fec30bcb910292f6bc9bf06cfaf35ab8f3c",
     "sdkFiles": {
       "modules/audio_device/mac/audio_device_mac.cc": "7d6dddbf8350b9b6171a53027822f230224311cd0f41dd0020a5330d977d9a1e",
       "modules/audio_device/mac/audio_mixer_manager_mac.h": "097af0b19c07260e3e8ba91797e0ac1f37bd6282c70bea23435cb112f0c894b3",
@@ -29,7 +29,8 @@
       "modules/desktop_capture/mac/desktop_configuration_monitor.h": "4a4fd543fedd97978ffe6b909dd7ee98f8d09695bb9101c987d53d2adfe547cb",
       "modules/desktop_capture/window_capturer_mac.mm": "c192d88135ce2a54f46cfbcb10914379631a89f520ebb2d680344fb549bbc188",
       "modules/desktop_capture/mouse_cursor_monitor_mac.mm": "3a4c2333daa3a3f5f66da59aa78a7cf99b40e5cff163aeaa10960dec2fcfcc37",
-      "build/config/compiler/BUILD.gn": "280e85b3bb9407a4bd07cdad45ab966b9a2fbf8b5d786cf59e0dddbca44a2b42"
+      "build/config/compiler/BUILD.gn": "280e85b3bb9407a4bd07cdad45ab966b9a2fbf8b5d786cf59e0dddbca44a2b42",
+      "modules/desktop_capture/mac/screen_capturer_mac.mm": "a9f12444f4cc44eb0c239741cae4b7dbd40c0e9f206dd29c65de09dff12c0dde"
     }
   },
   "linux": {
