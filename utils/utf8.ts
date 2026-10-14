@@ -4,13 +4,18 @@ export function decodeUtf8(bytes: Uint8Array): string {
   return new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes)
 }
 
-// TextEncoder's UTF-8 length without allocating the encoded buffer. Iteration
-// joins surrogate pairs; an unpaired surrogate occupies three replacement bytes.
+// TextEncoder's UTF-8 length without allocating a buffer or per-character strings.
+// An unpaired surrogate occupies three replacement bytes.
 export function utf8Length(text: string): number {
   let bytes = 0
-  for (const character of text) {
-    const point = character.codePointAt(0)!
-    bytes += point <= 0x7f ? 1 : point <= 0x7ff ? 2 : point <= 0xffff ? 3 : 4
+  for (let index = 0; index < text.length; index++) {
+    const code = text.charCodeAt(index)
+    if (code <= 0x7f) bytes++
+    else if (code <= 0x7ff) bytes += 2
+    else if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length
+      && text.charCodeAt(index + 1) >= 0xdc00 && text.charCodeAt(index + 1) <= 0xdfff) {
+      bytes += 4; index++
+    } else bytes += 3
   }
   return bytes
 }
