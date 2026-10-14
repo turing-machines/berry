@@ -116,6 +116,27 @@ test('one shared expiry timer closes only the unrenewed machine and joins its wr
   await retained(f.root, first.path)
 })
 
+test('lease expiry follows renewed deadlines without scanning the retained receipt inventory', async t => {
+  const f = await fixture(t, 8, undefined, 1000)
+  let inventory: Map<unknown, {stopping: boolean}> | undefined
+  const set = Map.prototype.set
+  const capture = t.mock.method(Map.prototype, 'set', function(this: Map<unknown, any>, key: unknown, value: unknown) {
+    if (value && typeof value === 'object' && 'deadline' in value && 'digest' in value && 'start' in value) inventory = this
+    return set.call(this, key, value)
+  })
+  const first = await f.prepare(1), second = await f.prepare(2)
+  capture.mock.restore()
+  assert.ok(inventory)
+  const scan = t.mock.method(inventory, 'values', () => {throw new Error('Expiry performed a full inventory scan')})
+  try {
+    await delay(600)
+    assert.equal((await f.call('/renew', second.identity)).body.stopping, false)
+    await delay(600)
+    assert.equal(inventory.get(first.identity.sequence)!.stopping, true, 'Expiry must happen without an incoming request')
+    assert.equal(inventory.get(second.identity.sequence)!.stopping, false, 'The original deadline must not expire a renewed lease')
+  } finally {scan.mock.restore()}
+})
+
 test('private pool control prepares without execution and starts two real machines with distinct authority', async t => {
   const f = await fixture(t), first = await f.prepare(1), second = await f.prepare(2)
   assert.equal((await lstat(f.socket)).mode & 0o777, 0o600)

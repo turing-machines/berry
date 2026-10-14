@@ -10,6 +10,7 @@ import {address, immutable} from '../machine/memory/value.ts'
 import {bodyBytes, HTTPError} from '../server/request.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
 import {Logger} from '../utils/log.ts'
+import {Deadlines} from '../utils/deadlines.ts'
 
 type PoolOptions = Readonly<{
   bundle: Uint8Array
@@ -46,6 +47,7 @@ export class HostPoolServer {
   readonly #options: PoolOptions
   readonly #http: Server
   readonly #activations = new Map<number, Activation>()
+  readonly #deadlines = new Deadlines<Activation>()
   #through = 0
   #listening = false
   #closing: Promise<void> | undefined
@@ -92,6 +94,7 @@ export class HostPoolServer {
   close(): Promise<void> {
     return this.#closing ??= Promise.resolve().then(async () => {
       clearTimeout(this.#expiry)
+      this.#deadlines.clear()
       // No command waits for machine IO, so transport shutdown never owns or
       // cancels an accepted activation. Join the original pool separately.
       const listener = new Promise<void>((resolve, reject) => {
@@ -139,7 +142,7 @@ export class HostPoolServer {
       if (record.deadline <= performance.now()) this.#stop(record)
       if (request.url === '/renew' && !record.stopping) {
         record.deadline = performance.now() + (this.#options.leaseMs ?? 30_000)
-        this.#arm(record.deadline)
+        this.#arm(record)
       }
       if (request.url === '/start' && !record.use) {
         if (record.stopping || record.phase !== 'prepared') throw new HTTPError(409, 'Activation cannot start again')
@@ -165,6 +168,8 @@ export class HostPoolServer {
         // The supervisor first persists release. This monotone cursor refuses
         // every delayed prepare after receipt collection, without tombstones.
         this.#activations.delete(sequence)
+        this.#deadlines.delete(record)
+        this.#arm()
       }
       response.end(JSON.stringify({incarnation: this.incarnation, sequence, id: record.id, phase: record.phase,
         stopping: record.stopping, release: record.release,
@@ -180,26 +185,31 @@ export class HostPoolServer {
   #stop(record: Activation): void {
     if (record.stopping) return
     record.stopping = true
+    this.#deadlines.delete(record)
+    this.#arm()
     if (record.use) void record.use.close().catch(() => {})
     else {record.phase = 'closed'; record.release = 'confirmed'}
   }
 
   // One process timer owns expiry. Renewals cannot resurrect an expired use,
   // even if a busy event loop has not yet delivered the timer callback.
-  #arm(deadline: number): void {
-    if (this.#closing || deadline >= this.#nextExpiry) return
+  #arm(changed?: Activation): void {
+    if (this.#closing) return
+    if (changed && !changed.stopping) this.#deadlines.set(changed, changed.deadline)
+    const deadline = this.#deadlines.next
+    if (!Number.isFinite(deadline)) {
+      clearTimeout(this.#expiry); this.#expiry = undefined; this.#nextExpiry = Infinity
+      return
+    }
+    if (deadline >= this.#nextExpiry) return
     clearTimeout(this.#expiry)
     this.#nextExpiry = deadline
     this.#expiry = setTimeout(() => {
       this.#nextExpiry = Infinity
-      let next = Infinity
       const now = performance.now()
-      for (const record of this.#activations.values()) {
-        if (record.stopping) continue
-        if (record.deadline <= now) this.#stop(record)
-        else next = Math.min(next, record.deadline)
-      }
-      if (Number.isFinite(next)) this.#arm(next)
+      let record: Activation | undefined
+      while ((record = this.#deadlines.take(now)) !== undefined) this.#stop(record)
+      this.#arm()
     }, Math.max(1, deadline - performance.now()))
     this.#expiry.unref()
   }
@@ -240,14 +250,15 @@ export class HostPoolServer {
     if (this.#activations.size >= this.#options.capacity) throw new HTTPError(503, 'Pool receipt capacity exhausted')
     this.#through = sequence
     const deadline = performance.now() + (this.#options.leaseMs ?? 30_000)
-    this.#activations.set(sequence, {id: randomUUID(), digest, phase: 'prepared', stopping: false, release: 'pending', deadline,
+    const record: Activation = {id: randomUUID(), digest, phase: 'prepared', stopping: false, release: 'pending', deadline,
       start: {bundle: this.#options.bundle, token: value.token,
         ...(this.#options.bind ? {bind: this.#options.bind} : {}),
         ...(this.#options.clientOrigin ? {clientOrigin: this.#options.clientOrigin} : {}),
         components: {...this.#options.components, state: join(root, 'state', 'machine.sqlite'), workspace: join(root, 'workspace'),
           environment: {...this.#options.components.environment, HOME: join(root, 'home')},
           ...(value.workspaceIdentity === undefined ? {} : {workspaceIdentity: value.workspaceIdentity as string}),
-          ...(account ? {hostedAccount: account} : {})}}})
-    this.#arm(deadline)
+          ...(account ? {hostedAccount: account} : {})}}}
+    this.#activations.set(sequence, record)
+    this.#arm(record)
   }
 }
