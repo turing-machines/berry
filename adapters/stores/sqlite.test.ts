@@ -6,7 +6,7 @@ import {join} from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
 import {SqliteStore} from './sqlite.ts'
 import {createRecord} from '../../machine/history/record.ts'
-import {address, encode} from '../../machine/memory/value.ts'
+import {address, encode, EncodedValue} from '../../machine/memory/value.ts'
 import type {Commit} from '../../machine/history/store.ts'
 import {reference} from '../../machine/memory/reference.ts'
 
@@ -34,8 +34,8 @@ test('SQLite has one indexed payload owner and rolls back metadata with rejected
   t.after(() => store.close())
   const data = {text: 'original source\n'.repeat(8192)}, ref = address(data)
   const first: Commit = {version: 1, machineId: 'indexed-pages', sequence: 0, previous: null, values: [reference(ref)], events: []}
-  const record = createRecord(first, {[ref]: data}, () => false)
-  const repeated = createRecord({...first, sequence: 1, previous: reference(address(first))}, {[ref]: data}, () => false)
+  const record = createRecord(first, {[ref]: new EncodedValue(data)}, () => false)
+  const repeated = createRecord({...first, sequence: 1, previous: reference(address(first))}, {[ref]: new EncodedValue(data)}, () => false)
   assert.throws(() => store.initialize([{sequence: 0, record: encode(record)}, {sequence: 1, record: encode(repeated)}]), /UNIQUE/)
   assert.deepEqual(store.page(-1), [], 'A page insertion failure must roll back earlier metadata and pages')
   store.initialize([{sequence: 0, record: encode(record)}])

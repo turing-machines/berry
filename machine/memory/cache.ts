@@ -1,5 +1,4 @@
-import {utf8Length} from '../../utils/utf8.ts'
-import { encode, immutable, type Json } from './value.ts'
+import {EncodedValue, type Json} from './value.ts'
 
 // A derived, evictable cache. Its byte bound counts canonical UTF-8 payloads;
 // the entry bound separately limits overhead from many tiny values.
@@ -21,16 +20,17 @@ export class ValueCache {
     this.#values.set(ref, item)
     return item.value
   }
-  put(ref: string, value: Json): void {
+  put(prepared: EncodedValue): void {
+    if (!(prepared instanceof EncodedValue)) throw new Error('Value cache requires an encoded immutable value')
+    const {ref, value, bytes} = prepared
     if (this.#capacity === 0 || this.#values.has(ref)) return
-    const bytes = utf8Length(encode(value))
     if (bytes > this.#capacity) return
     while (this.#bytes + bytes > this.#capacity || this.#values.size >= 1024) {
       const [key, previous] = this.#values.entries().next().value!
       this.#values.delete(key)
       this.#bytes -= previous.bytes
     }
-    this.#values.set(ref, { value: immutable(value), bytes })
+    this.#values.set(ref, {value, bytes})
     this.#bytes += bytes
   }
   clear(): void { this.#values.clear(); this.#bytes = 0 }

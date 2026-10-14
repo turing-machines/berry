@@ -3,12 +3,11 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {BundleReader, bundleLimits, type BundleLimits} from '../../machine/memory/bundle.ts'
 import {validateReadBatch, type Store, type Commit, type ContentLocation} from '../../machine/history/store.ts'
-import {address, encode, type Json} from '../../machine/memory/value.ts'
+import {encode, EncodedValue, type Json} from '../../machine/memory/value.ts'
 import {isReference} from '../../machine/memory/memory.ts'
 import {readDocument, documentLinks, type StoredValue} from '../../machine/memory/document.ts'
 import {closure} from '../../machine/memory/closure.ts'
 import {packedRecord} from '../../machine/history/record.ts'
-import {utf8Length} from '../../utils/utf8.ts'
 import {ValueCache} from '../../machine/memory/cache.ts'
 
 // A read-only History source over a validated ordinary bundle. The spool is
@@ -95,13 +94,14 @@ export class BundleStore implements Store {
     const value = await readDocument(stored.root, {get: async ref => {
       const cached = this.#cache.get(ref)
       if (cached !== undefined) return cached
-      const block = JSON.parse(await this.#load(ref)) as Json
-      if (address(block) !== ref) throw new Error('Corrupt bundle content block')
-      this.#cache.put(ref, block)
-      return block
+      const block = EncodedValue.parse(await this.#load(ref))
+      if (block.ref !== ref) throw new Error('Corrupt bundle content block')
+      this.#cache.put(block)
+      return block.value
     }})
-    if (address(value) !== ref || utf8Length(encode(value)) !== stored.bytes) throw new Error('Invalid immutable value')
-    return value
+    const prepared = new EncodedValue(value)
+    if (prepared.ref !== ref || prepared.bytes !== stored.bytes) throw new Error('Invalid immutable value')
+    return prepared.value
   }
 
   async get(locations: readonly ContentLocation[]): Promise<readonly (string | undefined)[]> {

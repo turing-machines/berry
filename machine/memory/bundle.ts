@@ -1,7 +1,7 @@
 import {Memory} from './memory.ts'
 import {reference} from './reference.ts'
 import {closure} from './closure.ts'
-import { address, encode, immutable, parse, type Json } from './value.ts'
+import {address, encode, immutable, parse, EncodedValue, type Json} from './value.ts'
 import {decodeUtf8, utf8Length} from '../../utils/utf8.ts'
 import {hasKeys, isObject} from '../../utils/object.ts'
 import {documentLinks, documentReferences, packDocument, validateBlock, validateStoredValue, type StoredValue} from './document.ts'
@@ -31,9 +31,9 @@ export class BundleEncoder {
     return this.#chunk(`{"root":${encode(this.#root)},"values":[`)
   }
   write(value: Json): Uint8Array {
-    const blocks = new Map<string, Json>()
-    const stored = packDocument(value, (ref, block) => blocks.set(ref, block))
-    return this.writePacked(address(value), stored, ref => blocks.get(ref)!)
+    const blocks = new Map<string, Json>(), prepared = new EncodedValue(value)
+    const stored = packDocument(prepared, (ref, block) => blocks.set(ref, block))
+    return this.writePacked(prepared.ref, stored, ref => blocks.get(ref)!)
   }
   writePacked(ref: string, stored: StoredValue, get: (ref: string) => Json): Uint8Array {
     const blocks: Json[] = []

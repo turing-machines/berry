@@ -8,7 +8,7 @@ import {FileStore} from '../adapters/stores/file.ts'
 import {History} from '../machine/history/history.ts'
 import {createRecord} from '../machine/history/record.ts'
 import type {Commit} from '../machine/history/store.ts'
-import {address, encode, parse, type Json} from '../machine/memory/value.ts'
+import {address, encode, parse, EncodedValue, type Json} from '../machine/memory/value.ts'
 import {isReference, reference, references} from '../machine/memory/reference.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
 
@@ -64,7 +64,8 @@ export async function repackHistory(source: string, output: string) {
       }
       for (const item of [...Object.values(items), commit as unknown as Json]) for (const ref of references(item))
         if (!values.has(ref) && !added.has(ref)) throw new Error('Unresolved original content reference')
-      const packed = createRecord(commit, items, ref => blocks.has(ref)), record = encode(packed)
+      const packed = createRecord(commit, Object.fromEntries(Object.entries(items).map(([ref, value]) => [ref, new EncodedValue(value)])),
+        ref => blocks.has(ref)), record = encode(packed)
       if (commits === 0) {generation = commit.sequence; target.initialize([{sequence: commit.sequence, record}])}
       else target.append(commit.sequence, record)
       for (const ref of added) values.add(ref)

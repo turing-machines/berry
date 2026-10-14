@@ -1,6 +1,26 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {encode, immutable, type Json} from './value.ts'
+import {address, encode, immutable, EncodedValue, type Json} from './value.ts'
+
+test('encoded values bind an owned snapshot to canonical identity and UTF-8 size without retaining payload encodings', () => {
+  const source = {text: '🍓\n"exact"', nested: [{a: 1}]}, prepared = new EncodedValue(source)
+  const original = encode(source)
+  source.text = 'changed'; source.nested[0]!.a = 2
+  assert.equal(encode(prepared.value), original)
+  assert.equal(prepared.ref, address(JSON.parse(original)))
+  assert.equal(prepared.bytes, Buffer.byteLength(original))
+  assert.deepEqual(Object.keys(prepared), [])
+  assert.throws(() => Object.defineProperty(prepared, 'bytes', {value: 0}), TypeError)
+  assert.throws(() => {(prepared.value as any).nested[0].a = 3}, TypeError)
+  const restored = EncodedValue.parse(original)
+  assert.equal(restored.ref, prepared.ref)
+  assert.equal(restored.bytes, prepared.bytes)
+  assert.deepEqual(restored.value, prepared.value)
+  for (const text of ['{"z":1,"a":2}', '1.0', '-0', '[1, 2]', '{"duplicate":1,"duplicate":2}'])
+    assert.throws(() => EncodedValue.parse(text), /canonical/)
+  assert.throws(() => EncodedValue.parse('{"n":1e400}'), /finite/)
+  assert.throws(() => new EncodedValue({value: undefined}), /JSON value/)
+})
 
 test('snapshots reuse owned descendants while isolating untrusted and caller-frozen data', () => {
   const source = {nested: [{text: 'original'}]}, held = immutable(source)

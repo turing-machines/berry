@@ -1,5 +1,5 @@
 import {utf8Length} from '../../utils/utf8.ts'
-import { digest, encode, immutable, parse, type Json } from './value.ts'
+import {digest, encode, immutable, parse, EncodedValue, type Json} from './value.ts'
 import { closure } from './closure.ts'
 import {references} from './reference.ts'
 import {packDocument, readDocumentSync, documentLinks, documentReferences, validateBlock, validateStoredValue, type StoredValue} from './document.ts'
@@ -12,20 +12,13 @@ export class UnresolvedContentReference extends Error {
 }
 
 export function prepareValues(values: readonly Json[], has: (ref: string) => boolean) {
-  const supplied = Object.freeze(values.map(value => immutable(value)))
-  const sizes: number[] = []
-  const encodings: string[] = []
-  const refs = Object.freeze(supplied.map(value => {
-    const encoded = encode(value)
-    encodings.push(encoded)
-    sizes.push(utf8Length(encoded))
-    return digest(encoded)
-  })), available = new Set(refs)
-  const edges = supplied.map(value => references(value))
+  const supplied = Object.freeze(values.map(value => new EncodedValue(value)))
+  const refs = Object.freeze(supplied.map(value => value.ref)), available = new Set(refs)
+  const edges = supplied.map(value => references(value.value))
   for (const children of edges) for (const ref of children) {
     if (!available.has(ref) && !has(ref)) throw new UnresolvedContentReference(ref)
   }
-  return Object.freeze({ refs, values: supplied, edges, sizes: Object.freeze(sizes), encodings: Object.freeze(encodings) })
+  return Object.freeze({refs, values: supplied, edges})
 }
 
 export class Memory {
@@ -40,8 +33,10 @@ export class Memory {
     const stored = this.stored(ref), cached = this.#cache.get(ref)
     if (cached !== undefined) return cached
     const value = readDocumentSync(stored.root, ref => this.block(ref))
-    this.#cache.put(ref, value)
-    return value
+    const prepared = new EncodedValue(value)
+    if (prepared.ref !== ref || prepared.bytes !== stored.bytes) throw new Error('Invalid immutable value')
+    this.#cache.put(prepared)
+    return prepared.value
   }
 
   stored(ref: string): StoredValue {
@@ -83,10 +78,10 @@ export class Memory {
       // original multi-megabyte caller snapshot alive behind a tiny leaf.
       stored.set(refs[index]!, packDocument(value, (ref, block) => {if (!this.#blocks.has(ref)) blocks.set(ref, parse(encode(block)))}))
     }
-    return Object.freeze({ refs, values: supplied, publish: () => {
+    return Object.freeze({refs, values: Object.freeze(supplied.map(value => value.value)), publish: () => {
       for (const [ref, block] of blocks) {this.#blocks.set(ref, block); this.#links.set(ref, documentLinks(block))}
       for (const [ref, value] of stored) this.#values.set(ref, value)
-      for (let index = 0; index < supplied.length; index++) this.#cache.put(refs[index]!, supplied[index]!)
+      for (const value of supplied) this.#cache.put(value)
     } })
   }
 

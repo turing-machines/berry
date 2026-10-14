@@ -1,6 +1,6 @@
 import {utf8Length} from '../../utils/utf8.ts'
 import {hasKeys, isObject} from '../../utils/object.ts'
-import {digest, encode, immutable, type Json} from './value.ts'
+import {digest, encode, immutable, EncodedValue, type Json} from './value.ts'
 import {reference, isReference, references, type Reference} from './reference.ts'
 import {retainText, decodeText, chunkLimits, type ChunkLimits} from './chunks.ts'
 import type {ContentReader, ContentWriter} from './retained.ts'
@@ -19,8 +19,10 @@ export function validateStoredValue(value: Json): asserts value is StoredValue {
     throw new Error('Invalid retained value descriptor')
 }
 
-export function packDocument(value: Json, put: (ref: string, block: Json) => void): StoredValue {
-  const root = retainDocument(value, {async get() {throw new Error('Content encoding cannot read storage')}, put(block) {
+export function packDocument(value: EncodedValue, put: (ref: string, block: Json) => void): StoredValue {
+  if (!(value instanceof EncodedValue)) throw new Error('Content packing requires an encoded immutable value')
+  if (value.bytes > documentLimits.bytes) throw new Error('Document byte limit exceeded')
+  const root = retain(value.value, {async get() {throw new Error('Content encoding cannot read storage')}, put(block) {
     // The encoder constructs the page grammar. Own it once before publishing;
     // external pages still enter through validateBlock below.
     const owned = immutable(block), encoded = encode(owned)
@@ -28,8 +30,8 @@ export function packDocument(value: Json, put: (ref: string, block: Json) => voi
     const ref = digest(encoded)
     put(ref, owned)
     return reference(ref)
-  }})
-  return immutable({root, bytes: utf8Length(encode(value))})
+  }}, documentLimits)
+  return immutable({root, bytes: value.bytes})
 }
 
 export function validateBlock(ref: string, block: Json): ReturnType<typeof documentLinks> {
@@ -110,6 +112,10 @@ export function retainDocument(value: Json, memory: ContentWriter, limits: Docum
   validateLimits(limits)
   value = immutable(value)
   if (utf8Length(encode(value)) > limits.bytes) throw new Error('Document byte limit exceeded')
+  return retain(value, memory, limits)
+}
+
+function retain(value: Json, memory: ContentWriter, limits: DocumentLimits): Reference {
   let entries = 0, nodes = 0
   const count = (value: Json) => {
     if (++entries > limits.entries) throw new Error('Document entry limit exceeded')

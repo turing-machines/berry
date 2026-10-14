@@ -9,7 +9,7 @@ import { History } from '../machine/history/history.ts'
 import { Control } from '../machine/control/control.ts'
 import { Bindings } from '../machine/control/bindings.ts'
 import { ValueCache } from '../machine/memory/cache.ts'
-import { address, encode, type Json } from '../machine/memory/value.ts'
+import {address, encode, EncodedValue, type Json} from '../machine/memory/value.ts'
 import { reference } from '../machine/memory/memory.ts'
 import { limits, program, tool, TestClock, flush } from './helpers.ts'
 
@@ -35,26 +35,29 @@ class ObservedStore extends MemoryStore {
 
 test('value cache owns immutable data, evicts least recently read entries and bounds bytes and entry overhead', () => {
   const cache = new ValueCache(16), mutable = { a: 1 }
-  cache.put('a', mutable)
+  const a = new EncodedValue(mutable), b = new EncodedValue('bbbb'), c = new EncodedValue('cccc')
+  cache.put(a)
+  assert.throws(() => cache.put({ref: a.ref, value: {a: 2}, bytes: 0} as unknown as EncodedValue), /encoded immutable value/)
   mutable.a = 2
-  assert.deepEqual(cache.get('a'), { a: 1 })
-  assert.throws(() => { (cache.get('a') as { a: number }).a = 3 }, TypeError)
-  cache.put('b', 'bbbb')
-  cache.get('a')
-  cache.put('c', 'cccc')
-  assert.equal(cache.get('b'), undefined)
-  assert.deepEqual(cache.get('a'), { a: 1 })
-  cache.put('oversized', 'x'.repeat(32))
-  assert.equal(cache.get('oversized'), undefined)
+  assert.deepEqual(cache.get(a.ref), {a: 1})
+  assert.throws(() => { (cache.get(a.ref) as {a: number}).a = 3 }, TypeError)
+  cache.put(b)
+  cache.get(a.ref)
+  cache.put(c)
+  assert.equal(cache.get(b.ref), undefined)
+  assert.deepEqual(cache.get(a.ref), {a: 1})
+  const oversized = new EncodedValue('x'.repeat(32))
+  cache.put(oversized)
+  assert.equal(cache.get(oversized.ref), undefined)
   assert.ok(cache.bytes <= 16)
   cache.clear()
   assert.deepEqual([cache.bytes, cache.size], [0, 0])
   const entries = new ValueCache(100_000)
-  for (let i = 0; i < 1100; i++) entries.put(String(i), null)
+  for (let i = 0; i < 1100; i++) entries.put(new EncodedValue(i))
   assert.equal(entries.size, 1024)
-  assert.equal(entries.get('0'), undefined)
+  assert.equal(entries.get(address(0)), undefined)
   const disabled = new ValueCache(0)
-  disabled.put('value', 1)
+  disabled.put(new EncodedValue(1))
   assert.equal(disabled.size, 0)
 })
 

@@ -1,6 +1,6 @@
 import {utf8Length} from '../../utils/utf8.ts'
 import { hasKeys } from '../../utils/object.ts'
-import { address, digest, encode, immutable, parse, type Json } from '../memory/value.ts'
+import {address, encode, immutable, EncodedValue, type Json} from '../memory/value.ts'
 import {readBatchLimit, type Store, type Commit, type ResetStore, type StoreRecord} from './store.ts'
 import { Memory, reference, isReference, prepareValues, references } from '../memory/memory.ts'
 import {readDocument, packDocument, documentLinks, documentReferences, documentLimits, type StoredValue} from '../memory/document.ts'
@@ -352,12 +352,12 @@ export class History {
         buffered = await this.#readBlocks(batch.slice(0, readBatchLimit), index)
         return buffered.get(block)!
       }})
-      const canonical = encode(value)
-      if (digest(canonical) !== ref || utf8Length(canonical) !== location.bytes) throw new Error('Invalid immutable value')
+      const prepared = new EncodedValue(value)
+      if (prepared.ref !== ref || prepared.bytes !== location.bytes) throw new Error('Invalid immutable value')
       if (index !== this.#index) throw new Error('Machine generation changed during value read')
-      this.#cache.put(ref, value)
+      this.#cache.put(prepared)
       this.#log.emit('debug', 'history.read', {outcome: 'completed', cached: false, durationMs: this.#log.elapsed(started), bytes: location.bytes})
-      return value
+      return prepared.value
     } catch (error) {
       this.#log.emit('error', 'history.read', {...logError(error), outcome: 'failed', durationMs: this.#log.elapsed(started)})
       if (index === this.#index) this.#failed = true; throw error
@@ -378,9 +378,9 @@ export class History {
       for (const [offset, ref] of blocks.entries()) {
         const text = encoded[offset]
         if (text === undefined) throw new Error('Committed content block is missing')
-        const value = parse(text)
-        if (encode(value) !== text || digest(text) !== ref) throw new Error('Invalid immutable content block')
-        this.#blockCache.put(ref, value); result.set(ref, value)
+        const prepared = EncodedValue.parse(text)
+        if (prepared.ref !== ref) throw new Error('Invalid immutable content block')
+        this.#blockCache.put(prepared); result.set(ref, prepared.value)
       }
       return result
     } catch (error) {if (index === this.#index) this.#failed = true; throw error}
@@ -454,7 +454,7 @@ export class History {
     const links = (ref: string) => blocks[ref] === undefined ? this.#blocks.get(ref)!.blocks : documentLinks(blocks[ref]!).blocks
     for (const ref of selected) {
       const location = index.get(ref)!
-      const stored = values[ref] = location.commit ? packDocument(location.commit, (ref, block) => {blocks[ref] = block})
+      const stored = values[ref] = location.commit ? packDocument(new EncodedValue(location.commit), (ref, block) => {blocks[ref] = block})
         : {root: location.root!, bytes: location.bytes}
       for (const page of closure(stored.root.$ref, ref => pages.has(ref) ? [] : links(ref))) pages.add(page)
     }
@@ -515,12 +515,12 @@ export class History {
     const started = this.#log.time()
     const keys = Object.keys(values).sort()
     const prepared = prepareValues([...keys.map(key => values[key]!), proposal], ref => this.has(ref))
-    const commit = prepared.values.at(-1)! as Commit
+    const commit = prepared.values.at(-1)!.value as Commit
     const record = createRecord(commit, Object.fromEntries(keys.map((key, index) => [key, prepared.values[index]!])), ref => this.#blocks.has(ref))
     this.#log.emit('debug', 'history.encode', {durationMs: this.#log.elapsed(started), values: keys.length,
-      count: Object.keys(record.blocks).length, bytes: prepared.sizes.reduce((total, size) => total + size, 0)})
+      count: Object.keys(record.blocks).length, bytes: prepared.values.reduce((total, value) => total + value.bytes, 0)})
     await this.#persist(record)
-    for (const [index, key] of keys.entries()) this.#cache.put(key, prepared.values[index]!)
+    for (let index = 0; index < keys.length; index++) this.#cache.put(prepared.values[index]!)
     return commit
   }
 

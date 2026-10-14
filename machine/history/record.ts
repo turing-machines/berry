@@ -1,5 +1,5 @@
 import {hasKeys, isObject} from '../../utils/object.ts'
-import {address, digest, encode, parse, type Json} from '../memory/value.ts'
+import {address, digest, encode, parse, EncodedValue, type Json} from '../memory/value.ts'
 import {reference} from '../memory/reference.ts'
 import {packDocument, validateStoredValue, validateBlock, documentLinks, type StoredValue} from '../memory/document.ts'
 import {closure} from '../memory/closure.ts'
@@ -12,10 +12,13 @@ export type StoredRecord = Readonly<{commit: Commit; hash: string; values: Reado
 // Logical value addresses identify exact caller JSON. Physical pages share its
 // unchanged structure. Both mappings and newly introduced pages are admitted in
 // one record; no second mutable database or post-acknowledgment packing job.
-export function createRecord(commit: Commit, values: Readonly<Record<string, Json>>, hasBlock: (ref: string) => boolean): StoredRecord {
+export function createRecord(commit: Commit, values: Readonly<Record<string, EncodedValue>>, hasBlock: (ref: string) => boolean): StoredRecord {
   const blocks: Record<string, Json> = Object.create(null)
   const stored: Record<string, StoredValue> = Object.create(null)
-  for (const [ref, value] of Object.entries(values)) stored[ref] = packDocument(value, (ref, block) => {if (!hasBlock(ref)) blocks[ref] = block})
+  for (const [ref, value] of Object.entries(values)) {
+    if (ref !== value.ref) throw new Error('Prepared value differs from its recorded address')
+    stored[ref] = packDocument(value, (ref, block) => {if (!hasBlock(ref)) blocks[ref] = block})
+  }
   return packedRecord(commit, stored, blocks)
 }
 
