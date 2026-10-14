@@ -170,7 +170,7 @@ git('add', '.')
 git('commit', '-m', 'Controlled source')
 patched = b'Controlled patched audio source'
 (root / 'audio.cc').write_bytes(patched)
-recipe.INPUTS['macos']['audioSdkFiles'] = {'audio.cc': hashlib.sha256(patched).hexdigest()}
+recipe.INPUTS['macos']['sdkFiles'] = {'audio.cc': hashlib.sha256(patched).hexdigest()}
 recipe.clean_checkout(root, allow_roots=True)
 (root / 'audio.cc').write_text('An unreviewed change in the patched file')
 try:
