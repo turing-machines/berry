@@ -418,3 +418,12 @@ publication (127.693 ms), hashing (90.245 ms), packed-memory admission (82.439 m
 and bundle writing (55.179 ms). `contracts-profile/machine-AxTUSf/json-callers.json`
 retains that attribution; it is a sampling observation, not proof that validation
 may be removed at an external boundary.
+
+The subsequent combined source at `1fd9a3b0` includes main's native macOS,
+shared JavaScript pool and ACP contract/feed repairs. Both typechecks, the
+598-file architecture check and 29 selected pool, preparation and attachment
+lifetime checks pass (`contracts-merged-check-2.log`). Main's later qualification
+reporter change is imported separately; it changes no runtime input. These
+source results still do not qualify a rebuilt or installed desktop. The actual
+HostComponents/openAssembly activation barrier remains required implementation
+work, along with final identical-workload Windows profiling and delivery.
