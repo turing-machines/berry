@@ -7,18 +7,20 @@ import { address, immutable, type Json } from '../machine/memory/value.ts'
 import { Memory, reference, isReference, type Reference } from '../machine/memory/memory.ts'
 import { exportBundle, importBundle } from '../machine/memory/bundle.ts'
 import { targetOf, type Binding } from '../machine/control/step.ts'
-import { Bindings, UnavailableResource } from '../machine/control/bindings.ts'
+import { Bindings, UnavailableBinding, UnavailableResource } from '../machine/control/bindings.ts'
 import {MachinePermissions} from '../machine/permissions.ts'
 import type { Target } from '../machine/control/call.ts'
 import { validateInput, validateValue } from '../machine/control/tool-definition.ts'
 import type { Machine } from '../machine/machine.ts'
 import {startupExecution, type Configuration as AgentConfiguration} from '../machine/agents.ts'
-import type { ModelCatalog } from '../machine/models/catalog.ts'
+import {ModelCatalog} from '../machine/models/catalog.ts'
+import type {ModelOperationResource} from '../machine/models/resource.ts'
 import { compositionLoader } from './native.ts'
 import type { CompositionLoader } from '../machine/installations.ts'
 import type { CodeRuntime } from '../machine/code.ts'
 import { buildFile } from './build.ts'
-import { models, type ModelKeys } from './models.ts'
+import { models, describeModels, type ModelKeys } from './models.ts'
+import {defaultModelConnections} from './model-defaults.ts'
 import {restoreMachine} from './compose.ts'
 import { Development, developmentNames, type BuildFiles } from './development.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
@@ -30,7 +32,7 @@ import type {MachineComponents} from './component-bindings.ts'
 import {packageContent, readPackageMetadata} from '../machine/package.ts'
 import {distribution} from './distribution.ts'
 import {readMachineConfig, readPackageRequests, readModelPreference, validateMachineConfiguration, type MachineConfig, type PackageRequest, type HostConfiguration} from './machine-config.ts'
-import {readModelInventory} from '../machine/models/provider.ts'
+import {readModelInventory, type ModelProvider} from '../machine/models/provider.ts'
 import {readComponentPackage} from '../components/package.ts'
 import {Logger} from '../utils/log.ts'
 
@@ -164,7 +166,8 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
   if ('bind' in installed) installed.validate?.(data.capabilities,
     data.entry === null || applicationEntry(data) ? undefined : data.entry)
   let assembly!: Assembly
-  const bind = async (machine: Machine, expose: boolean, handoff: () => void) => {
+  const bind = async (machine: Machine, expose: boolean, handoff: () => void,
+    staged?: (bindings: readonly Binding[], load: CompositionLoader) => void) => {
     const started = lifecycle.time()
     if (managed) {
       // Refuse a revoked host execution before component setup or credential
@@ -197,6 +200,67 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
     const configured: ConfiguredExecutions = {version: address({entry: data.entry, permissions: data.permissions}),
       entries: () => assembly?.entrySelection === undefined && assembly?.entry ? [{name: data.entry!, ...assembly.entry}] : []}
     const resourcesStarted = lifecycle.time()
+    const usage = new Usage(machine.state!, machine.revision, budgetUSD, log.with({machineId: machine.id}))
+    const saved = managed ? await new MachinePermissions(machine.state!).read() : undefined
+    let ceiling = saved?.version ? saved.permissions : data.permissions
+    const catalog = new ModelCatalog([], [], usage, 'bind' in installed ? async (request, signal) => {
+      const owner = installed.audioAttachments?.(machine)
+      if (!owner) throw new UnavailableResource('The selected audio attachment owner is not available')
+      return owner(request, signal)
+    } : undefined)
+    const providers = new Set<ModelProvider>(), suppliedResources = new Set<ModelOperationResource>()
+    let bound: Assembly | undefined, preparing = true, changed = Promise.withResolvers<void>()
+    let development: Development | undefined
+    const loading: CompositionLoader = async (...args) => {
+      for (;;) {
+        args[7]?.throwIfAborted()
+        const next = changed.promise, current = bound
+        if (!current) throw new Error('Assembly resources have not been published')
+        try {
+          return await current.load(args[0], args[1], args[2], args[4] === undefined ? args[3] : current.bindings,
+            args[4], args[5], args[6], args[7])
+        } catch (error) {
+          if (!preparing || args[4] === undefined || !(error instanceof UnavailableResource || error instanceof UnavailableBinding)) throw error
+          const signal = args[7], cancelled = Promise.withResolvers<never>()
+          const abort = () => cancelled.reject(signal!.reason)
+          signal?.throwIfAborted(); signal?.addEventListener('abort', abort, {once: true})
+          try {await Promise.race([next, cancelled.promise]); signal?.throwIfAborted()}
+          finally {signal?.removeEventListener('abort', abort)}
+        }
+      }
+    }
+    loading.describe = (read, root) => bound?.load.describe?.(read, root) ?? {}
+    loading.inspect = (...args) => {
+      if (!bound?.load.inspect) throw new Error('Composition inspection is unavailable')
+      return bound.load.inspect(...args)
+    }
+    const update = (items: readonly Binding[]) => {
+      const active = 'bind' in installed ? installed.activeProviders?.(machine) ?? [] : []
+      const added = active.filter(provider => !providers.has(provider))
+      const resources = ('bind' in installed ? installed.admittedModels?.(machine) ?? [] : []).filter(resource => !suppliedResources.has(resource))
+      const additions = models(added, keys, send, undefined, undefined, [], resources).resources()
+      const ids = new Set([...catalog.resources(), ...additions].map(resource => resource.id))
+      const preference = [...new Set([...content.modelPolicy.preference, ...defaultModelConnections, ...describeModels(active).preference])].filter(id => ids.has(id))
+      const metered = items.map(binding => usage.bindTool(binding))
+      new Bindings([...metered, ...catalog.bindings])
+      catalog.supply(additions, preference)
+      for (const provider of added) providers.add(provider)
+      for (const resource of resources) suppliedResources.add(resource)
+      const environment = new Map([...snapshot, ...('bind' in installed ? installed.environment?.(machine) ?? [] : [])])
+      bound = bindAssembly(bytes, content, [...metered, ...development?.bindings ?? []], usage, catalog, runtime, environment,
+        'bind' in installed ? installed.unavailable?.(machine) ?? [] : [], managed, ceiling,
+        (resources, expected) => {
+          const restored = 'bind' in installed ? installed.bindingsFor?.(machine, resources, expected) ?? resources : resources
+          const metered = restored.map(binding => usage.bindTool(binding))
+          return development ? development.resources(metered, expected) : metered
+        }, 'bind' in installed ? async () => await installed.permissions?.(machine) ?? ceiling : undefined, managed && preparing)
+      assembly = Object.freeze({...bound, load: loading})
+      if (staged && managed) {
+        machine.supply(assembly.bindings)
+        staged(assembly.bindings, loading)
+      }
+      changed.resolve(); changed = Promise.withResolvers<void>()
+    }
     let published = false
     const publish = async () => {
       if (published) return
@@ -209,31 +273,22 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
       }
       lifecycle.emit('info', 'assembly.readable', {machineId: machine.id, outcome: 'completed', durationMs: lifecycle.elapsed(started)})
     }
-    const suppliedBindings = 'bind' in installed ? await installed.bind(machine, data.permissions, configured, configurationOf(content), publish) : installed
+    let suppliedBindings: readonly Binding[]
+    try {
+      suppliedBindings = 'bind' in installed ? await installed.bind(machine, data.permissions, configured, configurationOf(content), publish,
+        managed ? update : undefined) : installed
+    } finally {preparing = false; changed.resolve()}
     await publish()
     lifecycle.emit('info', 'assembly.resources', {machineId: machine.id, outcome: 'completed', durationMs: lifecycle.elapsed(resourcesStarted), count: suppliedBindings.length})
-    const ceiling = 'bind' in installed ? await installed.permissions?.(machine) ?? data.permissions : data.permissions
-    const unavailable = 'bind' in installed ? installed.unavailable?.(machine) ?? [] : []
-    const activeProviders = 'bind' in installed ? installed.activeProviders?.(machine) ?? [] : []
-    const currentEnvironment = new Map([...snapshot, ...('bind' in installed ? installed.environment?.(machine) ?? [] : [])])
-    const usage = new Usage(machine.state!, machine.revision, budgetUSD, log.with({machineId: machine.id}))
-    const supplied = suppliedBindings.map(binding => usage.bindTool(binding))
-    const suppliedModels = 'bind' in installed ? installed.admittedModels?.(machine) ?? [] : []
-    const catalog = models(activeProviders, keys, send, undefined, usage, content.modelPolicy.preference, suppliedModels,
-      'bind' in installed ? installed.audioAttachments?.(machine) : undefined)
+    ceiling = 'bind' in installed ? await installed.permissions?.(machine) ?? data.permissions : data.permissions
     if ('bind' in installed) installed.observeModels?.(machine, catalog)
     const permissions = ceiling.filter(id => !developmentNames.includes(id))
-    const development = data.capabilities.some(id => developmentNames.includes(id))
+    development = data.capabilities.some(id => developmentNames.includes(id))
       ? new Development(developmentAccess(machine), permissions, data.limits, new SystemClock(), permissions, files) : undefined
     const retainedStarted = lifecycle.time()
     if (development) await development.retain(machine)
     lifecycle.emit('info', 'assembly.retained', {machineId: machine.id, outcome: 'completed', durationMs: lifecycle.elapsed(retainedStarted), count: machine.installations.length})
-    assembly = bindAssembly(bytes, content, [...supplied, ...development?.bindings ?? []], usage, catalog, runtime, currentEnvironment, unavailable, managed, ceiling,
-      (resources, expected) => {
-        const restored = 'bind' in installed ? installed.bindingsFor?.(machine, resources, expected) ?? resources : resources
-        const metered = restored.map(binding => usage.bindTool(binding))
-        return development ? development.resources(metered, expected) : metered
-      }, 'bind' in installed ? async () => await installed.permissions?.(machine) ?? ceiling : undefined)
+    update(suppliedBindings)
     lifecycle.emit('info', 'assembly.bound', {machineId: machine.id, outcome: 'completed', durationMs: lifecycle.elapsed(started)})
     return assembly.bindings
   }
@@ -270,7 +325,23 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
         return data.limits.concurrency
       }, options)
       owner = restored.machine
-      await restored.bind(await bind(owner, expose, () => {handedOff = true}), load)
+      const acquisition = Promise.withResolvers<void>()
+      void acquisition.promise.catch(() => {})
+      let preparation: Promise<void> | undefined
+      try {
+        const supplied = await bind(owner, expose, () => {handedOff = true}, managed ? (bindings, loader) => {
+          if (!preparation) {
+            preparation = restored.bind(bindings, loader, acquisition.promise)
+            void preparation.catch(() => {})
+          }
+        } : undefined)
+        acquisition.resolve()
+        await (preparation ?? restored.bind(supplied, load))
+      } catch (error) {
+        acquisition.reject(error)
+        await preparation?.catch(() => {})
+        throw error
+      }
       return owner
     }
     catch (error) {
@@ -307,7 +378,7 @@ function bindAssembly(bytes: Uint8Array, { data }: ReturnType<typeof readAssembl
   catalog: ModelCatalog, runtime?: CodeRuntime,
   environment: ReadonlyMap<string, string> = new Map(), unavailable: readonly string[] = [], managed = false, ceiling: readonly string[] = data.permissions,
   bindingsFor: (bindings: readonly Binding[], expected: readonly Target[]) => readonly Binding[] = bindings => bindings,
-  currentCeiling?: () => Promise<readonly string[]>): Assembly {
+  currentCeiling?: () => Promise<readonly string[]>, preparing = false): Assembly {
 
   const supplied = new Map(installed.map(binding => [binding.id, binding]))
   if (supplied.size !== installed.length) throw new Error('Duplicate installed component ID')
@@ -330,15 +401,16 @@ function bindAssembly(bytes: Uint8Array, { data }: ReturnType<typeof readAssembl
   // An inspection is only a proposal; acceptance independently reads it again.
   const scoped = async () => currentCeiling
     ? compositionLoader(catalog, await currentCeiling(), runtime, environment) : native
-  const load: CompositionLoader = async (read, root, permissions, resources, expected, captures, connections) =>
-    (await scoped())(read, root, permissions, bindingsFor(resources, expected ?? []), expected, captures, connections)
+  const load: CompositionLoader = async (read, root, permissions, resources, expected, captures, connections, signal) =>
+    (await scoped())(read, root, permissions, bindingsFor(resources, expected ?? []), expected, captures, connections, signal)
   load.describe = native.describe
   load.inspect = async (...args) => (await scoped()).inspect(...args)
   const configured = new Bindings([...code, ...catalog.bindings])
   if (!managed && ceiling.some(id => !configured.has(id) && !unavailable.includes(id))) throw new Error('Assembly permission names an unavailable binding')
   const selected = applicationEntry(data)
   const entry = data.entry === null || selected ? undefined : configured.get(data.entry)?.target
-  if (data.entry !== null && !selected && entry?.kind !== 'step') throw new Error('Assembly entry must name an installation or configured step')
+  if (data.entry !== null && !selected && entry?.kind !== 'step' && !(preparing && entry === undefined))
+    throw new Error('Assembly entry must name an installation or configured step')
   if (data.startup && entry) validateInput(entry.definition, undefined)
   return Object.freeze({ bundle: new Uint8Array(bytes), catalog, usage,
     load, grants, bindings: Object.freeze(configured.implementations),

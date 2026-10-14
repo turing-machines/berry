@@ -138,6 +138,9 @@ type Attachment = {
   views: InstalledComponentView[]
 }
 
+type AdmittedContribution = Readonly<{registration: ComponentRegistration; value: ComponentContribution;
+  attached?: ComponentInstance<BoundComponent>; scoped: readonly Binding[]; models: readonly ModelOperationResource[]}>
+
 // One machine attachment owns construction, publication and joined release.
 // A withdrawn attachment remains owned until cleanup is confirmed; an uncertain
 // cleanup cannot become a successful release or authorize a replacement.
@@ -339,7 +342,7 @@ export class HostComponents implements MachineComponents {
   }
 
   async bind(machine: Machine, grants: readonly string[], configured: ConfiguredExecutions, configuration = this.#configuration,
-    restored?: () => void | Promise<void>): Promise<readonly Binding[]> {
+    restored?: () => void | Promise<void>, supplied?: (bindings: readonly Binding[]) => void): Promise<readonly Binding[]> {
     grants = immutable(grants)
     configuration = immutable(configuration)
     if (this.#closing) throw new Error('Host components are closing')
@@ -348,7 +351,7 @@ export class HostComponents implements MachineComponents {
     this.#attachments.set(machine, attachment)
     try {return await attachment.open(async () => {
       await this.open()
-      return this.#bind(attachment, machine, grants, configured, configuration, restored)
+      return this.#bind(attachment, machine, grants, configured, configuration, restored, supplied)
     })}
     catch (error) {
       if (attachment.status === 'closed' && this.#attachments.get(machine) === attachment) this.#attachments.delete(machine)
@@ -357,7 +360,7 @@ export class HostComponents implements MachineComponents {
   }
 
   async #bind(attachment: ComponentAttachment, machine: Machine, grants: readonly string[], configured: ConfiguredExecutions, configuration: HostConfiguration,
-    restored?: () => void | Promise<void>): Promise<readonly Binding[]> {
+    restored?: () => void | Promise<void>, supplied?: (bindings: readonly Binding[]) => void): Promise<readonly Binding[]> {
     const wants = (names: readonly string[]) => configuration.capabilities === undefined || names.some(name => configuration.capabilities!.includes(name))
     const connectionScopes = (id: string) => this.#scoped(id).filter(([name]) => wants([name]))
     attachment.signal.throwIfAborted()
@@ -434,7 +437,8 @@ export class HostComponents implements MachineComponents {
       }
       await construct(true)
       scope.add([...instances.values()])
-      const contributions: {registration: ComponentRegistration; value: ComponentContribution; attached?: ComponentInstance<BoundComponent>; scoped: readonly Binding[]; models: readonly ModelOperationResource[]}[] = []
+      const contributions: AdmittedContribution[] = []
+      let publishContribution: ((item: AdmittedContribution) => void) | undefined
       const channelNames = new Set(['account', 'configuration', 'components', 'secrets', 'ui', 'services', 'schedules', 'notifications', 'observations'])
       const driverNames = new Set(['http']), providerNames = new Set<string>(account ? [account.id] : []), bindingNames = new Set(internalNames), environmentNames = new Set<string>()
       const activated = new Set<string>()
@@ -444,6 +448,7 @@ export class HostComponents implements MachineComponents {
         activated.add(registration.component.id)
         const owner = instances.has(registration.component.id) ? scope : this.#host!
         let release: (() => Promise<void>) | undefined
+        let admitted: AdmittedContribution | undefined
         try {
           for (const dependency of registration.component.dependencies) if (!available(dependency.id)) throw new Error('Required component activation failed: ' + dependency.id)
           if (!instances.has(registration.component.id) && plan.get(registration.component.id)?.record.selection?.configuration !== undefined)
@@ -544,13 +549,17 @@ export class HostComponents implements MachineComponents {
           for (const [names, used] of [[channels, channelNames], [drivers, driverNames], [providers, providerNames]] as const) for (const name of names) used.add(name)
           for (const name of names) bindingNames.add(name)
           for (const name of Object.keys(value.environment ?? {})) environmentNames.add(name)
-          contributions.push({registration, value, ...(attached ? {attached} : {}), scoped, models})
+          admitted = {registration, value, ...(attached ? {attached} : {}), scoped, models}
+          contributions.push(admitted)
         } catch (error) {
           secrets.withdraw(registration.component.id)
           failed(registration.component.id, error)
           try {await release?.(); if (instances.has(registration.component.id)) await owner.reject(registration.component)}
           catch (cleanup) {failed(registration.component.id, new AggregateError([error, cleanup], 'Component admission failed and cleanup is unconfirmed'))}
         }
+        // Publication has the machine attachment's lifetime. A host/assembly
+        // failure cannot turn published capabilities into a provisional refusal.
+        if (admitted && !live) publishContribution?.(admitted)
       }
       const registration = (component: Component<ComponentContribution>): ComponentRegistration => {
         const pkg = plan.get(component.id)!.record.selection!.package
@@ -650,7 +659,7 @@ export class HostComponents implements MachineComponents {
       }
       const environment = new Map(contributions.flatMap(({value}) => Object.entries(value.environment ?? {})))
       const held: Attachment = {secrets, manager, authority, scope, retainedBindings: new Map(),
-        channels: [new MachineConfiguration(machine, manager, this.#clock, configuration.limits, configuration.models, configuration.capabilities)], views: [], providers: contributions.flatMap(({value}) => value.providers ?? []),
+        channels: [new MachineConfiguration(machine, manager, this.#clock, configuration.limits, configuration.models, configuration.capabilities)], views: [], providers: [],
         unavailable: [], environment,
         activate: async (ids, signal) => {
           signal.throwIfAborted()
@@ -793,6 +802,47 @@ export class HostComponents implements MachineComponents {
       bindings.push(...ui.bindings)
       held.channels.push(ui.resource)
       add(instanceTools(machine, ui?.instanceScope))
+      publishContribution = ({registration, value, attached, scoped, models}) => {
+        attachment.signal.throwIfAborted()
+        const keep = (items: readonly Binding[]) => items.filter(item => !connectionScopes(registration.component.id).length || wants([item.id]))
+        const added = new Bindings([...keep(value.bindings ?? []), ...keep(attached?.value.bindings ?? []), ...scoped]).implementations
+        const retained = new Map<string, Binding>()
+        if (attached) {
+          const names = new Set(attached.value.bindings.map(binding => binding.id))
+          for (const target of machine.installations.flatMap(item => item.installation.bindings).filter(target => names.has(target.id))) {
+            const binding = attached.value.bindingFor?.(target)
+            if (binding) {
+              if (address(targetOf(binding)) !== address(target)) throw new Error('Bound component changed an accepted Target')
+              retained.set(address(target), new Bindings([binding]).implementations[0]!)
+            }
+          }
+        }
+        bindings.push(...added)
+        for (const [key, binding] of retained) held.retainedBindings.set(key, binding)
+        for (const resource of value.channels ?? []) {
+          if (!this.#shared.has(resource)) this.#shared.set(resource, new BorrowedChannel(resource))
+          held.channels.push(this.#shared.get(resource)!)
+        }
+        held.channels.push(...(attached?.value.channels ?? []).map(channel => new BorrowedChannel(channel)))
+        held.providers = [...held.providers, ...value.providers ?? []]
+        for (const [name, text] of Object.entries(value.environment ?? {})) environment.set(name, text)
+        const viewIds = new Set<string>()
+        for (const view of value.views ?? []) {
+          const available = /^[a-zA-Z0-9._-]{1,128}$/.test(view.id) && !!view.title && view.title.length <= 256 && !viewIds.has(view.id)
+            && /^[a-zA-Z0-9._:/-]{1,128}$/.test(view.profile) && [...value.channels ?? [], ...attached?.value.channels ?? []].some(resource => resource.name === view.resource)
+          viewIds.add(view.id)
+          held.views.push({...view, owner: registration.component.id, revision: plan.get(registration.component.id)!.record.selection!.package.revision,
+            available, ...(!available ? {reason: 'Invalid view declaration or unavailable owned resource'} : {})})
+        }
+        const observation = observations.find(item => item.id === registration.component.id)!
+        observation.status = 'ready'
+        observation.capabilities = [...new Set([...value.bindings ?? [], ...attached?.value.bindings ?? [], ...scoped].map(binding => binding.id)
+          .concat(models.map(resource => resource.id), (value.drivers ?? []).flatMap(driver => driver.definition ? [driver.definition.name] : [])))]
+        observation.providers = (value.providers ?? []).map(provider => provider.id)
+        supplied?.(Object.freeze([...bindings]))
+      }
+      for (const contribution of contributions) publishContribution(contribution)
+      supplied?.(Object.freeze([...bindings]))
       // Account, configuration, retained UI and original History observations
       // now have their actual owners. Publishing read access does not activate
       // optional implementations or admit any execution against missing Tools.
@@ -804,8 +854,6 @@ export class HostComponents implements MachineComponents {
       for (const [id, entry] of plan) if (entry.available && !entry.record.selection?.package.release && !registrations.some(item => item.component.id === id))
         failed(id, new Error('No implementation is registered for this component installation'))
       await activateAll(registrations)
-      held.providers = [...contributions.flatMap(({value}) => value.providers ?? []), ...(account ? [account] : [])]
-      for (const contribution of contributions) for (const [name, value] of Object.entries(contribution.value.environment ?? {})) environment.set(name, value)
       const drivers = contributions.flatMap(({value}) => value.drivers ?? [])
       if (wants(hostingNames) || drivers.length || [...plan.values()].some(item => item.record.selection?.package.release && !item.record.selection.package.execution)) {
         hosting = new Hosting(machine, this.#clock,
@@ -834,40 +882,6 @@ export class HostComponents implements MachineComponents {
       if (wants(["machine.notification.publish"])) {
         const notifications = new Notifications(machine, this.#clock)
         add([notifications.binding]); held.channels.push(notifications.resource)
-      }
-      for (const {registration, value, attached, scoped, models} of contributions) {
-        const publish = (items: readonly Binding[]) => bindings.push(...items.filter(item => !connectionScopes(registration.component.id).length || wants([item.id])))
-        publish(value.bindings ?? [])
-        for (const resource of value.channels ?? []) {
-          if (!this.#shared.has(resource)) this.#shared.set(resource, new BorrowedChannel(resource))
-          held.channels.push(this.#shared.get(resource)!)
-        }
-        if (attached) {
-          publish(attached.value.bindings)
-          const names = new Set(attached.value.bindings.map(binding => binding.id))
-          for (const target of machine.installations.flatMap(item => item.installation.bindings).filter(target => names.has(target.id))) {
-            const binding = attached.value.bindingFor?.(target)
-            if (binding) {
-              if (address(targetOf(binding)) !== address(target)) throw new Error('Bound component changed an accepted Target')
-              held.retainedBindings.set(address(target), new Bindings([binding]).implementations[0]!)
-            }
-          }
-          held.channels.push(...(attached.value.channels ?? []).map(channel => new BorrowedChannel(channel)))
-        }
-        const viewIds = new Set<string>()
-        for (const view of value.views ?? []) {
-          const available = /^[a-zA-Z0-9._-]{1,128}$/.test(view.id) && !!view.title && view.title.length <= 256 && !viewIds.has(view.id)
-            && /^[a-zA-Z0-9._:/-]{1,128}$/.test(view.profile) && [...value.channels ?? [], ...attached?.value.channels ?? []].some(resource => resource.name === view.resource)
-          viewIds.add(view.id)
-          held.views.push({...view, owner: registration.component.id, revision: plan.get(registration.component.id)!.record.selection!.package.revision,
-            available, ...(!available ? {reason: 'Invalid view declaration or unavailable owned resource'} : {})})
-        }
-        bindings.push(...scoped)
-        const observation = observations.find(item => item.id === registration.component.id)!
-        observation.status = 'ready'
-        observation.capabilities = [...new Set([...value.bindings ?? [], ...attached?.value.bindings ?? [], ...scoped].map(binding => binding.id)
-          .concat(models.map(resource => resource.id), (value.drivers ?? []).flatMap(driver => driver.definition ? [driver.definition.name] : [])))]
-        observation.providers = (value.providers ?? []).map(provider => provider.id)
       }
       for (const [id, entry] of plan) {
         if (!entry.available || !entry.record.selection?.package.release || entry.record.selection.package.execution) continue
@@ -915,6 +929,7 @@ export class HostComponents implements MachineComponents {
       for (const channel of held.channels) if (componentChannels.has(channel.name) && channel instanceof BorrowedChannel)
         attachment.acquire(channel, this.#log.with({machineId: machine.id}))
       attachment.signal.throwIfAborted()
+      supplied?.(Object.freeze([...bindings]))
       return bindings
     }
   }

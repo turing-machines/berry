@@ -16,16 +16,22 @@ import {SystemClock} from '../adapters/clock/system.ts'
 import {Logger} from '../utils/log.ts'
 import {Reset, retainMachineSetup} from '../composition/reset.ts'
 import {seedResetConversation} from '../evals/fixtures/reset-workload.ts'
+import {buildComposition} from '../native/build.ts'
+import {packageBundle} from '../machine/package.ts'
+import {Agents, agentId} from '../machine/agents.ts'
+import type {Binding} from '../machine/control/step.ts'
+import {TestComponent} from './fixtures/component.ts'
 
 const token = 'readiness-test-original-owner-token'
 const noInference: typeof fetch = async () => {throw Error('Loading must not dispatch inference')}
 
-async function fixture(t: TestContext, resettable = false) {
+async function fixture(t: TestContext, resettable = false, working = false, entry?: Binding) {
   const directory = await mkdtemp(join(tmpdir(), 'berry-assembly-readiness-'))
   let gate: ReturnType<typeof Promise.withResolvers<void>> | undefined
   const entered = Promise.withResolvers<void>(), cancelled = Promise.withResolvers<void>()
   class Slow extends Component<ComponentContribution> {
     static readonly package = {id: 'test/slow', revision: '1', dependencies: [], capabilities: []}
+    static readonly contributes = {}
     constructor(_host: ComponentHost, record: ComponentRecord) {super(record.id)}
     async start(_context: ComponentContext, signal: AbortSignal) {
       if (!gate) return {bindings: []}
@@ -38,13 +44,40 @@ async function fixture(t: TestContext, resettable = false) {
     }
   }
   const declaration = join(directory, 'machine.yaml')
-  await writeFile(declaration, stringify({packages: {'test/slow': {version: '1'}}, capabilities: [], entry: null,
-    permissions: [], limits: {calls: 4, steps: 256, concurrency: 1, timeout: 10000}}))
+  const permissions = working ? ['openrouter-haiku'] : [], requests: unknown[] = []
+  const send: typeof fetch = working ? async (_url, init) => {
+    requests.push(JSON.parse(init!.body as string))
+    return Response.json({choices: [{finish_reason: 'stop', message: {role: 'assistant', content: 'Independent ready answer'}}],
+      usage: {prompt_tokens: 10, completion_tokens: 4, total_tokens: 14}})
+  } : noInference
+  const keys = working ? {openrouter: 'controlled-readiness-key'} : {}
+  await writeFile(declaration, stringify({packages: {'test/slow': {version: '1'}, ...(working ? {'berry/openrouter': {version: '2'}} : {}),
+    ...(entry ? {'host-entry': {version: '1'}} : {})},
+    capabilities: entry ? [entry.id] : [], entry: entry?.id ?? null, permissions, limits: {calls: 4, steps: 256, concurrency: 1, timeout: 10000}}))
   const bytes = await buildAssembly(declaration)
-  const components = () => new HostComponents(undefined, undefined, undefined, [], [], [Slow])
+  const components = () => new HostComponents(undefined, undefined, undefined, entry ? [{targets: [entry.id], steps: [entry.id], contributes: {},
+    component: new TestComponent<ComponentContribution, []>('host-entry', [], () => ({value: {bindings: [entry]}}))}] : [], [], [Slow])
   const originalStore = new MemoryStore(), originalOwner = await components().open()
-  const original = await openAssembly(originalStore, bytes, originalOwner, {}, noInference, originalOwner.code)
+  const original = await openAssembly(originalStore, bytes, originalOwner, keys, send, originalOwner.code)
   const execution = await seedResetConversation(original.machine)
+  let instance: string | undefined, preparation: string | undefined
+  if (working) {
+    preparation = await original.machine.prepare(packageBundle(buildComposition([{path: 'ready.md', content: `---
+name: ready
+description: Independent generation during supplier loading
+model: {select: {operation: generation}}
+conversation: true
+port: {input: true, output: true, limits: {messages: 64, bytes: 32768, pending: 8}}
+tools: []
+---
+Reply to the user's message.`}], 'ready'), {name: 'test/ready', version: '1'},
+      {ready: {title: 'Ready', description: 'Controlled ready conversation', entry: 'ready'}}), permissions)
+    await original.machine.selectInstallation('ready', 0, preparation)
+    instance = await new Agents(original.machine, {limits: {calls: 4, steps: 256, concurrency: 1, timeout: 10000}}, new SystemClock())
+      .open(agentId('ready', 'ready'))
+    await original.machine.run(instance, t.signal)
+    assert.equal(requests.length, 0)
+  }
   const source = (await original.machine.state!.get('machine.configuration', 'source')).value
   const records = await Array.fromAsync(originalStore.read())
   await original.machine.close(); await originalOwner.close()
@@ -53,7 +86,7 @@ async function fixture(t: TestContext, resettable = false) {
   let host: Host | undefined
   const reset = new Reset(directory, retainMachineSetup)
   let settled = false
-  const opening = openAssembly(new MemoryStore(records), bytes, owner, {}, noInference, owner.code, undefined, undefined,
+  const opening = openAssembly(new MemoryStore(records), bytes, owner, keys, send, owner.code, undefined, undefined,
     undefined, Logger.silent(), async (machine, configuration) => {
       host = new Host(machine, {...configuration, token}, new SystemClock(), () => owner.channels(machine),
         resettable ? () => reset.request(machine.id, machine.generation) : undefined,
@@ -72,7 +105,7 @@ async function fixture(t: TestContext, resettable = false) {
     assert.equal(response.status, status, path + ': ' + await response.clone().text())
     return response.json()
   }
-  return {bytes, execution, opening, entered: entered.promise, cancelled: cancelled.promise,
+  return {bytes, execution, instance, preparation, requests, opening, entered: entered.promise, cancelled: cancelled.promise,
     request, url, source, capture: async () => JSON.parse(await readFile(join(directory, 'reset-pending.json'), 'utf8')),
     closed: () => host!.closed, settled: () => settled, release: () => gate!.resolve(), close: () => host!.close()}
 }
@@ -97,6 +130,33 @@ test('restored chat and account/UI observations remain readable while a selected
   assert.deepEqual((await f.request('/executions/' + encodeURIComponent(f.execution) + '/history?after=0&limit=128')).records, history.records)
 })
 
+test('the actual assembly accepts and answers an original ready conversation while an unrelated selected component is blocked', {timeout: 20000}, async t => {
+  const f = await fixture(t, false, true)
+  await f.entered
+  assert.equal(f.settled(), false)
+  const info = await f.request('/machine')
+  assert.equal(info.initializing, true)
+  const original = f.instance!
+  const receipt = await f.request('/executions/' + encodeURIComponent(original) + '/messages', {
+    method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({messages: [{id: 'independent', content: 'Reply while the other component loads'}]}),
+  })
+  assert.ok(receipt.executionId)
+  for (;;) {
+    t.signal.throwIfAborted()
+    const page = await f.request('/instances/' + encodeURIComponent(original) + '/history?after=0&limit=64')
+    if (page.records.some((record: {direction: string; content: unknown}) => record.direction === 'output'
+      && JSON.stringify(record.content).includes('Independent ready answer'))) break
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.equal(f.requests.length, 1, 'Only the explicitly delivered input runs the controlled model')
+  assert.equal(f.settled(), false, 'The ready conversation cannot release the unrelated acquisition')
+  const components = await f.request('/resources/components')
+  assert.equal(components.activation.bindings.find((item: {id: string}) => item.id === 'slow').status, 'pending')
+  f.release(); await f.opening
+  assert.equal(f.requests.length, 1)
+  assert.equal((await f.request('/instances/' + encodeURIComponent(original))).id, original)
+})
+
 test('closing a readable host cancels pending component acquisition before joining it', {timeout: 20000}, async t => {
   const f = await fixture(t)
   await f.entered
@@ -104,6 +164,22 @@ test('closing a readable host cancels pending component acquisition before joini
   await f.cancelled
   await closing
   await assert.rejects(f.opening, /closing|unavailable|aborted/i)
+})
+
+test('a configured host Step can remain pending without refusing the readable assembly', {timeout: 20000}, async t => {
+  const entry: Binding = {id: 'restored-step', version: '1', definition: {name: 'restored-step', description: 'Return the original input'},
+    step: ({input}) => ({state: null, consume: [], calls: [], result: {status: 'completed', content: input ?? null}})}
+  const f = await fixture(t, false, false, entry)
+  await f.entered
+  assert.equal(f.settled(), false)
+  assert.equal((await f.request('/machine')).initializing, true)
+  assert.equal((await f.request('/executions/' + encodeURIComponent(f.execution) + '/history?after=0&limit=128')).total, 100)
+  f.release()
+  const {machine, assembly} = await f.opening
+  assert.equal(assembly.entry?.target, entry.id)
+  const execution = await machine.start(assembly.entry!.target, 'Original configured Step', assembly.entry!.permissions,
+    {calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 10000})
+  assert.deepEqual(await machine.run(execution, t.signal), {status: 'completed', content: 'Original configured Step'})
 })
 
 test('Reset during initialization cancels its supplier and captures setup before its sole History owner closes', {timeout: 20000}, async t => {

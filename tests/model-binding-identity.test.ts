@@ -44,6 +44,32 @@ test('catalog admission requires a concrete resource identity and registers no s
     connection: 'local-account-one'}), 'The resource migration preserves the existing binding representation')
 })
 
+test('restoration pins the original model connection even when a ready alternative becomes preferred', async t => {
+  const effects: string[] = [], permissions = [descriptor.connection, 'alternative']
+  const resource = (connection: string, identity: string) => new ControlledGeneration({...descriptor, connection}, {
+    definition: {name: 'generate', description: 'Controlled retained model'}, prepare: input => immutable(input),
+    execute: async () => {
+      effects.push(connection)
+      return {isError: false, content: {status: 'completed', text: connection, calls: [], continuation: null, usage: null, metadata: null}}
+    },
+  }, {identity})
+  const original = resource(descriptor.connection, 'original-owner'), alternative = resource('alternative', 'other-owner')
+  const store = new MemoryStore(), initial = new ModelCatalog([original], [descriptor.connection])
+  const seeded = await compose(store, initial.bindings, 1, {load: compositionLoader(initial, permissions)})
+  const root = await seeded.prepare(request, permissions), preparation = seeded.installations[0]!.installation
+  const records = await Array.fromAsync(store.read())
+  await seeded.close()
+  const current = new ModelCatalog([alternative, original], ['alternative', descriptor.connection])
+  const machine = await compose(new MemoryStore(records), current.bindings, 1, {load: compositionLoader(current, permissions)})
+  t.after(() => machine.close())
+  assert.equal(current.resolve({provider: descriptor.provider, id: descriptor.id}, {operation: 'generation', tools: false, structured_output: false}).resource, alternative)
+  assert.equal(machine.installations[0]!.available, true)
+  assert.deepEqual(machine.installations[0]!.installation, preparation)
+  const id = await machine.invoke(root, 'reply', 'Original connection', limits())
+  assert.deepEqual(await machine.run(id), {status: 'completed', content: descriptor.connection})
+  assert.deepEqual(effects, [descriptor.connection])
+})
+
 test('model resources pin immutable descriptions and derive their interfaces from the implemented operation', () => {
   const input = structuredClone(descriptor)
   const resource = new ControlledGeneration(input, {definition: {name: 'generate', description: 'Resource witness'},

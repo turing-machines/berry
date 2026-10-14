@@ -61,6 +61,32 @@ test('catalog selections pin preparation and execution methods without freezing 
   assert.equal((await selected.generation.execute(undefined, { id: 'test', signal: new AbortController().signal })).content, 'Original execution')
 })
 
+test('late model supply preserves an earlier selected owner and refuses partial replacement atomically', async () => {
+  const descriptor = describeModels(source).models.find(model => model.operation === 'generation')!
+  if (descriptor.operation !== 'generation' || descriptor.interaction === 'session') throw Error('Finite generation fixture missing')
+  let effects = 0
+  const implementation = {definition: {name: 'generate', description: 'Original staged model'}, prepare: () => null,
+    execute: async () => {effects++; return {isError: false, content: 'Original result'}}}
+  const original = new ControlledGeneration(descriptor, implementation, {identity: 'original-access'})
+  const catalog = new ModelCatalog([original], [descriptor.connection])
+  const pinned = catalog.resolve(select, needs)
+  const before = catalog.bindings.find(binding => binding.id === descriptor.connection)!
+  const late = new ControlledGeneration({...descriptor, connection: 'late', id: 'late-model'}, implementation, {identity: 'late-access'})
+  catalog.supply([late], ['late', descriptor.connection])
+  assert.equal(catalog.resolve(select, needs).resource, late)
+  assert.equal(pinned.resource, original)
+  assert.equal(catalog.bindings.find(binding => binding.id === descriptor.connection)!.version, before.version)
+  assert.equal((await pinned.generation.execute(null, {id: 'original-call', signal: new AbortController().signal})).content, 'Original result')
+  const snapshot = catalog.resources()
+  const another = new ControlledGeneration({...descriptor, connection: 'another', id: 'another-model'}, implementation, {identity: 'another-access'})
+  assert.throws(() => catalog.supply([another, late], ['another']), /Duplicate/)
+  assert.deepEqual(catalog.resources(), snapshot)
+  assert.equal(catalog.resolve(select, needs).resource, late)
+  assert.throws(() => catalog.supply([another], ['missing']), /preference/)
+  assert.deepEqual(catalog.resources(), snapshot)
+  assert.equal(effects, 1, 'Supply and refusal dispatch no model work')
+})
+
 test('provider descriptions own settings and prices while the common catalog selects them', () => {
   const data = structuredClone(describeModels(source)) as { models: ModelDescriptor[]; preference: string[] }
   data.preference = ['openrouter-sonnet', 'anthropic-haiku']

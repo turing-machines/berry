@@ -565,3 +565,60 @@ mutation. The new WebRTC/macOS source is retained in combined `50246937`, which
 passes both typechecks, architecture and 16 native-selection, signed-identity
 and contribution checks (`contribution-merged-check-2.log`). This is controlled
 Linux source evidence, not a physical macOS build or final Windows delivery.
+
+## Actual assembly publication and independent conversation execution
+
+HostComponents now publishes each admitted contribution to openAssembly through
+the original machine attachment. Foundational bindings publish first; later
+actual Tools, channels, providers, environment and models enter the same owner.
+Publication failures escape provisional supplier admission: a failure cannot
+leave published capabilities while reporting that their supplier never admitted.
+Live addition retains its existing separate supported-family restrictions.
+
+ModelCatalog supplies actual resources atomically and rejects duplicate IDs or
+invalid preferences before changing its inventory. Previously selected bindings
+retain their original resource and operations. Model preparation restores the
+captured connection even when another matching connection becomes preferred;
+it neither substitutes a model nor changes an accepted Target or capture.
+Accounting remains the existing Usage owner, and optional audio preparation
+resolves the actual attachment owner when used.
+
+The original preparation loader observes admitted implementations without
+holding History's writer. A missing exact restoration dependency waits for
+another publication only while acquisition remains pending, with the original
+preparation cancellation signal. Final absence retains the existing unavailable
+result. These are construction retries, not external-operation retries. New
+preparation continues to read current authority and use actual resources.
+
+The actual openAssembly/HTTP witness restores a selected OpenRouter conversation
+with its original instance and grants. A second selected component stays blocked
+in start. The ready conversation accepts one message and produces one controlled
+model answer while the assembly still reports initializing and the unrelated
+component remains pending. Releasing that component adds no model request and
+preserves the original instance. The controlled fetch performs no external call.
+Existing read, close and Reset witnesses retain 100 original messages, cancel
+acquisition and capture setup under the same sole History owner.
+
+`staged-publication-check-3.log` passes 34 checks, both typechecks and the 603-file
+architecture check. The catalog/account/model/session/partial-agent cohort passes
+97 checks in check 4. Check 5 passes 57 checks, both typechecks and architecture,
+including the preferred-alternative original-connection witness and attachment
+lifetime tests. Original check 1's TypeScript shadowing error and check 2's
+duplicated account-provider refusal remain in evidence; the shared account
+provider now enters its original contribution path exactly once.
+
+Configured host entry validation now distinguishes pending absence from the
+final requirement for a real Step. Partial publication never creates a placeholder
+Target. The bounded witness opens the original 100-message History before that
+Step is supplied and runs the actual configured Step after acquisition.
+Check 6 refused a fixture's optional input type before executing tests; its
+correction normalizes absent input to null. Check 7 passes 32 assembly/readiness
+checks, both typechecks and architecture, including that pending Step and the
+original invalid-entry controls.
+
+This proves controlled Linux source behavior. Callback snapshots and restoration
+retries still need CPU profiling; component construction, Services drivers,
+undeclared extensions and global configuration waits retain work. Tool catalog
+readiness needs its own operation-specific witness. No final cold/Reset latency,
+packaged Windows, production model quality, installed or running readiness claim
+is made by this stage. Current source has not yet been rebuilt or installed.

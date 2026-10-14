@@ -58,10 +58,14 @@ type RoutineNeeds = Readonly<{interaction: 'any'; tools: boolean; structured_out
 type Needs = TextNeeds | SessionNeeds | RoutineNeeds | Readonly<{operation: 'transcription'}> | Readonly<{operation: 'embedding'}> | Readonly<{operation: MediaGenerationDescriptor['operation']}>
 
 export class ModelCatalog {
-  readonly #connections: readonly ModelBinding[]
-  readonly #preference: readonly string[]
+  #connections: readonly ModelBinding[]
+  #preference: readonly string[]
+  readonly #accounting: ModelAccounting | undefined
+  readonly #attachments: AudioAttachments | undefined
 
   constructor(resources: readonly ModelOperationResource[], preference: readonly string[] = [], accounting?: ModelAccounting, attachments?: AudioAttachments) {
+    this.#accounting = accounting
+    this.#attachments = attachments
     const ids = new Set<string>()
     this.#connections = resources.map(resource => {
       if (!isModelOperationResource(resource)) throw new Error('Catalog requires a model resource implementation')
@@ -109,6 +113,20 @@ export class ModelCatalog {
   }
 
   resources(): readonly ModelOperationResource[] {return Object.freeze(this.#connections.map(connection => connection.resource))}
+
+  // The catalog joins real supplier resources once. Existing projections keep
+  // their captured operations; adding supply cannot replace an accepted owner.
+  supply(resources: readonly ModelOperationResource[], preference: readonly string[] = this.#preference): void {
+    const candidate = new ModelCatalog(resources, [], this.#accounting, this.#attachments)
+    const ids = new Set(this.#connections.map(connection => connection.descriptor.connection))
+    for (const connection of candidate.#connections) {
+      if (ids.has(connection.descriptor.connection)) throw new Error('Duplicate model connection')
+      ids.add(connection.descriptor.connection)
+    }
+    if (new Set(preference).size !== preference.length || preference.some(id => !ids.has(id))) throw new Error('Invalid model preference')
+    this.#connections = Object.freeze([...this.#connections, ...candidate.#connections])
+    this.#preference = Object.freeze([...preference])
+  }
 
   get bindings(): readonly Binding[] {
     return this.#connections.map(connection => {

@@ -61,13 +61,19 @@ export function composeRoutines(management: ContextManagement, definitions: read
   const sources = [...definitions].map(immutable).sort((a, b) => compare(a.definition.name, b.definition.name))
   const grants = new Set(permissions)
   if (grants.size !== permissions.length) throw new Error('Duplicate composition permissions')
+  const retainedRoutine = (source: RoutineDefinition) => isObject(captured) && Array.isArray(captured.routines)
+    ? captured.routines.find(item => isObject(item) && address(item.source) === address(source)) : undefined
   const models = new Map(sources.flatMap(source => {
     if (!('model' in source)) return []
     const needs = {tools: source.tools.length > 0, structured_output: source.definition.output !== undefined}
+    const retained = retainedRoutine(source)
+    const original = isObject(retained) && isObject(retained.model) && typeof retained.model.connection === 'string'
+      ? retained.model.connection : undefined
+    const allowed = original === undefined ? grants : new Set(grants.has(original) ? [original] : [])
     const model = source.model.select?.interaction === 'session'
-      ? catalog.resolve(source.model, {...needs, operation: 'generation', interaction: 'session'}, grants)
-      : source.model.provider ? catalog.resolve(source.model, {...needs, interaction: 'any'}, grants)
-      : catalog.resolve(source.model, needs, grants)
+      ? catalog.resolve(source.model, {...needs, operation: 'generation', interaction: 'session'}, allowed)
+      : source.model.provider ? catalog.resolve(source.model, {...needs, interaction: 'any'}, allowed)
+      : catalog.resolve(source.model, needs, allowed)
     return [[source.definition.name, model] as const]
   }))
   const offeredNames = (source: RoutineDefinition) => toolNames(source).filter(name => {
@@ -117,8 +123,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
   if (environment.has('machine.tools')) throw new Error('env.machine.tools is supplied by accepted Tool definitions, not an environment override')
   const snapshot = new Map(environment)
   const nodes = sources.map(source => {
-    const retained = isObject(captured) && Array.isArray(captured.routines)
-      ? captured.routines.find(item => isObject(item) && address(item.source) === address(source)) : undefined
+    const retained = retainedRoutine(source)
     if (captured !== undefined && !isObject(retained)) throw new UnavailableBinding('Retained native source does not match its construction')
     const held = isObject(retained) ? retained.environment ?? {} : undefined
     if (held !== undefined && (!isObject(held) || Object.values(held).some(value => typeof value !== 'string'))) throw new UnavailableBinding('Invalid retained native environment')
