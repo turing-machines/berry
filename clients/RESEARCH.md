@@ -516,3 +516,12 @@ checks both producers in actual Windows packages, including light/dark and narro
 layouts, default folding, complete copying and retained permission/UI journeys.
 This establishes presentation and lifecycle mechanics, not external harness or
 model output quality. See docs/CLIENTS.md and the task's qualification receipts.
+
+Retained activity is part of that same contract. `readTranscriptChunk` projects
+text-only observations into passive reports with literal code and unknown status;
+the client never turns activity into an unbounded Progress line. Original History
+stays immutable. Current ACP command inputs retain a bounded code source through
+partial status patches, independently of their compact heading. The common report
+consumer uses Code for these bytes, with default folding and complete copying.
+`evals/suites/activity-presentation.json` covers the reported saved-data shape,
+current protocol updates, narrow layout, reopening and unchanged History.
