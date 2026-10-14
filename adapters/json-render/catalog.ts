@@ -82,13 +82,13 @@ const actionSchema:Json={oneOf:[
   actionVariant('removeState',objectSchema({statePath:pathSchema,index:{type:'integer',minimum:0}})),
   actionVariant('validateForm',objectSchema({statePath:pathSchema})),
 ],description:'Machine actions always use action:"submit", params:{action:<bound UI action name>,input:<exact Tool input>}. Other actions only edit local state.'}
-const documentSchema:Json=objectSchema({catalogId:{const:descriptor.id},catalogVersion:{const:descriptor.version},
+const documentSchema:Json=immutable(objectSchema({catalogId:{const:descriptor.id},catalogVersion:{const:descriptor.version},
   spec:objectSchema({root:{type:'string'},state:{type:'object'},elements:{type:'object',maxProperties:256,additionalProperties:objectSchema({
     type:{enum:Object.keys(descriptor.components)},props:{type:'object',description:'Use the props schema included for this exact component type in the installed catalog. Bind only fields that accept state references; initialize their values with the required type.'},
     children:{type:'array',items:{type:'string'}},
     visible:{oneOf:[{type:'boolean'},objectSchema({$state:pathSchema,eq:{}})]},
     on:{type:'object',additionalProperties:actionSchema},
-  },['type','props'])}})})
+  },['type','props'])}})}))
 const envelope=compile(documentSchema)
 function fail(message:string):never {throw Error('JSON-render: '+message)}
 function pointer(path:unknown):string[] {
@@ -190,7 +190,12 @@ export const {descriptor,clientBytes,styleBytes,instructions,documentSchema,read
 
 // Trusted distribution resources only. Documents and remote catalogs cannot
 // register renderer bytes. Every snapshot uses this same admission code.
-export function readCapturedCatalogs(directory=new URL('./dist/captured/',import.meta.url)):JsonRenderCatalog[] {
+let distributionCatalogs:readonly JsonRenderCatalog[] | undefined
+export function readCapturedCatalogs(directory?:URL):readonly JsonRenderCatalog[] {
+  // Installed resources are fixed for this process's distribution. Share only
+  // verified immutable catalogs; document reads and byte exports remain owned
+  // by each caller. Explicit artifact readers always verify their supplied path.
+  if(directory===undefined)return distributionCatalogs??=Object.freeze(readCapturedCatalogs(new URL('./dist/captured/',import.meta.url)))
   if(!existsSync(directory))return []
   // Captured catalogs share many identical component schemas. Compile each
   // exact schema once in this resource set, while retaining every version.

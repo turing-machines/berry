@@ -17,6 +17,28 @@ import {retainUICatalogs,verifyUICatalogs} from '../scripts/ui-catalogs.ts'
 import type {SurfaceReference} from '../machine/ui/content.ts'
 
 const artifacts=readCatalogArtifacts()
+test('distribution catalogs share verified immutable resources without sharing caller bytes or document state',()=>{
+  const first=readCapturedCatalogs(),second=readCapturedCatalogs()
+  assert.strictEqual(first,second)
+  assert.ok(Object.isFrozen(first))
+  for(const retained of [catalog,...first]){
+    assert.ok(Object.isFrozen(retained))
+    assert.ok(Object.isFrozen(retained.descriptor.components))
+    assert.ok(Object.isFrozen(retained.documentSchema))
+    assert.throws(()=>{(retained.documentSchema as Record<string,Json>).type='null'},TypeError)
+    const before=retained.clientBytes,exported=retained.clientBytes
+    exported.fill(0)
+    assert.deepEqual(retained.clientBytes,before)
+    const input=Buffer.from(JSON.stringify({catalogId:retained.descriptor.id,catalogVersion:retained.descriptor.version,
+      spec:{root:'card',state:{owner:'first'},elements:{card:{type:'Card',props:{title:'Original'}}}}}))
+    const owned=retained.readDocument(input)
+    owned.spec.state.owner='changed'
+    owned.spec.elements.card!.props.title='Changed'
+    const other=retained.readDocument(input)
+    assert.equal(other.spec.state.owner,'first')
+    assert.equal(other.spec.elements.card!.props.title,'Original')
+  }
+})
 for (const source of ['catalog', 'preview'] as const) test(`${source} byte consumers cannot change the retained catalog renderer`, () => {
   const retained = createCatalog(artifacts)
   const expected = Buffer.from(retained.clientBytes)
