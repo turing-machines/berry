@@ -1,11 +1,11 @@
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { dirname, relative, resolve } from 'node:path'
 import { API } from 'typescript/unstable/sync'
 import * as ts from 'typescript/unstable/ast'
 import {desktopSources} from '../clients/desktop/sources.ts'
+import {architectureRoots as roots, architectureConfigurations, architectureSources} from './architecture-sources.ts'
 
 const root = process.cwd()
-const roots = ['machine', 'server', 'adapters', 'components', 'native', 'bundles', 'composition', 'utils', 'clients/cli', 'bench/terminal-bench/src']
 const graph = new Map<string, string[]>()
 const pureUtilities = new Set(['utils/object.ts', 'utils/string.ts', 'utils/template.ts', 'utils/media-type.ts',
   'utils/base64.ts', 'utils/error.ts', 'utils/utf8.ts', 'utils/html.ts', 'utils/markdown.ts', 'utils/log.ts'])
@@ -15,11 +15,6 @@ const languageIndependent = ['composition/context.ts', 'composition/ui-host.ts',
   'composition/ui-responses.ts', 'composition/hosting.ts', 'composition/instance.ts',
   'composition/compose.ts', 'composition/communication.ts', 'composition/service-connections.ts',
   'composition/component-resource.ts']
-
-function files(directory: string): string[] {
-  return readdirSync(directory, { withFileTypes: true }).filter(entry => entry.name !== 'node_modules').flatMap(entry => entry.isDirectory()
-    ? files(`${directory}/${entry.name}`) : /\.tsx?$/.test(entry.name) && !entry.name.endsWith('.test.ts') ? [`${directory}/${entry.name}`] : [])
-}
 
 function allowed(from: string, to: string): boolean {
   if (from.startsWith('clients/desktop/')) return to.startsWith('clients/desktop/') || to.startsWith('node:')
@@ -159,13 +154,12 @@ function allowed(from: string, to: string): boolean {
 
 const api = new API({ cwd: root })
 try {
-  const snapshot = api.updateSnapshot({ openProjects: [resolve('tsconfig.json'), resolve('clients/app/tsconfig.json'), resolve('clients/tsconfig.architecture.json')] })
+  const snapshot = api.updateSnapshot({ openProjects: architectureConfigurations.map(path => resolve(path)) })
   const project = snapshot.getProject(resolve('tsconfig.json'))!
   const client = snapshot.getProject(resolve('clients/app/tsconfig.json'))!
   const desktop = snapshot.getProject(resolve('clients/tsconfig.architecture.json'))!
-  const javascript = ['clients/desktop', 'clients/ui-kit'].flatMap(directory => readdirSync(directory)
-    .filter(name => /\.(?:[mc]?js|jsx|ts)$/.test(name)).map(name => `${directory}/${name}`))
-  for (const file of [...roots.flatMap(files), ...files('clients/shared'), 'clients/app/index.ts', 'clients/app/App.tsx', ...files('clients/app/src'), ...javascript]) {
+  const {javascript, files} = architectureSources(root)
+  for (const file of files) {
     const dependencies: string[] = []
     const source = (file.startsWith('clients/app/') ? client : javascript.includes(file) ? desktop : project).program.getSourceFile(resolve(file))
     if (!source) throw new Error(`Source is outside the checked project: ${file}`)

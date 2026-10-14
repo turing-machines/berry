@@ -6,6 +6,7 @@ import {selectTests} from './test-selection.ts'
 import {guardWorkload} from './workload.ts'
 import {projectFingerprint} from './check-inputs.ts'
 import {desktopSources} from '../clients/desktop/sources.ts'
+import {architectureConfigurations, architectureSources} from './architecture-sources.ts'
 
 const root = process.cwd(), args = process.argv.slice(2)
 const plan = args[0] === '--plan'
@@ -24,7 +25,8 @@ run([npm, 'run', 'acp:build'])
 run([npm, 'run', 'ui:build'])
 
 // These are compiler/architecture results, not cached test outcomes. Compiler
-// projects own their complete source and type dependency closures.
+// projects own their complete source and type dependency closures. Architecture
+// owns its source inventory independently of the tests and evaluator programs.
 // A source or compiler change invalidates its check; an unchanged check keeps
 // its exact successful log. Behavioral tests always execute when selected.
 const toolchain = ['package.json', 'package-lock.json', 'tsconfig.json', 'scripts/check.ts', 'scripts/check-inputs.ts',
@@ -32,17 +34,17 @@ const toolchain = ['package.json', 'package-lock.json', 'tsconfig.json', 'script
     .flatMap(path => [path + '/package.json', path + '/package-lock.json', path + '/node_modules/.package-lock.json']),
   'vendor/berry-cloud-client-0.1.0.tgz']
 for (const step of [
-  {name: 'types', configurations: ['tsconfig.json'], inputs: [],
+  {name: 'types', configurations: ['tsconfig.json'], inputs: [], files: undefined,
     command: ['node_modules/typescript/bin/tsc', '--noEmit']},
-  {name: 'client-types', configurations: ['clients/app/tsconfig.json'], inputs: [],
+  {name: 'client-types', configurations: ['clients/app/tsconfig.json'], inputs: [], files: undefined,
     command: ['node_modules/typescript/bin/tsc', '--project', 'clients/app/tsconfig.json', '--noEmit']},
-  {name: 'architecture', configurations: ['tsconfig.json', 'clients/app/tsconfig.json', 'clients/tsconfig.architecture.json'],
-    inputs: ['scripts/arch-check.ts', 'clients/app/assets', ...Object.values(desktopSources)],
+  {name: 'architecture', configurations: architectureConfigurations, files: () => architectureSources(root).files,
+    inputs: ['scripts/arch-check.ts', 'scripts/architecture-sources.ts', 'clients/app/assets', ...Object.values(desktopSources)],
     command: ['scripts/arch-check.ts']},
 ]) {
   const output = '.build-cache/checks/' + step.name + '.log'
   await cachedBuild({name: 'check-' + step.name,
-    inputs: () => projectFingerprint(root, step.configurations) + fingerprint(root, [...toolchain, ...step.inputs]) + buildEnvironment(),
+    inputs: () => projectFingerprint(root, step.configurations, step.files?.()) + fingerprint(root, [...toolchain, ...step.inputs]) + buildEnvironment(),
     outputs: () => [output],
     build() {
       const result = spawnSync(process.execPath, step.command, {encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 600000})

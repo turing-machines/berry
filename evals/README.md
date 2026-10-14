@@ -68,7 +68,9 @@ configuration, dependency, toolchain and build-environment inputs. A cache hit
 verifies its successful output log. TypeScript's actual project graph supplies
 source and type dependencies, including newly imported directories and compiler
 options. A change outside a project does not repeat that typecheck. Architecture
-conservatively covers all three compiler projects and its explicit asset checks. This is
+shares its checked source inventory with the cache, including desktop/catalog
+JavaScript, compiler configurations, canonical desktop sources and assets. Test-only
+edits still invalidate their typecheck, while retaining the unchanged architecture result. This is
 stage-level reuse, not automatic test-impact analysis: affected test files/suites
 remain an explicit reviewed selection. Selected behavioral tests always execute;
 their timing, external processes and host capabilities are not cached as pure builds.

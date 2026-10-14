@@ -4,7 +4,9 @@ import {fingerprint} from './build-cache.ts'
 
 // The compiler owns includes, references, extension resolution and type imports.
 // Do not maintain a second directory list that can silently omit a new source.
-export function projectFingerprint(root: string, configurations: readonly string[]): string {
+// A syntactic checker can supply the exact inventory it owns, while compiler
+// configuration and options still come from the actual projects.
+export function projectFingerprint(root: string, configurations: readonly string[], sourceFiles?: readonly string[]): string {
   const api = new API({cwd: root})
   try {
     const snapshot = api.updateSnapshot({openProjects: configurations.map(path => resolve(root, path))})
@@ -13,7 +15,7 @@ export function projectFingerprint(root: string, configurations: readonly string
       if (!project || project.program.getConfigFileParsingDiagnostics().length) throw new Error('Invalid compiler project: ' + path)
       return project
     })
-    const files = [...configurations, ...projects.flatMap(project => [...project.program.getSourceFileNames()])]
+    const files = [...configurations, ...(sourceFiles ?? projects.flatMap(project => [...project.program.getSourceFileNames()]))]
       .map(path => {
         const absolute = resolve(root, path), local = relative(root, absolute).replaceAll('\\', '/')
         return local.startsWith('../') ? absolute : local
