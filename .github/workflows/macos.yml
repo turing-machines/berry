@@ -6,6 +6,11 @@ on:
   pull_request:
     paths-ignore: [berry/**, docs/**]
   workflow_dispatch:
+    inputs:
+      verification:
+        type: choice
+        options: [platform, full]
+        default: platform
 permissions:
   contents: read
 concurrency:
@@ -20,7 +25,7 @@ jobs:
           - {runner: macos-15, arch: arm64, output: mac-arm64}
           - {runner: macos-15-intel, arch: x64, output: mac}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: ${{ inputs.verification == 'full' && 120 || 45 }}
     steps:
       - name: Retain native witness output in the uploaded runner temporary directory
         run: printf 'TMPDIR=%s\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
@@ -46,6 +51,7 @@ jobs:
           npm --prefix components/acp/bridges ci --ignore-scripts --no-audit --no-fund
           npm --prefix clients/desktop ci --no-audit --no-fund
       - name: Check platform owners on the actual native filesystem
+        if: inputs.verification != 'full'
         run: |
           npm run check -- \
             adapters/stores/sqlite.test.ts tests/storage.test.ts tests/crash-recovery.test.ts \
@@ -63,6 +69,9 @@ jobs:
             tests/webrtc-macos-identity.test.ts tests/webrtc-macos-build.test.ts \
             tests/macos-smoke-program.test.ts \
             tests/macos-audio.test.ts tests/audio-capture.test.ts tests/audio-recording.test.ts
+      - name: Check all maintained platform tests on the actual native filesystem
+        if: inputs.verification == 'full'
+        run: npm run check -- --all
       - name: Build and inspect the actual application bundle
         run: |
           npm run desktop:build -- darwin ${{ matrix.arch }}
