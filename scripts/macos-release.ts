@@ -57,7 +57,7 @@ export async function releaseMacDesktop(args: readonly string[]) {
     if (inspectMacPackage(app).identity !== original.identity) throw new Error('The native build changed while making its signing copy')
     const signing = join(output, 'signing-options.json'), entitlements = resolve('clients/desktop/entitlements.mac.plist')
     writeFileSync(signing, JSON.stringify({app, platform: 'darwin', identity: options.identity, identityValidation: true,
-      type: 'distribution', hardenedRuntime: true, preAutoEntitlements: false, entitlements, entitlementsInherit: entitlements,
+      type: 'distribution', preAutoEntitlements: false, optionsForFile: {hardenedRuntime: true, entitlements},
       version: JSON.parse(readFileSync('clients/desktop/package.json', 'utf8')).devDependencies.electron}), {mode: 0o600})
     status = 'signing'
     run('sign', process.execPath, ['clients/desktop/build/sign.mjs', signing], 600000)

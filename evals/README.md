@@ -102,6 +102,14 @@ run `npm run workload -- node evals/fixtures/typecheck-performance.ts <new-outpu
 It retains actual compiler diagnostics and elapsed times for full, incremental,
 failing and repaired inputs, and removes only its temporary included source.
 
+`check` enters the existing guarded ACP and UI preparation modules directly,
+with a one-hour preparation deadline. It avoids nested npm startup while retaining
+the same build owners, input/output verification and selected test execution.
+The public `acp:build` and `ui:build` commands remain available. Compare the two
+paths in a prepared task checkout with
+`npm run workload -- node evals/fixtures/check-preparation-performance.ts <new-output-directory>`;
+the witness checks that their prepared bytes are identical.
+
 Choose the narrowest boundary that proves a change. Runtime/API and harness work
 does not itself require desktop UI qualification or application replacement. A
 packaged-client change or authorized delivery still needs its exact final artifact.

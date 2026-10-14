@@ -20,9 +20,10 @@ let application
 const report = {artifact, directory, status: 'running'}
 console.log('macOS package evidence: ' + directory)
 try {
-  const locale = spawnSync('/usr/bin/locale', ['CODESET'], {encoding: 'utf8', timeout: 5000,
+  const locale = spawnSync('/usr/bin/locale', ['charmap'], {encoding: 'utf8', timeout: 5000,
     env: {PATH: '/usr/bin:/bin', LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8'}})
-  assert.equal(locale.status, 0)
+  await writeFile(join(directory, 'locale.log'), locale.stdout + locale.stderr)
+  assert.equal(locale.status, 0, 'Native locale query failed; inspect locale.log')
   assert.equal(locale.stdout.trim().toUpperCase(), 'UTF-8', 'The standalone host needs an available native UTF-8 locale')
   application = await electron.launch({executablePath: join(app, 'Contents/MacOS/Berry'),
     args: [`--user-data-dir=${profile}`, '--client-port=0'], timeout: 60000,

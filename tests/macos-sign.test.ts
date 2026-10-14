@@ -1,10 +1,44 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync} from 'node:fs'
+import {mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync, copyFileSync} from 'node:fs'
+import {spawnSync} from 'node:child_process'
 import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 import {createRequire} from 'node:module'
 import {macReleaseOptions, verifyMacPublisher} from '../scripts/macos-release.ts'
+import {pathToFileURL} from 'node:url'
+
+test('the signing adapter resolves Builder entitlement paths and preserves the release SDK policy independently of caller cwd', t => {
+  const root = mkdtempSync(join(tmpdir(), 'berry-signing-path-')), project = join(root, 'desktop'), cwd = join(root, 'caller')
+  t.after(() => rmSync(root, {recursive: true, force: true}))
+  mkdirSync(join(project, 'build'), {recursive: true})
+  mkdirSync(cwd)
+  copyFileSync(resolve('clients/desktop/build/sign.mjs'), join(project, 'build/sign.mjs'))
+  writeFileSync(join(project, 'package.json'), JSON.stringify({type: 'module'}))
+  for (const name of ['parent.plist', 'child.plist']) writeFileSync(join(project, name), 'Controlled ' + name)
+  const sdk = join(project, 'node_modules/@electron/osx-sign')
+  mkdirSync(sdk, {recursive: true})
+  writeFileSync(join(sdk, 'package.json'), JSON.stringify({main: 'index.js'}))
+  // This supplier enters no native signing tool. It reads exactly the policy
+  // inputs the SDK would pass to codesign; a caller-relative path must fail.
+  writeFileSync(join(sdk, 'index.js'), `exports.signAsync = async options => {
+    const assert = require('node:assert/strict'), fs = require('node:fs')
+    assert.equal(typeof options.optionsForFile, 'function')
+    const selected = options.optionsForFile('/controlled/helper')
+    assert.equal(selected.hardenedRuntime, options.identity === '-' ? false : true)
+    assert.deepEqual(selected.additionalArguments, ['--preserve-metadata=identifier'])
+    assert.equal(fs.readFileSync(selected.entitlements, 'utf8'), options.identity === '-' ? 'Controlled child.plist' : 'Controlled parent.plist')
+  }`)
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    const {default: sign} = await import(${JSON.stringify(pathToFileURL(join(project, 'build/sign.mjs')).href)})
+    await sign({identity: '-', optionsForFile: () => ({entitlements: 'child.plist', hardenedRuntime: false,
+      additionalArguments: ['--preserve-metadata=identifier']})})
+    await sign({identity: 'Developer ID Application: Controlled Example', optionsForFile: () => ({
+      entitlements: ${JSON.stringify(join(project, 'parent.plist'))}, hardenedRuntime: true,
+      additionalArguments: ['--preserve-metadata=identifier']})})
+  `], {cwd, encoding: 'utf8', timeout: 10000, maxBuffer: 65536})
+  assert.equal(result.status, 0, result.stderr)
+})
 
 test('macOS signing discovers actual Mach-O code and bundles while leaving data and foreign binaries as sealed resources', async t => {
   const {machOBinary, macSigningObject} = await import(new URL('../clients/desktop/build/sign.mjs', import.meta.url).href)
