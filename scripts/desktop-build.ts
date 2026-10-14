@@ -51,7 +51,7 @@ if (platform === 'win32') await cachedBuild({name: `shell-${platform}-${arch}`, 
     const path = resolve(shell, 'shell.json')
     writeFileSync(path, JSON.stringify({...configuration, directories: {...configuration.directories, output: resolve(shell)},
       extraResources: configuration.extraResources.filter((entry: {from?: string; to?: string}) => entry.from !== 'runtime' || entry.to !== 'runtime')}))
-    run(['clients/desktop/node_modules/electron-builder/cli.js', '--projectDir', 'clients/desktop', '--config', path, '--win', `--${arch}`, '--dir'])
+    run(['clients/desktop/node_modules/electron-builder/cli.js', '--projectDir', 'clients/desktop', '--config', path, '--win', `--${arch}`, '--dir', '--publish', 'never'])
   }})
 await cachedBuild({name: `package-${platform}-${arch}`,
   inputs: () => (platform === 'win32' ? fingerprint(process.cwd(), [shell + '/' + application, 'scripts/desktop-assemble.ts']) : shellInputs())
@@ -62,7 +62,7 @@ await cachedBuild({name: `package-${platform}-${arch}`,
       await assembleDesktop(shell + '/' + application, 'clients/desktop/runtime', directory)
     } else {
       generate()
-      run(['clients/desktop/node_modules/electron-builder/cli.js', '--projectDir', 'clients/desktop', `--${target}`, `--${arch}`, '--dir'])
+      run(['clients/desktop/node_modules/electron-builder/cli.js', '--projectDir', 'clients/desktop', `--${target}`, `--${arch}`, '--dir', '--publish', 'never'])
       if (platform === 'darwin') {
         const revision = execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim()
         console.log(JSON.stringify(writeMacPackageReceipt(directory + '/Berry.app', {revision,
