@@ -37,6 +37,8 @@ import {ClaudeCodeProfile, type HarnessProfile} from '../components/acp/profiles
 import type {SessionConfiguration} from '../components/acp/session.ts'
 import {tool as testTool} from './helpers.ts'
 import {retainFile, readFile as readRetainedFile, fileBytes} from '../machine/files.ts'
+import {readContent} from '../machine/ports/content.ts'
+import {acpMessageContent} from '../components/acp/presentation.ts'
 
 const clock = new SystemClock(), linux = {skip: process.platform !== 'linux'}
 const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP'].flatMap(name => process.env[name] ? [[name, process.env[name]!]] : []))
@@ -67,6 +69,35 @@ async function fixture(t: TestContext, session: ACPSessionCapabilities = {intera
   const tool = (resource: ACPResource) => {const binding = resource.binding; assert.ok('tool' in binding); return binding.tool}
   return {root, home, configuration, computer, resource, history, state, store, open, tool, trace, directory, command}
 }
+
+test('live ACP image, audio and embedded resources use verified ordinary Content without attachment input grants', linux, async t => {
+  const f = await fixture(t), binding = f.resource.sessionBinding, signal = AbortSignal.timeout(20000), channel = port(signal)
+  assert.ok('tool' in binding)
+  const result = await binding.tool.execute({operation:'prompt',content:'media'}, {id:'live-media',signal,port:channel.io})
+  assert.equal(result.isError, false)
+  const events = channel.events.map(event => event.content).filter(value => (value as {type?:string}).type === 'acp.update') as {
+    native: {update: {content: {type: string; data?: string; resource?: {blob?: string}}}}; content?: Json}[]
+  const media = events.filter(event => typeof event.content === 'object')
+  assert.equal(media.length, 3)
+  for (const [index, event] of media.entries()) {
+    const part = readContent(event.content)!.parts[0]!
+    assert.ok('file' in part)
+    const manifest = readRetainedFile(await f.history.value(part.file.$ref))
+    const bytes = Buffer.concat(await Array.fromAsync(fileBytes({get: f.history.value.bind(f.history)}, manifest)))
+    const native = event.native.update.content
+    assert.deepEqual(bytes, Buffer.from(native.data ?? native.resource!.blob!, 'base64'))
+    assert.equal(part.bytes, bytes.length)
+    assert.equal(part.filename, ['native-image', 'native-audio', 'native-attachment'][index])
+  }
+  assert.ok(events.some(event => event.content === 'Native document text.'))
+  assert.ok(events.some(event => event.content === '[Native resource: External native resource]'))
+  assert.equal((await f.trace()).filter(event => event.type === 'prompt').length, 1)
+})
+
+test('native media rejects invalid byte encodings and MIME substitutions before client presentation', () => {
+  assert.throws(() => acpMessageContent({sessionUpdate:'agent_message_chunk',content:{type:'image',mimeType:'text/html',data:'AQID'}}), /media type/)
+  assert.throws(() => acpMessageContent({sessionUpdate:'agent_message_chunk',content:{type:'audio',mimeType:'audio/wav',data:'broken'}}), /base64/)
+})
 
 test('file-capable ACP retains a multi-megabyte native report in Content and completes without expanding the Port',linux,async t=>{
   const f=await fixture(t, {interaction: true, authentication: true, workspace: true, tools: true, attachments: true}),binding=f.open(undefined,{runtime:f.configuration.runtime,cwd:f.directory,home:f.home,session:f.configuration.session,seconds:60}).sessionBinding,

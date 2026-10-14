@@ -5,27 +5,23 @@ import {reference, type Reference} from '../../machine/memory/reference.ts'
 import {retainFile} from '../../machine/files.ts'
 import {validateBase64} from '../../utils/base64.ts'
 import {MediaType} from '../../utils/media-type.ts'
-import {ACPReports} from './presentation.ts'
+import {ACPReports, acpMessageContent} from './presentation.ts'
 
 // Historical native UI and approvals stay inert. Obtained attachment bytes use
 // common Content; native links do not borrow the current host's file authority.
 export async function appendTranscript(writer: TranscriptWriter, update: SessionUpdate) {
   await writer.observe(update as Json)
   if (update.sessionUpdate === 'user_message_chunk' || update.sessionUpdate === 'agent_message_chunk') {
-    const content = update.content
-    if (content.type === 'image' || content.type === 'audio') {
+    const content = acpMessageContent(update)!
+    if (typeof content !== 'string') {
+      const part = content.parts[0]!
+      if (!('raw' in part)) throw new Error('Native media bytes are unavailable')
       await writer.append({role: update.sessionUpdate === 'user_message_chunk' ? 'user' : 'assistant', text: '',
-        content: {parts: [await writer.media(content.type, content.mimeType, content.data)]}, ...(update.messageId ? {nativeId: update.messageId} : {})})
-      return
-    }
-    if (content.type === 'resource' && 'blob' in content.resource) {
-      await writer.append({role: update.sessionUpdate === 'user_message_chunk' ? 'user' : 'assistant', text: '',
-        content: {parts: [await writer.attachment(content.resource.mimeType ?? 'application/octet-stream', content.resource.blob)]},
+        content: {parts: [await writer.attachment(part.mediaType, part.raw, part.filename)]},
         ...(update.messageId ? {nativeId: update.messageId} : {})})
       return
     }
-    const text = content.type === 'text' ? content.text : content.type === 'resource_link' ? `[Native resource: ${content.name}]`
-      : content.type === 'resource' ? 'text' in content.resource ? content.resource.text : '[Native attachment]' : '[Native content]'
+    const text = content
     // Bounded entries keep each retained chunk independently readable.
     for (let offset = 0; offset < text.length;) {
       let end = Math.min(offset + 16384, text.length)

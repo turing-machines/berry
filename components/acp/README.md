@@ -164,6 +164,10 @@ projection. Obtained image, audio and embedded binary bytes use ordinary Content
 files. Native resource links remain observations until an authorized reader
 obtains their bytes. Live and imported plans/Tool patches share `ACPReports`;
 reported native activity grants no Berry Tool or action authority.
+Live and imported message content share `acpMessageContent`. Image, audio and
+embedded file bytes use ordinary Content and media components; resource links
+stay observations. Displaying output requires no attachment input grant and
+does not claim that the harness understood supplied media.
 The common Activity tab observes these same reports from the original instance's
 complete continuation chain and captured transcript chunks. It replaces each
 source-scoped report with its latest snapshot, alongside the ordinary admitted

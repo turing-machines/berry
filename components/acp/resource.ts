@@ -34,9 +34,10 @@ import {terminalAuthentication, authenticationObservation} from './authenticatio
 import {isReference, reference, type Reference} from '../../machine/memory/memory.ts'
 import {NativeSessionScan, nativeReferenceSchema, readNativeSession, type NativeSessionReference, type NativeSessionPage} from './inventory.ts'
 import {TranscriptWriter, appendTranscript} from './transcript.ts'
-import {ACPReports} from './presentation.ts'
+import {ACPReports, acpMessageContent} from './presentation.ts'
+import {retainFile} from '../../machine/files.ts'
 
-const inherited = ['PATH', 'LANG', 'LC_ALL', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT']
+const inherited = ['PATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'SystemRoot', 'TEMP', 'TMP', 'TMPDIR', 'PATHEXT']
 const cancelled: RequestPermissionResponse = {outcome: {outcome: 'cancelled'}}
 type Association = {implementation: string; native: string | null; pending: string | null; processes?: string[]; owner?: string;
   scope?: string; cwd?: string; instance?: string; imported?: Reference; transcript?: Reference; workspace?: string; restorable?: boolean}
@@ -541,7 +542,16 @@ export class ACPResource extends Resource {
               catch {stop('native observation retention failed'); throw new Error('ACP observation could not be retained')}
             }
             const presentation = reports.update(params.update)
-            await emit({type: 'acp.update', phase: updatePhase, ...observation, ...(presentation ? {presentation} : {})})
+            let content = params.update.sessionUpdate === 'agent_message_chunk' && params.update.content.type !== 'text' ? acpMessageContent(params.update) : undefined
+            if (content && typeof content !== 'string' && this.#retain) {
+              const part = content.parts[0]!
+              if (!('raw' in part)) throw new Error('Native media bytes are unavailable')
+              const bytes = Buffer.from(part.raw, 'base64'), filename = part.filename!
+              const {file} = await retainFile(this.#retain, (async function* () {yield bytes})(), {mediaType: part.mediaType, filename}, signal)
+              content = {parts: [{mediaType: part.mediaType, filename, bytes: bytes.length, file}]}
+            }
+            await emit({type: 'acp.update', phase: updatePhase, ...observation, ...(presentation ? {presentation} : {}),
+              ...(content !== undefined ? {content} : {})})
             if (params.update.sessionUpdate === 'available_commands_update') app.commands = immutable(params) as Json
             if (updatePhase === 'turn' && params.update.sessionUpdate === 'agent_message_chunk' && params.update.content.type === 'text') {
               answer += params.update.content.text

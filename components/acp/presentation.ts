@@ -1,6 +1,25 @@
 import type {SessionUpdate} from '@agentclientprotocol/sdk'
 import type {ActivityReport, ReportStatus} from '../../machine/ports/report.ts'
 import {address} from '../../machine/memory/value.ts'
+import {readContent, type Content} from '../../machine/ports/content.ts'
+import {MediaType} from '../../utils/media-type.ts'
+
+// Both live output and replay use the ordinary Content vocabulary. Native
+// resource links stay observations; this conversion never obtains remote bytes.
+export function acpMessageContent(update: SessionUpdate): string | Content | undefined {
+  if (update.sessionUpdate !== 'agent_message_chunk' && update.sessionUpdate !== 'user_message_chunk') return
+  const content = update.content
+  if (content.type === 'text') return content.text
+  if (content.type === 'resource_link') return `[Native resource: ${content.name}]`
+  if (content.type === 'resource') {
+    const resource = content.resource
+    if ('text' in resource) return resource.text
+    return readContent({parts: [{mediaType: resource.mimeType ?? 'application/octet-stream',
+      raw: resource.blob, filename: 'native-attachment'}]})!
+  }
+  if (new MediaType(content.mimeType).type !== content.type) throw new Error('Native media type does not match its content')
+  return readContent({parts: [{mediaType: content.mimeType, raw: content.data, filename: 'native-' + content.type}]})!
+}
 
 const statuses: Readonly<Record<string, ReportStatus>> = {pending: 'pending', in_progress: 'running', completed: 'completed', failed: 'failed'}
 const status = (value: string | undefined): ReportStatus => value === undefined ? 'unknown' : statuses[value] ?? 'unknown'
