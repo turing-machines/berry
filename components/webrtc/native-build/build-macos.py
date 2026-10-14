@@ -190,7 +190,9 @@ def main():
         raise RuntimeError("Native inputs changed after capture; retain the failed attempt and make a new capture")
     src = root / "webrtc/src"
     tools = inputs["tools"]
-    gn_args = 'is_debug=false target_os="mac" target_cpu=' + gn_string(arch) + ' rtc_build_examples=false rtc_include_tests=false rtc_build_tools=false rtc_enable_protobuf=false use_custom_libcxx=true use_lld=false clang_use_chrome_plugins=false mac_deployment_target="13.5" mac_min_system_version="13.5" mac_sdk_path=' + gn_string(inputs["sdk"]["path"]) + ' clang_base_path=' + gn_string(str(Path(tools["clang"]["path"]).parent.parent))
+    # M106's warning policy predates Xcode's newer sequence-checker analysis.
+    # Retain those warnings in the exact build log without changing native code.
+    gn_args = 'is_debug=false target_os="mac" target_cpu=' + gn_string(arch) + ' rtc_build_examples=false rtc_include_tests=false rtc_build_tools=false rtc_enable_protobuf=false use_custom_libcxx=true use_lld=false clang_use_chrome_plugins=false treat_warnings_as_errors=false mac_deployment_target="13.5" mac_min_system_version="13.5" mac_sdk_path=' + gn_string(inputs["sdk"]["path"]) + ' clang_base_path=' + gn_string(str(Path(tools["clang"]["path"]).parent.parent))
     logs = root / "macos-build-logs"
     logs.mkdir(exist_ok=True)
     def cancel(signum, frame):
