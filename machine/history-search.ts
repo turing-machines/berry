@@ -5,6 +5,7 @@ import {isReference, reference, type Reference} from './memory/reference.ts'
 import type {HistorySource} from './history-source.ts'
 import {historySourceKey, projectHistory, type HistorySpan} from './history-projection.ts'
 import {readHistoryValue} from './history-read.ts'
+import {readTranscript} from './ports/transcript.ts'
 import {describeExecution} from './agents.ts'
 import {lexicalDocument, lexicalScore, lexicalTokens} from './retrieval.ts'
 import {isObject} from '../utils/object.ts'
@@ -12,7 +13,7 @@ import {isObject} from '../utils/object.ts'
 const heads = 'machine.history-search.sources', rows = 'machine.history-search.rows', scans = 'machine.history-search.scans'
 type Source = {kind: 'berry' | 'native'; identity: string; history: Record<string, Json>; title: string; cwd?: string;
   after: number; progress: number; rows: number; epoch: string; complete: boolean; observed: number;
-  transcript?: Reference; stamp?: string; seen?: string; error?: string; due?: number}
+  transcript?: Reference; contentDigest?: string; stamp?: string; seen?: string; error?: string; due?: number}
 type Row = {epoch: string; items: readonly HistorySpan[]}
 type CachedRow = {version: number; value: Row; documents: ReturnType<typeof lexicalDocument>[]; bytes: number}
 type Scan = {epoch: string; cursor?: Reference; items: {session: Reference; cwd: string; title?: string; updatedAt?: string}[];
@@ -79,6 +80,14 @@ export class HistorySearch {
   }
   get status() {return {automatic: true, running: Object.values(this.#running).some(Boolean), ...(this.#failure ? {error: this.#failure} : {})}}
   get cache() {return {entries: this.#cache.size, bytes: this.#bytes, capacityBytes: this.#cacheBytes, capacityEntries: this.#cacheEntries}}
+  async #nativeDigest(transcript: Reference, signal: AbortSignal) {
+    const original = readTranscript(await this.#machine.value(transcript.$ref))
+    signal.throwIfAborted()
+    // Original protocol updates include text, attachments and activity changes.
+    // Their immutable chunks exclude this replay's synthetic report/capture IDs.
+    return address({coverage: original.coverage, entries: original.entries,
+      ...(original.updates ? {updates: original.updates} : {chunks: original.chunks})})
+  }
   #remember(key: string, version: number, value: Row): CachedRow {
     const previous = this.#cache.get(key)
     if (previous) {this.#cache.delete(key); this.#bytes -= previous.bytes}
@@ -206,15 +215,27 @@ export class HistorySearch {
           if (changed || source?.error || !source?.complete || source.after === 0) {
             if (changed || !source?.transcript || source.after !== 0) {
               const captured = await owner.capture(item.session, signal)
-              source = {kind: 'native', identity: owner.identity, history: {source: owner.id, session: item.session},
+              const history = {source: owner.id, session: item.session}, complete = captured.coverage === 'complete'
+              const contentDigest = await this.#nativeDigest(captured.transcript, signal)
+              const previousDigest = source?.contentDigest ?? (source?.transcript && source.after === 1
+                ? await this.#nativeDigest(source.transcript, signal) : undefined)
+              if (source && source.after === 1 && source.progress === 0 && source.complete === complete && previousDigest === contentDigest) {
+                // A fresh observation/capture ID is not a new text projection.
+                // Keep its authenticated original spans and cursor epoch intact.
+                const {stamp: _stamp, error: _error, ...healthy} = source
+                source = {...healthy, contentDigest, title: item.title ?? item.cwd, cwd: item.cwd,
+                  ...(item.updatedAt ? {stamp: item.updatedAt} : {}), observed: this.#clock.now(), seen: scan.epoch}
+              } else source = {kind: 'native', identity: owner.identity, history,
               title: item.title ?? item.cwd, cwd: item.cwd, ...(item.updatedAt ? {stamp: item.updatedAt} : {}),
               epoch: captured.transcript.$ref, transcript: captured.transcript, after: 0, rows: 0, progress: 0,
-                complete: captured.coverage === 'complete', observed: this.#clock.now(), seen: scan.epoch}
+                contentDigest, complete, observed: this.#clock.now(), seen: scan.epoch}
               await state.set(heads, key, held.version, source as Json, signal)
             }
             const {error: _error, ...healthy} = source
             source = {...healthy, seen: scan.epoch}
-            await this.#store(key, source, source.transcript!, {history: source.history, position: 0}, 'assistant', true)
+            if (source.after === 0 || source.progress > 0)
+              await this.#store(key, source, source.transcript!, {history: source.history, position: 0}, 'assistant', true)
+            else await this.#warm(key, source)
           } else {
             await this.#warm(key, source)
             if (source.seen !== scan.epoch) await state.set(heads, key, held.version, {...source, title: item.title ?? item.cwd, cwd: item.cwd, seen: scan.epoch} as Json, signal)
