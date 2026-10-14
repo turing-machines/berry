@@ -1,6 +1,9 @@
 import type { Json } from '../machine/memory/value.ts'
 import type {ServiceEndpointUse} from '../machine/services.ts'
 
+export const observationReady = 'berry-observation-ready'
+export const observationBridge = 'x-berry-observation-bridge'
+
 // Host channels have disposable observations, unlike recorded execution ports.
 export interface HostChannel {
   readonly name: string

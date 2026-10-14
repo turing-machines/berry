@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto'
+import {AssemblySource} from './assembly.ts'
 import {getHeapStatistics} from 'node:v8'
 import {performance} from 'node:perf_hooks'
 import {ResidentHosts, type HostUse, type PooledStart} from './resident-hosts.ts'
@@ -22,7 +23,8 @@ export type GroupMessage = Readonly<
   | {kind: 'announcement'; handle: number; value: HostAnnouncement}
   | {kind: 'closed' | 'released'; handle: number; error?: string}
   | {kind: 'reply'; request: number; statistics?: {pid: number; heap: ReturnType<typeof getHeapStatistics>;
-    cpu: NodeJS.CpuUsage; loop: ReturnType<typeof performance.eventLoopUtilization>; resident: GroupStatistics};
+    cpu: NodeJS.CpuUsage; loop: ReturnType<typeof performance.eventLoopUtilization>; resident: GroupStatistics;
+    sources: Readonly<{count: number; bytes: number}>};
     reclaimed?: Readonly<{wakeAt?: number}>; error?: string}
   | {kind: 'protection'; handle: number; request: number; operation: 'seal' | 'open'; bytes: Uint8Array}
   | {kind: 'log'; record: LogRecord}
@@ -36,7 +38,7 @@ const port = {postMessage(message: GroupMessage, delivered?: () => void) {
 }}
 let hosts: ResidentHosts | undefined
 const uses = new Map<number, {id: string; use: HostUse}>(), protection = new Map<number, ReturnType<typeof Promise.withResolvers<Uint8Array>>>()
-const artifacts = new Map<string, {bytes: Uint8Array; uses: number}>()
+const artifacts = new Map<string, {source: AssemblySource; uses: number}>()
 let sequence = 0
 const failure = (error: unknown) => error instanceof Error ? error.message : 'Machine group operation failed'
 const protect = (handle: number, operation: 'seal' | 'open', bytes: Uint8Array): Promise<Uint8Array> => {
@@ -75,7 +77,7 @@ process.on('message', (message: GroupRequest) => {
   }
   if (message.kind === 'open') {
     const {handle, id, start} = message
-    let held: {bytes: Uint8Array; uses: number} | undefined
+    let held: {source: AssemblySource; uses: number} | undefined
     let acquired = false
     try {
       if (!hosts) throw new Error('Machine group is not configured')
@@ -84,11 +86,11 @@ process.on('message', (message: GroupRequest) => {
       held = artifacts.get(artifact)
       if (bundle) {
         if (held || createHash('sha256').update(bundle).digest('hex') !== artifact) throw new Error('Invalid machine source transfer')
-        artifacts.set(artifact, held = {bytes: new Uint8Array(bundle), uses: 0})
+        artifacts.set(artifact, held = {source: new AssemblySource(bundle), uses: 0})
       }
       if (!held) throw new Error('Machine source is unavailable')
       held.uses++; acquired = true
-      const use = hosts.open(id, {...configuration, bundle: held.bytes, components: {...start.components,
+      const use = hosts.open(id, {...configuration, bundle: held.source, components: {...start.components,
         ...(protector ? {keyProtection: {id: protector, seal: bytes => protect(handle, 'seal', bytes), open: bytes => protect(handle, 'open', bytes)}} : {})}})
       uses.set(handle, {id, use})
       void use.readable.then(value => port.postMessage({kind: 'announcement', handle, value} satisfies GroupMessage), () => {})
@@ -113,7 +115,8 @@ process.on('message', (message: GroupRequest) => {
   const operation = async (): Promise<Omit<GroupReply, 'kind' | 'request'>> => {
     if (!hosts) throw new Error('Machine group is not configured')
     if (message.kind === 'statistics') return {statistics: {pid: process.pid, heap: getHeapStatistics(),
-      cpu: process.cpuUsage(), loop: performance.eventLoopUtilization(), resident: await hosts.statistics()}}
+      cpu: process.cpuUsage(), loop: performance.eventLoopUtilization(), resident: await hosts.statistics(),
+      sources: {count: artifacts.size, bytes: [...artifacts.values()].reduce((sum, held) => sum + held.source.byteLength, 0)}}}
     if (message.kind === 'reclaim') {
       const entry = uses.get(message.handle), reclaimed = entry && await hosts.reclaim(entry.id)
       return reclaimed === undefined ? {} : {reclaimed}

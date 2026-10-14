@@ -4,6 +4,7 @@ import {chmod, lstat, realpath, mkdir} from 'node:fs/promises'
 import {dirname, isAbsolute, join} from 'node:path'
 import {HostPool, type HostUse} from './host-pool.ts'
 import type {HostStart, HostAnnouncement} from './run-host.ts'
+import type {PooledStart} from './resident-hosts.ts'
 import {readHostedAccount} from '@berry/cloud-client/machines'
 import {address, immutable} from '../machine/memory/value.ts'
 import {bodyBytes, HTTPError} from '../server/request.ts'
@@ -26,7 +27,7 @@ type PoolOptions = Readonly<{
 type Activation = {
   readonly id: string
   readonly digest: string
-  readonly start: HostStart
+  readonly start: PooledStart
   use?: HostUse
   endpoint?: HostAnnouncement
   phase: 'prepared' | 'starting' | 'readable' | 'running' | 'closed' | 'failed'

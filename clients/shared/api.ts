@@ -1,6 +1,6 @@
 import {utf8Length} from '../../utils/utf8.ts'
 import {Logger, logError, logRoute} from '../../utils/log.ts'
-import { createParser } from 'eventsource-parser'
+import { createParser, type EventSourceMessage } from 'eventsource-parser'
 import {MediaType} from '../../utils/media-type.ts'
 import {connection as readConnection, hostedConnection, type Connection} from './connection.ts'
 export type {Connection} from './connection.ts'
@@ -50,6 +50,8 @@ export class TransportError extends Error {
   }
 }
 
+const transportChanged = Symbol('Hosted transport credential changed')
+
 export class Api {
   readonly log: Logger
   readonly url: string
@@ -59,6 +61,7 @@ export class Api {
   #renewing: Promise<Connection> | undefined
   readonly #fetch: typeof fetch
   readonly #poll: boolean
+  readonly #streams = new Set<AbortController>()
 
   constructor(connection: Connection, request: typeof fetch, observation: 'stream' | 'poll' = 'stream', log = Logger.silent()) {
     this.log = log.scope('client-http')
@@ -68,7 +71,7 @@ export class Api {
     this.#settings = settings
     this.#deadline = settings.hosted ? performance.now() + settings.hosted.expiresAt - Date.now() : Infinity
     this.#fetch = request
-    this.#poll = !!settings.hosted || observation === 'poll'
+    this.#poll = observation === 'poll'
   }
 
   get connection(): Connection {return this.#settings}
@@ -137,6 +140,7 @@ export class Api {
       const next = hostedConnection(result, {origin: new URL(original.url).origin, accountId: scope.accountId, machineId: scope.machineId})
       if (next.hosted!.expiresAt <= Date.now() + 60_000 || next.hosted!.expiresAt > Date.now() + 300_000) throw new Error('Hosted sign-in is ending; reopen this machine from your account')
       this.#settings = next
+      for (const stream of this.#streams) stream.abort(transportChanged)
       this.#deadline = performance.now() + next.hosted!.expiresAt - Date.now()
       return next
     })()
@@ -302,28 +306,56 @@ export class Api {
     } finally { await reader.cancel().catch(() => {}); reader.releaseLock() }
   }
 
-  async *#events(path: string, signal: AbortSignal, unavailable: string): AsyncGenerator<Uint8Array> {
-    const started = this.log.time(), route = logRoute(path)
-    let bytes = 0, outcome = 'disconnected'
-    const response = await this.#request(path, signal)
-    const reader = await eventStream(response, unavailable)
-    this.log.emit('info', 'stream.opened', {route})
-    try {
-      for (;;) {
-        const chunk = await reader.read()
-        if (chunk.done) {outcome = 'completed'; return}
-        bytes += chunk.value.byteLength
-        yield chunk.value
+  async *#events(path: () => string, signal: AbortSignal, unavailable: string, maximum = 2_097_152): AsyncGenerator<EventSourceMessage> {
+    for (;;) {
+      signal.throwIfAborted()
+      const selected = path(), started = this.log.time(), route = logRoute(selected)
+      const connection = new AbortController(), lifetime = AbortSignal.any([signal, connection.signal])
+      this.#streams.add(connection)
+      let reader: ReadableStreamDefaultReader<Uint8Array> | undefined, bytes = 0, rotated = false, outcome = 'disconnected'
+      try {
+        reader = await eventStream(await this.#request(selected, lifetime), unavailable)
+        const decoder = new TextDecoder('utf-8', {fatal: true}), events: EventSourceMessage[] = []
+        const parser = createParser({maxBufferSize: maximum, onError: error => {throw error}, onEvent: event => {
+          if (utf8Length(event.data) > maximum) throw new Error('Stream event exceeds client limit')
+          events.push(event)
+        }})
+        this.log.emit('info', 'stream.opened', {route})
+        for (;;) {
+          let chunk: ReadableStreamReadResult<Uint8Array>
+          try {chunk = await reader.read()}
+          catch (error) {lifetime.throwIfAborted(); throw new TransportError('GET', selected, error)}
+          if (chunk.done) {outcome = 'completed'; return}
+          bytes += chunk.value.byteLength
+          parser.feed(decoder.decode(chunk.value, {stream: true}))
+          for (const event of events) {signal.throwIfAborted(); yield event}
+          events.length = 0
+        }
+      } catch (error) {
+        if (!signal.aborted && connection.signal.reason === transportChanged) {rotated = true; outcome = 'rotated'}
+        else {
+          outcome = signal.aborted ? 'cancelled' : 'failed'
+          this.log.emit(signal.aborted ? 'debug' : 'warn', 'stream.failed', {...logError(error), route, outcome})
+          throw error
+        }
+      } finally {
+        this.#streams.delete(connection)
+        await reader?.cancel().catch(() => {}); reader?.releaseLock()
+        this.log.emit(outcome === 'failed' ? 'warn' : 'info', 'stream.closed', {route,
+          durationMs: this.log.elapsed(started), bytes, outcome: signal.aborted ? 'cancelled' : outcome})
       }
-    } catch (error) {
-      outcome = signal.aborted ? 'cancelled' : 'failed'
-      this.log.emit(signal.aborted ? 'debug' : 'warn', 'stream.failed', {...logError(error), route, outcome})
-      throw error
-    } finally {
-      await reader.cancel().catch(() => {}); reader.releaseLock()
-      this.log.emit(outcome === 'failed' ? 'warn' : 'info', 'stream.closed', {route,
-        durationMs: this.log.elapsed(started), bytes, outcome: signal.aborted ? 'cancelled' : outcome})
+      // Credential replacement reopens only GET observations. Complete events
+      // have already been yielded; an unfinished frame belongs to the old read.
+      if (!rotated) return
     }
+  }
+
+  async *observeInfo(signal: AbortSignal): AsyncGenerator<MachineInfo> {
+    if (this.#poll) {
+      for (;;) {yield await this.info(signal); await pause(signal, 1000)}
+    }
+    for await (const event of this.#events(() => '/machine/events', signal, 'Machine observation is unavailable'))
+      yield readMachineInfo(parse(event.data))
   }
 
   async info(signal: AbortSignal): Promise<MachineInfo> {
@@ -375,19 +407,15 @@ export class Api {
         await pause(signal, 1000)
       }
     }
-    const decoder = new TextDecoder()
-    const values: unknown[] = []
-    const parser = createParser({ maxBufferSize: 2_097_152, onError: error => { throw error }, onEvent: event => { values.push(parse(event.data)) } })
     try {
-      for await (const chunk of this.#events(`/resources/${encodeURIComponent(name)}/events`, signal, 'Resource stream is unavailable')) {
-        parser.feed(decoder.decode(chunk, { stream: true }))
-        while (values.length) yield values.shift()
-      }
+      for await (const event of this.#events(() => `/resources/${encodeURIComponent(name)}/events`, signal, 'Resource stream is unavailable'))
+        yield parse(event.data)
     } catch (error) {
       if (!signal.aborted) this.log.emit('warn', 'observation.failed', {...logError(error), route: 'resources', outcome: 'failed'})
       throw error
     }
   }
+
   async resume(id: string, signal: AbortSignal): Promise<string> {
     const value = await this.#json(`/executions/${encodeURIComponent(id)}/resume`, signal, {}) as { executionId?: unknown }
     if (typeof value.executionId !== 'string') throw new Error('Invalid continuation receipt')
@@ -481,33 +509,23 @@ export class Api {
         if (!page.more) await pause(signal, 350)
       }
     }
-    const decoder = new TextDecoder()
-    const pages: Page[] = []
     let cursor = after
-    let buffered = 0
-    const parser = createParser({
-      maxBufferSize: 20_971_520,
-      onError: error => { throw error },
-      onEvent: event => {
+    try {
+      for await (const event of this.#events(() => `/ports/${encodeURIComponent(id)}/events?after=${cursor}&limit=64`, signal,
+        'Machine did not open an event stream', 20_971_520)) {
         const page = readPage(parse(event.data))
         if (!Array.isArray(page.records) || page.records.length > 128 || !Number.isSafeInteger(page.cursor)
           || page.cursor < cursor || typeof page.more !== 'boolean' || !Object.hasOwn(page, 'outcome')
           || event.id !== String(page.cursor)) throw new Error('Invalid stream page')
+        let next = cursor
         for (const record of page.records) {
-          if (record.sequence !== ++cursor || typeof record.id !== 'string' || !['input', 'output'].includes(record.direction)
+          if (record.sequence !== ++next || typeof record.id !== 'string' || !['input', 'output'].includes(record.direction)
             || !['message', 'progress'].includes(record.kind) || !Object.hasOwn(record, 'content')) throw new Error('Invalid stream record')
         }
-        if (page.cursor !== cursor) throw new Error('Stream cursor skipped records')
-        pages.push(page)
-        buffered = 0
-      },
-    })
-    try {
-      for await (const chunk of this.#events(`/ports/${encodeURIComponent(id)}/events?after=${after}&limit=64`, signal, 'Machine did not open an event stream')) {
-        buffered += chunk.byteLength
-        if (buffered > 20_971_520) throw new Error('Stream page exceeds client limit')
-        parser.feed(decoder.decode(chunk, { stream: true }))
-        while (pages.length) yield pages.shift()!
+        if (page.cursor !== next || page.more && next === cursor) throw new Error('Stream cursor skipped records')
+        cursor = next
+        yield page
+        if (page.outcome && !page.more) return
       }
     } catch (error) {
       if (!signal.aborted) this.log.emit('warn', 'observation.failed', {...logError(error), route: 'ports', outcome: 'failed'})

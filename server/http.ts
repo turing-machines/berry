@@ -6,6 +6,7 @@ import type { Agents } from '../machine/agents.ts'
 import { address, immutable, type Json } from '../machine/memory/value.ts'
 import type { Message } from '../machine/ports/port.ts'
 import type { HostChannel } from './channel.ts'
+import {observationReady} from './channel.ts'
 import { HTTPError, object, body, bodyBytes } from './request.ts'
 import { bundleLimits, validateBundleLimits } from '../machine/memory/bundle.ts'
 import { validateLimits, type Limits } from '../machine/control/limits.ts'
@@ -17,7 +18,7 @@ import {serviceRoute, serveService} from './service-proxy.ts'
 import {Listener} from './listener.ts'
 import {checkBearer, checkOrigin, authorizationCallback} from './admission.ts'
 
-export type RequestContext = Readonly<{port: number; path: string}>
+export type RequestContext = Readonly<{port: number; path: string; observed?: () => void}>
 
 export type Configuration = Readonly<{
   token: string
@@ -132,6 +133,34 @@ export class Server {
     this.#resources = new Map(resources.map(resource => [resource.name, resource]))
   }
 
+  #info(): MachineInfo {
+    this.#readResources()
+    const executionId = this.#agents.entry ? this.#agents.current(this.#agents.entry) : undefined
+    return {machineId: this.#machine.id, generation: this.#machine.generation, resettable: !!this.#reset,
+      ...(this.#initializing ? {initializing: true as const} : {}), revision: this.#machine.revision,
+      resources: [...this.#resources.keys()], ...(this.#agents.entry ? {entry: this.#agents.entry} : {}),
+      agents: this.#agents.list(), pending: this.#agents.pending(), ...(this.#agents.home ? {home: this.#agents.home} : {}),
+      ...(executionId === undefined ? {} : {executionId})}
+  }
+
+  async *#observeInfo(signal: AbortSignal): AsyncGenerator<MachineInfo> {
+    let changed = Promise.withResolvers<void>(), failure: Error | undefined, active = true
+    const notify = (error?: Error) => {failure ??= error; changed.resolve()}
+    const unwatch = this.#machine.watch(notify), abort = () => changed.resolve()
+    signal.addEventListener('abort', abort, {once: true})
+    void this.#initialization?.then(() => {if (active) notify()}, () => {if (active) notify(new Error('Machine initialization failed'))})
+    try {
+      for (;;) {
+        signal.throwIfAborted()
+        if (failure) throw failure
+        const next = changed.promise
+        yield this.#info()
+        await next
+        changed = Promise.withResolvers<void>()
+      }
+    } finally {active = false; unwatch(); signal.removeEventListener('abort', abort)}
+  }
+
   async #prepare(signal: AbortSignal): Promise<void> {
     if (!this.#initialization) return
     signal.throwIfAborted()
@@ -166,6 +195,13 @@ export class Server {
     response.setHeader('x-content-type-options', 'nosniff')
     response.setHeader('x-berry-request-id', requestId)
     response.setHeader('access-control-expose-headers', 'X-Berry-Request-Id')
+    let observed = false
+    const observation = () => {
+      if (observed || !context.observed) return
+      observed = true
+      context.observed()
+      response.write(': ' + observationReady + '\n\n')
+    }
     const json = (value: unknown, status = 200) => {
       if (response.destroyed || response.writableEnded) return
       response.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
@@ -235,13 +271,18 @@ export class Server {
         && !['cancel', 'interrupt'].includes(action ?? '') && !(resource === 'machine' && id === 'stop'))
         await this.#prepare(lifetime.signal)
       if (resource === 'machine' && path.length === 1 && request.method === 'GET') {
-        const executionId = this.#agents.entry ? this.#agents.current(this.#agents.entry) : undefined
-        json({ machineId: this.#machine.id, generation: this.#machine.generation, resettable: !!this.#reset,
-          ...(this.#initializing ? {initializing: true as const} : {}),
-          revision: this.#machine.revision, resources: [...this.#resources.keys()],
-          ...(this.#agents.entry ? {entry: this.#agents.entry} : {}), agents: this.#agents.list(), pending: this.#agents.pending(),
-          ...(this.#agents.home ? {home: this.#agents.home} : {}),
-          ...(executionId === undefined ? {} : { executionId }) } satisfies MachineInfo)
+        json(this.#info())
+      } else if (resource === 'machine' && id === 'events' && path.length === 2 && request.method === 'GET') {
+        if (request.headers['last-event-id']) throw new HTTPError(400, 'Machine observations have no replay cursor')
+        clearTimeout(timeout); timeout = undefined
+        response.writeHead(200, {'content-type': 'text/event-stream; charset=utf-8'})
+        for await (const info of this.#observeInfo(lifetime.signal)) {
+          const data = `data: ${JSON.stringify(info)}\n\n`
+          if (Buffer.byteLength(data) > 2_097_152) throw new Error('Machine observation exceeds 2 MiB')
+          if (!response.write(data)) await once(response, 'drain', {signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(10000)])})
+          observation()
+        }
+        response.end()
       } else if (resource === 'machine' && id === 'stop' && path.length === 2 && request.method === 'POST' && this.#stopWhenIdle) {
         const input = object(await body(request), ['machineId', 'generation'])
         if (input.machineId !== this.#machine.id || !Number.isSafeInteger(input.generation))
@@ -423,6 +464,7 @@ export class Server {
               const data = `data: ${JSON.stringify(item.value)}\n\n`
               if (Buffer.byteLength(data) > 2_097_152) throw new Error('Resource observation exceeds 2 MiB')
               if (!response.write(data)) await once(response, 'drain', { signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(10000)]) })
+              if (request.method === 'GET') observation()
               item = await iterator.next()
             }
             response.end()
@@ -499,6 +541,7 @@ export class Server {
             if (!response.write(data)) {
               await once(response, 'drain', { signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(10000)]) })
             }
+            if (!page.more) observation()
           }
           response.end()
         }

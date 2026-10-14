@@ -3,6 +3,7 @@ import {FileStore} from '../adapters/stores/file.ts'
 import {FileStorePool} from '../adapters/stores/pool.ts'
 import {Logger, logError} from '../utils/log.ts'
 import {Listener} from '../server/listener.ts'
+import {observationBridge} from '../server/channel.ts'
 import type {Host} from './host.ts'
 import {runHost, type HostAnnouncement, type HostStart, type HostRun} from './run-host.ts'
 
@@ -11,7 +12,7 @@ export type HostUse = HostRun & Readonly<{
   ready: Promise<HostAnnouncement>
   close(): Promise<void>
 }>
-export type PooledStart = Omit<HostStart, 'components' | 'port'> & Readonly<{components: Omit<HostStart['components'], 'codePool'>}>
+export type PooledStart = Omit<HostStart, 'components' | 'port' | 'bundle'> & Readonly<{bundle: Uint8Array; components: Omit<HostStart['components'], 'codePool'>}>
 type Entry = {use: HostUse; host?: Host; ready: boolean; requests: number}
 
 // A worker contains only live kernels and their original resource owners.
@@ -38,7 +39,7 @@ export class ResidentHosts {
     return {machines: this.#hosts.size, code, storage}
   }
 
-  open(id: string, start: PooledStart): HostUse {
+  open(id: string, start: Omit<PooledStart, 'bundle'> & Pick<HostStart, 'bundle'>): HostUse {
     if (this.#closing) throw new Error('Host pool is closing')
     if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new Error('Host activation requires a bounded identity')
     if (this.#hosts.has(id)) throw new Error('Host activation is already owned; inspect its original use')
@@ -97,7 +98,8 @@ export class ResidentHosts {
           response.off('finish', done); response.off('close', done)
         }
         response.once('finish', done); response.once('close', done)
-        await entry.host.server.handle(request, response, {port, path: match![2]!})
+        await entry.host.server.handle(request, response, {port, path: match![2]!,
+          ...(request.headers[observationBridge] === '1' ? {observed: done} : {})})
       }, bind, 0)
       this.#listening = this.#listener.listen()
       void this.#listening.catch(error => {this.#failure = error; this.#log.emit('error', 'host.listener-failed', logError(error))})

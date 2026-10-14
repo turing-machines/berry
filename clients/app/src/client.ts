@@ -1,5 +1,5 @@
 import type {Storage} from '../../shared/storage.ts'
-import {Api, ApiError, TransportError, type Agent, type Instance, type ExecutionStatus, type Home, type PendingInstallation} from '../../shared/api.ts'
+import {Api, ApiError, TransportError, type Agent, type MachineInfo, type Instance, type ExecutionStatus, type Home, type PendingInstallation} from '../../shared/api.ts'
 import {destination, type Destination} from '../../shared/destination.ts'
 import {openDestination} from '../../shared/opening.ts'
 import {ObservableState} from '../../shared/state.ts'
@@ -270,14 +270,14 @@ export class Client extends ObservableState<Snapshot> {
     await this.connect()
   }
 
-  async refreshAgents(reportError = true): Promise<void> {
+  async refreshAgents(reportError = true, observed?: MachineInfo): Promise<void> {
     // connect owns initial identity verification. Navigation and wake-up reads
     // may refresh only its established scope and original lifetime.
     const scope = this.state
     if (scope.status !== 'connected') return
     const lifetime = this.#lifetime, signal = lifetime.signal
     try {
-      const info = await this.#api.info(signal)
+      const info = observed ?? await this.#api.info(signal)
       signal.throwIfAborted()
       if (info.machineId !== scope.machineId || info.generation !== scope.generation) {
         await this.#detach()
@@ -320,12 +320,20 @@ export class Client extends ObservableState<Snapshot> {
   // Instances may be opened by another agent or client while this client
   // is observing. Observation cannot start work, select a view or change its draft.
   async #observeAgents(signal: AbortSignal): Promise<void> {
-    try {
-      while (!signal.aborted) {
-        await pause(1000, signal)
-        if (this.state.status === 'connected') await this.refreshAgents(false)
+    let failures = 0
+    while (!signal.aborted) {
+      try {
+        for await (const info of this.#api.observeInfo(signal)) {
+          signal.throwIfAborted()
+          if (this.state.status === 'connected') await this.refreshAgents(false, info)
+          failures = 0
+        }
+      } catch (error) {
+        if (signal.aborted) return
+        if (!retryable(error)) {this.publish({error: errorText(error)}); return}
       }
-    } catch (error) { if (!signal.aborted) this.publish({error: errorText(error)}) }
+      await pause(Math.min(500 * 2 ** Math.min(failures++, 6), 30_000), signal).catch(() => {})
+    }
   }
 
   async removeAgent(id: string): Promise<void> {
