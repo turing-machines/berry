@@ -13,10 +13,11 @@ try {
   const bytes = await readFile(path)
   if (bytes.length > 16_384) throw new Error('Pool configuration exceeds 16384 bytes')
   const config: unknown = JSON.parse(bytes.toString('utf8'))
-  if (!isObject(config) || !hasKeys(config, ['socket', 'root', 'bundle', 'capacity', 'codeWorkers', 'codeQueue'], ['bind', 'clientOrigin', 'storageWorkers'])
+  if (!isObject(config) || !hasKeys(config, ['socket', 'root', 'bundle', 'capacity', 'codeWorkers', 'codeQueue'], ['bind', 'clientOrigin', 'storageWorkers', 'leaseMs'])
     || typeof config.socket !== 'string' || typeof config.root !== 'string' || typeof config.bundle !== 'string'
     || typeof config.capacity !== 'number' || typeof config.codeWorkers !== 'number' || typeof config.codeQueue !== 'number'
     || config.storageWorkers !== undefined && typeof config.storageWorkers !== 'number'
+    || config.leaseMs !== undefined && typeof config.leaseMs !== 'number'
     || config.bind !== undefined && config.bind !== 'loopback' && config.bind !== 'all-ipv4'
     || config.clientOrigin !== undefined && typeof config.clientOrigin !== 'string') throw new Error('Invalid pool configuration')
   const {workspaceIdentity, ...constraints} = hostConfiguration(process.env)
@@ -24,6 +25,7 @@ try {
   pool = new HostPoolServer({root: config.root, bundle: await readFile(config.bundle), capacity: config.capacity,
     codeWorkers: config.codeWorkers, codeQueue: config.codeQueue,
     ...(config.storageWorkers === undefined ? {} : {storageWorkers: config.storageWorkers}),
+    ...(config.leaseMs === undefined ? {} : {leaseMs: config.leaseMs}),
     ...(config.bind ? {bind: config.bind} : {}), ...(config.clientOrigin ? {clientOrigin: config.clientOrigin} : {}),
     components: {...constraints, environment: {PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8'}}}, logging.log)
   const stopped = Promise.withResolvers<void>(), stop = () => {stopped.resolve()}
@@ -31,7 +33,7 @@ try {
   process.once('SIGINT', stop)
   try {
     await pool.listen(config.socket)
-    console.log(JSON.stringify({contract: 'berry-host-pool-v1', incarnation: pool.incarnation}))
+    console.log(JSON.stringify({contract: 'berry-host-pool-v2', incarnation: pool.incarnation}))
     await stopped.promise
   } finally {
     process.removeListener('SIGTERM', stop)

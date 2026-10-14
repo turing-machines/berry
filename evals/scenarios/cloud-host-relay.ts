@@ -117,7 +117,7 @@ export default scenario({id: 'cloud-host-relay', version: '5', boundary: 'contra
       && r.final.volumes.every(v => v.retained && !v.mounted && !v.loops.length)
       && r.networkClosed.closed && r.networkClosed.id === r.network.id
       && r.services.units.length === 2 && r.services.units.every(v => !v.databaseCredentialPresent)
-      && Object.keys(r.files).length === 16 && ['client/machines.js', 'src/machine-updates.ts', 'src/application-access.ts',
+      && Object.keys(r.files).length === 17 && ['client/machines.js', 'src/machine-updates.ts', 'src/application-access.ts',
         'src/evidence.ts', 'node_modules/@berry/logging/package.json', 'node_modules/@berry/logging/adapters/log/node.js'].every(name => !!r.files[name])
       && Object.values(r.files).every(v => /^[a-f0-9]{64}$/.test(v))
       && /^[a-f0-9]{64}$/.test(r.node.sha256) && r.node.bytes > 0

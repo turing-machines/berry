@@ -30,7 +30,7 @@ function request(socketPath: string, path: string, body?: unknown, lost = false)
   })
 }
 
-async function fixture(t: TestContext, capacity = 8, bundleOverride?: Uint8Array) {
+async function fixture(t: TestContext, capacity = 8, bundleOverride?: Uint8Array, leaseMs?: number) {
   const root = await mkdtemp(join(tmpdir(), 'berry-pool-control-')), source = join(root, 'echo')
   const owned: (() => Promise<void>)[] = []
   t.after(async () => {
@@ -43,7 +43,7 @@ async function fixture(t: TestContext, capacity = 8, bundleOverride?: Uint8Array
   const declaration = join(root, 'assembly.yaml')
   await writeFile(declaration, 'capabilities: []\npackages: {test/echo: {version: "1", source: ./echo/package.yaml}}\nentry: test/echo\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 2, timeout: 10000}\n')
   const bundle = bundleOverride ?? await buildAssembly(declaration)
-  const options = {root, bundle, capacity, codeWorkers: 1, codeQueue: 32, components: {environment: {}}}
+  const options = {root, bundle, capacity, codeWorkers: 1, codeQueue: 32, components: {environment: {}}, ...(leaseMs ? {leaseMs} : {})}
   const pool = new HostPoolServer(options), socket = join(root, 'control.sock')
   owned.push(() => pool.close().catch(() => {}))
   await pool.listen(socket)
@@ -78,12 +78,43 @@ async function machine(url: string, token: string, path = '/machine', body?: unk
   return {status: result.status, body: await result.json() as any}
 }
 
+test('pool owns new data directories and expiry cannot be revived by a late renewal', async t => {
+  const f = await fixture(t, 8, undefined, 150), volumeId = randomUUID()
+  const prepared = await f.call('/prepare', {incarnation: f.pool.incarnation, sequence: 1, volumeId, token: randomUUID()})
+  assert.equal(prepared.status, 200)
+  assert.equal((await lstat(join(f.root, volumeId, 'workspace'))).isDirectory(), true)
+  const identity = {incarnation: f.pool.incarnation, sequence: 1, id: prepared.body.id}
+  await delay(200)
+  const late = await f.call('/renew', identity)
+  assert.equal(late.body.release, 'confirmed')
+  assert.equal(late.body.stopping, true)
+  assert.equal(late.body.remainingMs, 0)
+  assert.equal((await f.call('/start', identity)).status, 409)
+  await assert.rejects(readFile(join(f.root, volumeId, 'state', 'machine.sqlite')), {code: 'ENOENT'})
+})
+
+test('one shared expiry timer closes only the unrenewed machine and joins its writer', async t => {
+  const f = await fixture(t, 8, undefined, 2500), first = await f.prepare(1), second = await f.prepare(2)
+  await Promise.all([f.call('/start', first.identity), f.call('/start', second.identity)])
+  const renewal = setInterval(() => {void f.call('/renew', second.identity)}, 100)
+  t.after(() => clearInterval(renewal))
+  const b = await observed(t, f.call, second.identity, value => value.phase === 'running')
+  const closed = await observed(t, f.call, first.identity, value => value.release === 'confirmed')
+  assert.equal(closed.stopping, true)
+  assert.equal((await machine(b.endpoint.url, second.input.token)).status, 200)
+  const store = new FileStore(first.path)
+  try {assert.ok((await Array.fromAsync(store.read())).length > 0)} finally {await store.close()}
+})
+
 test('private pool control prepares without execution and starts two real machines with distinct authority', async t => {
   const f = await fixture(t), first = await f.prepare(1), second = await f.prepare(2)
   assert.equal((await lstat(f.socket)).mode & 0o777, 0o600)
   assert.equal(first.result.phase, 'prepared')
   await assert.rejects(readFile(first.path), {code: 'ENOENT'})
-  assert.deepEqual((await f.call('/prepare', first.input)).body, first.result)
+  const {remainingMs, ...repeated} = (await f.call('/prepare', first.input)).body
+  const {remainingMs: originalRemaining, ...originalPreparation} = first.result
+  assert.deepEqual(repeated, originalPreparation)
+  assert.ok(remainingMs > 0 && remainingMs <= originalRemaining, 'Repeated preparation cannot extend its lease')
   assert.equal((await f.call('/prepare', {...first.input, token: randomUUID()})).status, 409)
   await Promise.all([f.call('/start', first.identity), f.call('/start', second.identity)])
   const [a, b] = await Promise.all([first, second].map(item => observed(t, f.call, item.identity, value => value.phase === 'running')))

@@ -1,6 +1,6 @@
 import {createServer, type Server, type IncomingMessage, type ServerResponse} from 'node:http'
 import {randomUUID} from 'node:crypto'
-import {chmod, lstat, realpath} from 'node:fs/promises'
+import {chmod, lstat, realpath, mkdir} from 'node:fs/promises'
 import {dirname, isAbsolute, join} from 'node:path'
 import {HostPool, type HostUse} from './host-pool.ts'
 import type {HostStart, HostAnnouncement} from './run-host.ts'
@@ -17,6 +17,7 @@ type PoolOptions = Readonly<{
   codeWorkers: number
   codeQueue: number
   storageWorkers?: number
+  leaseMs?: number
   components: Omit<HostStart['components'], 'state' | 'workspace' | 'workspaceIdentity' | 'hostedAccount' | 'codePool'>
   bind?: HostStart['bind']
   clientOrigin?: string
@@ -30,6 +31,7 @@ type Activation = {
   phase: 'prepared' | 'starting' | 'readable' | 'running' | 'closed' | 'failed'
   stopping: boolean
   release: 'pending' | 'confirmed' | 'unconfirmed'
+  deadline: number
 }
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
 
@@ -37,6 +39,7 @@ const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
 // These bounded receipts survive connection loss, not loss of this process.
 export class HostPoolServer {
   readonly incarnation = randomUUID()
+  readonly startedAt = new Date().toISOString()
   readonly #pool: HostPool
   readonly #options: PoolOptions
   readonly #http: Server
@@ -44,10 +47,14 @@ export class HostPoolServer {
   #through = 0
   #listening = false
   #closing: Promise<void> | undefined
+  #expiry: ReturnType<typeof setTimeout> | undefined
+  #nextExpiry = Infinity
 
   constructor(options: PoolOptions, log = Logger.silent()) {
     if (!isAbsolute(options.root) || !Number.isSafeInteger(options.capacity) || options.capacity < 1)
       throw new Error('Host pool requires an absolute volume root and positive receipt capacity')
+    if (!Number.isSafeInteger(options.leaseMs ?? 30_000) || (options.leaseMs ?? 30_000) < 100 || (options.leaseMs ?? 30_000) > 120_000)
+      throw new Error('Host pool lease must be 100..120000 milliseconds')
     const {keyProtection, ...components} = options.components
     this.#options = {...options, bundle: new Uint8Array(options.bundle),
       components: {...immutable(components), ...(keyProtection ? {keyProtection} : {})}}
@@ -82,6 +89,7 @@ export class HostPoolServer {
 
   close(): Promise<void> {
     return this.#closing ??= Promise.resolve().then(async () => {
+      clearTimeout(this.#expiry)
       // No command waits for machine IO, so transport shutdown never owns or
       // cancels an accepted activation. Join the original pool separately.
       const listener = new Promise<void>((resolve, reject) => {
@@ -102,11 +110,11 @@ export class HostPoolServer {
     try {
       if (this.#closing) throw new HTTPError(503, 'Pool is closing')
       if (request.method === 'GET' && request.url === '/') {
-        response.end(JSON.stringify({contract: 'berry-host-pool-v1', incarnation: this.incarnation,
+        response.end(JSON.stringify({contract: 'berry-host-pool-v2', incarnation: this.incarnation, startedAt: this.startedAt,
           through: this.#through, retained: this.#activations.size}))
         return
       }
-      if (request.method !== 'POST' || !['/prepare', '/start', '/observe', '/close', '/acknowledge'].includes(request.url ?? ''))
+      if (request.method !== 'POST' || !['/prepare', '/start', '/observe', '/renew', '/close', '/acknowledge'].includes(request.url ?? ''))
         throw new HTTPError(404, 'Unknown pool operation')
       let value: unknown
       try {value = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(await bodyBytes(request, 16_384)))}
@@ -121,6 +129,11 @@ export class HostPoolServer {
       const record = this.#activations.get(sequence)
       if (!record) throw new HTTPError(sequence <= this.#through ? 410 : 404, 'Activation is not retained; no release is certified')
       if (request.url !== '/prepare' && value.id !== record.id) throw new HTTPError(409, 'Activation identity differs')
+      if (record.deadline <= performance.now()) this.#stop(record)
+      if (request.url === '/renew' && !record.stopping) {
+        record.deadline = performance.now() + (this.#options.leaseMs ?? 30_000)
+        this.#arm(record.deadline)
+      }
       if (request.url === '/start' && !record.use) {
         if (record.stopping || record.phase !== 'prepared') throw new HTTPError(409, 'Activation cannot start again')
         record.phase = 'starting'
@@ -138,9 +151,7 @@ export class HostPoolServer {
         void record.use.released.then(() => {record.release = 'confirmed'}, () => {record.release = 'unconfirmed'})
       }
       if (request.url === '/close') {
-        record.stopping = true
-        if (record.use) void record.use.close().catch(() => {})
-        else {record.phase = 'closed'; record.release = 'confirmed'}
+        this.#stop(record)
       }
       if (request.url === '/acknowledge') {
         if (record.release !== 'confirmed') throw new HTTPError(409, 'Original activation release is unconfirmed')
@@ -150,12 +161,40 @@ export class HostPoolServer {
       }
       response.end(JSON.stringify({incarnation: this.incarnation, sequence, id: record.id, phase: record.phase,
         stopping: record.stopping, release: record.release,
+        remainingMs: record.stopping ? 0 : Math.max(0, Math.floor(record.deadline - performance.now())),
         ...(record.endpoint && !record.stopping && ['readable', 'running'].includes(record.phase) ? {endpoint: record.endpoint} : {})}))
     } catch (error) {
       response.statusCode = error instanceof HTTPError ? error.status : 500
       // Runtime/configuration errors can contain supplier or filesystem data.
       response.end(JSON.stringify({error: error instanceof HTTPError ? error.message : 'Pool operation failed'}))
     }
+  }
+
+  #stop(record: Activation): void {
+    if (record.stopping) return
+    record.stopping = true
+    if (record.use) void record.use.close().catch(() => {})
+    else {record.phase = 'closed'; record.release = 'confirmed'}
+  }
+
+  // One process timer owns expiry. Renewals cannot resurrect an expired use,
+  // even if a busy event loop has not yet delivered the timer callback.
+  #arm(deadline: number): void {
+    if (this.#closing || deadline >= this.#nextExpiry) return
+    clearTimeout(this.#expiry)
+    this.#nextExpiry = deadline
+    this.#expiry = setTimeout(() => {
+      this.#nextExpiry = Infinity
+      let next = Infinity
+      const now = performance.now()
+      for (const record of this.#activations.values()) {
+        if (record.stopping) continue
+        if (record.deadline <= now) this.#stop(record)
+        else next = Math.min(next, record.deadline)
+      }
+      if (Number.isFinite(next)) this.#arm(next)
+    }, Math.max(1, deadline - performance.now()))
+    this.#expiry.unref()
   }
 
   async #prepare(sequence: number, value: Record<string, unknown>): Promise<void> {
@@ -177,6 +216,7 @@ export class HostPoolServer {
     catch {throw new HTTPError(400, 'Invalid hosted account projection')}
     const root = join(this.#options.root, value.volumeId)
     for (const path of [root, join(root, 'state'), join(root, 'workspace'), join(root, 'home')]) {
+      await mkdir(path, {mode: 0o700}).catch(error => {if (error.code !== 'EEXIST') throw error})
       const info = await lstat(path)
       if (!info.isDirectory() || await realpath(path) !== path || info.uid !== process.getuid?.())
         throw new HTTPError(409, 'Activation paths require original owned directories')
@@ -192,7 +232,8 @@ export class HostPoolServer {
     if (sequence <= this.#through) throw new HTTPError(410, 'Pool sequence is retired')
     if (this.#activations.size >= this.#options.capacity) throw new HTTPError(503, 'Pool receipt capacity exhausted')
     this.#through = sequence
-    this.#activations.set(sequence, {id: randomUUID(), digest, phase: 'prepared', stopping: false, release: 'pending',
+    const deadline = performance.now() + (this.#options.leaseMs ?? 30_000)
+    this.#activations.set(sequence, {id: randomUUID(), digest, phase: 'prepared', stopping: false, release: 'pending', deadline,
       start: {bundle: this.#options.bundle, token: value.token,
         ...(this.#options.bind ? {bind: this.#options.bind} : {}),
         ...(this.#options.clientOrigin ? {clientOrigin: this.#options.clientOrigin} : {}),
@@ -200,5 +241,6 @@ export class HostPoolServer {
           environment: {...this.#options.components.environment, HOME: join(root, 'home')},
           ...(value.workspaceIdentity === undefined ? {} : {workspaceIdentity: value.workspaceIdentity as string}),
           ...(account ? {hostedAccount: account} : {})}}})
+    this.#arm(deadline)
   }
 }
