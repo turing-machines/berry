@@ -253,6 +253,11 @@ export async function openAssembly(path: string | Store, source: Uint8Array | As
         const next = changed.promise, current = bound
         if (!current) throw new Error('Assembly resources have not been published')
         try {
+          // A restored routine may use granted catalog Tools dynamically,
+          // without pinning them as authored dependencies. Do not capture an
+          // empty vocabulary while that supplier is still being published.
+          if (preparing && args[4] !== undefined && args[2].some(id => !current.bindings.some(binding => binding.id === id)))
+            throw new UnavailableResource('Granted composition resources are still being published')
           return await current.load(args[0], args[1], args[2], args[4] === undefined ? args[3] : current.bindings,
             args[4], args[5], args[6], args[7])
         } catch (error) {
