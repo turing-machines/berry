@@ -486,3 +486,14 @@ model/environment/document readiness, the remaining global configuration waits,
 CPU contention and final packaged Windows profiling/delivery remain required.
 No production Reset, grant/source mutation, inference or desktop replacement was
 performed by this source stage; no complete loading or latency claim is made.
+
+Owned implementation `27cbf697`, combined with main at `cd96fc48`, passes both
+typechecks, the 599-file architecture check and 20 selected JavaScript pool,
+instance-readiness and module checks, with one platform skip
+(`instance-module-merged-check-1.log`). The later independently delivered Windows
+manifest is now `sha256:fcbe7eeeb8ee7d3aa4fb797829e20e15f9e45cc306498cc726ed68d5c3d48e80`;
+its actual manifest bytes were re-read without scanning the installation. Its ACP
+capture is `0e1ba9a2cdf17a5ba30e9ac07151cd045edee56585cf5b5d49a7fb8b89d95e7b`.
+Future readiness delivery must preserve that newer combined application. None of
+this turn's source changes is represented by an artifact built/installed by this
+task, and the same Windows completion gates remain open.
