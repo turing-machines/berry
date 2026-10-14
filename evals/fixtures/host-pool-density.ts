@@ -22,9 +22,12 @@ const quantiles = (values: number[]) => {
 // enter the measured kernel's resident memory or process CPU counters.
 if (process.argv[2] === '--load') {
   const connections: Connection[] = JSON.parse(await readFile(process.argv[3]!, 'utf8'))
+  const perMachine = Number(process.argv[4] ?? 1)
+  assert.ok(Number.isSafeInteger(perMachine) && perMachine > 0 && perMachine <= 1000)
   const failures: Record<string, number> = {}, durations: number[] = []
   const started = performance.now()
-  await Promise.all(connections.map(async (connection, index) => {
+  await Promise.all(Array.from({length: connections.length * perMachine}, async (_, index) => {
+    const connection = connections[index % connections.length]!
     const began = performance.now(), expected = 'density-' + index
     try {
       const request = async (path: string, body?: unknown) => {
@@ -50,16 +53,18 @@ if (process.argv[2] === '--load') {
       failures[reason] = (failures[reason] ?? 0) + 1
     }
   }))
-  console.log(JSON.stringify({machines: connections.length, simultaneousSubmissions: connections.length,
+  console.log(JSON.stringify({machines: connections.length, simultaneousSubmissions: connections.length * perMachine,
     elapsedMs: performance.now() - started, latencyMs: quantiles(durations), failures}))
   if (Object.keys(failures).length) process.exitCode = 1
 } else {
-  const [selected, root, workers = '4'] = process.argv.slice(2)
+  const [selected, root, workers = '4', burst = '1'] = process.argv.slice(2)
   const targets = selected?.split(',').map(Number) ?? []
   assert.ok(targets.length && targets.every((count, i) => Number.isSafeInteger(count) && count > 0 && count <= 100_000 && (!i || count > targets[i - 1]!)))
   assert.ok(root && isAbsolute(root))
   const physicalWorkers = Number(workers)
+  const perMachine = Number(burst)
   assert.ok(Number.isSafeInteger(physicalWorkers) && physicalWorkers > 0 && physicalWorkers <= 32)
+  assert.ok(Number.isSafeInteger(perMachine) && perMachine > 0 && perMachine <= 1000)
   await guardWorkload()
   await mkdir(root, {mode: 0o700})
   const profiler = process.env.BERRY_DENSITY_PROFILE === '1' ? new Session() : undefined
@@ -70,7 +75,7 @@ if (process.argv[2] === '--load') {
   const declaration = join(root, 'assembly.yaml')
   await writeFile(declaration, 'capabilities: []\npackages: {density/echo: {version: "1", source: ./agent/package.yaml}}\nentry: density/echo\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 2, timeout: 60000}\n')
   const bundle = await buildAssembly(declaration), connections: Connection[] = []
-  const pool = new HostPool(root, physicalWorkers, targets.at(-1)!, undefined, physicalWorkers)
+  const pool = new HostPool(root, physicalWorkers, targets.at(-1)! * perMachine, undefined, physicalWorkers)
   const eventLoop = monitorEventLoopDelay({resolution: 20})
   eventLoop.enable()
   let phase = 'baseline', sampling = Promise.resolve(), timer: ReturnType<typeof setInterval> | undefined
@@ -124,16 +129,22 @@ if (process.argv[2] === '--load') {
       await writeFile(path, JSON.stringify(connections), {mode: 0o600})
       phase = 'active'
       eventLoop.reset()
-      const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--load', path],
+      const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--load', path, String(perMachine)],
         {stdio: ['ignore', 'pipe', 'pipe'], env: {PATH: process.env.PATH}, timeout: 90_000})
       let output = '', diagnostic = ''
       child.stdout.on('data', data => {output += data})
       child.stderr.on('data', data => {diagnostic += data; if (diagnostic.length > 65536) child.kill('SIGTERM')})
-      const code = await new Promise<number | null>((resolve, reject) => {child.once('error', reject); child.once('exit', resolve)})
-      await appendFile(join(root, 'results.jsonl'), JSON.stringify({phase, machines: target, exit: code,
+      const exit = await new Promise<{code: number | null; signal: NodeJS.Signals | null}>((resolve, reject) => {
+        child.once('error', reject)
+        child.once('close', (code, signal) => resolve({code, signal}))
+      })
+      await appendFile(join(root, 'results.jsonl'), JSON.stringify({phase, machines: target,
+        hostPid: process.pid, loadPid: child.pid, exit: exit.code, signal: exit.signal,
         result: output.trim() ? JSON.parse(output) : null, diagnostic: diagnostic.slice(-4096)}) + '\n')
       await sample()
-      console.log(JSON.stringify({machines: target, loadExit: code, results: join(root, 'results.jsonl')}))
+      assert.equal(exit.signal, null, 'Load generator terminated by ' + exit.signal)
+      assert.equal(exit.code, 0, 'Load generator failed')
+      console.log(JSON.stringify({machines: target, loadExit: exit.code, results: join(root, 'results.jsonl')}))
     }
   } catch (error) {
     await appendFile(join(root, 'results.jsonl'), JSON.stringify({phase, machines: connections.length,
