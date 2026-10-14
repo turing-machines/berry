@@ -1,3 +1,10 @@
+User rule (2026-10-14, execution efficiency): Reach the requested result with
+minimal overhead. Prioritize code changes and avoid unnecessary operations.
+Complete a coherent implementation before running its tests; then fix failures
+and rerun only the affected checks. Do not alternate routine edits with repeated
+intermediate test runs. Required final checks, builds and delivery verification
+still apply. Keep communication brief.
+
 # Berry contributor instructions
 
 User rule (2026-10-14): Work on code. Do not create or update documentation,
