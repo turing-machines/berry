@@ -16,6 +16,11 @@ state is needed. Error previews are bounded; the original report is unchanged.
 
 Use maintained commands and case files. Keep executable automation in `evals/`
 or `scripts/`; task artifact directories hold results, logs and captured source.
+
+`evals/suites/activity-presentation.json` verifies text-only retained activity and
+current ACP command patches through the shared report/Code consumers. It checks
+default folding, complete copy, bounded headings, reload and immutable History in
+the actual Windows package, then exercises the ordinary ACP conversation.
 The [industry review and process decisions](RESEARCH.md) explain the current
 changes and their limits. Historical evidence is preserved.
 

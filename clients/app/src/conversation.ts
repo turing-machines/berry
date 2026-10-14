@@ -140,7 +140,7 @@ export class Conversation extends ObservableState<Snapshot> {
           if (key !== undefined) grouped.set(key, messages.length)
           messages.push({id: message.content.$ref + '/' + (key ?? entry.ordinal), at: entry.at ? Date.parse(entry.at) || 0 : 0,
             position: message.position, inert: true, transcript: {reference: message.content.$ref, ordinal: entry.ordinal},
-            ...(entry.report ? {role: 'activity', content: entry.report} : entry.role === 'activity' ? {role: 'progress', content: [entry.text]} : {role: entry.role, content: entry.content ?? entry.text})})
+            ...(entry.role === 'activity' ? {role: 'activity', content: entry.report!} : {role: entry.role, content: entry.content ?? entry.text})})
         }
       }
       if (page.end < page.manifest.entries) break

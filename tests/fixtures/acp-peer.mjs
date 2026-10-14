@@ -287,6 +287,10 @@ for await (const line of createInterface({input: process.stdin})) {
       report({sessionUpdate: 'plan', entries: [{content: 'Review example', priority: 'high', status: 'completed'}]});
       const renderingPath = join(process.env.HOME, 'rendering.json');
       const rendering = existsSync(renderingPath) ? JSON.parse(readFileSync(renderingPath, 'utf8')) : null;
+      if (rendering?.command) {
+        report({sessionUpdate:'tool_call',toolCallId:'command',title:'Write stylesheet',kind:'execute',status:'in_progress',rawInput:{command:rendering.command}});
+        report({sessionUpdate:'tool_call_update',toolCallId:'command',title:null,content:null,status:'completed'});
+      }
       if (rendering) report({sessionUpdate:'tool_call',toolCallId:'rendering',title:'Change preview',status:'completed',content:[
         {type:'diff',path:'/src/example.ts',oldText:rendering.before,newText:rendering.after},
         {type:'content',content:{type:'text',text:rendering.terminal}}]});

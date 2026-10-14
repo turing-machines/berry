@@ -23,6 +23,13 @@ export function readTranscriptChunk(value: unknown): readonly TranscriptEntry[] 
     || item.nativeId !== undefined && typeof item.nativeId !== 'string' || item.at !== undefined && typeof item.at !== 'string'
     || item.content !== undefined && !readContent(item.content as Json)
     || item.report !== undefined && (item.role !== 'activity' || !readActivityReport(item.report)))) throw new Error('Invalid transcript chunk')
-  return value as readonly TranscriptEntry[]
+  // Every activity reaches the common report consumer, including retained
+  // observations that contain only literal text. Missing protocol structure
+  // stays unknown; displaying those bytes never invents a call or its status.
+  return (value as readonly TranscriptEntry[]).map(entry => entry.role === 'activity' && !entry.report
+    ? {...entry, report: {type: 'activity.report', id: 'transcript-entry:' + entry.ordinal,
+      title: 'Agent activity', status: 'unknown', code: {text: entry.text.slice(0, 65536)},
+      ...(entry.text.length > 65536 ? {abbreviated: true} : {})}}
+    : entry)
 }
 

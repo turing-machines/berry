@@ -4,7 +4,6 @@ import {createHash} from 'node:crypto'
 import {existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
-import {DatabaseSync} from 'node:sqlite'
 import {setTimeout as delay} from 'node:timers/promises'
 import {readDesktopProcess} from '../clients/desktop/lifetime.ts'
 import {inspectMacPackage, verifyMacPackage} from './macos-package.ts'
@@ -15,7 +14,7 @@ const artifact = verifyMacPackage(source)
 assert.equal(artifact.arch, process.arch)
 const directory = realpathSync(mkdtempSync(join(tmpdir(), 'berry-macos-install-')))
 const destination = join(directory, 'Applications/Résumé 🍓 M-?.app'), profile = join(directory, 'profile/Résumé 🍓'), assembly = join(directory, 'machine.yaml')
-const state = join(profile, 'machine/machine.sqlite'), connection = join(profile, 'machine/connection.json')
+const connection = join(profile, 'machine/connection.json')
 const processFile = join(profile, 'desktop-process.json'), executable = join(destination, 'Contents/MacOS/Berry')
 writeFileSync(assembly, 'packages: {berry/local-computer: {version: "3"}, berry/vault: {version: "1"}}\nentry: null\ncapabilities: []\npermissions: []\nlimits: {calls: 32, steps: 64, concurrency: 2, timeout: 30000}\n')
 const report = {status: 'running', directory, source: artifact.identity}
@@ -27,13 +26,18 @@ function deliver(name) {
   assert.equal(result.status, 0, 'Canonical delivery failed; inspect ' + name + '.log')
   assert.equal(inspectMacPackage(destination).identity, artifact.identity)
 }
-function commits() {
-  const database = new DatabaseSync(state, {readOnly: true, allowExtension: false})
-  try {
-    const rows = database.prepare('SELECT sequence, record FROM commits ORDER BY sequence LIMIT 10001').all()
-    assert.ok(rows.length <= 10000, 'The private witness exceeded its History bound')
-    return rows
-  } finally {database.close()}
+async function history(root) {
+  const saved = JSON.parse(readFileSync(connection, 'utf8')), limit = 8 * 1024 * 1024
+  const response = await fetch(saved.url + '/bundles' + (root ? '/' + encodeURIComponent(root) : '') + '?bytes=' + limit + '&values=10000',
+    {headers: {authorization: 'Bearer ' + saved.token}, signal: AbortSignal.timeout(10000)})
+  assert.equal(response.status, 200, 'The original running owner must export History')
+  const bytes = Buffer.from(await response.arrayBuffer())
+  assert.ok(bytes.length <= limit, 'The private witness exceeded its History byte bound')
+  const bundle = JSON.parse(bytes)
+  assert.equal(bundle.version, 2)
+  assert.equal(typeof bundle.root, 'string')
+  if (root) assert.equal(bundle.root, root)
+  return {root: bundle.root, values: bundle.values.length, bytes}
 }
 async function machine() {
   const saved = JSON.parse(readFileSync(connection, 'utf8'))
@@ -45,7 +49,7 @@ async function machine() {
 }
 try {
   deliver('install')
-  const first = await readDesktopProcess(processFile), machineId = await machine(), before = commits()
+  const first = await readDesktopProcess(processFile), machineId = await machine(), before = await history()
   assert.ok(first)
   assert.equal(first.executable, executable)
   const retained = join(profile, 'machine/retained-file-witness')
@@ -57,12 +61,13 @@ try {
   assert.equal(second.executable, executable)
   assert.equal(second.artifactId, first.artifactId)
   assert.equal(await machine(), machineId)
-  assert.deepEqual(commits().slice(0, before.length), before, 'Retained History records must remain unchanged')
+  const after = await history(before.root)
+  assert.deepEqual(after.bytes, before.bytes, 'The original immutable History root must retain its exact exported bytes')
   assert.equal(readFileSync(retained, 'utf8'), 'Preserved private profile fixture')
   assert.equal(verifyMacPackage(source).identity, artifact.identity)
   Object.assign(report, {status: 'passed', installed: artifact.identity, machineId,
     running: {executable: second.executable, artifactId: second.artifactId},
-    retainedHistory: {commits: before.length, sha256: createHash('sha256').update(JSON.stringify(before)).digest('hex')}})
+    retainedHistory: {root: before.root, values: before.values, bytes: before.bytes.length, sha256: createHash('sha256').update(before.bytes).digest('hex')}})
 } catch (error) {
   Object.assign(report, {status: 'failed', error: error.message})
   throw error

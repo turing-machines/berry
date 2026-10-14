@@ -3,6 +3,7 @@ import type {DesktopSession} from '../windows/session.ts'
 import {allAgents} from '../../tests/fixtures/client-navigation.ts'
 import {inspectConversationFeed} from './conversation-feed.ts'
 import {inspectCodeExpansion} from './code-expansion.ts'
+import {activityCommand} from '../../tests/fixtures/activity-presentation.ts'
 import {presentationCode, presentationAfter} from '../../tests/fixtures/consumer-presentation.ts'
 
 export default async function run(session: DesktopSession) {
@@ -109,6 +110,15 @@ export default async function run(session: DesktopSession) {
   }
   await send('First', 'Reply 1: First')
   await send('rich', 'Live final answer.')
+  const operation = page.getByRole('button', {name: 'Write stylesheet: Completed', exact: true}).first()
+  await operation.click()
+  const operationCard = page.getByTestId('activity-report').filter({has: operation}).first()
+  const operationCode = operationCard.locator('[data-code-block]')
+  await expect(operationCode.getByRole('button', {name: 'Show all 73 lines', exact: true})).toBeVisible()
+  await operationCode.getByRole('button', {name: 'Copy code', exact: true}).click()
+  await expect.poll(async () => (await session.app.evaluate(({clipboard}) => clipboard.readText())).replace(/\r\n/g, '\n')).toBe(activityCommand)
+  await session.evidence.save('native-command.png', await page.screenshot(), 'image/png')
+  await operation.click()
   const code = page.locator('[data-code-block]').filter({hasText: 'typescript'}).first()
   await expect(code.getByRole('button', {name: 'Show all 48 lines', exact: true})).toBeVisible()
   assert.equal(await code.locator('pre').innerText(), presentationCode.split('\n').slice(0, 12).join('\n'))

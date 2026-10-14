@@ -3,6 +3,7 @@ import type {ActivityReport, ReportStatus} from '../../machine/ports/report.ts'
 import {address} from '../../machine/memory/value.ts'
 import {readContent, type Content} from '../../machine/ports/content.ts'
 import {MediaType} from '../../utils/media-type.ts'
+import {isObject} from '../../utils/object.ts'
 
 // Both live output and replay use the ordinary Content vocabulary. Native
 // resource links stay observations; this conversion never obtains remote bytes.
@@ -29,7 +30,7 @@ const status = (value: string | undefined): ReportStatus => value === undefined 
 export class ACPReports {
   readonly #prefix: string
   readonly #limit: number
-  readonly #reports = new Map<string, ActivityReport>()
+  readonly #reports = new Map<string, {report: ActivityReport; codeAbbreviated: boolean}>()
   constructor(prefix: string, limit: number) {this.#prefix = prefix; this.#limit = limit}
   update(update: SessionUpdate): ActivityReport | undefined {
     if (update.sessionUpdate !== 'plan' && update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') return
@@ -41,7 +42,7 @@ export class ACPReports {
         status: update.entries.length && update.entries.every(entry => entry.status === 'completed') ? 'completed' : 'running',
         steps, abbreviated: abbreviated || update.entries.length > 32}
     }
-    const previous = this.#reports.get(update.toolCallId)
+    const held = this.#reports.get(update.toolCallId), previous = held?.report
     if (!previous && this.#reports.size >= this.#limit) throw new Error('Native activity report allowance exceeded')
     let text = previous?.text ?? '', changes = previous?.changes ?? []
     if (update.content != null) {
@@ -56,10 +57,18 @@ export class ACPReports {
       }
       changes = next
     } else abbreviated ||= previous?.abbreviated ?? false
+    const title = update.title == null ? previous?.title ?? 'Agent operation' : update.title || 'Agent operation'
+    // A native command is source, never a multi-screen card heading. Keep its
+    // reported bytes independently of the compact label and partial patches.
+    const command = isObject(update.rawInput) && typeof update.rawInput.command === 'string' ? update.rawInput.command : undefined
+    const source = command ?? (update.title != null && (title.includes('\n') || title.length > 160) ? title : undefined)
+    const code = source !== undefined ? {text: clip(source, 65536)} : previous?.code
+    const codeAbbreviated = source !== undefined ? source.length > 65536 : held?.codeAbbreviated ?? false
     const report: ActivityReport = {type: 'activity.report', id: this.#prefix + ':tool:' + address(update.toolCallId),
-      title: update.title == null ? previous?.title ?? 'Agent operation' : clip(update.title || 'Agent operation', 512),
-      status: update.status == null ? previous?.status ?? 'unknown' : status(update.status), text, changes, abbreviated}
-    this.#reports.set(update.toolCallId, report)
+      title: (title.split(/\r?\n/, 1)[0] || 'Agent operation').slice(0, 160),
+      status: update.status == null ? previous?.status ?? 'unknown' : status(update.status), text, changes,
+      ...(code ? {code} : {}), abbreviated: abbreviated || codeAbbreviated}
+    this.#reports.set(update.toolCallId, {report, codeAbbreviated})
     return report
   }
 }

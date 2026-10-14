@@ -4,7 +4,7 @@ import {DesktopDriver} from '../drivers/desktop.ts'
 import {selectLargeLifeCases as selectLifeCases} from '../fixtures/life-history-large.ts'
 import {selectImplicitLifeCases} from '../fixtures/life-history-implicit.ts'
 
-export default scenario({id: 'life-history-live', version: '4', boundary: 'desktop', modelMode: 'live',
+export default scenario({id: 'life-history-live', version: '5', boundary: 'desktop', modelMode: 'live',
   timeoutMs: 3600000, evidenceBytes: 268435456,
   description: 'The actual packaged Home answers factual/advice questions over ten thousand automatically indexed fictional notes in one hundred conversations. Exact original evidence, temporal/project distinctions, absence, quoted injection and grounded advice are observed. First input traverses the UI; remaining fresh Home conversations use its ordinary API. Templated archives and process-review limitations remain explicit.',
   async run(context) {

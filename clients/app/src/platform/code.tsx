@@ -14,7 +14,8 @@ export const Code = memo(function Code({text, language = '', title}: {text: stri
     try {return hljs.highlight(preview, {language, ignoreIllegals: true}).value} catch {return undefined}
   }, [preview, language])
   const button = {minHeight: 36, padding: '0 10px', color: color.secondary, background: 'none', border: 0, cursor: 'pointer', font: 'inherit'}
-  return <figure data-code-block="" style={{margin: '10px 0', minWidth: 0, maxWidth: '100%', borderRadius: 12, overflow: 'hidden', border: `1px solid ${color.border}`, background: color.panel, color: color.ink}}>
+  return <figure data-code-block="" style={{margin: '10px 0', minWidth: 0, maxWidth: '100%', borderRadius: 12, overflow: 'hidden', border: `1px solid ${color.border}`, background: color.panel, color: color.ink,
+    fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif'}}>
     <figcaption style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '2px 8px 2px 14px', color: color.secondary, fontSize: 12, borderBottom: `1px solid ${color.border}`}}>
       <span style={{minWidth: 0, overflowWrap: 'anywhere'}}>{title || language || 'Plain text'} <span style={{color: color.muted}}>· {lines.length} {lines.length === 1 ? 'line' : 'lines'}</span></span>
       <span style={{display: 'flex', alignItems: 'center', flexShrink: 0}}>
