@@ -841,3 +841,49 @@ remain evidence. The corrected shared-owner observation passes, and the fixture
 now fails explicitly on newly lost agent/instance availability. Actual delivery,
 regression and recovery are retained in `delivery-before.json`, `delivery-after.json`,
 `delivery-recovered.json` and their canonical installer/native process logs.
+
+## Independent service restoration and operation ordering
+
+The next source stage removes the global driver-IO queue in Services. `open`
+validates and loads the original bounded intent records, then schedules each
+restoration independently. Operations on one service join its existing promise;
+replacement joins both exact service IDs. State writes alone remain globally
+serialized, with fresh capacity checks before an external start. Eight active
+intents, 64 records and 64 queued operations remain bounded. No new persistent
+state or parallel restart owner is introduced. A failed acknowledgement stops
+subsequent writes/dispatch while shutdown still releases physical resources.
+
+Read/record/endpoint/IO consumers join only their exact service. A cancelled
+endpoint or IO wait returns without cancelling the shared original recovery.
+Listing exposes retained intent without joining pending drivers and does not
+launch another inspection alongside an existing acquisition. Closing withdraws
+the owner before joining all admitted operations, then releases acquired handles
+once. Component authority is checked again before dispatch after asynchronous
+validation. Bad reconstructed drivers fail locally without substituting another
+implementation or stopping independent services.
+
+The original counterexample in `service-readiness-before.log` fails: a held
+restore blocks an independent record, list and new start. The corrected owner
+passes 77 checks across ten service/hosting/IO files, including a real authenticated
+HTTP resource read while a retained driver remains held. Independent quota races,
+lost/refused writes, exact replacement, concurrent shutdown and waiter cancellation
+are covered. Seven additional MCP, realtime audio, attachment, Reset and assembly
+consumer files pass 55 checks. All original failed cohorts remain evidence.
+Those source checks do not establish full Windows launch/Reset latency or a new
+desktop delivery.
+
+Incremental TypeScript again exposes the existing video-processing fixture's
+inferred child/output cycle; a full compiler run passes. The fixture now names
+the canonical ProcessHandle and ProcessObservation types explicitly, retaining
+all runtime assertions. Changed incremental checks pass without suppressions or
+continued cache deletion. Earlier diagnostics and the rejected cache-removal
+command remain in the tool/check evidence. Service-owned-request tests now join
+the requested service before asserting restoration. Injected storage-failure
+tests explicitly inspect the expected cleanup failure and still release their
+computer, evaluator and workspace in finally blocks; other teardown failures
+remain errors.
+
+Hosting construction still follows aggregate component admission, and Native's
+tool selection still awaits all granted suppliers. Those remaining dependencies,
+the measured loading/CPU path, accepted-preparation compatibility and final
+combined desktop qualification/delivery remain open in the full objective.

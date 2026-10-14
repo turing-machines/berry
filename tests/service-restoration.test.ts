@@ -17,8 +17,8 @@ test('orderly host restoration creates a new incarnation without reusing the old
   const second = new Services(state, [driver])
   t.after(async () => {await second.close(); await history.close()})
   await second.open()
-  assert.deepEqual(starts, [original.id, original.id + '/incarnation/1'])
   const restored = (await second.record(original.id))!
+  assert.deepEqual(starts, [original.id, original.id + '/incarnation/1'])
   assert.equal(restored.id, original.id)
   assert.equal(restored.incarnation, 1)
   assert.equal(restored.status, 'running')
@@ -40,8 +40,8 @@ for (const restore of [false, true]) test(`confirmed termination reconciles reta
   const second = new Services(new State(restoredHistory), [driver])
   t.after(async () => {await second.close(); await restoredHistory.close()})
   await second.open()
-  assert.deepEqual(recovered, [original.id])
   const result = (await second.record(original.id))!
+  assert.deepEqual(recovered, [original.id])
   assert.equal(result.id, original.id)
   assert.equal(result.status, restore ? 'running' : 'stopped')
   assert.deepEqual(starts, restore ? [original.id, original.id + '/incarnation/1'] : [original.id])
@@ -82,6 +82,7 @@ test('operator reconciliation records termination without launch, preserves Hist
   const state = new State(restoredHistory), second = new Services(state, [driver])
   t.after(async () => {await second.close(); await restoredHistory.close()})
   await second.open()
+  await second.record(original.id)
   const unknown = await state.get('machine.services', 'entries')
   await assert.rejects(second.reconcile(original.id, 1, 'Wrong incarnation'), /original incarnation/)
   await assert.rejects(second.reconcile(original.id, 0, ''), /explanation/)

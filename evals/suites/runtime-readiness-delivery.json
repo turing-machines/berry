@@ -1,6 +1,16 @@
 {
   "description": "Staged runtime loading and canonical value reuse through actual packaged restart, Reset, retained feed and generated input. Controlled private profiles; no production data or inference. The complete foundation refactor remains a separate completion obligation.",
   "tests": [
+    "tests/service-readiness.test.ts",
+    "tests/service-opening-ownership.test.ts",
+    "tests/service-restoration.test.ts",
+    "tests/services.test.ts",
+    "tests/services-resident.test.ts",
+    "tests/service-admission.test.ts",
+    "tests/service-shutdown.test.ts",
+    "tests/service-endpoints.test.ts",
+    "tests/service-connections.test.ts",
+    "tests/hosting.test.ts",
     "tests/machine-configuration.test.ts",
     "tests/machine-limits-configuration.test.ts",
     "tests/machine-capabilities-configuration.test.ts",

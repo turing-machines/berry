@@ -34,6 +34,9 @@ import type {ProcessHandle} from '../machine/computer.ts'
 const grants = ["machine.service.connect", "machine.service.write", "machine.service.start"]
 const clock = new SystemClock()
 const limits = () => ({calls: 128, steps: 256, concurrency: 1, deadline: Date.now() + 15000})
+const storageCleanupFailure = (error: unknown): boolean => error instanceof AggregateError
+  ? error.errors.length > 0 && error.errors.every(storageCleanupFailure)
+  : error instanceof Error && /Service storage is unavailable|History is unavailable|Injected (persistence failure|lost acknowledgement)/.test(error.message)
 
 async function until<T>(read: () => T | Promise<T>, accept: (value: T) => boolean): Promise<T> {
   const deadline = Date.now() + 12000
@@ -72,7 +75,15 @@ async function fixture(t: TestContext, store: Store = new MemoryStore(), catalog
   const host = new Host(machine, {token: 's'.repeat(32), entry: {target: 'main', permissions: []},
     limits: {calls: 128, steps: 256, concurrency: 1, timeout: 15000}}, clock, [hosting.resource, hosting.scheduleResource])
   await host.listen()
-  t.after(async () => { await host.close(); await computer.close(); await code.close(); await workspace.close(); await rm(directory, {recursive: true, force: true}) })
+  let closedExplicitly = false
+  const close = () => {closedExplicitly = true; return host.close()}
+  t.after(async () => {
+    try {if (!closedExplicitly) await host.close()}
+    finally {
+      try {await computer.close()}
+      finally {try {await code.close()} finally {await workspace.close(); await rm(directory, {recursive: true, force: true})}}
+    }
+  })
   let calls = 0
   const start = async (source: string, restore = false) => {
     const binding = hosting.bindings.find(item => item.id === "machine.service.start")!
@@ -99,7 +110,7 @@ async function fixture(t: TestContext, store: Store = new MemoryStore(), catalog
     // must wait for its newline; complete malformed frames still fail loudly.
     return bytes.slice(0, bytes.lastIndexOf('\n') + 1).split('\n').filter(Boolean).map(line => JSON.parse(line))
   }
-  return {directory, store, machine, hosting, host, start, prepare, connections, connect, replies,
+  return {directory, store, machine, hosting, host, close, start, prepare, connections, connect, replies,
     input: (service: string, chars: string) => processes.get(service)!.write(chars, false, t.signal),
     output: (service: string) => processes.get(service)!.read()}
 }
@@ -158,6 +169,7 @@ export default function(input) { return input.toUpperCase() }
   await f.host.close()
   await rm(join(f.directory, 'endpoint'))
   const restored = await fixture(t, new MemoryStore(await Array.fromAsync(f.store.read())), new ModelCatalog([]), f.directory)
+  await restored.hosting.services.read(id)
   assert.equal(restored.connections()[0]?.service, id)
   const second = await request(restored,'second','two')
   assert.deepEqual(second.outcome,{status:'completed',content:'SECOND'})
@@ -434,6 +446,7 @@ test('uncertain finite admission produces neither a rejection nor a receipt and 
     const records = await Array.fromAsync(store.read())
     assert.equal(records.some(record => JSON.parse(record).commit.events.some((event: any) =>
       event.type === 'execution.started' && event.requestId?.startsWith('input:'))), after)
+    await assert.rejects(f.close(), storageCleanupFailure)
   }
 })
 
@@ -554,7 +567,7 @@ test('unacknowledged port admission never releases source output, including a lo
     const records = await Array.fromAsync(store.read())
     assert.equal(records.slice(before).some(record => JSON.parse(record).commit.events.some((event: any) =>
       event.type === 'port.message' && event.executionId === execution && event.message.direction === 'input')), after)
-    await f.host.close()
+    await assert.rejects(f.close(), storageCleanupFailure)
   }
 })
 

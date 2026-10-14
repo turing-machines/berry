@@ -11,7 +11,7 @@ test('a reconstructed service driver cannot substitute a different admitted impl
   const driver = (version: string): ServiceDriver => ({name: 'process', version, recover: async () => ({stopped: {reason: 'Original fixture runtime ended'}}), validate: async () => {},
     start: async () => {starts.push(version); return {read: () => ({version}), close: async () => {}}}})
   const first = new Services(new State(history), [driver('original')])
-  await first.start('Retained', 'process', {}, true, 'accepted')
+  const original = await first.start('Retained', 'process', {}, true, 'accepted')
   await first.close()
   const before = history.revision
   const services = new Services(new State(history), [driver('current')], undefined, undefined, undefined, async (name, version) => {
@@ -19,9 +19,17 @@ test('a reconstructed service driver cannot substitute a different admitted impl
     return driver('another')
   })
   t.after(async () => {await services.close(); await history.close()})
-  await assert.rejects(services.open(), /differs from its original admission/)
+  await services.open()
+  const refused = (await services.record(original.id))!
+  assert.equal(refused.status, 'failed')
+  assert.match(refused.reason!, /differs from its original admission/)
+  assert.equal(refused.binding, original.binding)
+  assert.deepEqual(refused.configuration, original.configuration)
   assert.deepEqual(starts, ['original'])
-  assert.equal(history.revision, before, 'An unverified driver must neither start nor replace retained intent')
+  assert.equal(history.revision, before + 1, 'Only the local refusal is recorded; other services remain usable')
+  const independent = await services.start('Independent', 'process', {}, false, 'independent')
+  assert.equal(independent.status, 'running')
+  assert.deepEqual(starts, ['original', 'current'])
 })
 
 test('retained driver versions resolve exactly without changing the current driver or replaying an old start', async t => {
@@ -108,13 +116,14 @@ test('component removal with a missing driver revokes intent without claiming th
   const driver: ServiceDriver = {name: 'owned', version: '1', validate: async () => {},
     start: async () => {starts++; return {read: () => null, close: async () => {}}}}
   const first = new Services(new State(history), [driver], () => true)
-  await first.start('Component service', 'owned', {}, true, 'one', undefined, undefined, {id: 'device', version: 1})
+  const original = await first.start('Component service', 'owned', {}, true, 'one', undefined, undefined, {id: 'device', version: 1})
   const crash = await Array.fromAsync(store.read())
   await first.close(); await history.close()
   const reopened = await History.open(new MemoryStore(crash), () => 'unused'), state = new State(reopened)
   const removed = new Services(state, [], () => false)
   try {
     await removed.open()
+    await removed.record(original.id)
     const record = (await removed.list() as {desired: string; status: string; reason: string}[])[0]!
     assert.equal(record.desired, 'stopped')
     assert.equal(record.status, 'unknown')
@@ -157,14 +166,14 @@ test('durable service intent survives restart without blindly repeating an uncer
   const crash = await Array.fromAsync(store.read())
   await first.close(); assert.equal(stops, 1)
   const h2 = await History.open(new MemoryStore(crash), () => 'unused'), second = new Services(new State(h2), [driver])
-  await second.open(); assert.equal(starts, 1)
+  await second.open(); await second.record(record.id); assert.equal(starts, 1)
   assert.equal((await second.list() as any[])[0].status, 'unknown')
   assert.equal((await second.stop(record.id)).status, 'unknown')
   await second.close(); await h2.close()
   // Orderly shutdown is different: physical cleanup was acknowledged.
   const h3 = await History.open(new MemoryStore(await Array.fromAsync(store.read())), () => 'unused')
   const third = new Services(new State(h3), [driver])
-  await third.open(); assert.equal(starts, 2)
+  await third.open(); await third.record(record.id); assert.equal(starts, 2)
   await third.stop(record.id); await third.close(); await h3.close(); await history.close()
 })
 
@@ -181,6 +190,8 @@ test('storage failure never precedes an external start, and driver changes do no
     const restored = await History.open(new MemoryStore(await Array.fromAsync(store.read())), () => 'unused')
     const reopened = new Services(new State(restored), [{...driver, version: 'changed'}])
     await reopened.open()
+    const original = reopened.observe('one') as {id: string} | undefined
+    if (original) await reopened.record(original.id)
     const rows = await reopened.list() as any[]
     assert.equal(rows.length, after ? 1 : 0)
     if (after) assert.equal(rows[0].status, 'unknown')
@@ -205,6 +216,7 @@ test('recovery of a retained revocation closes only the authenticated original r
   const reopened = await History.open(new MemoryStore(records), () => 'unused'), services = new Services(new State(reopened), [driver])
   try {
     await services.open()
+    await services.record(receipt.id)
     assert.equal(recovered, 'stopped')
     assert.equal(starts, 1)
     assert.equal(closed, 1)

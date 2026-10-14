@@ -15,7 +15,7 @@ import {ModelCatalog} from '../../machine/models/catalog.ts'
 import {retainFile, fileBytes, readFile as manifest} from '../../machine/files.ts'
 import {LocalComputerComponent} from '../../components/computer/component.ts'
 import {computerResource} from '../../components/computer/contract.ts'
-import {processExecutor} from '../../machine/computer.ts'
+import {processExecutor, type ProcessHandle, type ProcessObservation} from '../../machine/computer.ts'
 import {FFmpegComponent} from '../../components/ffmpeg/component.ts'
 import {ComponentScope} from '../../machine/component.ts'
 import type {Binding} from '../../machine/control/step.ts'
@@ -76,12 +76,12 @@ export async function videoStudioProcessing(directory: string, ffmpeg: string, f
     // Tree termination must retain host authority even when a child receives no
     // SystemRoot, or supplies its own unrelated value.
     if (process.platform === 'win32') for (const root of [undefined, 'C:\\not-a-host-root']) {
-      const child = await executor.start({command: root ? join(environment.SystemRoot!, 'System32', 'cmd.exe') : process.execPath,
+      const child: ProcessHandle = await executor.start({command: root ? join(environment.SystemRoot!, 'System32', 'cmd.exe') : process.execPath,
         args: root ? ['/d', '/c', 'echo %SystemRoot%&set /p hold='] : ['-e', 'process.stdout.write(JSON.stringify({root:process.env.SystemRoot??null}));process.stdin.resume()'],
         cwd: directory, timeout: 15000, bytes: 4096, inheritEnvironment: []}, root ? [{name: 'SystemRoot', value: root}] : [])
       try {
         await child.ready
-        const output = await child.observe(0, 5000, AbortSignal.timeout(10000))
+        const output: ProcessObservation = await child.observe(0, 5000, AbortSignal.timeout(10000))
         if (root) assert.equal(output.stdout.trim(), root)
         else assert.deepEqual(JSON.parse(output.stdout), {root: environment.SystemRoot})
       } finally {await child.stop(); await child.done}
