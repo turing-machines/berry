@@ -106,6 +106,7 @@ def capture(root, cmake, ninja, arch):
     developer = Path(os.environ.get("DEVELOPER_DIR") or output(["/usr/bin/xcode-select", "-print-path"])).resolve(strict=True)
     env = {name: os.environ[name] for name in ["HOME", "TMPDIR", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE"] if name in os.environ}
     env.update(DEVELOPER_DIR=str(developer), DEPOT_TOOLS_UPDATE="0",
+               PYTHONPATH=str(root / "tools"), PYTHONDONTWRITEBYTECODE="1",
                VPYTHON_BYPASS="manually managed python not supported by chrome operations",
                PATH=str(root / "depot_tools") + os.pathsep + os.environ.get("PATH", ""))
     sdk = Path(output(["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path"], env=env)).resolve(strict=True)
@@ -136,6 +137,7 @@ def capture(root, cmake, ninja, arch):
               "version": output(["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-version"], env=env),
               "build": output(["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-build-version"], env=env),
               "inventory": inventory(sdk)}, "compilerInventory": inventory(compiler_tree),
+              "preparationToolsInventory": inventory(root / "tools") if (root / "tools").is_dir() else None,
               "dependencyRevisions": revisions, "deploymentTarget": "13.5", "acceptedForRuntime": False}
     return result, env
 

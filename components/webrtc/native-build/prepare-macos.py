@@ -115,7 +115,8 @@ def main():
         extract(root / name, root / directory)
     download(INPUTS["roots"]["url"], root / "cacert.pem", INPUTS["roots"]["sha256"])
     run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "--no-warn-script-location", "--target", root / "tools",
-         "cmake==" + INPUTS["linux"]["cmake"], "ninja==1.11.1.4"], "tools.log")
+         "cmake==" + INPUTS["linux"]["cmake"], "ninja==1.11.1.4", "httplib2==0.13.1", "six==1.10.0"], "tools.log")
+    env["PYTHONPATH"] = str(root / "tools")
     for directory, key in [("depot_tools", "depotTools"), ("webrtc/src", "webrtc")]:
         target = root / directory
         target.mkdir(parents=True)
