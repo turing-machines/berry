@@ -366,3 +366,55 @@ absence of a callable. Serial success does not establish a native crash repair.
 The initial check invocation also retains a WSL interop/service-start failure;
 using the existing live system interop endpoint starts the same installed workload
 owner without changing its mode or bypassing admission.
+
+## Profiled CPU work and UTF-8 counting
+
+The existing `scripts/reset-profile.ts` runs at `d8cdce62` in an owned Linux
+profile with zero and 100 messages, controlled unused credentials and no inference.
+It preserves the machine identity and exact preparations/selections through Reset.
+CPU samples attribute 234.995 ms of initial opening to `utils/utf8.ts` and
+682.511 ms to `machine/memory/json.ts`. The latter remains the larger measured
+owner; this does not attribute the earlier Windows long task to an SDK import.
+
+At `1a7aa9cd`, UTF-8 size counting uses indexed UTF-16 units without an encoded
+buffer or per-character strings. All 20 UTF-8/document/chunk/storage checks pass,
+including independent TextEncoder/Buffer oracles and malformed surrogate cases.
+`utf8-benchmark-2.log` compares the two implementations in one process, alternating
+order over identical inputs. Median costs per call are 5.902→1.346 ms for one
+million ASCII characters, 8.211→2.046 ms for one million mixed UTF-16 units and
+0.559→0.091 ms for the same retained diagnostic document. This is function-level
+evidence only.
+
+The second full profile does **not** improve: initial opening is 2,811→2,959 ms,
+warm 0-message reopening 1,070→1,391 ms and 100-message reopening 1,034→1,330 ms.
+Its physical reads also differ (711→744), and profiler work is present. These
+observations do not establish an end-to-end benefit or the cause of the regression.
+Both original profiles and `utf8-profile-comparison.json` remain evidence; final
+identical-workload Windows acceptance is still required. The benchmark's first
+attempt retains a wrong generated-file-path failure before executing comparisons.
+
+After importing the development-timing owner from main, `development-time-contracts/`
+records the current coding session's timeline. Its whole-session active wall time
+is 88,027.719 s, measured union 39,404.717 s and unattributed 48,623.002 s; command,
+tool and compaction lanes overlap and cannot be added. Those whole-session values
+are neither this loading goal's elapsed time nor evidence of model inference.
+See `evals/DEVELOPMENT_TIME.md` for coverage and native OTel limits.
+The report has 44.76% measured coverage, three uncertain turns and one malformed
+record. No native model-transport segment is associated with this session;
+36 unassociated segments are retained separately. Unattributed time cannot be
+assigned to inference, reasoning or another cause from this report.
+
+The current installed manifest now identifies independently delivered
+`4504492359491758dce0f73d8d331a24195ae66dd8674dbbd65e3a3e352742bf`.
+Its ACP delivery includes later completed fixes; a future readiness delivery must
+preserve that lineage. The contract and UTF-8 source stages are not yet packaged
+or installed by this task, and no final-app readiness claim is made.
+
+The first combined source with main's activation-refusal and development-timing
+repairs passes both typechecks, architecture and 91 selected lifecycle,
+account/agent/UI and installation checks (`contracts-merged-check-1.log`).
+CPU caller analysis attributes the largest JSON sample groups to document-page
+publication (127.693 ms), hashing (90.245 ms), packed-memory admission (82.439 ms)
+and bundle writing (55.179 ms). `contracts-profile/machine-AxTUSf/json-callers.json`
+retains that attribution; it is a sampling observation, not proof that validation
+may be removed at an external boundary.
