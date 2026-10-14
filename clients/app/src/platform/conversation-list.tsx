@@ -63,7 +63,7 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
         : {index: Math.max(0, state.messages.length - 1), align: 'end' as const}
   })
   const following = useRef(!state.anchor && !conversation.hasNewer)
-  const userScroll = useRef(false)
+  const readingMode = useRef<'gesture' | 'disclosure' | undefined>(undefined)
   const scrolling = useRef(false), lastGesture = useRef(-Infinity)
   const pagingDirection = useRef<'older' | 'newer' | undefined>(undefined)
   const resumeOnScroll = useRef(false)
@@ -97,9 +97,9 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
   }
   const intent = (value: boolean) => {
     following.current = value; setFollow(value); onAtBottom(value)
-    if (value) {userScroll.current = false; conversation.remember(null)}
+    if (value) {readingMode.current = undefined; conversation.remember(null)}
   }
-  useReadingGesture(node, down => {
+  useReadingGesture(node, (down, disclosure) => {
     pagingDirection.current = down === undefined ? undefined : down ? 'newer' : 'older'
     lastGesture.current = performance.now()
     scrollPosition.current = node?.scrollTop ?? 0
@@ -109,8 +109,12 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
       intent(true); return
     }
     resumeOnScroll.current = down !== false
-    userScroll.current = true; intent(false)
-    captureReading()
+    readingMode.current = disclosure ? 'disclosure' : 'gesture'; intent(false)
+    if (disclosure) {
+      if (bookmarkFrame.current !== undefined) cancelAnimationFrame(bookmarkFrame.current)
+      bookmarkFrame.current = undefined
+      remember()
+    } else captureReading()
   })
   const latest = async () => {
     intent(true)
@@ -146,7 +150,7 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
     // actual row only after that commit, before paint, including restoration.
     // An in-flight user gesture remains authoritative over layout corrections.
     if (following.current || state.loadingHistory || !node) return
-    if (userScroll.current && scrolling.current || performance.now()-lastGesture.current<250) {
+    if (readingMode.current === 'gesture' && scrolling.current || readingMode.current !== 'disclosure' && performance.now()-lastGesture.current<250) {
       // Measured rows can move after the last scroll event. During a gesture,
       // the actual reader position owns the bookmark, not its earlier offset.
       captureReading(); return
@@ -159,7 +163,7 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
     if (Math.abs(correction)>1)virtuoso.current?.scrollBy({top:correction,behavior:'auto'})
   }
   const pageAtEdge = () => {
-    if (!node || !mounted.current || !userScroll.current || state.loadingHistory) return
+    if (!node || !mounted.current || readingMode.current !== 'gesture' || state.loadingHistory) return
     const direction = pagingDirection.current === 'older' && node.scrollTop < 300 && conversation.hasOlder ? 'older'
       : pagingDirection.current === 'newer' && node.scrollHeight - node.clientHeight - node.scrollTop < 300 && conversation.hasNewer ? 'newer' : undefined
     if (direction) {remember(); void conversation.history(direction)}
@@ -173,12 +177,12 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
     defaultItemHeight={120} initialTopMostItemIndex={initial} followOutput={follow ? 'auto' : false}
     skipAnimationFrameInResizeObserver
     atBottomThreshold={3} increaseViewportBy={{top: 1000, bottom: 1000}}
-    isScrolling={value => {scrolling.current = value; if (!value && userScroll.current) captureReading()}}
+    isScrolling={value => {scrolling.current = value; if (!value && readingMode.current === 'gesture') captureReading()}}
     startReached={pageAtEdge} endReached={pageAtEdge}
     totalListHeightChanged={() => {
       // Measurements can move rows after scrolling has settled without another
       // scroll event. Persist the geometry from the committed padding next frame.
-      if (!following.current && userScroll.current) {captureReading(); return}
+      if (!following.current && readingMode.current === 'gesture') {captureReading(); return}
       if (following.current) {
         // ResizeObserver can precede the DOM padding commit. Read its actual end
         // next frame, and recheck intent so a new gesture cancels this correction.
@@ -192,7 +196,13 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
     computeItemKey={(_index, message) => message.id}
     onScroll={() => {
       const view = node
-      if (!view || !mounted.current || following.current || !userScroll.current) return
+      if (!view || !mounted.current || following.current) return
+      // A virtualizer resize follow may already have been queued before a
+      // disclosure. It cannot replace the reader's captured position.
+      if (readingMode.current !== 'gesture') {
+        if (readingMode.current === 'disclosure') preserveReading()
+        return
+      }
       // A queued programmatic scroll event can arrive between a wheel gesture
       // and its actual movement. It cannot undo the reader's new intent. A
       // resizing diagram can also move a bookmark down to the end. An upward
@@ -200,7 +210,7 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
       // down; only a subsequent downward gesture (or scrollbar/touch) can do so.
       const movement = view.scrollTop - scrollPosition.current
       scrollPosition.current = view.scrollTop
-      if (userScroll.current && pagingDirection.current === undefined && movement) pagingDirection.current = movement > 0 ? 'newer' : 'older'
+      if (readingMode.current === 'gesture' && pagingDirection.current === undefined && movement) pagingDirection.current = movement > 0 ? 'newer' : 'older'
       if (resumeOnScroll.current && movement > 0 && view.scrollHeight - view.clientHeight - view.scrollTop <= 3 && !conversation.hasNewer) intent(true)
       else captureReading()
       pageAtEdge()

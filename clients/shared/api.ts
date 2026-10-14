@@ -445,6 +445,13 @@ export class Api {
       after = page.cursor
     }
   }
+  async callDetails(id: string, offset: number, callId: string, signal: AbortSignal, scope: 'executions' | 'instances' = 'executions'): Promise<Observation['calls'][number]> {
+    if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('Invalid call position')
+    const page = readObservation(await this.#json(`/${scope}/${encodeURIComponent(id)}/calls?after=${offset}&limit=1&details=true`, signal))
+    const call = page.calls[0]
+    if (page.executionId !== id || page.calls.length !== 1 || call?.id !== callId) throw new Error('Activity changed. Reopen the call details.')
+    return call
+  }
   async cancel(id: string, signal: AbortSignal): Promise<Execution> {
     return await this.#json(`/executions/${encodeURIComponent(id)}/cancel`, signal, {}) as Execution
   }

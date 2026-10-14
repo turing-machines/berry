@@ -1,6 +1,8 @@
 import type {ThemeStylesProps} from '../ui/contracts.ts'
+import {dark as darkColors, light} from '../ui/tokens.ts'
 
 export function ThemeStyles({ dark, thumb, hover, track, focus }: ThemeStylesProps) {
+  const color = dark ? darkColors : light
   return <style>{`
     :root { color-scheme: ${dark ? 'dark' : 'light'}; }
     :focus-visible { outline: 2px solid ${focus} !important; outline-offset: 3px; }
@@ -19,6 +21,8 @@ export function ThemeStyles({ dark, thumb, hover, track, focus }: ThemeStylesPro
     [data-code-theme] .hljs-keyword, [data-code-theme] .hljs-literal { color: ${dark ? '#e8a5de' : '#8b246f'}; }
     [data-code-theme] .hljs-string, [data-code-theme] .hljs-attr { color: ${dark ? '#a9dbaa' : '#22622c'}; }
     [data-code-theme] .hljs-number, [data-code-theme] .hljs-title { color: ${dark ? '#aac9f6' : '#215ea2'}; }
+    [data-code-theme] .hljs-addition { color: ${color.added}; background: ${color.addedSoft}; }
+    [data-code-theme] .hljs-deletion { color: ${color.removed}; background: ${color.removedSoft}; }
     * { scrollbar-width: thin; scrollbar-color: ${thumb} ${track}; }
     ::-webkit-scrollbar { width: 8px; height: 8px; }
     ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: ${track}; }
