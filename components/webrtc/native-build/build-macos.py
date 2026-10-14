@@ -17,7 +17,7 @@ from verify import archive_matches, checked, digest
 
 HERE = Path(__file__).resolve().parent
 INPUTS = json.loads((HERE / "inputs.json").read_text())
-TARGETS = ["webrtc", "libjingle_peerconnection", "builtin_video_encoder_factory", "builtin_video_decoder_factory", "rtc_internal_video_codecs"]
+TARGETS = ["webrtc", "libjingle_peerconnection", "builtin_video_encoder_factory", "builtin_video_decoder_factory", "rtc_internal_video_codecs", "libc++"]
 
 
 def output(command, cwd=None, env=None):
@@ -145,7 +145,8 @@ def capture(root, cmake, ninja, arch):
               "build": output(["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-build-version"], env=env),
               "inventory": inventory(sdk)}, "compilerInventory": inventory(compiler_tree),
               "preparationToolsInventory": inventory(root / "tools") if (root / "tools").is_dir() else None,
-              "dependencyRevisions": revisions, "deploymentTarget": "13.5", "acceptedForRuntime": False}
+              "dependencyRevisions": revisions, "deploymentTarget": "13.5",
+              "cxxRuntime": "Pinned Chromium libc++/libc++abi, namespace Cr, ABI 2", "acceptedForRuntime": False}
     return result, env
 
 
@@ -175,7 +176,7 @@ def main():
         raise RuntimeError("Native inputs changed after capture; retain the failed attempt and make a new capture")
     src = root / "webrtc/src"
     tools = inputs["tools"]
-    gn_args = 'is_debug=false target_os="mac" target_cpu=' + gn_string(arch) + ' rtc_build_examples=false rtc_include_tests=false rtc_build_tools=false rtc_enable_protobuf=false use_custom_libcxx=false use_lld=false use_system_xcode=true clang_use_chrome_plugins=false mac_deployment_target="13.5" mac_min_system_version="13.5" mac_sdk_path=' + gn_string(inputs["sdk"]["path"])
+    gn_args = 'is_debug=false target_os="mac" target_cpu=' + gn_string(arch) + ' rtc_build_examples=false rtc_include_tests=false rtc_build_tools=false rtc_enable_protobuf=false use_custom_libcxx=true use_lld=false clang_use_chrome_plugins=false mac_deployment_target="13.5" mac_min_system_version="13.5" mac_sdk_path=' + gn_string(inputs["sdk"]["path"])
     logs = root / "macos-build-logs"
     logs.mkdir(exist_ok=True)
     def cancel(signum, frame):
@@ -185,7 +186,7 @@ def main():
         with (logs / log).open("x") as file:
             run_owned(command, cwd, env, file, timeout)
     run([tools["node"]["path"], HERE / "roots.ts", root / "cacert.pem", src / "rtc_base/ssl_roots.h"], root, "roots.log", 120)
-    run([tools["gn"]["path"], "gen", "out/berry-macos-tls", "--args=" + gn_args], src, "gn.log", 300)
+    run([tools["gn"]["path"], "gen", "out/berry-macos-tls", "--args=" + gn_args, "--fail-on-unused-args"], src, "gn.log", 300)
     run([tools["ninja"]["path"], "-C", "out/berry-macos-tls", "-j", str(options.jobs), *TARGETS], src, "webrtc-build.log")
     out = root / "addon-out"
     run([tools["cmake"]["path"], "-S", HERE / "macos", "-B", out, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
