@@ -27,15 +27,14 @@ export default async function run(session: DesktopSession) {
     await session.ready()
     return {label, windowMs, homeMs, composerMs, initializedMs: performance.now() - started}
   }
-  // The first launch has no machine, compile cache or account. Configure an
-  // unusable model key so Home presents its composer; no inference is sent.
+  // The driver has already launched the fresh profile: no machine, compile cache
+  // or account. Its own logs time that launch; this measures the remaining wait.
+  // An unusable model key lets Home present its composer; no inference is sent.
   const started = performance.now()
-  await session.launch(undefined, {credentials: false})
-  const coldWindowMs = performance.now() - started
   await session.connectLocal()
   const coldHomeMs = performance.now() - started
   await session.ready()
-  const cold = {label: 'cold', windowMs: coldWindowMs, homeMs: coldHomeMs, initializedMs: performance.now() - started}
+  const cold = {label: 'cold', homeMs: coldHomeMs, initializedMs: performance.now() - started}
   const components = await session.api.resource('components', session.signal) as ComponentSnapshot
   const secrets = await session.api.resource('secrets', session.signal) as SecretsSnapshot
   const vault = secrets.stores.find(item => item.id === 'vault')!, router = components.selections.find(item => item.id === 'openrouter')!
