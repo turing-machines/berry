@@ -84,7 +84,8 @@ else {
         titleBarStyle: 'hidden',
         ...(process.platform === 'darwin' ? {trafficLightPosition: {x: 12, y: 16}} : {titleBarOverlay: {
           color: color.panel, symbolColor: color.ink, height: 48}}),
-        webPreferences: {nodeIntegration: false, contextIsolation: true, sandbox: true, preload: join(app.getAppPath(), 'preload.cjs'),
+        // Compile-cache the client bundle on its first run rather than after V8's heat heuristic.
+        webPreferences: {nodeIntegration: false, contextIsolation: true, sandbox: true, preload: join(app.getAppPath(), 'preload.cjs'), v8CacheOptions: 'bypassHeatCheck',
           additionalArguments: ['--berry-view=' + Buffer.from(JSON.stringify(descriptor)).toString('base64'),
             '--berry-log-level=' + (process.env.BERRY_LOG ?? 'info')]}})
       window.webContents.on('render-process-gone', (_event, details) => log.emit('error', 'renderer.exited', {

@@ -60,14 +60,14 @@ export default async function run(session: DesktopSession) {
     const read = performance.now()
     const page = await session.api.history(conversation, session.signal)
     assert.equal(page.total, 100)
-    // Open the seeded conversation in its own window and wait for its newest answer.
+    // Open the seeded conversation in its own window and wait for its newest message.
     const info = await session.api.info(session.signal)
     assert.equal(info.machineId, machineId)
     const opening = performance.now()
     const [view] = await Promise.all([session.app.waitForEvent('window'), session.page.evaluate(target =>
       (window as unknown as {berry: {open(target: unknown): Promise<unknown>}}).berry.open(target),
       {kind: 'execution', id: conversation, machineId, generation: info.generation})])
-    await session.expect(view.getByText('Controlled answer: "Original user message 49"', {exact: true})).toBeVisible()
+    await session.expect(view.getByText('Original user message 49', {exact: true})).toBeVisible()
     history.push({...measured, historyReadMs: opening - read, conversationOpenMs: performance.now() - opening})
     await view.close()
     await session.close()

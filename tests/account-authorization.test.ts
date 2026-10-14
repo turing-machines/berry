@@ -108,5 +108,11 @@ test('the shared asset server serves the native approval route and keeps unknown
   assert.equal(response.headers.get('referrer-policy'), 'no-referrer')
   assert.match(await response.text(), /Shared Berry application/)
   assert.equal((await fetch(server.url + '/connect/unrecognized')).status, 404)
+  // Only content-addressed exports may be retained by the renderer's cache.
+  assert.equal(response.headers.get('cache-control'), 'no-store')
+  await writeFile(join(directory, 'index-0123456789abcdef0123456789abcdef.js'), 'export {}')
+  const bundle = await fetch(server.url + '/index-0123456789abcdef0123456789abcdef.js')
+  assert.equal(bundle.headers.get('cache-control'), 'public, max-age=31536000, immutable')
+  await bundle.arrayBuffer()
 })
 
