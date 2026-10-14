@@ -33,6 +33,24 @@ test('known channel refusals explain rejected resource changes without exposing 
   assert.deepEqual(await unexpected.json(), {error: 'Machine rejected the operation'})
 })
 
+test('handler replacement completes the original mutation reply and refuses new admission', async t => {
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  let calls = 0
+  const resource: HostChannel = {name: 'change', read: async () => ({}), send: async () => {
+    calls++; entered.resolve(); await release.promise; return {accepted: true}
+  }, subscribe: async function* () {yield {}}}
+  const f = await fixture(t, undefined, undefined, [resource])
+  const original = f.request('/resources/change', {})
+  await entered.promise
+  const drained = f.server.server.drain()
+  assert.equal((await f.request('/resources/change', {})).status, 503)
+  release.resolve()
+  const response = await original
+  assert.equal(response.status, 200); assert.deepEqual(await response.json(), {accepted: true})
+  await drained; await f.server.close()
+  assert.equal(calls, 1)
+})
+
 async function fixture(t: TestContext, store?: FaultStore, clientOrigin?: string, resources: readonly HostChannel[] = [], bind?: 'all-ipv4') {
   const history = await History.open(store ?? new MemoryStore(), () => 'server-test')
   const bindings = new Bindings([ask])
