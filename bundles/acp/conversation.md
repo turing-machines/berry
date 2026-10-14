@@ -1,6 +1,6 @@
 ---
 name: conversation
-description: A deterministic conversation using the explicitly selected acp.session binding. The native harness owns inference and session settings. This composition projects common text, media, activity, declared settings and permission questions. It never retries an unknown operation.
+description: A deterministic conversation using the explicitly selected acp.session binding. The native harness owns inference and session settings. This composition projects text, activity, declared settings and permission questions. It never retries an unknown operation.
 language: javascript
 catalog: true
 conversation: true
