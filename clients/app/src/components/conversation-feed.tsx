@@ -20,7 +20,6 @@ import {ConversationWelcome} from './conversation-welcome.tsx'
 import type {MediaPart} from './attachments.tsx'
 import {audioInvitation} from '../../../shared/audio.ts'
 import {AudioPanel, AudioInvitation, useAudioConnection} from './audio-panel.tsx'
-import {ConversationTranscript} from './conversation-transcript.tsx'
 import {WorkNavigation} from './work-navigation.tsx'
 
 const day = (at: number) => new Date(at).toLocaleDateString(undefined, {year: 'numeric', month: 'short', day: 'numeric'})
@@ -34,6 +33,11 @@ export function ConversationFeed({conversation, api, environment, onOpen, onInst
 }) {
   const state = useSyncExternalStore(conversation.subscribe, conversation.snapshot)
   const {color} = useTheme(), agent = state.agent
+  const identity = JSON.stringify([state.machineId, state.generation, state.instanceId ?? state.agentId])
+  // Initial list geometry belongs to the hydrated reading window. Reconnection
+  // of this same conversation keeps its mounted rows and their UI documents.
+  const hydrated = useRef<string | undefined>(undefined)
+  if (state.status === 'connected') hydrated.current = identity
   const audio = useAudioConnection(api, state.instanceId), audioState = audio.state
   const [audioHeight, setAudioHeight] = useState(0)
   const list = useRef<ConversationListHandle>(null)
@@ -56,41 +60,38 @@ export function ConversationFeed({conversation, api, environment, onOpen, onInst
     for (const item of messageContent(message.content, false).presentation?.presentation ?? [])
       if ('surface' in item) revisions.set(item.surface, Math.max(revisions.get(item.surface) ?? 0, item.revision))
   }
+  const failure = !!state.error && <View accessibilityRole="alert" style={{backgroundColor: color.notice, borderRadius: 16, padding: 14, gap: 8}}>
+    <Text selectable style={{color: color.noticeInk, fontSize: 13}}>{state.error}</Text>
+    {state.status === 'offline' && <Button label="Reconnect" onPress={() => {void conversation.connect()}} />}
+    {!!state.pending && !state.sending && <Button label="Retry delivery" onPress={() => {void conversation.send()}} />}
+  </View>
   return <KeyboardAvoidingView style={{flex: 1, minWidth: 0, minHeight: 0}} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-    <ConversationList ref={list} conversation={conversation} state={feedState} inset={composerHeight + 64} onAtBottom={setAtBottom}
-      header={state.history && state.history.start > 0 ? <View style={{alignItems: 'center', marginBottom: 12}}>
-        <Button label={state.loadingHistory ? 'Loading messages…' : 'Earlier messages'} disabled={!!state.loadingHistory} icon="arrow-up"
-          onPress={() => {list.current?.remember(); void conversation.history('older')}} />
-        {state.history.partial && <Text style={{color: color.secondary, fontSize: 12, textAlign: 'center'}}>This is a section of a longer conversation. Earlier messages shows what came before.</Text>}
-      </View> : null}
+    {hydrated.current === identity ? <ConversationList key={identity}
+      ref={list} conversation={conversation} state={feedState} inset={composerHeight + 64} onAtBottom={setAtBottom}
+      header={state.loadingHistory ? <ActivityIndicator color={color.muted} /> : null}
       empty={<ConversationWelcome state={state} conversation={conversation} />}
-      renderItem={(message, index) => <View testID="conversation-message" {...{dataSet: {messageId: message.id, position: String(message.position)}}} style={{marginBottom: 8, minWidth: 0}}>
-        {(!index || day(messages[index - 1]!.at) !== day(message.at)) && <Text style={{textAlign: 'center', color: color.muted, fontSize: 12, marginVertical: 16}}>{day(message.at)}</Text>}
-        <FeedEntry mine={message.role === 'user'} at={message.provisional ? undefined : message.at} status={message.id===pending?.id ? state.sending ? 'Sending…' : 'Delivery unconfirmed' : undefined} text={!message.provisional && (message.role === 'user' || message.role === 'assistant') ? messageContent(message.content, message.role === 'user').text : undefined}>
+      renderItem={(message, index) => <View testID="conversation-message" {...{dataSet: {messageId: message.id, position: String(message.position), imported: message.inert ? 'true' : undefined,
+        transcript: message.transcript?.reference, ordinal: message.transcript ? String(message.transcript.ordinal) : undefined}}} style={{marginBottom: 8, minWidth: 0}}>
+        {!!message.at && (!index || day(messages[index - 1]!.at) !== day(message.at)) && <Text style={{textAlign: 'center', color: color.muted, fontSize: 12, marginVertical: 16}}>{day(message.at)}</Text>}
+        <FeedEntry mine={message.role === 'user'} at={message.provisional || !message.at ? undefined : message.at} status={message.id===pending?.id ? state.sending ? 'Sending…' : 'Delivery unconfirmed' : undefined} text={!message.provisional && (message.role === 'user' || message.role === 'assistant') ? message.inert && typeof message.content === 'string' ? message.content : messageContent(message.content, message.role === 'user').text : undefined}>
         {message.role === 'progress' ? <Progress lines={message.content} working={working && index === messages.length - 1 && !state.preview} />
           : message.role === 'activity' ? <ActivityReport report={message.content} />
-          : message.role === 'history' ? <ConversationTranscript api={api} reference={message.content.$ref} />
+          : message.role === 'history' ? <Text style={{color: color.secondary, fontSize: 12}}>{message.notice}</Text>
           : message.role === 'navigation' ? <WorkNavigation api={api} conversation={conversation} messageId={message.id} navigation={message.content} onInstance={onInstance} />
           : message.role === 'scheduled' ? <View style={{gap: 4}}><Text style={{color: color.secondary, fontSize: 12}}>Scheduled input</Text>
             <Message value={message.content} mine onOpen={onOpen} api={api} /></View>
           : message.role === 'assistant' && message.source && audioInvitation(message.content) ? <AudioInvitation audio={audio} source={message.source} />
-          : <Message value={message.content} mine={message.role === 'user'} provisional={!!message.provisional} onOpen={onOpen} api={api} source={message.source}
+          : <Message value={message.content} mine={message.role === 'user'} provisional={!!message.provisional} inert={!!message.inert} onOpen={onOpen} api={api} source={message.source}
             renderSurface={(source, index, onReady) => <Surface key={`${state.machineId}/${state.generation}/${message.id}/${index}/${source.surface}/${source.revision}`}
               api={api} source={source} identity={environment.identity} conversation historical={(revisions.get(source.surface) ?? source.revision) > source.revision} onInstance={onInstance} onOpen={onOpen} onReady={onReady}
               autoOpen={() => conversation.claimPresentation(message.id, index)} />} />}
         </FeedEntry>
       </View>}
       footer={<View style={{gap: 10}}>
-        {conversation.hasNewer && <Button label={state.loadingHistory ? 'Loading messages…' : 'Later messages'} disabled={!!state.loadingHistory} icon="arrow-down"
-          onPress={() => {list.current?.remember(); void conversation.history('newer')}} />}
         {state.status === 'offline' && !state.error && <Text style={{color: color.muted, fontSize: 12}}>Connection interrupted. Reconnecting automatically…</Text>}
         {working && !state.preview && state.messages.at(-1)?.role !== 'progress' && <ActivityIndicator accessibilityLabel="Working" color={color.accent} style={{alignSelf: 'flex-start', padding: 15}} />}
-        {!!state.error && <View accessibilityRole="alert" style={{backgroundColor: color.notice, borderRadius: 16, padding: 14, gap: 8}}>
-          <Text selectable style={{color: color.noticeInk, fontSize: 13}}>{state.error}</Text>
-          {state.status === 'offline' && <Button label="Reconnect" onPress={() => {void conversation.connect()}} />}
-          {!!state.pending && !state.sending && <Button label="Retry delivery" onPress={() => {void conversation.send()}} />}
-        </View>}
-      </View>} />
+        {failure}
+      </View>} /> : <View style={{flex: 1, alignItems: 'center', justifyContent: 'center', padding: 18}}>{failure || <ActivityIndicator color={color.muted} />}</View>}
     {audioState && <View onLayout={event => setAudioHeight(event.nativeEvent.layout.height)}
       style={{marginBottom: agent?.conversation ? composerHeight : 0, width: '100%', maxWidth: metrics.contentWidth, alignSelf: 'center'}}>
       <AudioPanel state={audioState} mute={audio.mute} close={audio.close} />

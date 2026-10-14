@@ -162,8 +162,7 @@ async function journey(session: DesktopSession, input: {location: string; prefli
     await send(main, home.instanceId, choice
       ? `Открой пункт ${choice} из показанного списка — ${seed.title}, проект ${seed.project}.`
       : `Открой самую свежую сессию в ${seed.title} из проекта ${seed.project}. Хочу продолжить её.`, 'open-' + seed.profile)
-    await session.expect(dock.getByTestId('conversation-transcript')).toBeVisible({timeout: 60000})
-    await session.expect(dock.getByTestId('conversation-transcript')).toContainText(seed.marker)
+    await session.expect(dock.locator('[data-imported="true"]').filter({hasText: seed.marker}).first()).toBeVisible({timeout: 60000})
     await session.evidence.save('imported-' + seed.profile + '.png', await session.page.screenshot(), 'image/png')
     const nativeAgent = (await session.api.info(session.signal)).agents.find(agent => agent.title === seed.title)!
     const instances = (await session.api.instances(session.signal)).filter(item => item.agentId === nativeAgent.id)

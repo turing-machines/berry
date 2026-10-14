@@ -70,8 +70,9 @@ export async function harnessSessionMachine(code: CodeRuntime & {close(): Promis
       } else {
         assert.ok(listed?.sources?.[0]?.items?.[0], 'Selection must use the real discovery result')
         const source = listed.sources[0]; stage = 'open'
-        result = {...answer(''), status: 'tool_calls', calls: [{id: 'open-' + requests.length, name: 'open_session',
-          args: {source: source.source, agent: source.agent, session: source.items[0].session}}]}
+        const continuing = JSON.stringify(input.messages).includes('Continue selected')
+        result = {...answer(''), status: 'tool_calls', calls: [{id: 'open-' + requests.length, name: continuing ? 'continue_session' : 'open_session',
+          args: {source: source.source, agent: source.agent, session: source.items[0].session, ...(continuing ? {content: 'Finish the original task'} : {})}}]}
       }
       return {isError: false, content: result}
     },
@@ -98,17 +99,18 @@ description: Controlled native session selection
 model: {select: {operation: generation}}
 conversation: true
 port: {input: true, output: true, limits: {messages: 256, bytes: 1048576, pending: 16}}
-tools: [recent_sessions, open_session: {output: true}]
+tools: [recent_sessions, open_session: {output: true}, continue_session: {output: true}]
 ---
 List and open the exact selected session through the authored routines.`
   const root = await machine.prepare(packageBundle(buildComposition([{path: 'home.md', content: homeSource}], 'home', [], grants,
-    [{name: 'recent_sessions', bundle: library, export: 'recent_sessions'}, {name: 'open_session', bundle: library, export: 'open_session'}]),
+    [{name: 'recent_sessions', bundle: library, export: 'recent_sessions'}, {name: 'open_session', bundle: library, export: 'open_session'},
+      {name: 'continue_session', bundle: library, export: 'continue_session'}]),
     {name: 'test/session-home', version: '1'}, {home: {entry: 'home', title: 'Home', description: 'Controlled Home'}}), grants)
   await machine.selectInstallation('home', 0, root)
   const entry = machine.installations.find(item => item.root === root)!.installation.exports[0]!
   const limits = {calls: 256, steps: 2048, concurrency: 4, timeout: 240000}, agents = new Agents(machine, {entry, limits}, clock)
   const id = await agents.open(agents.list().find(item => item.selection?.id === 'home')!.id)
   const trace = async () => (await readFile(join(home, 'sessions.log'), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
-  return {machine, agents, entry, id, clock, limits, ui, requests, openings, trace, project, home, acp,
+  return {machine, agents, entry, id, clock, limits, ui, requests, openings, trace, project, home, acp, configuration, harness,
     close: async () => {await acp.close(); await communication.observations.close(); await ui.close(); await machine.close(); await computer.close(); await files.close(); await code.close(); await rm(directory, {recursive: true, force: true})}}
 }

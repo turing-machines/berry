@@ -4,7 +4,8 @@ import { useEffect, useState } from 'react'
 import { ScrollView, Text, View } from 'react-native'
 import type { Api, Observation, Page } from '../../../shared/api.ts'
 import { useTheme } from '../ui/theme.tsx'
-import { activityRows, activityUsage, activityWait, outcomeText } from '../activity.ts'
+import {ActivityReports, activityRows, activityUsage, activityWait, outcomeText} from '../activity.ts'
+import {ActivityReport} from './activity-report.tsx'
 import { useAutoScroll } from '../scroll.ts'
 import type {Environment} from '../platform/contracts.ts'
 import type {MediaPart} from './attachments.tsx'
@@ -24,8 +25,30 @@ export function Activity({api, executionId, instanceId, output, close}: {api: Ap
   const [error, setError] = useState('')
   const [records, setRecords] = useState<Page['records']>([])
   const [outputError, setOutputError] = useState('')
+  const [reports, setReports] = useState<ActivityReports['items']>([])
+  const [reportError, setReportError] = useState('')
   const observeOutput = output !== undefined
   const audio = useAudioConnection(api, executionId)
+  useEffect(() => {
+    setReports([]); setReportError('')
+    if (!activityId) return
+    const controller = new AbortController(), reports = new ActivityReports()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const refresh = async () => {
+      try {
+        for await (const items of reports.refresh(api, activityId, instanceId ? 'instances' : 'executions', controller.signal)) {
+          if (controller.signal.aborted) return
+          setReports(items); setReportError('')
+        }
+      } catch (error) {
+        if (controller.signal.aborted) return
+        setReportError(error instanceof Error ? error.message : 'Reported activity could not be refreshed')
+      }
+      timer = setTimeout(() => {void refresh()}, 1000)
+    }
+    void refresh()
+    return () => {controller.abort(); clearTimeout(timer)}
+  }, [api, activityId, instanceId])
   useEffect(() => {
     setRecords([]); setOutputError('')
     if (!executionId || !output) return
@@ -77,6 +100,7 @@ export function Activity({api, executionId, instanceId, output, close}: {api: Ap
     <ScrollView {...scroll} accessibilityLabel="Activity history" contentContainerStyle={{padding: 18, gap: 14}}>
       {!!error && <Notice>{error}</Notice>}
       {!!outputError && <Notice>{outputError}</Notice>}
+      {!!reportError && <Notice>{reportError}</Notice>}
       {view?.input!==undefined && <View style={{gap:6}}><Text style={{color:color.muted}}>Original request</Text>
         <Text selectable numberOfLines={12} style={{color:color.ink}}>{outcomeText(view.input)}</Text></View>}
       {!!records.length && <View testID="execution-output" style={{gap: 8}}>
@@ -91,6 +115,7 @@ export function Activity({api, executionId, instanceId, output, close}: {api: Ap
         <Text style={{color: failed ? color.danger : color.muted, fontSize: 13}}>{outcome.status}</Text>
         {(failed || outcome.status === 'completed') && <Text selectable style={{color: color.secondary, fontSize: 12}}>{outcomeText(outcome.content)}</Text>}
       </View>}
+      {reports.map(({id, report}) => <ActivityReport key={id} report={report} />)}
       {rows.map(({call, depth}) => {
         const usage = activityUsage(call, Date.now()), wait = activityWait(call, Date.now())
         return <View key={call.id} accessibilityLabel={`${call.title ?? call.name ?? 'Call'}: ${call.status}`}
@@ -110,7 +135,7 @@ export function Activity({api, executionId, instanceId, output, close}: {api: Ap
             && <Text selectable numberOfLines={8} style={{color: color.danger, fontSize: 12}}>{outcomeText(call.outcome.content)}</Text>}
         </View>
       </View>})}
-      {!rows.length && !outcome && <Text style={{color: color.muted}}>{executionId && !view ? 'Loading activity…' : 'No activity yet.'}</Text>}
+      {!rows.length && !reports.length && !outcome && <Text style={{color: color.muted}}>{executionId && !view ? 'Loading activity…' : 'No activity yet.'}</Text>}
     </ScrollView>
     {audio.state && <AudioPanel state={audio.state} mute={audio.mute} close={audio.close} />}
   </View>

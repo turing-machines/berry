@@ -369,11 +369,11 @@ export default scenario({id: 'acp-client-projection', version: '15', boundary: '
     await context.evidence.json('result', {largePermission:true,catalogUI:true,hostOperations:true,nativeLogin:true,settings: true, attachments: true, interactions:true, formDraft:true, formConflict:true, linkConsent:true, streaming: true, reports: true, commandsEditOnly: true, draft: true, inertReload: true, partialLoss: true, narrow: true})
   },
   graders: [{id: 'shared-conversation', version: '8', required: true, async assess(evidence) {
-    const feed=await evidence.json<{answers:unknown[];windows:number}>('conversation-feed')
+    const feed=await evidence.json<{answers:unknown[];scrolls:number}>('conversation-feed')
     const result = await evidence.json<Record<string, boolean>>('result'), errors = await evidence.json<string[]>('page-errors')
     const trace = await evidence.json<{type: string; text?: string; params?: {configId: string; value: unknown}; settings?: {currentValue: unknown}[]}[]>('native-trace')
     return {status: ['largePermission','catalogUI','hostOperations','nativeLogin','settings', 'attachments', 'interactions','formDraft','formConflict','linkConsent','streaming', 'reports', 'commandsEditOnly', 'draft', 'inertReload', 'partialLoss', 'narrow'].every(key => result[key])
-      && feed.answers.length===6 && feed.windows>0 && errors.length === 0 && JSON.stringify(trace.filter(event => event.type === 'prompt').map(event => event.text)) === '["Attachment check","rich","form","link","file-edit","terminal-tail","berry-tool","berry-ui","Submitted from the native form","permission-large","permission","loss"]'
+      && feed.answers.length===6 && feed.scrolls>0 && errors.length === 0 && JSON.stringify(trace.filter(event => event.type === 'prompt').map(event => event.text)) === '["Attachment check","rich","form","link","file-edit","terminal-tail","berry-tool","berry-ui","Submitted from the native form","permission-large","permission","loss"]'
       // Only turns that use Berry MCP retire the native connection. Restoring
       // its transient selectors after those two turns is distinct from the
       // two explicit edits; ordinary prompts and renderer reloads reuse it.

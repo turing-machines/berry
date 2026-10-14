@@ -1,0 +1,28 @@
+{
+  "description": "One ACP session owner and one shared feed across harnesses: connection-bound discovery, native ownership refusals, ordinary instance continuation, optional restoration, inert imported history and automatic scrolling.",
+  "tests": [
+    "tests/harness-sessions.test.ts",
+    "tests/acp.test.ts",
+    "tests/acp-deadline.test.ts",
+    "tests/acp-attachments.test.ts",
+    "tests/client-history.test.ts",
+    "tests/activity.test.ts",
+    "tests/activity-usage.test.ts",
+    "tests/client.test.ts",
+    "tests/message-content.test.ts",
+    "tests/communication.test.ts",
+    "tests/harness-discovery.test.ts",
+    "tests/component-contracts.test.ts",
+    "tests/agent-source-update.test.ts",
+    "tests/runtime-compatibility.test.ts",
+    "tests/ui-catalog-retention.test.ts"
+  ],
+  "cases": [
+    {"scenario": "evals/scenarios/harness-transcript.ts"},
+    {"scenario": "evals/scenarios/harness-sessions.ts"},
+    {"scenario": "evals/scenarios/acp-conversation.ts"},
+    {"scenario": "evals/scenarios/conversation-feed.ts"},
+    {"scenario": "evals/scenarios/client-ux.ts"},
+    {"scenario": "evals/scenarios/desktop-smoke.ts"}
+  ]
+}

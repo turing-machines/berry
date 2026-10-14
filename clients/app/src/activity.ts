@@ -1,5 +1,53 @@
-import type { Observation } from '../../shared/api.ts'
+import type {Api, Observation, Page} from '../../shared/api.ts'
 import { isObject } from '../../../utils/object.ts'
+import {isReference} from '../../../machine/memory/reference.ts'
+import type {Json} from '../../../machine/memory/value.ts'
+import {readActivityReport, type ActivityReport} from '../../../machine/ports/report.ts'
+import {readTranscript, readTranscriptChunk} from '../../../machine/ports/transcript.ts'
+
+export const activityReportId = (execution: string, source: string, id: string) => JSON.stringify(['activity', execution, source, id])
+
+// Reports are ordinary immutable output, including captured conversation
+// history. Read every original page once and replace only a report's own latest
+// snapshot. This observer neither dispatches work nor invents admitted calls.
+export class ActivityReports {
+  #cursor = 0
+  readonly #reports = new Map<string, ActivityReport>()
+  readonly #transcripts = new Set<string>()
+  get items() {return [...this.#reports].map(([id, report]) => ({id, report}))}
+  async *refresh(api: Api, id: string, scope: 'instances' | 'executions', signal: AbortSignal) {
+    for (;;) {
+      const page = scope === 'instances' ? await api.history(id, signal, {after: this.#cursor}) : await api.read(id, this.#cursor, signal)
+      if (page.cursor < this.#cursor || page.more && page.cursor === this.#cursor) throw new Error('Activity output did not advance')
+      for (const record of page.records) {
+        const execution = 'executionId' in record ? String(record.executionId) : id
+        await this.#read(api, execution, record, signal)
+      }
+      this.#cursor = page.cursor
+      yield this.items
+      if (!page.more) return
+    }
+  }
+  async #read(api: Api, execution: string, record: Page['records'][number], signal: AbortSignal) {
+    if (record.direction !== 'output' || record.kind !== 'message') return
+    const report = readActivityReport(record.content)
+    if (report) {
+      const source = record.source && 'execution' in record.source ? record.source.execution : execution
+      this.#reports.set(activityReportId(execution, source, report.id), report)
+    } else if (isObject(record.content) && record.content.type === 'conversation.history' && isReference(record.content.transcript as Json)) {
+      const reference = (record.content.transcript as {$ref: string}).$ref
+      if (this.#transcripts.has(reference)) return
+      const manifest = readTranscript(await api.value(reference, signal))
+      let ordinal = 0
+      for (const chunk of manifest.chunks) for (const entry of readTranscriptChunk(await api.value(chunk.$ref, signal))) {
+        if (entry.ordinal !== ordinal++) throw new Error('Activity transcript has a gap')
+        if (entry.report) this.#reports.set(activityReportId(reference, reference, entry.report.id), entry.report)
+      }
+      if (ordinal !== manifest.entries) throw new Error('Activity transcript has a gap')
+      this.#transcripts.add(reference)
+    }
+  }
+}
 
 // Observation lists calls in journal order, with parents before descendants.
 // Parentage determines only the gutter; it must never reorder the feed.

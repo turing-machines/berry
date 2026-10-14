@@ -20,6 +20,9 @@ imports:
   - name: open_session
     manifest: ../harness-sessions/package.yaml
     export: open_session
+  - name: continue_session
+    manifest: ../harness-sessions/package.yaml
+    export: continue_session
   - name: machine_environment
     manifest: ../environment/package.yaml
     export: machine_environment

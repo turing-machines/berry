@@ -26,7 +26,7 @@ export function ActivityReport({report}: {report: Report}) {
         <Text style={{color: color.muted, fontSize: 11}}>After</Text>
         <Text selectable style={{color: color.secondary, fontSize: 12}}>{change.after || '(empty)'}</Text>
       </View>)}
-      {report.abbreviated && <Text style={{color: color.muted, fontSize: 11}}>Details abbreviated. Original events are available in Activity.</Text>}
+      {report.abbreviated && <Text style={{color: color.muted, fontSize: 11}}>Details abbreviated.</Text>}
     </View>}
   </View>
 }

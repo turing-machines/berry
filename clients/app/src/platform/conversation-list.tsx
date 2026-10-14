@@ -5,11 +5,10 @@ import {useTheme} from '../ui/theme.tsx'
 import {readingAnchor, useReadingGesture} from './reading'
 import type {ConversationListProps} from './conversation-list.types.ts'
 
-// History replaces bounded windows atomically. Each window has its own size
-// measurements; a semantic bookmark, never an old estimated pixel offset, is
-// the initial location of the replacement. Composer and conversation stay alive.
+// One list owns scrolling through bounded, overlapping reading windows. Stable
+// message keys and a semantic bookmark preserve the reader and retained UI.
 export function ConversationList(props: ConversationListProps) {
-  return <HistoryWindow key={props.state.history?.start ?? 'opening'} {...props} />
+  return <HistoryWindow {...props} />
 }
 
 const column = {boxSizing: 'border-box' as const, width: '100%', maxWidth: metrics.contentWidth,
@@ -66,10 +65,22 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
   const following = useRef(!state.anchor && !conversation.hasNewer)
   const userScroll = useRef(false)
   const scrolling = useRef(false), lastGesture = useRef(-Infinity)
+  const pagingDirection = useRef<'older' | 'newer' | undefined>(undefined)
   const resumeOnScroll = useRef(false)
   const scrollPosition = useRef(0)
   const [follow, setFollow] = useState(following.current)
   const mounted = useRef(false), submitted = useRef(state.followRequest)
+  const committed = useRef({messages: state.messages, first: 1000000000})
+  const overlap = state.messages.findIndex(message => committed.current.messages.some(old => old.id === message.id))
+  const previous = overlap < 0 ? -1 : committed.current.messages.findIndex(message => message.id === state.messages[overlap]!.id)
+  const firstItemIndex = overlap < 0 ? committed.current.first : committed.current.first + previous - overlap
+  useLayoutEffect(() => {committed.current = {messages: state.messages, first: firstItemIndex}})
+  useLayoutEffect(() => {
+    if (overlap >= 0 || !state.messages.length) return
+    const index = state.anchor ? state.messages.findIndex(message => message.id === state.anchor!.id) : -1
+    if (index >= 0) virtuoso.current?.scrollToIndex({index, align: 'start', offset: state.anchor!.offset, behavior: 'auto'})
+    else if (following.current) virtuoso.current?.scrollToIndex({index: 'LAST', align: 'end', behavior: 'auto'})
+  }, [state.messages])
   const bookmarkFrame = useRef<number | undefined>(undefined), followFrame = useRef<number | undefined>(undefined)
   const remember = () => {
     if (following.current || !mounted.current || state.loadingHistory) return
@@ -82,13 +93,14 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
     // visible virtual rows commit. Capture once after that commit as well. This
     // only saves a bookmark; it never writes the scroll position.
     if (bookmarkFrame.current !== undefined) cancelAnimationFrame(bookmarkFrame.current)
-    bookmarkFrame.current = requestAnimationFrame(() => {bookmarkFrame.current = undefined; remember()})
+    bookmarkFrame.current = requestAnimationFrame(() => {bookmarkFrame.current = undefined; remember(); pageAtEdge()})
   }
   const intent = (value: boolean) => {
     following.current = value; setFollow(value); onAtBottom(value)
     if (value) {userScroll.current = false; conversation.remember(null)}
   }
   useReadingGesture(node, down => {
+    pagingDirection.current = down === undefined ? undefined : down ? 'newer' : 'older'
     lastGesture.current = performance.now()
     scrollPosition.current = node?.scrollTop ?? 0
     // A downward gesture at the end is explicit follow intent even when the
@@ -133,7 +145,12 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
     // Size notifications precede the virtualizer's DOM padding commit. Read the
     // actual row only after that commit, before paint, including restoration.
     // An in-flight user gesture remains authoritative over layout corrections.
-    if (following.current || userScroll.current && scrolling.current || performance.now()-lastGesture.current<250 || state.loadingHistory || !node) return
+    if (following.current || state.loadingHistory || !node) return
+    if (userScroll.current && scrolling.current || performance.now()-lastGesture.current<250) {
+      // Measured rows can move after the last scroll event. During a gesture,
+      // the actual reader position owns the bookmark, not its earlier offset.
+      captureReading(); return
+    }
     const anchor=conversation.snapshot().anchor
     const row=anchor && [...node.querySelectorAll<HTMLElement>('[data-message-id]')].find(row=>row.dataset.messageId===anchor.id)
     if (!anchor || !row || getComputedStyle(row).visibility!=='visible') return
@@ -141,16 +158,23 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
     const correction=anchor.offset-offset
     if (Math.abs(correction)>1)virtuoso.current?.scrollBy({top:correction,behavior:'auto'})
   }
+  const pageAtEdge = () => {
+    if (!node || !mounted.current || !userScroll.current || state.loadingHistory) return
+    const direction = pagingDirection.current === 'older' && node.scrollTop < 300 && conversation.hasOlder ? 'older'
+      : pagingDirection.current === 'newer' && node.scrollHeight - node.clientHeight - node.scrollTop < 300 && conversation.hasNewer ? 'newer' : undefined
+    if (direction) {remember(); void conversation.history(direction)}
+  }
   // Every output kind, including pending input and streaming output, belongs to
   // this keyed list. Completion changes content, never the row's measured owner.
-  return <Virtuoso ref={virtuoso} scrollerRef={scroller} data={state.messages} components={components}
+  return <Virtuoso ref={virtuoso} scrollerRef={scroller} data={state.messages} firstItemIndex={firstItemIndex} components={components}
     context={{header, footer, inset, empty: state.messages.length ? null : empty, onLayout: preserveReading}}
     aria-label="Conversation history" data-testid="conversation-history" tabIndex={0}
     style={{flex: 1, minHeight: 0, background: color.ground, overflowAnchor: 'none', overscrollBehavior: 'contain', scrollbarGutter: 'stable'}}
     defaultItemHeight={120} initialTopMostItemIndex={initial} followOutput={follow ? 'auto' : false}
     skipAnimationFrameInResizeObserver
     atBottomThreshold={3} increaseViewportBy={{top: 1000, bottom: 1000}}
-    isScrolling={value => {scrolling.current = value}}
+    isScrolling={value => {scrolling.current = value; if (!value && userScroll.current) captureReading()}}
+    startReached={pageAtEdge} endReached={pageAtEdge}
     totalListHeightChanged={() => {
       if (following.current) {
         // ResizeObserver can precede the DOM padding commit. Read its actual end
@@ -173,8 +197,10 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
       // down; only a subsequent downward gesture (or scrollbar/touch) can do so.
       const movement = view.scrollTop - scrollPosition.current
       scrollPosition.current = view.scrollTop
+      if (userScroll.current && pagingDirection.current === undefined && movement) pagingDirection.current = movement > 0 ? 'newer' : 'older'
       if (resumeOnScroll.current && movement > 0 && view.scrollHeight - view.clientHeight - view.scrollTop <= 3 && !conversation.hasNewer) intent(true)
       else captureReading()
+      pageAtEdge()
     }}
-    itemContent={(index, message) => <div style={column}>{renderItem(message, index)}</div>} />
+    itemContent={(index, message) => <div style={column}>{renderItem(message, index - firstItemIndex)}</div>} />
 }

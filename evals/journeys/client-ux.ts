@@ -133,26 +133,38 @@ export default async function run(session: DesktopSession) {
       }, {timeout: 15000, intervals: [100]}).toBeGreaterThanOrEqual(4)}
       finally {await session.evidence.json('reading-settlement-' + ++readingSettlement, samples)}
     }
-    await list.hover(); await page.mouse.wheel(0, -100000); await settleReading()
-    const earlier = page.getByRole('button', {name: 'Earlier messages', exact: true})
-    await earlier.scrollIntoViewIfNeeded()
     const previousFirst = Number(await page.locator('[data-testid="conversation-message"]:visible').first().getAttribute('data-position'))
-    await earlier.click()
-    await expect(earlier).toBeEnabled()
     await list.hover(); await page.mouse.wheel(0, -100000); await settleReading()
+    await expect(page.getByRole('button', {name: 'Earlier messages', exact: true})).toHaveCount(0)
     await expect.poll(async () => Number(await page.locator('[data-testid="conversation-message"]:visible').first().getAttribute('data-position'))).toBeLessThan(previousFirst)
     await page.mouse.wheel(0, 900); await settleReading()
-    const anchor = await page.locator('[data-testid="conversation-message"]:visible').evaluateAll(nodes => {
-      const list = document.querySelector('[data-testid="conversation-history"]')!, top = list.getBoundingClientRect().top
-      const node = nodes.find(node => node.getBoundingClientRect().bottom > top + 2)!
+    const readAnchor = () => list.evaluate(list => {
+      const top = list.getBoundingClientRect().top
+      const node = [...list.querySelectorAll<HTMLElement>('[data-testid="conversation-message"]')].find(node => getComputedStyle(node).visibility === 'visible'
+        && node.getBoundingClientRect().bottom > top + 1 && node.getBoundingClientRect().top < list.getBoundingClientRect().bottom)!
       return {text: node.textContent!.match(/Saved answer \d+/)![0], id: node.getAttribute('data-message-id'),
         position: Number(node.getAttribute('data-position')), offset: top - node.getBoundingClientRect().top}
     })
-    await expect.poll(async () => page.evaluate(({instance, anchor}) => {
-      const entry = Object.entries(localStorage).find(([key]) => key.endsWith('/instances/' + instance))
-      const saved = entry && JSON.parse(entry[1]).anchor
-      return saved?.id === anchor.id && saved.position === anchor.position && Math.abs(saved.offset - anchor.offset) <= 2
-    }, {instance: f.long, anchor})).toBe(true)
+    let anchor = await readAnchor(), bookmarkStable = 0
+    try {await expect.poll(async () => {
+      // Measured rows can settle after scrollTop. Compare the persisted
+      // bookmark to the actual current row, then require stable geometry.
+      const actual = await readAnchor()
+      const matches = await page.evaluate(({instance, anchor}) => {
+        const entry = Object.entries(localStorage).find(([key]) => key.endsWith('/instances/' + instance))
+        const saved = entry && JSON.parse(entry[1]).anchor
+        return saved?.id === anchor.id && saved.position === anchor.position && Math.abs(saved.offset - anchor.offset) <= 2
+      }, {instance: f.long, anchor: actual})
+      bookmarkStable = matches && actual.id === anchor.id && Math.abs(actual.offset - anchor.offset) <= 1 ? bookmarkStable + 1 : 0
+      anchor = actual
+      return bookmarkStable
+    }, {timeout: 10000, intervals: [100]}).toBeGreaterThanOrEqual(4)} catch (error) {
+      await session.evidence.json('bookmark-save-failure', {anchor, actual: await readAnchor(), saved: await page.evaluate(instance => {
+        const entry = Object.entries(localStorage).find(([key]) => key.endsWith('/instances/' + instance))
+        return entry ? JSON.parse(entry[1]).anchor : null
+      }, f.long)})
+      throw error
+    }
     await session.evidence.json('reading-before', {anchor, bookmarks: await page.evaluate(id => Object.entries(localStorage).filter(([key]) => key.includes(id)), f.machine.id)})
     await page.getByRole('button', {name: 'Home', exact: true}).click()
     await expect(composer).toHaveValue('Preserved while reading')

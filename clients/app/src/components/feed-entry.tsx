@@ -46,7 +46,7 @@ export function FeedEntry({mine = false, at, text, status, children}: {
   return <Alignment.Provider value={edge}>
     <View testID="feed-entry" {...{dataSet: {role: mine ? 'user' : 'assistant'}}} style={{width: '100%', minWidth: 0, alignItems: edge, gap: 4}}>
       <View testID="message-content" style={{width: '80%', minWidth: 0}}>{children}</View>
-      {(at !== undefined || status) && <EntryMetadata at={at} text={text} status={status} />}
+      {(at !== undefined || status || text) && <EntryMetadata at={at} text={text} status={status} />}
     </View>
   </Alignment.Provider>
 }

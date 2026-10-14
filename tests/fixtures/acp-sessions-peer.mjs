@@ -12,6 +12,7 @@ const result = (id, result) => send({id, result})
 const failure = (id, code) => send({id, error: {code, message: 'Controlled refusal'}})
 const update = (id, value) => send({method: 'session/update', params: {sessionId: id, update: value}})
 let selected
+const scan = randomUUID()
 log({method: 'process', cwd: process.cwd()})
 for await (const line of createInterface({input: process.stdin})) {
   const request = JSON.parse(line), params = request.params ?? {}
@@ -23,18 +24,19 @@ for await (const line of createInterface({input: process.stdin})) {
       sessionCapabilities: {...(!existsSync(join(home, 'no-list')) ? {list: {}} : {}), ...(!existsSync(join(home, 'load-only')) ? {resume: {}} : {})},
     }})
   } else if (request.method === 'session/list') {
-    const rows = read().filter(item => params.cwd === undefined || item.cwd === params.cwd), offset = Number(params.cursor ?? 0)
+    if (params.cursor !== undefined && !params.cursor.startsWith(scan + ':')) {failure(request.id, -32602); continue}
+    const rows = read().filter(item => params.cwd === undefined || item.cwd === params.cwd), offset = Number(params.cursor?.slice(scan.length + 1) ?? 0)
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > rows.length) {failure(request.id, -32602); continue}
     const page = rows.slice(offset, offset + 64)
     result(request.id, {sessions: page.map(({id, cwd, title, updatedAt}) => ({sessionId: id, cwd, title, updatedAt})),
-      ...(offset + page.length < rows.length ? {nextCursor: String(offset + page.length)} : {})})
+      ...(offset + page.length < rows.length ? {nextCursor: scan + ':' + (offset + page.length)} : {})})
   } else if (request.method === 'session/load' || request.method === 'session/resume') {
     const item = read().find(item => item.id === params.sessionId)
     if (!item || item.cwd !== params.cwd || process.cwd() !== params.cwd) {failure(request.id, -32602); continue}
     if (existsSync(join(home, 'busy'))) {failure(request.id, -32001); continue}
     selected = item.id
     if (request.method === 'session/load') for (const [index, message] of item.messages.entries()) {
-      update(item.id, {sessionUpdate: message.role === 'user' ? 'user_message_chunk' : 'agent_message_chunk', messageId: String(index), content: {type: 'text', text: message.text}})
+      update(item.id, message.update ?? {sessionUpdate: message.role === 'user' ? 'user_message_chunk' : 'agent_message_chunk', messageId: String(index), content: message.content ?? {type: 'text', text: message.text}})
       if (existsSync(join(home, 'lose-load')) && index === 4) process.exit(29)
     }
     result(request.id, {})

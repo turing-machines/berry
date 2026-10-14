@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import type {Page, expect as Expect} from '../../clients/app/node_modules/@playwright/test/index.js'
-import type {Api} from '../../clients/shared/api.ts'
+import type {Api, HistoryPage} from '../../clients/shared/api.ts'
 import {history} from './client-navigation.ts'
 import {inspectEntryLayout} from '../../evals/journeys/conversation-feed.ts'
 
@@ -206,7 +206,7 @@ export async function conversationFeedJourney(page: Page, expect: typeof Expect,
   await save('follow', {explicitSend: true, copy: true, horizontalWheel: true, endWheel: true, resizing: true})
   for (let i = 1; i <= 6; i++) {
     await api.sendInput(fixture.long, {id: `feed-fragment-${i}`, content: `Feed fragment ${i}`}, AbortSignal.timeout(15000))
-    await expect(feed.locator('.berry-prose').last()).toContainText(`Feed fragment ${i}`)
+    await expect(feed.locator('.berry-prose:visible').last()).toContainText(`Feed fragment ${i}`)
     if (i <= 3) await bottom()
     if (i === 3) {
       await feed.hover({position: {x: 10, y: 100}}); await page.mouse.wheel(0, -700)
@@ -222,30 +222,50 @@ export async function conversationFeedJourney(page: Page, expect: typeof Expect,
   await expect(latest).toBeVisible()
   const reading = await feed.evaluate(node => node.scrollTop)
   await api.sendInput(fixture.long, {id: 'feed-stream-finished', content: 'Finish the streaming answer'}, AbortSignal.timeout(15000))
-  await expect(feed.locator('.berry-prose').filter({hasText: 'Feed fragment'})).toHaveCount(0)
+  await expect(feed.locator('.berry-prose:visible').filter({hasText: 'Feed fragment'})).toHaveCount(0)
   // Completing a provisional preview may shrink the document and clamp its end;
   // it must not initiate a separate animated trip through the retained history.
   assert.ok(await feed.evaluate(node => node.scrollTop) <= reading + 3)
   if (await latest.isVisible()) await latest.click()
   await bottom()
   await trace()
+  const pagingReads: {start: number; end: number; total: number; positions: number[]}[] = []
+  page.on('response', response => {
+    if (new URL(response.url()).pathname.endsWith('/history')) void response.json().then((value: HistoryPage) => {
+      pagingReads.push({start: value.start, end: value.end, total: value.total, positions: value.records.map(record => record.position)})
+    }).catch(() => {})
+  })
+  const previousFirst = Number(await feed.locator('[data-message-id]:visible').first().getAttribute('data-position'))
   await feed.hover({position: {x: 10, y: 100}}); await page.mouse.wheel(0, -100000)
-  await expect.poll(() => feed.evaluate(node => node.scrollTop)).toBe(0)
+  try {await expect.poll(async () => Number(await feed.locator('[data-message-id]:visible').first().getAttribute('data-position'))).toBeLessThan(previousFirst)}
+  catch (error) {
+    await save('paging-failure', {previousFirst, pages: pagingReads, geometry: await feed.evaluate(node => ({
+      top: node.scrollTop, height: node.scrollHeight, viewport: node.clientHeight, focused: document.hasFocus(),
+      rows: [...node.querySelectorAll<HTMLElement>('[data-message-id]')].map(row => ({id: row.dataset.messageId, position: row.dataset.position,
+        visibility: getComputedStyle(row).visibility, top: row.getBoundingClientRect().top - node.getBoundingClientRect().top})),
+    }))})
+    throw error
+  }
   await expect(latest).toBeVisible()
-  await expect(feed.locator('[data-message-id="feed-external"]')).toBeVisible()
-  const topOffset = () => feed.locator('[data-message-id="feed-external"]').evaluate(row =>
+  const pagedAnchor = await feed.evaluate(node => {
+    const top = node.getBoundingClientRect().top
+    return [...node.querySelectorAll<HTMLElement>('[data-message-id]')].find(row => getComputedStyle(row).visibility === 'visible'
+      && row.getBoundingClientRect().bottom > top + 1)!.dataset.messageId!
+  })
+  const anchorRow = () => feed.locator('[data-message-id=' + JSON.stringify(pagedAnchor) + ']')
+  const topOffset = () => anchorRow().evaluate(row =>
     row.closest('[data-testid="conversation-history"]')!.getBoundingClientRect().top - row.getBoundingClientRect().top)
   const savedTopOffset = await topOffset()
   await page.getByRole('button', {name: 'Home', exact: true}).click()
   await openLong()
-  await expect(feed.locator('[data-message-id="feed-external"]')).toBeVisible()
+  await expect(anchorRow()).toBeVisible()
   await expect.poll(async () => Math.abs(await topOffset() - savedTopOffset)).toBeLessThanOrEqual(3)
   // Reopening can load a different bounded window around the same message;
   // absolute scrollTop is deliberately not the bookmark identity.
+  const pagedFirst = Number(await feed.locator('[data-message-id]:visible').first().getAttribute('data-position'))
   await feed.hover({position: {x: 10, y: 100}}); await page.mouse.wheel(0, -100000)
-  await expect.poll(() => feed.evaluate(node => node.scrollTop)).toBe(0)
-  await page.getByRole('button', {name: 'Earlier messages', exact: true}).click()
-  await expect(page.getByRole('button', {name: 'Loading messages…', exact: true})).toHaveCount(0)
+  await expect.poll(async () => Number(await feed.locator('[data-message-id]:visible').first().getAttribute('data-position'))).toBeLessThan(pagedFirst)
+  await expect(page.getByRole('button', {name: 'Earlier messages', exact: true})).toHaveCount(0)
   await stop('pagination-frames')
   await latest.click(); await bottom()
   // A browser focus/layout correction can reach the end after an upward

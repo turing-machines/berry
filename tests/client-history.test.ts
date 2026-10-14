@@ -8,6 +8,7 @@ import {Api} from '../clients/shared/api.ts'
 import {Client} from '../clients/app/src/client.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import type {Binding} from '../machine/control/step.ts'
+import {TranscriptWriter} from '../components/acp/transcript.ts'
 
 const token = 'history-window-controlled-token-12345'
 const chat: Binding = {id: 'chat', version: '1', definition: {name: 'chat', description: 'Retained history witness'},
@@ -59,6 +60,94 @@ test('100, 1000 and 10000 retained messages open through a bounded tail and rest
       t.diagnostic(JSON.stringify({messages: count, tailRecords: page.records.length, bytes, readMs: elapsed}))
     } finally {client.close(); await server.close()}
   }
+})
+
+test('imported history shares the bounded conversation window, preserves every ordinal and restores an imported bookmark', async () => {
+  let reference = ''
+  const importing: Binding = {...chat, step: ({state, messages}) => ({state: true, consume: [], calls: [], wait: true,
+    consumeMessages: messages.map(message => message.id),
+    ...(state === null ? {updates: [{kind: 'message', content: {type: 'conversation.history', transcript: {$ref: reference}}}]} : {})})}
+  const clock = new TestClock(), f = await setup([importing], new MemoryStore(), clock)
+  const writer = new TranscriptWriter(f.history.retain.bind(f.history), {source: 'independent-ACP-peer'}, 'original-import')
+  for (let index = 0; index < 1200; index++) await writer.append({role: index % 2 ? 'assistant' : 'user', text: 'Repeated exact message', nativeId: String(index)})
+  reference = (await writer.finish('complete')).$ref
+  const entry = {target: 'chat', permissions: [], conversation: true as const}, machine = await hostAgentMachine(f, entry)
+  const agents = new Agents(machine, {entry, limits}, clock), id = await agents.start(hostAgentId('chat'), undefined, 'imported-history')
+  await f.control.pump()
+  await machine.send(id, {id: 'current-input', content: 'Current Berry input'})
+  await f.control.pump()
+  const server = new Host(machine, {token, entry, executionId: id, limits}, clock)
+  const values = new Map<string, string>(), storage = {read: async (key: string) => values.get(key) ?? null,
+    write: async (key: string, value: string) => {values.set(key, value)}}
+  const api = new Api({url: await server.listen(), token}, fetch), client = new Client(api, storage, () => 'identity')
+  const revision = machine.revision
+  try {
+    await client.connect()
+    const conversation = client.conversation!, seen = new Set<number>()
+    const inspect = () => {
+      const messages = conversation.snapshot().messages
+      assert.ok(messages.length <= 61)
+      for (const message of messages.filter(message => message.inert)) {
+        assert.equal(message.content, 'Repeated exact message')
+        seen.add(message.transcript!.ordinal)
+      }
+    }
+    inspect()
+    assert.equal(conversation.snapshot().messages.at(-1)!.id, 'current-input')
+    for (let pages = 0; conversation.hasOlder; pages++) {
+      assert.ok(pages < 40)
+      const first = conversation.snapshot().messages[0]!
+      conversation.remember({id: first.id, position: first.position, offset: 7, transcript: first.transcript!})
+      await conversation.history('older'); inspect()
+      assert.equal(conversation.snapshot().messages.some(message => message.id === 'current-input'), false, 'No gap to later turns')
+    }
+    assert.equal(seen.size, 1200, 'Equal text never merges distinct native messages')
+    for (let pages = 0; conversation.hasNewer; pages++) {
+      assert.ok(pages < 40)
+      await conversation.history('newer'); inspect()
+    }
+    assert.equal(conversation.snapshot().messages.at(-1)!.id, 'current-input')
+    await conversation.history('older')
+    const saved = conversation.snapshot().messages[10]!, anchor = {id: saved.id, position: saved.position, offset: 9, transcript: saved.transcript!}
+    conversation.remember(anchor); await conversation.flush()
+    client.close()
+    const reopened = new Client(api, storage, () => 'identity')
+    try {
+      await reopened.connect()
+      assert.deepEqual(reopened.conversation!.snapshot().anchor, anchor)
+      assert.ok(reopened.conversation!.snapshot().messages.some(message => message.id === saved.id))
+      assert.equal(machine.revision, revision, 'Import projection, scrolling and restoration cannot mutate accepted work')
+    } finally {reopened.close()}
+  } finally {client.close(); await server.close()}
+})
+
+test('native message identity joins exact text and media chunks while missing identities preserve repeated messages', async t => {
+  let reference = ''
+  const importing: Binding = {...chat, step: () => ({state: true, consume: [], calls: [], wait: true,
+    updates: [{kind: 'message', content: {type: 'conversation.history', transcript: {$ref: reference}}}]})}
+  const clock = new TestClock(), f = await setup([importing], new MemoryStore(), clock)
+  const writer = new TranscriptWriter(f.history.retain.bind(f.history), {source: 'any-peer'}, 'chunked-message')
+  await writer.append({role: 'assistant', nativeId: 'original', text: 'first '})
+  await writer.append({role: 'assistant', nativeId: 'original', text: 'second'})
+  const image = await writer.media('image', 'image/png', Buffer.from('exact native media').toString('base64'))
+  await writer.append({role: 'assistant', nativeId: 'original', text: '', content: {parts: [image]}})
+  await writer.append({role: 'assistant', text: 'Repeated without an ID'})
+  await writer.append({role: 'assistant', text: 'Repeated without an ID'})
+  reference = (await writer.finish('complete')).$ref
+  const entry = {target: 'chat', permissions: [], conversation: true as const}, machine = await hostAgentMachine(f, entry)
+  const id = await new Agents(machine, {entry, limits}, clock).start(hostAgentId('chat'), undefined, 'native-chunks')
+  await f.control.pump()
+  const server = new Host(machine, {token, entry, executionId: id, limits}, clock)
+  const storage = {read: async () => null, write: async () => {}}
+  const client = new Client(new Api({url: await server.listen(), token}, fetch), storage, () => 'identity')
+  t.after(async () => {client.close(); await server.close()})
+  await client.connect()
+  const messages = client.conversation!.snapshot().messages
+  assert.equal(messages.length, 3)
+  assert.deepEqual(messages[0]!.content, {parts: [{text: 'first second'}, image]})
+  assert.equal(messages[0]!.transcript!.ordinal, 0)
+  assert.equal(messages[1]!.content, 'Repeated without an ID'); assert.equal(messages[2]!.content, 'Repeated without an ID')
+  assert.notEqual(messages[1]!.id, messages[2]!.id)
 })
 
 test('history positions cross continuations and input receipt reconciliation ignores the visible window', async () => {

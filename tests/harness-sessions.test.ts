@@ -21,6 +21,11 @@ import {errorDiagnostic} from '../utils/error.ts'
 import {setTimeout as delay} from 'node:timers/promises'
 import {Host} from '../composition/host.ts'
 import {harnessSessionMachine} from './fixtures/harness-session-machine.ts'
+import {readFile as readRetainedFile, fileBytes} from '../machine/files.ts'
+import {ACPReports} from '../components/acp/presentation.ts'
+import {TranscriptWriter, appendTranscript} from '../components/acp/transcript.ts'
+import type {SessionUpdate} from '@agentclientprotocol/sdk'
+import {validateInput} from '../machine/control/tool-definition.ts'
 
 const signal = () => AbortSignal.timeout(60000)
 function channel(signal: AbortSignal) {
@@ -32,7 +37,7 @@ function channel(signal: AbortSignal) {
   return {events, port}
 }
 const tool = (binding: ACPResource['sessionsBinding']): Tool => {assert.ok('tool' in binding); return binding.tool}
-async function fixture(t: TestContext, count = 2) {
+async function fixture(t: TestContext, count = 2, attachments = true) {
   const root = await mkdtemp(join(tmpdir(), 'berry-native-sessions-')), workspace = join(root, 'workspace'), home = join(root, 'profile'), project = join(root, 'project')
   await Promise.all([mkdir(workspace), mkdir(home), mkdir(project)])
   const script = join(root, 'peer.mjs')
@@ -43,14 +48,14 @@ async function fixture(t: TestContext, count = 2) {
   const profiles = [{id: 'controlled-sessions', title: 'Native sessions', commands: {[process.platform]: [basename(process.execPath)]}, args: [script]}]
   const scope = {platform: process.platform, paths: [dirname(process.execPath)], workspace}, discovery = await discoverRuntimes(profiles, scope, signal())
   const runtime = await inspectRuntime(discovery.candidates[0]!, scope, profiles, signal())
-  const configuration = readACPConfiguration({runtime, cwd: workspace, home, session: {interaction: true, authentication: true, workspace: true, tools: true, attachments: true}, timeouts: {setup: 30, work: 30, human: 30}})
+  const configuration = readACPConfiguration({runtime, cwd: workspace, home, session: {interaction: true, authentication: true, workspace: true, tools: true, attachments}, timeouts: {setup: 30, work: 30, human: 30}})
   const history = await History.open(new MemoryStore(), () => 'native-sessions'), state = new State(history), files = new Workspace(workspace), clock = new SystemClock()
   const computers: LocalComputerResource[] = [], resources: ACPResource[] = []
-  const open = (approved = true, component = 'acp', sessions = true) => {
+  const open = (approved = true, component = 'acp', sessions = true, instance = 'instance:opening') => {
     const computer = new LocalComputerResource('computer', Object.fromEntries(Object.entries(process.env).filter(([key, value]) => value !== undefined && ['PATH', 'SystemRoot', 'TEMP', 'TMP'].includes(key))) as Record<string, string>,
       clock, undefined, undefined, join(root, 'owners'), files, approved ? [project] : [])
     const resource = new ACPResource(component, computer, configuration, workspace, state, undefined, clock, files, history.retain.bind(history),
-      {scope: address({profile: home}), sessions, origin: async call => ({instance: 'instance:opening', execution: 'execution:' + call})})
+      {scope: address({profile: home}), sessions, origin: async call => ({instance, execution: 'execution:' + call})})
     computers.push(computer); resources.push(resource); return resource
   }
   const resource = open(), memory = {get: history.value.bind(history)}
@@ -61,6 +66,41 @@ async function fixture(t: TestContext, count = 2) {
 }
 type Page = {items: {session: Reference; cwd: string}[]; cursor?: Reference; complete: boolean; supported: boolean}
 
+test('native replay chunks preserve Unicode without optional message identifiers', async t => {
+  const history = await History.open(new MemoryStore(), () => 'unicode-replay')
+  t.after(() => history.close())
+  const writer = new TranscriptWriter(history.retain.bind(history), {source: 'any-peer'}, 'unicode-capture')
+  const text = 'x'.repeat(16383) + '🍓tail'
+  await appendTranscript(writer, {sessionUpdate: 'agent_message_chunk', content: {type: 'text', text}})
+  const manifest = readTranscript(await history.value((await writer.finish('complete')).$ref))
+  const entries = (await Promise.all(manifest.chunks.map(chunk => history.value(chunk.$ref).then(readTranscriptChunk)))).flat()
+  assert.equal(entries.length, 2); assert.equal(entries.map(entry => entry.text).join(''), text)
+  assert.equal(entries[1]!.text, '🍓tail')
+  assert.ok(entries.every(entry => Buffer.from(entry.text, 'utf8').toString('utf8') === entry.text))
+})
+
+test('live and imported native activity reduce the same partial patches and retain original evidence', async t => {
+  const history = await History.open(new MemoryStore(), () => 'activity-projection')
+  t.after(() => history.close())
+  const writer = new TranscriptWriter(history.retain.bind(history), {source: 'any-ACP-peer'}, 'same-prefix')
+  const live = new ACPReports('same-prefix', 4)
+  const updates: SessionUpdate[] = [
+    {sessionUpdate: 'tool_call', toolCallId: 'opaque', title: 'Inspect project', status: 'in_progress',
+      content: [{type: 'content', content: {type: 'text', text: 'Original output'}}], rawInput: {privateObservation: 'retained'}},
+    {sessionUpdate: 'tool_call_update', toolCallId: 'opaque', title: null, content: null, status: 'completed'},
+    {sessionUpdate: 'tool_call_update', toolCallId: 'opaque', content: []},
+    {sessionUpdate: 'plan', entries: [{content: 'Inspect project', priority: 'medium', status: 'completed'}]},
+  ]
+  const reports = []
+  for (const update of updates) {reports.push(live.update(update)); await appendTranscript(writer, update)}
+  const manifest = readTranscript(await history.value((await writer.finish('complete')).$ref))
+  const imported = (await Promise.all(manifest.chunks.map(chunk => history.value(chunk.$ref).then(readTranscriptChunk)))).flat()
+  assert.deepEqual(imported.map(entry => entry.report), reports)
+  assert.equal(reports[1]!.title, 'Inspect project'); assert.equal(reports[1]!.text, 'Original output')
+  assert.equal(reports[1]!.status, 'completed'); assert.equal(reports[2]!.text, '')
+  assert.deepEqual((await Promise.all(manifest.updates!.map(chunk => history.value(chunk.$ref)))).flat(), updates)
+})
+
 test('native discovery pages preserve every reference and never create/load/prompt a session or advertise callbacks', async t => {
   const f = await fixture(t, 75), items: Page['items'] = []
   let cursor: Reference | undefined, page: Page, index = 0
@@ -68,6 +108,7 @@ test('native discovery pages preserve every reference and never create/load/prom
   assert.equal(items.length, 75); assert.equal(new Set(items.map(item => item.session.$ref)).size, 75); assert.equal(page.complete, true)
   const trace = await f.trace()
   assert.equal(trace.filter(item => item.method === 'session/list').length, 2)
+  assert.equal(trace.filter(item => item.method === 'initialize').length, 1, 'Opaque cursors stay on the original connection')
   assert.equal(trace.some(item => ['session/new', 'session/load', 'session/resume', 'session/prompt'].includes(item.method)), false)
   assert.ok(trace.filter(item => item.method === 'initialize').every(item => JSON.stringify(item.params.clientCapabilities) === '{}'))
   const second = (await f.list('again')).content as Page
@@ -75,6 +116,38 @@ test('native discovery pages preserve every reference and never create/load/prom
   await writeFile(join(f.home, 'no-list'), '')
   const unsupported = (await f.list('unsupported')).content as Page
   assert.equal(unsupported.supported, false); assert.equal(unsupported.complete, false)
+})
+
+test('a discovery cursor cannot restart a lost connection or retire another active scan', async t => {
+  const f = await fixture(t, 75), first = (await f.list()).content as Page
+  assert.ok(first.cursor)
+  const second = (await f.list('replacement')).content as Page
+  const before = await f.trace()
+  await assert.rejects(f.list('expired', first.cursor), /cursor expired/)
+  assert.equal((await f.trace()).length, before.length, 'Expiry never relaunches a native process')
+  assert.equal(((await f.list('valid', second.cursor)).content as Page).items.length, 32)
+  await f.resource.close()
+  const reopened = f.open()
+  await assert.rejects(tool(reopened.sessionsBinding).execute({operation: 'list', cursor: second.cursor},
+    {id: 'after-restart', signal: signal(), memory: f.memory}), /cursor expired/)
+  assert.equal((await f.trace()).filter(item => item.method === 'process').length, 2)
+})
+
+test('another caller cannot prompt an opened conversation; known refusal leaves its original owner usable', async t => {
+  const f = await fixture(t), original = ((await f.list()).content as Page).items[0]!.session, end = signal()
+  await tool(f.resource.sessionBinding).execute({operation: 'open', native: original, tools: []},
+    {id: 'original-owner', signal: end, port: channel(end).port, memory: f.memory})
+  const state = await f.state.get('sessions', 'original-owner'), foreign = f.open(true, 'acp', true, 'another-instance')
+  const refused = await tool(foreign.binding).execute({text: 'Do not dispatch', session: 'original-owner'},
+    {id: 'foreign-prompt', signal: end, port: channel(end).port})
+  assert.equal(refused.isError, true)
+  assert.equal((refused.content as any).error.type, 'acp_continuation_refused')
+  assert.deepEqual(await f.state.get('sessions', 'original-owner'), state)
+  assert.equal((await f.trace()).some(item => item.method === 'session/prompt'), false)
+  const continued = await tool(f.resource.sessionBinding).execute({operation: 'prompt', session: 'original-owner', content: 'Continue through the owner', tools: []},
+    {id: 'proper-input', signal: end, port: channel(end).port})
+  assert.equal(continued.isError, false)
+  assert.equal((await f.trace()).filter(item => item.method === 'session/prompt').length, 1)
 })
 
 test('selected native conversation loads inert history and continues the original cwd/context across a closed resource', async t => {
@@ -96,6 +169,17 @@ test('selected native conversation loads inert history and continues the origina
   assert.equal((await f.trace()).some(item => item.method === 'session/new'), false)
 })
 
+test('native history loading is independent of the attachment capability', async t => {
+  const f = await fixture(t, 2, false), native = ((await f.list()).content as Page).items[0]!.session, end = signal(), port = channel(end)
+  validateInput(tool(f.resource.sessionBinding).definition, {operation: 'open', native, tools: []})
+  const opened = await tool(f.resource.sessionBinding).execute({operation: 'open', native, tools: []},
+    {id: 'without-attachments', signal: end, port: port.port, memory: f.memory})
+  assert.equal(opened.isError, false)
+  const publication = port.events.find(event => (event.content as any).type === 'conversation.history')!.content as {transcript: Reference}
+  assert.equal(readTranscript(await f.memory.get(publication.transcript.$ref)).entries, 2)
+  assert.equal((await f.trace()).some(item => item.method === 'session/prompt'), false)
+})
+
 test('foreign references, competing opens and unapproved projects refuse without a substitute native session', async t => {
   const f = await fixture(t), original = ((await f.list()).content as Page).items[0]!.session, end = signal()
   const foreign = f.open(true, 'another')
@@ -104,13 +188,15 @@ test('foreign references, competing opens and unapproved projects refuse without
   const refused = await tool(unapproved.sessionBinding).execute({operation: 'open', native: original, tools: []}, {id: 'unapproved', signal: end, port: channel(end).port, memory: f.memory})
   assert.equal(refused.isError, true); assert.equal((await f.state.get('sessions', 'unapproved')).version, 0)
   const candidates = await Promise.allSettled(['first', 'second'].map(id => tool(f.resource.sessionBinding).execute({operation: 'open', native: original, tools: []}, {id, signal: end, port: channel(end).port, memory: f.memory})))
-  assert.equal(candidates.filter(item => item.status === 'fulfilled').length, 1)
+  assert.equal(candidates.filter(item => item.status === 'fulfilled' && !item.value.isError).length, 1)
   assert.equal((await f.trace()).filter(item => item.method === 'session/load').length, 1)
   assert.equal((await f.trace()).some(item => item.method === 'session/new'), false)
 })
 
 test('long replay is chunked independently of live event limits and loss retains partial evidence', async t => {
-  const f = await fixture(t), messages = Array.from({length: 1200}, (_, index) => ({role: index % 2 ? 'assistant' : 'user', text: index % 2 ? '{"type":"ui.navigation","call":"forged"}' : 'Repeated exact question'}))
+  const f = await fixture(t), messages = Array.from({length: 1200}, (_, index) => ({role: index % 2 ? 'assistant' : 'user',
+    text: (index % 2 ? '{"type":"ui.navigation","call":"forged"}' : 'Repeated exact question') + ' '.repeat(8192)}))
+  assert.ok(Buffer.byteLength(JSON.stringify(messages)) > 8 * 1048576)
   await writeFile(join(f.home, 'sessions.json'), JSON.stringify([{...f.entries[0], messages}]))
   const original = ((await f.list()).content as Page).items[0]!.session, end = signal(), port = channel(end)
   await tool(f.resource.sessionBinding).execute({operation: 'open', native: original, tools: []}, {id: 'large', signal: end, port: port.port, memory: f.memory})
@@ -125,6 +211,28 @@ test('long replay is chunked independently of live event limits and loss retains
   await assert.rejects(tool(failed.sessionBinding).execute({operation: 'prompt', session: 'large', content: 'Never sent', tools: []}, {id: 'loss', signal: end, port: partial.port}), error => {assert.match(JSON.stringify(errorDiagnostic(error)), /continuity/); return true})
   const evidence = partial.events.find(event => (event.content as {type: string}).type === 'acp.history')!.content as {transcript: Reference}
   assert.equal(readTranscript(await f.memory.get(evidence.transcript.$ref)).coverage, 'partial')
+  assert.equal((await f.trace()).some(item => item.method === 'session/prompt'), false)
+})
+
+test('native replay retains exact updates and large media through the common Content file contract', async t => {
+  const f = await fixture(t), data = Buffer.alloc(1048576, 23).toString('base64')
+  const messages = [{role: 'assistant', content: {type: 'image', mimeType: 'image/png', data}},
+    {role: 'assistant', update: {sessionUpdate: 'tool_call', toolCallId: 'reported-only', title: 'Native operation', status: 'completed',
+      rawOutput: {original: 'preserve this exact result'}, _meta: {supplier: 'independent'}}}]
+  await writeFile(join(f.home, 'sessions.json'), JSON.stringify([{...f.entries[0], messages}]))
+  const native = ((await f.list()).content as Page).items[0]!.session, end = signal(), port = channel(end)
+  await tool(f.resource.sessionBinding).execute({operation: 'open', native, tools: []}, {id: 'media-history', signal: end, port: port.port, memory: f.memory})
+  const publication = port.events.find(event => (event.content as any).type === 'conversation.history')!.content as {transcript: Reference}
+  const manifest = readTranscript(await f.memory.get(publication.transcript.$ref))
+  const entries = (await Promise.all(manifest.chunks.map(chunk => f.memory.get(chunk.$ref).then(readTranscriptChunk)))).flat()
+  const part = entries[0]!.content!.parts[0]!
+  assert.ok('file' in part)
+  const file = readRetainedFile(await f.memory.get(part.file.$ref))
+  assert.equal(file.mediaType, 'image/png'); assert.equal(file.bytes, 1048576)
+  assert.equal(Buffer.concat(await Array.fromAsync(fileBytes(f.memory, file))).toString('base64'), data)
+  const updates = (await Promise.all(manifest.updates!.map(chunk => f.memory.get(chunk.$ref)))).flat()
+  assert.deepEqual(updates, [{sessionUpdate: 'agent_message_chunk', messageId: '0', content: messages[0]!.content}, messages[1]!.update])
+  assert.equal(port.events.some(event => (event.content as any).type === 'ui.navigation'), false)
   assert.equal((await f.trace()).some(item => item.method === 'session/prompt'), false)
 })
 
@@ -158,6 +266,65 @@ test('authored Home routines discover, open and present one exact original nativ
   assert.equal(prompts.length, 1); assert.equal(prompts[0].params.sessionId, 'outside-berry')
 })
 
+test('Home continuation delivers the task to the selected instance and its original native session once', async t => {
+  const f = await harnessSessionMachine()
+  const host = new Host(f.machine, {token: 'controlled-session-token-'.repeat(2), entry: f.entry, executionId: f.id, limits: f.limits}, f.clock, [f.ui.resource])
+  t.after(async () => {await host.close(); await f.close()})
+  await host.listen()
+  const wait = async (ready: () => boolean | Promise<boolean>) => {
+    const deadline = Date.now() + 45000
+    while (!await ready()) {assert.ok(Date.now() < deadline, JSON.stringify({requests: f.requests.length,
+      executions: f.machine.executions.map(execution => ({id: execution.id, outcome: execution.outcome,
+        calls: execution.calls.map(call => ({name: call.target?.definition.name, outcome: call.outcome}))}))})); await delay(20)}
+  }
+  await f.machine.send(f.id, {id: 'list-user', content: 'List recent'})
+  await wait(() => f.requests.length === 2 && f.machine.inspect(f.id).status === 'idle')
+  await f.machine.send(f.id, {id: 'continue-user', content: 'Continue selected'})
+  await wait(() => f.openings.length === 1)
+  const opened = f.openings[0] as {instance: string; delivery: {accepted: boolean; messageId: string}}
+  assert.equal(opened.delivery.accepted, true)
+  await wait(async () => (await f.trace()).some(item => item.method === 'session/prompt'))
+  await wait(() => f.machine.inspect(opened.instance).status === 'idle')
+  const input = (await f.machine.read(opened.instance)).records.find(item => item.id === opened.delivery.messageId)
+  assert.equal(input?.content, 'Finish the original task')
+  const prompts = (await f.trace()).filter(item => item.method === 'session/prompt')
+  assert.equal(prompts.length, 1); assert.equal(prompts[0].params.sessionId, 'outside-berry')
+  assert.equal((await f.trace()).some(item => item.method === 'session/new'), false)
+})
+
+test('reviewed fresh source continuation resumes its original native session without prompting with handoff metadata', async t => {
+  const f = await harnessSessionMachine()
+  const host = new Host(f.machine, {token: 'controlled-session-token-'.repeat(2), entry: f.entry, executionId: f.id, limits: f.limits}, f.clock, [f.ui.resource])
+  t.after(async () => {await host.close(); await f.close()})
+  await host.listen()
+  const wait = async (ready: () => boolean | Promise<boolean>) => {
+    const deadline = Date.now() + 45000
+    while (!await ready()) {assert.ok(Date.now() < deadline); await delay(20)}
+  }
+  await f.machine.send(f.id, {id: 'list', content: 'List recent'})
+  await wait(() => f.requests.length === 2 && f.machine.inspect(f.id).status === 'idle')
+  await f.machine.send(f.id, {id: 'open', content: 'Open the selected one'})
+  await wait(() => f.openings.length === 1)
+  const instance = (f.openings[0] as {instance: string}).instance
+  await wait(() => f.machine.inspect(instance).status === 'idle')
+  const call = f.machine.executions.find(execution => execution.id === instance)!.calls.find(call => call.target?.id === 'acp.session')!
+  const input = {resume: {session: call.id}}
+  const reviewed = f.agents.reviewContinuation(instance, instance, f.harness, true, input)
+  const updated = await f.agents.updateContinuation(instance, instance, f.harness, reviewed.review, true, input)
+  assert.equal((await f.trace()).some(item => item.method === 'session/prompt'), false)
+  await f.machine.send(updated, {id: 'after-update', content: 'Only this new user message'})
+  await wait(async () => (await f.trace()).some(item => item.method === 'session/prompt')
+    && f.machine.inspect(updated).status === 'idle' && f.machine.inspect(updated).waitingInput)
+  const trace = await f.trace(), prompts = trace.filter(item => item.method === 'session/prompt')
+  assert.equal(trace.some(item => item.method === 'session/new'), false)
+  assert.equal(prompts.length, 1)
+  assert.deepEqual(prompts[0].params.prompt, [{type: 'text', text: 'Only this new user message'}])
+  assert.equal(f.machine.queries.first(updated), instance)
+  const continued = f.machine.executions.find(execution => execution.id === updated)!.calls.filter(call => call.target?.id === 'acp.session')
+  assert.equal(continued.length, 2)
+  assert.equal((await f.machine.value(continued[0]!.args!) as any).operation, 'inspect')
+})
+
 test('resume-only sessions expose unavailable history and an unknown prompt never becomes a new session or a repeated prompt', async t => {
   const f = await fixture(t), native = ((await f.list()).content as Page).items[0]!.session, end = signal()
   await writeFile(join(f.home, 'resume-only'), '')
@@ -169,8 +336,10 @@ test('resume-only sessions expose unavailable history and an unknown prompt neve
     {id: 'unknown-prompt', signal: end, port: channel(end).port}))
   await f.resource.close()
   const next = f.open()
-  await assert.rejects(tool(next.sessionBinding).execute({operation: 'prompt', session: 'resume-open', content: 'lose outcome', tools: []},
-    {id: 'must-not-repeat', signal: end, port: channel(end).port}))
+  const refused = await tool(next.sessionBinding).execute({operation: 'prompt', session: 'resume-open', content: 'lose outcome', tools: []},
+    {id: 'must-not-repeat', signal: end, port: channel(end).port})
+  assert.equal(refused.isError, true)
+  assert.equal((refused.content as any).error.type, 'acp_continuation_refused')
   const trace = await f.trace()
   assert.equal(trace.filter(item => item.method === 'session/prompt').length, 1)
   assert.equal(trace.some(item => item.method === 'session/new'), false)
@@ -206,6 +375,9 @@ test('load-only replay retains one unchanged snapshot and pre-discovery associat
   const changed = f.open(), later = channel(end)
   await tool(changed.sessionBinding).execute({operation: 'inspect', session: 'imported', tools: []}, {id: 'changed-import-inspect', signal: end, port: later.port})
   assert.equal(later.events.some(event => (event.content as any).type === 'conversation.history'), false, 'Later load-only snapshots never duplicate the opening history')
+  const gap = later.events.find(event => (event.content as any).type === 'activity.report')!.content as any
+  assert.equal(gap.status, 'unknown'); assert.match(gap.text, /original imported snapshot/)
+  assert.match(gap.text, /outside Berry/)
 })
 
 

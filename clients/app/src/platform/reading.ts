@@ -8,7 +8,8 @@ export function readingAnchor(node: HTMLElement | null) {
   for (const row of node.querySelectorAll<HTMLElement>('[data-message-id]')) {
     if (getComputedStyle(row).visibility !== 'visible') continue
     const bounds = row.getBoundingClientRect()
-    if (bounds.bottom > view.top + 1 && bounds.top < view.bottom) return {id: row.dataset.messageId!, position: Number(row.dataset.position), offset: view.top - bounds.top}
+    if (bounds.bottom > view.top + 1 && bounds.top < view.bottom) return {id: row.dataset.messageId!, position: Number(row.dataset.position), offset: view.top - bounds.top,
+      ...(row.dataset.transcript ? {transcript: {reference: row.dataset.transcript, ordinal: Number(row.dataset.ordinal)}} : {})}
   }
   return undefined
 }

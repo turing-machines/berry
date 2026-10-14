@@ -316,7 +316,7 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
       : feed ? active ? <ConversationFeed conversation={feed} api={api} environment={environment}
         readOnly={!!state.work && !state.work.acceptsInput}
         onOpen={openAttachment} onInstance={showAgent} newConversation={newConversation} manage={manage} /> : null
-        : <Activity api={api} executionId={state.executionId} output={state.execution?.port?.output
+        : <Activity api={api} executionId={state.executionId} instanceId={state.work ? undefined : instanceId} output={state.execution?.port?.output
           ? {cursor: state.execution.portCursor, environment, onOpen: openAttachment} : undefined} />}
     {panel?.type==='attachment' && !panel.dock && viewer}
     </FocusRegion>
