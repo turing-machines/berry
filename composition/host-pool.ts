@@ -8,6 +8,8 @@ import {Listener} from '../server/listener.ts'
 import {authorizationCallback, checkBearer, checkOrigin, checkHost} from '../server/admission.ts'
 import {HTTPError} from '../server/request.ts'
 import {journalLayout} from '../adapters/stores/layout.ts'
+import {FileStorePool} from '../adapters/stores/pool.ts'
+import {HostStorage} from './host-storage.ts'
 import {immutable} from '../machine/memory/value.ts'
 import type {SecretKeyProtection} from '../machine/secrets.ts'
 import {Logger, logError} from '../utils/log.ts'
@@ -31,7 +33,9 @@ type GroupUse = Readonly<{
 // objects. Process loss never fabricates clean machine releases.
 class Group {
   readonly #worker: ChildProcess
-  readonly #uses = new Map<number, {use: GroupUse; artifact: string; closed: boolean; released: boolean}>()
+  readonly #uses = new Map<number, {use: GroupUse; artifact: string; path: string; closed: boolean; released: boolean}>()
+  readonly #paths = new Map<string, number>()
+  readonly #journals: HostStorage
   readonly #artifacts = new Map<string, number>()
   readonly #requests = new Map<number, ReturnType<typeof Promise.withResolvers<GroupReply>>>()
   readonly #exited = Promise.withResolvers<void>()
@@ -40,8 +44,9 @@ class Group {
   #failure: Error | undefined
   #closing: Promise<void> | undefined
 
-  constructor(configuration: GroupConfiguration, log: Logger, unused: () => void) {
+  constructor(configuration: GroupConfiguration, storage: FileStorePool, log: Logger, unused: () => void) {
     this.#unusedCallback = unused
+    this.#journals = new HostStorage(storage, path => this.#paths.has(path))
     this.#worker = fork(new URL('./host-pool-worker.ts', import.meta.url), [], {
       serialization: 'advanced', stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
       execArgv: process.execArgv.flatMap((arg, index, args) =>
@@ -49,6 +54,12 @@ class Group {
         : arg.startsWith('--import=') || arg.startsWith('--require=') || arg.startsWith('--max-old-space-size=') ? [arg] : []),
     })
     this.#worker.on('message', (message: GroupMessage) => {
+      if (message.kind === 'storage') {
+        void this.#journals.receive(message).then(reply => {
+          if (!this.#failure && this.#worker.connected) this.#send(reply)
+        }).catch(error => this.#fail(error instanceof Error ? error : new Error('Journal transport failed')))
+        return
+      }
       if (message.kind === 'log') {
         const record = message.record
         log.scope(record.scope).emit(record.severityText, record.name, record.attributes)
@@ -100,7 +111,13 @@ class Group {
         log.emit('error', 'host.group-exited', {processId: this.#worker.pid, exitCode: code ?? undefined, reason: signal ?? 'exit'})
       this.#fail(new Error('Machine group exited before its original release (' + (signal ?? code) + ')'))
     })
-    this.#worker.once('close', () => this.#exited.resolve())
+    this.#worker.once('close', () => {
+      void this.#journals.close().then(() => this.#exited.resolve(), error => {
+        this.#fail(error instanceof Error ? error : new Error('Journal release failed'))
+        this.#exited.reject(error)
+      })
+    })
+    void this.#exited.promise.catch(() => {})
     this.#worker.once('disconnect', () => {if (!this.#closing) this.#fail(new Error('Machine group disconnected'))})
     this.#send({kind: 'configure', configuration})
   }
@@ -115,6 +132,7 @@ class Group {
       if (!released) use.released(error)
     }
     this.#uses.clear()
+    this.#paths.clear()
     this.#artifacts.clear()
     if (this.#worker.exitCode === null && this.#worker.signalCode === null) this.#worker.kill()
   }
@@ -130,7 +148,9 @@ class Group {
     const {bundle, ...settings} = start
     const uses = this.#artifacts.get(artifact) ?? 0
     this.#artifacts.set(artifact, uses + 1)
-    this.#uses.set(handle, {use, artifact, closed: false, released: false})
+    const path = start.components.state
+    this.#paths.set(path, (this.#paths.get(path) ?? 0) + 1)
+    this.#uses.set(handle, {use, artifact, path, closed: false, released: false})
     try {this.#send({kind: 'open', handle, id, restore, start: {...settings, artifact, ...(uses ? {} : {bundle: new Uint8Array(bundle)})}})}
     catch (error) {this.#release(handle); throw error}
   }
@@ -138,6 +158,7 @@ class Group {
     const held = this.#uses.get(handle)
     if (!held) return
     this.#uses.delete(handle)
+    this.#dropPath(held.path)
     const remaining = this.#artifacts.get(held.artifact)! - 1
     if (remaining) this.#artifacts.set(held.artifact, remaining)
     else {
@@ -154,6 +175,12 @@ class Group {
     if (!this.#uses.size && !this.#requests.size && !this.#failure && !this.#closing) this.#unusedCallback()
   }
   get empty(): boolean {return !this.#uses.size && !this.#requests.size}
+  get size(): number {return this.#uses.size}
+  #dropPath(path: string): void {
+    const remaining = (this.#paths.get(path) ?? 1) - 1
+    if (remaining) this.#paths.set(path, remaining)
+    else this.#paths.delete(path)
+  }
   #request(command: {kind: 'statistics' | 'shutdown'} | {kind: 'reclaim'; handle: number}): Promise<GroupReply> {
     const request = ++this.#sequence, result = Promise.withResolvers<GroupReply>()
     this.#requests.set(request, result)
@@ -161,7 +188,15 @@ class Group {
     catch (error) {this.#requests.delete(request); result.reject(error)}
     return result.promise
   }
-  async reclaim(handle: number) {return (await this.#request({kind: 'reclaim', handle})).reclaimed}
+  async reclaim(handle: number) {
+    const path = this.#uses.get(handle)?.path
+    if (!path) return undefined
+    // Hibernation closes the active use before publishing its sleep checkpoint.
+    // Its original storage grant lasts until that complete operation returns.
+    this.#paths.set(path, (this.#paths.get(path) ?? 0) + 1)
+    try {return (await this.#request({kind: 'reclaim', handle})).reclaimed}
+    finally {this.#dropPath(path)}
+  }
   async statistics() {
     if (this.#failure || this.#closing || !this.#worker.connected) return undefined
     try {
@@ -223,8 +258,7 @@ type Observer = Readonly<{response: ServerResponse; wake(): void; close(): void}
 // active kernels enter V8 groups; an empty group releases its complete heap.
 export class HostPool {
   readonly #root: string
-  readonly #code: number
-  readonly #storage: number
+  readonly #storage: FileStorePool
   readonly #queue: number
   readonly #idleMs: number
   readonly #log: Logger
@@ -255,9 +289,9 @@ export class HostPool {
       throw new Error('Machine pool requires positive worker and queue counts')
     if (!Number.isSafeInteger(idleMs) || idleMs < 0) throw new Error('Idle residence must be a nonnegative millisecond duration')
     this.#idleMs = idleMs
-    this.#root = root; this.#code = codeWorkers; this.#storage = storageWorkers; this.#queue = codeQueue; this.#log = log
+    this.#root = root; this.#storage = new FileStorePool(storageWorkers, root, Math.max(256, codeQueue)); this.#queue = codeQueue; this.#log = log
     this.#layout = journalLayout(root, storageWorkers)
-    this.#groups = Array(Math.min(codeWorkers, storageWorkers, this.#layout.shards)).fill(undefined)
+    this.#groups = Array(codeWorkers).fill(undefined)
     this.#retiring = Array(this.#groups.length).fill(undefined)
   }
   get(id: string): HostUse | undefined {return this.#records.get(id)?.use}
@@ -272,7 +306,7 @@ export class HostPool {
       code: {uses: groups.reduce((sum, group) => sum + (group?.resident?.code.uses ?? 0), 0),
         queued: groups.reduce((sum, group) => sum + (group?.resident?.code.queued ?? 0), 0),
         workers: groups.flatMap(group => group?.resident?.code.workers ?? [])},
-      storage: groups.flatMap(group => group?.resident?.storage ?? [])}
+      storage: await this.#storage.statistics()}
   }
 
   open(id: string, start: PooledStart): HostUse {
@@ -310,7 +344,6 @@ export class HostPool {
         if (input instanceof AssemblySource) this.#sourceKeys.set(input, key)
       }
       artifact.uses++; record.artifact = key!
-      record.index = location.shard % this.#groups.length
       record.protection = keyProtection && {id: keyProtection.id, seal: keyProtection.seal.bind(keyProtection), open: keyProtection.open.bind(keyProtection)}
       record.start = {...settings, bundle: artifact.bytes, ...(keyProtection ? {protection: keyProtection.id} : {})}
       void this.#wake(record, true).catch(() => {})
@@ -322,10 +355,9 @@ export class HostPool {
     if (this.#closing) throw new Error('Host pool is closing')
     const existing = this.#groups[index]
     if (existing) return existing
-    const portion = (total: number) => Math.floor(total / this.#groups.length) + Number(index < total % this.#groups.length)
     let group!: Group
-    group = new Group({root: this.#root, codeWorkers: portion(this.#code), storageWorkers: portion(this.#storage),
-      codeQueue: this.#queue, logging: this.#log.configuration}, this.#log, () => this.#retire(index, group))
+    group = new Group({root: this.#root, codeWorkers: 1,
+      codeQueue: this.#queue, logging: this.#log.configuration}, this.#storage, this.#log, () => this.#retire(index, group))
     this.#groups[index] = group
     return group
   }
@@ -362,7 +394,15 @@ export class HostPool {
 
   async #activate(record: Record, restore: boolean): Promise<Activation> {
     const origin = await this.#listen(record.start!.bind)
-    await this.#retiring[record.index]
+    // Physical journal placement never selects a compute address space.
+    // A wake may borrow another group without moving or reopening its shard.
+    for (;;) {
+      record.index = this.#groups.reduce((selected, group, index) =>
+        (group?.size ?? 0) < (this.#groups[selected]?.size ?? 0) ? index : selected, 0)
+      const retiring = this.#retiring[record.index]
+      if (!retiring) break
+      await retiring
+    }
     if (record.stopping || this.#closing) throw new Error('Host use is closing')
     // Selection and registration are one synchronous admission. A cancelled
     // waiter cannot retire an empty group already selected by another waiter.
@@ -738,6 +778,7 @@ export class HostPool {
       const results = await Promise.allSettled([...this.#records.values()].map(record => record.use.close()).concat([...this.#maintenance.values()].map(value => value.task)))
       const groups = await Promise.allSettled([...this.#retiring.filter((value): value is Promise<void> => !!value),
         ...this.#groups.flatMap(group => group ? [group.close()] : [])])
+      try {await this.#storage.close()} catch (reason) {results.push({status: 'rejected', reason})}
       this.#agent.destroy()
       if (this.#listener) try {await this.#listener.close()} catch (reason) {results.push({status: 'rejected', reason})}
       const failures = [...results, ...groups].flatMap(result => result.status === 'rejected' ? [result.reason] : [])

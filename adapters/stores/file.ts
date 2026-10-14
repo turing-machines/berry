@@ -1,5 +1,5 @@
 import type {Store, StoreBoundary, ContentLocation, StoreRecord} from '../../machine/history/store.ts'
-import {FileStorePool, type StoreConnection, type StoreOptions} from './pool.ts'
+import {FileStorePool, type StoreConnection, type StoreOptions, type StorePool} from './pool.ts'
 import type {Json} from '../../machine/memory/value.ts'
 
 // The deployment pool resolves this machine's durable storage placement.
@@ -9,7 +9,7 @@ export class FileStore implements Store {
   readonly #owned: FileStorePool | undefined
   #closing: Promise<void> | undefined
 
-  constructor(path: string, options: StoreOptions = {}, pool?: FileStorePool) {
+  constructor(path: string, options: StoreOptions = {}, pool?: StorePool) {
     if (!path || path === ':memory:') throw new Error('FileStore requires a persistent file path')
     this.#owned = pool ? undefined : new FileStorePool()
     this.#connection = (pool ?? this.#owned!).open(path, options)

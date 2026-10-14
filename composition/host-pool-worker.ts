@@ -5,6 +5,7 @@ import {performance} from 'node:perf_hooks'
 import {ResidentHosts, type HostUse, type PooledStart, type HostResumePoint} from './resident-hosts.ts'
 import {Logger, logError, type LogRecord} from '../utils/log.ts'
 import type {HostAnnouncement} from './run-host.ts'
+import {HostStorageClient, type StorageRequest, type StorageResult} from './host-storage.ts'
 
 export type GroupStatistics = Awaited<ReturnType<ResidentHosts['statistics']>>
 export type GroupStart = Omit<PooledStart, 'components' | 'bundle'> & Readonly<{
@@ -13,6 +14,7 @@ export type GroupStart = Omit<PooledStart, 'components' | 'bundle'> & Readonly<{
   protection?: string
 }>
 export type GroupRequest = Readonly<
+  | StorageResult
   | {kind: 'configure'; configuration: GroupConfiguration}
   | {kind: 'open'; handle: number; id: string; restore: boolean; start: Omit<GroupStart, 'bundle'> & {artifact: string; bundle?: Uint8Array}}
   | {kind: 'stop'; handle: number}
@@ -22,6 +24,7 @@ export type GroupRequest = Readonly<
   | {kind: 'protection-result'; request: number; bytes?: Uint8Array; error?: string}
 >
 export type GroupMessage = Readonly<
+  | StorageRequest
   | {kind: 'announcement'; handle: number; value: HostAnnouncement}
   | {kind: 'restored'; handle: number; point: HostResumePoint}
   | {kind: 'closed' | 'released'; handle: number; error?: string}
@@ -33,12 +36,16 @@ export type GroupMessage = Readonly<
   | {kind: 'log'; record: LogRecord}
 >
 export type GroupReply = Extract<GroupMessage, {kind: 'reply'}>
-export type GroupConfiguration = Readonly<{root: string; codeWorkers: number; codeQueue: number; storageWorkers: number; logging: string}>
+export type GroupConfiguration = Readonly<{root: string; codeWorkers: number; codeQueue: number; logging: string}>
 
 if (!process.send) throw new Error('Machine groups require their owning process channel')
 const port = {postMessage(message: GroupMessage, delivered?: () => void) {
   if (process.connected) process.send!(message, error => {if (!error) delivered?.()})
 }}
+const storage = new HostStorageClient(message => {
+  if (!process.connected) throw new Error('Journal owner disconnected')
+  process.send!(message, error => {if (error) storage.disconnect(error)})
+})
 let hosts: ResidentHosts | undefined
 let log = Logger.silent(), closing = false
 const uses = new Map<number, {id: string; use: HostUse}>(), protection = new Map<number, ReturnType<typeof Promise.withResolvers<Uint8Array>>>()
@@ -60,19 +67,22 @@ const shutdown = async () => {
   void stopping?.catch(() => {})
   await Promise.allSettled([...uses.values()].map(({use}) => use.closed))
   await stopping
+  await storage.close()
 }
 process.once('disconnect', () => {
+  storage.disconnect()
   for (const pending of protection.values()) pending.reject(new Error('Key protection owner disconnected'))
   protection.clear()
   void shutdown().catch(() => {process.exitCode = 1})
 })
 process.on('message', (message: GroupRequest) => {
+  if (message.kind === 'storage-result') {storage.receive(message); return}
   if (message.kind === 'configure') {
     if (hosts) throw new Error('Machine group is already configured')
     const configuration = message.configuration
     log = new Logger({sink: {write: record => port.postMessage({kind: 'log', record})},
       level: configuration.logging, timestamp: () => new Date().toISOString(), monotonic: () => performance.now()})
-    hosts = new ResidentHosts(configuration.root, configuration.codeWorkers, configuration.codeQueue, log, configuration.storageWorkers)
+    hosts = new ResidentHosts(configuration.root, configuration.codeWorkers, configuration.codeQueue, log, 1, storage)
     return
   }
   if (message.kind === 'protection-result') {

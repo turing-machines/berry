@@ -1,6 +1,6 @@
 import {JavaScriptPool} from '../adapters/code/pool.ts'
 import {FileStore} from '../adapters/stores/file.ts'
-import {FileStorePool} from '../adapters/stores/pool.ts'
+import {FileStorePool, type StorePool} from '../adapters/stores/pool.ts'
 import {Logger, logError} from '../utils/log.ts'
 import {Listener} from '../server/listener.ts'
 import {observationBridge} from '../server/channel.ts'
@@ -29,7 +29,8 @@ function resumeFingerprint(start: PooledStart): string {
 // The coordinator retains dormant identities and decides when to activate them.
 export class ResidentHosts {
   readonly #code: JavaScriptPool
-  readonly #storage: FileStorePool
+  readonly #storage: StorePool
+  readonly #ownedStorage: FileStorePool | undefined
   readonly #hosts = new Map<string, Entry>()
   readonly #log: Logger
   #listener: Listener | undefined
@@ -38,14 +39,15 @@ export class ResidentHosts {
   #failure: unknown
   #closing: Promise<void> | undefined
 
-  constructor(storageRoot: string, codeWorkers: number, codeQueue: number, log = Logger.silent(), storageWorkers = 1) {
+  constructor(storageRoot: string, codeWorkers: number, codeQueue: number, log = Logger.silent(), storageWorkers = 1, storage?: StorePool) {
     this.#code = new JavaScriptPool(codeWorkers, codeQueue)
-    this.#storage = new FileStorePool(storageWorkers, storageRoot, Math.max(256, codeQueue))
+    this.#ownedStorage = storage ? undefined : new FileStorePool(storageWorkers, storageRoot, Math.max(256, codeQueue))
+    this.#storage = storage ?? this.#ownedStorage!
     this.#log = log
   }
   get(id: string): HostUse | undefined {return this.#hosts.get(id)?.use}
   async statistics() {
-    const [code, storage] = await Promise.all([this.#code.statistics(), this.#storage.statistics()])
+    const [code, storage = []] = await Promise.all([this.#code.statistics(), this.#ownedStorage?.statistics()])
     return {machines: this.#hosts.size, code, storage}
   }
 
@@ -155,7 +157,7 @@ export class ResidentHosts {
       const results = await Promise.allSettled([...this.#hosts.values()].map(entry => entry.use.close()))
       if (this.#listener) try {await this.#listener.close()} catch (reason) {results.push({status: 'rejected', reason})}
       try {await this.#code.close()} catch (reason) {results.push({status: 'rejected', reason})}
-      try {await this.#storage.close()} catch (reason) {results.push({status: 'rejected', reason})}
+      try {await this.#ownedStorage?.close()} catch (reason) {results.push({status: 'rejected', reason})}
       const failures = results.flatMap(result => result.status === 'rejected' ? [result.reason] : [])
       if (this.#failure) failures.push(this.#failure)
       if (failures.length) throw new AggregateError(failures, 'Host pool cleanup is unconfirmed')

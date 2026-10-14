@@ -43,7 +43,7 @@ function groupProcesses(t: TestContext, observe?: (message: any, worker: ChildPr
   return groups
 }
 
-async function fixture(t: TestContext, options: {resident?: boolean; workers?: number; vault?: boolean; idleMs?: number; schedules?: boolean; waiting?: boolean} = {}) {
+async function fixture(t: TestContext, options: {resident?: boolean; workers?: number; storageWorkers?: number; vault?: boolean; idleMs?: number; schedules?: boolean; waiting?: boolean} = {}) {
   const root = await mkdtemp(join(tmpdir(), 'berry-host-pool-')), source = join(root, 'echo')
   let owned: HostPool | ResidentHosts | undefined
   const children: (() => Promise<void>)[] = []
@@ -61,7 +61,7 @@ async function fixture(t: TestContext, options: {resident?: boolean; workers?: n
     + (options.vault ? ', berry/vault: {version: "1"}' : '') + '}\nentry: test/echo\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 2, timeout: 10000}\n')
   const bundle = await buildAssembly(declaration)
   const pool = options.resident ? new ResidentHosts(root, options.workers ?? 1, 32, undefined, options.workers ?? 1)
-    : new HostPool(root, options.workers ?? 1, 32, undefined, options.workers ?? 1, options.idleMs ?? 0)
+    : new HostPool(root, options.workers ?? 1, 32, undefined, options.storageWorkers ?? options.workers ?? 1, options.idleMs ?? 0)
   owned = pool
   const configuration = async (name: string) => {
     const workspace = join(root, name)
@@ -362,21 +362,18 @@ for (const mode of ['opening', 'committed', 'running']) test('storage loss while
   for (let i = 0; i < retained.length; i++) assert.deepEqual(reopened[i]!.slice(0, retained[i]!.length), retained[i])
 })
 
-test('different journal partitions execute in different V8 groups behind one ingress and a lost group cannot close its peer', async t => {
-  const f = await fixture(t, {workers: 2}), layout = journalLayout(f.root, 2)
-  const names = new Map<number, string>()
-  for (let i = 0; names.size < 2; i++) {
-    const name = 'partition-' + i
-    names.set(layout(join(f.root, name + '.sqlite')).shard, name)
-  }
+test('one journal shard serves independent V8 groups and a lost group cannot close its peer', async t => {
+  const f = await fixture(t, {workers: 2, storageWorkers: 1})
   const workers = groupProcesses(t)
-  const firstConfig = await f.configuration(names.get(0)!), secondConfig = await f.configuration(names.get(1)!)
+  const firstConfig = await f.configuration('first'), secondConfig = await f.configuration('second')
   const first = f.pool.open('first', firstConfig), a = await client(first, firstConfig.token)
   const second = f.pool.open('second', secondConfig), b = await client(second, secondConfig.token)
   assert.equal(new URL(a.url).origin, new URL(b.url).origin)
   assert.ok(f.pool instanceof HostPool)
   const before = await f.pool.statistics()
   assert.equal(before.groups.filter(Boolean).length, 2)
+  assert.equal(before.storage.length, 1, 'The physical journal owner is independent of compute groups')
+  assert.equal(before.storage[0]!.stores, 2)
   assert.equal(workers.length, 2, 'The ingress owns two shared processes, not one process per machine')
   assert.equal((await b.response('/machine', undefined, firstConfig.token)).status, 401)
   const lost = assert.rejects(first.released, /group (exited|disconnected)/i)
@@ -491,7 +488,7 @@ test('port observations resume from their delivered cursor after the kernel slee
   await use.close()
 })
 
-test('a wake waits for the empty group to release its original storage workers before creating a replacement', async t => {
+test('a wake joins the empty compute group before replacing it while its journal owner stays independent', async t => {
   const workers = groupProcesses(t)
   const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
   t.after(() => {release.resolve()})

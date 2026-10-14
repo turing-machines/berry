@@ -13,6 +13,7 @@ export type StoreConnection = Readonly<{
   request(operation: Operation): Promise<Reply>
   close(): Promise<void>
 }>
+export type StorePool = Pick<FileStorePool, 'open'>
 
 // A physical worker is a failure domain, not a machine. Only one operation is
 // posted at a time; ready machines rotate after each acknowledged operation.
