@@ -590,7 +590,7 @@ export class HostComponents implements MachineComponents {
       }
       const environment = new Map(contributions.flatMap(({value}) => Object.entries(value.environment ?? {})))
       const held: Attachment = {secrets, manager, authority, scope, retainedBindings: new Map(),
-        channels: [new MachineConfiguration(machine, manager, this.#clock, configuration.limits, configuration.models)], views: [], providers: contributions.flatMap(({value}) => value.providers ?? []),
+        channels: [new MachineConfiguration(machine, manager, this.#clock, configuration.limits, configuration.models, configuration.capabilities)], views: [], providers: contributions.flatMap(({value}) => value.providers ?? []),
         unavailable: [], environment,
         activate: async (ids, signal) => {
           signal.throwIfAborted()

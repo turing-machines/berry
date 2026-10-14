@@ -1,9 +1,9 @@
+import {storageDirectory} from './fixtures/storage-directory.ts'
 import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import {AnthropicComponent} from '../components/anthropic/component.ts'
 import { after, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { stringify } from 'yaml'
@@ -27,25 +27,18 @@ const installedBase = {code, close: () => code.close(), bindings: [
   {id: 'word-count', version: '1', tool: new WordCount()},
   {id: 'text-report', version: '1', definition, step: report},
 ] as readonly Binding[]}
-const directories: string[] = []
-after(async () => {
-  await installedBase.close()
-  for (const directory of directories) rmSync(directory, {recursive: true, force: true})
-})
+after(()=>installedBase.close())
 
 const base = { capabilities: ['text-report', 'word-count'], entry: 'text-report', permissions: ['word-count'],
   limits: { calls: 4, steps: 8, concurrency: 2, timeout: 60_000 } }
 function fixture(t: TestContext) {
-  const directory = mkdtempSync(join(tmpdir(), 'berry-assembly-'))
-  // Per-test machine close hooks must finish their WAL checkpoints before the
-  // file-level owner reclaims these unique temporary directories.
-  directories.push(directory)
+  const lifetime = storageDirectory(t, 'berry-assembly-'), directory = lifetime.path
   const path = join(directory, 'machine.yaml'), state = join(directory, 'state.sqlite')
   const write = (data: unknown) => writeFileSync(path, stringify(data))
   const open = async (installed = installedBase.bindings, keys = {}, storage: string | MemoryStore = new MemoryStore()) => {
     const result = await openAssembly(storage, await buildAssembly(path), {bind: () => installed,
       activeProviders: () => [new OpenRouterComponent(), new AnthropicComponent()]}, keys, noNetwork, installedBase.code)
-    t.after(() => result.machine.close())
+    lifetime.own(result.machine)
     return result
   }
   const load = async (installed = installedBase.bindings) => {
@@ -53,7 +46,7 @@ function fixture(t: TestContext) {
     await machine.close()
     return assembly
   }
-  return { directory, path, state, write, load, open }
+  return { directory, path, state, write, load, open, own: lifetime.own }
 }
 async function records(path: string) {
   const db = new DatabaseSync(path, { readOnly: true })
@@ -78,7 +71,7 @@ test('two declarations use the same machine with different entries, permissions 
   f.write({ capabilities: ['echo'], entry: 'echo', permissions: [], limits: { calls: 0, steps: 1, concurrency: 1, timeout: 5000 } })
   const second = await f.load([...installedBase.bindings, echo])
   const reopened = await compose(f.state, second.bindings, second.limits.concurrency)
-  t.after(async () => await reopened.close())
+  f.own(reopened)
   checkAssembly(reopened, second)
   assert.equal(reopened.id, identity)
   assert.deepEqual(await reopened.outcome(reopened.inspect(id).outcome!), { status: 'completed', content: 'Words: 3' })
@@ -180,7 +173,7 @@ test('startup reuses recorded unfinished work without renewing limits and create
   assert.deepEqual(machine.inspect(id), original)
   await machine.close()
   const reopened = await compose(f.state, assembly.bindings, 2)
-  t.after(async () => await reopened.close())
+  f.own(reopened)
   assert.equal(await startAssembly(reopened, assembly, now + 2), id)
   await reopened.cancel(id)
   const next = (await startAssembly(reopened, assembly, now + 3))!
@@ -252,7 +245,7 @@ test('changed active targets and revoked grants refuse continuation without rewr
   f.write({ ...base, limits: { calls: 1, steps: 1, concurrency: 1, timeout: 1 } })
   const restored = await f.load()
   const continued = await compose(f.state, restored.bindings, restored.limits.concurrency)
-  t.after(async () => await continued.close())
+  f.own(continued)
   checkAssembly(continued, restored)
   assert.deepEqual(continued.inspect(id), original)
   assert.deepEqual(await continued.run(id), { status: 'completed', content: 'Words: 2' })
@@ -264,7 +257,7 @@ test('startup refuses an assembly that does not match the configured machine bef
   f.write(base)
   const original = await f.load()
   const machine = await compose(f.state, original.bindings, original.limits.concurrency)
-  t.after(async () => await machine.close())
+  f.own(machine)
   const changed = await f.load(installedBase.bindings.map(binding => binding.id === 'text-report' ? { ...binding, version: '2' } : binding))
   const revision = machine.revision
   await assert.rejects(async () => await startAssembly(machine, changed, Date.now()), /Assembly binding.*changed/)
@@ -279,7 +272,7 @@ test('startup follows its own continuation when another instance of the same exp
     step: () => ({ state: null, consume: [], calls: [], wait: true }), resume: ({ state }) => state }
   f.write({ capabilities: ['chat'], entry: 'chat', startup: true, permissions: [], limits: base.limits })
   const assembly = await f.load([chat]), machine = await compose(f.state, assembly.bindings, 1)
-  t.after(() => machine.close())
+  f.own(machine)
   const initial = (await startAssembly(machine, assembly, Date.now()))!
   await machine.cancel(initial)
   const limits = { calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 60000 }
@@ -309,7 +302,7 @@ test('desktop host Step replacement retires startup work without renewing it', a
   await first.close()
   const updated = await f.load([{ ...chat, version: '2' }])
   const machine = await compose(f.state, updated.bindings, 1)
-  t.after(async () => await machine.close())
+  f.own(machine)
   await assert.rejects(async () => await startAssembly(machine, updated, Date.now()), /Active binding/)
   const count = machine.executions.length
   assert.equal(await startAssembly(machine, updated, Date.now(), true), active)
@@ -365,7 +358,7 @@ test('selected code ports remain usable through the public machine API', async t
   const assembly = await f.load([binding])
   const control = (await Control.open((await History.open(new FileStore(f.state), () => 'port-test')), new Bindings(assembly.bindings), new SystemClock(), 2))
   const machine = new Machine(control)
-  t.after(async () => await machine.close())
+  f.own(machine)
   checkAssembly(machine, assembly)
   const id = await machine.start(assembly.entry!.target, undefined, assembly.entry!.permissions,
     { calls: 4, steps: 8, concurrency: 2, deadline: Date.now() + 60_000 })

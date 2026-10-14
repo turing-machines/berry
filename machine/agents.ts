@@ -445,7 +445,7 @@ export class Agents {
     return this.#machine.resume(id, this.#limits(), entry.permissions)
   }
 
-  #continuation(instanceId: string, executionId: string, preparation: string) {
+  #continuation(instanceId: string, executionId: string, preparation: string, resetState = false) {
     const machine = this.#machine, state = machine.state
     this.instance(instanceId)
     const previous = machine.inspect(executionId), initial = machine.inspect(instanceId)
@@ -469,7 +469,7 @@ export class Agents {
     if (!before || address(metadata(before.prepared)) !== address(metadata(after)))
       throw new Error('Conversation updates require the same package identity and public declarations')
     if (address(before.prepared.installation.composition) !== address(after.installation.composition)
-      && !machine.supportsSourceUpdate(target))
+      && !machine.supportsSourceUpdate(target, resetState))
       throw new Error('This implementation supports configuration changes for the same code only')
     if (!machine.hasTarget(target) || address(target.definition) !== address(previous.target.definition)
       || address(target.port ?? null) !== address(previous.target.port ?? null)) throw new Error('The selected conversation contract is incompatible')
@@ -482,9 +482,10 @@ export class Agents {
   // Explicitly update a selected preparation at a quiescent boundary. The
   // implementation owns compatibility of authored changes and retained state.
   // The original instance and every accepted execution remain in History.
-  reviewContinuation(instanceId: string, executionId: string, preparation: string, resetState = false) {
+  reviewContinuation(instanceId: string, executionId: string, preparation: string, resetState = false, input?: Json) {
     const machine = this.#machine, state = machine.state!
-    const selected = this.#continuation(instanceId, executionId, preparation)
+    if (input !== undefined && !resetState) throw new Error('Replacement input requires an explicitly fresh source continuation')
+    const selected = this.#continuation(instanceId, executionId, preparation, resetState)
     const current = this.#public().get(agentId(selected.origin.selection, selected.origin.agent))
     const defaults = machine.installations.find(item => item.root === current?.selection.preparation)
     // Source updates retain instance connections, while the installed agent
@@ -497,8 +498,8 @@ export class Agents {
       throw new Error('Select an available preparation of this same agent before updating the conversation')
     const conditions = ['selected.installations', 'installations', 'machine.components', 'machine.permissions']
       .map(namespace => ({namespace, version: state.version(namespace)}))
-    if (resetState && !machine.supportsSourceUpdate(selected.target)) throw new Error('This conversation does not support a fresh state update')
-    const request = {instanceId, executionId, preparation, ...(resetState ? {resetState: true as const} : {})}
+    if (resetState && !machine.supportsSourceUpdate(selected.target, true)) throw new Error('This conversation does not support a fresh state update')
+    const request = {instanceId, executionId, preparation, ...(resetState ? {resetState: true as const} : {}), ...(input === undefined ? {} : {input})}
     // A successful idle handoff records the old segment's closure. That closure
     // must not invalidate a retry of the same review; every accepted operand,
     // call and message is still compared, including input arriving meanwhile.
@@ -508,10 +509,10 @@ export class Agents {
       ...reviewUpdate({owner: 'execution', activation: 'continuation', machineId: machine.id, generation: machine.generation, conditions}, request, evidence)})
   }
 
-  async updateContinuation(instanceId: string, executionId: string, preparation: string, review: string, resetState = false) {
-    const selected = this.reviewContinuation(instanceId, executionId, preparation, resetState)
+  async updateContinuation(instanceId: string, executionId: string, preparation: string, review: string, resetState = false, input?: Json) {
+    const selected = this.reviewContinuation(instanceId, executionId, preparation, resetState, input)
     requireUpdateReview(review, selected)
-    return this.#machine.updateContinuation(executionId, selected.target, selected.permissions, selected.origin, this.#limits(), selected.update.conditions, resetState)
+    return this.#machine.updateContinuation(executionId, selected.target, selected.permissions, selected.origin, this.#limits(), selected.update.conditions, resetState, input)
   }
 
   async #settings(instanceId: string) {

@@ -16,6 +16,9 @@ const files = selectTests(process.cwd(), selected)
 await guardWorkload()
 const maximumWorkers = JSON.parse(readFileSync(new URL('../evals/host/limits.json', import.meta.url), 'utf8')).cpu.maximumWorkers as number
 const environment = {...process.env}
+// This invocation already captured its shard and passes it to Node explicitly.
+// Nested test/qualification fixtures own their own complete selections.
+delete environment.BERRY_TEST_SHARD
 // Reuse Node's compilation across test workers and CLI children, never test
 // results. The invocation owns only its temporary cache; coverage stays uncached.
 if (environment.NODE_V8_COVERAGE || selected.includes('--experimental-test-coverage')
@@ -27,7 +30,7 @@ if (cache) environment.NODE_COMPILE_CACHE = cache
 // TAP retains exitCode/signal for a file-level process failure. The default
 // summary can reduce a native crash to the unactionable string "test failed".
 try {
-  const result = await runTests(['--test', '--test-reporter=tap', `--test-concurrency=${Math.max(1, Math.min(maximumWorkers, Number(process.env.BERRY_WORKLOAD_WORKERS ?? maximumWorkers), availableParallelism() - 1))}`,
+  const result = await runTests(['--test', `--test-concurrency=${Math.max(1, Math.min(maximumWorkers, Number(process.env.BERRY_WORKLOAD_WORKERS ?? maximumWorkers), availableParallelism() - 1))}`,
     ...(shard ? [`--test-shard=${shard}`] : []),
     ...files], environment)
   process.exitCode = result.code ?? 1

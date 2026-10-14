@@ -68,7 +68,9 @@ configuration, dependency, toolchain and build-environment inputs. A cache hit
 verifies its successful output log. TypeScript's actual project graph supplies
 source and type dependencies, including newly imported directories and compiler
 options. A change outside a project does not repeat that typecheck. Architecture
-conservatively covers all three compiler projects and its explicit asset checks. This is
+shares its checked source inventory with the cache, including desktop/catalog
+JavaScript, compiler configurations, canonical desktop sources and assets. Test-only
+edits still invalidate their typecheck, while retaining the unchanged architecture result. This is
 stage-level reuse, not automatic test-impact analysis: affected test files/suites
 remain an explicit reviewed selection. Selected behavioral tests always execute;
 their timing, external processes and host capabilities are not cached as pure builds.
@@ -91,6 +93,17 @@ and is removed on exit; an explicit `NODE_COMPILE_CACHE` remains caller-owned.
 `NODE_DISABLE_COMPILE_CACHE=1` disables it. V8 coverage runs disable compilation
 caching automatically, preserving coverage precision. Worker and host resource
 limits are unchanged.
+
+Tests print a compact failure/summary preview by default. Node's native TAP
+reporter still supplies failure details, worker exit codes, signals, diagnostics
+and coverage. The original unfiltered TAP is retained as `tests.tap` beside
+`run.json` and the diagnostic logs, under the directory printed by the command.
+The preview drains continuously and displays at most 32 KiB; truncation is explicit
+and the actual final exit status and retained TAP path are always printed.
+`BERRY_TEST_OUTPUT=tap npm test -- <files>` streams the full TAP to the console
+for an intentional detailed investigation. This changes presentation only:
+test selection, execution, failure status and bounded evidence retention remain
+owned by the same invocation. `run.json.console` records displayed byte counts.
 
 `resume` creates a new attempt and retains the original report. It verifies the
 frozen source, toolchain/dependency locks, packaged artifact and completed trial

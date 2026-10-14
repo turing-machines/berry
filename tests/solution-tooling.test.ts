@@ -50,6 +50,7 @@ export default class Solution extends Component {
           return {quantities: {jobs: receipt.units}, evidence: receipt};
         }},
       execute: async (input, call) => {
+        await operation.ready();
         const selected = operation.list().find(tool => tool.name === 'helper/process');
         return operation.resolve(selected.selection, selected.definition).execute(input, call);
       }

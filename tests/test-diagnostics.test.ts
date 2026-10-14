@@ -9,8 +9,14 @@ import {parseLog, type LogRecord} from '../utils/log.ts'
 import {Diagnostics, collectLogs} from '../evals/diagnostics.ts'
 import {Evidence, EvidenceReader} from '../evals/evidence.ts'
 import {collectDesktopEvidence} from '../evals/drivers/desktop.ts'
+import report from '../scripts/test-reporter.ts'
+import type {TestEvent} from 'node:test/reporters'
 
 const muted = () => new Writable({write(_chunk, _encoding, done) {done()}})
+const captured = () => {
+  let text = ''
+  return {stream: new Writable({write(chunk, _encoding, done) {text += chunk.toString(); done()}}), text: () => text}
+}
 
 test('ordinary test invocations retain debug Control/History logs, TAP, failures and distinct worker ownership', async t => {
   const root = await mkdtemp(join(tmpdir(), 'berry-test-diagnostics-'))
@@ -19,15 +25,21 @@ test('ordinary test invocations retain debug Control/History logs, TAP, failures
   for (const mode of ['pass', 'fail']) {
     const environment: NodeJS.ProcessEnv = {...process.env, BERRY_TEST_LOG_ROOT: root, BERRY_DIAGNOSTIC_WITNESS: mode}
     delete environment.BERRY_LOG
-    const result = await runTests(['--test', '--test-reporter=tap', 'tests/fixtures/test-diagnostics.ts'], environment, {stdout: muted(), stderr: muted()})
+    const console = captured()
+    const result = await runTests(['--test', 'tests/fixtures/test-diagnostics.ts'], environment, {stdout: muted(), stderr: console.stream})
     directories.push(result.directory)
     assert.equal(result.code, mode === 'fail' ? 1 : 0)
     const report = JSON.parse(await readFile(join(result.directory, 'run.json'), 'utf8'))
     assert.equal(report.status, mode); assert.equal(report.level, 'debug')
     assert.equal(report.stdout.complete, true); assert.equal(report.stderr.complete, true)
+    assert.equal(report.console.mode, 'compact')
+    assert.equal(report.console.stdoutBytes, 0)
+    assert.match(console.text(), /Test result: (PASS|FAIL)/)
+    assert.match(console.text(), /tests.tap/)
     const tap = await readFile(join(result.directory, 'tests.tap'), 'utf8')
     assert.match(tap, /retained diagnostic witness/)
-    if (mode === 'fail') assert.match(tap, /Deliberate assertion failure/)
+    if (mode === 'fail') {assert.match(tap, /Deliberate assertion failure/); assert.match(console.text(), /Deliberate assertion failure/)}
+    else assert.ok(!console.text().includes('retained diagnostic witness'), 'Successful test bodies remain in TAP without repeating in the preview')
     const files = (await readdir(result.directory)).filter(name => name.endsWith('.jsonl'))
     assert.equal(files.length, 1)
     const text = await readFile(join(result.directory, files[0]!), 'utf8')
@@ -39,6 +51,47 @@ test('ordinary test invocations retain debug Control/History logs, TAP, failures
     assert.equal(new Set(rows.map(record => record.attributes.runId)).size, 1)
   }
   assert.notEqual(...directories as [string, string])
+})
+
+test('full TAP console output remains explicit and compact output retains native worker failure fields', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-test-output-'))
+  t.after(() => rm(root, {recursive: true, force: true}))
+  const stdout = captured()
+  const result = await runTests(['--test', 'tests/fixtures/test-diagnostics.ts'],
+    {...process.env, BERRY_TEST_OUTPUT: 'tap', BERRY_TEST_LOG_ROOT: root, BERRY_DIAGNOSTIC_WITNESS: 'pass'},
+    {stdout: stdout.stream, stderr: muted()})
+  assert.equal(result.code, 0)
+  assert.equal(stdout.text(), await readFile(join(result.directory, 'tests.tap'), 'utf8'))
+  assert.match(stdout.text(), /retained diagnostic witness/)
+  const error = Object.assign(new Error('test failed'), {cause: new Error('worker exited'), failureType: 'testCodeFailure', code: 'ERR_TEST_FAILURE', exitCode: null, signal: 'SIGSEGV'})
+  const failure: Extract<TestEvent, {type: 'test:fail'}> = {type: 'test:fail', data: {name: 'worker failure', nesting: 0, testNumber: 1,
+    details: {duration_ms: 1, error}, file: 'fixture.test.ts', line: 1, column: 1}}
+  async function* events(): AsyncGenerator<TestEvent> {
+    yield failure
+  }
+  let text = ''
+  for await (const chunk of report(events())) text += chunk
+  assert.match(text, /signal: 'SIGSEGV'/)
+  assert.match(text, /exitCode: ~|exitCode: null/)
+})
+
+test('a bounded console preview still drains and retains late failures and reports the actual failed exit', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-test-preview-'))
+  t.after(() => rm(root, {recursive: true, force: true}))
+  const fixture = join(root, 'noisy.test.mjs')
+  await writeFile(fixture, "import {test} from 'node:test'; test('late failure', () => {process.stderr.write('diagnostic '.repeat(5000)); throw new Error('Original late failure')})")
+  const console = captured()
+  const result = await runTests(['--test', fixture], {...process.env, BERRY_TEST_LOG_ROOT: root, BERRY_TEST_OUTPUT: 'compact'},
+    {stdout: muted(), stderr: console.stream})
+  assert.equal(result.code, 1)
+  const receipt = JSON.parse(await readFile(join(result.directory, 'run.json'), 'utf8'))
+  assert.equal(receipt.console.truncated, true)
+  assert.equal(receipt.console.stderrBytes, 32 * 1024)
+  assert.equal(receipt.stdout.complete, true); assert.equal(receipt.stderr.complete, true)
+  assert.match(console.text(), /Test preview truncated/)
+  assert.match(console.text(), /Test result: FAIL; exit=1/)
+  assert.match(await readFile(join(result.directory, 'tests.tap'), 'utf8'), /Original late failure/)
+  assert.ok(console.text().length < 34000)
 })
 
 test('explicit thresholds filter records and closed diagnostics retain original rotation/crash evidence', async t => {

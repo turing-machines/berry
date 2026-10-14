@@ -393,9 +393,10 @@ export class Api {
     if (typeof value.executionId !== 'string') throw new Error('Invalid continuation receipt')
     return value.executionId
   }
-  async reviewConversationUpdate(instanceId: string, executionId: string, preparation: string, signal: AbortSignal): Promise<ConversationUpdate> {
+  async reviewConversationUpdate(instanceId: string, executionId: string, preparation: string, signal: AbortSignal,
+    replacement: Readonly<{resetState?: true; input?: Json}> = {}): Promise<ConversationUpdate> {
     return await this.#json(`/instances/${encodeURIComponent(instanceId)}/update`, signal,
-      {executionId, preparation, dryRun: true}) as ConversationUpdate
+      {executionId, preparation, ...replacement, dryRun: true}) as ConversationUpdate
   }
   async conversationSettings(instanceId: string, signal: AbortSignal): Promise<ConversationSettings> {
     return await this.#json(`/instances/${encodeURIComponent(instanceId)}/settings`, signal) as ConversationSettings
@@ -407,7 +408,8 @@ export class Api {
   }
   async applyConversationUpdate(proposal: ConversationUpdate, signal: AbortSignal): Promise<string> {
     const value = await this.#json(`/instances/${encodeURIComponent(proposal.instanceId)}/update`, signal,
-      {executionId: proposal.executionId, preparation: proposal.preparation, review: proposal.review}) as {executionId: string}
+      {executionId: proposal.executionId, preparation: proposal.preparation, review: proposal.review,
+        ...(proposal.resetState ? {resetState: true} : {}), ...(proposal.input === undefined ? {} : {input: proposal.input})}) as {executionId: string}
     return value.executionId
   }
   async read(id: string, after: number, signal: AbortSignal): Promise<Page> {

@@ -49,7 +49,6 @@ for (const captured of [false, true]) test(captured
   ? 'captured developers retain exact delegation through supplier activation, loss and revocation'
   : 'missing constructor inputs cannot be inferred from current supplier availability', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-binding-upgrade-'))
-  t.after(() => rm(directory, {recursive: true, force: true}))
   const store = join(directory, 'machine.sqlite'), ceiling = ['base.read', 'future.read', ...developmentNames]
   const base = tool('base.read'), future = tool('future.read')
   let machine = await compose(store, async machine => {
@@ -58,7 +57,7 @@ for (const captured of [false, true]) test(captured
     return [base, ...owner.bindings]
   }, 2,
   {load: compositionLoader(catalog, ceiling, runtime)})
-  t.after(() => machine.close())
+  t.after(async () => {await machine.close(); await rm(directory, {recursive: true, force: true})})
   await new MachinePermissions(machine.state!).initialize(ceiling)
   const content = await machine.admit(child)
   const original = await machine.prepare(developer, ["machine.package.prepare"])
@@ -151,11 +150,10 @@ test('an exact call cannot fall back or grant itself authority, while a current 
 
 test('withdrawal preserves each accepted missing Tool version without selecting another preparation version', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-missing-binding-versions-')), store = join(directory, 'history.sqlite')
-  t.after(() => rm(directory, {recursive: true, force: true}))
   const source = buildComposition([{path: 'use.md', content: '---\nname: use\ndescription: Optional supplier\nlanguage: javascript\ntools: [supplier]\n---\nexport default async (input, tools) => input ? tools.supplier({}) : "available branch"'}], 'use', [], ['supplier'])
   const load = compositionLoader(catalog, ['supplier'], runtime)
   let machine = await compose(store, [tool('supplier', '1')], 1, {load})
-  t.after(() => machine.close())
+  t.after(async () => {await machine.close(); await rm(directory, {recursive: true, force: true})})
   const first = await machine.prepare(source, ['supplier'])
   await machine.close()
   machine = await compose(store, [tool('supplier', '2')], 1, {load})
