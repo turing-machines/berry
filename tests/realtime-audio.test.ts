@@ -50,7 +50,11 @@ test('service terminal evidence survives stop, retry and reopening without repla
     await services.close()
     const reopenedHistory = await History.open(new MemoryStore(await Array.fromAsync(store.read())), () => 'unused')
     const reopened = new Services(new State(reopenedHistory), [driver])
-    try {assert.deepEqual((await reopened.list())[0], stopped); assert.equal(starts, 1)}
+    try {
+      assert.deepEqual(await reopened.record(stopped.id), stopped, 'Inspection does not rewrite retained terminal evidence')
+      assert.deepEqual((await reopened.list())[0], {...stopped, incarnation: 0})
+      assert.equal(starts, 1)
+    }
     finally {await reopened.close(); await reopenedHistory.close()}
   } finally {await services.close(); await history.close()}
 })
