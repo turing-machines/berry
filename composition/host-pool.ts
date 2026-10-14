@@ -224,7 +224,7 @@ export class HostPool {
   #closing: Promise<void> | undefined
   #timer: ReturnType<typeof setTimeout> | undefined
   #deadline = Infinity
-  #sweeping = false
+  readonly #maintenance = new Map<number, Promise<void>>()
 
   constructor(root: string, codeWorkers: number, codeQueue: number, log = Logger.silent(), storageWorkers = 1, idleMs = 0) {
     if (![codeWorkers, storageWorkers, codeQueue].every(value => Number.isSafeInteger(value) && value > 0))
@@ -317,7 +317,7 @@ export class HostPool {
     return record.opening ??= this.#activate(record).catch(error => {
       if (!record.active) this.#finish(record, [{status: 'rejected', reason: error}, {status: 'fulfilled', value: undefined}])
       throw error
-    }).finally(() => {record.opening = undefined})
+    }).finally(() => {record.opening = undefined; this.#arm(record)})
   }
 
   async #activate(record: Record): Promise<Activation> {
@@ -413,15 +413,17 @@ export class HostPool {
     return transition
   }
 
+  #due(record: Record, now: number): number {
+    if (record.stopping || record.transition || record.opening) return Infinity
+    if (!record.active && record.wakeAt !== undefined) return now + record.wakeAt - Date.now()
+    if (this.#idleMs && record.active?.ready && !record.requests) return record.lastUsed + this.#idleMs
+    return Infinity
+  }
+
   #arm(changed?: Record): void {
-    if (this.#closing || this.#sweeping) return
+    if (this.#closing) return
     const now = performance.now()
-    const due = (record: Record) => {
-      if (record.stopping || record.transition) return Infinity
-      if (!record.active && !record.opening && record.wakeAt !== undefined) return now + record.wakeAt - Date.now()
-      if (this.#idleMs && record.active?.ready && !record.requests) return record.lastUsed + this.#idleMs
-      return Infinity
-    }
+    const due = (record: Record) => this.#maintenance.has(record.index) ? Infinity : this.#due(record, now)
     let deadline = changed ? due(changed) : Infinity
     if (!changed) for (const record of this.#records.values()) deadline = Math.min(deadline, due(record))
     if (!Number.isFinite(deadline)) return
@@ -429,16 +431,36 @@ export class HostPool {
     if (deadline >= this.#deadline) return
     clearTimeout(this.#timer); this.#deadline = deadline
     this.#timer = setTimeout(() => {
-      this.#timer = undefined; this.#deadline = Infinity; this.#sweeping = true
-      void (async () => {
-        for (const record of this.#records.values()) {
-          if (this.#closing) break
-          try {
-            if (!record.active && !record.opening && record.wakeAt !== undefined && record.wakeAt <= Date.now()) await this.#wake(record)
-            else if (this.#idleMs && record.active?.ready && record.lastUsed + this.#idleMs <= performance.now()) await this.reclaim(record.id)
-          } catch (error) {this.#log.emit('warn', 'host.residency-failed', {...logError(error), targetId: record.id})}
-        }
-      })().finally(() => {this.#sweeping = false; this.#arm()})
+      this.#timer = undefined; this.#deadline = Infinity
+      // One automatic transition per existing process group. A slow storage
+      // release cannot hold another group's due work, and a wake storm never
+      // starts a second maintenance task in the same scheduling domain.
+      const due = new Map<number, Record[]>(), now = performance.now()
+      for (const record of this.#records.values()) {
+        if (this.#maintenance.has(record.index) || this.#due(record, now) > now) continue
+        const queue = due.get(record.index) ?? []
+        queue.push(record); due.set(record.index, queue)
+      }
+      for (const [index, records] of due) {
+        const task = Promise.resolve().then(async () => {
+          for (const record of records) {
+            if (this.#closing) break
+            const now = performance.now()
+            if (this.#due(record, now) > now) continue
+            try {
+              if (!record.active) await this.#wake(record)
+              else await this.reclaim(record.id)
+            } catch (error) {
+              this.#log.emit('warn', 'host.residency-failed', {...logError(error), targetId: record.id})
+            }
+          }
+        }).finally(() => {
+          if (this.#maintenance.get(index) === task) this.#maintenance.delete(index)
+          this.#arm()
+        })
+        this.#maintenance.set(index, task)
+      }
+      this.#arm()
     }, Math.max(1, deadline - now))
     this.#timer.unref()
   }
@@ -517,7 +539,7 @@ export class HostPool {
   close(): Promise<void> {
     return this.#closing ??= (async () => {
       clearTimeout(this.#timer)
-      const results = await Promise.allSettled([...this.#records.values()].map(record => record.use.close()))
+      const results = await Promise.allSettled([...this.#records.values()].map(record => record.use.close()).concat([...this.#maintenance.values()]))
       const groups = await Promise.allSettled([...this.#retiring.filter((value): value is Promise<void> => !!value),
         ...this.#groups.flatMap(group => group ? [group.close()] : [])])
       this.#agent.destroy()

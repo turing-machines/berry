@@ -18,7 +18,7 @@ import {journalLayout} from '../adapters/stores/layout.ts'
 import {request as rawRequest} from 'node:http'
 import {readFile} from 'node:fs/promises'
 
-function groupProcesses(t: TestContext, observe?: (message: any) => void): ChildProcess[] {
+function groupProcesses(t: TestContext, observe?: (message: any, worker: ChildProcess) => void): ChildProcess[] {
   const groups: ChildProcess[] = []
   // Node installs send on each IPC-enabled child after spawning; it is not a
   // prototype method. Observe the original transport after that installation.
@@ -30,7 +30,7 @@ function groupProcesses(t: TestContext, observe?: (message: any) => void): Child
       const send = this.send
       t.mock.method(this, 'send', function(this: ChildProcess, ...args: Parameters<ChildProcess['send']>) {
         if ((args[0] as {kind?: string})?.kind === 'configure') groups.push(this)
-        observe?.(args[0])
+        observe?.(args[0], this)
         return send.apply(this, args)
       })
     }
@@ -520,4 +520,54 @@ test('a retained schedule wakes its sleeping kernel without an incoming request 
   assert.equal(await f.pool.reclaim('scheduled'), true)
   const restored = (await c.request('/resources/schedules')).items.find((item: any) => item.id === schedule.id)
   assert.equal(restored.runs, 1); assert.equal(restored.executionId, occurrence.executionId)
+})
+
+test('a blocked automatic transition cannot hold the due work of an independent process group', async t => {
+  const memberships = new Map<string, ChildProcess>()
+  const workers = groupProcesses(t, (message, worker) => {if (message.kind === 'open') memberships.set(message.id, worker)})
+  const f = await fixture(t, {workers: 2, idleMs: 1000})
+  assert.ok(f.pool instanceof HostPool)
+  const layout = journalLayout(f.root, 2), first = await f.configuration('independent-first')
+  let second = await f.configuration('independent-second')
+  for (let i = 0; layout(first.components.state).shard % 2 === layout(second.components.state).shard % 2; i++) {
+    assert.ok(i < 100, 'The fixture must select distinct storage groups')
+    second = await f.configuration('independent-second-' + i)
+  }
+  let third = await f.configuration('same-group')
+  for (let i = 0; layout(first.components.state).shard % 2 !== layout(third.components.state).shard % 2; i++) {
+    assert.ok(i < 100, 'The third fixture must share the first storage group')
+    third = await f.configuration('same-group-' + i)
+  }
+  const uses = [f.pool.open('independent-first', first), f.pool.open('independent-second', second), f.pool.open('same-group', third)]
+  await Promise.all(uses.map(use => use.ready))
+  assert.equal(workers.length, 2)
+  const entered = Promise.withResolvers<void>(), independent = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  const next = Promise.withResolvers<void>(), blocked = memberships.get('independent-first')!
+  assert.strictEqual(memberships.get('same-group'), blocked)
+  let blockedRequests = 0
+  for (const worker of workers) {
+    const send = worker.send.bind(worker)
+    t.mock.method(worker, 'send', (...args: Parameters<ChildProcess['send']>) => {
+      if ((args[0] as {kind?: string})?.kind === 'reclaim') {
+        if (worker === blocked) {
+          if (++blockedRequests === 1) {
+            entered.resolve()
+            void release.promise.then(() => send(...args))
+            return true
+          }
+          next.resolve()
+        }
+        if (worker !== blocked) independent.resolve()
+      }
+      return send(...args)
+    })
+  }
+  const deadline = delay(5000, undefined, {signal: t.signal}).then(() => {throw new Error('Independent residency work waited for the blocked group')})
+  try {
+    await Promise.race([entered.promise, deadline])
+    await Promise.race([independent.promise, deadline])
+    assert.equal(blockedRequests, 1, 'A group admits only one automatic transition while its previous one is pending')
+    assert.equal(workers.length, 2, 'Maintenance reuses the existing process groups')
+  } finally {release.resolve()}
+  await Promise.race([next.promise, deadline])
 })
