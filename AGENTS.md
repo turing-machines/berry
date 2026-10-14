@@ -40,6 +40,10 @@ Choose the narrowest boundary that proves the changed behavior. Stabilize source
 and fixtures before the final qualification. A scoped pass is not a full-platform
 pass. Preserve original failed attempts and report their limits honestly.
 
+Before performance claims, inspect `npm run dev:time -- --session current` and
+[development timing](evals/DEVELOPMENT_TIME.md). Keep overlapping wall time and
+unattributed intervals explicit; missing timing is not evidence of model latency.
+
 | Need | Command |
 | --- | --- |
 | Inspect planned checks without execution | `npm run check -- --plan --suite <suite.json>` |

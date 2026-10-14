@@ -63,8 +63,9 @@ try {
       installed = await new HostComponents({ workspace: workspace ?? process.cwd(), state, ...hostConfiguration(process.env),
         ...(account ? {hostedAccount: account, accountModelsAvailable: modelsAvailable} : {}),
         credentialEnvironment: credentialEnvironment(process.env),
-        environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8',
-          ...Object.fromEntries(['SystemRoot', 'TEMP', 'TMP', 'PATHEXT'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : [])) } }, undefined, undefined, undefined, undefined, undefined, log).open()
+        environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: process.platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8',
+          LC_ALL: process.platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8',
+          ...Object.fromEntries(['SystemRoot', 'TEMP', 'TMP', 'TMPDIR', 'PATHEXT'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : [])) } }, undefined, undefined, undefined, undefined, undefined, log).open()
       phase = 'assembly'
       const initialized = Promise.withResolvers<void>()
       void initialized.promise.catch(() => {})

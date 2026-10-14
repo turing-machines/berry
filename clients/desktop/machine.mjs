@@ -3,7 +3,7 @@ import { readFile, mkdir, writeFile, link, unlink } from 'node:fs/promises'
 import { join, delimiter } from 'node:path'
 import { randomUUID } from 'node:crypto'
 
-const environmentKeys = ['PATH', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT', 'LANG', 'LC_ALL']
+const environmentKeys = ['PATH', 'SystemRoot', 'TEMP', 'TMP', 'TMPDIR', 'PATHEXT', 'LANG', 'LC_ALL', 'LC_CTYPE']
 // Host configuration reaches only the backend. It is never added to the
 // persistent environment inherited by authored programs.
 export const backendEnvironmentKeys = Object.freeze(['BERRY_SERVER_PORT', 'BERRY_HOST_CONFIG', 'BERRY_MACHINE_CONFIG', 'BERRY_BUDGET_USD', 'BERRY_LOG',

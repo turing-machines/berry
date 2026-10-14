@@ -5,6 +5,7 @@ import {mkdir, mkdtemp, readFile, rename, rm, writeFile} from 'node:fs/promises'
 import {dirname, isAbsolute, join, relative, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {lease} from '../evals/lease.ts'
+import {beginTiming} from '../evals/timing.ts'
 
 const ownSource = fileURLToPath(import.meta.url)
 export const hash = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex')
@@ -93,6 +94,16 @@ async function restoreOutputs(root: string, previous: {root: string; paths: stri
 // A new capture restores those bytes instead of invoking the compiler/packager.
 // Edited existing outputs rebuild. Failed work never certifies a new result.
 export async function cachedBuild(options: {name: string; root?: string; inputs: () => string;
+  outputs: () => readonly string[]; build: () => void | Promise<void>}): Promise<{reused: boolean; elapsedMs: number; input: string; output: string; restoredFrom?: string}> {
+  const timing = beginTiming(options.name.startsWith('check-') ? 'check' : 'build', options.name)
+  try {
+    const result = await buildStage(options)
+    timing.finish('pass', {cached: result.reused, input: result.input, output: result.output})
+    return result
+  } finally {timing.finish('error')}
+}
+
+async function buildStage(options: {name: string; root?: string; inputs: () => string;
   outputs: () => readonly string[]; build: () => void | Promise<void>}): Promise<{reused: boolean; elapsedMs: number; input: string; output: string; restoredFrom?: string}> {
   const root = resolve(options.root ?? process.cwd()), cache = buildCacheDirectory(root)
   if (!/^[a-z0-9-]+$/.test(options.name)) throw new Error('Invalid build stage')

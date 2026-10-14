@@ -17,7 +17,7 @@ function helper(platform: 'linux' | 'win32') {
   return {runtime, worker: fileURLToPath(new URL('./host-worker.ts', import.meta.url))}
 }
 const hostEnvironment = () => Object.fromEntries(Object.entries(process.env).filter(([name, value]) => value !== undefined
-  && ['PATH', 'SYSTEMROOT', 'TEMP', 'TMP', 'LANG', 'HOME', 'USERPROFILE', 'USERNAME', 'APPDATA', 'LOCALAPPDATA', 'PROGRAMFILES'].includes(name.toUpperCase()))) as Record<string, string>
+  && ['PATH', 'SYSTEMROOT', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'HOME', 'USERPROFILE', 'USERNAME', 'APPDATA', 'LOCALAPPDATA', 'PROGRAMFILES'].includes(name.toUpperCase()))) as Record<string, string>
 
 async function observe(command: string, args: string[], signal: AbortSignal): Promise<string> {
   const {stdout} = await execute(command, args, {env: hostEnvironment(), windowsHide: true, timeout: 10000, maxBuffer: 65536, signal, encoding: 'buffer'})

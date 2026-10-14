@@ -49,7 +49,7 @@ export class WebRTCAudioConnection implements RealtimeAudioConnection {
     this.#child = fork(fileURLToPath(new URL('./worker.ts', import.meta.url)), [], {
       execArgv: [], serialization: 'advanced', stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true,
       // Native media has no ambient provider credentials or authoring workspace.
-      env: Object.fromEntries(['SystemRoot', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP'].flatMap(name => process.env[name] ? [[name, process.env[name]!]] : [])),
+      env: Object.fromEntries(['SystemRoot', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'TMPDIR'].flatMap(name => process.env[name] ? [[name, process.env[name]!]] : [])),
     })
     void this.done.catch(() => {})
     this.#child.on('message', value => this.#message(value as WorkerOutput))

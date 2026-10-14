@@ -2,6 +2,11 @@
 
 ## Daily workflow
 
+Development timing is captured automatically by check/build stages, tests and
+qualification steps. Use `npm run dev:time -- --session current` for a session
+report and a standard Perfetto timeline. See [development timing](DEVELOPMENT_TIME.md)
+for historical receipts, native Codex transport capture and accounting limits.
+
 Use maintained commands and case files. Keep executable automation in `evals/`
 or `scripts/`; task artifact directories hold results, logs and captured source.
 The [industry review and process decisions](RESEARCH.md) explain the current
