@@ -6,6 +6,7 @@ import {setTimeout as delay} from 'node:timers/promises'
 import {promisify} from 'node:util'
 import {readDesktopProcess} from '../clients/desktop/lifetime.ts'
 import {macPath, updateMacDesktop} from './desktop-macos-update.ts'
+import {observeMacProcesses} from '../components/computer/process-observation.ts'
 
 const execute = promisify(execFile)
 const sessionKeys = ['PATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'DOCKER_TLS_VERIFY', 'DOCKER_CERT_PATH'] as const
@@ -49,23 +50,7 @@ async function launchEnvironment(): Promise<Record<string, string>> {
   return macLaunchEnvironment(userInfo(), session, stdout.trim())
 }
 
-export function macProcessTable(output: string): ReadonlyMap<number, string> {
-  if (output.length > 8 * 1024 * 1024) throw new Error('macOS process observation exceeds its bound')
-  const result = new Map<number, string>()
-  for (const line of output.split('\n')) {
-    if (!line.trim()) continue
-    const value = /^\s*([1-9]\d*)\s+(.+)$/.exec(line)
-    if (!value || !Number.isSafeInteger(Number(value[1]))) throw new Error('Invalid macOS process observation')
-    result.set(Number(value[1]), value[2]!)
-  }
-  return result
-}
-
-async function processes() {
-  const {stdout} = await execute('/bin/ps', ['-ww', '-axo', 'pid=,comm='], {encoding: 'utf8', timeout: 3000,
-    maxBuffer: 8 * 1024 * 1024, env: {PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LC_ALL: 'C'}})
-  return macProcessTable(stdout)
-}
+const observer = (app: string) => join(app, `Contents/Resources/runtime/host/components/computer/runtime/darwin-${process.arch}/process-observation`)
 
 function endpoint(profile: string): {pid: number; url: string; token: string; machineId: string} | undefined {
   const file = join(profile, 'machine/connection.json')
@@ -112,8 +97,11 @@ export async function macDesktop(args: readonly string[]): Promise<void> {
   }
   const executable = join(destination, 'Contents/MacOS/Berry'), node = join(destination, 'Contents/Resources/runtime/node/bin/node')
   const profileArguments = options.profile ? [`--user-data-dir=${profile}`] : []
-  const stop = async () => {
-    const record = await readDesktopProcess(join(profile, 'desktop-process.json')), table = await processes(), saved = endpoint(profile)
+  const stop = async (staged: string) => {
+    const probe = observer(staged)
+    const record = await readDesktopProcess(join(profile, 'desktop-process.json')), table = await observeMacProcesses(probe), saved = endpoint(profile)
+    if (record && table.has(record.pid) && table.get(record.pid) !== record.executable)
+      throw new Error('The recorded shell process path is unavailable or belongs to another process; no replacement was performed')
     const incumbent = record && table.get(record.pid) === record.executable ? record : undefined
     if (incumbent && incumbent.executable !== realpathSync(executable)) throw new Error('This profile belongs to another running Berry installation')
     const shells = [...table].filter(([, path]) => path === executable)
@@ -124,8 +112,8 @@ export async function macDesktop(args: readonly string[]): Promise<void> {
     const result = spawnSync(executable, [...profileArguments, '--berry-quit'], {env: environment, stdio: 'ignore', timeout: 15000})
     if (result.error || result.status !== 0) throw new Error('The installed Berry did not accept its bounded Quit request')
     await until(30000, async () => {
-      const current = await processes()
-      return current.get(incumbent.pid) !== incumbent.executable && (!saved || current.get(saved.pid) !== node) ? true : undefined
+      const current = await observeMacProcesses(probe)
+      return !current.has(incumbent.pid) && (!saved || !current.has(saved.pid)) ? true : undefined
     }, 'The original Berry shell or owned runtime has not confirmed exit; no replacement was performed')
   }
   const restart = async (candidate: string) => {
@@ -137,7 +125,7 @@ export async function macDesktop(args: readonly string[]): Promise<void> {
     return until(60000, async () => {
       const record = await readDesktopProcess(join(profile, 'desktop-process.json')), saved = endpoint(profile)
       if (!record || record.executable !== realpathSync(executable) || record.artifactId !== artifactId || !saved) return
-      const table = await processes()
+      const table = await observeMacProcesses(observer(destination))
       if (table.get(record.pid) !== record.executable || table.get(saved.pid) !== node) return
       try {
         const response = await fetch(saved.url + '/machine', {headers: {authorization: 'Bearer ' + saved.token}, signal: AbortSignal.timeout(2000)})

@@ -35,7 +35,7 @@ npm --prefix clients/desktop ci --no-audit --no-fund
 ```
 
 `native:prepare` repairs the pinned node-pty macOS helper's executable bit and
-compiles the AVFoundation helper. It never runs shell startup files, installs a
+compiles the AVFoundation and native process-observation helpers. It never runs shell startup files, installs a
 global compiler, opens the microphone or changes the user's Berry History. Run it
 again after a fresh dependency installation. Runtime startup never compiles a
 helper or installs missing software. Missing native inputs remain explicit errors.
@@ -60,7 +60,8 @@ Keychain access, Finder URL dispatch and sleep/wake require separate native tria
 The installation witness uses a separate application copy and private profile.
 It runs the canonical installer twice, including replacement of its own running
 shell/backend, compares the retained History prefix and machine identity, and
-confirms the new shell's native signature identity. These prepared trials have
+confirms the new shell's native signature identity. Its destination and profile
+contain Unicode, spaces and a literal escaped-looking name. These prepared trials have
 not run in the current Linux environment. They do not use `/Applications` or the
 ordinary user profile, and do not prove physical-device or Keychain behavior.
 
@@ -103,13 +104,25 @@ diagnosis; this path has not been accepted on macOS yet. Normal restarts use the
 native account and selected launchd GUI-session variables rather than inheriting
 npm/provider/preload settings.
 
+Installation observes executable paths with the signed candidate's bounded
+`libproc` helper. Darwin `ps` passes command paths through
+`strvis(VIS_NOSLASH)`; its human-readable output cannot establish exact paths for
+Unicode/control bytes and literal escaped-looking spellings. The helper sends
+raw NUL-framed path bytes. Its reader validates UTF-8, framing, PID uniqueness and
+bounds without lowercasing, Unicode normalization or unescaping. An unavailable
+path retains its PID as unknown; it cannot confirm owner exit. The helper never
+signals processes or supplies cryptographic executable identity. The installer
+uses the verified staged helper before replacement and the installed helper
+after replacement. Both helpers are built before signing; startup never compiles
+them. Swift compiler and selected macOS SDK identity participate in build reuse.
+
 ## Whole-platform coverage ledger
 
 | Boundary and owner | Source preparation | Native evidence still required |
 | --- | --- | --- |
 | Files: `adapters/workspace` | Absolute paths under the configured root spelling map to its captured physical root, including `/var` and `/tmp` aliases. Internal symlinks, traversal and special files remain refused. Byte versions, exclusive creation, atomic replacement, executable modes and directory bundles retain their existing contracts. No global lowercasing or Unicode normalization rewrites filenames. | Default APFS and case-sensitive APFS; composed/decomposed Unicode names; collision refusal; TCC-denied folders; mode preservation; volume loss and full disk. |
 | History: `adapters/stores/sqlite.ts` | macOS writers enable SQLite `fullfsync` in addition to `synchronous=EXTRA`, for the initial connection, staged Reset database and reopened generation. Lifetime writer exclusion and WAL recovery remain SQLite-owned. | Writer collision, SIGKILL/reopen, Reset recovery, read-only probes and disk errors on the actual filesystem. Software tests do not prove power-loss durability of a device. |
-| Processes: `components/computer` | POSIX groups and finite owner deadlines already serve macOS. New boot evidence uses XNU `kern.bootsessionuuid` and hashed `IOPlatformUUID`; missing/invalid evidence remains unknown. A boot-volume UUID or wall-clock estimate never substitutes for a boot session. | Descendant cleanup, timeout, cancellation, backend loss/reattachment, machine reboot and unchanged historical outcomes. Escaped sessions remain outside ordinary group containment. |
+| Processes: `components/computer` | POSIX groups and finite owner deadlines already serve macOS. New boot evidence uses XNU `kern.bootsessionuuid` and hashed `IOPlatformUUID`; missing/invalid evidence remains unknown. Installation observes raw executable paths through a bounded libproc helper rather than escaped `ps` text; unavailable paths remain unknown. A boot-volume UUID or wall-clock estimate never substitutes for a boot session. | Native helper compilation; Unicode installation/profile paths; descendant cleanup, timeout, cancellation, backend loss/reattachment, machine reboot and unchanged historical outcomes. Escaped sessions remain outside ordinary group containment. |
 | PTY and terminal | Build/source preparation sets the pinned macOS `spawn-helper` to 0755 before signing. Actual target prebuilds are required; Electron does not rebuild backend addons for its own ABI. | Packaged Node launch, input, resize, cancellation and complete process cleanup on both architectures. |
 | Host process environment | The existing explicit environment boundaries now carry macOS `TMPDIR` and `LC_CTYPE` through the shell/backend, Computer owners, ACP and native WebRTC helper. A new GUI launch uses a native UTF-8 locale; the standalone host uses `en_US.UTF-8` on Darwin instead of assuming glibc's `C.UTF-8`. Retained host configuration is not rewritten implicitly. | Actual locale availability, per-user temporary files, Finder versus terminal launch and native harness subprocesses. |
 | Executable discovery and ACP | The shared source already scans explicit PATH, Homebrew and bounded version-manager locations without executing candidates. macOS uses POSIX path rules and exact metadata/byte review. Local launch and ACP file/terminal operations use the existing Computer owner. | Finder's sparse PATH, Homebrew symlinks, native installed harnesses, interactive authentication, file callbacks, attachments, terminal output and restart. Custom installation roots must be explicit. |
@@ -208,5 +221,6 @@ arguments or trial artifacts.
 | [Electron Menu](https://www.electronjs.org/docs/latest/api/menu), [BrowserWindow](https://www.electronjs.org/docs/latest/api/browser-window) | macOS has an application menu; per-window `setMenu` is a Windows/Linux API. |
 | [Apple notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution), [notarization issues](https://developer.apple.com/documentation/security/resolving-common-notarization-issues) | Public distribution needs signed nested code, Hardened Runtime, secure timestamps and notarization; development checks do not replace them. |
 | [Official Electron signer](https://github.com/electron/osx-sign), [Apple signing tasks](https://developer.apple.com/library/archive/documentation/Security/Conceptual/CodeSigningGuide/Procedures/Procedures.html), [notarytool migration](https://developer.apple.com/documentation/technotes/tn3147-migrating-to-the-latest-notarization-tool) | Reuse the pinned signer, distinguish code from resource data and use stored Keychain credentials with the current notarization tool. |
-| [Apple CodeDirectory hashes](https://developer.apple.com/documentation/technotes/tn3126-inside-code-signing-hashes), [Electron single-instance API](https://www.electronjs.org/docs/latest/api/app), [Darwin process observations](https://github.com/apple-oss-distributions/adv_cmds/blob/main/ps/print.c), [launchctl](https://github.com/apple-oss-distributions/launchd/blob/main/man/launchctl.1) | Record the native full SHA256 code identity, target Quit through the profile's instance owner, observe full executable paths and select the GUI-session launch environment. |
+| [Apple CodeDirectory hashes](https://developer.apple.com/documentation/technotes/tn3126-inside-code-signing-hashes), [Electron single-instance API](https://www.electronjs.org/docs/latest/api/app), [launchctl](https://github.com/apple-oss-distributions/launchd/blob/main/man/launchctl.1) | Record the native full SHA256 code identity, target Quit through the profile's instance owner and select the GUI-session launch environment. |
+| [Darwin ps rendering](https://github.com/apple-oss-distributions/adv_cmds/blob/main/ps/print.c), [Darwin strvis](https://github.com/apple-oss-distributions/Libc/blob/main/gen/FreeBSD/vis.c), [public libproc interface](https://github.com/apple-oss-distributions/xnu/blob/main/libsyscall/wrappers/libproc/libproc.h), [libproc implementation](https://github.com/apple-oss-distributions/xnu/blob/main/libsyscall/wrappers/libproc/libproc.c) | Human-readable command paths are escaped and cannot establish exact native paths. Observe raw paths through proc_pidpath; a zero result does not by itself prove process exit. |
 | [GitHub runner images](https://github.com/actions/runner-images), [hosted runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) | Explicit native `macos-15` arm64 and `macos-15-intel` x64 jobs. A workflow declaration is not execution evidence. |

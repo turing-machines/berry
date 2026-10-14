@@ -20,6 +20,7 @@ export function inspectMacPackage(app: string) {
     [`Contents/Resources/runtime/host/node_modules/node-pty/prebuilds/darwin-${target.arch}/pty.node`, false],
     [`Contents/Resources/runtime/host/node_modules/@roamhq/wrtc-darwin-${target.arch}/wrtc.node`, false],
     ['Contents/Resources/runtime/host/components/audio/runtime/avfoundation', true],
+    [`Contents/Resources/runtime/host/components/computer/runtime/darwin-${target.arch}/process-observation`, true],
   ] as const) {
     const stat = lstatSync(join(root, path))
     if (!stat.isFile() || stat.isSymbolicLink() || !stat.size || executable && !(stat.mode & 0o111))

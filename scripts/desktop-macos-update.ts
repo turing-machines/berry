@@ -73,7 +73,7 @@ function separate(first: string, second: string): boolean {
 // The application bundle is replaceable software. Profile/History/credentials
 // remain outside it and are fenced through the same owner as Windows delivery.
 // Operations are replaceable only for controlled filesystem/ordering witnesses.
-export async function updateMacDesktop(source: string, destination: string, state: string, stop: () => Promise<void>,
+export async function updateMacDesktop(source: string, destination: string, state: string, stop: (staged: string) => Promise<void>,
   options: Readonly<{expectedInstalled?: string; repack?: boolean; restart?: (candidate: string) => Promise<unknown>}> = {}, operations: PayloadOperations = native) {
   for (const path of [source, destination, state]) {
     try {if (lstatSync(path).isSymbolicLink()) throw new Error('macOS application and History roots cannot be symbolic links')}
@@ -124,7 +124,7 @@ export async function updateMacDesktop(source: string, destination: string, stat
     atomicMetadata(marker, {installation: destination, candidate: candidate.identity, previous, stage,
       recovery: !existsSync(destination) && retired ? retired : null} satisfies Pending)
     marked = true
-    await stop()
+    await stop(staged)
     const {publication, ...history} = await withDesktopHistory(host, state, candidate.identity, () => {
       if (current() !== previous) throw new Error('Installed macOS application changed before replacement')
       if (!existsSync(destination) && retired && existsSync(retired)) renameSync(retired, destination)

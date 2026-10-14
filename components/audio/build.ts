@@ -34,22 +34,3 @@ export function buildWindowsAudio(destination: string, retained?: {source: Uint8
     '/reference:System.Web.Extensions.dll', '/out:' + windows(output), windows(source)], {encoding: 'utf8', timeout: 30000})
   if (result.error || result.status !== 0) throw new Error('Windows audio native build failed: ' + (result.stdout || result.error?.message || result.stderr))
 }
-
-export function macAudioToolchain(): string {
-  if (process.platform !== 'darwin') throw new Error('macOS audio requires a native Mac build')
-  const result = spawnSync('/usr/bin/xcrun', ['--sdk', 'macosx', 'swiftc', '--version'], {encoding: 'utf8', timeout: 10000})
-  if (result.error || result.status !== 0) throw new Error('Install and select the Xcode Command Line Tools before building macOS audio')
-  return result.stdout + result.stderr + (process.env.DEVELOPER_DIR ?? '') + (process.env.SDKROOT ?? '')
-}
-
-export function buildMacAudio(destination: string): void {
-  macAudioToolchain()
-  const source = fileURLToPath(new URL('./avfoundation.swift', import.meta.url))
-  const plist = fileURLToPath(new URL('./avfoundation-info.plist', import.meta.url)), output = resolve(destination)
-  mkdirSync(dirname(output), {recursive: true})
-  const result = spawnSync('/usr/bin/xcrun', ['--sdk', 'macosx', 'swiftc', '-swift-version', '5', '-O',
-    '-target', `${process.arch === 'arm64' ? 'arm64' : 'x86_64'}-apple-macos13.5`, source, '-o', output,
-    '-Xlinker', '-sectcreate', '-Xlinker', '__TEXT', '-Xlinker', '__info_plist', '-Xlinker', plist],
-    {encoding: 'utf8', timeout: 120000, maxBuffer: 65536})
-  if (result.error || result.status !== 0) throw new Error('macOS audio native build failed: ' + (result.stdout || result.error?.message || result.stderr))
-}

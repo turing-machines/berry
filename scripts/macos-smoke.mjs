@@ -50,12 +50,14 @@ try {
   const runtime = join(app, 'Contents/Resources/runtime'), host = join(runtime, 'host')
   const program = `
     import assert from 'node:assert/strict'
+    import {realpathSync} from 'node:fs'
     import {mkdir} from 'node:fs/promises'
     import {Workspace} from ${JSON.stringify(pathToFileURL(join(host, 'adapters/workspace/workspace.ts')).href)}
     import {Pty} from ${JSON.stringify(pathToFileURL(join(host, 'components/computer/pty.ts')).href)}
     import {SystemClock} from ${JSON.stringify(pathToFileURL(join(host, 'adapters/clock/system.ts')).href)}
     import {processBoot} from ${JSON.stringify(pathToFileURL(join(host, 'components/computer/boot.ts')).href)}
     import {verifyWebRTCNative} from ${JSON.stringify(pathToFileURL(join(host, 'components/webrtc/native.ts')).href)}
+    import {observeMacProcesses} from ${JSON.stringify(pathToFileURL(join(host, 'components/computer/process-observation.ts')).href)}
     const root = ${JSON.stringify(join(directory, 'workspace'))}
     await mkdir(root)
     const workspace = new Workspace(root)
@@ -65,6 +67,8 @@ try {
     await assert.rejects(workspace.write('../escape', 'Refuse', undefined, signal))
     assert.ok(await processBoot({}))
     verifyWebRTCNative()
+    const observed = await observeMacProcesses(${JSON.stringify(join(host, `components/computer/runtime/darwin-${artifact.arch}/process-observation`))})
+    assert.equal(observed.get(process.pid), realpathSync(process.execPath))
     const terminal = new Pty({command: process.execPath, args: ['-e', "process.stdout.write('macOS PTY')"], cwd: workspace.root,
       timeout: 10000, bytes: 65536, terminal: {cols: 80, rows: 24}}, {PATH: process.env.PATH ?? ''}, new SystemClock())
     await terminal.done

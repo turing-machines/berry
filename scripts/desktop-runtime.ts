@@ -3,11 +3,12 @@ import {retainUICatalogs} from './ui-catalogs.ts'
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { join, resolve } from 'node:path'
-import {buildWindowsAudio, buildMacAudio, macAudioToolchain} from '../components/audio/build.ts'
+import {buildWindowsAudio} from '../components/audio/build.ts'
 import {buildWindowsWebRTC} from '../components/webrtc/build.ts'
 import {stageSourceNative} from '../components/webrtc/native-build/install.ts'
 import {buildHostRuntime} from '../components/computer/build-host.ts'
 import {stagePty} from '../components/computer/native-build.ts'
+import {macNativeToolchain, buildMacProcessObservation, buildMacAudio} from './macos-native.ts'
 import {buildBridgeCorrections} from '../components/acp/bridges/release.ts'
 import {readDesktopInputs} from './desktop-deploy.ts'
 import {nodeDistribution} from '../components/computer/node-distribution.ts'
@@ -18,7 +19,7 @@ await guardWorkload()
 const [platform = process.platform, arch = process.arch] = process.argv.slice(2)
 if (!['win32', 'darwin', 'linux'].includes(platform) || !['x64', 'arm64'].includes(arch)) throw new Error('Unsupported desktop target')
 if (platform === 'darwin' && (process.platform !== 'darwin' || process.arch !== arch)) throw new Error('macOS runtime preparation requires a native Mac of the target architecture')
-const nativeToolchain = platform === 'darwin' ? macAudioToolchain() : ''
+const nativeToolchain = platform === 'darwin' ? macNativeToolchain() : ''
 const downloads = resolve('clients/desktop/.downloads'), stage = resolve('clients/desktop/runtime')
 const installed = process.platform === 'win32' ? 'C:/Berry' : '/mnt/c/Berry'
 const previous = process.env.BERRY_DESKTOP_NATIVE_SOURCE
@@ -35,7 +36,7 @@ if (platform === 'win32' && previous) {
 }
 const roots = ['machine', 'server', 'adapters', 'components', 'native', 'utils', 'bundles', 'composition', 'assemblies', 'examples/machines', 'distribution.yaml', 'package.json', 'package-lock.json']
 await cachedBuild({name: 'runtime',
-  inputs: () => fingerprint(process.cwd(), [...roots, 'scripts/desktop-runtime.ts', 'scripts/desktop-deploy.ts', 'scripts/ui-catalogs.ts',
+  inputs: () => fingerprint(process.cwd(), [...roots, 'scripts/desktop-runtime.ts', 'scripts/desktop-deploy.ts', 'scripts/ui-catalogs.ts', 'scripts/macos-native.ts',
     'vendor/berry-cloud-client-0.1.0.tgz'], path => path.split('/').includes('node_modules') || path.endsWith('.test.ts') || path === 'bundles/agent-builder-old' || path === 'components/computer/runtime' || path === 'components/audio/runtime')
     + fingerprint(process.cwd(), ['adapters/json-render/dist', ...(process.env.BERRY_UI_CATALOG_SOURCE ? [resolve(process.env.BERRY_UI_CATALOG_SOURCE)] : []),
       ...(process.env.BERRY_WEBRTC_NATIVE_ARCHIVE ? [resolve(process.env.BERRY_WEBRTC_NATIVE_ARCHIVE)] : [])])
@@ -68,7 +69,10 @@ await cachedBuild({name: 'runtime',
       await buildAssembly(resolve('assemblies/assistant/machine.yaml'), platform))
     if (process.env.BERRY_UI_CATALOG_SOURCE) await retainUICatalogs(resolve(process.env.BERRY_UI_CATALOG_SOURCE),join(host,'adapters/json-render/dist'))
     if (platform === 'win32') buildWindowsAudio(join(host, 'components/audio/wasapi.exe'), retained)
-    if (platform === 'darwin') buildMacAudio(join(host, 'components/audio/runtime/avfoundation'))
+    if (platform === 'darwin') {
+      buildMacAudio(join(host, 'components/audio/runtime/avfoundation'))
+      buildMacProcessObservation(join(host, `components/computer/runtime/darwin-${arch}/process-observation`))
+    }
     const npm = process.env.npm_execpath
     // The immutable public client archive is part of the pinned npm closure.
     mkdirSync(join(host, 'vendor'), {recursive: true})
