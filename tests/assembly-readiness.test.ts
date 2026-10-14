@@ -25,8 +25,8 @@ import {TestComponent} from './fixtures/component.ts'
 const token = 'readiness-test-original-owner-token'
 const noInference: typeof fetch = async () => {throw Error('Loading must not dispatch inference')}
 
-async function fixture(t: TestContext, {resettable = false, working = false, entry, loading = false, hosting = false, blockingDriver = false}:
-  Readonly<{resettable?: boolean; working?: boolean; entry?: Binding; loading?: boolean; hosting?: boolean; blockingDriver?: boolean}> = {}) {
+async function fixture(t: TestContext, {resettable = false, working = false, entry, loading = false, hosting = false, blockingDriver = false, retainedOnly = false}:
+  Readonly<{resettable?: boolean; working?: boolean; entry?: Binding; loading?: boolean; hosting?: boolean; blockingDriver?: boolean; retainedOnly?: boolean}> = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'berry-assembly-readiness-'))
   let gate: ReturnType<typeof Promise.withResolvers<void>> | undefined
   const entered = Promise.withResolvers<void>(), cancelled = Promise.withResolvers<void>()
@@ -102,7 +102,7 @@ Reply to the user's message.`}], 'ready'), {name: 'test/ready', version: '1'},
   let host: Host | undefined
   const reset = new Reset(directory, retainMachineSetup)
   let settled = false
-  const opening = openAssembly(new MemoryStore(records), bytes, owner, keys, send, owner.code, undefined, undefined,
+  const opening = openAssembly(new MemoryStore(records), retainedOnly ? new Uint8Array([0]) : bytes, owner, keys, send, owner.code, undefined, undefined,
     undefined, Logger.silent(), async (machine, configuration) => {
       host = new Host(machine, {...configuration, token}, new SystemClock(), () => owner.channels(machine),
         resettable ? () => reset.request(machine.id, machine.generation) : undefined,
@@ -144,6 +144,18 @@ test('restored chat and account/UI observations remain readable while a selected
   f.release(); await f.opening
   assert.equal((await f.request('/machine')).initializing, undefined)
   assert.deepEqual((await f.request('/executions/' + encodeURIComponent(f.execution) + '/history?after=0&limit=128')).records, history.records)
+})
+
+test('a retained assembly restores its own source without loading the distribution bundle', {timeout: 20000}, async t => {
+  const f = await fixture(t, {retainedOnly: true})
+  await f.entered
+  const history = await f.request('/executions/' + encodeURIComponent(f.execution) + '/history?after=0&limit=128')
+  assert.equal(history.total, 100)
+  assert.equal(history.records[0].content, 'Original user message 0')
+  f.release()
+  const {machine, assembly} = await f.opening
+  assert.deepEqual({$ref: assembly.source}, f.source)
+  assert.equal((await machine.value(assembly.source) as {implementation: string}).implementation, 'assembly-v1')
 })
 
 test('service and schedule observations are available while an unrelated component is still loading', {timeout: 20000}, async t => {
