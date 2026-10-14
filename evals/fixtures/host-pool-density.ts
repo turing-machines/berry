@@ -8,7 +8,7 @@ import {monitorEventLoopDelay, performance} from 'node:perf_hooks'
 import {Session} from 'node:inspector/promises'
 import {setTimeout as delay} from 'node:timers/promises'
 import {HostPool} from '../../composition/host-pool.ts'
-import {buildAssembly} from '../../composition/assembly.ts'
+import {AssemblySource, buildAssembly} from '../../composition/assembly.ts'
 import {guardWorkload} from '../../scripts/workload.ts'
 import {Logger} from '../../utils/log.ts'
 import {availableParallelism, totalmem} from 'node:os'
@@ -115,7 +115,7 @@ if (process.argv[2] === '--load') {
   await writeFile(join(root, 'agent/echo.md'), '---\nname: echo\ndescription: Return the exact input.\nlanguage: javascript\ninput: {type: string}\noutput: {type: string}\nport: {input: true, output: true, limits: {messages: 16, bytes: 8192, pending: 4}}\n---\nexport default input => input\n')
   const declaration = join(root, 'assembly.yaml')
   await writeFile(declaration, 'capabilities: []\npackages: {density/echo: {version: "1", source: ./agent/package.yaml}}\nentry: density/echo\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 2, timeout: 60000}\n')
-  const bundle = await buildAssembly(declaration), connections: Connection[] = []
+  const bundle = new AssemblySource(await buildAssembly(declaration)), connections: Connection[] = []
   let diagnostics = Promise.resolve()
   const log = new Logger({level: 'warn', timestamp: () => new Date().toISOString(), monotonic: () => performance.now(), sink: {write: record => {
     diagnostics = diagnostics.then(() => appendFile(join(root, 'diagnostics.jsonl'), JSON.stringify(record) + '\n'))

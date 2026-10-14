@@ -199,15 +199,8 @@ test('receipt collection bounds memory without allowing delayed starts or prepar
   assert.equal((await f.call('/observe', next.identity)).body.phase, 'prepared')
 })
 
-test('a malformed source is refused before storage acquisition and retains a collectable failure receipt', async t => {
-  const f = await fixture(t, 1, new Uint8Array([1, 2, 3])), first = await f.prepare(1)
-  await f.call('/start', first.identity)
-  const failed = await observed(t, f.call, first.identity, value => value.phase === 'failed' && value.release === 'confirmed')
-  assert.equal(failed.endpoint, undefined)
-  assert.equal((await f.call('/observe', first.identity)).body.phase, 'failed', 'The original refusal stays visible before acknowledgement')
-  assert.equal((await f.call('/acknowledge', first.identity)).status, 200)
-  assert.equal((await f.call('/start', first.identity)).status, 410)
-  await f.pool.close()
+test('a malformed distribution is refused before the pool can acquire storage or accept preparations', async t => {
+  await assert.rejects(fixture(t, 1, new Uint8Array([1, 2, 3])), /Incomplete canonical bundle/)
 })
 
 test('an unconfirmed assembly failure retains its receipt and cannot certify storage release', async t => {

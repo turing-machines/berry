@@ -12,7 +12,7 @@ export type HostUse = HostRun & Readonly<{
   ready: Promise<HostAnnouncement>
   close(): Promise<void>
 }>
-export type PooledStart = Omit<HostStart, 'components' | 'port' | 'bundle'> & Readonly<{bundle: Uint8Array; components: Omit<HostStart['components'], 'codePool'>}>
+export type PooledStart = Omit<HostStart, 'components' | 'port'> & Readonly<{components: Omit<HostStart['components'], 'codePool'>}>
 type Entry = {use: HostUse; host?: Host; ready: boolean; requests: number}
 
 // A worker contains only live kernels and their original resource owners.

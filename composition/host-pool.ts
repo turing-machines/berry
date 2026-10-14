@@ -12,6 +12,7 @@ import {immutable} from '../machine/memory/value.ts'
 import type {SecretKeyProtection} from '../machine/secrets.ts'
 import {Logger, logError} from '../utils/log.ts'
 import {Deadlines} from '../utils/deadlines.ts'
+import {AssemblySource} from './assembly.ts'
 import type {HostAnnouncement} from './run-host.ts'
 import type {HostUse, PooledStart} from './resident-hosts.ts'
 import type {GroupConfiguration, GroupMessage, GroupRequest, GroupStart, GroupReply} from './host-pool-worker.ts'
@@ -118,9 +119,9 @@ class Group {
     this.#worker.send(message, error => {if (error) this.#fail(error)})
   }
 
-  open(handle: number, id: string, start: GroupStart, use: GroupUse): void {
+  open(handle: number, id: string, artifact: string, start: GroupStart, use: GroupUse): void {
     if (this.#closing) throw new Error('Machine group is closing')
-    const {bundle, ...settings} = start, artifact = createHash('sha256').update(bundle).digest('hex')
+    const {bundle, ...settings} = start
     const uses = this.#artifacts.get(artifact) ?? 0
     this.#artifacts.set(artifact, uses + 1)
     this.#uses.set(handle, {use, artifact, closed: false, released: false})
@@ -221,6 +222,7 @@ export class HostPool {
   readonly #records = new Map<string, Record>()
   readonly #namespaces = new Map<string, string>()
   readonly #artifacts = new Map<string, Artifact>()
+  readonly #sourceKeys = new WeakMap<AssemblySource, string>()
   readonly #agent = new Agent({keepAlive: true, maxFreeSockets: 16})
   #sequence = 0
   #listener: Listener | undefined
@@ -276,18 +278,26 @@ export class HostPool {
     this.#records.set(id, record)
     try {
       const {bundle: input, components: {keyProtection, ...components}, ...options} = start
-      const settings = immutable({...options, components}), bytes = new Uint8Array(input)
+      const settings = immutable({...options, components})
       const location = this.#layout(components.state)
       if (this.#namespaces.has(location.namespace)) throw new Error('Machine state is already owned by its logical use')
       record.namespace = location.namespace
       this.#namespaces.set(location.namespace, record.id)
-      const key = createHash('sha256').update(bytes).digest('hex')
-      let artifact = this.#artifacts.get(key)
+      let key = input instanceof AssemblySource ? this.#sourceKeys.get(input) : undefined
+      let artifact = key === undefined ? undefined : this.#artifacts.get(key)
       if (!artifact) {
-        const shared = new Uint8Array(new SharedArrayBuffer(bytes.byteLength)); shared.set(bytes)
-        artifact = {bytes: shared, uses: 0}; this.#artifacts.set(key, artifact)
+        // A verified source cannot change between logical machines. Mutable
+        // bytes still cross the snapshot boundary on every acquisition.
+        const bytes = input instanceof AssemblySource ? input.bundle() : new Uint8Array(input)
+        key = createHash('sha256').update(bytes).digest('hex')
+        artifact = this.#artifacts.get(key)
+        if (!artifact) {
+          const shared = new Uint8Array(new SharedArrayBuffer(bytes.byteLength)); shared.set(bytes)
+          artifact = {bytes: shared, uses: 0}; this.#artifacts.set(key, artifact)
+        }
+        if (input instanceof AssemblySource) this.#sourceKeys.set(input, key)
       }
-      artifact.uses++; record.artifact = key
+      artifact.uses++; record.artifact = key!
       record.index = location.shard % this.#groups.length
       record.protection = keyProtection && {id: keyProtection.id, seal: keyProtection.seal.bind(keyProtection), open: keyProtection.open.bind(keyProtection)}
       record.start = {...settings, bundle: artifact.bytes, ...(keyProtection ? {protection: keyProtection.id} : {})}
@@ -353,7 +363,7 @@ export class HostPool {
       this.#finish(record, results)
     })
     try {
-      group.open(active.handle, record.id, {...record.start!, bind: 'loopback', clientOrigin: record.start!.clientOrigin ?? origin}, {
+      group.open(active.handle, record.id, record.artifact!, {...record.start!, bind: 'loopback', clientOrigin: record.start!.clientOrigin ?? origin}, {
         announce: value => {
           if (record.identity !== undefined && record.identity !== value.machineId) {
             closed.reject(new Error('Retained machine identity changed while waking'))

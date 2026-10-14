@@ -5,7 +5,7 @@ import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {setTimeout as delay} from 'node:timers/promises'
 import {HostPool, type HostUse} from '../composition/host-pool.ts'
-import {buildAssembly} from '../composition/assembly.ts'
+import {AssemblySource, buildAssembly} from '../composition/assembly.ts'
 import {FileStore} from '../adapters/stores/file.ts'
 import {FileStorePool} from '../adapters/stores/pool.ts'
 import {spawn, ChildProcess} from 'node:child_process'
@@ -104,6 +104,36 @@ async function* observation(response: Response) {
   }
   for await (const frame of readEvents(chunks(), 20_971_520)) if ('event' in frame) yield frame.event
 }
+
+test('verified source is exported once while borrowed and released after the last logical machine', async t => {
+  const f = await fixture(t), a = await f.configuration('source-first'), b = await f.configuration('source-second')
+  const source = new AssemblySource(a.bundle), exported = t.mock.method(AssemblySource.prototype, 'bundle')
+  const first = f.pool.open('first', {...a, bundle: source}), second = f.pool.open('second', {...b, bundle: source})
+  assert.equal(exported.mock.callCount(), 1)
+  const [left, right] = await Promise.all([client(first, a.token), client(second, b.token)])
+  assert.notEqual(left.machineId, right.machineId)
+  assert.ok(f.pool instanceof HostPool)
+  assert.deepEqual((await f.pool.statistics()).artifacts, {count: 1, bytes: a.bundle.byteLength})
+  await Promise.all([first.close(), second.close()])
+  assert.deepEqual((await f.pool.statistics()).artifacts, {count: 0, bytes: 0})
+  const restored = f.pool.open('restored', {...a, bundle: source})
+  assert.equal(exported.mock.callCount(), 2, 'A weak identity cache must not retain the released transfer bytes')
+  assert.equal((await client(restored, a.token)).machineId, left.machineId)
+})
+
+test('mutable source bytes cannot reuse an earlier machine snapshot after the caller changes them', async t => {
+  const f = await fixture(t), a = await f.configuration('mutable-first'), b = await f.configuration('mutable-second')
+  const first = f.pool.open('first', a)
+  a.bundle.fill(0)
+  const second = f.pool.open('second', {...b, bundle: a.bundle})
+  await assert.rejects(second.ready, /bundle/i)
+  await second.released
+  const left = await client(first, a.token)
+  const receipt = await left.request('/executions', {requestId: 'original-source', input: 'unchanged'})
+  assert.equal((await completed(t, left, receipt.executionId)).outcome.content, 'unchanged')
+  assert.ok(f.pool instanceof HostPool)
+  assert.equal((await f.pool.statistics()).artifacts.count, 1)
+})
 
 test('ordinary machine hosts share a process and evaluator while retaining independent HTTP authority and durable identity', async t => {
   const sources: Uint8Array[] = []

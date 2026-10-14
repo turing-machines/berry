@@ -7,7 +7,8 @@ import {Logger, type LogRecord} from '../utils/log.ts'
 import type {HostAnnouncement} from './run-host.ts'
 
 export type GroupStatistics = Awaited<ReturnType<ResidentHosts['statistics']>>
-export type GroupStart = Omit<PooledStart, 'components'> & Readonly<{
+export type GroupStart = Omit<PooledStart, 'components' | 'bundle'> & Readonly<{
+  bundle: Uint8Array
   components: Omit<PooledStart['components'], 'keyProtection'>
   protection?: string
 }>

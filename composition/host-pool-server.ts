@@ -11,9 +11,10 @@ import {bodyBytes, HTTPError} from '../server/request.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
 import {Logger} from '../utils/log.ts'
 import {Deadlines} from '../utils/deadlines.ts'
+import {AssemblySource} from './assembly.ts'
 
 type PoolOptions = Readonly<{
-  bundle: Uint8Array
+  bundle: Uint8Array | AssemblySource
   root: string
   capacity: number
   codeWorkers: number
@@ -44,7 +45,7 @@ export class HostPoolServer {
   readonly incarnation = randomUUID()
   readonly startedAt = new Date().toISOString()
   readonly #pool: HostPool
-  readonly #options: PoolOptions
+  readonly #options: Omit<PoolOptions, 'bundle'> & Readonly<{bundle: AssemblySource}>
   readonly #http: Server
   readonly #activations = new Map<number, Activation>()
   readonly #deadlines = new Deadlines<Activation>()
@@ -60,7 +61,7 @@ export class HostPoolServer {
     if (!Number.isSafeInteger(options.leaseMs ?? 30_000) || (options.leaseMs ?? 30_000) < 100 || (options.leaseMs ?? 30_000) > 120_000)
       throw new Error('Host pool lease must be 100..120000 milliseconds')
     const {keyProtection, ...components} = options.components
-    this.#options = {...options, bundle: new Uint8Array(options.bundle),
+    this.#options = {...options, bundle: options.bundle instanceof AssemblySource ? options.bundle : new AssemblySource(options.bundle),
       components: {...immutable(components), ...(keyProtection ? {keyProtection} : {})}}
     this.#pool = new HostPool(options.root, options.codeWorkers, options.codeQueue, log, options.storageWorkers, options.idleMs ?? 30_000)
     this.#http = createServer({maxHeaderSize: 2048, headersTimeout: 5000, requestTimeout: 5000,
