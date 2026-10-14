@@ -32,17 +32,21 @@ export async function otelTiming(directory: string, sessionId: string, since: nu
           const name = typeof rawName === 'string' && /^[\w.: -]{1,100}$/.test(rawName) ? rawName : 'native-operation'
           const end = Number(item.endTimeUnixNano ?? item.timeUnixNano ?? item.observedTimeUnixNano) / 1e6
           let start = Number(item.startTimeUnixNano) / 1e6
+          let marker = false
           if (!Number.isFinite(start)) {
             const raw = fields.duration_ms ?? fields['duration.ms']
             const duration = typeof raw === 'number' || typeof raw === 'string' && /^\d+(?:\.\d+)?$/.test(raw) ? Number(raw) : NaN
-            if (!Number.isFinite(duration) || duration < 0) continue
-            start = end - duration
+            if (raw === undefined) {start = end; marker = true}
+            else {
+              if (!Number.isFinite(duration) || duration < 0) continue
+              start = end - duration
+            }
           }
           if (!Number.isFinite(end) || end < start || start > until || end < since) continue
           segments.push({id: item.startTimeUnixNano !== undefined && item.spanId ? item.traceId + ':' + item.spanId : source + ':' + record,
-            sessionId, name, category: /api_request|sse_event|websocket_request|websocket_event/.test(name) ? 'model-transport'
+            sessionId, name, category: marker ? 'native-event' : /api_request|sse_event|websocket_request|websocket_event/.test(name) ? 'model-transport'
               : item.startTimeUnixNano !== undefined ? 'native-scope' : name === 'codex.startup_phase' ? 'startup' : 'native-duration',
-            start: Math.max(start, since), end: Math.min(end, until), source, status: 'complete',
+            start: Math.max(start, since), end: Math.min(end, until), source, status: marker ? 'observed' : 'complete',
             args: {endTimestamp: item.endTimeUnixNano ? 'endTimeUnixNano' : item.timeUnixNano ? 'timeUnixNano' : 'observedTimeUnixNano'},
             ...(item.parentSpanId ? {parentId: item.traceId + ':' + item.parentSpanId} : {})})
         }

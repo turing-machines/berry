@@ -66,8 +66,9 @@ export function traceEvents(segments: readonly Segment[]) {
       events.push({ph: 'M', name: 'thread_name', pid, tid: track.ids[lane], args: {name: item.category + ' ' + (lane + 1)}})
     }
     ends[lane] = item.end; tracks.set(key, track)
-    events.push({ph: 'X', pid, tid: track.ids[lane], ts: item.start * 1000, dur: (item.end - item.start) * 1000,
-      cat: item.category, name: item.name, args: {id: item.id, source: item.source, status: item.status, parentId: item.parentId, ...item.args}})
+    const event = {pid, tid: track.ids[lane], ts: item.start * 1000, cat: item.category, name: item.name,
+      args: {id: item.id, source: item.source, status: item.status, parentId: item.parentId, ...item.args}}
+    events.push(item.end === item.start ? {...event, ph: 'i', s: 't'} : {...event, ph: 'X', dur: (item.end - item.start) * 1000})
   }
   return {traceEvents: events, displayTimeUnit: 'ms'}
 }

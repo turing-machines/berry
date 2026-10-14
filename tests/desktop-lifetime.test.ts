@@ -4,7 +4,7 @@ import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {desktopProcess, desktopQuit, readDesktopProcess} from '../clients/desktop/lifetime.ts'
-import {macDesktopOptions, macLaunchEnvironment, macProcessTable} from '../scripts/desktop-macos.ts'
+import {macDesktopOptions, macLaunchEnvironment} from '../scripts/desktop-macos.ts'
 
 test('a shell lifetime record cannot remove another shell and Quit names the exact installation', async t => {
   const root = await mkdtemp(join(tmpdir(), 'berry-shell-lifetime-')), file = join(root, 'desktop-process.json')
@@ -38,10 +38,7 @@ test('macOS launch uses the account and GUI session environment without carrying
     ['--expected-installed', 'invalid'], ['--source', '/bad\npath']]) assert.throws(() => macDesktopOptions(args))
 })
 
-test('macOS process observations preserve full command paths and signature identity refuses missing or ambiguous hashes', async () => {
-  const table = macProcessTable('  12 /Applications/Berry.app/Contents/MacOS/Berry\n  34 /Users/person/Private app/Berry\n')
-  assert.equal(table.get(34), '/Users/person/Private app/Berry')
-  assert.throws(() => macProcessTable('truncated process record'))
+test('macOS signature identity refuses missing or ambiguous hashes', async () => {
   const {codeDirectoryIdentity} = await import(new URL('../clients/desktop/signature.mjs', import.meta.url).href)
   const hash = 'a'.repeat(64), output = 'Hash type=sha256 size=32\nCandidateCDHashFull sha256=' + hash + '\n'
   assert.equal(codeDirectoryIdentity(output), 'codesign:sha256:' + hash)

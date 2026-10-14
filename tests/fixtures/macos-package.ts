@@ -12,6 +12,7 @@ export function macPackage(directory: string, version = 'fixture') {
     `Contents/Resources/runtime/host/node_modules/node-pty/prebuilds/darwin-${arch}/pty.node`,
     `Contents/Resources/runtime/host/node_modules/@roamhq/wrtc-darwin-${arch}/wrtc.node`,
     'Contents/Resources/runtime/host/components/audio/runtime/avfoundation',
+    `Contents/Resources/runtime/host/components/computer/runtime/darwin-${arch}/process-observation`,
   ]
   for (const file of files) {
     mkdirSync(dirname(join(app, file)), {recursive: true})

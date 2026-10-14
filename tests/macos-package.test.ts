@@ -14,6 +14,7 @@ test('macOS package evidence includes native executable permissions, bytes and i
     'Contents/Resources/runtime/host/node_modules/node-pty/prebuilds/darwin-arm64/pty.node',
     'Contents/Resources/runtime/host/node_modules/@roamhq/wrtc-darwin-arm64/wrtc.node',
     'Contents/Resources/runtime/host/components/audio/runtime/avfoundation',
+    'Contents/Resources/runtime/host/components/computer/runtime/darwin-arm64/process-observation',
     'Contents/Frameworks/Example.framework/Versions/A/Example',
   ]
   for (const file of files) {

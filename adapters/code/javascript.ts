@@ -46,6 +46,16 @@ export class JavaScript implements CodeRuntime {
       } finally {clearTimeout(timer)}
       if (this.#closed) throw new Error('JavaScript runtime is closed')
     }
+    if (!this.#worker && this.#terminating.size) {
+      // A failed transport still owns its physical worker until termination is
+      // observed. A replacement must not spend the same pool slot twice.
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        await Promise.race([Promise.all(this.#terminating), new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('JavaScript compute admission deadline exceeded')), Math.max(0, deadline - performance.now()))
+        })])
+      } finally {clearTimeout(timer)}
+    }
     if (this.#closed) throw new Error('JavaScript runtime is closed')
     const remaining = deadline - performance.now()
     if (remaining <= 0) throw new Error('JavaScript compute admission deadline exceeded')

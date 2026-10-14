@@ -132,7 +132,9 @@ admission deadline. A started proposal retains the existing compute and guest
 bounds. Closing one use rejects its queued proposals and joins its active
 computation without terminating a peer's evaluator. Worker loss fails the
 original proposal without automatic replay; another waiting use can acquire a
-replacement. Scheduling does not change the accepted guest implementation hash.
+replacement only after original worker termination is confirmed. This wait
+retains the original admission deadline. Scheduling does not change the accepted
+guest implementation hash.
 
 This shares portable guest computation only. It does not isolate native host
 Components, shell commands, browser processes or workspaces between tenants.

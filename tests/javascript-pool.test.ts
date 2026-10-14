@@ -111,6 +111,28 @@ test('waiting in the shared pool cannot renew the original transport deadline', 
   await active; await expired
 })
 
+test('a failed transport retains its physical slot until the original worker termination is confirmed', async t => {
+  const pool = new JavaScriptPool(1, 32), first = pool.open(), second = pool.open()
+  const gate = Promise.withResolvers<void>(), workers: Worker[] = []
+  const observed = (worker: Worker) => workers.push(worker)
+  process.on('worker', observed)
+  t.after(async () => {gate.resolve(); await pool.close(); process.off('worker', observed)})
+  const a = first.compile(echo), b = second.compile(echo)
+  await a(input)
+  const original = workers[0]!, terminate = original.terminate.bind(original)
+  t.mock.method(original, 'terminate', () => gate.promise.then(terminate))
+  t.mock.method(original, 'postMessage', () => {throw new Error('Transport lost')})
+  await assert.rejects(a(input), /unavailable/)
+  let finished = false
+  const peer = b(input).then(value => {finished = true; return value})
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.equal(finished, false)
+  assert.equal(workers.length, 1, 'An unconfirmed old worker still occupies physical capacity')
+  gate.resolve()
+  assert.deepEqual((await peer).result?.content, {input: 'original', calls: 1, host: 'undefined'})
+  assert.equal(workers.length, 2)
+})
+
 test('ordinary HostComponents close their borrowed use without closing another machine or the process owner', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-code-pool-')), pool = new JavaScriptPool(1, 32)
   const open = async (name: string) => {

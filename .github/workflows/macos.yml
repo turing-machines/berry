@@ -56,6 +56,7 @@ jobs:
             tests/secrets.test.ts tests/acp-mcp.test.ts tests/desktop.test.ts \
             tests/presentation-owner.test.ts tests/native-dependencies.test.ts tests/macos-package.test.ts \
             tests/macos-sign.test.ts tests/desktop-lifetime.test.ts tests/desktop-macos-update.test.ts \
+            tests/macos-process-observation.test.ts \
             tests/desktop-update.test.ts tests/ui-catalog-retention.test.ts \
             tests/acp.test.ts tests/host-computer.test.ts tests/host-options-ownership.test.ts \
             tests/server-process.test.ts tests/webrtc-native-selection.test.ts tests/webrtc-gathering.test.ts \

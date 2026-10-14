@@ -17,7 +17,7 @@ COPY composition/ ./composition/
 COPY assemblies/ ./assemblies/
 COPY distribution.yaml ./distribution.yaml
 COPY scripts/build-cache.ts scripts/workload.ts ./scripts/
-COPY evals/lease.ts evals/evidence.ts ./evals/
+COPY evals/lease.ts evals/evidence.ts evals/timing.ts ./evals/
 COPY clients/app/ ./clients/app/
 COPY clients/shared/ ./clients/shared/
 COPY clients/ui-kit/ ./clients/ui-kit/

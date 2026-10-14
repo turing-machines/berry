@@ -5,7 +5,7 @@ import {mkdtemp, rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {AVFoundationAudioComponent} from '../components/audio/avfoundation-component.ts'
-import {buildMacAudio} from '../components/audio/build.ts'
+import {buildMacAudio} from '../scripts/macos-native.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {distribution} from '../composition/distribution.ts'
 
