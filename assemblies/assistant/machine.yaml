@@ -58,6 +58,8 @@ permissions:
   - openrouter-opus-5.5-stream
   - machine.execution.list
   - machine.execution.inspect
+  - machine.execution.read
+  - machine.history.search
   - machine.execution.start
   - machine.agent.open
   - machine.instance.present
@@ -164,6 +166,8 @@ capabilities:
   - web.download
   - machine.execution.list
   - machine.execution.inspect
+  - machine.execution.read
+  - machine.history.search
   - machine.execution.start
   - machine.agent.open
   - machine.instance.present

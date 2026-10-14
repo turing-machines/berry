@@ -1,5 +1,7 @@
 import {realpath} from 'node:fs/promises'
 import {randomUUID} from 'node:crypto'
+import type {ContentReader} from '../../machine/memory/retained.ts'
+import type {HistorySource} from '../../machine/history-source.ts'
 import type {Workspace} from '../../adapters/workspace/workspace.ts'
 import {prepareAttachments, publishAttachments} from './attachments.ts'
 import {retainObservation} from './observations.ts'
@@ -32,8 +34,9 @@ import {readInteractionAnswer, readInteractionRequest, type InteractionRequest} 
 import {terminalControl} from '../../adapters/terminal/control.ts'
 import {terminalAuthentication, authenticationObservation} from './authentication.ts'
 import {isReference, reference, type Reference} from '../../machine/memory/memory.ts'
-import {NativeSessionScan, nativeReferenceSchema, readNativeSession, type NativeSessionReference, type NativeSessionPage} from './inventory.ts'
+import {listNativeSessions, NativeSessionScan, readNativeHistory, nativeReferenceSchema, readNativeSession, type NativeSessionReference, type NativeSessionPage} from './inventory.ts'
 import {TranscriptWriter, appendTranscript} from './transcript.ts'
+import {historyReadSchema, readHistoryValue, type HistoryRead} from '../../machine/history-read.ts'
 import {ACPReports, acpMessageContent} from './presentation.ts'
 import {retainFile} from '../../machine/files.ts'
 
@@ -82,6 +85,7 @@ export class ACPResource extends Resource {
   readonly #sessions: boolean
   readonly #scope: string
   readonly #origin: ComponentOrigin | undefined
+  #background: {controller: AbortController; done: ReturnType<typeof Promise.withResolvers<void>>} | undefined
   #discovery: ReturnType<typeof Promise.withResolvers<void>> | undefined
   #scan: {id: string; connection: NativeSessionScan; timer?: ReturnType<typeof setTimeout>} | undefined
   readonly terminalChannel: HostChannel
@@ -122,7 +126,11 @@ export class ACPResource extends Resource {
       definition: {name, description: 'List one bounded page of native conversations in this exact harness profile, or resolve a listed reference to its existing Berry instance. Uses ACP without creating a session, prompting or granting Tools. Follow returned cursors for coverage; native order and timestamps are not guaranteed. A listed reference grants no continuation authority.', input: {oneOf: [
         {type: 'object', properties: {operation: {const: 'list'}, cwd: {type: 'string'}, cursor: nativeReferenceSchema}, required: ['operation'], additionalProperties: false},
         {type: 'object', properties: {operation: {const: 'resolve'}, native: nativeReferenceSchema}, required: ['operation', 'native'], additionalProperties: false},
-      ]}}, execute: async (args, call) => {
+      ]}}, execute: (args, call) => this.#sessionsPage(args, call), recover: (_args, call) => this.#recover(call.id),
+    }}
+  }
+  async #sessionsPage(args: unknown, call: Readonly<{id: string; signal: AbortSignal; memory?: ContentReader; beforeLaunch?: () => Promise<void>}>): Promise<ToolResult> {
+        await this.#yieldBackground()
         if (!isObject(args)) throw new Error('Invalid session discovery operation')
         if (args.operation === 'resolve' && hasKeys(args, ['operation', 'native'])) {
           const native = await readNativeSession(args.native as Reference, call.memory, this.component, this.#scope)
@@ -176,8 +184,128 @@ export class ACPResource extends Resource {
           if (owned && scan) {clearTimeout(scan.timer); await scan.connection.close(); if (this.#scan === scan) this.#scan = undefined}
           throw error
         } finally {this.#discovery = undefined; discovery.resolve()}
+  }
+  get historyBinding(): Binding {
+    const name = this.component + '.history'
+    return {id: name, version: address({implementation: 'acp-history-v1', resource: this.identity, scope: this.#scope}), tool: {
+      definition: {name, description: 'Capture the original selected native conversation through ACP session/load, or read bounded pages from its returned transcript using transcript and read. Requires this separate history grant. Capture requires an approved original project directory. No conversation instance, prompt, tool access or navigation is created. Coverage describes this replay only; partial/unavailable is not an empty or complete archive.',
+        input: {oneOf: [
+          {type: 'object', properties: {native: nativeReferenceSchema}, required: ['native'], additionalProperties: false},
+          {type: 'object', properties: {native: nativeReferenceSchema, transcript: nativeReferenceSchema, read: historyReadSchema}, required: ['native', 'transcript', 'read'], additionalProperties: false},
+        ]}},
+      execute: async (args, call) => {
+        if (!isObject(args) || !hasKeys(args, ['native'], ['transcript', 'read']) || !this.#retain) throw new Error('History reading requires a captured native reference and retained Content')
+        const selected = args.native as Reference, native = await readNativeSession(selected, call.memory, this.component, this.#scope)
+        if (args.transcript !== undefined || args.read !== undefined) {
+          const transcript = args.transcript as Json
+          if (!isReference(transcript) || !isObject(args.read) || !call.memory) throw new Error('Transcript and read must be supplied together')
+          const receipt = (await this.#state.get('history-captures', transcript.$ref)).value
+          if (!isObject(receipt) || receipt.native !== selected.$ref) throw new Error('Transcript was not captured by this source for the selected native session')
+          const page = await readHistoryValue(call.memory, transcript, args.read as HistoryRead, transcript)
+          call.signal.throwIfAborted()
+          return {isError: false, content: {source: this.component, cwd: native.cwd, ...page}}
+        }
+        const association = await this.#findNative(native, call.signal)
+        if (association.pending) throw new Error('The original native conversation has an operation in progress; no competing replay was opened')
+        return this.#readNative(call, native.cwd, 64 * 1048576, async (process, signal) => {
+          const captured = await readNativeHistory(process, signal, native, selected, call.id, this.#retain!)
+          const receipt = await this.#state.get('history-captures', captured.transcript.$ref)
+          await this.#state.set('history-captures', captured.transcript.$ref, receipt.version, {native: selected.$ref, transcript: captured.transcript}, call.signal)
+          return {isError: false, content: {source: this.component, native: selected, cwd: native.cwd, ...captured}}
+        })
       }, recover: (_args, call) => this.#recover(call.id),
     }}
+  }
+  async #readNative<T>(call: Readonly<{id: string; signal: AbortSignal; beforeLaunch?: () => Promise<void>}>, directory: string, bytes: number,
+    read: (process: ProcessHandle, signal: AbortSignal) => Promise<T>): Promise<T> {
+    if (!call.beforeLaunch) await this.#yieldBackground()
+    if (this.#discovery) throw new Error('Native source reading is already in progress')
+    const discovery = this.#discovery = Promise.withResolvers<void>()
+    const signal = AbortSignal.any([call.signal, this.#lifetime.signal, AbortSignal.timeout(60000)]), config = this.#configuration
+    try {
+      const project = await computerWorkspaceAccess(this.#computer)?.workspace(directory, signal)
+      const cwd = await (project ?? this.#computer).directory(directory)
+      const home = this.#execution ? await this.#execution.home(config.home, signal) : await realpath(config.home)
+      if (cwd !== directory || home !== config.home) throw new Error('ACP directory changed')
+      if (this.#execution) await this.#execution.verify(config, signal); else await verifyACPRuntime(config, this.#workspace, signal)
+      const limits = {inputBytes: 65536, bytes}
+      const selected = this.#execution ? await this.#execution.launch(config, cwd, signal, limits)
+        : {launch: {command: config.runtime.candidate.path, args: config.runtime.candidate.args, cwd, timeout: 60000, ...limits, inheritEnvironment: inherited}, environment: [{name: 'HOME', value: config.home}, {name: 'USERPROFILE', value: config.home}]}
+      await call.beforeLaunch?.()
+      const process = await this.#computer.own(call.id, {...selected.launch, timeout: 60000}, selected.environment, signal)
+      return await read(process, signal)
+    } finally {if (this.#discovery === discovery) this.#discovery = undefined; discovery.resolve()}
+  }
+  historySource(memory: ContentReader): HistorySource {
+    const run = async <T>(operation: (call: {id: string; signal: AbortSignal; memory: ContentReader; beforeLaunch: () => Promise<void>}) => Promise<T>, signal: AbortSignal) => {
+      if (this.#background || this.#uses.size || this.#discovery || this.#scan?.connection.available) throw new Error('Native conversation is active; background capture will wait')
+      const background = this.#background = {controller: new AbortController(), done: Promise.withResolvers<void>()}
+      const combined = AbortSignal.any([signal, background.controller.signal, this.#lifetime.signal])
+      try {
+        let held = await this.#state.get('history-worker', 'operation')
+        if (typeof held.value === 'string') {
+          await this.#recover(held.value)
+          held = await this.#state.set('history-worker', 'operation', held.version, null, combined)
+        }
+        const id = 'history:' + randomUUID()
+        let launched = false
+        const beforeLaunch = async () => {
+          combined.throwIfAborted()
+          held = await this.#state.set('history-worker', 'operation', held.version, id, combined)
+          launched = true
+        }
+        try {return await operation({id, signal: combined, memory, beforeLaunch})}
+        finally {
+          // The same owner is retired before its receipt is released. Reopening
+          // reconciles a lost acknowledgement without relaunching that process.
+          if (launched) {
+            await this.#recover(id)
+            await this.#state.set('history-worker', 'operation', held.version, null)
+          }
+        }
+      } finally {if (this.#background === background) this.#background = undefined; background.done.resolve()}
+    }
+    return {id: this.component, identity: this.identity,
+      list: async (cursor, signal) => {
+        signal.throwIfAborted()
+        let inventory: Reference, after = 0, page: NativeSessionPage
+        if (cursor) {
+          const held = await memory.get(cursor.$ref)
+          if (!isObject(held) || held.type !== 'acp.history.inventory-cursor' || held.source !== this.identity
+            || held.inventory === undefined || !isReference(held.inventory) || !Number.isSafeInteger(held.after) || Number(held.after) < 0)
+            throw new Error('Automatic inventory cursor belongs to another source')
+          inventory = held.inventory; after = Number(held.after)
+          const captured = await memory.get(inventory.$ref)
+          if (!isObject(captured) || captured.type !== 'acp.history.inventory' || captured.source !== this.identity
+            || !isObject(captured.page) || !Array.isArray(captured.page.items)) throw new Error('Original automatic inventory is unavailable')
+          page = captured.page as unknown as NativeSessionPage
+        } else {
+          page = await run(call => this.#readNative(call, this.#configuration.cwd, 8 * 1048576,
+            (process, signal) => listNativeSessions(process, signal, this.component, this.#scope, this.#retain!)), signal)
+          inventory = reference(await this.#retain!({type: 'acp.history.inventory', source: this.identity, page}))
+        }
+        if (after > page.items.length || page.items.length > 4096) throw new Error('Automatic inventory cursor is outside its snapshot')
+        const items = page.items.slice(after, after + 32), more = after + items.length < page.items.length
+        return {items, supported: page.supported, complete: page.complete && !more,
+          ...(more ? {cursor: reference(await this.#retain!({type: 'acp.history.inventory-cursor', source: this.identity,
+            inventory, after: after + items.length}))} : {})}
+      },
+      capture: (selected, signal) => run(async call => {
+        const native = await readNativeSession(selected, memory, this.component, this.#scope)
+        if ((await this.#findNative(native, call.signal)).pending) throw new Error('Original native conversation is active')
+        return this.#readNative(call, native.cwd, 64 * 1048576, async (process, signal) => {
+          const captured = await readNativeHistory(process, signal, native, selected, call.id, this.#retain!)
+          const held = await this.#state.get('history-captures', captured.transcript.$ref)
+          await this.#state.set('history-captures', captured.transcript.$ref, held.version, {native: selected.$ref, transcript: captured.transcript}, signal)
+          return captured
+        })
+      }, signal)}
+  }
+  async #yieldBackground(): Promise<void> {
+    if (!this.#background) return
+    const background = this.#background
+    background.controller.abort(new Error('Foreground native work takes priority'))
+    await background.done.promise
   }
   async #inventoryPage(page: NativeSessionPage, cwd: string | undefined, scanId: string): Promise<ToolResult> {
     const items = page.items.slice(0, 32), remaining = page.items.slice(32), more = remaining.length > 0 || !!page.next
@@ -271,6 +399,7 @@ export class ACPResource extends Resource {
   }
   async close(): Promise<void> {
     this.#lifetime.abort()
+    await this.#background?.done.promise
     await Promise.allSettled(this.#uses.values())
     await this.#discovery?.promise
     if (this.#scan) {clearTimeout(this.#scan.timer); await this.#scan.connection.close(); this.#scan = undefined}
@@ -294,6 +423,7 @@ export class ACPResource extends Resource {
     return work
   }
   async #turn(text: string, previous: string | undefined, call: Parameters<Tool['execute']>[1], port: Port, request?: SessionOperation): Promise<ToolResult> {
+    await this.#yieldBackground()
     const config = this.#configuration, session = previous ?? call.id
     const reports = new ACPReports(call.id, 128)
     const connected = request !== undefined

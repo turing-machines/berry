@@ -1,17 +1,18 @@
 kind: component
 name: berry/harness
-version: "2"
+version: "3"
 component:
   module: ../harness.ts#HarnessComponent
   descriptor:
     id: harness
-    revision: "9"
+    revision: "10"
     dependencies:
       - computer
     capabilities:
       - "{id}.prompt"
       - "{id}.session"
       - "{id}.sessions"
+      - "{id}.history"
     presentation:
       name: Installed harness
       description: Use an existing agent in its original host environment and native account.

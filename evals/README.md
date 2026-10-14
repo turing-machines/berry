@@ -748,6 +748,26 @@ invalid raw output and one uncertain dispatch without replay. Installation and
 native-consumer integration have separate tests. This is not a live quality,
 persisted index, server attestation or desktop acceptance gate.
 
+`longmemeval-retrieval` is an independent, model-free algorithm baseline over
+all 500 official cleaned LongMemEval Small full histories, including 30
+abstention cases. It downloads one 277,383,467-byte hash-pinned dataset into the
+private trial and keeps benchmark answers/labels outside the projector/ranker.
+Three original/date/round arms use the same top-sixteen 2048-byte span bounds.
+A completed pass measures no Home answer quality, dense retrieval or production
+authority/lifecycle behavior. The retained rankings can be reassessed at common
+byte caps without another search or model request:
+
+```sh
+npm run eval -- run evals/scenarios/longmemeval-retrieval.ts --output /absolute/new-directory
+node evals/analysis/longmemeval.ts /absolute/closed/trials/001 /absolute/new-receipt.json
+```
+
+The analysis verifies the sealed result and original dataset hashes, preserves
+the original assessment, and writes an exclusive new receipt. It stops each
+ranking before the first span exceeding the allowance. Equal byte caps are not
+equal actual context sizes or model-token budgets. Method and observed limits:
+`docs/HISTORY_RETRIEVAL_RESEARCH_2026_10_14.md`.
+
 `cloud-gateway-egress` version 2 qualifies one explicit HTTPS account/device endpoint
 from two ordinary isolated gVisor machines. Run the private Cloud's
 `node scripts/test.ts --host-egress` with `BERRY_CLOUD_HOST_INPUT` containing the

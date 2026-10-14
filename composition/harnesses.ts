@@ -223,7 +223,7 @@ export class HarnessDiscovery implements HostChannel {
       revision: HarnessComponent.package.revision, enabled: true, configuration: config, dependencies: {computer}})
     const access = requestedAccess ?? []
     const permissions = [component + '.session', ...capabilities, ...access]
-    const permissionWrite = this.#authority.selectionWrite(ceiling.version, [...new Set([...ceiling.permissions, ...permissions, component + '.sessions'])])
+    const permissionWrite = this.#authority.selectionWrite(ceiling.version, [...new Set([...ceiling.permissions, ...permissions, component + '.sessions', component + '.history'])])
     const request = {id: installation, version: selected?.version ?? 0, root: content, permissions,
       connections: {'acp.session': component + '.session'}}
     related.push(componentWrite, permissionWrite)

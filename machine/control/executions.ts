@@ -69,6 +69,19 @@ export class Executions {
     return immutable([input, output].filter(index => index >= 0).sort((a, b) => a - b).map(index => items[index]!))
   }
 
+  // The same append-stable conversation index supplies bounded source handles.
+  // No content is materialized and no caller authority is inferred here.
+  messageReferences(id: string, after = 0, until?: number, limit = 16) {
+    if (this.first(id) !== id) throw new Error('History requires an initial execution')
+    const items = this.#messages.get(id) ?? [], end = until ?? items.length
+    if (![after, end, limit].every(Number.isSafeInteger) || after < 0 || after > end || end > items.length || limit < 1 || limit > 32)
+      throw new Error('Invalid conversation source window')
+    const cursor = Math.min(end, after + limit)
+    return immutable({instance: id, after, until: end, total: items.length,
+      records: items.slice(after, cursor).map((item, index) => ({...item, position: after + index})),
+      cursor, more: cursor < end})
+  }
+
   // Append-stable positions in the initial root's own port, across explicit
   // continuations. Input boundaries keep a streamed reply with its beginning;
   // they do not interpret response envelopes or decide model context.

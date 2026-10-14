@@ -14,6 +14,7 @@ import type {Resource, ResourceObservation} from '../machine/resource.ts'
 import type {CallAuthority} from '../machine/invocation-authority.ts'
 import type {ToolDelegation} from '../machine/control/tool.ts'
 import type {Target} from '../machine/control/call.ts'
+import type {HistorySource} from '../machine/history-source.ts'
 
 export interface ComponentContent {
   admit(bytes: Uint8Array): Promise<string>
@@ -41,6 +42,7 @@ export type ComponentOrigin = (callId: string) => Promise<Readonly<{instance: st
 // This interface is a dependency boundary, not a sandbox for host code.
 export type BindingContext = Readonly<{machineId: string; content: ComponentContent; state: ComponentState; inputs: ComponentInputs; origin?: ComponentOrigin}>
 export type BoundComponent = Readonly<{bindings: readonly Binding[]; resources?: readonly Resource[]; channels?: readonly HostChannel[];
+  history?: HistorySource;
   // Reconstruct an exact accepted callable over this same owned lifetime.
   // Returning no binding refuses it; the host verifies the complete Target.
   bindingFor?(target: Target): Binding | undefined;
