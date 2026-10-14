@@ -559,3 +559,9 @@ check and 28 acquisition, early read/Reset, host-channel ownership and pooled-ho
 checks (`contribution-merged-check-1.log`). The original 33 descriptor hashes
 remain the preservation baseline. This is source qualification; no desktop
 artifact was built or installed by this stage.
+
+Main advanced during integration preflight; the ancestry guard refused before
+mutation. The new WebRTC/macOS source is retained in combined `50246937`, which
+passes both typechecks, architecture and 16 native-selection, signed-identity
+and contribution checks (`contribution-merged-check-2.log`). This is controlled
+Linux source evidence, not a physical macOS build or final Windows delivery.
