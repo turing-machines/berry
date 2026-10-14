@@ -19,6 +19,13 @@ export class JavaScript implements CodeRuntime {
   #space = Promise.withResolvers<void>()
   readonly #pending = new Map<number, { resolve: (step: Step) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>()
 
+  async statistics() {
+    const worker = this.#worker
+    if (!worker || worker.threadId < 0) return undefined
+    const [heap, cpu] = await Promise.all([worker.getHeapStatistics(), worker.cpuUsage()])
+    return {threadId: worker.threadId, heap, cpu, loop: worker.performance.eventLoopUtilization(), pending: this.#pending.size}
+  }
+
   compile(source: string, options: CodeOptions = {}) {
     if (this.#closed) throw new Error('JavaScript runtime is closed')
     options = immutable(options)

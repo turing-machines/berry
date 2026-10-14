@@ -48,6 +48,12 @@ class StorageWorker {
     })
   }
 
+  async statistics() {
+    if (this.#worker.threadId < 0) return undefined
+    const [heap, cpu] = await Promise.all([this.#worker.getHeapStatistics(), this.#worker.cpuUsage()])
+    return {threadId: this.#worker.threadId, heap, cpu, loop: this.#worker.performance.eventLoopUtilization(), pending: this.#pending}
+  }
+
   request(store: number, operation: Operation | Readonly<{operation: 'open'; path: string} & StoreOptions>): Promise<Reply> {
     if (this.#failure) return Promise.reject(this.#failure)
     if (this.#pending >= 256 && operation.operation !== 'close') return Promise.reject(new Error('Storage request capacity exceeded'))
@@ -116,6 +122,10 @@ export class FileStorePool {
   constructor(workers = 1) {
     if (!Number.isSafeInteger(workers) || workers < 1) throw new Error('Storage pool requires a positive worker count')
     this.#lanes = Array.from({length: workers}, () => ({worker: undefined, stores: new Set()}))
+  }
+
+  async statistics() {
+    return Promise.all(this.#lanes.map(async lane => ({stores: lane.stores.size, worker: await lane.worker?.statistics()})))
   }
 
   open(path: string, options: StoreOptions = {}): StoreConnection {

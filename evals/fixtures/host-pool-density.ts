@@ -5,6 +5,7 @@ import {mkdir, readFile, writeFile, appendFile, readdir} from 'node:fs/promises'
 import {isAbsolute, join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {monitorEventLoopDelay, performance} from 'node:perf_hooks'
+import {Session} from 'node:inspector/promises'
 import {setTimeout as delay} from 'node:timers/promises'
 import {HostPool} from '../../composition/host-pool.ts'
 import {buildAssembly} from '../../composition/assembly.ts'
@@ -61,6 +62,8 @@ if (process.argv[2] === '--load') {
   assert.ok(Number.isSafeInteger(physicalWorkers) && physicalWorkers > 0 && physicalWorkers <= 32)
   await guardWorkload()
   await mkdir(root, {mode: 0o700})
+  const profiler = process.env.BERRY_DENSITY_PROFILE === '1' ? new Session() : undefined
+  if (profiler) {profiler.connect(); await profiler.post('HeapProfiler.startSampling', {samplingInterval: 65536})}
   await mkdir(join(root, 'agent'))
   await writeFile(join(root, 'agent/package.yaml'), 'kind: agent\nname: density/echo\nversion: "1"\ntitle: Echo\ndescription: Return the exact input.\nentry: echo\n')
   await writeFile(join(root, 'agent/echo.md'), '---\nname: echo\ndescription: Return the exact input.\nlanguage: javascript\ninput: {type: string}\noutput: {type: string}\n---\nexport default input => input\n')
@@ -73,7 +76,8 @@ if (process.argv[2] === '--load') {
   let phase = 'baseline', sampling = Promise.resolve(), timer: ReturnType<typeof setInterval> | undefined
   const sample = async () => {
     const status = await readFile('/proc/self/status', 'utf8'), pss = await readFile('/proc/self/smaps_rollup', 'utf8')
-    const metric = {phase, machines: connections.length, at: Date.now(), memory: process.memoryUsage(), cpu: process.cpuUsage(),
+    const metric = {phase, machines: connections.length, at: Date.now(), sampling: !!profiler, memory: process.memoryUsage(), cpu: process.cpuUsage(),
+      workers: await pool.statistics(),
       threads: Number(/^Threads:\s+(\d+)/m.exec(status)![1]), openFiles: (await readdir('/proc/self/fd')).length,
       pssBytes: Number(/^Pss:\s+(\d+)/m.exec(pss)![1]) * 1024,
       eventLoopMs: {p99: eventLoop.percentile(99) / 1e6, maximum: eventLoop.max / 1e6}}
@@ -104,6 +108,10 @@ if (process.argv[2] === '--load') {
       phase = 'idle'
       await delay(3000)
       await sample()
+      if (profiler) {
+        const {profile} = await profiler.post('HeapProfiler.getSamplingProfile')
+        await writeFile(join(root, `allocations-${target}.heapprofile`), JSON.stringify(profile))
+      }
       const path = join(root, 'connections.json')
       await writeFile(path, JSON.stringify(connections), {mode: 0o600})
       phase = 'active'
@@ -124,11 +132,14 @@ if (process.argv[2] === '--load') {
       error: error instanceof Error ? {name: error.name, message: error.message, stack: error.stack} : String(error)}) + '\n')
     throw error
   } finally {
+    let profilingFailure: unknown
+    if (profiler) {try {await profiler.post('HeapProfiler.stopSampling')} catch (error) {profilingFailure = error} finally {profiler.disconnect()}}
     phase = 'closing'
     if (timer) clearInterval(timer)
     await pool.close()
     await sampling
     await sample()
     eventLoop.disable()
+    if (profilingFailure) throw profilingFailure
   }
 }

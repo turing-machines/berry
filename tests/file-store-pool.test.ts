@@ -17,9 +17,14 @@ test('shared storage keeps four independent writers on one worker and closes onl
     post.apply(this, args)
   })
   t.after(async () => {await Promise.allSettled(histories.map(history => history.close())); await pool.close(); await rm(root, {recursive: true, force: true})})
+  assert.deepEqual(await pool.statistics(), [{stores: 0, worker: undefined}], 'Observation must not start a worker')
   histories.push(...await Promise.all(Array.from({length: 4}, (_, i) =>
     History.open(new FileStore(join(root, i + '.sqlite'), {}, pool), () => 'machine-' + i))))
   assert.equal(workers.size, 1)
+  const [statistics] = await pool.statistics()
+  assert.equal(statistics!.stores, 4)
+  assert.ok(statistics!.worker!.heap.used_heap_size > 0)
+  assert.ok(statistics!.worker!.cpu.user >= 0)
   await Promise.all(histories.map((history, i) => history.commit(1, [{type: 'original', machine: i}], ['private-' + i])))
   await assert.rejects(History.open(new FileStore(join(root, '0.sqlite'), {}, pool), () => 'must-not-open'), /locked|busy/i)
   for (const [i, history] of histories.entries()) {
