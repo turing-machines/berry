@@ -20,7 +20,8 @@ for (let index = 0; index < args.length; index++) {
   } else throw new Error('Usage: npm run dev -- [--cloud-only] [--instance NAME] [--port PORT] [--desktop DIRECTORY] [--stripe-env FILE]')
 }
 if (!/^[a-z][a-z0-9-]{0,31}$/.test(instance) || !/^\d{4,5}$/.test(port)) throw new Error('Invalid development instance or port')
-const environment: NodeJS.ProcessEnv = {...process.env, BERRY_CLOUD_DEV_PORT: port, BERRY_CLOUD_DEV_STRIPE: ''}
+const environment: NodeJS.ProcessEnv = {...process.env, BERRY_CLOUD_DEV_PORT: port, BERRY_CLOUD_DEV_STRIPE: '',
+  BERRY_CLOUD_DEV_MACHINE_SOURCE: process.cwd()}
 if (stripeFile) {
   const parsed = parseEnv(await readFile(stripeFile, 'utf8'))
   for (const key of ['STRIPE_SECRET_KEY', 'STRIPE_PUBLISHABLE_KEY', 'BERRY_CLOUD_STRIPE_WEBHOOK_SECRET']) if (parsed[key]) environment[key] = parsed[key]

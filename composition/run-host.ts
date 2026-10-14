@@ -81,7 +81,9 @@ export function runHost(start: HostStart, signal: AbortSignal,
           if (!current || !host || stopping || reopen || current.machine.executions.length) return
           reopen = true
           const original = host
-          setImmediate(() => {if (!stopping && host === original) void original.close()})
+          setImmediate(() => {
+            if (!stopping && host === original) void original.server.drain().then(() => original.close()).catch(() => {})
+          })
         }
         phase = 'components'
         installed = new HostComponents({...components,

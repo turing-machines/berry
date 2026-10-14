@@ -39,7 +39,7 @@ export class Server {
   readonly #clock: Clock
   readonly #configuration: Configuration
   #listener: Listener | undefined
-  readonly #responses = new Set<ServerResponse>()
+  readonly #responses = new Map<ServerResponse, boolean>()
   readonly #settle: (error?: unknown) => void
   readonly #resourceSource: () => readonly HostChannel[]
   #resources: ReadonlyMap<string, HostChannel> = new Map()
@@ -50,6 +50,7 @@ export class Server {
   #resetting = false
   #closing: Promise<void> | undefined
   #stopping = false
+  #draining = false
   #fault: unknown
 
   constructor(machine: Machine, agents: Agents, configuration: Configuration, clock: Clock, resources: readonly HostChannel[] | (() => readonly HostChannel[]) = [], reset?: () => void, log = Logger.silent(), stopWhenIdle?: (generation: number) => Promise<boolean>, initialization?: Promise<void>) {
@@ -97,11 +98,23 @@ export class Server {
     if (this.#closing) return this.#closing
     this.#stopping = true
     this.#closing = (async () => {
-      for (const response of this.#responses) response.destroy()
+      for (const response of this.#responses.keys()) response.destroy()
       await this.#listener?.close()
       this.#settle(this.#fault)
     })()
     return this.#closing
+  }
+
+  /** Stop new admissions and finish already accepted mutation replies before
+   * replacing this handler. Event subscriptions do not pin an activation. */
+  async drain(): Promise<void> {
+    this.#draining = true
+    await Promise.all([...this.#responses].filter(([response, mutation]) => mutation && !response.writableFinished && !response.destroyed)
+      .map(([response]) => new Promise<void>(resolve => {
+        const done = () => {clearTimeout(timer); response.off('finish', done); response.off('close', done); resolve()}
+        const timer = setTimeout(done, 15000)
+        response.once('finish', done); response.once('close', done)
+      })))
   }
 
   #fail(error: unknown): void {
@@ -159,7 +172,7 @@ export class Server {
   // A trusted listener supplies its bound port and the selected machine-relative
   // path. Headers, body and authorization remain the original client request.
   async handle(request: IncomingMessage, response: ServerResponse, context: RequestContext): Promise<void> {
-    this.#responses.add(response)
+    this.#responses.set(response, request.method === 'POST')
     const started = this.#log.time(), requestId = randomUUID()
     let route = 'admission', reported = false
     const report = () => {
@@ -193,7 +206,7 @@ export class Server {
     }, 15000)
     try {
       this.#readResources()
-      if (this.#stopping || this.#resetting || !this.#machine.available) throw new HTTPError(503, 'Machine is unavailable')
+      if (this.#stopping || this.#draining || this.#resetting || !this.#machine.available) throw new HTTPError(503, 'Machine is unavailable')
       if (this.#origin(request, response, context)) return
       const callback = /^\/resources\/([a-z][a-z0-9-]{0,63})\/callback\?/.exec(context.path)
       if (request.method === 'GET' && callback && this.#resources.get(callback[1]!)?.callback) {
