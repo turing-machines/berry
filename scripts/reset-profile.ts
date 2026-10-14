@@ -7,6 +7,7 @@ import {Session} from 'node:inspector/promises'
 import {monitorEventLoopDelay} from 'node:perf_hooks'
 import {existsSync} from 'node:fs'
 import type {Json} from '../machine/memory/value.ts'
+import {seedResetConversation} from '../evals/fixtures/reset-workload.ts'
 
 // An explicit immutable distribution may be the subject. The script and its
 // output stay outside it; no installed application files or profiles are changed.
@@ -118,9 +119,9 @@ try {
   const selected = selections(), original = opened!.machine.installations.map(item => item.root)
   report.configuration = {selections: selected.length, preparations: original.length, revision: opened!.machine.revision,
     databaseBytes: (await stat(file)).size, chatMessages: 0}
-  for (const count of [0, 10]) {
+  for (const count of [0, 100]) {
     const machine = opened!.machine, generation = machine.generation
-    for (let index = 0; index < count; index++) await machine.state!.set('fixture.messages', String(index), 0, {text: 'discard me', index})
+    const conversation = count ? await seedResetConversation(machine) : undefined
     const started = performance.now(), firstStage = stages.length
     reset.request(machine.id, generation)
     await measure(count + '-host-close-capture', () => host!.close())
@@ -132,7 +133,7 @@ try {
     assert.ok(opened!.machine.generation > generation)
     assert.equal(address(selections()), address(selected))
     assert.deepEqual(opened!.machine.installations.map(item => item.root), original)
-    assert.equal((await opened!.machine.state!.get('fixture.messages', '0')).version, 0)
+    if (conversation) assert.throws(() => opened!.machine.inspect(conversation))
     assert.equal(reset.pending, false)
     const operationMs = stages.slice(firstStage).reduce((sum, stage) => sum + Number(stage.durationMs), 0)
     stages.push({name: count + '-total', operationMs, withProfilerMs: performance.now() - started, phases: phases.splice(0)})

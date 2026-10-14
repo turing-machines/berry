@@ -9,7 +9,7 @@ import {once} from 'node:events'
 import {fileURLToPath} from 'node:url'
 import {History} from '../machine/history/history.ts'
 import {FileStore} from '../adapters/stores/file.ts'
-import {State} from '../machine/history/state.ts'
+import {State,stateUpdates} from '../machine/history/state.ts'
 import {SqliteStore} from '../adapters/stores/sqlite.ts'
 import {address,encode} from '../machine/memory/value.ts'
 import {createRecord} from '../machine/history/record.ts'
@@ -20,9 +20,14 @@ test('reset storage survives each publication boundary and excludes another writ
   const directory=await mkdtemp(join(tmpdir(),'berry-reset-storage-')),path=join(directory,'machine.sqlite')
   t.after(()=>rm(directory,{recursive:true,force:true}))
   const history=await History.open(new FileStore(path),()=> 'reset-storage')
+  const state=new State(history),setup=Array.from({length:16},(_,i)=>({namespace:'configuration',key:'item-'+i,version:0,value:{text:'Shared configured program\n'.repeat(500),index:i}}))
+  await state.setBatch(setup)
   await history.commit(history.revision,[{type:'fixture'}],['discarded data'])
+  const generation=history.revision,records=await history.replacement(stateUpdates(setup),setup.map(item=>item.value),[])
+  const prepared=join(directory,'prepared.json')
+  await writeFile(prepared,JSON.stringify(records))
   await history.close()
-  const child=spawn(process.execPath,[fileURLToPath(new URL('./fixtures/reset-storage-process.ts',import.meta.url)),mode,path],{stdio:['ignore','pipe','pipe']})
+  const child=spawn(process.execPath,[fileURLToPath(new URL('./fixtures/reset-storage-process.ts',import.meta.url)),mode,path,prepared],{stdio:['ignore','pipe','pipe']})
   t.after(()=>{child.kill('SIGKILL')})
   let diagnostics=''
   child.stderr.on('data',chunk=>{diagnostics+=String(chunk)})
@@ -40,7 +45,10 @@ test('reset storage survives each publication boundary and excludes another writ
   const exited=once(child,'exit');child.kill('SIGKILL');await exited
   const reopened=await History.open(new FileStore(path),()=>assert.fail('Original identity must survive'))
   assert.equal(reopened.machineId,'reset-storage')
-  assert.equal(reopened.generation,mode==='before-intent'?0:2)
+  assert.equal(reopened.generation,mode==='before-intent'?0:generation)
+  const restored=new State(reopened)
+  for(const item of setup)assert.deepEqual((await restored.get(item.namespace,item.key)).value,item.value,'Every published generation includes all retained State')
+  assert.equal(reopened.has(address('discarded data')),mode==='before-intent')
   await reopened.commit(reopened.revision,[{type:'after-recovery'}])
   await reopened.close()
  })
@@ -76,7 +84,9 @@ test('replacement recovery refuses a changed original, foreign database or alter
   const staged=new SqliteStore(path+'.reset-new')
   staged.initialize([{sequence:2,record}]);staged.close()
   if(fault==='origin')commit.machineId='tampered'
-  await writeFile(path+'.reset',JSON.stringify({sequence:2,previous,record:fault==='origin'?encode({...createRecord(commit,{},()=>false),hash:address('wrong')}):record}))
+  const {blocks:_,...stored}=createRecord(commit,{},()=>false)
+  await writeFile(path+'.reset',JSON.stringify({sequence:2,previous,record:fault==='origin'?encode({...createRecord(commit,{},()=>false),hash:address('wrong')}):record,
+    last:2,head:address(encode(stored)),count:1,blocks:0}))
   if(fault!=='origin'){
    const db=new DatabaseSync(path+(fault==='foreign-replacement'?'.reset-new':''))
    if(fault==='original-head')db.exec(`UPDATE commits SET record=json_set(record,'$.hash','${address('changed')}') WHERE sequence=1`)

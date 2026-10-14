@@ -5,7 +5,7 @@ import {encode} from '../../machine/memory/value.ts'
 import {createRecord} from '../../machine/history/record.ts'
 import type {Commit} from '../../machine/history/store.ts'
 
-const [mode,path]=process.argv.slice(2)
+const [mode,path,prepared]=process.argv.slice(2)
 if(!path)throw Error('Missing isolated storage path')
 const store=new SqliteStore(path)
 const sequence=store.boundaries().at(-1)!.sequence+1
@@ -27,5 +27,6 @@ fs.renameSync=(...args:Parameters<typeof fs.renameSync>)=>{
  if(mode==='after-publish'&&args[0]===path+'.reset-new')pause()
 }
 syncBuiltinESMExports()
-store.reset(sequence,encode(createRecord(commit,{},()=>false)))
+const records=prepared?JSON.parse(fs.readFileSync(prepared,'utf8')):undefined
+store.reset(sequence,records?.[0].record??encode(createRecord(commit,{},()=>false)),records?.slice(1))
 store.close()

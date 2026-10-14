@@ -39,9 +39,10 @@ export class MemoryStore implements Store {
     this.#records.push(record)
     this.#next++
   }
-  async reset(sequence: number, record: string): Promise<void> {
+  async reset(sequence: number, record: string, retained: readonly Readonly<{sequence: number; record: string}>[] = []): Promise<void> {
     await this.append(sequence, record)
     this.#records.splice(0, this.#records.length - 1)
+    for (const item of retained) await this.append(item.sequence, item.record)
   }
   async close(): Promise<void> { this.#closed = true }
 }

@@ -4,6 +4,21 @@ import { History } from './history.ts'
 import { address, encode, immutable } from '../memory/value.ts'
 import { MemoryStore } from '../../adapters/stores/memory.ts'
 
+test('loading accepted content keeps physical sharing and admission limits without exporting a transport bundle', async t => {
+  const history = await History.open(new MemoryStore(), () => 'local-loading')
+  t.after(() => history.close())
+  const child = {text: 'Shared original content\n'.repeat(2000)}
+  const root = {first: {$ref: address(child)}, second: {$ref: address(child)}, text: child.text}
+  await history.retain(root, [child])
+  t.mock.method(history, 'export', async () => {throw new Error('Local loading cannot serialize and reimport a transport bundle')})
+  const memory = await history.load(address(root))
+  assert.deepEqual(memory.get(address(root)), root)
+  assert.deepEqual(memory.get(address(child)), child)
+  assert.equal(memory.size, 2)
+  await assert.rejects(history.load(address(root), {bytes: 1, values: 10}), /byte limit/)
+  await assert.rejects(history.load(address(root), {bytes: 1048576, values: 1}), /value limit/i)
+})
+
 test('local content retention snapshots and commits its closure once without a transport round trip', async t => {
   const store = new MemoryStore(), history = await History.open(store, () => 'local-content')
   t.after(() => history.close())

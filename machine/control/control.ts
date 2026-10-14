@@ -139,6 +139,7 @@ export class Control {
   }
 
   value(ref: string): Promise<Json> { return this.#history.value(ref) }
+  replacement(...args: Parameters<History['replacement']>) {return this.#history.replacement(...args)}
   outcome(value: OutcomeReference): Promise<Outcome> { return readOutcome(value, ref => this.value(ref)) }
   async details(id: string): Promise<ExecutionDetails> {
     const view = this.view(id), calls = []

@@ -24,6 +24,21 @@ export function stateChange(value: Json): Change | undefined {
   return value as Change
 }
 
+// The same validation admits ordinary writes and a new generation's initial
+// State. Only the current State view owns comparison with accepted CAS heads.
+export function stateUpdates(writes: readonly StateWrite[], maxBytes = 1024 * 1024): readonly Change[] {
+  const names = new Set<string>()
+  return immutable(writes).map(write => {
+    const name = location(write.namespace, write.key)
+    if (names.has(name)) throw new Error('Duplicate state location in transaction')
+    names.add(name)
+    if (!Number.isSafeInteger(write.version) || write.version < 0) throw new Error('Invalid state version')
+    const bytes = utf8Length(encode(write.value))
+    if (bytes > maxBytes) throw new Error(`State value exceeds byte limit: received ${bytes} canonical UTF-8 JSON bytes; maximum ${maxBytes}. No write was accepted. Use bounded records or store large data separately and retain references.`)
+    return {type: 'state.updated', namespace: write.namespace, key: write.key, previous: write.version, value: reference(address(write.value))}
+  })
+}
+
 // Mutable names point to accepted immutable values. There is no second store.
 export class State {
   readonly #history: History
@@ -153,18 +168,12 @@ export class State {
   async #commit(transaction: Transaction, writes: readonly StateWrite[], values: readonly Json[], signal?: AbortSignal, conditions: readonly StateCondition[] = []): Promise<readonly StateValue[]> {
     this.assertConditions(transaction, conditions)
     if (!writes.length || writes.length > 32) throw new Error('Invalid state transaction size')
-    const names = new Set<string>(), held = immutable(writes)
-    const events = held.map(write => {
+    const held = immutable(writes), events = stateUpdates(held, this.maxBytes)
+    for (const write of held) {
       const name = location(write.namespace, write.key)
-      if (names.has(name)) throw new Error('Duplicate state location in transaction')
-      names.add(name)
-      if (!Number.isSafeInteger(write.version) || write.version < 0) throw new Error('Invalid state version')
-      const bytes = utf8Length(encode(write.value))
-      if (bytes > this.maxBytes) throw new Error(`State value exceeds byte limit: received ${bytes} canonical UTF-8 JSON bytes; maximum ${this.maxBytes}. No write was accepted. Use bounded records or store large data separately and retain references.`)
       const current = this.#heads.get(name)?.version ?? 0
       if (current !== write.version) throw new Error(`State version conflict: received ${write.version}, current ${current}; read current state before writing. Versions are observed tokens, not revision counters to increment.`)
-      return {type: 'state.updated' as const, namespace: write.namespace, key: write.key, previous: write.version, value: reference(address(write.value))}
-    })
+    }
     signal?.throwIfAborted()
     if (this.#history.generation !== this.#generation) throw new Error('Machine generation changed; reopen state')
     const commit = await transaction.commit(this.#history.revision, events, [...values, ...held.map(write => write.value)])

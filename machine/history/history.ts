@@ -1,10 +1,10 @@
 import {utf8Length} from '../../utils/utf8.ts'
 import { hasKeys } from '../../utils/object.ts'
 import { address, digest, encode, immutable, parse, type Json } from '../memory/value.ts'
-import {readBatchLimit, type Store, type Commit, type ResetStore} from './store.ts'
+import {readBatchLimit, type Store, type Commit, type ResetStore, type StoreRecord} from './store.ts'
 import { Memory, reference, isReference, prepareValues, references } from '../memory/memory.ts'
-import {readDocument, documentLinks, documentReferences, documentLimits} from '../memory/document.ts'
-import {createRecord, retainedRecord, readRecord, type StoredRecord} from './record.ts'
+import {readDocument, packDocument, documentLinks, documentReferences, documentLimits, type StoredValue} from '../memory/document.ts'
+import {createRecord, packedRecord, retainedRecord, readRecord, type StoredRecord} from './record.ts'
 import { importBundle, BundleEncoder, collectBundle, bundleLimits, type BundleLimits } from '../memory/bundle.ts'
 import { closure } from '../memory/closure.ts'
 import { ValueCache } from '../memory/cache.ts'
@@ -67,7 +67,7 @@ export class History {
     return history
   }
 
-  static async erase(store: ResetStore, expected: Readonly<{machineId: string; generation: number; revision?: number}>, cleanup: () => void | Promise<void>): Promise<void> {
+  static async erase(store: ResetStore, expected: Readonly<{machineId: string; generation: number; revision?: number}>, cleanup: () => void | Promise<void>, replacement?: readonly StoreRecord[]): Promise<void> {
     try {
       expected = immutable(expected)
       const boundaries = await store.boundaries()
@@ -92,10 +92,23 @@ export class History {
       if (first.sequence > expected.generation) return
       if (expected.revision !== undefined && expected.revision !== last.sequence + 1)
         throw new Error('History changed after reset preparation')
-      await cleanup()
       const commit: Commit = {version: 1, machineId: first.machineId, sequence: last.sequence + 1,
         previous: null, events: [], values: []}
-      await store.reset(commit.sequence, encode(createRecord(commit, {}, () => false)))
+      const origin = encode(createRecord(commit, {}, () => false))
+      if (replacement) {
+        if (!replacement.length || replacement[0]!.sequence !== commit.sequence || replacement[0]!.record !== origin)
+          throw new Error('Replacement does not match the original History boundary')
+        // Reuse the ordinary record-admission validator. This private instance
+        // never performs IO or publishes through the restricted erasure store.
+        const checked = new History(store as unknown as Store, 1, 8 * 1024 * 1024, Logger.silent())
+        for (const item of replacement) {
+          const parsed = readRecord(item.record)
+          if (parsed.commit.sequence !== item.sequence) throw new Error('Invalid replacement sequence')
+          checked.#restore(parsed)
+        }
+      }
+      await cleanup()
+      await store.reset(commit.sequence, origin, replacement?.slice(1))
     } finally {await store.close()}
   }
 
@@ -233,6 +246,37 @@ export class History {
   }
 
   // The host must stop execution and join resource cleanup before replacing history.
+  // Capture selected physical pages without expanding accepted programs into a
+  // second JSON snapshot. The replacement remains private until Store publishes
+  // its complete origin and retained State together under writer exclusion.
+  async replacement(events: readonly Json[], values: readonly Json[], roots: readonly string[]): Promise<readonly StoreRecord[]> {
+    this.#readable()
+    const index = this.#index, held = immutable({events, values, roots})
+    const prepared = prepareValues(held.values, ref => index.has(ref))
+    const selected = new Set<string>()
+    const existing = prepared.refs.filter(ref => index.has(ref))
+    const snapshot = await this.#snapshot([...held.roots, ...prepared.edges.flat().filter(ref => index.has(ref)), ...existing])
+    const descriptors = snapshot.values, blocks = snapshot.blocks, pages = new Set(Object.keys(blocks))
+    for (const ref of Object.keys(descriptors)) {
+      if (index.get(ref)!.commit) throw new Error('A generation replacement cannot retain discarded History')
+      selected.add(ref)
+    }
+    const added = Object.fromEntries(prepared.refs.flatMap((ref, i) => selected.has(ref) ? [] : [[ref, prepared.values[i]!]]))
+    const origin: Commit = immutable({version: 1, machineId: this.machineId, sequence: this.revision, previous: null, events: [], values: []})
+    const originRecord = encode(createRecord(origin, {}, () => false))
+    if (!held.events.length) {
+      if (held.values.length || held.roots.length) throw new Error('Retained content requires replacement events')
+      return [{sequence: origin.sequence, record: originRecord}]
+    }
+    const commit: Commit = immutable({version: 1, machineId: this.machineId, sequence: origin.sequence + 1, previous: reference(address(origin)),
+      events: held.events, values: [...new Set([...selected, ...prepared.refs])].sort().map(reference)})
+    prepareValues([commit], ref => ref === address(origin) || selected.has(ref) || prepared.refs.includes(ref))
+    const fresh = createRecord(commit, added, ref => pages.has(ref))
+    if (index !== this.#index) throw new Error('Machine generation changed during replacement capture')
+    return [{sequence: origin.sequence, record: originRecord},
+      {sequence: commit.sequence, record: encode(packedRecord(commit, {...descriptors, ...fresh.values}, {...blocks, ...fresh.blocks}))}]
+  }
+
   reset(generation: number): Promise<void> {
     return this.transaction(() => this.#reset(generation))
   }
@@ -388,7 +432,44 @@ export class History {
   }
 
   async load(root: string, allowance: BundleLimits = bundleLimits): Promise<Memory> {
-    return importBundle(await this.export(root, allowance), allowance).memory
+    this.#available()
+    const snapshot = await this.#snapshot([root], allowance), memory = new Memory()
+    memory.admitPacked(new Map(Object.entries(snapshot.values)), new Map(Object.entries(snapshot.blocks)))
+    return memory
+  }
+
+  async #snapshot(roots: readonly string[], allowance: BundleLimits = bundleLimits) {
+    const index = this.#index, selected = new Set<string>()
+    const values: Record<string, StoredValue> = Object.create(null), blocks: Record<string, Json> = Object.create(null)
+    for (const root of roots) if (!selected.has(root)) for (const ref of closure(root, ref => {
+      if (selected.has(ref)) return []
+      const location = index.get(ref)
+      if (!location) throw new Error('Unknown retained content: ' + ref)
+      return this.#edges(location)
+    }, allowance.values)) {
+      selected.add(ref)
+      if (selected.size > allowance.values) throw new Error('Closure value limit exceeded')
+    }
+    const pages = new Set<string>()
+    const links = (ref: string) => blocks[ref] === undefined ? this.#blocks.get(ref)!.blocks : documentLinks(blocks[ref]!).blocks
+    for (const ref of selected) {
+      const location = index.get(ref)!
+      const stored = values[ref] = location.commit ? packDocument(location.commit, (ref, block) => {blocks[ref] = block})
+        : {root: location.root!, bytes: location.bytes}
+      for (const page of closure(stored.root.$ref, ref => pages.has(ref) ? [] : links(ref))) pages.add(page)
+    }
+    const refs = [...pages].filter(ref => blocks[ref] === undefined)
+    for (let offset = 0; offset < refs.length; offset += readBatchLimit)
+      for (const [ref, block] of await this.#readBlocks(refs.slice(offset, offset + readBatchLimit), index)) blocks[ref] = block
+    if (roots.length) {
+      const measure = new BundleEncoder(roots[0]!, allowance)
+      measure.start()
+      for (const [ref, stored] of Object.entries(values)) measure.measureEntry(ref, stored,
+        new Map(measure.selectBlocks(stored, links).map(ref => [ref, this.#blocks.get(ref)?.bytes ?? utf8Length(encode(blocks[ref]!))])))
+      measure.end()
+    }
+    if (index !== this.#index) throw new Error('Machine generation changed during content capture')
+    return {values, blocks}
   }
 
   async commit(expected: number, events: readonly Json[], values: readonly Json[] = []): Promise<Commit> {

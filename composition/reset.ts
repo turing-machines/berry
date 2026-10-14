@@ -3,9 +3,9 @@ import {rm, mkdir, rename, lstat, writeFile, readdir} from 'node:fs/promises'
 import { join } from 'node:path'
 import { History } from '../machine/history/history.ts'
 import { FileStore } from '../adapters/stores/file.ts'
-import {State, type StateWrite} from '../machine/history/state.ts'
-import {address, encode, immutable, type Json} from '../machine/memory/value.ts'
-import {references} from '../machine/memory/memory.ts'
+import {State, stateUpdates, type StateWrite} from '../machine/history/state.ts'
+import type {StoreRecord} from '../machine/history/store.ts'
+import {address, encode, type Json} from '../machine/memory/value.ts'
 import {credentialImports} from '../machine/secrets.ts'
 import {isObject} from '../utils/object.ts'
 import {retainCloudAccount} from './cloud-account.ts'
@@ -18,7 +18,7 @@ import {Logger} from '../utils/log.ts'
 
 export type ResetState = Omit<StateWrite, 'version'>
 type RetainedSetup = Readonly<{entries: readonly ResetState[]; values?: readonly Json[]}>
-type Request = {machineId: string; generation: number; retained?: {generation: number; entries: ResetState[]; values: Json[]}}
+type Request = {machineId: string; generation: number; retained?: {revision: number; entries: ResetState[]; roots: string[]}}
 
 /** Reset activity and workspace data without undoing the person's machine setup. */
 export async function retainMachineSetup(state: State, history: Pick<History, 'value'>,
@@ -61,6 +61,7 @@ export class Reset {
   readonly #retain: (state: State, history: History) => Promise<RetainedSetup>
   readonly #progress: (phase: string) => void
   readonly #log: Logger
+  #prepared: Readonly<{revision: number; records: readonly StoreRecord[]}> | undefined
   constructor(directory: string, retain: (state: State, history: History) => Promise<RetainedSetup> = async () => ({entries: []}), progress: (phase: string) => void = () => {}, log = Logger.silent()) {
     this.#directory = directory; this.#retain = retain; this.#progress = progress; this.#log = log.scope('reset')
   }
@@ -84,22 +85,21 @@ export class Reset {
     await this.#capture(file, request, retained, machine)
   }
 
-  async #capture(file: string, request: Request, retained: RetainedSetup, history: Pick<History, 'revision' | 'value'>): Promise<void> {
+  async #capture(file: string, request: Request, retained: RetainedSetup, history: Pick<History, 'revision' | 'replacement'>): Promise<void> {
     const started = this.#log.time()
-    const values = new Map<string, Json>()
-    const visit = async (ref: string) => {
-      if (values.has(ref)) return
-      const value = await history.value(ref); values.set(ref, value)
-      for (const child of references(value)) await visit(child)
-    }
-    for (const entry of retained.entries) for (const ref of references(entry.value)) await visit(ref)
-    for (const value of retained.values ?? []) await visit(address(value))
-    request.retained = {generation: history.revision, entries: [...retained.entries], values: [...values.values()]}
-    this.#log.emit('info', 'reset.content', {machineId: request.machineId, outcome: 'completed', durationMs: this.#log.elapsed(started), values: values.size})
+    request.retained = {revision: history.revision, entries: [...retained.entries], roots: [...new Set((retained.values ?? []).map(address))]}
+    this.#prepared = {revision: history.revision, records: await this.#replacement(history, request.retained)}
+    this.#log.emit('info', 'reset.content', {machineId: request.machineId, outcome: 'completed', durationMs: this.#log.elapsed(started),
+      bytes: this.#prepared.records.reduce((sum, item) => sum + Buffer.byteLength(item.record), 0)})
     const writing = this.#log.time()
     writeFileSync(file + '.tmp', JSON.stringify(request), {mode: 0o600, flush: true})
     renameSync(file + '.tmp', file)
     this.#log.emit('info', 'reset.prepared', {machineId: request.machineId, outcome: 'completed', durationMs: this.#log.elapsed(writing), revision: history.revision})
+  }
+
+  #replacement(history: Pick<History, 'replacement'>, retained: NonNullable<Request['retained']>) {
+    return history.replacement(stateUpdates(retained.entries.map(entry => ({...entry, version: 0}))),
+      retained.entries.map(entry => entry.value), retained.roots)
   }
 
   async complete(): Promise<void> {
@@ -109,66 +109,47 @@ export class Reset {
     if (typeof request.machineId !== 'string' || !Number.isSafeInteger(request.generation) || request.generation < 0) throw new Error('Invalid pending reset')
     const state = join(this.#directory, 'machine.sqlite')
     if (!existsSync(state) && !existsSync(state + '.reset')) throw new Error('Pending reset has no machine history')
-    // Capture after shutdown, under the same exclusive writer lock as erasure.
-    // The existing reset intent carries only retained State and content, never
-    // credential values. A crash cannot separate custody from its configured consumers.
     this.#progress('reset-history')
-    // Once capture is durable, the original generation need not be decoded a
-    // second time on recovery. Its exact boundary is fenced under the writer
-    // lock; History.erase refuses stale preparation and never re-erases a newer
-    // generation. Reopen only the resulting small history for restoration.
-    if (request.retained) {
-      if (!Number.isSafeInteger(request.retained.generation) || request.retained.generation <= request.generation
-        || !Array.isArray(request.retained.entries) || !Array.isArray(request.retained.values)) throw new Error('Invalid retained reset preparation')
-      await History.erase(new FileStore(state, {erasing: true}), {machineId: request.machineId, generation: request.generation, revision: request.retained.generation}, async () => {
-        this.#progress('reset-processes')
-        await this.#cleanup(state, request.generation)
-        this.#progress('reset-erasing')
-      })
-    }
-    const history = await History.open(new FileStore(state), () => {throw new Error('Pending reset has no machine history')})
-    try {
-      if (history.machineId !== request.machineId || history.generation < request.generation) throw new Error('Reset does not match this machine generation')
-      if (history.generation === request.generation) {
-        if (request.retained && request.retained.generation !== history.revision) throw new Error('History changed after reset preparation')
-        if (!request.retained) {
-          this.#progress('reset-settings')
-          await this.#capture(file, request, await this.#retain(new State(history), history), history)
-        }
-        this.#progress('reset-processes')
-        await this.#cleanup(state, request.generation)
-        this.#progress('reset-erasing')
-        await history.reset(request.generation)
-      }
-      if (request.retained) {
-        this.#progress('reset-restoring')
-        const restoring = this.#log.time()
-        const retained = request.retained
-        if (retained.generation !== history.generation || !Array.isArray(retained.entries) || !Array.isArray(retained.values)) throw new Error('Reset retention does not match the new generation')
-        const restored = new State(history)
-        // Durable intent is untrusted JSON. Admit each value to the shared
-        // immutable boundary once; filtering and History admission then reuse
-        // that validated snapshot instead of rewalking arbitrary object trees.
-        let values = retained.values.map(value => immutable(value)).filter(value => !history.has(address(value)))
-        for (let offset = 0; offset < retained.entries.length; offset += 32) {
-          const writes: StateWrite[] = []
-          for (const entry of retained.entries.slice(offset, offset + 32)) {
+    const retained = request.retained
+    if (retained && (!Number.isSafeInteger(retained.revision) || retained.revision <= request.generation
+      || !Array.isArray(retained.entries) || !Array.isArray(retained.roots))) throw new Error('Invalid retained reset preparation')
+    let replacement = this.#prepared?.revision === retained?.revision ? this.#prepared?.records : undefined
+    // The normal live path already owns selected pages in memory. After a crash,
+    // the original database still owns them: regenerate from it once. No copied
+    // program snapshot is another durable source of truth.
+    if (!replacement) {
+      const history = await History.open(new FileStore(state), () => {throw new Error('Pending reset has no machine history')})
+      try {
+        if (history.machineId !== request.machineId || history.generation < request.generation) throw new Error('Reset does not match this machine generation')
+        if (history.generation === request.generation) {
+          if (retained && retained.revision !== history.revision) throw new Error('History changed after reset preparation')
+          if (!retained) {
+            this.#progress('reset-settings')
+            await this.#capture(file, request, await this.#retain(new State(history), history), history)
+            replacement = this.#prepared!.records
+          } else replacement = await this.#replacement(history, retained)
+        } else if (retained) {
+          if (history.generation !== retained.revision) throw new Error('Reset retention does not match the new generation')
+          const restored = new State(history)
+          for (const entry of retained.entries) {
             const current = await restored.get(entry.namespace, entry.key)
-            if (current.version) {
-              if (encode(current.value) !== encode(entry.value)) throw new Error('Retained setup changed before reset completed')
-            } else writes.push({...entry, version: 0})
-          }
-          if (writes.length) {
-            await history.transaction(transaction => restored.commitBatch(transaction, writes, values))
-            // The first accepted batch admits the complete retained closure.
-            // Later batches contain State heads, not another content admission.
-            values = []
+            if (!current.version || address(current.value) !== address(entry.value)) throw new Error('Retained setup changed before reset completed')
           }
         }
-        this.#log.emit('info', 'reset.restored', {machineId: request.machineId, outcome: 'completed', durationMs: this.#log.elapsed(restoring),
-          count: retained.entries.length, values: retained.values.length, generation: history.generation})
-      }
-    } finally {await history.close()}
+      } finally {await history.close()}
+    }
+    if (replacement) {
+      const restoring = this.#log.time()
+      await History.erase(new FileStore(state, {erasing: true}), {machineId: request.machineId, generation: request.generation,
+        revision: request.retained!.revision}, async () => {
+        this.#progress('reset-processes')
+        await this.#cleanup(state, request.generation)
+        this.#progress('reset-erasing')
+      }, replacement)
+      this.#log.emit('info', 'reset.restored', {machineId: request.machineId, outcome: 'completed', durationMs: this.#log.elapsed(restoring),
+        count: request.retained!.entries.length, generation: request.retained!.revision})
+    }
+    this.#prepared = undefined
     await mkdir(join(this.#directory, 'workspace'), {recursive: true})
     unlinkSync(file)
     // Publication and UI readiness do not wait for traversal of discarded files.
