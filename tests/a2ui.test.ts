@@ -107,9 +107,10 @@ test('packaged A2UI uses ordinary grants, retained publication, exact action ret
   assert.match(await (await fetch(url)).text(),/a2ui-root/)
   assert.equal(f.machine.executions.length,1)
   const message={version:'v0.9.1',action:{name:'save',surfaceId:'notes',sourceComponentId:'save',timestamp:'2026-09-29T12:00:00.000Z',context:{note:'retained',confirmed:true}}}
-  assert.equal(clientMessage(message),true,JSON.stringify(clientMessage.errors))
-  assert.equal(clientMessage({...message,action:{...message.action,timestamp:'2026-09-29T15:00:00+03:00'}}),true)
-  assert.equal(clientMessage({...message,action:{...message.action,timestamp:'2026-02-30T12:00:00Z'}}),false)
+  const validate=clientMessage()
+  assert.equal(validate(message),true,JSON.stringify(validate.errors))
+  assert.equal(validate({...message,action:{...message.action,timestamp:'2026-09-29T15:00:00+03:00'}}),true)
+  assert.equal(validate({...message,action:{...message.action,timestamp:'2026-02-30T12:00:00Z'}}),false)
   const input={message,metadata:{a2uiClientDataModel:{surfaces:{notes:{note:'retained',confirmed:true}}}}}
   const receipt=await f.ui.surfaces.accept(source,'save',input,'same-event')
   assert.equal((await f.machine.run(receipt.executionId!)).status,'completed')

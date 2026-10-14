@@ -15,11 +15,20 @@ function validator(catalog:Json){
   ajv.addSchema(catalog as object,'https://a2ui.org/specification/v0_9/catalog.json')
   return {ajv,message:ajv.compile(serverSchema)}
 }
-export const clientMessage = validator(catalog).ajv.compile(schema('client_to_server'))
 export type Component = Readonly<{id:string;component:string;[key:string]:Json}>
 export type A2UISnapshot = Readonly<{catalogId:string;surfaceId:string;sendDataModel:boolean;components:readonly Component[];data:Json}>
 export type A2UICatalog = Readonly<{id:string;schema:Json;validate(snapshot:A2UISnapshot):void}>
 export const formsCatalog:A2UICatalog={id:catalogId,schema:catalog,validate:validateForms}
+// A registered catalog is immutable; every parsed document reuses its compiled validators.
+const validators=new WeakMap<A2UICatalog,ReturnType<typeof validator>>()
+const compiled=(catalog:A2UICatalog)=>{
+  let held=validators.get(catalog)
+  if(!held)validators.set(catalog,held=validator(catalog.schema))
+  return held
+}
+// Client-to-server conformance is checked on demand, never while loading the host.
+let client: ReturnType<ReturnType<typeof validator>['ajv']['compile']> | undefined
+export const clientMessage = () => client ??= compiled(formsCatalog).ajv.compile(schema('client_to_server'))
 const maxBytes = 262144
 const bound = (value: Json) => {if (utf8Length(encode(value)) > maxBytes) throw new Error('A2UI document exceeds 256 KiB')}
 const object = (value: Json): value is Record<string,Json> => !!value && typeof value==='object' && !Array.isArray(value)
@@ -32,7 +41,7 @@ export class A2UI {
   readonly #catalogs:ReadonlyMap<string,A2UICatalog & ReturnType<typeof validator>>
   constructor(catalogs:readonly A2UICatalog[]=[formsCatalog]){
     if(!catalogs.length || new Set(catalogs.map(item=>item.id)).size!==catalogs.length)throw Error('Invalid A2UI catalog registration')
-    this.#catalogs=new Map(catalogs.map(item=>[item.id,{...item,...validator(item.schema)}]))
+    this.#catalogs=new Map(catalogs.map(item=>[item.id,{...item,...compiled(item)}]))
   }
   apply(input: Json): void {
     if (++this.#messages > 256) throw new Error('A2UI message allowance exceeded')

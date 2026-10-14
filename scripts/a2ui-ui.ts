@@ -31,7 +31,8 @@ try{
   assert.equal(status,0)
   const records=(await fixture.machine.state!.get('user','ui-notes')).value as any[]
   assert.equal(records.length,1,'Lost acknowledgement and restart must not repeat the effect')
-  assert.equal(clientMessage(records[0].message),true,JSON.stringify(clientMessage.errors))
+  const validate=clientMessage()
+  assert.equal(validate(records[0].message),true,JSON.stringify(validate.errors))
   assert.deepEqual(records[0].message.action.context,{note:'one retained event',confirmed:true,choice:['detailed'],tags:['work','home']})
   assert.deepEqual(records[0].metadata,{a2uiClientDataModel:{surfaces:{notes:{note:'one retained event',confirmed:true,choice:['detailed'],tags:['work','home']}}}})
   assert.equal(fixture.machine.executions.length,2,'Only publisher and one action; no rendering inference')

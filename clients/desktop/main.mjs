@@ -127,7 +127,7 @@ else {
     })
     const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'TMPDIR', 'PATHEXT', 'LANG', 'LC_ALL', 'LC_CTYPE', ...backendEnvironmentKeys]
       .flatMap(key => process.env[key] ? [[key, process.env[key]]] : []))
-    machine = new DesktopMachine({directory: join(directory, 'machine'), origin: assets.url, artifactId,
+    machine = new DesktopMachine({directory: join(directory, 'machine'), origin: assets.url, artifactId, compileCache: join(directory, 'compile-cache'),
       runtime: join(process.resourcesPath, 'runtime'), environment, browserEndpoint, changed: () => {
         log.emit(machine.status === 'Failed' ? 'error' : 'info', 'backend.status', {phase: machine.startup.phase, outcome: machine.status})
         resident?.refresh(); presentations.broadcast('machine:status', machine.startup)
@@ -145,6 +145,10 @@ else {
         }
         return selected
       }})
+    // An ordinary launch always opens the local machine. Start it while the shell
+    // renders; the first client request joins this attempt and its outcome.
+    let launching = !activations.length && !invalidActivation ? machine.ensure() : undefined
+    void launching?.catch(() => {})
     powerMonitor.on('resume', () => presentations.broadcast('app:resume'))
     const local = async operation => {
       try {return {connection: await operation()}}
@@ -156,7 +160,12 @@ else {
     })
     ipcMain.handle('machine:connect', event => {
       const view = presentations.trusted(event)
-      return local(async () => {const connection = await machine.ensure(); view.connection = connection; return connection})
+      return local(async () => {
+        const pending = launching
+        launching = undefined
+        if (pending) await pending
+        const connection = await machine.ensure(); view.connection = connection; return connection
+      })
     })
     ipcMain.handle('view:connection', async event => {
       const view = presentations.trusted(event)

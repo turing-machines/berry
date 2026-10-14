@@ -39,7 +39,7 @@ export class NativeAudioComponent extends Component<ComponentContribution> imple
   get bindings(): readonly Binding[] {return this.#bindings}
   async start(): Promise<ComponentContribution> {
     this.#lifetime.signal.throwIfAborted()
-    this.#helper.open()
+    await this.#helper.open()
     this.#scope = address({component: this.id, implementation: 'native-device-audio-v2', host: this.#helper.scope,
       revision: this.#helper.revision, configuration: this.#configuration})
     this.#bindings = Object.freeze([new DeviceDiscoveryTool(this), new AudioCaptureTool(this)].map(tool => ({id: tool.definition.name,

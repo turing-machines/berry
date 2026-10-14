@@ -20,6 +20,18 @@ function contract(value: Target): Target {
   return target
 }
 
+// A published Binding is never rewritten in place. Derive, validate and address
+// its Target once per object; every owner preparing that publication reuses it.
+const published = new WeakMap<Binding, Readonly<{target: Target; key: string}>>()
+function publication(binding: Binding): Readonly<{target: Target; key: string}> {
+  let prepared = published.get(binding)
+  if (!prepared) {
+    const target = contract(targetOf(binding))
+    published.set(binding, prepared = Object.freeze({target, key: address(target)}))
+  }
+  return prepared
+}
+
 // A valid composition can outlive its resources or supported execution profile. Keep this expected
 // host mismatch distinct from malformed content or a broken loader.
 export class UnavailableBinding extends Error {}
@@ -50,8 +62,7 @@ export class Bindings {
     const names = this.#names.get(target)
     return names?.size === 1 ? this.#contracts.get(names.values().next().value!) : undefined
   }
-  #declare(target: Target): void {
-    const key = address(target)
+  #declare(target: Target, key = address(target)): void {
     if (this.#contracts.has(key)) return
     this.#contracts.set(key, target)
     this.#revision++
@@ -101,8 +112,7 @@ export class Bindings {
     for (const binding of bindings) {
       if (!binding.id || !binding.version || !retained && names.has(binding.id)) throw new Error('Invalid or duplicate binding')
       names.add(binding.id)
-      const target = contract(targetOf(binding))
-      const key = address(target)
+      const {target, key} = publication(binding)
       const previous = this.#bindings.get(key)
       if (!retained && this.#selected.has(binding.id) && this.#selected.get(binding.id) !== key) throw new Error('Configured binding identity cannot change')
       const common = { id: target.id, version: target.version, ...(target.selection === undefined ? {} : {selection: target.selection}), ...(target.port ? { port: target.port } : {}) }
@@ -132,7 +142,7 @@ export class Bindings {
       }
       for (const [key, binding] of added) {
         if (!this.#bindings.has(key)) {this.#bindings.set(key, binding); this.#revision++}
-        this.#declare(binding.target)
+        this.#declare(binding.target, key)
         if (!this.#selected.has(binding.target.id)) {
           this.#selected.set(binding.target.id, key)
           this.#targets = undefined

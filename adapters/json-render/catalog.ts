@@ -34,7 +34,15 @@ const {version,...definition}=original
 const clientBytes=Buffer.from(artifacts.client),styleBytes=Buffer.from(artifacts.style)
 if(createHash('sha256').update(JSON.stringify(definition)).update(clientBytes).update(styleBytes).update(artifacts.stream).digest('hex')!==version)throw Error('Installed UI catalog artifacts do not match their version; rebuild the UI kit')
 const descriptor=immutable(original) as {id:string;version:string;title:string;components:Record<string,Component>}
-const validators=new Map(Object.entries(descriptor.components).map(([name,value])=>[name,compile(value.schema)]))
+// Opening the catalog verifies its artifacts; each props schema compiles when a
+// document first uses that component type.
+const validators=new Map<string,ReturnType<typeof compile>>()
+const validator=(type:string)=>{
+  if(!Object.hasOwn(descriptor.components,type))return undefined
+  let validate=validators.get(type)
+  if(!validate)validators.set(type,validate=compile(descriptor.components[type]!.schema))
+  return validate
+}
 
 const instructions=`Installed catalog
 Catalog ID: ${descriptor.id}
@@ -89,7 +97,7 @@ const documentSchema:Json=immutable(objectSchema({catalogId:{const:descriptor.id
     visible:{oneOf:[{type:'boolean'},objectSchema({$state:pathSchema,eq:{}})]},
     on:{type:'object',additionalProperties:actionSchema},
   },['type','props'])}})}))
-const envelope=compile(documentSchema)
+let envelope:ReturnType<typeof compile>|undefined
 function fail(message:string):never {throw Error('JSON-render: '+message)}
 function pointer(path:unknown):string[] {
   if(typeof path!=='string' || !/^\/[^/]/.test(path) || path.length>512 || /~(?![01])/.test(path))fail('invalid state path')
@@ -108,6 +116,7 @@ function lookup(state:Json,path:unknown):Json {
 function readDocument(bytes:Uint8Array):{spec:CatalogSpec;actions:string[]} {
   if(bytes.length>262144)fail('document exceeds 256 KiB')
   const value:unknown=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes))
+  envelope??=compile(documentSchema)
   if(!envelope(value))fail('invalid catalog, version or document: '+ajv.errorsText(envelope.errors))
   const spec=(value as {spec:CatalogSpec}).spec,actions=new Set<string>()
   if(!isObject(spec.elements) || Object.keys(spec.elements).length>256 || !spec.elements[spec.root])fail('invalid root or component allowance')
@@ -127,7 +136,7 @@ function readDocument(bytes:Uint8Array):{spec:CatalogSpec;actions:string[]} {
   for(const [id,element] of Object.entries(spec.elements)){
     if(!id || id.length>128 || !isObject(element) || Object.keys(element).some(key=>!['type','props','children','on','visible'].includes(key))
       || !isObject(element.props) || element.children!==undefined && (!Array.isArray(element.children) || element.children.some(id=>typeof id!=='string')))fail('invalid element: '+id)
-    const validate=validators.get(element.type)
+    const validate=validator(element.type)
     if(!validate || !validate(element.props))fail('invalid '+element.type+' props at element '+id+': '+ajv.errorsText(validate?.errors)+'. Use the included props schema for this component type; do not transfer props from a similarly named library component.')
     const properties=descriptor.components[element.type]!.schema.properties as Record<string,{anyOf:Json[]}>
     for(const [name,prop] of Object.entries(element.props))if(isObject(prop) && ('$state' in prop || '$bindState' in prop)){

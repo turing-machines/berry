@@ -1,4 +1,5 @@
-import {spawn, spawnSync} from 'node:child_process'
+import {execFile, spawn} from 'node:child_process'
+import {promisify} from 'node:util'
 import {readFileSync} from 'node:fs'
 import {createHash} from 'node:crypto'
 import {address, immutable, type Json} from '../../machine/memory/value.ts'
@@ -23,15 +24,19 @@ export class AudioHelper {
   get revision(): string {if (!this.#revision) throw new Error('Audio helper is not open'); return this.#revision}
   get description(): string {return this.#program.description}
   get sharing() {return this.#program.sharing}
-  open(): void {
+  // The environment identity is part of every published Tool version. Probe it
+  // as an ordinary child process; the host's event loop keeps serving meanwhile.
+  async open(): Promise<void> {
     if (this.#lifetime.signal.aborted) throw new Error('Audio helper is closed')
     if (this.#scope) throw new Error('Audio helper is already open')
     if (process.platform !== this.#program.platform) throw new Error(this.#program.description + ' is unavailable on this host platform')
-    this.#hashes = this.#digests()
-    this.#revision = address({program: this.#program, hashes: this.#hashes})
-    const probe = spawnSync(this.#program.command, [...this.#program.args, 'scope'],
-      {encoding: 'utf8', timeout: 5000, maxBuffer: 4096, windowsHide: true, env: this.#environment})
-    if (probe.error || probe.status !== 0 || !/^[a-f0-9]{64}$/.test(probe.stdout.trim())) throw new Error('Native audio environment identity is unavailable')
+    const hashes = this.#digests()
+    const probe = await promisify(execFile)(this.#program.command, [...this.#program.args, 'scope'], {encoding: 'utf8', timeout: 5000,
+      maxBuffer: 4096, windowsHide: true, env: this.#environment, signal: this.#lifetime.signal}).catch(() => undefined)
+    this.#lifetime.signal.throwIfAborted()
+    if (!probe || !/^[a-f0-9]{64}$/.test(probe.stdout.trim())) throw new Error('Native audio environment identity is unavailable')
+    this.#hashes = hashes
+    this.#revision = address({program: this.#program, hashes})
     this.#scope = probe.stdout.trim()
   }
   verify(): void {

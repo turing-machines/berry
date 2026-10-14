@@ -62,6 +62,28 @@ test('first catalog selection waits for complete original schemas without anothe
   assert.equal(f.observed.effects, 0)
 })
 
+test('a per-request vocabulary offers ready tools now and the pending catalog once it is discovered', async t => {
+  const f = await httpMCP(t), entered = Promise.withResolvers<void>()
+  let release!: () => void
+  f.intercept((message, response) => {
+    if (message.method !== 'tools/list') return false
+    release = () => response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({jsonrpc: '2.0', id: message.id,
+      result: {tools: [{name: 'original', description: 'Original remote schema', inputSchema: originalSchema}]}}))
+    entered.resolve(); return true
+  })
+  const opening = f.reopen()
+  await entered.promise
+  const local = {id: 'local', version: '1', tool: {definition: {name: 'local', description: 'Ready local operation'},
+    execute: async () => ({isError: false, content: null})}}
+  const available = availableTools(new Bindings([f.mcp.scope('resource', ['remote']), local]).implementations)
+  assert.deepEqual((await available(['resource', 'local'], false, false)).map(entry => entry.target.id), ['local'],
+    'A pending catalog neither delays nor fails the ready tools')
+  release(); await opening
+  assert.deepEqual((await available(['resource', 'local'], false, false)).map(entry => entry.operation ?? entry.target.id), ['remote/original', 'local'])
+  assert.equal(f.observed.lists, 2, 'Listing current tools never starts another discovery')
+  assert.equal(f.observed.effects, 0)
+})
+
 test('activation warms one complete catalog; selection and calls reuse original schemas without discovery choreography', async t => {
   const f = await httpMCP(t), owner = new Bindings([f.binding])
   assert.deepEqual(f.observed, {initializations: 1, lists: 1, effects: 0, reads: 0, session: '', changed: false})

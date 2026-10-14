@@ -312,7 +312,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
       permissions: granted(adapter ? source.definition.name : route.name)}
   }
   const routines = nodes.map(({ source, model, instructions, configuration, template, templateParts }): BoundRoutine => {
-    const supplied = async (permissions: readonly string[], output = false) => (await available(permissions, output)).map(dependency => {
+    const supplied = async (permissions: readonly string[], output = false, join = true) => (await available(permissions, output, join)).map(dependency => {
       const name = toolNames(source).find(name => targets.get(name)?.id === dependency.target.id)
       return name ? {...dependency, ...connection(source, name)} : dependency
     })
@@ -365,7 +365,8 @@ export function composeRoutines(management: ContextManagement, definitions: read
       permissions: granted(source.configure.routine)}} : undefined,
     template ? {definition: template, parts: templateParts!, readers: template.reads.map(read => ({target: targets.get(read.target)!, permissions: []}))} : undefined,
     source.next && nextNames(source.next).some(name => targets.get(name)!.kind === 'tool') ? 1 : 0,
-    new Map(catalog.bindings.map(binding => [binding.id, targetOf(binding)])), 'generation' in model && model.descriptor.tools ? supplied : undefined)
+    new Map(catalog.bindings.map(binding => [binding.id, targetOf(binding)])), 'generation' in model && model.descriptor.tools
+      ? (permissions, output) => supplied(permissions, output, false) : undefined)
   })
   const presented = routines.map((routine, index) => {
     const source = nodes[index]!.source
