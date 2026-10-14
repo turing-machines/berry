@@ -696,3 +696,10 @@ and do not sum to an independently measured user-visible critical path.
 `construction-profile/verified.json`, its report and analysis retain the original
 profile evidence. The required development-time report was inspected before
 profiling; its unattributed time is not relabeled as model or application latency.
+
+Combined `4bf61255` preserves main's native signing/smoke and guarded check
+preparation changes. Both typechecks, the 614-file architecture check and 40
+affected assembly, acquisition, component and pooled-host checks pass in
+`component-construction-merged-check-1.log`. This is a scoped passing cohort;
+the earlier aggregate's two native SIGSEGVs remain recorded failures. No desktop
+distribution is built or installed by this construction stage.
