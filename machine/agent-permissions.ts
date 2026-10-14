@@ -10,7 +10,8 @@ type Context = Readonly<{state: State | undefined; installations(): Parameters<t
 
 // The installed agent's selection owns grants for every instance. Retained
 // preparations and accepted calls remain immutable; a continuation captures the
-// current grants with that instance's original authored source and connections.
+// current grants. A reviewed connection update for the same source follows the
+// same continuation boundary; changing the authored source stays explicit.
 export class AgentPermissions {
   static readonly namespace = 'selected.installations'
   readonly #context: Context
@@ -28,16 +29,21 @@ export class AgentPermissions {
     const desired = installations.find(item => item.root === root)
     if (!desired || !Object.hasOwn(desired.agents, origin.agent)) throw new Error('Selected agent preparation is unavailable')
     const selection = {id: origin.selection, version: selected.version}
-    const pending = address(applied.installation.permissions) !== address(desired.installation.permissions)
-    return {previous, applied, desired, selection, pending}
+    const connectionsChanged = applied.root !== desired.root
+      && address(applied.installation.composition) === address(desired.installation.composition)
+      && address(applied.installation.connections ?? null) === address(desired.installation.connections ?? null)
+      && address(applied.installation.bindings) !== address(desired.installation.bindings)
+    const pending = connectionsChanged || address(applied.installation.permissions) !== address(desired.installation.permissions)
+    return {previous, applied, desired, selection, pending, connectionsChanged}
   }
 
   async admission(instanceId: string): Promise<{conditions: readonly StateCondition[]; refusal?: string}> {
     const context = this.#context, origin = context.origin(context.latest(instanceId).id)
     if (!context.state || !isObject(origin) || typeof origin.selection !== 'string' || typeof origin.agent !== 'string') return {conditions: []}
-    const {selection, pending} = await this.read(instanceId)
+    const {selection, pending, connectionsChanged} = await this.read(instanceId)
     return {conditions: [{namespace: AgentPermissions.namespace, key: selection.id, version: selection.version}],
-      ...(pending ? {refusal: 'Agent access is pending; wait for the current response before sending another message'} : {})}
+      ...(pending ? {refusal: connectionsChanged ? 'Agent connection update is pending; wait for the current response before sending another message'
+        : 'Agent access is pending; wait for the current response before sending another message'} : {})}
   }
 
   async opening(origin: Json | undefined, permissions: readonly string[]): Promise<{conditions: readonly StateCondition[]; refusal?: string}> {

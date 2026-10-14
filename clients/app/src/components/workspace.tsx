@@ -4,9 +4,9 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactN
 import { BackHandler, ScrollView, Text, View } from 'react-native'
 import { useTheme } from '../ui/theme.tsx'
 import {selectedHome, type Client, type Snapshot} from '../client.ts'
-import type { Environment } from '../platform/contracts.ts'
+import type { Environment, Startup } from '../platform/contracts.ts'
 import { Button } from '../ui/button.tsx'
-import {Loading} from './startup.tsx'
+import {Loading, MachineProgress} from './startup.tsx'
 import type { Api, PendingAgent } from '../../../shared/api.ts'
 import { useResource } from '../resource.ts'
 import {readComponents, readUI, readSchedules} from '../../../../server/observations.ts'
@@ -43,7 +43,7 @@ const pendingSnapshot: Snapshot = {status: 'connecting'}
 const noSubscription = () => () => {}
 const pendingState = () => pendingSnapshot
 
-export function Workspace({ client, api, environment, disconnect, reopen, presented, account, openHosted, waiting }: { waiting?(place: string, connectionError?: string): ReactNode; account: AccountController; presented: number; client?: Client | undefined; api?: Api | undefined; environment: Environment; disconnect(): void; reopen?(target?: Destination): Promise<void>; openHosted?(id: string): Promise<void> }) {
+export function Workspace({ client, api, environment, disconnect, reopen, presented, account, openHosted, waiting, startup }: { waiting?(place: string, connectionError?: string): ReactNode; account: AccountController; presented: number; client?: Client | undefined; api?: Api | undefined; environment: Environment; disconnect(): void; reopen?(target?: Destination): Promise<void>; openHosted?(id: string): Promise<void>; startup?: Startup }) {
   const state = useSyncExternalStore(client?.subscribe ?? noSubscription, client?.snapshot ?? pendingState)
   const dedicated = environment.presentation.dedicated
   const { color } = useTheme()
@@ -232,6 +232,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
       </Details>
       </>}
     </SettingsPage> : null}
+    {startup?.status === 'Starting' && api && client && state.machineId && <MachineProgress phase={startup.phase} />}
     {place !== 'account' && place !== 'settings' && (!api || !client || !state.machineId) ? waiting?.(place, state.error) : null}
     {api && client && !!state.machineId && <ConversationAccessHost key={`${state.machineId}/${state.generation}`} api={api} machineId={state.machineId} generation={state.generation}>
       {place === 'home' && !isHome && client ? <Home state={state} pendingAgents={pendingAgents} agents={showAgents}

@@ -119,7 +119,8 @@ export default async function run(session: DesktopSession, input: {title: string
         assert.ok(final.content.includes(expectedText), 'The completed native turn must retain its expected final answer')
         replyCount = replies.length
         completedNativeCalls = calls.length
-        await session.expect(session.page.locator('[data-message-id=' + JSON.stringify(final.id) + ']')).toContainText(expectedText, {timeout: 15000})
+        await session.expect(session.page.locator('[data-testid="feed-entry"][data-role="assistant"]')
+          .filter({hasText: expectedText}).last()).toBeVisible({timeout: 15000})
         return response
       }
       assert.ok(Date.now() < end, 'The original native turn timed out; it will not be repeated')

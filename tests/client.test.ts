@@ -141,6 +141,53 @@ async function fixture(t: TestContext, request: typeof fetch = fetch, program: B
   return { machine, id, values, create, url }
 }
 
+test('slow conversation history does not lock navigation to another instance', async t => {
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  let held = false
+  const f = await fixture(t, async (url, init) => {
+    if (!held && new URL(String(url)).pathname.endsWith('/history')) {
+      held = true; entered.resolve()
+      await Promise.race([release.promise, new Promise<void>((_resolve, reject) => {
+        init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason), {once: true})
+      })])
+    }
+    return fetch(url, init)
+  })
+  const api = new Api({url: f.url, token}, fetch), signal = AbortSignal.timeout(10000)
+  const second = await api.startAgent(hostAgentId('chat'), 'independent-chat', signal)
+  const client = f.create(), initial = client.connect()
+  try {
+    await entered.promise
+    assert.equal(client.snapshot().status, 'connected', 'Machine readiness cannot depend on one conversation')
+    await client.selectInstance(second)
+    assert.equal(client.snapshot().instanceId, second)
+    assert.equal(client.snapshot().status, 'connected')
+    assert.equal(client.conversation!.snapshot().status, 'connected')
+  } finally {release.resolve(); await initial}
+  assert.equal(client.snapshot().instanceId, second, 'Retired history cannot restore an older selection')
+})
+
+test('a refused conversation read leaves the verified machine and other instances usable', async t => {
+  let refused = false
+  const f = await fixture(t, async (url, init) => {
+    if (!refused && new URL(String(url)).pathname.endsWith('/history')) {
+      refused = true
+      return Response.json({error: 'This conversation needs recovery'}, {status: 409})
+    }
+    return fetch(url, init)
+  })
+  const client = f.create()
+  await client.connect()
+  assert.equal(client.snapshot().status, 'connected')
+  assert.equal(client.conversation!.snapshot().status, 'offline')
+  const api = new Api({url: f.url, token}, fetch)
+  const second = await api.startAgent(hostAgentId('chat'), 'after-refusal', AbortSignal.timeout(10000))
+  await client.refreshAgents()
+  await client.selectInstance(second)
+  assert.equal(client.snapshot().instanceId, second)
+  assert.equal(client.conversation!.snapshot().status, 'connected')
+})
+
 test('opening Agents while the initial connection is pending cannot invalidate its identity', async t => {
   const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
   let hold = true

@@ -15,9 +15,10 @@ export function DiscoveredAgents({api, state, search, refresh, open, apply}: {
   const snapshot = useResource(api, 'harnesses', supported, readHarnesses)
   const [review, setReview] = useState<HarnessReview>(), [added, setAdded] = useState<string>()
   const [busy, setBusy] = useState(false), [error, setError] = useState('')
+  const [applying, setApplying] = useState(false)
   const current = useRef<AbortController | undefined>(undefined)
   useEffect(() => {
-    setBusy(false); setReview(undefined); setAdded(undefined); setError('')
+    setBusy(false); setApplying(false); setReview(undefined); setAdded(undefined); setError('')
     return () => {current.current?.abort(); current.current = undefined}
   }, [api])
   const run = (operation: (signal: AbortSignal) => Promise<void>) => {
@@ -27,7 +28,7 @@ export function DiscoveredAgents({api, state, search, refresh, open, apply}: {
     void operation(controller.signal).catch(error => {
       if (!controller.signal.aborted) setError(error instanceof Error ? error.message : 'The connection could not be completed')
     }).finally(() => {
-      if (current.current === controller) {current.current = undefined; if (!controller.signal.aborted) setBusy(false)}
+      if (current.current === controller) {current.current = undefined; if (!controller.signal.aborted) {setBusy(false); setApplying(false)}}
     })
   }
   if (!supported) return null
@@ -36,6 +37,7 @@ export function DiscoveredAgents({api, state, search, refresh, open, apply}: {
     && (item.title + ' ' + item.location).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())) ?? []
   const pending = snapshot.value?.candidates.filter(item => item.installed && item.pending) ?? []
   const updating = review?.operation === 'update'
+  const activate = async (id?: string) => {setApplying(true); await apply?.(id)}
   return <View testID="discovered-agents" style={{gap: 14, paddingTop: 20, borderTopWidth: 1, borderColor: color.border}}>
     <View style={{flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12}}>
       <View style={{flex: 1, gap: 5}}>
@@ -79,24 +81,27 @@ export function DiscoveredAgents({api, state, search, refresh, open, apply}: {
         </View>
       </Details>}
       {!!apply && review.application === 'next-host-open' && <Text style={{color: color.secondary, lineHeight: 21}}>{updating
-        ? 'Applying this update reopens the machine and interrupts active connections. Start a new conversation after reopening to use the reviewed version.'
+        ? 'Applying this update reconnects the machine. Your existing conversations, history and drafts stay here; continue in the same chats when it finishes.'
         : 'Berry will reopen the machine and take you straight to this agent. Active connections will be interrupted; saved conversations are kept.'}</Text>}
       <Details label="Connection details"><Text selectable style={{color: color.secondary}}>{review.path}</Text></Details>
       <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>
         {added ? review.application === 'new-instances' ? <Button label="Open conversation" primary icon="arrow-forward" disabled={busy || !connected} onPress={() => open(added)} />
-          : apply ? <Button label={updating ? 'Apply update' : 'Apply and open'} primary icon="arrow-forward" disabled={busy || !connected} onPress={() => run(async () => {await apply(updating ? undefined : added)})} />
+          : apply ? <Button label={applying ? 'Applying update…' : updating ? 'Apply update' : 'Apply and open'} primary icon="arrow-forward" disabled={busy || !connected} onPress={() => run(async () => {await activate(updating ? undefined : added)})} />
           : <Text style={{color: color.secondary}}>Reopen this machine on its host to activate the agent.</Text>
-          : <Button label={busy ? 'Adding…' : `${updating ? 'Update connection for' : 'Add and open'} ${review.title}`} primary icon={updating ? 'refresh-outline' : 'add-outline'} disabled={busy || !connected} onPress={() => run(async signal => {
+          : <Button label={busy ? updating ? 'Saving update…' : 'Adding…' : `${updating ? 'Update connection for' : 'Add and open'} ${review.title}`} primary icon={updating ? 'refresh-outline' : 'add-outline'} disabled={busy || !connected} onPress={() => run(async signal => {
             const receipt = await api.resource('harnesses', signal, {action: updating ? 'update' : 'add', candidate: review.candidate, review: review.review,
               ...(review.access ? {access: review.access} : {})}) as {agent?: unknown; application?: unknown}
             if (typeof receipt.agent !== 'string') throw new Error('The installation receipt was not recognized. Refresh the list to inspect the saved state.')
             signal.throwIfAborted(); setAdded(receipt.agent)
             if (receipt.application === 'new-instances') {await refresh(); open(receipt.agent)}
-            else if (apply) await apply(updating ? undefined : receipt.agent)
+            else if (apply) await activate(updating ? undefined : receipt.agent)
             else await refresh()
           })} />}
         <Button label={added ? 'Done' : 'Cancel'} disabled={busy} onPress={() => {setReview(undefined); setAdded(undefined); setError('')}} />
       </View>
+      {applying && <View accessibilityLiveRegion="polite" style={{flexDirection: 'row', alignItems: 'center', gap: 8}}>
+        <ActivityIndicator color={color.muted} size="small" /><Text style={{color: color.secondary}}>Applying your update and reconnecting. Your conversations are saved.</Text>
+      </View>}
     </View> : <>
       {candidates.map(item => <View key={item.id} testID={`discovered-agent-${item.id}`} style={{padding: 18, gap: 12, borderRadius: 16,
         borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, flexDirection: 'row', alignItems: 'center'}}>
@@ -114,7 +119,7 @@ export function DiscoveredAgents({api, state, search, refresh, open, apply}: {
       {pending.map(item => <View key={item.id} style={{gap: 8, padding: 18, borderRadius: 16, backgroundColor: color.surface}}>
         <Text style={{color: color.ink, fontWeight: '600'}}>{item.title} · {item.location}</Text>
         <StatusLabel label="Saved · ready to apply" attention />
-        {apply && <Button label={`Apply saved connection for ${item.title}`} disabled={busy || !connected} onPress={() => run(async () => {await apply()})} />}
+        {apply && <Button label={applying ? 'Applying update…' : `Apply saved connection for ${item.title}`} disabled={busy || !connected} onPress={() => run(async () => {await activate()})} />}
       </View>)}
       {!candidates.length && !pending.length && snapshot.value && !snapshot.value.scanning && <Text style={{color: color.secondary, lineHeight: 21}}>
         {snapshot.value.candidates.length ? 'Your detected agents have already been added.' : 'No supported agents were found in the checked locations.'}

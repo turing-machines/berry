@@ -31,13 +31,14 @@ function Application({api, settings, browserAccount, opening, disconnect, reconn
   const target = useRef(opening ?? environment.presentation.initial)
   const [connected, setConnected] = useState<{api: Api; client: Client; signal: AbortSignal}>()
   const [error, setError] = useState(''), [attempt, setAttempt] = useState(0), [presented, setPresented] = useState(0)
+  const [startup, setStartup] = useState<StartupState>()
   const current = useRef<Client | undefined>(undefined)
   const authorized = useRef<{api: Api; attempt: number} | undefined>(undefined)
   const lifetime = useRef(new AbortController())
   useEffect(() => {const controller = new AbortController(); lifetime.current = controller; return () => controller.abort()}, [api])
   const client = account.authenticated && connected && !connected.signal.aborted && connected.api === api ? connected.client : undefined
   useEffect(() => {if (opening) target.current = opening}, [opening])
-  useEffect(() => api?.sameHost ? environment.local?.onStartup(state => current.current?.observeHost(state)) : undefined, [api])
+  useEffect(() => api?.sameHost ? environment.local?.onStartup(state => {setStartup(state); current.current?.observeHost(state)}) : undefined, [api])
   useEffect(() => environment.onResume(() => {current.current?.refresh(); void account.act({action: 'session'})}), [account.act])
   useEffect(() => environment.presentation.onDestination(value => {
     target.current = value
@@ -108,9 +109,9 @@ function Application({api, settings, browserAccount, opening, disconnect, reconn
     await reconnect(await environment.local!.reopen(id), destination)
   } : undefined
   return <AttachmentsProvider api={api} environment={environment}><Workspace client={client} api={client ? api : undefined}
-    account={shownAccount} environment={environment} presented={presented} disconnect={disconnect} {...(reopen ? {reopen} : {})}
+    account={shownAccount} environment={environment} presented={presented} disconnect={disconnect} {...(startup ? {startup} : {})} {...(reopen ? {reopen} : {})}
     waiting={(place, connectionError) => !browserAccount && !account.authenticated && !entry?.error ? <AccountGate account={account} disconnect={disconnect} apply={reopen} />
-      : <ConnectionProgress place={place} error={error || entry?.error || connectionError || account.error} retry={retry} remote={disconnect} />}
+      : <ConnectionProgress place={place} error={error || entry?.error || connectionError || account.error} phase={startup?.phase} retry={retry} remote={disconnect} />}
     openHosted={entry?.openHosted ?? (async id => {
       const scope = shownAccount.value
       if (!scope?.accountId) throw new Error('Sign in before opening a machine')

@@ -623,10 +623,10 @@ export class Agents {
 
   async applySettings(instanceId: string): Promise<boolean> {
     const machine = this.#machine
-    const {previous, applied, desired, selection, pending} = await this.#settings(instanceId)
+    const {previous, applied, desired, selection, pending, connectionsChanged} = await this.#settings(instanceId)
     if (!pending || !desired.available || previous.status === 'running') return false
     const installed = applied.installation
-    const root = await machine.prepare(await machine.export(installed.package?.$ref ?? installed.composition.$ref),
+    const root = connectionsChanged ? desired.root : await machine.prepare(await machine.export(installed.package?.$ref ?? installed.composition.$ref),
       desired.installation.permissions, installed.connections)
     const selected = this.#continuation(instanceId, previous.id, root)
     await machine.updateContinuation(previous.id, selected.target, selected.permissions, selected.origin, this.#limits(),
@@ -648,7 +648,9 @@ export class Agents {
     if (!machine.state) return
     let after = 0
     for (;;) {
-      const page = machine.queries.list({roots: true, active: true, after, limit: 128})
+      // A changed connection can leave a terminated segment unavailable too.
+      // Those saved instances need the same handoff as currently idle ones.
+      const page = machine.queries.list({roots: true, after, limit: 128})
       for (const view of page.items) if (this.#opened(machine.inspect(machine.queries.first(view.id))))
         await this.#applySettings(machine.queries.first(view.id))
       if (!page.more) return

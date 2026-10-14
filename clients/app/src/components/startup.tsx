@@ -6,19 +6,27 @@ import icon from '../../assets/icon.png'
 import {CollectionPage, Details} from '../ui/collection.tsx'
 
 /** A machine's readiness occupies its work area, never the application shell. */
-export function ConnectionProgress({place, error, retry, remote}: {place: string; error?: string | undefined; retry(): void; remote(): void}) {
+export function ConnectionProgress({place, error, phase, retry, remote}: {place: string; error?: string | undefined; phase?: string | undefined; retry(): void; remote(): void}) {
   const {color} = useTheme()
   const title = place === 'agents' ? 'Agents' : place === 'resources' ? 'History' : 'Home'
   return <CollectionPage title={title} description={title === 'Home' ? 'Your ongoing conversation, always here.' : 'Your workspace'}>
     <View testID="machine-connection" style={{paddingVertical: 24, gap: 14, alignItems: 'flex-start'}}>
-      {!error && <ActivityIndicator accessibilityLabel="Opening workspace" color={color.accent} />}
-      <Text accessibilityLiveRegion="polite" style={{color: color.secondary}}>{error
-        ? 'Your workspace is temporarily unavailable. Your account and settings are still here.'
-        : 'Opening your workspace…'}</Text>
+      {!error ? <MachineProgress phase={phase} /> : <Text style={{color: color.secondary}}>Your workspace is temporarily unavailable. Your account and settings are still here.</Text>}
       {!!error && <><Button label="Reconnect workspace" onPress={retry} />
         <Details><Text selectable style={{color: color.secondary}}>{error}</Text><Button label="Connection settings" onPress={remote} /></Details></>}
     </View>
   </CollectionPage>
+}
+
+export function MachineProgress({phase}: {phase?: string | undefined}) {
+  const {color} = useTheme()
+  const label = phase === 'stopping' ? 'Saving work and closing connections…'
+    : phase === 'components' || phase === 'assembly' ? 'Preparing your updated connections…'
+    : phase === 'history' || phase === 'restoring' ? 'Restoring your conversations…'
+    : phase === 'services' ? 'Reconnecting your workspace…' : 'Opening your workspace…'
+  return <View testID="machine-progress" accessibilityRole="progressbar" style={{flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8}}>
+    <ActivityIndicator size="small" color={color.accent} /><Text accessibilityLiveRegion="polite" style={{color: color.secondary}}>{label}</Text>
+  </View>
 }
 
 export function Loading({label}: {label?: string} = {}) {

@@ -105,6 +105,7 @@ export class Client extends ObservableState<Snapshot> {
     log.emit('info', 'connection.started')
     this.#lifetime.abort()
     const lifetime = this.#lifetime = new AbortController()
+    let verified = false
     this.publish({status: 'connecting', error: undefined})
     // Suspend input immediately, but retain the draft owner until the verified
     // destination is known. Reconnecting must not replace an unsaved draft.
@@ -124,6 +125,7 @@ export class Client extends ObservableState<Snapshot> {
       }
       if (this.state.machineId && this.state.machineId !== info.machineId)
         throw new Error('Connected machine identity changed; open the intended machine explicitly')
+      verified = true
       let instances = await this.#api.instances(lifetime.signal)
       await this.#writes.catch(() => {})
       lifetime.signal.throwIfAborted()
@@ -172,7 +174,9 @@ export class Client extends ObservableState<Snapshot> {
       lifetime.signal.throwIfAborted()
       if (!reuse) await this.#detach()
       lifetime.signal.throwIfAborted()
-      this.publish({machineId: info.machineId, generation: info.generation, revision: info.revision, resettable: info.resettable,
+      // A conversation's History/authentication can take longer than the
+      // machine connection. Keep other agents and navigation usable meanwhile.
+      this.publish({status: 'connected', machineId: info.machineId, generation: info.generation, revision: info.revision, resettable: info.resettable,
         resources: info.resources ?? [], entry: info.entry, home: info.home, agents: info.agents, pending: info.pending ?? [], instances,
         instanceId: instance?.id, agentId: agent.id, executionId: id, execution: undefined,work:this.#work?instance:undefined})
       if (agent.conversation) {
@@ -192,10 +196,6 @@ export class Client extends ObservableState<Snapshot> {
         await conversation.connect({machineId: info.machineId, generation: info.generation, agent,
           ...(instance ? {instance} : {}), opened: open && selected === agent.id || adoptingHome, startup: agent.id === info.entry})
         lifetime.signal.throwIfAborted()
-        if (conversation.snapshot().error) {
-          this.publish({status: 'offline', error: conversation.snapshot().error})
-          return
-        }
       } else {
         if (id) this.publish({execution: await this.#api.status(id, lifetime.signal)})
       }
@@ -206,6 +206,11 @@ export class Client extends ObservableState<Snapshot> {
       void this.#observeAgents(lifetime.signal)
       return
     } catch (error) {
+      if (verified && !lifetime.signal.aborted && !retryable(error)) {
+        this.publish({status: 'connected', selecting: false, error: errorText(error)})
+        void this.#observeAgents(lifetime.signal)
+        return
+      }
       if (!await this.#retry(error, ++failures, lifetime.signal)) return
     }
   }

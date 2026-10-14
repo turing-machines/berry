@@ -1,0 +1,12 @@
+{
+  "description": "Final ACP lifecycle delivery after the retained expanded regression; rerun affected checks and all packaged lifecycle journeys.",
+  "tests": ["tests/client.test.ts", "tests/harness-discovery.test.ts", "tests/agent-source-update.test.ts", "tests/agent-permissions.test.ts", "tests/client-boundaries.test.ts"],
+  "cases": [
+    {"scenario": "evals/scenarios/harness-update.ts"},
+    {"scenario": "evals/scenarios/acp-conversation.ts"},
+    {"scenario": "evals/scenarios/harness-sessions.ts"},
+    {"scenario": "evals/scenarios/conversation-feed.ts"},
+    {"scenario": "evals/scenarios/activity-presentation.ts"},
+    {"scenario": "evals/scenarios/desktop-smoke.ts"}
+  ]
+}

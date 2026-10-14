@@ -28,6 +28,69 @@ ${instructions}`}], 'main'), {name: 'test/source-update', version: '1'},
 {assistant: {title: 'Assistant', description: 'Retained conversation.', entry: 'main',
   ...(welcome ? {welcome: {text: 'What would you like to work on?', suggestions: ['Help me plan my day']}} : {})}})
 
+test('a reviewed resource update continues ordinary code agents without changing their source or replaying effects', async t => {
+  const clock = new SystemClock(), code = new JavaScript(), effects: string[] = []
+  const catalog = models([], {}, async () => {throw Error('Resource updates do not invoke models')})
+  let store = new MemoryStore(), version = 'before'
+  const open = () => {
+    const selected = version
+    return compose(store, [{id: 'echo', version: selected, tool: {
+      definition: {name: 'echo', description: 'Return one controlled result', input: {type: 'string'}},
+      execute: async input => {effects.push(selected + ':' + input); return {isError: false, content: selected + ':' + input}},
+    }}], 1, {clock, load: compositionLoader(catalog, ['echo'], code)})
+  }
+  let machine = await open(), host = new Host(machine, {limits, token: 'ordinary-resource-update-token-123456'}, clock)
+  await host.listen()
+  t.after(async () => {await host.close(); await code.close()})
+  const bundle = packageBundle(buildComposition([{path: 'main.md', content: `---
+name: main
+description: Keep the same ordinary conversation through a resource update.
+language: javascript
+conversation: true
+tools: [echo]
+port: {input: true, output: true, limits: {messages: 64, bytes: 65536, pending: 8}}
+---
+export default async function(input, tools, context) {
+  for (;;) {
+    const message = await context.receive();
+    const result = await tools.echo(message.content);
+    context.emit({type:'response.completed', response:{id:message.id,content:result}});
+  }
+}`}], 'main', [], ['echo']), {name: 'test/resource-update', version: '1'},
+  {main: {entry: 'main', title: 'Resource update', description: 'Keep its original work'}})
+  const root = await machine.prepare(bundle, ['echo'])
+  await machine.selectInstallation('ordinary', 0, root)
+  let agents = new Agents(machine, {limits}, clock)
+  const entry = agents.list()[0]!.id, first = await agents.start(entry, undefined, 'first'), second = await agents.start(entry, undefined, 'second')
+  const send = async (id: string, text: string, expected: number) => {
+    await agents.sendInput(id, {id: text, content: text}, {...limits, deadline: clock.now() + limits.timeout})
+    for (let i = 0; i < 600; i++) {
+      if (effects.length === expected && machine.inspect(machine.queries.latest(id)).waitingInput) return
+      await delay(5)
+    }
+    const current = machine.inspect(machine.queries.latest(id))
+    assert.fail(JSON.stringify({message: 'Ordinary agent did not finish the expected input', effects, outcome: current.outcome,
+      calls: current.calls.map(call => ({target: call.target?.id, outcome: call.outcome})), history: (await agents.history(id)).records}))
+  }
+  await send(first, 'one', 1); await send(second, 'two', 2)
+  const original = await Promise.all([first, second].map(id => agents.history(id)))
+  await host.close(); store = new MemoryStore(await Array.fromAsync(store.read())); version = 'after'
+  machine = await open(); agents = new Agents(machine, {limits}, clock)
+  const updated = await machine.prepare(bundle, ['echo'])
+  await machine.selectInstallation('ordinary', machine.selections[0]!.version, updated)
+  host = new Host(machine, {limits, token: 'ordinary-resource-update-token-123456'}, clock)
+  await host.listen()
+  for (let i = 0; i < 600 && [first, second].some(id => !agents.instance(id).available); i++) await delay(5)
+  for (const id of [first, second]) assert.equal(agents.instance(id).available, true)
+  assert.deepEqual(effects, ['before:one', 'before:two'], 'Applying a resource cannot replay a completed effect')
+  await send(first, 'three', 3); await send(second, 'four', 4)
+  assert.deepEqual(effects, ['before:one', 'before:two', 'after:three', 'after:four'])
+  for (const [i, id] of [first, second].entries()) {
+    assert.deepEqual((await agents.history(id)).records.slice(0, original[i]!.records.length), original[i]!.records)
+    assert.equal(machine.queries.first(machine.queries.latest(id)), id)
+  }
+})
+
 for (const resetState of [false, true]) for (const instructions of ['Offer AgentPermissions directly in the feed.', 'Offer AgentPermissions in {{env.place}}.']) {
   test('an explicit model source update preserves History and permissions; resetState=' + resetState + ': ' + instructions, async t => {
     const requests: any[] = [], clock = new SystemClock(), code = new JavaScript()

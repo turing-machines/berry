@@ -337,7 +337,7 @@ test('failed atomic Add restores either every selection or none after an uncerta
   }
 })
 
-test('a reviewed runtime update keeps the agent identity, original work and grants while preparing new conversations', linux, async t => {
+test('a reviewed runtime update continues both existing chats with their original native sessions and grants', linux, async t => {
   const f = await fixture(t), added = await f.review(), receipt = await f.add(added) as {agent: string}
   await f.reopen()
   const oldSelection = f.owner.machine.selections.find(item => item.id === added.installation)!
@@ -345,8 +345,25 @@ test('a reviewed runtime update keeps the agent identity, original work and gran
   const permissions = await f.owner.authority.read()
   const agents = () => new Agents(f.owner.machine, {limits: f.owner.assembly.limits}, clock)
   const original = await agents().open(receipt.agent)
-  await f.owner.machine.send(original, {id: 'saved-input', content: 'Keep this original message'})
-  const retained = await f.owner.machine.read(original, 0, 128), target = f.owner.machine.inspect(original).target
+  const second = await agents().start(receipt.agent, undefined, 'second-chat')
+  const runs: Promise<unknown>[] = []
+  const run = (id: string) => {const work = f.owner.machine.run(id); void work.catch(() => {}); runs.push(work)}
+  const wait = async (id: string, expected: string) => {
+    for (let i = 0; i < 1000; i++) {
+      const records = (await agents().history(id)).records
+      if (JSON.stringify(records).includes(expected) && f.owner.machine.inspect(f.owner.machine.queries.latest(id)).waitingInput) return records
+      await delay(10)
+    }
+    assert.fail('The original chat did not finish: ' + expected)
+  }
+  for (const [index, id] of [original, second].entries()) {
+    run(id)
+    await agents().sendInput(id, {id: 'before-' + index, content: 'Before update ' + index}, {...f.owner.assembly.limits, deadline: clock.now() + 60000})
+    await wait(id, 'Reply 1: Before update ' + index)
+  }
+  const retained = await Promise.all([original, second].map(id => agents().history(id)))
+  const beforeUpdateTrace = await f.trace()
+  const targets = [original, second].map(id => f.owner.machine.inspect(id).target)
   await f.owner.machine.state!.set('user-notes', 'note', 0, 'Keep independent user data')
   await writeFile(f.command, (await readFile(f.command, 'utf8')) + '\n// native runtime update\n')
   const changed = (await f.scan()).candidates.find(item => item.id === added.candidate)!
@@ -354,35 +371,44 @@ test('a reviewed runtime update keeps the agent identity, original work and gran
   assert.equal(changed.changed, true)
   const review = readHarnessReview(await f.owner.discovery.send({action: 'review-update', candidate: changed.id}, signal()))
   assert.equal(review.operation, 'update')
-  assert.deepEqual(await f.trace(), [], 'Observation and review cannot run either native version')
+  assert.deepEqual(await f.trace(), beforeUpdateTrace, 'Observation and review cannot run either native version')
   await f.owner.discovery.send({action: 'update', candidate: changed.id, review: review.review}, signal())
   assert.deepEqual(await f.owner.authority.read(), permissions)
   assert.equal(f.owner.machine.selections.find(item => item.id === added.installation)!.preparation, undefined)
-  assert.deepEqual(await f.owner.machine.read(original, 0, 128), retained)
+  assert.deepEqual(await Promise.all([original, second].map(id => agents().history(id))), retained)
   await f.reopen()
+  await Promise.allSettled(runs)
   const agent = agents().list().find(item => item.id === receipt.agent)!
   assert.equal(agent.available, true, agent.reason)
   assert.notEqual(agent.selection?.preparation, oldSelection.preparation)
   assert.equal(agent.selection?.id, oldSelection.id)
   assert.equal(agent.selection?.root, oldSelection.root, 'Connection updates keep the exact behavioral package')
-  assert.deepEqual(f.owner.machine.inspect(original).target, target)
-  assert.deepEqual((await f.owner.machine.read(original, 0, 128)).records, retained.records)
+  for (const [index, id] of [original, second].entries()) {
+    assert.deepEqual(f.owner.machine.inspect(id).target, targets[index])
+    assert.deepEqual((await agents().history(id)).records, retained[index]!.records)
+  }
   assert.deepEqual(f.owner.machine.installations.find(item => item.root === oldSelection.preparation)?.installation, oldPreparation.installation)
   assert.equal((await f.owner.machine.state!.get('user-notes', 'note')).value, 'Keep independent user data')
   assert.deepEqual(await f.owner.authority.read(), permissions)
   assert.equal((await f.scan()).candidates.find(item => item.id === changed.id)!.changed, false)
-  const next = await agents().start(receipt.agent, undefined, 'new-version-conversation')
-  assert.notEqual(next, original)
-  const running = f.owner.machine.run(next); void running.catch(() => {})
-  await f.owner.machine.send(next, {id: 'new-input', content: 'Use the reviewed version'})
-  for (let i = 0; ; i++) {
-    const records = (await f.owner.machine.read(next, 0, 128)).records
-    if (JSON.stringify(records).includes('Reply 1: Use the reviewed version') && f.owner.machine.inspect(next).waitingInput) break
-    assert.ok(i < 1000, 'The reviewed version did not complete its new conversation')
-    await delay(10)
+  await agents().applySelectedSettings()
+  for (const [index, id] of [original, second].entries()) {
+    assert.equal(agents().instance(id).available, true)
+    const next = f.owner.machine.queries.latest(id)
+    assert.notEqual(next, id)
+    assert.equal(f.owner.machine.queries.first(next), id)
+    run(next)
+    await agents().sendInput(id, {id: 'after-' + index, content: 'After update ' + index}, {...f.owner.assembly.limits, deadline: clock.now() + 60000})
+    const records = await wait(id, 'Reply 2: After update ' + index)
+    assert.deepEqual(records.slice(0, retained[index]!.records.length), retained[index]!.records)
+    await f.owner.machine.cancel(next)
   }
-  await f.owner.machine.cancel(next); await running
-  assert.deepEqual((await f.trace()).filter(item => item.type === 'prompt').map(item => item.text), ['Use the reviewed version'])
+  await Promise.allSettled(runs)
+  const prompts = (await f.trace()).filter(item => item.type === 'prompt')
+  assert.deepEqual(prompts.map(item => item.text), ['Before update 0', 'Before update 1', 'After update 0', 'After update 1'])
+  assert.equal(prompts[0].native, prompts[2].native)
+  assert.equal(prompts[1].native, prompts[3].native)
+  assert.notEqual(prompts[0].native, prompts[1].native)
 })
 
 test('runtime update review refuses changed bytes or revoked access without replacing the selected agent', linux, async t => {
