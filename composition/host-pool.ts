@@ -1,4 +1,6 @@
 import {fork, type ChildProcess} from 'node:child_process'
+import {isAbsolute, join} from 'node:path'
+import {pathToFileURL} from 'node:url'
 import {once} from 'node:events'
 import {readEvents, eventText} from '../adapters/http/events.ts'
 import {observationReady, observationBridge} from '../server/channel.ts'
@@ -17,7 +19,7 @@ import {Logger, logError} from '../utils/log.ts'
 import {Deadlines} from '../utils/deadlines.ts'
 import {AssemblySource} from './assembly.ts'
 import type {HostAnnouncement} from './run-host.ts'
-import type {HostUse, PooledStart} from './resident-hosts.ts'
+import type {HostUse, PooledStart, RuntimeSource} from './resident-hosts.ts'
 import {hostResumeKey, resumeFingerprint, resumePoint} from './host-resume.ts'
 import type {GroupConfiguration, GroupMessage, GroupRequest, GroupStart, GroupReply} from './host-pool-worker.ts'
 export type {HostUse} from './resident-hosts.ts'
@@ -28,11 +30,13 @@ type GroupUse = Readonly<{
   released(error?: Error): void
   protection?: SecretKeyProtection
 }>
+const runtimeKey = (runtime?: RuntimeSource) => runtime ? JSON.stringify([runtime.identity, runtime.directory]) : ''
 
 // One shared process is a scheduling, GC and address-space domain. Many machines
 // borrow it; retiring the last use returns native pages to the OS as well as JS
 // objects. Process loss never fabricates clean machine releases.
 class Group {
+  readonly runtime: string
   readonly #worker: ChildProcess
   readonly #uses = new Map<number, {use: GroupUse; artifact: string; path: string; closed: boolean; released: boolean}>()
   readonly #paths = new Map<string, number>()
@@ -45,10 +49,11 @@ class Group {
   #failure: Error | undefined
   #closing: Promise<void> | undefined
 
-  constructor(configuration: GroupConfiguration, storage: FileStorePool, log: Logger, unused: () => void) {
+  constructor(configuration: GroupConfiguration, storage: FileStorePool, log: Logger, unused: () => void, runtime?: RuntimeSource) {
+    this.runtime = runtimeKey(runtime)
     this.#unusedCallback = unused
     this.#journals = new HostStorage(storage, path => this.#paths.has(path))
-    this.#worker = fork(new URL('./host-pool-worker.ts', import.meta.url), [], {
+    this.#worker = fork(runtime ? pathToFileURL(join(runtime.directory, 'composition/host-pool-worker.ts')) : new URL('./host-pool-worker.ts', import.meta.url), [], {
       serialization: 'advanced', stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
       execArgv: process.execArgv.flatMap((arg, index, args) =>
         arg === '--import' || arg === '--require' || arg === '--max-old-space-size' ? [arg, args[index + 1]!]
@@ -257,11 +262,13 @@ export class HostPool {
   readonly #root: string
   readonly #storage: FileStorePool
   readonly #queue: number
+  readonly #workers: number
   readonly #idleMs: number
   readonly #log: Logger
   readonly #layout: ReturnType<typeof journalLayout>
   readonly #groups: (Group | undefined)[]
   readonly #retiring: (Promise<void> | undefined)[]
+  readonly #runtimeSlots: (string | undefined)[]
   readonly #records = new Map<string, Record>()
   readonly #namespaces = new Map<string, string>()
   readonly #artifacts = new Map<string, Artifact>()
@@ -290,10 +297,12 @@ export class HostPool {
       throw new Error('Machine pool requires positive worker and queue counts')
     if (!Number.isSafeInteger(idleMs) || idleMs < 0) throw new Error('Idle residence must be a nonnegative millisecond duration')
     this.#idleMs = idleMs
+    this.#workers = codeWorkers
     this.#root = root; this.#storage = new FileStorePool(storageWorkers, root, Math.max(256, codeQueue), true); this.#queue = codeQueue; this.#log = log
     this.#layout = journalLayout(root, storageWorkers)
     this.#groups = Array(codeWorkers).fill(undefined)
     this.#retiring = Array(this.#groups.length).fill(undefined)
+    this.#runtimeSlots = Array(this.#groups.length).fill(undefined)
   }
   get(id: string): HostUse | undefined {return this.#records.get(id)?.use}
 
@@ -326,6 +335,8 @@ export class HostPool {
     this.#records.set(id, record)
     try {
       const {bundle: input, components: {keyProtection, ...components}, ...options} = start
+      if (options.runtime && (!/^sha256:[a-f0-9]{64}$/.test(options.runtime.identity) || !isAbsolute(options.runtime.directory)))
+        throw new Error('Runtime source requires an admitted artifact and absolute directory')
       const settings = immutable({...options, components})
       const location = this.#layout(components.state)
       if (this.#namespaces.has(location.namespace)) throw new Error('Machine state is already owned by its logical use')
@@ -353,14 +364,18 @@ export class HostPool {
     return record.use
   }
 
-  #group(index: number): Group {
+  #group(index: number, runtime?: RuntimeSource): Group {
     if (this.#closing) throw new Error('Host pool is closing')
     const existing = this.#groups[index]
-    if (existing) return existing
+    if (existing) {
+      if (existing.runtime !== runtimeKey(runtime)) throw new Error('Compute group belongs to another runtime')
+      return existing
+    }
     let group!: Group
     group = new Group({root: this.#root, codeWorkers: 1,
-      codeQueue: this.#queue, logging: this.#log.configuration}, this.#storage, this.#log, () => this.#retire(index, group))
+      codeQueue: this.#queue, logging: this.#log.configuration}, this.#storage, this.#log, () => this.#retire(index, group), runtime)
     this.#groups[index] = group
+    this.#runtimeSlots[index] = group.runtime
     return group
   }
 
@@ -370,7 +385,7 @@ export class HostPool {
     const stopped = group.close().then(() => this.#retireStorage())
     this.#retiring[index] = stopped
     void stopped.then(() => {
-      if (this.#retiring[index] === stopped) this.#retiring[index] = undefined
+      if (this.#retiring[index] === stopped) {this.#retiring[index] = undefined; this.#runtimeSlots[index] = undefined}
     }, error => {
       this.#failure ??= error
       this.#log.emit('error', 'host.group-release-failed', logError(error))
@@ -458,9 +473,14 @@ export class HostPool {
     const origin = await this.#listen(record.start!.bind)
     // Physical journal placement never selects a compute address space.
     // A wake may borrow another group without moving or reopening its shard.
+    const runtime = record.start!.runtime, key = runtimeKey(runtime)
     for (;;) {
-      record.index = this.#groups.reduce((selected, group, index) =>
-        (group?.size ?? 0) < (this.#groups[selected]?.size ?? 0) ? index : selected, 0)
+      const matching = this.#runtimeSlots.flatMap((runtime, index) => runtime === key ? [index] : [])
+      if (matching.length < this.#workers) {
+        let free = this.#groups.findIndex((group, index) => !group && !this.#retiring[index])
+        if (free < 0) {free = this.#groups.length; this.#groups.push(undefined); this.#retiring.push(undefined); this.#runtimeSlots.push(undefined)}
+        record.index = free
+      } else record.index = matching.reduce((selected, index) => (this.#groups[index]?.size ?? 0) < (this.#groups[selected]?.size ?? 0) ? index : selected)
       const retiring = this.#retiring[record.index]
       if (!retiring) break
       await retiring
@@ -468,7 +488,7 @@ export class HostPool {
     if (record.stopping || this.#closing) throw new Error('Host use is closing')
     // Selection and registration are one synchronous admission. A cancelled
     // waiter cannot retire an empty group already selected by another waiter.
-    const group = this.#group(record.index)
+    const group = this.#group(record.index, runtime)
     const readable = Promise.withResolvers<HostAnnouncement>(), closed = Promise.withResolvers<void>(), released = Promise.withResolvers<void>()
     void readable.promise.catch(() => {})
     const settled = Promise.allSettled([closed.promise, released.promise])

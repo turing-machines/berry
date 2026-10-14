@@ -4,7 +4,7 @@ import {chmod, lstat, realpath, mkdir} from 'node:fs/promises'
 import {dirname, isAbsolute, join} from 'node:path'
 import {HostPool, type HostUse} from './host-pool.ts'
 import type {HostStart, HostAnnouncement} from './run-host.ts'
-import type {PooledStart} from './resident-hosts.ts'
+import type {PooledStart, RuntimeSource} from './resident-hosts.ts'
 import {readHostedAccount} from '@berry/cloud-client/machines'
 import {address, immutable} from '../machine/memory/value.ts'
 import {bodyBytes, HTTPError} from '../server/request.ts'
@@ -13,8 +13,9 @@ import {Logger} from '../utils/log.ts'
 import {Deadlines} from '../utils/deadlines.ts'
 import {AssemblySource} from './assembly.ts'
 
-type PoolOptions = Readonly<{
-  bundle: Uint8Array | AssemblySource
+export type PoolArtifact = Readonly<{bundle: Uint8Array | AssemblySource; directory: string}>
+export type PoolOptions = Readonly<{
+  artifacts: ReadonlyMap<string, PoolArtifact>
   root: string
   codeWorkers: number
   codeQueue: number
@@ -27,6 +28,7 @@ type PoolOptions = Readonly<{
 }>
 type Activation = {
   readonly id: string
+  readonly artifact: string
   readonly digest: string
   readonly start: PooledStart
   use?: HostUse
@@ -44,7 +46,8 @@ export class HostPoolServer {
   readonly incarnation = randomUUID()
   readonly startedAt = new Date().toISOString()
   readonly #pool: HostPool
-  readonly #options: Omit<PoolOptions, 'bundle'> & Readonly<{bundle: AssemblySource}>
+  readonly #options: Omit<PoolOptions, 'artifacts'>
+  readonly #artifacts = new Map<string, {bundle: AssemblySource; runtime: RuntimeSource}>()
   readonly #http: Server
   readonly #activations = new Map<number, Activation>()
   readonly #deadlines = new Deadlines<Activation>()
@@ -58,9 +61,10 @@ export class HostPoolServer {
     if (!isAbsolute(options.root)) throw new Error('Host pool requires an absolute volume root')
     if (!Number.isSafeInteger(options.leaseMs ?? 30_000) || (options.leaseMs ?? 30_000) < 100 || (options.leaseMs ?? 30_000) > 120_000)
       throw new Error('Host pool lease must be 100..120000 milliseconds')
-    const {keyProtection, ...components} = options.components
-    this.#options = {...options, bundle: options.bundle instanceof AssemblySource ? options.bundle : new AssemblySource(options.bundle),
+    const {artifacts, ...settings} = options, {keyProtection, ...components} = options.components
+    this.#options = {...settings,
       components: {...immutable(components), ...(keyProtection ? {keyProtection} : {})}}
+    this.configure(artifacts)
     this.#pool = new HostPool(options.root, options.codeWorkers, options.codeQueue, log, options.storageWorkers, options.idleMs ?? 30_000)
     this.#http = createServer({maxHeaderSize: 2048, headersTimeout: 5000, requestTimeout: 5000,
       connectionsCheckingInterval: 1000}, (request, response) => {
@@ -68,6 +72,22 @@ export class HostPoolServer {
     })
     this.#http.maxConnections = 32
     this.#http.setTimeout(5000, socket => socket.destroy())
+  }
+
+  configure(artifacts: ReadonlyMap<string, PoolArtifact>): void {
+    if (this.#closing || !artifacts.size || artifacts.size > 64) throw new Error('Pool requires one to 64 admitted runtime artifacts')
+    const next = new Map<string, {bundle: AssemblySource; runtime: RuntimeSource}>()
+    for (const [identity, artifact] of artifacts) {
+      if (!/^sha256:[a-f0-9]{64}$/.test(identity) || !isAbsolute(artifact.directory)) throw new Error('Runtime artifact requires an exact identity and absolute source directory')
+      const bundle = artifact.bundle instanceof AssemblySource ? artifact.bundle : new AssemblySource(artifact.bundle)
+      const previous = this.#artifacts.get(identity)
+      if (previous && (previous.bundle.root !== bundle.root || previous.runtime.directory !== artifact.directory)) throw new Error('An admitted artifact cannot change its source')
+      next.set(identity, previous ?? {bundle, runtime: Object.freeze({identity, directory: artifact.directory})})
+    }
+    // Existing activations retain their captured source across withdrawal. New
+    // prepares see the complete new admission set only after validation succeeds.
+    this.#artifacts.clear()
+    for (const [identity, artifact] of next) this.#artifacts.set(identity, artifact)
   }
 
   async listen(path: string): Promise<void> {
@@ -114,8 +134,8 @@ export class HostPoolServer {
     try {
       if (this.#closing) throw new HTTPError(503, 'Pool is closing')
       if (request.method === 'GET' && request.url === '/') {
-        response.end(JSON.stringify({contract: 'berry-host-pool-v2', incarnation: this.incarnation, startedAt: this.startedAt,
-          through: this.#through, retained: this.#activations.size}))
+        response.end(JSON.stringify({contract: 'berry-host-pool-v3', incarnation: this.incarnation, startedAt: this.startedAt,
+          artifacts: [...this.#artifacts.keys()], through: this.#through, retained: this.#activations.size}))
         return
       }
       if (request.method === 'GET' && request.url === '/residency') {
@@ -170,7 +190,7 @@ export class HostPoolServer {
         this.#deadlines.delete(record)
         this.#arm()
       }
-      response.end(JSON.stringify({incarnation: this.incarnation, sequence, id: record.id, phase: record.phase,
+      response.end(JSON.stringify({incarnation: this.incarnation, sequence, id: record.id, artifact: record.artifact, phase: record.phase,
         stopping: record.stopping, release: record.release,
         remainingMs: record.stopping ? 0 : Math.max(0, Math.floor(record.deadline - performance.now())),
         ...(record.phase === 'running' && record.endpoint && !record.stopping ? {ready: {
@@ -217,7 +237,8 @@ export class HostPoolServer {
   }
 
   async #prepare(sequence: number, value: Record<string, unknown>): Promise<void> {
-    if (!hasKeys(value, ['incarnation', 'sequence', 'volumeId', 'token'], ['account', 'workspaceIdentity'])
+    if (!hasKeys(value, ['incarnation', 'sequence', 'artifact', 'volumeId', 'token'], ['account', 'workspaceIdentity'])
+      || typeof value.artifact !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(value.artifact)
       || typeof value.volumeId !== 'string' || !uuid.test(value.volumeId)
       || typeof value.token !== 'string' || !/^[\x21-\x7e]{32,256}$/.test(value.token)
       || value.workspaceIdentity !== undefined && (typeof value.workspaceIdentity !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(value.workspaceIdentity)))
@@ -229,6 +250,8 @@ export class HostPoolServer {
       return
     }
     if (sequence <= this.#through) throw new HTTPError(410, 'Pool sequence is retired')
+    const artifact = this.#artifacts.get(value.artifact)
+    if (!artifact) throw new HTTPError(409, 'Runtime artifact is not admitted')
     let account: HostStart['components']['hostedAccount']
     try {account = value.account === undefined ? undefined : readHostedAccount(value.account)}
     catch {throw new HTTPError(400, 'Invalid hosted account projection')}
@@ -248,10 +271,11 @@ export class HostPoolServer {
       return
     }
     if (sequence <= this.#through) throw new HTTPError(410, 'Pool sequence is retired')
+    if (this.#artifacts.get(value.artifact) !== artifact) throw new HTTPError(409, 'Artifact admission changed during preparation')
     this.#through = sequence
     const deadline = performance.now() + (this.#options.leaseMs ?? 30_000)
-    const record: Activation = {id: randomUUID(), digest, phase: 'prepared', stopping: false, release: 'pending', deadline,
-      start: {bundle: this.#options.bundle, token: value.token,
+    const record: Activation = {id: randomUUID(), artifact: value.artifact, digest, phase: 'prepared', stopping: false, release: 'pending', deadline,
+      start: {bundle: artifact.bundle, runtime: artifact.runtime, token: value.token,
         ...(this.#options.bind ? {bind: this.#options.bind} : {}),
         ...(this.#options.clientOrigin ? {clientOrigin: this.#options.clientOrigin} : {}),
         components: {...this.#options.components, state: join(root, 'state', 'machine.sqlite'), workspace: join(root, 'workspace'),

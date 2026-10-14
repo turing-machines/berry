@@ -4,7 +4,7 @@ import {request as httpRequest} from 'node:http'
 import {mkdtemp, mkdir, writeFile, readFile, rm, lstat, symlink} from 'node:fs/promises'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
-import {randomUUID} from 'node:crypto'
+import {randomUUID, createHash} from 'node:crypto'
 import {setTimeout as delay} from 'node:timers/promises'
 import {spawn} from 'node:child_process'
 import {once} from 'node:events'
@@ -52,7 +52,8 @@ async function fixture(t: TestContext, bundleOverride?: Uint8Array, leaseMs?: nu
   const declaration = join(root, 'assembly.yaml')
   await writeFile(declaration, 'capabilities: []\npackages: {test/echo: {version: "1", source: ./echo/package.yaml}}\nentry: test/echo\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 2, timeout: 10000}\n')
   const bundle = bundleOverride ?? await buildAssembly(declaration)
-  const options = {root, bundle, codeWorkers: 1, codeQueue: 32, components: {environment: {}}, ...(leaseMs ? {leaseMs} : {})}
+  const artifact = 'sha256:' + createHash('sha256').update(bundle).digest('hex'), directory = fileURLToPath(new URL('../', import.meta.url))
+  const options = {root, artifacts: new Map([[artifact, {bundle, directory}]]), codeWorkers: 1, codeQueue: 32, components: {environment: {}}, ...(leaseMs ? {leaseMs} : {})}
   const pool = new HostPoolServer(options), socket = join(root, 'control.sock')
   owned.push(() => pool.close().catch(() => {}))
   await pool.listen(socket)
@@ -60,13 +61,13 @@ async function fixture(t: TestContext, bundleOverride?: Uint8Array, leaseMs?: nu
   const prepare = async (sequence: number) => {
     const volumeId = randomUUID()
     for (const part of ['', 'workspace', 'state', 'home']) await mkdir(join(root, volumeId, part), {recursive: true})
-    const input = {incarnation: pool.incarnation, sequence, volumeId, token: randomUUID()}
+    const input = {incarnation: pool.incarnation, artifact, sequence, volumeId, token: randomUUID()}
     const result = await call('/prepare', input)
     assert.equal(result.status, 200, JSON.stringify(result.body))
     const identity = {incarnation: pool.incarnation, sequence, id: result.body.id}
     return {input, identity, result: result.body, path: join(root, volumeId, 'state', 'machine.sqlite')}
   }
-  return {root, socket, pool, options, call, prepare, own: (close: () => Promise<void>) => owned.push(close)}
+  return {root, socket, pool, options, artifact, bundle, directory, call, prepare, own: (close: () => Promise<void>) => owned.push(close)}
 }
 
 async function observed(t: TestContext, call: Awaited<ReturnType<typeof fixture>>['call'], identity: unknown, until: (value: any) => boolean) {
@@ -89,7 +90,7 @@ async function machine(url: string, token: string, path = '/machine', body?: unk
 
 test('pool owns new data directories and expiry cannot be revived by a late renewal', async t => {
   const f = await fixture(t, undefined, 150), volumeId = randomUUID()
-  const prepared = await f.call('/prepare', {incarnation: f.pool.incarnation, sequence: 1, volumeId, token: randomUUID()})
+  const prepared = await f.call('/prepare', {incarnation: f.pool.incarnation, artifact: f.artifact, sequence: 1, volumeId, token: randomUUID()})
   assert.equal(prepared.status, 200)
   assert.equal((await lstat(join(f.root, volumeId, 'workspace'))).isDirectory(), true)
   const identity = {incarnation: f.pool.incarnation, sequence: 1, id: prepared.body.id}
@@ -171,6 +172,45 @@ test('private pool control prepares without execution and starts two real machin
   await retained(f.root, first.path)
 })
 
+test('a candidate runs its own worker against the shared journal while the predecessor keeps serving its neighbor', {timeout: 30000}, async t => {
+  const f = await fixture(t), first = await f.prepare(1), peer = await f.prepare(2)
+  await Promise.all([f.call('/start', first.identity), f.call('/start', peer.identity)])
+  const before = await observed(t, f.call, first.identity, value => value.phase === 'running')
+  const neighbor = await observed(t, f.call, peer.identity, value => value.phase === 'running')
+  const input = {requestId: 'retained-across-runtime-version', input: 'original shared content'}
+  const receipt = await machine(before.endpoint.url, first.input.token, '/executions', input)
+  assert.equal(receipt.status, 202)
+  const outcome = '/executions/' + encodeURIComponent(receipt.body.executionId)
+  for (;;) {
+    const result = await machine(before.endpoint.url, first.input.token, outcome)
+    if (result.body.outcome) {assert.equal(result.body.outcome.content, input.input); break}
+    t.signal.throwIfAborted(); await delay(10)
+  }
+  const directory = join(f.root, 'candidate-source'), marker = join(f.root, 'candidate-starts')
+  await mkdir(join(directory, 'composition'), {recursive: true})
+  await writeFile(join(directory, 'composition/host-pool-worker.ts'),
+    'import ' + JSON.stringify(new URL('../composition/host-pool-worker.ts', import.meta.url).href) + ';\n'
+    + 'import {appendFileSync} from "node:fs"; appendFileSync(' + JSON.stringify(marker) + ', String(process.pid) + "\\n");\n')
+  const candidate = 'sha256:' + createHash('sha256').update('candidate-runtime-source').digest('hex')
+  f.pool.configure(new Map([[candidate, {bundle: f.bundle, directory}]]))
+  assert.equal((await f.call('/prepare', first.input)).status, 200, 'Withdrawal cannot replace an accepted preparation')
+  assert.equal((await f.call('/prepare', {...first.input, sequence: 3})).status, 409, 'A withdrawn source admits no new machine')
+  assert.throws(() => f.pool.configure(new Map([[candidate, {bundle: f.bundle, directory: f.directory}]])), /cannot change/)
+  await f.call('/close', first.identity)
+  await observed(t, f.call, first.identity, value => value.release === 'confirmed')
+  await f.call('/acknowledge', first.identity)
+  const next = await f.call('/prepare', {...first.input, artifact: candidate, sequence: 3})
+  assert.equal(next.status, 200)
+  const identity = {incarnation: f.pool.incarnation, sequence: 3, id: next.body.id}
+  await f.call('/start', identity)
+  const after = await observed(t, f.call, identity, value => value.phase === 'running')
+  assert.equal(after.artifact, candidate); assert.equal(after.endpoint.machineId, before.endpoint.machineId)
+  assert.equal((await readFile(marker, 'utf8')).trim().split('\n').length, 1, 'The candidate worker entry actually ran')
+  assert.deepEqual((await machine(after.endpoint.url, first.input.token, '/executions', input)).body, receipt.body)
+  assert.equal((await machine(after.endpoint.url, first.input.token, outcome)).body.outcome.content, input.input)
+  assert.equal((await machine(neighbor.endpoint.url, peer.input.token)).status, 200)
+})
+
 test('lost replies, concurrent repeats and stale identities cannot dispatch a second activation', async t => {
   const f = await fixture(t), first = await f.prepare(1)
   assert.equal((await f.call('/start', {...first.identity, incarnation: randomUUID()})).status, 409)
@@ -242,11 +282,11 @@ test('pool control rejects path escapes, oversized input, changed intent and exi
 
 test('the published pool process rejects the previous incarnation after SIGKILL and restores original machine History', async t => {
   const f = await fixture(t), first = await f.prepare(1), bundle = join(f.root, 'machine.bundle')
-  await writeFile(bundle, f.options.bundle)
+  await writeFile(bundle, f.bundle)
   await f.pool.close()
   const launch = async () => {
     const socket = join(f.root, randomUUID() + '.sock'), config = join(f.root, randomUUID() + '.json')
-    await writeFile(config, JSON.stringify({root: f.root, bundle, socket, codeWorkers: 1, codeQueue: 32}))
+    await writeFile(config, JSON.stringify({root: f.root, artifacts: {[f.artifact]: {bundle, directory: f.directory}}, socket, codeWorkers: 1, codeQueue: 32}))
     const child = spawn(process.execPath, [fileURLToPath(new URL('../composition/serve-pool.ts', import.meta.url)), config],
       {stdio: ['ignore', 'pipe', 'pipe'], env: {PATH: process.env.PATH}})
     const closed = once(child, 'close'), ready = Promise.withResolvers<any>()
@@ -270,9 +310,21 @@ test('the published pool process rejects the previous incarnation after SIGKILL 
     const identity = {incarnation: description.incarnation, sequence: input.sequence, id: prepared.body.id}
     await call('/start', identity)
     const started = await observed(t, call, identity, value => value.phase === 'running')
-    return {child, closed, socket, call, identity, started}
+    return {child, closed, socket, config, call, identity, started}
   }
   const original = await launch()
+  const extraArtifact = 'sha256:' + createHash('sha256').update('admitted-after-reload').digest('hex')
+  const updated = JSON.parse(await readFile(original.config, 'utf8'))
+  updated.artifacts[extraArtifact] = updated.artifacts[f.artifact]
+  await writeFile(original.config, JSON.stringify(updated))
+  original.child.kill('SIGHUP')
+  const reloadDeadline = Date.now() + 10000
+  for (;;) {
+    const status = (await original.call('/')).body
+    assert.equal(status.incarnation, original.identity.incarnation)
+    if (status.artifacts.includes(extraArtifact)) break
+    assert.ok(Date.now() < reloadDeadline, 'Published pool did not admit the updated source set'); await delay(10)
+  }
   const requestBody = {requestId: 'retained-before-kill', input: 'original private value'}
   const receipt = await machine(original.started.endpoint.url, first.input.token, '/executions', requestBody)
   assert.equal(receipt.status, 202)

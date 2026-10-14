@@ -14,7 +14,11 @@ export type HostUse = HostRun & Readonly<{
   ready: Promise<HostAnnouncement>
   close(): Promise<void>
 }>
-export type PooledStart = Omit<HostStart, 'components' | 'port'> & Readonly<{components: Omit<HostStart['components'], 'codePool'>}>
+export type RuntimeSource = Readonly<{identity: string; directory: string}>
+export type PooledStart = Omit<HostStart, 'components' | 'port'> & Readonly<{
+  components: Omit<HostStart['components'], 'codePool'>
+  runtime?: RuntimeSource
+}>
 type Entry = {use: HostUse; host?: Host; ready: boolean; requests: number; state: string; fingerprint: string; identity?: string; account: HostAnnouncement['account']}
 
 // A worker contains only live kernels and their original resource owners.
