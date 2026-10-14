@@ -25,7 +25,7 @@ name: main
 description: Retain the same input-driven conversation across a reviewed Tool contract update.
 language: javascript
 conversation: true
-tools: [get_state, set_state]
+tools: [get_state, set_state, cancel_call]
 port: {input: true, output: true, limits: {messages: 128, bytes: 65536, pending: 8}}
 ---
 export default async function (input, tools, context) {
@@ -38,9 +38,9 @@ export default async function (input, tools, context) {
 }`
   const packaged = (source: string, grants: string[]) => packageBundle(buildComposition([{path: 'main.md', content: source}], 'main', [], grants),
     {name: 'test/release-transition', version: '1'}, {witness: {entry: 'main', title: 'Release witness', description: 'Controlled retained conversation'}})
-  const bytes = packaged(originalSource, ['get_state', 'set_state'])
+  const bytes = packaged(originalSource, ['get_state', 'set_state', 'cancel_call'])
   const content = await session.api.admit(bytes, session.signal)
-  const prepared = await session.api.prepare(content, ['get_state', 'set_state'], session.signal)
+  const prepared = await session.api.prepare(content, ['get_state', 'set_state', 'cancel_call'], session.signal)
   await session.api.selectInstallation('release-witness', 0, prepared.root, session.signal)
   const agent = (await session.api.info(session.signal)).agents.find(item => item.title === 'Release witness')!
   const instance = await session.api.openAgent(agent.id, session.signal)
@@ -69,7 +69,7 @@ export default async function (input, tools, context) {
   await session.close(); session.selectCandidate(); await session.launch(); await session.attachLocal()
   let configuration = await session.api.resource('configuration', session.signal) as any
   await session.api.resource('configuration', session.signal, {action: 'capabilities', version: configuration.capabilities.version,
-    capabilities: [...new Set([...configuration.capabilities.selected, 'machine.state.read', 'machine.state.write'])]})
+    capabilities: [...new Set([...configuration.capabilities.selected, 'machine.state.read', 'machine.state.write', 'machine.call.cancel'])]})
   for (const item of original.selections.filter(item => affected.has(item.id))) {
     const pkg = replacements.find(next => next.item.id === item.id)?.replacement ?? item.selection!.package
     await change(item.id, request(item, pkg, true))
@@ -77,10 +77,16 @@ export default async function (input, tools, context) {
   await session.close(); await session.launch(); await session.attachLocal()
   const grants = (await components()).permissions.selected
   await session.api.resource('components', session.signal, {action: 'permissions', version: grants.version,
-    permissions: [...new Set([...grants.permissions.filter(id => !['get_state','set_state'].includes(id)), 'machine.state.read','machine.state.write'])]})
-  const nextContent = await session.api.admit(packaged(originalSource.replaceAll('get_state', 'machine.state.read').replaceAll('set_state','machine.state.write'),
-    ['machine.state.read', 'machine.state.write']), session.signal)
-  const next = await session.api.prepare(nextContent, ['machine.state.read','machine.state.write'], session.signal)
+    permissions: [...new Set([...grants.permissions.filter(id => !['get_state','set_state','cancel_call'].includes(id)), 'machine.state.read','machine.state.write','machine.call.cancel'])]})
+  const permissions = ['machine.state.read', 'machine.state.write', 'machine.call.cancel']
+  const nextContent = await session.api.admit(packaged(originalSource.replaceAll('get_state', 'machine.state.read').replaceAll('set_state','machine.state.write').replaceAll('cancel_call','machine.call.cancel'),
+    permissions), session.signal)
+  const premature = await session.api.prepare(nextContent, permissions, session.signal)
+  await session.close(); await session.launch(); await session.attachLocal()
+  const retained = await session.api.preparations(session.signal)
+  assert.equal(retained.find(item => item.root === premature.root)!.available, false,
+    'A changed host ceiling invalidates exact old communication contracts; prepare only after its activation')
+  const next = await session.api.prepare(nextContent, permissions, session.signal)
   const selected = (await session.api.installations(session.signal)).find(item => item.id === 'release-witness')!
   const review = await session.api.reviewInstallation(selected.id, selected.version, next.root, session.signal)
   await session.api.applyInstallation(selected.id, selected.version, next.root, review.review, session.signal)
