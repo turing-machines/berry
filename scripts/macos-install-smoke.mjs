@@ -17,7 +17,7 @@ const directory = realpathSync(mkdtempSync(join(tmpdir(), 'berry-macos-install-'
 const destination = join(directory, 'Applications/Résumé 🍓 M-?.app'), profile = join(directory, 'profile/Résumé 🍓'), assembly = join(directory, 'machine.yaml')
 const state = join(profile, 'machine/machine.sqlite'), connection = join(profile, 'machine/connection.json')
 const processFile = join(profile, 'desktop-process.json'), executable = join(destination, 'Contents/MacOS/Berry')
-writeFileSync(assembly, 'packages: {berry/local-computer: {version: "3"}, berry/vault: {version: "1"}}\nentry: null\nstartup: false\ncapabilities: []\npermissions: []\nlimits: {calls: 32, steps: 64, concurrency: 2, timeout: 30000}\n')
+writeFileSync(assembly, 'packages: {berry/local-computer: {version: "3"}, berry/vault: {version: "1"}}\nentry: null\ncapabilities: []\npermissions: []\nlimits: {calls: 32, steps: 64, concurrency: 2, timeout: 30000}\n')
 const report = {status: 'running', directory, source: artifact.identity}
 console.log('macOS installation evidence: ' + directory)
 function deliver(name) {

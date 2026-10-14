@@ -14,7 +14,7 @@ assert.equal(artifact.arch, process.arch, 'Use the native build for this Mac')
 const directory = await mkdtemp(join(tmpdir(), 'berry-macos-smoke-')), profile = join(directory, 'profile')
 await mkdir(profile, {mode: 0o700})
 const assembly = join(directory, 'machine.yaml')
-await writeFile(assembly, 'packages: {berry/local-computer: {version: "3"}, berry/vault: {version: "1"}}\nentry: null\nstartup: false\ncapabilities: []\npermissions: []\nlimits: {calls: 32, steps: 64, concurrency: 2, timeout: 30000}\n')
+await writeFile(assembly, 'packages: {berry/local-computer: {version: "3"}, berry/vault: {version: "1"}}\nentry: null\ncapabilities: []\npermissions: []\nlimits: {calls: 32, steps: 64, concurrency: 2, timeout: 30000}\n')
 const environment = {LANG: 'en_US.UTF-8', ...Object.fromEntries(['PATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR'].flatMap(key => process.env[key] ? [[key, process.env[key]]] : []))}
 let application
 const report = {artifact, directory, status: 'running'}
@@ -81,7 +81,7 @@ try {
       timeout: 10000, bytes: 65536, terminal: {cols: 80, rows: 24}}, {PATH: process.env.PATH ?? ''}, new SystemClock())
     await terminal.done
     assert.equal((await terminal.read()).exitCode, 0)
-    assert.match((await terminal.read()).screen.lines.join('\n'), /macOS PTY/)
+    assert.match((await terminal.read()).screen.lines.join('\\n'), /macOS PTY/)
     await workspace.close()
   `
   const backend = spawnSync(join(runtime, 'node/bin/node'), ['--input-type=module', '-e', program], {
