@@ -10,8 +10,8 @@ import {FileStore} from '../adapters/stores/file.ts'
 import {spawn} from 'node:child_process'
 import {once} from 'node:events'
 import {fileURLToPath} from 'node:url'
-import {createServer} from 'node:net'
 import type {HostAnnouncement} from '../composition/run-host.ts'
+import {Host} from '../composition/host.ts'
 
 async function fixture(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), 'berry-host-pool-')), source = join(root, 'echo')
@@ -66,6 +66,7 @@ test('ordinary machine hosts share a process and evaluator while retaining indep
   const [ca, cb] = await Promise.all([client(first, a.token), client(second, b.token)])
   assert.notEqual(ca.machineId, cb.machineId)
   assert.notEqual(ca.url, cb.url)
+  assert.equal(new URL(ca.url).origin, new URL(cb.url).origin, 'Both machines must use the same physical listener')
   assert.equal((await cb.response('/machine', undefined, a.token)).status, 401)
   const ra = await ca.request('/executions', {requestId: 'same-request', input: 'first private value'})
   const rb = await cb.request('/executions', {requestId: 'same-request', input: 'second private value'})
@@ -134,20 +135,19 @@ test('one malformed assembly fails its own activation while another original mac
   await assert.rejects(f.pool.close(), /cleanup is unconfirmed/)
 })
 
-test('a failed activation with confirmed cleanup can reopen without stopping its neighbor', async t => {
+test('a failed handler attachment with confirmed cleanup can reopen without stopping its neighbor', async t => {
   const f = await fixture(t), bad = await f.configuration('occupied'), good = await f.configuration('neighbor')
-  const listener = createServer().listen(0, '127.0.0.1')
-  f.own(() => new Promise<void>((resolve, reject) => listener.close(error => error ? reject(error) : resolve())))
-  await once(listener, 'listening')
-  const address = listener.address()
-  assert.ok(address && typeof address !== 'string')
-  const peer = f.pool.open('neighbor', good), failed = f.pool.open('occupied', {...bad, port: address.port})
-  await assert.rejects(failed.ready, /EADDRINUSE/)
-  await assert.rejects(failed.closed, /EADDRINUSE/)
+  const peer = f.pool.open('neighbor', good)
+  await peer.ready
+  const open = t.mock.method(Host.prototype, 'open', () => Promise.reject(new Error('Handler attachment rejected')))
+  const failed = f.pool.open('occupied', bad)
+  await assert.rejects(failed.ready, /Handler attachment rejected/)
+  await assert.rejects(failed.closed, /Handler attachment rejected/)
   await failed.close()
   await failed.released
+  open.mock.restore()
   assert.equal(f.pool.get('occupied'), undefined)
-  // Real SQLite reacquisition proves that the failed listener left no writer.
+  // Real SQLite reacquisition proves that the failed attachment left no writer.
   const store = new FileStore(bad.components.state)
   try {assert.ok((await Array.fromAsync(store.read())).length > 0)} finally {await store.close()}
   const restored = f.pool.open('occupied', bad), connection = await client(restored, bad.token)

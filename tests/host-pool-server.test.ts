@@ -99,7 +99,7 @@ test('private pool control prepares without execution and starts two real machin
   try {assert.ok((await Array.fromAsync(store.read())).length > 0)} finally {await store.close()}
   assert.equal((await machine(b.endpoint.url, second.input.token)).body.machineId, b.endpoint.machineId)
   assert.equal((await f.call('/start', first.identity)).body.release, 'confirmed')
-  await assert.rejects(fetch(a.endpoint.url + '/machine', {signal: AbortSignal.timeout(2000)}))
+  assert.equal((await fetch(a.endpoint.url + '/machine', {signal: AbortSignal.timeout(2000)})).status, 404)
   assert.equal((await f.call('/acknowledge', first.identity)).status, 200)
   assert.equal((await f.call('/prepare', first.input)).status, 410)
   assert.equal((await f.call('/observe', first.identity)).status, 410)

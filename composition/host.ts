@@ -75,12 +75,18 @@ export class Host {
   get closing(): boolean {return this.#stopping}
 
   listen(port = 0): Promise<string> {
+    return this.open(server => server.listen(port))
+  }
+
+  // The transport publishes this handler before driving work. A private socket
+  // and a shared listener mount therefore use the same activation sequence.
+  open(serve: (server: Server) => Promise<string>): Promise<string> {
     if (this.#opening || this.#stopping) return Promise.reject(new Error('Host is already opening or closing; cannot listen'))
     return this.#opening = Promise.resolve().then(async () => {
       const started = this.#log.time()
       await this.#openChannels()
       if (this.#stopping) throw new Error('Host is closing')
-      const url = await this.server.listen(port)
+      const url = await serve(this.server)
       if (this.#stopping) throw new Error('Host is closing')
       this.#log.emit('info', 'host.readable', {durationMs: this.#log.elapsed(started), count: this.#channels.size})
       // Control can drive independently bound preparations. Exact retained
