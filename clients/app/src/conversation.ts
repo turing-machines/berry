@@ -95,7 +95,7 @@ export class Conversation extends ObservableState<Snapshot> {
   readonly #open: () => Promise<Conversation | undefined>
   #lifetime = new AbortController()
   #stream: AbortController | undefined
-  #advancing = false
+  #advancing: Promise<void> | undefined
   #key: string | undefined
   #saved: Saved = { draft: empty }
   #cursor = 0
@@ -305,7 +305,16 @@ export class Conversation extends ObservableState<Snapshot> {
   // The connection owner supplies fresh identity/availability observations.
   // Only this conversation decides how to preserve its current reading window.
   async update(instance: Instance): Promise<void> {
+    while (this.#advancing) await this.#advancing
+    const advancing = Promise.resolve().then(() => this.#update(instance))
+    this.#advancing = advancing
+    try {await advancing}
+    finally {if (this.#advancing === advancing) this.#advancing = undefined}
+  }
+
+  async #update(instance: Instance): Promise<void> {
     if (!this.#context || instance.id !== this.state.instanceId || this.state.status === 'closed') return
+    if (this.state.agent && 'revision' in this.state.agent && instance.revision < this.state.agent.revision) return
     this.publish({agent: immutable(instance)})
     if (instance.executionId === this.state.executionId && this.state.execution) {
       // Instance refresh and Port output project the same Control execution.
@@ -315,21 +324,18 @@ export class Conversation extends ObservableState<Snapshot> {
         status: instance.outcome?.status ?? (instance.status === 'terminated' ? 'unknown' : instance.status),
         outcome: instance.outcome, waitingInput: instance.waitingInput}})
     }
-    if (instance.executionId === this.state.executionId || this.state.sending || this.state.selecting || this.state.loadingHistory || this.#advancing) return
+    if (instance.executionId === this.state.executionId || this.state.sending || this.state.selecting || this.state.loadingHistory) return
     this.#context = immutable({...this.#context, instance})
     if (!this.hasNewer) {
       // A continuation changes admission, not the conversation or its viewport.
       // Catch up the existing journal window without clearing mounted messages.
-      this.#advancing = true
       this.#stream?.abort()
       const signal = this.#lifetime.signal
-      try {
-        await this.#history(signal, {after: this.#position})
-        signal.throwIfAborted()
-        this.#saved = {...this.#saved, executionId: this.state.executionId}
-        if (!this.hasNewer) this.#observe(this.state.executionId!, signal)
-        await this.#save()
-      } finally {this.#advancing = false}
+      await this.#history(signal, {after: this.#position})
+      signal.throwIfAborted()
+      this.#saved = {...this.#saved, executionId: this.state.executionId}
+      if (!this.hasNewer) this.#observe(this.state.executionId!, signal)
+      await this.#save()
     }
     else {
       const signal = this.#lifetime.signal, execution = await this.#api.status(instance.executionId, signal)

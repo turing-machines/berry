@@ -67,6 +67,7 @@ export class Client extends ObservableState<Snapshot> {
   #conversation: Conversation | undefined
   #unsubscribe: (() => void) | undefined
   #resetWait: AbortController | undefined
+  #refreshing: Promise<void> | undefined
 
   constructor(api: Api, storage: Storage, identity: () => string, viewId = 'main', initial?: Destination) {
     super({status: 'connecting'})
@@ -271,6 +272,18 @@ export class Client extends ObservableState<Snapshot> {
   }
 
   async refreshAgents(reportError = true, observed?: MachineInfo): Promise<void> {
+    while (this.#refreshing) {
+      await this.#refreshing
+      // A queued stream observation may predate the completed refresh.
+      observed = undefined
+    }
+    const refreshing = Promise.resolve().then(() => this.#refreshAgents(reportError, observed))
+    this.#refreshing = refreshing
+    try {await refreshing}
+    finally {if (this.#refreshing === refreshing) this.#refreshing = undefined}
+  }
+
+  async #refreshAgents(reportError: boolean, observed?: MachineInfo): Promise<void> {
     // connect owns initial identity verification. Navigation and wake-up reads
     // may refresh only its established scope and original lifetime.
     const scope = this.state

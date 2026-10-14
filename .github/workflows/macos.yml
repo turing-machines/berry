@@ -9,8 +9,12 @@ on:
     inputs:
       verification:
         type: choice
-        options: [platform, full]
+        options: [platform, full, diagnostic]
         default: platform
+      tests:
+        type: string
+        description: Space-separated repository test files for diagnostic verification
+        default: ''
 permissions:
   contents: read
 concurrency:
@@ -50,11 +54,11 @@ jobs:
           npm --prefix clients/ui-kit ci --ignore-scripts --no-audit --no-fund
           npm --prefix components/acp/bridges ci --ignore-scripts --no-audit --no-fund
           npm --prefix clients/desktop ci --no-audit --no-fund
-          if [ "${{ inputs.verification }}" = full ]; then
+          if [ "${{ inputs.verification }}" = full ] || [ "${{ inputs.verification }}" = diagnostic ]; then
             node node_modules/playwright-core/cli.js install chromium
           fi
       - name: Check platform owners on the actual native filesystem
-        if: inputs.verification != 'full'
+        if: inputs.verification != 'full' && inputs.verification != 'diagnostic'
         run: |
           npm run check -- \
             adapters/stores/sqlite.test.ts tests/storage.test.ts tests/crash-recovery.test.ts \
@@ -75,6 +79,14 @@ jobs:
       - name: Check all maintained platform tests on the actual native filesystem
         if: inputs.verification == 'full'
         run: npm run check -- --all --test-timeout=300000
+      - name: Check the selected diagnostic files on the actual native filesystem
+        if: inputs.verification == 'diagnostic'
+        env:
+          BERRY_MACOS_TEST_FILES: ${{ inputs.tests }}
+        run: |
+          read -r -a BERRY_MACOS_TEST_ARGUMENTS <<< "$BERRY_MACOS_TEST_FILES"
+          test "${#BERRY_MACOS_TEST_ARGUMENTS[@]}" -gt 0
+          npm run check -- "${BERRY_MACOS_TEST_ARGUMENTS[@]}" --test-timeout=300000
       - name: Build and inspect the actual application bundle
         run: |
           npm run desktop:build -- darwin ${{ matrix.arch }}
