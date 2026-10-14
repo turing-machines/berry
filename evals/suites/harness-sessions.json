@@ -1,0 +1,29 @@
+{
+  "description": "Native ACP session discovery and exact continuation across hosts: generic keyed opening, component provenance, project selection, inert history and initiating-view navigation. Controlled desktop acceptance; real bridges are observed separately.",
+  "tests": [
+    "tests/harness-sessions.test.ts",
+    "tests/acp.test.ts",
+    "tests/communication.test.ts",
+    "tests/client.test.ts",
+    "tests/computer-resource.test.ts",
+    "tests/host-computer.test.ts",
+    "tests/harness-discovery.test.ts",
+    "tests/component-contracts.test.ts",
+    "tests/solution-tooling.test.ts",
+    "tests/agent-source-update.test.ts",
+    "tests/runtime-compatibility.test.ts",
+    "tests/ui-drafts.test.ts",
+    "tests/ui-interaction.test.ts"
+  ],
+  "cases": [
+    {
+      "scenario": "evals/scenarios/harness-sessions.ts"
+    },
+    {
+      "scenario": "evals/scenarios/acp-conversation.ts"
+    },
+    {
+      "scenario": "evals/scenarios/desktop-smoke.ts"
+    }
+  ]
+}

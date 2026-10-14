@@ -262,13 +262,19 @@ export class Client extends ObservableState<Snapshot> {
   }
 
   async refreshAgents(reportError = true): Promise<void> {
-    const signal = this.#lifetime.signal
+    // connect owns initial identity verification. Navigation and wake-up reads
+    // may refresh only its established scope and original lifetime.
+    const scope = this.state
+    if (scope.status !== 'connected') return
+    const lifetime = this.#lifetime, signal = lifetime.signal
     try {
       const info = await this.#api.info(signal)
-      if (info.machineId !== this.state.machineId || info.generation !== this.state.generation) {
+      signal.throwIfAborted()
+      if (info.machineId !== scope.machineId || info.generation !== scope.generation) {
         await this.#detach()
+        signal.throwIfAborted()
         this.publish({status: 'offline', error: 'Connected machine identity or generation changed; reconnect to verify the destination'})
-        this.#lifetime.abort()
+        lifetime.abort()
         throw new Error('Connected machine identity or generation changed; reconnect to verify the destination')
       }
       const instances = await this.#api.instances(signal)
@@ -283,6 +289,7 @@ export class Client extends ObservableState<Snapshot> {
       }
       this.publish({agents: info.agents, pending: info.pending ?? [], instances, entry: info.entry, home: info.home, resources: info.resources ?? []})
       const selected = this.#work ? await this.#api.workspace(this.#work,signal) : instances.find(item => item.id === this.state.instanceId)
+      signal.throwIfAborted()
       if(this.#work)this.publish({work:selected})
       if (selected) {
         if (this.#conversation) await this.#conversation.update(selected)

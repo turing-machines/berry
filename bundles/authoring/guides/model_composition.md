@@ -639,6 +639,27 @@ Long-lived processes and schedules use the corresponding host Tools. They need
 explicit ownership and lifecycle. Model routines compose their behavior, while
 the machine enforces grants, budgets, recording and supported recovery.
 
+The same public agent can run directly or through machine.schedule.create; do
+not invent a daemon-agent type or keep an inference loop alive merely to wait.
+An interval retains activation intent; no interval means one occurrence. Each
+occurrence has finite execution limits. Exact root/entry and optional agent
+identify its accepted source. Fresh runs can share an application State checkpoint;
+an explicit instance receives sourced timer input under its existing continuity.
+Busy instances skip background input instead of interrupting a human turn.
+machine.schedule.next allows a calling scheduled instance to inspect its own
+version and observed now, then choose a future start without changing rights,
+input or limits. It cannot undo Pause or revive failed intent. Declare and grant
+only the schedule operations the composition needs.
+
+Place a deterministic source-version check before optional inference. Persist
+claims and decisions in bounded State records. An unresolved earlier effect must
+remain visible for reconciliation; starting a fresh occurrence does not make a
+notification, payment or external write safe to repeat. Return quietly when no
+work is needed. Communicate only through an explicitly granted notification,
+message or authored output. Silence has no magic token. Reference implementations
+are bundles/background-reflection and bundles/inventory-monitor; neither has
+privileged access to a user's conversations or credentials.
+
 JavaScript routines remain available for focused exact algorithms, data adapters
 or error-handling requirements. Introduce one for a concrete responsibility.
 Sequences, conditions, model loops, recursion and model delegation already have

@@ -6,13 +6,34 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from settings import ModeSelection
 
 
-def guarded(arguments, environment):
+def guarded(arguments, environment, unrestricted=False):
     identifier = environment.get('BERRY_WORKLOAD_ID')
+    endpoint = environment.get('BERRY_WORKLOAD_DOCKER_HOST')
+    if unrestricted:
+        args = list(arguments)
+        # Keep ordinary local containers in the live parent even when its
+        # limits are removed. Returning to Guarded then reaches the SAME work,
+        # and cancellation retains its exact ownership. Explicit remote/context
+        # or parent selections remain outside this local budget.
+        if not identifier or environment.get('DOCKER_CONTEXT') or environment.get('DOCKER_HOST', endpoint) != endpoint:
+            return args
+        position = 0
+        while position < len(args) and args[position].startswith('-'):
+            option = args[position]
+            if option in ('--host', '-H') and position+1 < len(args) and args[position+1] == endpoint: position += 2
+            elif option == '--host=' + str(endpoint): position += 1
+            else: return args
+        if position < len(args) and args[position] == 'container': position += 1
+        if position < len(args) and args[position] in ('run', 'create'):
+            position += 1
+            if any(arg.split('=')[0] == '--cgroup-parent' or 'berry.workload' in arg for arg in args[position:]): return args
+            args[position:position] = ['--cgroup-parent=berry-workloads.slice', '--label=berry.workload=' + identifier]
+        return args
     if not identifier:
         raise ValueError('Docker workload has no admission identity')
-    endpoint = environment.get('BERRY_WORKLOAD_DOCKER_HOST')
     if environment.get('DOCKER_CONTEXT'):
         raise ValueError('An ambient Docker context cannot override the admitted endpoint')
     actual = environment.get('DOCKER_HOST', endpoint)
@@ -68,8 +89,13 @@ if __name__ == '__main__':
         # rather than adding ephemeral IDs to captured product implementations.
         endpoint = json.loads(Path(__file__).with_name('daemon.json').read_text())['dockerHost']
         environment = dict(os.environ, BERRY_WORKLOAD_ID=identifier, BERRY_WORKLOAD_DOCKER_HOST=endpoint)
-        args = guarded(sys.argv[1:], environment)
-        environment['DOCKER_HOST'] = endpoint
+        config_path = Path(os.environ.get('BERRY_WORKLOAD_CONFIG', str(Path.home()/'.config/berry/workloads.json')))
+        mode = ModeSelection(json.loads(config_path.read_text())['windowsDirectory'])
+        args = guarded(sys.argv[1:], environment, mode.read() == 'unrestricted')
+        # Unrestricted also respects an explicitly selected Docker endpoint.
+        # With no selection, retain the configured local daemon in both modes.
+        if not environment.get('DOCKER_CONTEXT'):
+            environment.setdefault('DOCKER_HOST', endpoint)
         os.execve('/usr/bin/docker', ['docker', *args], environment)
     except Exception as error:
         print('Workload Docker guard: ' + str(error), file=sys.stderr)

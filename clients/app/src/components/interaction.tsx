@@ -4,6 +4,7 @@ import {Text, View} from 'react-native'
 import {TextField} from '../ui/text-field.tsx'
 import {interactionDefaults, readInteractionAnswer, type InteractionRequest, type InteractionAnswer, type FormValue} from '../../../../machine/ui/interaction.ts'
 import {openExternalLink} from '../platform/external-link'
+import {Choices} from '../platform/choices'
 import {Button} from '../ui/button.tsx'
 import {useTheme} from '../ui/theme.tsx'
 import type {Json} from '../../../../machine/memory/value.ts'
@@ -111,14 +112,13 @@ export function InteractionView({request, answer, disabled, submit, draft, api}:
       return <View key={field.id} style={{gap:6}}>
         <Text style={{color:color.ink,fontWeight:'600'}}>{field.label}{field.required ? ' *' : ' (optional)'}</Text>
         {!!field.description && (field.type==='boolean' || choices) && <Text style={{color:color.secondary}}>{field.description}</Text>}
-        {field.type==='boolean' ? <View style={{flexDirection:'row',flexWrap:'wrap',gap:6}}>{[true,false].map(option=><Button key={String(option)}
-          label={(option ? 'Yes' : 'No')+(value===option ? ' · Selected' : '')} selected={value===option} disabled={fieldsLocked} onPress={()=>set(field.id,option)} />)}</View>
-          : choices ? <View style={{gap:6}}>{choices.map(choice=>{
-            const selected=field.type==='multiple' ? Array.isArray(value) && value.includes(choice.value) : value===choice.value
-            return <View key={choice.value} style={{gap:3}}><Button label={choice.label+(selected ? ' · Selected' : '')} selected={selected} disabled={fieldsLocked}
-              onPress={()=>set(field.id,field.type==='multiple' ? selected ? (value as readonly string[]).filter(item=>item!==choice.value) : [...(Array.isArray(value) ? value : []),choice.value] : choice.value)} />
-              {!!choice.description && <Text style={{color:color.secondary}}>{choice.description}</Text>}</View>
-          })}</View>
+        {field.type==='boolean' ? <Choices label={field.label} options={[{id:'true',label:'Yes'},{id:'false',label:'No'}]}
+          selected={typeof value==='boolean'?[String(value)]:[]} disabled={fieldsLocked} change={id=>set(field.id,id==='true')} />
+          : choices ? <>
+            <Choices label={field.label} options={choices.map(choice=>({id:choice.value,label:choice.label,...(choice.description?{description:choice.description}:{})}))}
+              selected={Array.isArray(value)?value:typeof value==='string'?[value]:[]} multiple={field.type==='multiple'} disabled={fieldsLocked}
+              change={id=>set(field.id,field.type==='multiple' ? Array.isArray(value) && value.includes(id) ? value.filter(item=>item!==id) : [...(Array.isArray(value)?value:[]),id] : id)} />
+          </>
             : <TextField accessibilityLabel={field.label} description={field.description} value={value===undefined ? '' : String(value)} editable={!fieldsLocked}
               onChangeText={value=>set(field.id,value)} maxLength={8192} />}
         {!field.required && value!==undefined && !fieldsLocked && <Button label={'Clear '+field.label} onPress={()=>set(field.id,undefined)} />}

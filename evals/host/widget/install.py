@@ -1,15 +1,20 @@
 """Install a verified widget and the fixed, elevated sensor task's collector."""
 from pathlib import Path
-import base64,hashlib,json,subprocess,time,shutil,argparse
+import base64,hashlib,json,subprocess,time,shutil,argparse,sys
 source=Path(__file__).resolve().parent;repo=source.parents[2]
 parser=argparse.ArgumentParser();parser.add_argument('--output-dir',default=str(repo/'artifacts/temperature-widget-2026-10-10'))
-out=Path(parser.parse_args().output_dir).resolve()
+parser.add_argument('--collector-receipt',help='Reuse an unchanged collector qualification from an earlier widget delivery')
+options=parser.parse_args();out=Path(options.output_dir).resolve()
 build=json.loads((out/'build.json').read_text())
-previous=json.loads((out/'verified.json').read_text()) if (out/'verified.json').exists() else None
+prior=Path(options.collector_receipt) if options.collector_receipt else out/'verified.json'
+previous=json.loads(prior.read_text()) if prior.exists() else None
 for name,digest in build['sourceSha256'].items():
  assert hashlib.sha256((repo/name).read_bytes()).hexdigest()==digest, 'Final sources changed: rebuild before installing'
 exe=Path(build['executable']);assert hashlib.sha256(exe.read_bytes()).hexdigest()==build['exeSha256']
 cfg=json.loads((Path.home()/'.config/berry/workloads.json').read_text());ps=cfg['powershell']
+sys.path.insert(0,str(source.parent))
+from windows_job import install as install_windows_job
+windows_job=install_windows_job(cfg,out/'build.json')
 wp=lambda p:subprocess.check_output(['wslpath','-w',str(p)],text=True).strip()
 quote=lambda s:"'"+s.replace("'","''")+"'"
 local=Path('/mnt/c/Users/LEGION/AppData/Local')
@@ -105,6 +110,6 @@ window=json.loads(p.read_text());assert window['executable'].lower()==wp(install
 assert window['cpuC'] is not None and window['source']=='live',window
 assert window['policySha256']==hashlib.sha256((source.parent/'limits.json').read_bytes()).hexdigest(),window
 installedHash=hashlib.sha256(installed.read_bytes()).hexdigest();assert installedHash==build['exeSha256']
-verified={'build':build,'installedExecutable':str(installed),'installedSha256':installedHash,'running':running,'window':window,'collector':receipt,'desktopShortcut':r'C:\Users\LEGION\Desktop\Температура Berry.lnk','autostartAdded':False,'berryUserRuntimeChanged':False}
+verified={'build':build,'installedExecutable':str(installed),'installedSha256':installedHash,'running':running,'window':window,'collector':receipt,'windowsJob':windows_job,'desktopShortcut':r'C:\Users\LEGION\Desktop\Температура Berry.lnk','autostartAdded':False,'berryUserRuntimeChanged':False}
 (out/'verified.json').write_text(json.dumps(verified,indent=2,ensure_ascii=False)+'\n')
 print(json.dumps({'installed':True,'running':True,'cpuC':window['cpuC'],'pid':window['pid'],'executable':str(installed)},ensure_ascii=False),flush=True)

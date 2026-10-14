@@ -44,6 +44,7 @@
     "tests/ui-catalog-retention.test.ts",
     "tests/client.test.ts",
     "tests/message-content.test.ts",
+    "tests/harness-sessions.test.ts",
     "tests/communication.test.ts",
     "tests/computer-resource.test.ts",
     "tests/host-computer.test.ts",
@@ -68,6 +69,9 @@
     },
     {
       "scenario": "evals/scenarios/desktop-smoke.ts"
+    },
+    {
+      "scenario": "evals/scenarios/harness-sessions.ts"
     },
     {
       "scenario": "evals/scenarios/acp-conversation.ts"

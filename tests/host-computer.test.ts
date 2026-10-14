@@ -4,6 +4,7 @@ import {mkdtemp, mkdir, readFile, readdir, rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
+import {createHash} from 'node:crypto'
 import {HostBridge} from '../adapters/discovery/bridge.ts'
 import {ProcessOwners} from '../components/computer/owner.ts'
 
@@ -20,6 +21,28 @@ test('host discovery serves observations without acquiring execution dependencie
   assert.deepEqual(scan.candidates, [])
   await assert.rejects(bridge.request({action: 'configure', component: 'explicit', workspace: directory,
     directory: join(directory, 'owners')}, t.signal), /Execution graph was requested/)
+})
+
+test('host project workspaces retain their scope, file versions and verified transfer without widening the default root', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-host-projects-')), workspace = join(directory, 'workspace'), project = join(directory, 'project')
+  await Promise.all([mkdir(workspace), mkdir(project)])
+  const bridge = new HostBridge({command: process.execPath, args: [fileURLToPath(new URL('../components/computer/host-worker.ts', import.meta.url))], environment: {PATH: process.env.PATH!}})
+  t.after(async () => {await bridge.close(); await rm(directory, {recursive: true, force: true})})
+  const signal = () => AbortSignal.timeout(10000)
+  await bridge.request({action: 'configure', component: 'projects', directory: join(directory, 'owners'), workspace, projectRoots: [project]}, signal())
+  const source = join(workspace, 'attachment.txt'), text = 'Original attachment 🍓'
+  await bridge.request({action: 'write-text', path: source, content: text}, signal())
+  const selected = await bridge.request<{root: string; version: string}>({action: 'workspace', path: project}, signal())
+  const scope = {workspace: selected.root, workspaceVersion: selected.version}
+  assert.deepEqual(await bridge.request({action: 'write-text', path: join(project, 'escape.txt'), content: 'No'}, signal()), {refused: true})
+  await assert.rejects(bridge.request({action: 'workspace', path: directory}, signal()))
+  const expected = {bytes: Buffer.byteLength(text), sha256: 'sha256:' + createHash('sha256').update(text).digest('hex')}
+  await bridge.request({...scope, action: 'import-file', source, path: '.berry-attachments/original.txt', expected}, signal())
+  const read = await bridge.request<{content: string; version: string}>({...scope, action: 'read-text', path: '.berry-attachments/original.txt', line: 1}, signal())
+  assert.equal(read.content, text)
+  assert.deepEqual(await bridge.request({...scope, action: 'write-text', path: '.berry-attachments/original.txt', content: 'Overwrite'}, signal()), {refused: true})
+  await assert.rejects(bridge.request({...scope, workspaceVersion: 'changed', action: 'read-text', path: '.', line: 1}, signal()))
+  await assert.rejects(bridge.request({...scope, action: 'import-file', source, path: 'wrong.txt', expected: {...expected, sha256: 'sha256:' + '0'.repeat(64)}}, signal()))
 })
 
 test('an idle host helper joins shutdown without paying the operation deadline', {timeout: 10000}, async t => {

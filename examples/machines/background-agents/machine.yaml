@@ -1,0 +1,30 @@
+models:
+  preference:
+    - '@models.generation.request'
+permissions:
+  - '@models.generation.request'
+  - machine.state.read
+  - machine.state.write
+  - machine.notification.publish
+  - machine.schedule.next
+limits:
+  calls: 20
+  steps: 64
+  concurrency: 1
+  timeout: 60000
+capabilities:
+  - machine.state.read
+  - machine.state.write
+  - machine.notification.publish
+  - machine.schedule.next
+packages:
+  berry/vault:
+    version: "1"
+  berry/openrouter:
+    version: "2"
+  example/background-reflection:
+    version: "1"
+    source: ../../../bundles/background-reflection/package.yaml
+  example/inventory-monitor:
+    version: "1"
+    source: ../../../bundles/inventory-monitor/package.yaml

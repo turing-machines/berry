@@ -170,7 +170,7 @@ export default scenario({
     const selections = async () => (await driver.api.info(context.signal)).agents.flatMap(agent => agent.selection ? [agent.selection] : [])
     const initial = await selections()
     // An accepted delivery really selects a preparation. Bind the fixture's sample content without
-    // grants: the assembly's own preparation carries machine.package.select and lies outside the development grant.
+    // grants: the assembly's own preparation carries install_agent and lies outside the development grant.
     const content = initial.find(item => item.id === 'delivered_sample')?.root
     if (!content) throw new Error('The fixture has no sample content to deliver')
     const root = (await driver.api.prepare(content, [], context.signal)).root

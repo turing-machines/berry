@@ -12,7 +12,7 @@ import struct
 import time
 import uuid
 from policy import Policy
-from settings import load, implementation
+from settings import load, implementation, ModeSelection
 from journal import retain
 
 
@@ -61,6 +61,7 @@ class Host:
         (self.work / 'cgroup.subtree_control').write_text('+cpu +memory +pids')
         self.slice = self.base.parent
         self.policy = Policy(limits=self.limits)
+        self.mode = ModeSelection(self.directory)
         self.queue = []
         self.active = {}
         self.last_busy = time.monotonic()
@@ -81,10 +82,14 @@ class Host:
             self.failure = str(task.exception())
             self.changed.set()
 
-    def evidence(self):
+    async def evidence(self):
         now = time.monotonic()
+        jobs = list(self.active.values())
         processes, top = {}, []
-        for path in Path('/proc').glob('[0-9]*/stat'):
+        for index, path in enumerate(Path('/proc').glob('[0-9]*/stat')):
+            # Yield without a worker thread: this owner uses preexec_fn for
+            # cgroup admission, which must remain in a single-threaded process.
+            if index % 32 == 0: await asyncio.sleep(0)
             try:
                 raw = path.read_text(); end = raw.rindex(')'); fields = raw[end+2:].split()
                 key = (path.parent.name, fields[19])
@@ -96,12 +101,14 @@ class Host:
                                 'cpuCores': delta / os.sysconf('SC_CLK_TCK') / (now-self.previous_time)})
             except (OSError, ValueError, IndexError): pass
         self.previous_processes, self.previous_time = processes, now
+        def job_evidence(job):
+            try: cpu = kv(job['group']/'cpu.stat') if job.get('group') else {}
+            except FileNotFoundError: cpu = {}
+            return {'id': job['id'], 'label': job['request'].get('label'),
+                    'pid': job['child'].pid if job.get('child') else None, 'cpu': cpu}
         return {'cpu': kv(self.slice/'cpu.stat'), 'memoryBytes': int((self.slice/'memory.current').read_text()),
                 'topLinuxProcesses': sorted(top, key=lambda item: item['cpuCores'], reverse=True)[:self.limits['journal']['topProcesses']],
-                'jobs': [{'id': job['id'], 'label': job['request'].get('label'),
-                          'pid': job['child'].pid if job.get('child') else None,
-                          'cpu': kv(job['group']/'cpu.stat') if job.get('group') and job['group'].exists() else {}}
-                         for job in self.active.values()]}
+                'jobs': [job_evidence(job) for job in jobs]}
 
     def record(self, kind, **fields):
         value = {'time': utc(), 'type': kind, 'session': self.session, **fields}
@@ -185,6 +192,53 @@ class Host:
                 'sensorReadError': sensor_error, 'policySha256': self.policy_identity, 'policyUpdateError': self.policy_error,
                 'memoryAvailableBytes': available, 'hostCpuBusyFraction': busy, 'pressure': pressure, **decision}
 
+    def select_mode(self):
+        mode = self.mode.read()
+        if mode != self.policy.mode:
+            self.policy.select(mode, time.monotonic())
+            self.last_status = None
+            self.changed.set()
+        return mode
+
+    async def watch_mode(self):
+        # DrvFS does not reliably deliver inotify for Windows writes. This small
+        # independent loop wakes admission without waiting for a sensor sample.
+        while True:
+            previous = self.policy.mode
+            self.select_mode()
+            if self.policy.mode != previous:
+                # Apply existing process limits even while the normal telemetry
+                # scan is in flight. Admission wakes through the same event.
+                self.apply_capacity(self.observe())
+                self.record('mode-selected', mode=self.policy.mode)
+            elif self.last_status is not None:
+                # Starting a Docker scope can make systemd rewrite its parent's
+                # configured limits. Reassert this owner's current decision at
+                # the same live cadence, without waiting for another sensor scan.
+                self.apply_capacity(self.last_status)
+            await asyncio.sleep(.1)
+
+    def apply_capacity(self, status):
+        self.last_status = status
+        free = self.policy.mode == 'unrestricted'
+        values = {'cpu.max': 'max 100000' if free else str(int(status['cpus']*100000))+' 100000',
+                  'memory.max': 'max' if free else str(self.limits['linux']['memoryBytes']),
+                  'memory.swap.max': 'max' if free else str(self.limits['linux']['swapBytes']),
+                  'pids.max': 'max' if free else str(self.limits['linux']['tasks'])}
+        for name, value in values.items():
+            path = self.slice/name
+            if path.read_text().strip() != value: path.write_text(value)
+        for job in self.active.values():
+            if job.get('group'):
+                self.apply_job_capacity(job['group'])
+
+    def apply_job_capacity(self, group):
+        free = self.policy.mode == 'unrestricted'
+        for name, key in [('memory.max', 'jobMemoryBytes'), ('pids.max', 'jobTasks')]:
+            path = group/name
+            value = 'max' if free else str(self.limits['linux'][key])
+            if path.read_text().strip() != value: path.write_text(value)
+
     async def accept(self, reader, writer):
         job = None
         try:
@@ -198,14 +252,14 @@ class Host:
                 raise ValueError('Invalid command')
             if not isinstance(cwd, str) or not Path(cwd).is_dir() or not isinstance(env, dict) or not all(isinstance(k,str) and isinstance(v,str) for k,v in env.items()):
                 raise ValueError('Invalid workload context')
-            if len(self.queue) >= self.limits['lifecycle']['queueMaximum']:
+            if self.select_mode() != 'unrestricted' and len(self.queue) >= self.limits['lifecycle']['queueMaximum']:
                 raise ValueError('Workload queue is full')
             job = {'id': uuid.uuid4().hex, 'request': request, 'writer': writer, 'cancel': False,
                    'done': asyncio.Event(), 'queued': time.monotonic()}
             self.queue.append(job)
             self.last_busy = time.monotonic()
             self.record('queued', job=job['id'], label=str(request.get('label', 'command'))[:100], cwd=cwd)
-            await self.send(job, type='status', message='queued; shared temperature and CPU guard active')
+            await self.send(job, type='status', message='submitted; workload mode ' + self.policy.mode)
             self.changed.set()
             async def watch():
                 try:
@@ -233,6 +287,8 @@ class Host:
     async def cancel(self, job, reason):
         if job.get('stopping'):
             return
+        if reason not in ('client-cancelled', 'host-stopped') and self.select_mode() == 'unrestricted':
+            return
         job['stopping'] = reason
         self.record('cancelling', job=job['id'], reason=reason)
         await self.send(job, type='status', message=reason + '; cancelling original work, no automatic retry')
@@ -255,10 +311,22 @@ class Host:
         environment.update({'BERRY_WORKLOAD_ID': identifier, 'BERRY_WORKLOAD_SESSION': self.session,
                             'BERRY_WORKLOAD_CGROUP_PARENT': 'berry-workloads.slice',
                             'BERRY_WORKLOAD_CONFIG': self.config['configPath'],
-                            'BERRY_WORKLOAD_WORKERS': str(max(1, min(self.limits['cpu']['maximumWorkers'], int(admitted_cpus)))),
                             'BERRY_WORKLOAD_TELEMETRY': self.config['windowsPath'],
                             'BERRY_WORKLOAD_DOCKER_HOST': self.config['dockerHost'],
                             'PATH': self.config['bin'] + ':' + environment.get('PATH', '/usr/bin:/bin')})
+        # A base host can be installed before the optional native widget/helper.
+        # Widget delivery publishes the verified helper before enabling its UI.
+        windows_job = self.directory/'windows-job.json'
+        if windows_job.exists():
+            environment['BERRY_WORKLOAD_WINDOWS_JOB'] = str(windows_job)
+            loader = str(Path(self.config['bin'])/'windows-job.cjs')
+            option = '--require=' + json.dumps(loader)
+            if option not in environment.get('NODE_OPTIONS', ''):
+                environment['NODE_OPTIONS'] = (environment.get('NODE_OPTIONS', '') + ' ' + option).strip()
+        if admitted_cpus is None:
+            environment.pop('BERRY_WORKLOAD_WORKERS', None)
+        else:
+            environment['BERRY_WORKLOAD_WORKERS'] = str(max(1, min(self.limits['cpu']['maximumWorkers'], int(admitted_cpus))))
         def contain():
             os.setsid()
             (group / 'cgroup.procs').write_text(str(os.getpid()))
@@ -267,13 +335,12 @@ class Host:
         try:
             group.mkdir()
             job['group'] = group
-            (group / 'memory.max').write_text(str(self.limits['linux']['jobMemoryBytes']))
-            (group / 'pids.max').write_text(str(self.limits['linux']['jobTasks']))
+            self.apply_job_capacity(group)
             child = await asyncio.create_subprocess_exec(*request['command'], cwd=request['cwd'], env=environment,
                 stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, preexec_fn=contain)
             job['child'] = child
             self.record('started', job=identifier, pid=child.pid, cpus=admitted_cpus)
-            await self.send(job, type='status', message='running; aggregate CPU budget ' + str(admitted_cpus) + '; journal ' + str(self.directory))
+            await self.send(job, type='status', message='running; ' + ('unrestricted capacity' if admitted_cpus is None else 'aggregate CPU budget ' + str(admitted_cpus)) + '; journal ' + str(self.directory))
             async def forward(stream, kind):
                 while True:
                     data = await stream.read(32768)
@@ -317,11 +384,14 @@ class Host:
         atomic(self.directory/'host.json', {'session':self.session,'implementation':self.implementation,'time':utc(),'unixMs':int(time.time()*1000),'active':[],'queued':0})
         ready_deadline = time.monotonic() + self.limits['lifecycle']['sensorStartupSeconds']
         tasks = set()
-        try:
+        watcher = asyncio.create_task(self.watch_mode())
+        watcher.add_done_callback(self.completed)
+        async def start_collector():
             # This sole host has not admitted any work yet. A collector kept
             # alive by the widget can adopt installed code here without racing
             # accepted jobs or an external idle-window watcher.
-            await self.command(self.config['powershell'], '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
+            try:
+                await self.command(self.config['powershell'], '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
                 r"$ErrorActionPreference='Stop';"
                 r"$task=Get-ScheduledTask -TaskName BerryWorkloadTelemetry;"
                 r"$source=Join-Path $env:ProgramData 'BerryWorkloads\telemetry.ps1';"
@@ -331,20 +401,32 @@ class Host:
                 r"$observed=$null;try{$observed=Get-Content -Raw -LiteralPath $latest|ConvertFrom-Json}catch{};"
                 r"if($task.State -eq 'Running' -and $observed.implementation -ne $expected){Stop-ScheduledTask -TaskName BerryWorkloadTelemetry};"
                 r"Start-ScheduledTask -TaskName BerryWorkloadTelemetry -ErrorAction Stop")
+            except Exception as error:
+                self.record('collector-start-error', error=str(error))
+        collector = asyncio.create_task(start_collector())
+        evidence = {}
+        async def collect_evidence():
+            nonlocal evidence
             while True:
+                evidence = await self.evidence()
+                await asyncio.sleep(self.limits['lifecycle']['sampleSeconds'])
+        sampler = asyncio.create_task(collect_evidence())
+        sampler.add_done_callback(self.completed)
+        try:
+            while True:
+                self.changed.clear()
                 if self.failure: raise RuntimeError('Workload supervision failed: ' + self.failure)
                 retain(self.directory, Path(self.events.name), limits=self.limits)
+                self.select_mode()
                 status = self.observe()
-                (self.slice/'cpu.max').write_text(str(int(status['cpus']*100000))+' 100000')
-                document = {'session':self.session,'implementation':self.implementation,'time':utc(),'unixMs':int(time.time()*1000),
-                            'active':list(self.active),'queued':len(self.queue),'decision':status, 'linux': self.evidence()}
-                atomic(self.directory/'host.json', document)
+                status.update(mode=self.policy.mode, modeError=self.mode.error)
+                self.apply_capacity(status)
                 for job in list(self.active.values()):
                     if job['cancel'] or status['stop']:
                         task = asyncio.create_task(self.cancel(job, 'client-cancelled' if job['cancel'] else status['reason']))
                         tasks.add(task); task.add_done_callback(tasks.discard); task.add_done_callback(self.completed)
                 for job in list(self.queue):
-                    expired = time.monotonic()-job['queued'] > self.limits['lifecycle']['queueSeconds']
+                    expired = self.policy.mode != 'unrestricted' and time.monotonic()-job['queued'] > self.limits['lifecycle']['queueSeconds']
                     unavailable = time.monotonic()>ready_deadline and status['reason']=='temperature-unavailable'
                     if job['cancel'] or expired or unavailable:
                         self.queue.remove(job)
@@ -352,17 +434,24 @@ class Host:
                         await self.send(job,type='exit',code=125)
                         self.record('not-run',job=job['id'],reason='admission-refused')
                         job['done'].set()
-                while status['admit'] and self.queue and len(self.active)<status['slots']:
+                while status['admit'] and self.queue and (status['slots'] is None or len(self.active)<status['slots']):
                     job = self.queue.pop(0)
                     self.active[job['id']] = job
                     task = asyncio.create_task(self.execute(job, status['cpus']))
                     tasks.add(task); task.add_done_callback(tasks.discard); task.add_done_callback(self.completed)
+                # The independent inventory sampler cannot delay admission.
+                document = {'session':self.session,'implementation':self.implementation,'time':utc(),'unixMs':int(time.time()*1000),
+                            'active':list(self.active),'queued':len(self.queue),'decision':status, 'linux': evidence}
+                atomic(self.directory/'host.json', document)
                 if not self.active and not self.queue and time.monotonic()-self.last_busy > self.limits['lifecycle']['idleSeconds']:
                     break
-                self.changed.clear()
                 try: await asyncio.wait_for(self.changed.wait(), self.limits['lifecycle']['sampleSeconds'])
                 except asyncio.TimeoutError: pass
         finally:
+            watcher.cancel()
+            collector.cancel()
+            sampler.cancel()
+            await asyncio.gather(watcher, collector, sampler, return_exceptions=True)
             self.server.close()
             await self.server.wait_closed()
             for job in list(self.active.values()):

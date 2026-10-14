@@ -1,3 +1,5 @@
+Agent access scope (user, 2026-10-12, latest): grants belong to the installed agent and apply to all past, present and future instances. Cards, agent menus and agent settings edit that single selection. Accepted calls keep captured grants and History remains immutable. This supersedes earlier conversation-only/default-only scope below.
+
 Shared UI ownership (user, 2026-10-12): reuse a canonical component for an
 interaction across entry points; do not add parallel lists or dialogs for the
 same choice. Full conversation Tool selection belongs to ConversationAccessHost,

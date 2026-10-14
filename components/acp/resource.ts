@@ -11,12 +11,12 @@ import type {Binding} from '../../machine/control/step.ts'
 import type {Tool, ToolResult} from '../../machine/control/tool.ts'
 import type {Schema} from '../../machine/control/tool-definition.ts'
 import type {Port,Message} from '../../machine/ports/port.ts'
-import type {ComponentState} from '../contracts.ts'
+import type {ComponentState, ComponentOrigin} from '../contracts.ts'
 import type {ProcessResource, Launch, ProcessHandle} from '../../machine/computer.ts'
 import type {Clock} from '../../machine/control/clock.ts'
 import type {HostChannel} from '../../server/channel.ts'
 import type {Environment} from '../../machine/secrets.ts'
-import {computerTextAccess,hostComputerAccess, type CommandComputer} from '../computer/contract.ts'
+import {computerTextAccess, computerWorkspaceAccess, hostComputerAccess, type CommandComputer} from '../computer/contract.ts'
 import {ACPToolBridge,delegatedTools} from './mcp.ts'
 import {ACPFiles} from './files.ts'
 import {ACPTerminals} from './terminals.ts'
@@ -30,10 +30,14 @@ import {elicitationRequest} from './interaction.ts'
 import {readInteractionAnswer, readInteractionRequest, type InteractionRequest} from '../../machine/ui/interaction.ts'
 import {terminalControl} from '../../adapters/terminal/control.ts'
 import {terminalAuthentication, authenticationObservation} from './authentication.ts'
+import {isReference, reference, type Reference} from '../../machine/memory/memory.ts'
+import {listNativeSessions, nativeReferenceSchema, readNativeSession, type NativeSessionReference, type NativeSessionPage} from './inventory.ts'
+import {TranscriptWriter, appendTranscript} from './transcript.ts'
 
 const inherited = ['PATH', 'LANG', 'LC_ALL', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT']
 const cancelled: RequestPermissionResponse = {outcome: {outcome: 'cancelled'}}
-type Association = {implementation: string; native: string | null; pending: string | null; processes?: string[]; owner?: string}
+type Association = {implementation: string; native: string | null; pending: string | null; processes?: string[]; owner?: string;
+  scope?: string; cwd?: string; instance?: string; imported?: Reference; transcript?: Reference; workspace?: string}
 type ACPComputer = ProcessResource & CommandComputer & {directory(path: string): Promise<string>; readonly sandboxed: false}
 
 // A concrete runtime profile pins its bridge and resolves paths in its original
@@ -59,7 +63,7 @@ function acceptsComputer(resource: ProcessResource): resource is ACPComputer {
 // exclusive native-session claim; Control still owns calls, outcomes and Ports.
 export class ACPResource extends Resource {
   readonly version: string
-  readonly interfaces = Object.freeze([Object.freeze({name: 'berry.acp.text', version: 1})])
+  readonly interfaces = Object.freeze([Object.freeze({name: 'berry.acp.text', version: 1}), Object.freeze({name: 'berry.acp.sessions', version: 1})])
   readonly #computer: ACPComputer
   readonly #configuration: ACPConfiguration
   readonly #workspace: string
@@ -72,14 +76,22 @@ export class ACPResource extends Resource {
   readonly #clock: Clock | undefined
   readonly #files: Workspace | undefined
   readonly #retain: ((value: Json) => Promise<string>) | undefined
+  readonly #sessions: boolean
+  readonly #scope: string
+  readonly #origin: ComponentOrigin | undefined
+  #discovering = false
+  #discovery: ReturnType<typeof Promise.withResolvers<void>> | undefined
   readonly terminalChannel: HostChannel
   #cleanupFailed = false
-  constructor(component: string, computer: ProcessResource, configuration: ACPConfiguration, workspace: string, state: ComponentState, execution?: ACPExecution, clock?: Clock, files?: Workspace, retain?: (value: Json) => Promise<string>) {
+  constructor(component: string, computer: ProcessResource, configuration: ACPConfiguration, workspace: string, state: ComponentState, execution?: ACPExecution, clock?: Clock, files?: Workspace, retain?: (value: Json) => Promise<string>, provenance?: Readonly<{scope: string; origin?: ComponentOrigin; sessions?: boolean}>) {
     super(component, 'acp', address({component, computer: computer.identity, configuration, ...(execution ? {execution: execution.identity} : {})}))
     if (!acceptsComputer(computer) || computer.platform !== configuration.runtime.candidate.platform)
       throw new Error('ACP requires a durable local Computer in the reviewed host scope; this profile does not translate sandbox paths')
     this.#computer = computer; this.#configuration = immutable(configuration); this.#workspace = workspace; this.#state = state; this.#execution = execution
     this.#clock=clock; this.#files=files; this.#retain=retain
+    this.#scope = provenance?.scope ?? address({platform: computer.platform, home: configuration.home, profile: configuration.runtime.candidate.profile})
+    this.#origin = provenance?.origin
+    this.#sessions = provenance?.sessions !== false
     this.terminalChannel={name:'terminal-'+address(component).slice(7,31),read:async()=>({}),subscribe:async function*(){yield {}},send:async(value,signal)=>{
       signal.throwIfAborted()
       if(!isObject(value) || !hasKeys(value,['use','command']) || typeof value.use!=='string' || !isObject(value.command))throw new Error('Invalid terminal request')
@@ -99,6 +111,99 @@ export class ACPResource extends Resource {
       recover: (_args, call) => this.#recover(call.id)}}
   }
   get sessionBinding(): Binding {
+    return this.#sessionBinding()
+  }
+  get sessionsBinding(): Binding {
+    const name = this.component + '.sessions'
+    return {id: name, version: address({implementation: 'acp-sessions-v1', resource: this.identity, scope: this.#scope}), tool: {
+      definition: {name, description: 'List one bounded page of native conversations in this exact harness profile, or resolve a listed reference to its existing Berry instance. Uses ACP without creating a session, prompting or granting Tools. Follow returned cursors for coverage; native order and timestamps are not guaranteed. A listed reference grants no continuation authority.', input: {oneOf: [
+        {type: 'object', properties: {operation: {const: 'list'}, cwd: {type: 'string'}, cursor: nativeReferenceSchema}, required: ['operation'], additionalProperties: false},
+        {type: 'object', properties: {operation: {const: 'resolve'}, native: nativeReferenceSchema}, required: ['operation', 'native'], additionalProperties: false},
+      ]}}, execute: async (args, call) => {
+        if (!isObject(args)) throw new Error('Invalid session discovery operation')
+        if (args.operation === 'resolve' && hasKeys(args, ['operation', 'native'])) {
+          const native = await readNativeSession(args.native as Reference, call.memory, this.component, this.#scope)
+          return {isError: false, content: {source: this.component, scope: this.#scope, ...await this.#findNative(native, call.signal)}}
+        }
+        if (args.operation !== 'list' || !hasKeys(args, ['operation'], ['cwd', 'cursor']) || args.cwd !== undefined && (typeof args.cwd !== 'string' || !args.cwd || args.cwd.length > 8192)) throw new Error('Invalid session discovery request')
+        if (!this.#retain) throw new Error('Session discovery requires retained Content')
+        let cursor: string | undefined
+        if (args.cursor !== undefined) {
+          if (!isReference(args.cursor as Json) || !call.memory) throw new Error('A captured discovery cursor is required')
+          const held = await call.memory.get((args.cursor as Reference).$ref)
+          if (!isObject(held) || held.source !== this.component || held.scope !== this.#scope || held.implementation !== this.sessionsBinding.version
+            || held.cwd !== (args.cwd ?? null) || held.cursor !== null && typeof held.cursor !== 'string') throw new Error('Session cursor expired or belongs to another query')
+          if (Array.isArray(held.remaining) && held.remaining.length) {
+            if (held.remaining.length > 512 || !isObject(held.capabilities) || ['list', 'load', 'resume'].some(key => typeof (held.capabilities as Record<string, Json>)[key] !== 'boolean')
+              || held.remaining.some(item => !isObject(item) || !isReference(item.session as Json) || typeof item.cwd !== 'string')) throw new Error('Invalid retained session page')
+            return this.#inventoryPage({items: held.remaining as NativeSessionPage['items'], capabilities: {list: held.capabilities.list === true, load: held.capabilities.load === true, resume: held.capabilities.resume === true}, complete: held.cursor === null, supported: true,
+              ...(typeof held.cursor === 'string' ? {next: held.cursor} : {})}, args.cwd as string | undefined)
+          }
+          if (typeof held.cursor !== 'string') throw new Error('This discovery page has no continuation')
+          cursor = held.cursor
+        }
+        if (this.#discovering) throw new Error('Session discovery is already in progress for this source')
+        this.#discovering = true
+        const discovery = this.#discovery = Promise.withResolvers<void>()
+        const signal = AbortSignal.any([call.signal, this.#lifetime.signal, AbortSignal.timeout(60000)]), config = this.#configuration
+        try {
+          const cwd = await this.#computer.directory(config.cwd)
+          const home = this.#execution ? await this.#execution.home(config.home, signal) : await realpath(config.home)
+          if (cwd !== config.cwd || home !== config.home) throw new Error('ACP directory changed')
+          if (this.#execution) await this.#execution.verify(config, signal); else await verifyACPRuntime(config, this.#workspace, signal)
+          const limits = {inputBytes: 65536, bytes: 8 * 1048576}
+          const selected = this.#execution ? await this.#execution.launch(config, cwd, signal, limits)
+            : {launch: {command: config.runtime.candidate.path, args: config.runtime.candidate.args, cwd, timeout: 60000, ...limits, inheritEnvironment: inherited}, environment: [{name: 'HOME', value: config.home}, {name: 'USERPROFILE', value: config.home}]}
+          const process = await this.#computer.own(call.id, {...selected.launch, timeout: 60000}, selected.environment, signal)
+          const page = await listNativeSessions(process, signal, this.component, this.#scope, this.#retain,
+            {...(args.cwd === undefined ? {} : {cwd: args.cwd as string}), ...(cursor === undefined ? {} : {cursor})})
+          return this.#inventoryPage(page, args.cwd as string | undefined)
+        } finally {this.#discovering = false; discovery.resolve()}
+      }, recover: (_args, call) => this.#recover(call.id),
+    }}
+  }
+  async #inventoryPage(page: NativeSessionPage, cwd: string | undefined): Promise<ToolResult> {
+    const items = page.items.slice(0, 32), remaining = page.items.slice(32), more = remaining.length > 0 || !!page.next
+    return {isError: false, content: {source: this.component, scope: this.#scope, capabilities: page.capabilities,
+      items, supported: page.supported, complete: page.complete && !more,
+      ...(more ? {cursor: reference(await this.#retain!({source: this.component, scope: this.#scope, implementation: this.sessionsBinding.version,
+        cwd: cwd ?? null, cursor: page.next ?? null, remaining, capabilities: page.capabilities}))} : {})}}
+  }
+  async #findNative(native: NativeSessionReference, signal: AbortSignal): Promise<{session?: string; instance?: string; pending?: boolean}> {
+    signal.throwIfAborted()
+    const indexed = (await this.#state.get('native-sessions', address([native.scope, native.nativeId]))).value
+    const read = async (session: string) => {
+      signal.throwIfAborted()
+      const record = (await this.#state.get('sessions', session)).value
+      if (!isObject(record) || record.native !== native.nativeId || record.scope !== undefined && record.scope !== native.scope) return undefined
+      if ((record.cwd ?? this.#configuration.cwd) !== native.cwd) throw new Error('Native session has a different retained directory')
+      const instance = typeof record.instance === 'string' ? record.instance : (await this.#origin?.(session))?.instance
+      return {session, ...(instance ? {instance} : {}), pending: record.pending !== null}
+    }
+    if (isObject(indexed) && typeof indexed.session === 'string') {
+      const found = await read(indexed.session)
+      if (!found) throw new Error('Native association changed')
+      return found
+    }
+    // Pre-discovery associations remain authoritative; absence of an index
+    // never permits another writer for a native conversation already in Berry.
+    let after: string | undefined
+    for (;;) {
+      const keys = this.#state.keys('sessions', undefined, after, 128)
+      for (const session of keys) {const found = await read(session); if (found) return found}
+      if (keys.length < 128) return {}
+      after = keys.at(-1)
+    }
+  }
+  async #claimNative(native: string, session: string, signal: AbortSignal) {
+    const key = address([this.#scope, native]), original = await this.#state.get('native-sessions', key)
+    if (original.version) {
+      if (!isObject(original.value) || original.value.session !== session) throw new Error('This native session already belongs to another Berry conversation')
+      return
+    }
+    await this.#state.set('native-sessions', key, original.version, {session}, signal)
+  }
+  #sessionBinding(): Binding {
     const {interaction: interactive, authentication: connected, workspace: operating, tools: delegated, attachments} = this.#configuration.session
     const name = this.component + '.session'
     const read=(args:unknown):SessionOperation=>{
@@ -116,6 +221,7 @@ export class ACPResource extends Resource {
       tool: {...(attachments && (!this.#files || !this.#retain) ? {unavailable: 'File delivery requires a supplied workspace and Content writer'} : {}), definition: {name,
         description: 'Inspect, configure or prompt the explicitly selected ACP session. Inspect opens or loads native metadata without inference. Configure requires the exact returned revision and a declared choice. Pass the returned configuration into subsequent operations to request the same settings even when the native process does not persist them; changed declarations refuse before inference. Prompt accepts Berry text or content parts; unsupported attachments refuse the whole prompt. Continue only with the returned Berry session. Read original events and answer acp.permission through this Port. Unknown effects block continuation and are never retried. The native harness uses its own host profile, not an OS sandbox.' + (interactive ? ' Also answer bounded acp.interaction events with their exact request ID and validated user answer. Form and external HTTPS consent are negotiated on this connection; consent does not establish external completion.' : '') + (connected ? ' Native sign-in is offered only after an explicit authentication-required response before session creation; no prompt is repeated. Request-scoped questions must match an actual pending protocol request.' : '') + (operating ? ' Negotiated file and terminal callbacks use only this Computer workspace. Terminal handles last for this original use and are released at its end; output retains a bounded UTF-8 tail. Replacing an existing file requires its version observed by a read during this use; changed files refuse. File operations and native reports remain distinct from separately admitted Berry Tools.' : '') + (delegated ? ' Supply only this parent composition’s captured Tool definitions. Read acp.tool_request and invoke the named captured Tool through Control; return its original admitted call ID and outcome with acp.tool_result. Handle acp.tool_cancel by cancelling only that original child call. A scoped MCP endpoint grants no machine administration or arbitrary Tool dispatch. Unknown effects block the original native session.' : '') + (attachments ? ' Attached files, including explicit scoped Content references, are delivered to the native host as verified workspace files up to 100 MiB total. Native supported text, images and audio keep direct delivery. File links require native tools to interpret; publication never proves document or media understanding.' : ''),
         input: {oneOf: ([
+          ...(attachments && this.#sessions ? [{type: 'object' as const, properties: {operation: {const: 'open'}, native: nativeReferenceSchema}, required: ['operation', 'native'], additionalProperties: false}] : []),
           {type: 'object', properties: {operation: {const: 'inspect'}, session: {type: 'string'}}, required: ['operation'], additionalProperties: false},
           {type: 'object', properties: {operation: {const: 'prompt'}, session: {type: 'string'}, content: {}, configuration}, required: ['operation', 'content'], additionalProperties: false},
           {type: 'object', properties: {operation: {const: 'configure'}, session: {type: 'string'}, revision: {type: 'string'}, id: {type: 'string'}, value: {oneOf: [{type: 'string'}, {type: 'boolean'}]}, configuration},
@@ -142,6 +248,7 @@ export class ACPResource extends Resource {
   async close(): Promise<void> {
     this.#lifetime.abort()
     await Promise.allSettled(this.#uses.values())
+    await this.#discovery?.promise
     const connections = await Promise.allSettled([...this.#connections.values()].map(connection => connection.close()))
     this.#connections.clear()
     if (connections.some(result => result.status === 'rejected')) this.#cleanupFailed = true
@@ -179,6 +286,7 @@ export class ACPResource extends Resource {
     let retained: ACPConnection | undefined, keep = false, retainedIdle = false
     let login: ProcessHandle | undefined, files: ACPFiles | undefined, terminals: ACPTerminals | undefined, mcp:ACPToolBridge|undefined
     let prompted = false
+    let transcript: TranscriptWriter | undefined, transcriptReference: Reference | undefined
     let phase: 'setup' | 'history' | 'turn' | 'finished' = 'setup'
     let opening = false, openingSession: string | undefined
     let tail = Promise.resolve(), queued = 0, count = 0, bytes = 0, answer = '', permission = false, permissionNumber = 0
@@ -272,17 +380,28 @@ export class ACPResource extends Resource {
     signal.addEventListener('abort', cancel, {once: true})
     try {
       signal.throwIfAborted()
-      const cwd = config.cwd
+      const origin = await this.#origin?.(call.id)
+      const selectedNative = request?.operation === 'open' ? await readNativeSession(request.native, call.memory, this.component, this.#scope) : undefined
+      if (selectedNative && !attachments) throw new Error('Native opening requires the conversation contract')
+      if (selectedNative) {
+        const existing = await this.#findNative(selectedNative, signal)
+        if (existing.session) throw new Error('Native session already has a Berry instance; resolve and open that original instance')
+      }
       operation = 'claim native session'
       const observed = await this.#state.get('sessions', session)
       let association: Association
       let candidate: ACPConnection | undefined, oldProcesses: string[] = []
       if (previous) {
         const value = observed.value
-        if (!isObject(value) || !hasKeys(value, ['implementation', 'native', 'pending'],connected ? ['processes', 'owner'] : []) || value.implementation !== implementation
+        const originalInstance = isObject(value) && typeof value.instance === 'string' ? value.instance : (await this.#origin?.(previous))?.instance
+        const sameInstance = origin !== undefined && origin.instance === originalInstance
+        if (origin && !sameInstance) throw new Error('Native continuity belongs to its original Berry instance')
+        if (!isObject(value) || !hasKeys(value, ['implementation', 'native', 'pending'],[...(connected ? ['processes', 'owner'] : []), 'scope', 'cwd', 'instance', 'imported', 'transcript', 'workspace'])
+          || value.implementation !== implementation && !(sameInstance && value.scope === this.#scope)
           || !(typeof value.native === 'string' && value.native || request && value.native === null) || value.pending !== null)
           throw new Error('ACP continuation is unavailable or its prior native operation is unconfirmed')
-        association = {implementation, native: value.native as string | null, pending: call.id}
+        if (value.scope !== undefined && value.scope !== this.#scope) throw new Error('Native profile scope changed')
+        association = {...value as Association, implementation, pending: call.id, scope: this.#scope, ...(origin ? {instance: origin.instance} : {})}
         candidate = this.#connections.get(session)
         if (candidate && !candidate.reusable(acpTimeout(config))) candidate = undefined
         if (candidate && candidate.tools !== address(request?.tools ?? null)) throw new Error('The captured native tool catalog changed')
@@ -293,12 +412,19 @@ export class ACPResource extends Resource {
         }
       } else {
         if (observed.version) throw new Error('ACP original opening already has a retained claim')
-        association = {implementation, native: null, pending: call.id}
+        association = {implementation, native: selectedNative?.nativeId ?? null, pending: call.id, scope: this.#scope,
+          cwd: selectedNative?.cwd ?? config.cwd, ...(origin ? {instance: origin.instance} : {}),
+          ...(request?.operation === 'open' ? {imported: request.native} : {})}
       }
+      const cwd = association.cwd ?? config.cwd
+      operation = 'validate directories'
+      const project = operating ? await computerWorkspaceAccess(this.#computer)?.workspace(cwd, signal) : undefined
+      if (association.workspace && project?.version !== association.workspace) throw new Error('Native project directory changed')
+      if (project) association = {...association, workspace: project.version}
       if(connected)association={...association,processes:candidate?.processes ?? association.processes ?? [call.id], ...(candidate ? {owner: candidate.owner} : {})}
       if (!candidate) {
         operation = 'validate directories'
-        const directory = await this.#computer.directory(cwd)
+        const directory = await (project ?? this.#computer).directory(cwd)
         const home = this.#execution ? await this.#execution.home(config.home, signal) : await realpath(config.home)
         if (directory !== cwd || home !== config.home) throw new Error('ACP directory changed')
         operation = 'verify runtime'
@@ -308,7 +434,8 @@ export class ACPResource extends Resource {
       const inputBytes = request ? sessionInputBytes : 1048576
       const processBytes = (attachments ? 16 : request ? 8 : 1) * 1048576
       const transportLimits = request ? {frameBytes: attachments ? 16 * 1048576 : sessionInputBytes,
-        outputBytes: sessionInputBytes, totalBytes: (attachments ? 32 : 16) * 1048576} : undefined
+        outputBytes: sessionInputBytes, totalBytes: (association.native && attachments ? 96 : attachments ? 32 : 16) * 1048576,
+        ...(association.native && attachments ? {frames: 100256} : {})} : undefined
       const selected = this.#execution ? await this.#execution.launch(config, cwd, signal, {inputBytes, bytes: processBytes}) : {launch: {command: config.runtime.candidate.path,
         args: config.runtime.candidate.args, cwd, timeout: acpTimeout(config), bytes: processBytes, inputBytes,
         inheritEnvironment: inherited}, environment: [{name: 'HOME', value: config.home}, {name: 'USERPROFILE', value: config.home}]}
@@ -316,6 +443,7 @@ export class ACPResource extends Resource {
       // Claim before launch/load; uncertain acceptance still blocks reuse.
       operation = 'claim native session'
       let held = await this.#state.set('sessions', session, observed.version, association, signal)
+      if (association.native) await this.#claimNative(association.native, session, signal)
       // Only the CAS winner owns an idle connection or its cleanup. A losing
       // caller must neither retire the winner's process nor remove its cache.
       retained = candidate ?? this.#connections.get(session)
@@ -375,6 +503,10 @@ export class ACPResource extends Resource {
               if (metadata.modes) metadata = {...metadata, modes: {...metadata.modes, currentModeId: params.update.currentModeId}}
             }
             let observation: {native: Json; original?: Json} = {native: immutable(params) as Json}
+            if (updatePhase === 'history' && transcript) {
+              await appendTranscript(transcript, params.update)
+              return
+            }
             if (attachments) {
               try {observation = await retainObservation(observation.native, this.#retain!, signal)}
               catch {stop('native observation retention failed'); throw new Error('ACP observation could not be retained')}
@@ -434,7 +566,7 @@ export class ACPResource extends Resource {
       }).onNotification('elicitation/complete',async({params})=>{
         if (links.delete(params.elicitationId)) await emit({type:'acp.interaction_completed',native:immutable(params) as Json})
       })
-      const textAccess=operating ? computerTextAccess(this.#computer) : undefined
+      const textAccess=operating ? project ?? computerTextAccess(this.#computer) : undefined
       if(textAccess) {
         files=new ACPFiles(textAccess,this.#computer.platform,id=>!failed && !cancelling && !signal.aborted && phase==='turn' && id===native,
           emit,()=>stop('workspace operation unconfirmed'))
@@ -444,7 +576,7 @@ export class ACPResource extends Resource {
       const terminalAccess=operating && this.#clock && this.#computer.interfaces.some(item=>item.name==='berry.process.ordered-output' && item.version===1)
       if(terminalAccess) {
         let admission=Promise.resolve()
-        terminals=new ACPTerminals({platform:this.#computer.platform,directory:path=>this.#computer.directory(path),own:async(id,launch,environment,signal)=>{
+        terminals=new ACPTerminals({platform:this.#computer.platform,directory:path=>(project ?? this.#computer).directory(path),own:async(id,launch,environment,signal)=>{
           const recorded=admission.then(async()=>{
             signal.throwIfAborted()
             if(failed || cancelling || phase!=='turn')throw new Error('Terminal owner admission is no longer available')
@@ -521,9 +653,23 @@ export class ACPResource extends Resource {
         app.prompted = true
         operation = 'restore native session'
         native = association.native; phase = 'history'
-        const restored = initialized.agentCapabilities?.sessionCapabilities?.resume
-          ? await connection.agent.request('session/resume', {sessionId: native, cwd, mcpServers})
-          : await connection.agent.request('session/load', {sessionId: native, cwd, mcpServers})
+        const load = initialized.agentCapabilities?.loadSession && (selectedNative !== undefined || !initialized.agentCapabilities?.sessionCapabilities?.resume)
+        if (attachments && this.#retain && (load || !association.transcript)) transcript = new TranscriptWriter(this.#retain,
+          association.imported ?? {source: this.component, scope: this.#scope, nativeId: native, cwd}, call.id)
+        const restored = load
+          ? await connection.agent.request('session/load', {sessionId: native, cwd, mcpServers})
+          : await connection.agent.request('session/resume', {sessionId: native, cwd, mcpServers})
+        if (transcript) {
+          transcriptReference = await transcript.finish(load ? 'complete' : 'unavailable', load ? undefined : 'This connection resumed native context without replaying prior messages.')
+          transcript = undefined
+          await emit({type: 'acp.history', transcript: transcriptReference})
+          // Import the opening snapshot once. Later native loads also contain
+          // Berry's own turns; replaying them into the feed duplicates answers.
+          if (association.imported && !association.transcript) {
+            await emit({type: 'conversation.history', transcript: transcriptReference})
+          }
+          association = {...association, transcript: association.transcript ?? transcriptReference}
+        }
         if (request) {
           retainMetadata(restored)
           await emit({type: 'acp.restored', native: immutable(restored) as Json})
@@ -608,6 +754,7 @@ export class ACPResource extends Resource {
         held = await this.#state.set('sessions', session, held.version, association, signal)
       }
       await tail
+      if (!request || request.operation === 'prompt' || association.imported || app.prompted) await this.#claimNative(native!, session, signal)
       await emit({type: 'acp.session', session})
       signal.throwIfAborted()
       if (failed || permission || cancelling) throw new Error('ACP setup failed or has unresolved callbacks')
@@ -661,7 +808,8 @@ export class ACPResource extends Resource {
         try {
           if (!this.#files) throw new Error('Attachment workspace is unavailable')
           prompt = await publishAttachments(prepared, this.#files, this.component + ':' + call.id,
-            {platform: this.#computer.platform, file: this.#execution?.file ?? (async path => realpath(path))}, signal, emit)
+            {platform: this.#computer.platform, file: this.#execution?.file ?? (async path => realpath(path)),
+              ...(project && project.root !== config.cwd ? {importFile: project.importFile} : {})}, signal, emit)
         } catch {
           signal.throwIfAborted()
           // Publication may have retained some files, but no prompt was sent.
@@ -733,6 +881,12 @@ export class ACPResource extends Resource {
       return {isError: false, content: {session, text: answer, result,
         ...(request ? {status: refusal ? 'refused' : 'completed', ...(refusal ? {message: refusal} : {}), settings: settings!, configuration: sessionConfiguration(metadata)} : {})}}
     } catch (error) {
+      if (transcript) {
+        try {
+          transcriptReference = await transcript.finish('partial', 'Native history replay did not complete.')
+          await emit({type: request?.operation === 'open' ? 'conversation.history' : 'acp.history', transcript: transcriptReference})
+        } catch { /* The original failure remains unconfirmed; never invent a complete import. */ }
+      }
       // A lost release receipt cannot close a connection already acquired by
       // another winner. If release never committed, State still fences this
       // idle owner; its bounded idle lifetime cleans it without admitting work.

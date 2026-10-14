@@ -6,13 +6,14 @@ replace these failures. Evidence is in `artifacts/native-runtime-2026-10-11/`.
 The user subsequently required continuation **without reboot**; offline checks
 and activation of a different WSL kernel remain deferred.
 
-Disk-pressure cleanup on 2026-10-12 losslessly compressed five large Windows
-`Temp/wsl-crashes/*.dmp` files to adjacent `.dmp.gz` archives. Each archive was
-fully decompressed and SHA-256 compared before retiring the raw file. Original
-paths, sizes and digests are retained in
-`artifacts/storage-pressure-2026-10-12/compressed-dumps.jsonl`. Decompress the
-named archive when raw dump access is needed. Linux cores and original failure
-reports were not removed; compression is not a native crash repair.
+Crash retention changed by explicit user instruction on 2026-10-12: delete
+memory dumps instead of compressing them. Automatic storage maintenance now
+removes Windows WSL dumps and old compressed copies after five minutes, without
+reading or compressing their contents. Two retained Linux ELF cores were also
+removed. Earlier compression receipts and the textual analysis below remain as
+historical evidence; referenced raw/core/archive files are no longer available.
+This supersedes earlier raw-dump retention instructions, not the unresolved crash
+finding. See `artifacts/storage-deletion-2026-10-12/` and `storage-files.ts`.
 
 ## Confirmed observations
 

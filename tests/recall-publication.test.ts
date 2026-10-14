@@ -19,7 +19,7 @@ test('publication preserves original Unicode spans, updates only its source and 
   const destination = (name: string) => name.replace(/^index\./, 'retained-index.')
   const connections = (names: string[]) => Object.fromEntries(names.filter(name => name.startsWith('index.')).map(name => [name, destination(name)]))
   const permissions = symbolic.map(destination), declaration = join(directory, 'assembly.yaml')
-  await writeFile(declaration, stringify({packages: {"berry/retained-index": {version: "2"}, "berry/local-computer": {version: "2"}}, capabilities: ["machine.context.read"], entry: null, permissions,
+  await writeFile(declaration, stringify({packages: {"berry/retained-index": {version: "2"}, "berry/local-computer": {version: "3"}}, capabilities: ["machine.context.read"], entry: null, permissions,
     limits: {calls: 64, steps: 160, concurrency: 2, timeout: 20000}}))
   const workspace = join(directory, 'workspace'); await mkdir(workspace)
   const bytes = await buildAssembly(declaration), host = await new HostComponents({workspace, state: join(directory, 'state'), environment: {}}, undefined, assemblyConfiguration(bytes)).open()

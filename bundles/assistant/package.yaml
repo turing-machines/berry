@@ -14,6 +14,12 @@ exports:
   - remind
   - receive_mail
 imports:
+  - name: recent_sessions
+    manifest: ../harness-sessions/package.yaml
+    export: recent_sessions
+  - name: open_session
+    manifest: ../harness-sessions/package.yaml
+    export: open_session
   - name: machine_environment
     manifest: ../environment/package.yaml
     export: machine_environment

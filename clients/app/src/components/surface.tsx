@@ -184,9 +184,11 @@ export function Surface({api, source, identity, onInstance, onOpen, autoOpen, on
         disabled={!opened || inactive || !outbox || pending.length>0}
         submit={async answer=>{await bridge({operation:'submit',action:'answer',input:answer,requestId:identity()});setError('')}} />
     </View>}
-    {inputResponse && <Text style={{color:color.secondary}}>{!inputResponse.outcome ? 'Delivering answer…'
-      : inputResponse.outcome.status==='completed' ? 'Answer delivered'
-      : inputResponse.outcome.status==='unknown' ? 'Answer delivery is unconfirmed. See Activity.' : 'Answer delivery failed. See Activity.'}</Text>}
+    {inputResponse && (!inputResponse.outcome || inputResponse.outcome.status==='completed'
+      ? <Text accessibilityLiveRegion="polite" style={{color:color.secondary}}>{inputResponse.outcome ? 'Answer delivered to agent' : 'Delivering answer…'}</Text>
+      : <Notice>{inputResponse.outcome.status==='unknown'
+        ? 'We could not confirm delivery to the agent. Your answer is saved. Check Activity before sending it again.'
+        : 'Your answer was saved, but delivery to the agent failed. Open Activity for the failure details.'}</Notice>)}
     {!!error && <><Notice>{error}</Notice><Button label="Retry interface" onPress={() => setAttempt(value => value + 1)} /></>}
     {!!unavailable && <Text accessibilityRole="alert" style={{color: color.secondary}}>{unavailable}</Text>}
     {value && inactive && <>

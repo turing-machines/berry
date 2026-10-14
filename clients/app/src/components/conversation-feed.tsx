@@ -20,6 +20,8 @@ import {ConversationWelcome} from './conversation-welcome.tsx'
 import type {MediaPart} from './attachments.tsx'
 import {audioInvitation} from '../../../shared/audio.ts'
 import {AudioPanel, AudioInvitation, useAudioConnection} from './audio-panel.tsx'
+import {ConversationTranscript} from './conversation-transcript.tsx'
+import {WorkNavigation} from './work-navigation.tsx'
 
 const day = (at: number) => new Date(at).toLocaleDateString(undefined, {year: 'numeric', month: 'short', day: 'numeric'})
 
@@ -67,6 +69,10 @@ export function ConversationFeed({conversation, api, environment, onOpen, onInst
         <FeedEntry mine={message.role === 'user'} at={message.provisional ? undefined : message.at} status={message.id===pending?.id ? state.sending ? 'Sending…' : 'Delivery unconfirmed' : undefined} text={!message.provisional && (message.role === 'user' || message.role === 'assistant') ? messageContent(message.content, message.role === 'user').text : undefined}>
         {message.role === 'progress' ? <Progress lines={message.content} working={working && index === messages.length - 1 && !state.preview} />
           : message.role === 'activity' ? <ActivityReport report={message.content} />
+          : message.role === 'history' ? <ConversationTranscript api={api} reference={message.content.$ref} />
+          : message.role === 'navigation' ? <WorkNavigation api={api} conversation={conversation} messageId={message.id} navigation={message.content} onInstance={onInstance} />
+          : message.role === 'scheduled' ? <View style={{gap: 4}}><Text style={{color: color.secondary, fontSize: 12}}>Scheduled input</Text>
+            <Message value={message.content} mine onOpen={onOpen} api={api} /></View>
           : message.role === 'assistant' && message.source && audioInvitation(message.content) ? <AudioInvitation audio={audio} source={message.source} />
           : <Message value={message.content} mine={message.role === 'user'} provisional={!!message.provisional} onOpen={onOpen} api={api} source={message.source}
             renderSurface={(source, index, onReady) => <Surface key={`${state.machineId}/${state.generation}/${message.id}/${index}/${source.surface}/${source.revision}`}

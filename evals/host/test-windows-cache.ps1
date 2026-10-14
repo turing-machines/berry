@@ -4,6 +4,7 @@ $ProgressPreference='SilentlyContinue'
 . (Join-Path $PSScriptRoot 'windows-cache.ps1') -Library
 $limits=(Get-Content -Raw (Join-Path $PSScriptRoot 'limits.json')|ConvertFrom-Json).storage
 $limits.windowsCacheKeep=2
+$limits.windowsCacheBatch=2
 $root=Join-Path $env:TEMP ('berry-cache-check-'+[Guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory((Join-Path $root 'desktop'))|Out-Null
 $now=[DateTime]::UtcNow
@@ -49,16 +50,22 @@ try {
   [IO.File]::Delete($lease)
   $script:observed=@([pscustomobject]@{ProcessId=999999;ExecutablePath=(Join-Path $old 'Berry.exe');CommandLine=$null})
   $busy=Clear-DesktopCache $root $limits $true $now
-  Assert ($busy.skipped -eq 'running-desktop-cache' -and (Test-Path $old)) 'running process protects cache'
+  Assert ((Test-Path $old) -and -not (Test-Path $older)) 'running process protects its artifact without blocking unrelated eviction'
   $script:observed=@()
   $cleaned=Clear-DesktopCache $root $limits $true $now
-  Assert ($cleaned.deleted.Count -eq 2 -and -not (Test-Path $old) -and -not (Test-Path $older)) 'old cache including long paths is removed'
+  Assert ($cleaned.deleted.Count -eq 1 -and -not (Test-Path $old)) 'old cache including long paths is removed after its process exits'
   Assert ((Test-Path $recent) -and (Test-Path $retained)) 'recent selection and newest generations survive'
   Assert (Test-Path $wrong) 'identity mismatch is preserved'
   Assert ((Test-Path $linked) -and (Test-Path (Join-Path $external 'keep.txt'))) 'directory link cannot delete outside data'
   $batch=@(Cache 'batch-a' 101;Cache 'batch-b' 102;Cache 'batch-c' 103)
   $bounded=Clear-DesktopCache $root $limits $true $now
   Assert ($bounded.deleted.Count -eq $limits.windowsCacheBatch -and @($batch|Where-Object {Test-Path $_}).Count -eq 1) 'per-pass budget leaves excess candidates for a later pass'
+  $pinned=Cache 'pinned' 110
+  $peer=Cache 'unrelated' 111
+  [IO.File]::WriteAllText($lease,('{"resource":"desktop-cache-use:'+[IO.Path]::GetFileName($pinned)+':12345678-abcd-1234-abcd-123456789012"}'))
+  $scoped=Clear-DesktopCache $root $limits $true $now
+  Assert ((Test-Path $pinned) -and -not (Test-Path $peer)) 'exact artifact lease permits unrelated cleanup between trial launches'
+  [IO.File]::Delete($lease)
   # Kernel file lock survives attempted concurrent acquisition and releases
   # without deleting the lock file, so process death cannot leave a stale lease.
   $path=Join-Path $root '.desktop-cache.lock'

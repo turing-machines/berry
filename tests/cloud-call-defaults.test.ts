@@ -157,7 +157,7 @@ test('fresh voice defaults never add selections, authority or limits to an exist
   delete current.models.account
   const oldLimits = {calls: 1024, steps: 3072, concurrency: 2, timeout: 86400000}
   const predecessor = {...current, limits: oldLimits,
-    // machine.call.cancel is also a Builder capability; only voice-specific authority
+    // cancel_call is also a Builder capability; only voice-specific authority
     // is absent here. Reopening still must retain the entire original grant set.
     permissions: current.permissions.filter((id: string) => id !== 'webrtc-audio.open_audio'),
     capabilities: current.capabilities.filter((id: string) => id !== 'webrtc-audio.open_audio'),

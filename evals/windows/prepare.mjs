@@ -19,8 +19,13 @@ mkdirSync(root, {recursive: true})
 const {identity, destination} = prepareCachedDesktop(source, root)
 // Retention follows use, so an old artifact selected for a queued trial is fresh.
 utimesSync(destination, new Date(), new Date())
-const code = new URL('job.cs', import.meta.url), policyCode = new URL('../host/HostPolicy.cs', import.meta.url), codeHash = hash(Buffer.concat([readFileSync(code), readFileSync(policyCode)])), job = join(root, 'job-' + codeHash + '.exe')
-if (!existsSync(job)) {
+const installedReceipt = join(process.env.LOCALAPPDATA ?? join(process.env.USERPROFILE, 'AppData/Local'), 'BerryDiagnostics/workloads/windows-job.json')
+const installed = existsSync(installedReceipt) ? JSON.parse(readFileSync(installedReceipt, 'utf8')) : undefined
+if (installed && (installed.protocol !== 'berry-workload-job/v1' || hash(readFileSync(installed.executable)) !== installed.sha256))
+  throw new Error('Installed Windows workload helper differs from its delivery receipt')
+const code = new URL('job.cs', import.meta.url), policyCode = new URL('../host/HostPolicy.cs', import.meta.url)
+const job = installed?.executable ?? join(root, 'job-' + hash(Buffer.concat([readFileSync(code), readFileSync(policyCode)])) + '.exe')
+if (!installed && !existsSync(job)) {
   const temporary = job + '.' + randomUUID() + '.exe'
   const quote = value => "'" + value.replaceAll("'", "''") + "'"
   const {fileURLToPath} = await import('node:url')

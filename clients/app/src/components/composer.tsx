@@ -37,6 +37,8 @@ export function Composer({ conversation, state, environment, onHeight, newConver
   const canSend = editable && state.status === 'connected' && agent?.conversation && agent.available
     && state.settings?.recovery !== 'new-conversation'
     && state.settings?.recovery !== 'restart-session'
+    && state.settings?.recovery !== 'reconnect-session'
+    && state.settings?.recovery !== 'blocked-session'
     && (!('acceptsInput' in agent) || agent.acceptsInput) && !unsupported && !picking && !state.pending && !state.sending && (!!state.draft.text.trim() || !!state.draft.attachments.length)
   const attach = async () => {
     if (pickingRef.current) return
@@ -68,12 +70,13 @@ export function Composer({ conversation, state, environment, onHeight, newConver
       paddingHorizontal: 10, paddingVertical: 7, gap: 6, boxShadow: `0 5px 16px ${color.shadow}` }}>
       {!!state.settings?.notice && <View style={{padding: 8, gap: 8}}>
         <Text accessibilityRole="alert" style={{color: color.secondary, fontSize: 13, lineHeight: 19}}>{state.settings.notice}</Text>
+        {state.settings.recovery === 'reconnect-session' && <Button label="Reconnect selected session" icon="refresh-outline" disabled={state.sending || !!state.pending} onPress={() => {void conversation.reconnectSession()}} />}
         {state.settings.recovery === 'restart-session' && <Button label="Continue here" icon="refresh-outline"
           disabled={state.status !== 'connected' || !!state.selecting || state.sending || !!state.pending}
           onPress={() => {void conversation.restartSession()}} />}
         {state.settings.recovery === 'new-conversation' && newConversation && <Button label="Continue in a new conversation" icon="add-outline"
           disabled={state.status !== 'connected' || !!state.selecting || state.sending} onPress={newConversation} />}
-        {state.settings.recovery === 'agent-settings' && manage && <Button label="Review agent connection" icon="options-outline"
+        {['agent-settings', 'blocked-session', 'reconnect-session'].includes(state.settings.recovery ?? '') && manage && <Button label="Review agent connection" icon="options-outline"
           disabled={state.status !== 'connected' || !!state.selecting || state.sending} onPress={manage} />}
       </View>}
       <ComposerStrip parts={state.draft.attachments} onRemove={index => { void conversation.edit({ ...state.draft, attachments: state.draft.attachments.filter((_, i) => i !== index) }) }} />

@@ -12,6 +12,17 @@ export function mcpContent(outcome: ToolResult, output = false): {result: ToolRe
   const parts: Part[] = [], attachments: Part[] = []
   const structured = envelope.result.structuredContent
   if (structured !== undefined) parts.push({text: encode(structured)})
+  // Some servers return the same long document both as a structured string and
+  // as a text block with a short header. Keep the header and one verbatim body;
+  // do not summarize prose or infer equivalence between different encodings.
+  const documents: string[] = [], pending = [structured]
+  while (pending.length) {
+    const value = pending.pop()
+    if (typeof value === 'string' && value.length >= 1024) documents.push(value)
+    else if (Array.isArray(value)) {for (const item of value) pending.push(item)}
+    else if (isObject(value)) {for (const item of Object.values(value)) pending.push(item)}
+  }
+  documents.sort((a, b) => b.length - a.length)
   if (envelope.validation !== undefined) parts.push({text: encode(envelope.validation)})
   let invalid = false
   for (const item of Array.isArray(envelope.result.content) ? envelope.result.content : []) {
@@ -37,7 +48,13 @@ export function mcpContent(outcome: ToolResult, output = false): {result: ToolRe
         if (item.type === 'text' && typeof item.text === 'string' && structured !== undefined) {
           try {duplicate = address(JSON.parse(item.text)) === address(structured)} catch { /* Prose is independent content. */ }
         }
-        if (!duplicate) parts.push({text: item.type === 'text' && typeof item.text === 'string' ? item.text : encode(publicItem)})
+        if (!duplicate) {
+          const text = item.type === 'text' && typeof item.text === 'string' ? item.text : undefined
+          const repeated = text === undefined ? undefined : documents.find(document => text.endsWith(document))
+          const prefix = repeated ? text!.slice(0, -repeated.length) : undefined
+          if (prefix === undefined) parts.push({text: text ?? encode(publicItem)})
+          else if (prefix.trim()) parts.push({text: prefix + '[The document text is included verbatim in structuredContent above.]'})
+        }
       }
       continue
     }

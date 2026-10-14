@@ -11,7 +11,7 @@ import {join, resolve} from 'node:path'
 import {ownerRead} from './owner.ts'
 import {isObject, hasKeys} from '../../utils/object.ts'
 import {Refusal} from '../../adapters/workspace/workspace.ts'
-import type {ComputerTextAccess} from './contract.ts'
+import type {ComputerTextAccess, ComputerWorkspace} from './contract.ts'
 
 type OwnerRoute = Readonly<{endpoint: HostEndpoint; scope: string; directory: string}>
 async function routeDirectory(directory: string) {
@@ -50,6 +50,7 @@ export class HostComputerResource extends ProcessResource {
     {name: 'berry.durable-host-process', version: 1}, {name: 'berry.workspace', version: 1},
     {name: 'berry.host-filesystem', version: 1},
     {name: 'berry.workspace.text', version: 1},
+    {name: 'berry.workspace.select', version: 1},
     {name: 'berry.process.ordered-output', version: 1},
   ])}
   private constructor(component: string, endpoint: HostEndpoint, bridge: HostBridge, configuration: Readonly<{version: string; platform: string}>, runtime: string,
@@ -60,12 +61,12 @@ export class HostComputerResource extends ProcessResource {
     this.#directory = directory; this.#route = immutable(route)
     this.platform = configuration.platform; this.runtime = runtime; this.#endpoint = endpoint
   }
-  static async open(component: string, endpoint: HostEndpoint, directory: string, workspace: string, signal: AbortSignal) {
+  static async open(component: string, endpoint: HostEndpoint, directory: string, workspace: string, signal: AbortSignal, projectRoots: readonly string[] = []) {
     const bridge = await openHost(endpoint, signal)
     try {
       const information = await bridge.request<HostInformation>({action: 'info'}, signal)
       const scope = address({directory: resolve(directory), endpoint}).slice(7)
-      const configuration = await bridge.request<{version: string; platform: string; directory: string}>({action: 'configure', component, scope, workspace}, signal)
+      const configuration = await bridge.request<{version: string; platform: string; directory: string}>({action: 'configure', component, scope, workspace, projectRoots: [...projectRoots]}, signal)
       return new HostComputerResource(component, endpoint, bridge, configuration, information.node,
         directory, {endpoint, scope, directory: configuration.directory})
     } catch (error) {await bridge.close(); throw error}
@@ -93,6 +94,20 @@ export class HostComputerResource extends ProcessResource {
     return this.#bridge.request({action: 'review', workspace, candidate, profiles} as Json, signal)
   }
   directory(path: string): Promise<string> {return this.#bridge.request({action: 'directory', path}, AbortSignal.timeout(10000))}
+  async workspace(path: string, signal: AbortSignal): Promise<ComputerWorkspace> {
+    const selected = await this.#bridge.request<{root: string; version: string}>({action: 'workspace', path}, signal)
+    const request = async <T>(value: Json, signal: AbortSignal): Promise<T> => {
+      const result = await this.#bridge.request<T | {refused: true}>({...value as object, workspace: selected.root, workspaceVersion: selected.version} as Json, signal)
+      if (isObject(result) && result.refused === true) throw new Refusal('Selected native workspace operation was refused')
+      return result as T
+    }
+    return { ...selected,
+      directory: path => request({action: 'directory', path}, AbortSignal.timeout(10000)),
+      importFile: (source, path, expected, signal) => request({action: 'import-file', source, path, expected}, signal),
+      readText: (path, line, limit, signal) => request({action: 'read-text', path, line, ...(limit === undefined ? {} : {limit})}, signal),
+      writeText: (path, content, version, signal) => request({action: 'write-text', path, content, ...(version === undefined ? {} : {version})}, signal),
+    }
+  }
   readonly readText:ComputerTextAccess['readText']=async(path,line,limit,signal)=>{
     const value=await this.#bridge.request<{refused:true}|{content:string;version:string}>({action:'read-text',path,line,...(limit===undefined ? {} : {limit})},signal)
     if('refused' in value)throw new Refusal('Native workspace text read was refused')

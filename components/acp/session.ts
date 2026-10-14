@@ -7,9 +7,11 @@ import {hasKeys, isObject} from '../../utils/object.ts'
 import {decodeUtf8} from '../../utils/utf8.ts'
 import {MediaType} from '../../utils/media-type.ts'
 import type {ToolDefinition} from '../../machine/control/tool-definition.ts'
+import {isReference, type Reference} from '../../machine/memory/memory.ts'
 
 export type SessionConfiguration = readonly Readonly<{id: string; value: string | boolean; declaration: string}>[]
 export type SessionOperation = (Readonly<{operation: 'inspect'; session?: string}>
+  | Readonly<{operation: 'open'; native: Reference; session?: never}>
   | Readonly<{operation: 'configure'; session: string; revision: string; id: string; value: string | boolean; configuration?: SessionConfiguration}>
   | Readonly<{operation: 'prompt'; session?: string; content: Json; configuration?: SessionConfiguration}>) & Readonly<{tools?:readonly ToolDefinition[]}>
 export type SessionMetadata = {configOptions?: SessionConfigOption[] | null; modes?: SessionModeState | null}
@@ -26,6 +28,7 @@ export function readSessionOperation(value: unknown): SessionOperation {
       || !(typeof item.value === 'boolean' || typeof item.value === 'string' && item.value.length > 0 && item.value.length <= 256))))
     throw new Error('ACP requires exact bounded configuration selections')
   if (value.operation === 'inspect' && hasKeys(value, ['operation'], ['session'])) return value as SessionOperation
+  if (value.operation === 'open' && hasKeys(value, ['operation', 'native']) && isReference(value.native as Json)) return value as SessionOperation
   if (value.operation === 'prompt' && hasKeys(value, ['operation', 'content'], ['session', 'configuration'])) {
     promptParts(value.content as Json)
     return value as SessionOperation

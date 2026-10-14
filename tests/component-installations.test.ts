@@ -44,7 +44,7 @@ test('an acquired package uses retained programs, namespaced instances and the e
   const bytes = packageBundle(exportBundle(memory, release), {name: '@fixture/device', version: '1'})
   const source = join(directory, 'device.bundle'), declaration = join(directory, 'assembly.yaml')
   await writeFile(source, bytes)
-  await writeFile(declaration, stringify({capabilities: ['machine.state.read', "machine.service.start"], packages: {"berry/local-computer": {version: "2"}}, entry: null, permissions: ['machine.state.read'],
+  await writeFile(declaration, stringify({capabilities: ['machine.state.read', "machine.service.start"], packages: {"berry/local-computer": {version: "3"}}, entry: null, permissions: ['machine.state.read'],
     limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
   class ValueProfile implements ComponentProfile {
     readonly id = 'fixture.value'
@@ -166,7 +166,7 @@ test('removed preinstalled components never activate on reopening and independen
   t.after(() => rm(directory, {recursive: true, force: true}))
   const declaration = join(directory, 'assembly.yaml')
   await writeFile(declaration, stringify({capabilities: ["computer.exec", "computer.write_stdin", "machine.service.start", 'use_device'],
-    packages: {"berry/local-computer": {version: "2"}, "berry/openrouter": {version: "2"}, "device": {version: "1"},'example/text-report':{version:'1',source:resolve('examples/text-report/package.yaml')}},
+    packages: {"berry/local-computer": {version: "3"}, "berry/openrouter": {version: "2"}, "device": {version: "1"},'example/text-report':{version:'1',source:resolve('examples/text-report/package.yaml')}},
     entry: 'example/text-report', permissions: [],
     limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
   const bytes = await buildAssembly(declaration)

@@ -5,6 +5,40 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Web.Script.Serialization;
 
+// The numeric limits remain administrator-owned. Choosing either installed
+// behavior is a per-user action shared immediately with every workload owner.
+public sealed class WorkloadMode {
+  readonly string path;
+  public string Value {get; private set;}
+  public string Error {get; private set;}
+  public WorkloadMode(string directory) {path=Path.Combine(directory,"mode");Value="guarded";}
+  public string Read() {
+    try {
+      string value;
+      using(var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))
+      using(var reader=new StreamReader(stream))value=reader.ReadToEnd().Trim();
+      if(value!="guarded" && value!="unrestricted")throw new InvalidDataException("Unknown workload mode");
+      Value=value;Error=null;
+    } catch(FileNotFoundException) {Value="guarded";Error=null;}
+      catch(DirectoryNotFoundException) {Value="guarded";Error=null;}
+      catch(Exception error) {
+        if(!(error is IOException || error is InvalidDataException || error is UnauthorizedAccessException))throw;
+        Error=error.Message;
+      }
+    return Value;
+  }
+  public void Select(string value) {
+    if(value!="guarded" && value!="unrestricted")throw new ArgumentException("Unknown workload mode");
+    Directory.CreateDirectory(Path.GetDirectoryName(path));
+    string temporary=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+    try {
+      File.WriteAllText(temporary,value+"\n",new System.Text.UTF8Encoding(false));
+      if(File.Exists(path))File.Replace(temporary,path,null);else File.Move(temporary,path);
+      Value=value;Error=null;
+    } finally {if(File.Exists(temporary))File.Delete(temporary);}
+  }
+}
+
 // Shared by the Windows workload job and the temperature widget. No policy
 // defaults live in the executables: the installed limits.json owns all values.
 public sealed class HostPolicy {

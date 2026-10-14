@@ -10,15 +10,24 @@ $ProgressPreference='SilentlyContinue'
 function Clear-DesktopCache($Root, $Limits, [bool]$Delete, $Now=[DateTime]::UtcNow) {
   $result=@{deleted=@();eligible=@();errors=@();skipped=$null}
   $clock=[Diagnostics.Stopwatch]::StartNew()
-  # A trial may reopen a previous prepared artifact. Preserve the entire cache
-  # throughout the existing evaluation lease, including between child processes.
-  if (@(Get-ChildItem -LiteralPath $Root -Filter 'berry-eval-lease-*.json' -ErrorAction SilentlyContinue).Count) {
-    $result.skipped='evaluation-lease'; return $result
+  # Each experiment pins its exact distribution, including between launches.
+  # Older or unreadable leases remain a conservative whole-cache fence.
+  $protected=@{}
+  foreach($lease in @(Get-ChildItem -LiteralPath $Root -Filter 'berry-eval-lease-*.json' -ErrorAction SilentlyContinue)) {
+    try {$resource=(Get-Content -Raw -LiteralPath $lease.FullName|ConvertFrom-Json).resource} catch {$resource=$null}
+    if($resource -match '^desktop-cache-use:([a-f0-9]{64}):[a-f0-9-]+$') {$protected[$Matches[1]]=$true}
+    else {$result.skipped='evaluation-lease';return $result}
   }
   $builds=Join-Path $Root 'desktop'
   $processes=@(Get-CimInstance Win32_Process -ErrorAction Stop)
-  if (@($processes | Where-Object {$_.ProcessId -ne $PID -and (($_.ExecutablePath -and $_.ExecutablePath.StartsWith($builds,[StringComparison]::OrdinalIgnoreCase)) -or ($_.CommandLine -and ($_.CommandLine.IndexOf($builds,[StringComparison]::OrdinalIgnoreCase) -ge 0 -or $_.CommandLine.Contains('prepare.mjs'))))}).Count) {
-    $result.skipped='running-desktop-cache'; return $result
+  foreach($process in $processes) {
+    if($process.ProcessId -eq $PID){continue}
+    foreach($value in @($process.ExecutablePath,$process.CommandLine)) {
+      if(-not $value -or $value.IndexOf($builds,[StringComparison]::OrdinalIgnoreCase) -lt 0){continue}
+      $identities=[regex]::Matches($value,([regex]::Escape($builds)+'[\\/]([a-f0-9]{64})(?=[\\/"\s]|$)'),[Text.RegularExpressions.RegexOptions]::IgnoreCase)
+      if(-not $identities.Count){$result.skipped='running-desktop-cache';return $result}
+      foreach($identity in $identities){$protected[$identity.Groups[1].Value.ToLowerInvariant()]=$true}
+    }
   }
   $entries=@(Get-ChildItem -LiteralPath $builds -Directory -ErrorAction SilentlyContinue |
     Where-Object {$_.Name -match '^[a-f0-9]{64}$' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)} |
@@ -26,6 +35,7 @@ function Clear-DesktopCache($Root, $Limits, [bool]$Delete, $Now=[DateTime]::UtcN
   for($i=0;$i -lt $entries.Count;$i++) {
     if($Delete -and ($result.eligible.Count -ge $Limits.windowsCacheBatch -or $clock.Elapsed.TotalSeconds -ge $Limits.windowsCacheSeconds)){break}
     $entry=$entries[$i]
+    if($protected.ContainsKey($entry.Name)){continue}
     $age=($Now-$entry.LastWriteTimeUtc).TotalHours
     if($age -lt $Limits.windowsCacheMinimumHours){continue}
     if($i -lt $Limits.windowsCacheKeep -and $age -lt $Limits.windowsCacheDays*24){continue}

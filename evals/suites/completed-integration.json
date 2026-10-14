@@ -1,0 +1,22 @@
+{
+  "description": "Integration of completed deliveries into canonical main: bounded schedule authority, declared component releases and Tool category projection; shared packaged schedule, input, native-session and permission journeys. No live inference.",
+  "tests": [
+    "tests/agent-schedules.test.ts",
+    "tests/component-contracts.test.ts",
+    "tests/callable-presentation.test.ts"
+  ],
+  "cases": [
+    {
+      "scenario": "evals/scenarios/agent-schedules.ts"
+    },
+    {
+      "scenario": "evals/scenarios/gen-ui-actions.ts"
+    },
+    {
+      "scenario": "evals/scenarios/harness-sessions.ts"
+    },
+    {
+      "scenario": "evals/scenarios/agent-permissions.ts"
+    }
+  ]
+}

@@ -7,6 +7,8 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {stringify} from 'yaml'
+import {distribution} from '../composition/distribution.ts'
+import {readComponentDescriptor, componentMeaning} from '../machine/components.ts'
 import {ComponentAccess} from '../composition/component-access.ts'
 import {HostComponents} from '../composition/components.ts'
 import {assemblyConfiguration, buildAssembly, openAssembly} from '../composition/assembly.ts'
@@ -85,7 +87,7 @@ test('a declarative stdio MCP capability borrows its one declared resident proce
   const bytes = packageBundle(exportBundle(memory, root), {name: '@independent/stdio', version: '1'})
   const source = join(directory, 'provider.bundle'), manifest = join(directory, 'machine.yaml')
   await writeFile(source, bytes)
-  await writeFile(manifest, stringify({packages: {'berry/local-computer': {version: '2'}}, capabilities: ['word-count'],
+  await writeFile(manifest, stringify({packages: {'berry/local-computer': {version: '3'}}, capabilities: ['word-count'],
     entry: null, permissions: ['word-count'], limits: {calls: 8, steps: 24, concurrency: 1, timeout: 15000}}))
   const assembly = await buildAssembly(manifest), state = join(directory, 'state.sqlite')
   const open = async () => {
@@ -121,12 +123,13 @@ test('component binding exposes scoped state and admitted input, without the mac
   const machine = await compose(new MemoryStore(), [], 1)
   t.after(() => machine.close())
   const clock = new SystemClock(), first = new ComponentAccess(machine, clock, 'first'), second = new ComponentAccess(machine, clock, 'second')
-  assert.deepEqual(Object.keys(first).sort(), ['content', 'inputs', 'machineId', 'state'])
+  assert.deepEqual(Object.keys(first).sort(), ['content', 'inputs', 'machineId', 'origin', 'state'])
   const held = await first.state.set('settings', 'selected', 0, 'first only')
   assert.equal((await first.state.get('settings', 'selected')).version, held.version)
   assert.equal((await second.state.get('settings', 'selected')).value, null)
   assert.throws(() => first.state.get('../second', 'selected'), /Invalid component state collection/)
   await assert.rejects(first.inputs.accept('receipt', {execution: 'unaccepted'}, {id: 'one', content: 'input'}, 'not-a-call'))
+  await assert.rejects(first.origin('not-a-call'))
   assert.equal(machine.queries.list({roots: true, limit: 10}).items.length, 0)
 })
 
@@ -212,4 +215,20 @@ test('independent MCP implementations install as packages with optional UI and s
   const denied = buildComposition([{path: 'denied.md', content: '---\nname: denied\ndescription: Use a revoked capability\nlanguage: javascript\ntools: [provider0.gateway]\n---\nexport default (_, tools) => tools["provider0.gateway"]({action: "servers"})'}], 'denied', [], ['provider0.gateway'])
   await assert.rejects(owner.machine.prepare(denied, ['provider0.gateway']), /exceeds the machine grant/)
   assert.deepEqual(calls, [1, 1], 'Reopening after removal and revocation never replays external effects')
+})
+
+
+test('native components retain exact published predecessor releases alongside explicit new capabilities', async () => {
+  const predecessors = JSON.parse(await readFile(new URL('./fixtures/native-component-releases.json', import.meta.url), 'utf8'))
+  for (const [selector, id] of [['berry/local-computer@2', 'computer'], ['berry/host-computer@1', 'host-computer'], ['berry/harness@1', 'harness']]) {
+    const prior = readComponentDescriptor(predecessors[id!]), shipped = distribution.component(selector!)!.package
+    assert.equal(componentMeaning(shipped), componentMeaning(prior), selector)
+    assert.equal(shipped.revision, prior.revision)
+  }
+  assert.equal(distribution.component('berry/local-computer@3')!.package.revision, '3')
+  assert.equal(distribution.component('berry/host-computer@2')!.package.revision, '2')
+  for (const name of ['berry/acp', 'berry/harness']) {
+    assert.equal(distribution.component(name + '@1')!.package.capabilities.includes('{id}.sessions'), false)
+    assert.equal(distribution.component(name + '@2')!.package.capabilities.includes('{id}.sessions'), true)
+  }
 })

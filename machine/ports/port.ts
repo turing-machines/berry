@@ -10,8 +10,9 @@ export type PortDefinition = Readonly<{
 export const portFields = Object.freeze(['input', 'limits', 'output'])
 export const portLimitFields = Object.freeze(['bytes', 'messages', 'pending'])
 // Provenance is supplied by the admitting host, never inferred from content.
-// It identifies an accepted sender call, not a grant or an application reply.
+// It identifies an accepted sender call or schedule occurrence, never a grant.
 export type MessageSource = Readonly<{ execution: string; instance: string; call: string }>
+  | Readonly<{schedule: string; at: number}>
 export type Message = Readonly<{ id: string; content: Json; source?: MessageSource; correlation?: string }>
 export type Update = Readonly<{ kind: 'message' | 'progress'; content: Json }>
 export type PortRecord = Readonly<{
@@ -61,8 +62,11 @@ export function validateMessage(message: unknown, output: boolean): asserts mess
 }
 
 function validateProvenance(value: Readonly<{source?: unknown; correlation?: unknown}>): void {
-  if (value.source !== undefined && (!isObject(value.source) || !hasKeys(value.source, ['execution', 'instance', 'call'])
-    || Object.values(value.source).some(item => typeof item !== 'string' || !item || item.length > 256))) throw new Error('Invalid message source')
+  if (value.source !== undefined && (!isObject(value.source) || ('schedule' in value.source
+    ? !hasKeys(value.source, ['schedule', 'at']) || typeof value.source.schedule !== 'string' || !/^schedule:[a-f0-9]{64}$/.test(value.source.schedule)
+      || !Number.isSafeInteger(value.source.at) || (value.source.at as number) < 0
+    : !hasKeys(value.source, ['execution', 'instance', 'call'])
+      || Object.values(value.source).some(item => typeof item !== 'string' || !item || item.length > 256)))) throw new Error('Invalid message source')
   if (value.correlation !== undefined && (typeof value.correlation !== 'string' || !value.correlation || value.correlation.length > 256)) throw new Error('Invalid message correlation')
 }
 

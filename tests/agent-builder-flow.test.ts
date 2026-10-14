@@ -191,7 +191,7 @@ test('handoff records the exact checkpoint and schedules continue_development, w
   const schedules = await run.schedules.read(signal) as {items: {id: string; status: string; configuration: {name: string}}[]}
   const schedule = schedules.items.find(item => item.configuration.name === handed.key)!
   assert.equal(schedule.status, 'active')
-  await run.schedules.send({id: schedule.id}, signal)
+  await run.schedules.send({action: 'pause', id: schedule.id}, signal)
   // One occurrence, as the schedule would run it: it continues at verify, delivers, and records the result.
   const preparation = run.builder.preparation!
   const occurrence = await run.machine.invoke(preparation, 'continue_development', {key: handed.key}, {calls: 64, steps: 192, concurrency: 2, deadline: Date.now() + 120000})

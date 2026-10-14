@@ -29,7 +29,7 @@ export default scenario({id: 'harness-native', version: '4', boundary: 'api', mo
       || typeof nativeHome !== 'string' || !isAbsolute(nativeHome)) throw new Error('Select an exact observed native executable and its authorized account home')
     const clock = new SystemClock(), declaration = join(context.workspace, 'assembly.yaml')
     const scopes = context.input.scopes === true, extra = scopes ? ["computer.read_text", 'word-count'] : ["computer.read_text"]
-    await writeFile(declaration, 'packages: {berry/local-computer: {version: "2"}' + (scopes?', word-count-fixture: {version: "1"}':'') + '}\ncapabilities: ' + JSON.stringify([...extra,
+    await writeFile(declaration, 'packages: {berry/local-computer: {version: "3"}' + (scopes?', word-count-fixture: {version: "1"}':'') + '}\ncapabilities: ' + JSON.stringify([...extra,
       "machine.call.read","machine.call.send","machine.call.cancel","machine.user.request","machine.user.terminal","machine.user.respond","machine.ui.unpublish",
       "machine.ui.publish","machine.instance.send","machine.instance.read","machine.instance.state.read","machine.instance.state.write","machine.catalog.read","machine.execution.list"])
       + '\nentry: null\npermissions: ' + JSON.stringify([...extra,"machine.catalog.read","machine.execution.list"]) + '\nlimits: {calls: 256, steps: 2048, concurrency: 4, timeout: 300000}\n')

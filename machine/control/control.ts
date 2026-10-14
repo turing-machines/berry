@@ -29,6 +29,14 @@ export class AdmissionClosed extends Error {
   constructor() {super('Machine admission is closed for host shutdown')}
 }
 
+// A known refusal before any instance input is committed. Transport/storage
+// failures remain unclassified and must not be reported as safe refusals.
+export class InstanceInputRefusal extends Error {}
+
+export class InstanceBusy extends Error {
+  constructor() {super('Instance is busy; conditional background input was not admitted')}
+}
+
 export class Control {
   readonly #log: Logger
   readonly queries: Readonly<Pick<Executions, 'list' | 'request' | 'first' | 'latest' | 'observe' | 'atCall' | 'owner' | 'activity' | 'events' | 'messages' | 'recentMessages' | 'inputReceipt'>>
@@ -195,14 +203,15 @@ export class Control {
   // Search retained port receipts before selecting/resuming work: a lost reply
   // must never turn one input into another message on a later continuation.
   async sendInstance(instanceId: string, message: Message, limits: Limits, signal?: AbortSignal,
-    admission?: Readonly<{permissions?: readonly string[]; check(transaction: Transaction): void | Promise<void>}>): Promise<Readonly<{executionId: string; sequence: number}>> {
+    admission?: Readonly<{permissions?: readonly string[]; target?: Target; idle?: boolean; check(transaction: Transaction): void | Promise<void>}>): Promise<Readonly<{executionId: string; sequence: number}>> {
     const held = immutable(message), allowance = immutable(limits), ceiling = admission?.permissions && immutable(admission.permissions), check = admission?.check.bind(admission)
+    const target = admission?.target && immutable(admission.target), idle = admission?.idle
     validateMessage(held, false)
     return this.#history.transaction(async transaction => {
       this.#available()
       signal?.throwIfAborted()
       const initial = this.view(instanceId)
-      if (initial.parentCallId !== null || initial.previousExecutionId !== undefined || !initial.target.port?.input) throw new Error('Instance input requires an initial root with an input port')
+      if (initial.parentCallId !== null || initial.previousExecutionId !== undefined || !initial.target.port?.input) throw new InstanceInputRefusal('Instance input requires an initial root with an input port')
       let id = instanceId
       for (;;) {
         const execution = this.view(id), prior = execution.ports[id]!.records.find(record => record.direction === 'input' && record.id === held.id)
@@ -216,11 +225,13 @@ export class Control {
       }
       await check?.(transaction)
       const latest = this.view(id)
+      if (target && address(latest.target) !== address(target)) throw new InstanceInputRefusal('Instance input binding changed')
+      if (idle && executionStatus(latest) === 'running') throw new InstanceBusy()
       // Retained observers and actions keep their original ceiling. A trusted
       // owner may explicitly admit input under the current conversation grant;
       // merely following a stable instance ID never broadens old authority.
       if (latest.permissions.some(permission => !(ceiling ?? initial.permissions).includes(permission)))
-        throw new Error('Instance input binding or authority changed')
+        throw new InstanceInputRefusal('Instance input binding or authority changed')
       validateLimits(allowance, this.#clock.now())
       if (latest.outcome) id = await this.#resume(transaction, id, allowance)
       signal?.throwIfAborted()
@@ -268,10 +279,13 @@ export class Control {
     }, options.signal, after).stream
   }
 
-  async start(targetId: string, input: Json | undefined, permissions: readonly string[], limits: Limits, requestId?: string, origin?: Json): Promise<string> {
+  async start(targetId: string, input: Json | undefined, permissions: readonly string[], limits: Limits, requestId?: string, origin?: Json,
+    admission?: Readonly<{signal?: AbortSignal; check(transaction: Transaction): void | Promise<void>}>): Promise<string> {
     const held = immutable({ permissions, limits, ...(origin === undefined ? {} : {origin}) })
     const value = input === undefined ? undefined : immutable(input)
-    return this.#history.transaction(transaction => this.#start(transaction, targetId, value, held.permissions, held.limits, requestId, held.origin))
+    const check = admission?.check.bind(admission), signal = admission?.signal
+    return this.#history.transaction(transaction => this.#start(transaction, targetId, value, held.permissions, held.limits, requestId, held.origin,
+      async transaction => {signal?.throwIfAborted(); await check?.(transaction); signal?.throwIfAborted()}))
   }
 
   async resume(id: string, limits: Limits, permissions?: readonly string[], replacement?: Readonly<{
@@ -288,7 +302,8 @@ export class Control {
     })
   }
 
-  async #start(transaction: Transaction, targetId: string, input: Json | undefined, permissions: readonly string[], limits: Limits, requestId?: string, origin?: Json): Promise<string> {
+  async #start(transaction: Transaction, targetId: string, input: Json | undefined, permissions: readonly string[], limits: Limits, requestId?: string, origin?: Json,
+    check?: (transaction: Transaction) => Promise<void>): Promise<string> {
     this.#available()
     const target = this.#bindings.get(targetId)?.target
     if (!target || target.kind !== 'step') throw new Error('Startup requires a configured step binding')
@@ -307,6 +322,7 @@ export class Control {
         return prior
       }
     }
+    await check?.(transaction)
     const now = this.#clock.now()
     validateLimits(limits, now)
     if (new Set(permissions).size !== permissions.length || permissions.some(id => !this.#bindings.has(id))) {

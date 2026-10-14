@@ -14,16 +14,21 @@ function EmbeddedBrowser({ visible }: { visible: boolean }) {
   useEffect(() => {
     const browser = window.berry?.browser
     if (!browser) { setError('This browser belongs to the desktop window.'); return }
+    const element = root.current
+    if (!element) return
     let disposed = false
     const update = () => {
-      const rect = root.current!.getBoundingClientRect()
+      // A queued layout callback can outlive its mounted view. Ref detachment
+      // precedes passive cleanup, so neither event ordering may read a null ref.
+      if (disposed || !element.isConnected) return
+      const rect = element.getBoundingClientRect()
       // The host converts CSS coordinates using the app renderer's zoom.
       void browser.present(visible && document.visibilityState === 'visible' && !document.querySelector('dialog:modal')
         ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null)
         .catch(error => { if (!disposed) setError(error instanceof Error ? error.message : 'Browser view failed') })
     }
     const observer = new ResizeObserver(update)
-    observer.observe(root.current!)
+    observer.observe(element)
     window.addEventListener('resize', update)
     window.addEventListener('scroll', update, true)
     window.addEventListener('berry:dialog', update)

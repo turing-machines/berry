@@ -1,5 +1,5 @@
 kind: component
 name: berry/harness
-version: "1"
+version: "2"
 component:
   module: ../harness.ts#HarnessComponent

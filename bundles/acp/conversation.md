@@ -33,10 +33,12 @@ export default async function(input, tools, context) {
     ? {...item, description: item.description + '\nDelivery in this conversation: use this Tool to display UI. Text from this external session is prose, not the installed inline-spec producer. Read the advertised catalog with load, then call machine.ui.publish with the structured document; do not print its JSON or spec patches in your reply. A completed publication is already displayed, so follow with a short explanation. Action tool names are the canonical names in this catalog, such as "machine.instance.send"; MCP client prefixes are invocation addresses, never action tool names. To submit a json-render form to this same conversation, bind an action to tool:"machine.instance.send" with access:{input:"instance"}, uses:1 and limits:{calls:1,steps:2,concurrency:1,timeout:30000}. Its input is {content:theUserResponse}. A2UI emits an action envelope instead: bind its button to the existing prepared handler with ' + JSON.stringify({root:instance.preparation,entry:'a2ui_input',access:{input:'instance'},uses:1,limits:{calls:1,steps:4,concurrency:1,timeout:30000}}) + ', adding your action name. ' + a2uiReply + ' Do not call machine.instance.send yourself to simulate a click; wait for the user. Use machine.instance.state.read/machine.instance.state.write for retained instance data. Reading the catalog grants no other tools.'}
     : item);
   const offered = new Set(catalog.map(item => item.name));
-  let session, configuration, blocked = false, pending, opening = true;
+  let session, configuration, blocked = false, pending, opening = true, reconnectable = false;
   // Public invocation can carry its first request in the accepted arguments.
   // Ordinary chat opening has no input and waits for its first Port message.
-  const queued = input === undefined ? [] : [{id: 'invocation-input', content: input}];
+  const imported = input && typeof input === 'object' && input.type === 'conversation.open'
+    && input.session && typeof input.session.$ref === 'string' && Object.keys(input).length === 2;
+  const queued = input === undefined || imported ? [] : [{id: 'invocation-input', content: input}];
   const receive = () => pending ??= context.receive();
   const take = async () => {const value = await receive(); pending = undefined; return value;};
   const reply = (message, text) => context.emit({type: 'response.completed', response: {id: 'response:' + message.id, content: text}});
@@ -45,14 +47,16 @@ export default async function(input, tools, context) {
     // Reopening the client reads the same retained execution, not a new session.
     const starting = opening; opening = false;
     const message = starting ? {id: 'session-opening', content: null} : queued.length ? queued.shift() : await take();
-    const restart = blocked && message.content && typeof message.content === 'object'
+    const restart = !imported && blocked && message.content && typeof message.content === 'object'
       && message.content.type === 'conversation.restart' && Object.keys(message.content).length === 1;
-    if (restart) {session = undefined; configuration = undefined; blocked = false;}
-    const initial = starting || restart;
+    const reconnect = imported && blocked && reconnectable && message.content && typeof message.content === 'object'
+      && message.content.type === 'conversation.reconnect' && Object.keys(message.content).length === 1;
+    if (restart || reconnect) {session = undefined; configuration = undefined; blocked = false; reconnectable = false;}
+    const initial = starting || restart || reconnect;
     if (message.content && typeof message.content === 'object' && (message.content.inputResponse || message.content.interactionResponse)) continue;
     if (blocked) continue;
     const change = message.content && typeof message.content === 'object' && message.content.type === 'conversation.configure';
-    const request = initial ? {operation: 'inspect'} : change ? {operation: 'configure', session,
+    const request = initial ? imported ? {operation: 'open', native: input.session} : {operation: 'inspect'} : change ? {operation: 'configure', session,
       revision: message.content.revision, id: message.content.id, value: message.content.value, ...(configuration ? {configuration} : {})}
       : {operation: 'prompt', content: message.content, ...(session ? {session} : {}), ...(configuration ? {configuration} : {})};
     if (request.operation === 'prompt') context.emit({type: 'conversation.commands', commands: []});
@@ -148,6 +152,7 @@ export default async function(input, tools, context) {
             if (original) {original.cancel = true;if (original.call) {try {await tools["machine.call.cancel"]({call: original.call});} catch (_) {}}}
           }
           if (event.type === 'acp.session') session = event.session;
+          if (event.type === 'conversation.history') context.emit(event);
           if (event.type === 'acp.update' && event.native.update.sessionUpdate === 'available_commands_update') {
             const names = new Set();
             const commands = event.native.update.availableCommands.filter(command => {
@@ -247,12 +252,15 @@ export default async function(input, tools, context) {
     } catch (error) {
       flush();
       const refused = error.outcome?.status === 'failed' && error.outcome.content?.error?.type === 'acp_setup_refused';
-      blocked = !refused;
+      blocked = imported || !refused;
+      reconnectable = imported && refused && !session;
       const notice = refused
-        ? 'Check this agent in Agents. Its installed program or host connection changed. Your message was not sent; you can send a new message after fixing the connection.'
+        ? imported ? 'The selected session could not be opened. Review its host connection and approved project roots in Agents, then reconnect this exact session. No prompt was sent.'
+        : 'Check this agent in Agents. Its installed program or host connection changed. Your message was not sent; you can send a new message after fixing the connection.'
+        : imported ? 'Continuation could not be confirmed. This conversation remains bound to the selected native session. The request was not repeated. Review the connection in Agents.'
         : 'The connection was interrupted. Continue here with a fresh agent session. Your messages stay saved; the interrupted request will not be sent again.';
       context.emit({type: 'conversation.settings', revision: null, options: [], attachments: [],
-        notice, recovery: refused ? 'agent-settings' : 'restart-session'});
+        notice, recovery: reconnectable ? 'reconnect-session' : imported ? 'blocked-session' : refused ? 'agent-settings' : 'restart-session'});
     } finally {
       context.emit({type: 'conversation.activity', state: 'waiting'}, 'progress');
       if (!finished) {

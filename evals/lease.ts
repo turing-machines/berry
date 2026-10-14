@@ -5,16 +5,18 @@ import {randomUUID} from 'node:crypto'
 import {watch, type FSWatcher} from 'node:fs'
 import {basename} from 'node:path'
 import {digest} from './evidence.ts'
+import {unrestrictedWorkloads} from './host/mode.ts'
 
 // An explicit host resource, such as one desktop, can have only one evaluator.
 // Never guess that a stale-looking lease is safe to steal from another session.
-export async function lease(resource: string, directory: string, root = tmpdir(), signal?: AbortSignal): Promise<() => Promise<void>> {
+export async function lease(resource: string, directory: string, root = tmpdir(), signal?: AbortSignal, scheduling = false): Promise<() => Promise<void>> {
   if (!resource.trim() || resource.length > 256) throw new Error('Invalid evaluation resource')
   const path = join(root, 'berry-eval-lease-' + digest(resource) + '.json')
   await mkdir(root, {recursive: true})
   let file
   for (;;) {
     signal?.throwIfAborted()
+    if (scheduling && await unrestrictedWorkloads()) return async () => {}
     try { file = await open(path, 'wx', 0o600); break }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error

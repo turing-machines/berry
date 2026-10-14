@@ -13,11 +13,13 @@ import subprocess
 from settings import load
 
 
-def apply(install_code=False):
+def apply(install_code=False, compatible_host=None):
     source = Path(__file__).resolve().parent
     limits, identity = load()
     config_path = Path.home()/'.config/berry/workloads.json'
     config = json.loads(config_path.read_text())
+    if compatible_host and (not install_code or len(compatible_host)!=64 or any(c not in '0123456789abcdef' for c in compatible_host)):
+        raise ValueError('A compatible running host requires --install-code and its exact implementation hash')
     wp = lambda path: subprocess.check_output(['wslpath', '-w', str(path)], text=True).strip()
     quote = lambda value: "'"+value.replace("'", "''")+"'"
     directory = Path(config['windowsDirectory'])
@@ -57,7 +59,7 @@ Set-ScheduledTask -TaskName BerryWorkloadTelemetry -Settings $settings|Out-Null
     config.pop('maximumCpus',None)
     temporary=config_path.with_suffix('.tmp');temporary.write_text(json.dumps(config,indent=2)+'\n');temporary.chmod(0o600);temporary.replace(config_path)
     names=['limits.json']
-    if install_code: names+=['settings.py','policy.py','supervisor.py','journal.py','client.py','cleanup.py','fence.py','npm-shell','docker']
+    if install_code: names+=['settings.py','policy.py','supervisor.py','journal.py','client.py','cleanup.py','fence.py','npm-shell','docker','windows-job.cjs']
     root_code=r'''
 import json,os,sys,subprocess
 from pathlib import Path
@@ -67,9 +69,23 @@ for name in names:
     temporary=target/(name+'.new');temporary.write_bytes((candidate if name=='limits.json' else source/name).read_bytes());temporary.chmod(0o644 if name.endswith('.json') else 0o755);temporary.replace(target/name)
 dropin=Path('/etc/systemd/system/berry-workloads.slice.d/policy.conf');dropin.parent.mkdir(parents=True,exist_ok=True)
 dropin.write_text('[Slice]\nMemoryMax='+str(limits['linux']['memoryBytes'])+'\nMemorySwapMax='+str(limits['linux']['swapBytes'])+'\nTasksMax='+str(limits['linux']['tasks'])+'\n')
+if 'supervisor.py' in names:
+    unit=Path('/etc/systemd/system/berry-workloads.service')
+    user=next(line.split('=',1)[1] for line in unit.read_text().splitlines() if line.startswith('User='))
+    base='/sys/fs/cgroup/berry.slice/berry-workloads.slice/'
+    controls=[base+name for name in ('cpu.max','memory.max','memory.swap.max','pids.max')]
+    service=Path('/etc/systemd/system/berry-workloads.service.d/mode.conf');service.parent.mkdir(parents=True,exist_ok=True)
+    service.write_text('[Service]\nExecStartPre=+/usr/bin/chown '+user+' '+' '.join(controls)+'\n')
+    existing=[path for path in controls if Path(path).exists()]
+    if existing: subprocess.run(['chown',user,*existing],check=True)
 subprocess.run(['systemctl','daemon-reload'],check=True)
+if sys.argv[4]:
+    sys.path.insert(0,str(target))
+    from settings import implementation
+    receipt=target/'compatibility.json';temporary=receipt.with_suffix('.new')
+    temporary.write_text(json.dumps({'installed':implementation(target),'accepted':[sys.argv[4]]})+'\n');temporary.chmod(0o644);temporary.replace(receipt)
 '''
-    subprocess.run([config['wsl'],'-d',config['distribution'],'-u','root','--','/usr/bin/python3','-c',root_code,str(source),json.dumps(names),str(candidate)],check=True)
+    subprocess.run([config['wsl'],'-d',config['distribution'],'-u','root','--','/usr/bin/python3','-c',root_code,str(source),json.dumps(names),str(candidate),compatible_host or ''],check=True)
     if install_code:
         subprocess.run(['/usr/bin/python3', str(source/'install-storage.py')], check=True)
     result={'installedRevision':limits['revision'],'policySha256':identity,'windows':installed,'hostCodeDelivered':install_code,'forcedRestart':False}
@@ -78,4 +94,6 @@ subprocess.run(['systemctl','daemon-reload'],check=True)
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser();parser.add_argument('--install-code',action='store_true')
-    apply(parser.parse_args().install_code)
+    parser.add_argument('--compatible-running-host',help='Exact running implementation whose request contract was qualified with this delivery')
+    options=parser.parse_args()
+    apply(options.install_code, options.compatible_running_host)

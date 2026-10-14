@@ -19,9 +19,14 @@ export function jsonRenderFiles(bytes:Uint8Array,catalog:JsonRenderCatalog=insta
   // admission. Authored applications, event bindings and drafts keep their exact
   // renderer. No document, grant, publication or Tool identity is rewritten.
   const root=spec.elements[spec.root]!
+  const contract=(component: unknown)=>{
+    if (!component || typeof component!=='object') return component
+    const {description: _description,...schema}=component as Record<string, unknown>
+    return schema
+  }
   const hostAccess=Object.keys(spec.elements).length===1 && root.type==='AgentPermissions'
     && Object.keys(spec.state).length===0 && !root.on && root.visible===undefined && !root.children?.length
-    && JSON.stringify(catalog.descriptor.components.AgentPermissions)===JSON.stringify(installedCatalog.descriptor.components.AgentPermissions)
+    && JSON.stringify(contract(catalog.descriptor.components.AgentPermissions))===JSON.stringify(contract(installedCatalog.descriptor.components.AgentPermissions))
   const {clientBytes,styleBytes}=hostAccess ? installedCatalog : catalog
   const json=scriptValue(spec)
   const html=`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Agent interface</title><link rel="stylesheet" href="style.css"><main id="ui-root" inert></main><footer><button id="ui-save-draft">Save draft</button><button id="ui-load-draft">Load draft</button><button id="ui-recover" hidden>Recover pending action</button><p id="ui-status" role="status"></p></footer><script id="ui-spec" type="application/json">${json}</script><script src="api/client.js"></script><script src="client.js"></script></html>`

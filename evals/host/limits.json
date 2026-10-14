@@ -68,14 +68,14 @@
     "pendingSamples": 16
   },
   "storage": {
-    "maintenanceSeconds": 3600,
+    "maintenanceSeconds": 300,
     "maximumRunSeconds": 1800,
     "cpuPercent": 25,
     "memoryBytes": 536870912,
     "windowsCacheDays": 3,
     "windowsCacheMinimumHours": 6,
     "windowsCacheKeep": 8,
-    "windowsCacheBatch": 2,
+    "windowsCacheBatch": 8,
     "windowsCacheSeconds": 30,
     "dockerBuildCacheHours": 24,
     "dockerBuildCacheBytes": 4294967296,

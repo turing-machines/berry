@@ -31,9 +31,9 @@ export default scenario({id: 'acp-conversation', version: '13', boundary: 'deskt
     const profiles = [{id: 'controlled', title: 'Independent ACP peer', commands: {[process.platform]: [basename(process.execPath)]}, args: [script]}]
     const discovered = await discoverRuntimes(profiles, scope, context.signal)
     const runtime = await inspectRuntime(discovered.candidates[0]!, scope, profiles, context.signal)
-    const permissions = ['acp.session', "machine.catalog.read", "computer.read_text", "machine.call.read", "machine.call.send", "machine.call.cancel", "machine.user.request", "machine.user.terminal", "machine.ui.unpublish", "machine.ui.publish", "machine.instance.send", "machine.instance.read", "machine.instance.state.read", "machine.instance.state.write"]
+    const permissions = ['acp.delegate', 'machine.catalog.read', 'computer.read_text', 'machine.call.read', 'machine.call.send', 'machine.call.cancel', 'machine.user.request', 'machine.user.request', 'machine.user.terminal', 'machine.ui.unpublish', 'machine.ui.publish', 'machine.instance.send', 'machine.instance.read', 'machine.instance.state.read', 'machine.instance.state.write']
     const declaration = join(context.workspace, 'assembly.yaml')
-    await writeFile(declaration, stringify({packages: {"berry/vault": {version: "1"}, "berry/local-computer": {version: "2"}, "berry/acp": {version: "1", dependencies: {computer: 'computer'}, config: {runtime, cwd: context.workspace, home, session: {interaction: true, authentication: true, workspace: true, tools: true, attachments: false}, timeouts: {setup: 60, work: 60, human: 60}}}}, entry: null, permissions,
+    await writeFile(declaration, stringify({packages: {"berry/vault": {version: "1"}, "berry/local-computer": {version: "3"}, "berry/acp": {version: "2", dependencies: {computer: 'computer'}, config: {runtime, cwd: context.workspace, home, session: {interaction: true, authentication: true, workspace: true, tools: true, attachments: false}, timeouts: {setup: 60, work: 60, human: 60}}}}, entry: null, permissions,
       capabilities: [...permissions, "machine.ui.call", "machine.user.respond"],
       limits: {calls: 256, steps: 2048, concurrency: 4, timeout: 180000}}))
     const bytes = await buildAssembly(declaration), peer = await accountService(), password = 'controlled-acp-password'

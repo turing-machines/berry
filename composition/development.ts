@@ -116,7 +116,7 @@ export class Development {
           return { isError: true, content: { error: error instanceof Error ? error.message : 'Development operation failed' } }
         }
       }
-      // Reads/content admission are repeatable. machine.package.start also reuses its
+      // Reads/content admission are repeatable. start_agent also reuses its
       // original call-derived start receipt, including the accepted deadline.
       return {id: name, version: ["machine.package.build", "machine.package.import"].includes(name) && files ? address({version, files: files.version}) : version,
         tool: {definition, execute: invoke,

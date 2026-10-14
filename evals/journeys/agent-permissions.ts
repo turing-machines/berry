@@ -45,6 +45,7 @@ export default async function run(session: DesktopSession) {
       'A user grant reaches the undeclared provider two calls inside the workflow')
     assert.match(JSON.stringify(f.requests[2].messages), /Keep my NOCTURNE website/)
     await session.evidence.json('result', {effects: f.effects, instances, errors, provider: 'controlled', requests: f.requests.length, continuity,
+      nestedCalls: nested.map(execution => ({id: execution.id, parentCallId: execution.parentCallId, permissions: execution.permissions})),
       settings: await f.agents.settings(f.id)})
   } finally {
     try {await session.evidence.save('permission-history.bundle', await f.machine.export(), 'application/json'); await session.capture()}

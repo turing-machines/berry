@@ -45,7 +45,7 @@ function allowed(from: string, to: string): boolean {
   if (['server/channel.ts', 'server/service-proxy.ts'].includes(from) && to === 'machine/services.ts') return true
   if (['server/protocol.ts', 'server/presentation.ts', 'server/observations.ts', 'server/account.ts'].includes(from)) return to.startsWith('server/')
     || ['machine/memory/json.ts', 'machine/control/call.ts', 'machine/control/execution.ts', 'machine/control/limits.ts', 'machine/installations.ts', 'machine/package.ts',
-      'machine/ports/port.ts', 'machine/ports/content.ts', 'machine/updates.ts', 'machine/ui/components.ts', 'machine/ui/content.ts', 'machine/services.ts',
+      'machine/ports/port.ts', 'machine/ports/content.ts', 'machine/updates.ts', 'machine/ui/components.ts', 'machine/ui/content.ts', 'machine/services.ts', 'machine/schedules.ts',
       'machine/components.ts', 'machine/agents.ts', 'machine/agent-welcome.ts', 'machine/secrets.ts', 'machine/ui/input.ts', 'machine/ui/interaction.ts', 'machine/retrieval.ts'].includes(to) || from === 'server/account.ts' && ['@berry/cloud-client/mailboxes', '@berry/cloud-client/machines'].includes(to)
   if (from.startsWith('clients/app/') && to === 'machine/secret-names.ts') return true
   if (from === 'clients/app/src/browser-account.ts' && to === '@berry/cloud-client/machines') return true
@@ -79,10 +79,10 @@ function allowed(from: string, to: string): boolean {
     || from === 'clients/shared/connection.ts' && to === '@berry/cloud-client/machines'
   if (from.startsWith('clients/app/')) {
     // Read-only Port output profiles; neither exposes runtime owners or ACP.
-    if (['machine/ports/report.ts', 'machine/ports/commands.ts', 'machine/ports/settings.ts', 'machine/ports/activity.ts'].includes(to)) return true
+    if (['machine/ports/report.ts', 'machine/ports/commands.ts', 'machine/ports/settings.ts', 'machine/ports/activity.ts', 'machine/ports/transcript.ts', 'machine/ui/navigation.ts', 'machine/memory/reference.ts'].includes(to)) return true
     if (['server/protocol.ts', 'server/presentation.ts', 'server/account.ts', 'server/observations.ts', 'server/harnesses.ts'].includes(to)) return true
     if (to.startsWith('clients/app/') || to.startsWith('clients/shared/')) return true
-    if (['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/components.ts', 'machine/component-capabilities.ts', 'machine/secrets.ts', 'machine/control/tool-definition.ts', 'machine/memory/value.ts', 'machine/memory/json.ts', 'machine/ports/content.ts', 'machine/ui/content.ts', 'machine/ui/input.ts', 'machine/ui/interaction.ts', 'machine/ui/components.ts'].includes(to)) return true
+    if (['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/schedules.ts', 'machine/components.ts', 'machine/component-capabilities.ts', 'machine/secrets.ts', 'machine/control/tool-definition.ts', 'machine/memory/value.ts', 'machine/memory/json.ts', 'machine/ports/content.ts', 'machine/ui/content.ts', 'machine/ui/input.ts', 'machine/ui/interaction.ts', 'machine/ui/components.ts'].includes(to)) return true
     if (from === 'clients/app/src/platform/mcp-app.ts') return ['@modelcontextprotocol/ext-apps/app-bridge', '@modelcontextprotocol/client'].includes(to)
     if (from === 'clients/app/src/markdown.ts') return to === 'markdown-it' || to.startsWith('markdown-it/')
     if (from === 'clients/app/src/platform/prose.tsx' && to === 'highlight.js/lib/common') return true
@@ -94,7 +94,7 @@ function allowed(from: string, to: string): boolean {
   if (from.startsWith('machine/history/')) return to.startsWith('machine/history/') || to.startsWith('machine/memory/')
   if (from === 'machine/control/schema-document.ts' && ['ajv', 'ajv/dist/2020.js', 'ajv-formats/dist/formats.js'].includes(to)) return true
   if (from.startsWith('machine/control/')) return to.startsWith('machine/history/') || to.startsWith('machine/memory/') || to.startsWith('machine/control/') || to.startsWith('machine/ports/')
-  if (from.startsWith('machine/ports/')) return to.startsWith('machine/ports/') || to === 'machine/memory/value.ts'
+  if (from.startsWith('machine/ports/')) return to.startsWith('machine/ports/') || ['machine/memory/value.ts', 'machine/memory/reference.ts'].includes(to)
   if (from.startsWith('machine/ui/')) return to.startsWith('machine/ui/') || to.startsWith('machine/memory/')
     || ['machine/history/state.ts', 'machine/control/clock.ts', 'machine/control/tool-definition.ts', 'machine/control/limits.ts'].includes(to)
   if (from.startsWith('machine/context/')) return to.startsWith('machine/context/')
@@ -204,7 +204,7 @@ try {
         if (/\.native\.tsx?$/.test(file) && target.startsWith('clients/app/src/platform/') && !/\.native\.tsx?$/.test(target)
           && existsSync(target.replace(/(\.tsx?)$/, '.native$1')))
           throw new Error(`${file}: native code must not import a web platform implementation: ${target}`)
-        if (file.startsWith('clients/') && ['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/components.ts', 'machine/control/tool-definition.ts', 'machine/memory/value.ts'].includes(target)
+        if (file.startsWith('clients/') && ['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/schedules.ts', 'machine/components.ts', 'machine/control/tool-definition.ts', 'machine/memory/value.ts'].includes(target)
           && !(ts.isImportDeclaration(node) && node.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword)) throw new Error(`${file}: machine implementation imports must be type-only`)
         if (!allowed(file, target)) throw new Error(`${file} imports outside its boundary: ${target}`)
         if (['server/protocol.ts', 'server/presentation.ts', 'server/observations.ts', 'server/account.ts'].includes(file)

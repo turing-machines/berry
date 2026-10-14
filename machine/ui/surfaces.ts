@@ -20,21 +20,22 @@ export type UIAction = Readonly<{
 export type UIDocument = Readonly<{format: string; content: Json}>
 export type Publication = SurfaceReference & Readonly<{
   owner: string; request: string; title: string; fallback: string; document: UIDocument
-  actions: readonly UIAction[]; active: boolean; instanceId?: string; allowanceRevision?: number; events?: 'ag-ui'
+  actions: readonly UIAction[]; active: boolean; instanceId?: string; inputExecutionId?: string; allowanceRevision?: number; events?: 'ag-ui'
 }>
 export type Interaction = Readonly<{
   id: string; source: SurfaceReference; action: string; input: Json; target: string
   permissions: readonly string[]; limits: Limits; executionId?: string
 }>
-type Definition = Pick<Publication, 'title' | 'fallback' | 'document' | 'actions' | 'active' | 'instanceId' | 'allowanceRevision' | 'events'>
+type Definition = Pick<Publication, 'title' | 'fallback' | 'document' | 'actions' | 'active' | 'instanceId' | 'inputExecutionId' | 'allowanceRevision' | 'events'>
 const namespace = 'machine.ui'
 const maximum = {pending: 1024, queued: 32, inputBytes: 65536}
 
 function validatePublication(value: unknown): asserts value is Publication {
-  if (!isObject(value) || !hasKeys(value, ['surface', 'revision', 'owner', 'request', 'title', 'fallback', 'document', 'actions', 'active', ...(value.instanceId === undefined ? [] : ['instanceId']), ...(value.allowanceRevision === undefined ? [] : ['allowanceRevision']), ...(value.events === undefined ? [] : ['events'])])) throw new Error('Invalid UI publication')
+  if (!isObject(value) || !hasKeys(value, ['surface', 'revision', 'owner', 'request', 'title', 'fallback', 'document', 'actions', 'active', ...(value.instanceId === undefined ? [] : ['instanceId']), ...(value.inputExecutionId === undefined ? [] : ['inputExecutionId']), ...(value.allowanceRevision === undefined ? [] : ['allowanceRevision']), ...(value.events === undefined ? [] : ['events'])])) throw new Error('Invalid UI publication')
   readSurface({surface: value.surface, revision: value.revision})
   if (typeof value.owner !== 'string' || !value.owner || typeof value.request !== 'string' || !value.request
     || value.instanceId !== undefined && (typeof value.instanceId !== 'string' || !value.instanceId || value.instanceId.length > 256)
+    || value.inputExecutionId !== undefined && (!value.instanceId || typeof value.inputExecutionId !== 'string' || !value.inputExecutionId || value.inputExecutionId.length > 256)
     || value.events !== undefined && (value.events !== 'ag-ui' || !value.instanceId)
     || value.allowanceRevision !== undefined && (!Number.isSafeInteger(value.allowanceRevision) || Number(value.allowanceRevision) < 1 || Number(value.allowanceRevision) > Number(value.revision))
     || typeof value.title !== 'string' || !value.title.trim() || value.title.length > 200
@@ -194,7 +195,7 @@ export class Surfaces {
         || !previous && head) throw new UIRefusal('Surface owner or revision conflict')
       if (publication.allowanceRevision !== undefined) {
         const origin = await this.resolve({surface: publication.surface, revision: publication.allowanceRevision})
-        if (origin.allowanceRevision !== undefined || address(origin.actions) !== address(publication.actions)) throw new UIRefusal('A delegated revision must preserve its original action allowance')
+        if (origin.allowanceRevision !== undefined || origin.inputExecutionId !== publication.inputExecutionId || address(origin.actions) !== address(publication.actions)) throw new UIRefusal('A delegated revision must preserve its original action allowance')
       }
       await this.#state.setBatch([
         {namespace, key: `publication:${publication.surface}:${publication.revision}`, version: 0, value: publication},
