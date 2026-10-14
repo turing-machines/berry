@@ -1,6 +1,7 @@
 import {FileStore} from '../adapters/stores/file.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {History} from '../machine/history/history.ts'
+import type {Store} from '../machine/history/store.ts'
 import {State} from '../machine/history/state.ts'
 import {Control} from '../machine/control/control.ts'
 import {Bindings} from '../machine/control/bindings.ts'
@@ -27,8 +28,8 @@ export class RuntimeCompatibility {
   readonly #control: Control
   private constructor(history: History, control: Control) {this.#history = history; this.#control = control}
 
-  static async open(path: string): Promise<RuntimeCompatibility> {
-    const history = await History.open(new FileStore(path, {readOnly: true}), () => {
+  static async open(source: string | Store): Promise<RuntimeCompatibility> {
+    const history = await History.open(typeof source === 'string' ? new FileStore(source, {readOnly: true}) : source, () => {
       throw new Error('Runtime inspection requires an existing machine history')
     })
     try {

@@ -39,12 +39,15 @@ function execute(request: Request): Reply {
       let store: OpenedStore
       let shard: SqliteShard | undefined
       if (request.shared) {
-        if (request.readOnly) throw new Error('Shared journal inspection requires its owning process; no read-only file snapshot was opened')
+        if (request.readOnly && request.erasing) throw new Error('Read-only storage cannot erase history')
         if (existsSync(request.path)) throw new Error('Existing private history requires explicit migration before shared activation')
         shard = shards.get(request.shared.path)
-        if (!shard) {shard = new SqliteShard(request.shared.path); shards.set(request.shared.path, shard)}
-        store = shard.open(request.shared.namespace)
-        try {if (!request.checkpointOnly) store.invalidateCheckpoints!()}
+        if (!shard) {
+          if (request.readOnly && !existsSync(request.shared.path)) throw new Error('Shared inspection requires an existing journal')
+          shard = new SqliteShard(request.shared.path); shards.set(request.shared.path, shard)
+        }
+        store = shard.open(request.shared.namespace, request.readOnly === true)
+        try {if (!request.checkpointOnly && !request.readOnly) store.invalidateCheckpoints!()}
         catch (error) {store.close(); throw error}
       } else {
         if (request.checkpointOnly) throw new Error('Checkpoint inspection requires a shared journal')

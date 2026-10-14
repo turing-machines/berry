@@ -49,6 +49,35 @@ test('shared physical journal isolates History, excludes rivals and retains plac
   assert.equal((await readdir(join(root, '.journals'))).filter(name => name.endsWith('.sqlite')).length, 2)
 })
 
+test('read-only shared inspection retains its namespace and checkpoints while peers keep writing', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-shared-inspection-')), pool = new FileStorePool(1, root)
+  const path = join(root, 'original.sqlite'), original = new FileStore(path, {}, pool)
+  const history = await History.open(original, () => 'original'), peer = await History.open(new FileStore(join(root, 'peer.sqlite'), {}, pool), () => 'peer')
+  const inspection = new FileStore(path, {readOnly: true}, pool)
+  t.after(async () => {await history.close(); await inspection.close(); await peer.close(); await pool.close(); await rm(root, {recursive: true, force: true})})
+  await assert.rejects(Array.fromAsync(inspection.read()), /already owned/)
+  await inspection.close()
+  const checkpoint = await original.checkpoint('inspection-witness', {retained: true})
+  const before = await Array.fromAsync(original.read())
+  await history.close()
+  const reader = new FileStore(path, {readOnly: true}, pool)
+  try {
+    assert.deepEqual(await Array.fromAsync(reader.read()), before)
+    await assert.rejects(reader.append(history.revision, '{}'), /read-only/)
+    await assert.rejects(reader.reset(history.revision, '{}'), /read-only/)
+    await assert.rejects(reader.initialize([{sequence: 0, record: '{}'}]), /read-only/)
+    await assert.rejects(reader.checkpoint('inspection-witness', {retained: false}), /read-only/)
+    assert.deepEqual(await reader.checkpoint('inspection-witness'), checkpoint)
+    await peer.commit(peer.revision, [{type: 'independent-progress'}], ['neighbor'])
+    assert.equal(await peer.value(address('neighbor')), 'neighbor')
+    assert.deepEqual(await Array.fromAsync(reader.read()), before)
+    const rival = new FileStore(path, {}, pool)
+    try {await assert.rejects(Array.fromAsync(rival.read()), /already owned/)} finally {await rival.close()}
+  } finally {await reader.close()}
+  const replacement = await History.open(new FileStore(path, {}, pool), () => assert.fail('Original history must remain'))
+  try {assert.equal(replacement.machineId, 'original'); assert.equal(replacement.revision, history.revision)} finally {await replacement.close()}
+})
+
 test('shared Reset publishes one complete namespace generation and rolls back a rejected replacement without touching peers', async t => {
   const root = await mkdtemp(join(tmpdir(), 'berry-shared-reset-')), path = join(root, 'shared.sqlite')
   const shard = new SqliteShard(path), a = shard.open('a'), b = shard.open('b')

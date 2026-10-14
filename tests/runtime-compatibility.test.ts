@@ -3,11 +3,14 @@ import assert from 'node:assert/strict'
 import {mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {spawnSync} from 'node:child_process'
+import {fork, spawnSync} from 'node:child_process'
+import {once} from 'node:events'
 import {DatabaseSync} from 'node:sqlite'
 import {compose} from '../composition/compose.ts'
 import {RuntimeCompatibility} from '../composition/runtime-compatibility.ts'
 import {FileStore} from '../adapters/stores/file.ts'
+import {FileStorePool} from '../adapters/stores/pool.ts'
+import {HostStorage, type StorageRequest} from '../composition/host-storage.ts'
 import {History} from '../machine/history/history.ts'
 import {address} from '../machine/memory/value.ts'
 import {TestClock} from './helpers.ts'
@@ -16,6 +19,54 @@ import {State} from '../machine/history/state.ts'
 import {distribution} from '../composition/distribution.ts'
 
 const candidate = address('controlled candidate artifact')
+
+test('the actual candidate probe reads a granted shared namespace without opening its shard or waking its machine', {timeout: 20000}, async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-shared-runtime-inspection-')), path = join(directory, 'original.sqlite')
+  const pool = new FileStorePool(1, directory, 32, true)
+  const original = await History.open(new FileStore(path, {}, pool), () => 'retained-shared-machine')
+  const peer = await History.open(new FileStore(join(directory, 'peer.sqlite'), {}, pool), () => 'independent-machine')
+  await new State(original).set('user', 'document', 0, {text: 'Retain every word'})
+  const revision = original.revision, head = address(original.at(revision - 1))
+  await original.close()
+  const owner = new HostStorage({open: (path, options) => pool.open(path, {...options, readOnly: true})}, selected => selected === path)
+  const admitted = Promise.withResolvers<void>(), proceed = Promise.withResolvers<void>()
+  const probe = fork(new URL('../composition/runtime-probe.ts', import.meta.url), ['--shared', path, candidate, head],
+    {execArgv: [], stdio: ['ignore', 'pipe', 'pipe', 'ipc']})
+  const exited = once(probe, 'exit'), pending = new Set<Promise<void>>()
+  let stdout = '', stderr = ''
+  probe.stdout!.on('data', bytes => {stdout += bytes})
+  probe.stderr!.on('data', bytes => {stderr += bytes})
+  probe.on('message', (message: StorageRequest) => {
+    const task = (async () => {
+      const result = await owner.receive(message)
+      if (message.operation === 'open') {admitted.resolve(); await proceed.promise}
+      if (probe.connected) await new Promise<void>((resolve, reject) => probe.send(result, error => error ? reject(error) : resolve()))
+    })()
+    pending.add(task); void task.finally(() => pending.delete(task)).catch(() => {})
+  })
+  t.after(async () => {
+    proceed.resolve()
+    if (probe.exitCode === null && probe.signalCode === null) probe.kill('SIGTERM')
+    await exited; await Promise.allSettled(pending); await owner.close()
+    await peer.close(); await pool.close(); rmSync(directory, {recursive: true, force: true})
+  })
+  await admitted.promise
+  const rival = new FileStore(path, {}, pool)
+  try {await assert.rejects(Array.fromAsync(rival.read()), /already owned/)} finally {await rival.close()}
+  await peer.commit(peer.revision, [{type: 'peer-continued-during-inspection'}])
+  proceed.resolve()
+  assert.deepEqual(await exited, [0, null], stderr)
+  await Promise.all(pending)
+  const receipt = JSON.parse(stdout)
+  assert.equal(receipt.update.machineId, 'retained-shared-machine')
+  assert.equal(receipt.revision, revision); assert.equal(receipt.head, head)
+  assert.equal(receipt.candidate, candidate); assert.equal(receipt.unresolvedCalls, 0)
+  const retained = await History.open(new FileStore(path, {}, pool), () => assert.fail('Inspection must retain original data'))
+  try {
+    assert.equal(retained.revision, revision)
+    assert.deepEqual((await new State(retained).get('user', 'document')).value, {text: 'Retain every word'})
+  } finally {await retained.close()}
+})
 
 test('an explicit component replacement retains the real MCP predecessor and its configuration without an alias', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-runtime-component-upgrade-')), path = join(directory, 'machine.sqlite')
