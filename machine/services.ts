@@ -286,6 +286,10 @@ export class Services {
     component = component === undefined ? undefined : immutable(component)
     await this.open()
     const id = serviceId(requestId)
+    // Reopening an accepted start joins its already admitted restart without
+    // issuing another start or making observations wait for that policy.
+    const recovering = this.#restarting.get(id)
+    if (recovering) await this.#wait(recovering.done, signal)
     return this.#serialize(replace === undefined ? id : [id, replace], async () => {
       this.#lifetime.signal.throwIfAborted()
       signal?.throwIfAborted()

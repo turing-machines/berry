@@ -1,4 +1,3 @@
-import {UnavailableBinding} from '../machine/control/bindings.ts'
 import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import {AnthropicComponent} from '../components/anthropic/component.ts'
 import { test } from 'node:test'
@@ -86,15 +85,19 @@ test('retained authoring guidance is exact prompt data, not a runtime dialect or
   assert.throws(() => loadComposition(ref => memory.get(ref), root, catalog, [], grants, undefined, true, new Map(), held()), /Invalid retained native environment/)
 })
 
-test('changing model preference refuses an old preparation without crashing host construction', () => {
+test('changing model preference preserves the accepted model and selects the new preference for new work', () => {
   const connections = ['openrouter-gpt-6-luna', 'openrouter-grok-4.7']
   const catalog = (preference: readonly string[]) => models(catalogText, {openrouter: 'fixture'},
     async () => {throw new Error('No inference during preference selection')}, undefined, undefined, preference)
   const {memory, root} = importBundle(buildComposition([model('Keep the captured model exact.')], 'main'))
   const initial = loadComposition(ref => memory.get(ref), root, catalog(connections), [], connections)
   const captures = new Map(initial.captures!.map(value => [address(value), value]))
-  assert.throws(() => loadComposition(ref => memory.get(ref), root, catalog([...connections].reverse()), [], connections,
-    undefined, true, new Map(), captures), error => error instanceof UnavailableBinding && error.message === 'Installed resource is unavailable or changed: openrouter-gpt-6-luna')
+  const reordered = catalog([...connections].reverse())
+  const restored = loadComposition(ref => memory.get(ref), root, reordered, [], connections,
+    undefined, true, new Map(), captures)
+  assert.deepEqual(restored.captures, initial.captures, 'An accepted preparation retains its original model selection')
+  assert.notDeepEqual(loadComposition(ref => memory.get(ref), root, reordered, [], connections).captures, initial.captures,
+    'A new preparation observes the current preference')
   assert.deepEqual(loadComposition(ref => memory.get(ref), root, catalog(connections), [], connections,
     undefined, true, new Map(), captures).captures, initial.captures)
 })

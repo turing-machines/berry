@@ -91,7 +91,7 @@ test('conversation metadata cannot keep a finite instance alive or authorize con
   assert.match(agents.instance(id).reason!, /does not support continuation/)
   assert.equal(agents.instance(id).outcome?.status, 'completed')
   assert.equal(machine.canResume(id), false)
-  assert.throws(() => agents.resume(id), /does not support continuation/)
+  await assert.rejects(agents.resume(id), /does not support continuation/)
   const revision = machine.revision
   assert.equal((await agents.instances()).items[0]!.id, id, 'Terminated work stays inspectable')
   assert.equal(machine.revision, revision)
