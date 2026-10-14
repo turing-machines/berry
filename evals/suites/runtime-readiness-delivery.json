@@ -21,6 +21,8 @@
     "machine/history/history.test.ts",
     "tests/demand-storage.test.ts",
     "tests/assembly-readiness.test.ts",
+    "tests/assembly.test.ts",
+    "tests/hosted-assembly.test.ts",
     "tests/component-acquisition.test.ts",
     "tests/component-attachment-lifetime.test.ts",
     "tests/control-dispatch-lifetime.test.ts",

@@ -19,28 +19,36 @@ import {seedResetConversation} from '../evals/fixtures/reset-workload.ts'
 import {buildComposition} from '../native/build.ts'
 import {packageBundle} from '../machine/package.ts'
 import {Agents, agentId} from '../machine/agents.ts'
-import type {Binding} from '../machine/control/step.ts'
+import {targetOf, type Binding} from '../machine/control/step.ts'
 import {TestComponent} from './fixtures/component.ts'
 
 const token = 'readiness-test-original-owner-token'
 const noInference: typeof fetch = async () => {throw Error('Loading must not dispatch inference')}
 
-async function fixture(t: TestContext, {resettable = false, working = false, entry, loading = false}:
-  Readonly<{resettable?: boolean; working?: boolean; entry?: Binding; loading?: boolean}> = {}) {
+async function fixture(t: TestContext, {resettable = false, working = false, entry, loading = false, hosting = false, blockingDriver = false, retainedOnly = false}:
+  Readonly<{resettable?: boolean; working?: boolean; entry?: Binding; loading?: boolean; hosting?: boolean; blockingDriver?: boolean; retainedOnly?: boolean}> = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'berry-assembly-readiness-'))
   let gate: ReturnType<typeof Promise.withResolvers<void>> | undefined
   const entered = Promise.withResolvers<void>(), cancelled = Promise.withResolvers<void>()
+  const driver = (name: string): ComponentContribution => ({drivers: [{name, version: '1',
+    validate: async () => {}, start: async () => {throw Error('Observation must not start a service')}}]})
+  class Driver extends Component<ComponentContribution> {
+    static readonly package = {id: 'test/driver', revision: '1', dependencies: [], capabilities: []}
+    static readonly contributes = {drivers: ['ready']}
+    constructor(_host: ComponentHost, record: ComponentRecord) {super(record.id)}
+    async start() {return driver('ready')}
+  }
   class Slow extends Component<ComponentContribution> {
     static readonly package = {id: 'test/slow', revision: '1', dependencies: [], capabilities: []}
-    static readonly contributes = {}
+    static readonly contributes = blockingDriver ? {drivers: ['slow']} : {}
     constructor(_host: ComponentHost, record: ComponentRecord) {super(record.id)}
     async start(_context: ComponentContext, signal: AbortSignal) {
-      if (!gate || loading) return {bindings: []}
+      if (!gate || loading) return blockingDriver ? driver('slow') : {bindings: []}
       entered.resolve()
       const aborted = Promise.withResolvers<never>()
       const abort = () => {cancelled.resolve(); aborted.reject(signal.reason)}
       signal.throwIfAborted(); signal.addEventListener('abort', abort, {once: true})
-      try {await Promise.race([gate.promise, aborted.promise]); return {bindings: []}}
+      try {await Promise.race([gate.promise, aborted.promise]); return blockingDriver ? driver('slow') : {bindings: []}}
       finally {signal.removeEventListener('abort', abort)}
     }
   }
@@ -53,17 +61,20 @@ async function fixture(t: TestContext, {resettable = false, working = false, ent
   } : noInference
   const keys = working ? {openrouter: 'controlled-readiness-key'} : {}
   await writeFile(declaration, stringify({packages: {'test/slow': {version: '1'}, ...(working ? {'berry/openrouter': {version: '2'}} : {}),
+    ...(hosting ? {'test/driver': {version: '1'}} : {}),
     ...(entry ? {'host-entry': {version: '1'}} : {})},
-    capabilities: entry ? [entry.id] : [], entry: entry?.id ?? null, permissions, limits: {calls: 4, steps: 256, concurrency: 1, timeout: 10000}}))
+    capabilities: [...entry ? [entry.id] : [], ...hosting ? ['machine.service.inspect', 'machine.schedule.inspect'] : []],
+    entry: entry?.id ?? null, permissions, limits: {calls: 4, steps: 256, concurrency: 1, timeout: 10000}}))
   const bytes = await buildAssembly(declaration)
   const components = () => new HostComponents(undefined, undefined, undefined, entry ? [{targets: [entry.id], steps: [entry.id], contributes: {},
     component: new TestComponent<ComponentContribution, []>('host-entry', [], () => ({value: {bindings: [entry]}}))}] : [], [],
     [loading ? {package: Slow.package, contributes: Slow.contributes, load: async () => {
       if (gate) {entered.resolve(); await gate.promise}
       return Slow
-    }} : Slow])
+    }} : Slow, ...hosting ? [Driver] : []])
   const originalStore = new MemoryStore(), originalOwner = await components().open()
   const original = await openAssembly(originalStore, bytes, originalOwner, keys, send, originalOwner.code)
+  const hostingTargets = original.assembly.bindings.filter(binding => binding.id.startsWith('machine.service.') || binding.id.startsWith('machine.schedule.')).map(targetOf)
   const execution = await seedResetConversation(original.machine)
   let instance: string | undefined, preparation: string | undefined
   if (working) {
@@ -91,7 +102,7 @@ Reply to the user's message.`}], 'ready'), {name: 'test/ready', version: '1'},
   let host: Host | undefined
   const reset = new Reset(directory, retainMachineSetup)
   let settled = false
-  const opening = openAssembly(new MemoryStore(records), bytes, owner, keys, send, owner.code, undefined, undefined,
+  const opening = openAssembly(new MemoryStore(records), retainedOnly ? new Uint8Array([0]) : bytes, owner, keys, send, owner.code, undefined, undefined,
     undefined, Logger.silent(), async (machine, configuration) => {
       host = new Host(machine, {...configuration, token}, new SystemClock(), () => owner.channels(machine),
         resettable ? () => reset.request(machine.id, machine.generation) : undefined,
@@ -110,7 +121,7 @@ Reply to the user's message.`}], 'ready'), {name: 'test/ready', version: '1'},
     assert.equal(response.status, status, path + ': ' + await response.clone().text())
     return response.json()
   }
-  return {bytes, execution, instance, preparation, requests, opening, entered: entered.promise, cancelled: cancelled.promise,
+  return {bytes, execution, instance, preparation, requests, opening, hostingTargets, entered: entered.promise, cancelled: cancelled.promise,
     request, url, source, capture: async () => JSON.parse(await readFile(join(directory, 'reset-pending.json'), 'utf8')),
     closed: () => host!.closed, settled: () => settled, release: () => gate!.resolve(), close: () => host!.close()}
 }
@@ -133,6 +144,53 @@ test('restored chat and account/UI observations remain readable while a selected
   f.release(); await f.opening
   assert.equal((await f.request('/machine')).initializing, undefined)
   assert.deepEqual((await f.request('/executions/' + encodeURIComponent(f.execution) + '/history?after=0&limit=128')).records, history.records)
+})
+
+test('a retained assembly restores its own source without loading the distribution bundle', {timeout: 20000}, async t => {
+  const f = await fixture(t, {retainedOnly: true})
+  await f.entered
+  const history = await f.request('/executions/' + encodeURIComponent(f.execution) + '/history?after=0&limit=128')
+  assert.equal(history.total, 100)
+  assert.equal(history.records[0].content, 'Original user message 0')
+  f.release()
+  const {machine, assembly} = await f.opening
+  assert.deepEqual({$ref: assembly.source.root}, f.source)
+  assert.equal((await machine.value(assembly.source.root) as {implementation: string}).implementation, 'assembly-v1')
+})
+
+test('service and schedule observations are available while an unrelated component is still loading', {timeout: 20000}, async t => {
+  const f = await fixture(t, {hosting: true})
+  await f.entered
+  assert.equal(f.settled(), false)
+  // A separate observation request must not join the pending component.
+  const deadline = Date.now() + 2000
+  for (;;) {
+    t.signal.throwIfAborted()
+    const info = await f.request('/machine')
+    if (info.resources.includes('services') && info.resources.includes('schedules')) break
+    assert.ok(Date.now() < deadline, 'Independent service owners must be published without releasing the blocked component')
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  assert.deepEqual((await f.request('/resources/services')).items, [])
+  assert.ok(await f.request('/resources/schedules'))
+  assert.equal(f.settled(), false)
+  f.release()
+  const {assembly} = await f.opening
+  assert.deepEqual(assembly.bindings.filter(binding => binding.id.startsWith('machine.service.') || binding.id.startsWith('machine.schedule.')).map(targetOf), f.hostingTargets)
+})
+
+test('hosting captures the actual driver set before exposing service tools', {timeout: 20000}, async t => {
+  const f = await fixture(t, {hosting: true, blockingDriver: true})
+  await f.entered
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const info = await f.request('/machine')
+    assert.equal(info.resources.includes('services'), false, 'A pending driver cannot be omitted from the captured service contracts')
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  f.release()
+  const {assembly} = await f.opening
+  assert.deepEqual(assembly.bindings.filter(binding => binding.id.startsWith('machine.service.') || binding.id.startsWith('machine.schedule.')).map(targetOf), f.hostingTargets)
+  assert.deepEqual((await f.request('/resources/services')).items, [])
 })
 
 for (const boundary of ['activation', 'implementation'] as const) test(`the actual assembly accepts and answers an original ready conversation while unrelated ${boundary} is blocked`, {timeout: 20000}, async t => {
@@ -162,8 +220,8 @@ for (const boundary of ['activation', 'implementation'] as const) test(`the actu
   assert.equal((await f.request('/instances/' + encodeURIComponent(original))).id, original)
 })
 
-test('closing a readable host cancels pending component acquisition before joining it', {timeout: 20000}, async t => {
-  const f = await fixture(t)
+for (const hosting of [false, true]) test(`closing a readable host cancels pending component acquisition before joining it, hosting=${hosting}`, {timeout: 20000}, async t => {
+  const f = await fixture(t, {hosting})
   await f.entered
   const closing = f.close()
   await f.cancelled

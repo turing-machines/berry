@@ -37,7 +37,7 @@ import {readComponentPackage} from '../components/package.ts'
 import {Logger} from '../utils/log.ts'
 
 export type Assembly = Readonly<{
-  source: AssemblySource
+  source: AssemblyDeclaration
   catalog: ModelCatalog
   usage: Usage
   load: CompositionLoader
@@ -117,6 +117,11 @@ function readAssembly(bytes: Uint8Array) {
   return { memory, root, data, modelPolicy }
 }
 
+// A machine's selected declaration. Distribution bytes and retained History
+// values present one read-only view; package content is exported only on use.
+export type AssemblyDeclaration = Pick<AssemblySource, 'root' | 'data' | 'configuration' | 'modelPolicy'>
+  & Readonly<{bundle(root: string): Uint8Array | Promise<Uint8Array>}>
+
 // Validated distribution content is independent of every machine that uses it.
 // Its private bytes and read-only values may be shared for the owner's lifetime;
 // journals, capabilities and model bindings are always constructed separately.
@@ -165,13 +170,23 @@ export function assemblyConfiguration(source: Uint8Array | AssemblySource): Host
   return (source instanceof AssemblySource ? source : new AssemblySource(source)).configuration
 }
 
-// Retained values already crossed History's content validation boundary. A
-// settings projection reads its declaration and model policy, never serializes
-// or imports the referenced applications and their implementation closures.
-export async function readAssemblyConfiguration(declaration: Json, read: (ref: string) => Promise<Json>): Promise<HostConfiguration> {
+// Retained values already crossed History's content validation boundary.
+// Readers take the declaration and model policy, never serializing or importing
+// the referenced applications and their implementation closures.
+async function readRetainedAssembly(declaration: Json, read: (ref: string) => Promise<Json>) {
   const data = readAssemblyDefinition(declaration)
   const modelPolicy = data.models ? readModelPolicy(await read(data.models.$ref), true) : {preference: []}
-  return configurationOf({data, modelPolicy})
+  return {data, modelPolicy}
+}
+
+export async function readAssemblyConfiguration(declaration: Json, read: (ref: string) => Promise<Json>): Promise<HostConfiguration> {
+  return configurationOf(await readRetainedAssembly(declaration, read))
+}
+
+async function retainedDeclaration(root: string, history: Pick<Machine, 'value' | 'export'>): Promise<AssemblyDeclaration> {
+  const retained = await readRetainedAssembly(await history.value(root), ref => history.value(ref))
+  const configuration = immutable(configurationOf(retained)), data = immutable(retained.data)
+  return Object.freeze({root, data, configuration, modelPolicy: configuration.models!, bundle: (ref: string) => history.export(ref)})
 }
 
 function configurationOf({data, modelPolicy}: Pick<ReturnType<typeof readAssembly>, 'data' | 'modelPolicy'>): HostConfiguration {
@@ -194,13 +209,13 @@ function applicationEntry(data: AssemblyDefinition): Assembly['entrySelection'] 
 export async function openAssembly(path: string | Store, source: Uint8Array | AssemblySource, installed: readonly Binding[] | MachineComponents, keys: ModelKeys, send: typeof fetch, runtime?: CodeRuntime,
   environment: ReadonlyMap<string, string> = new Map(), files?: BuildFiles, budgetUSD?: string, log = Logger.silent(),
   restored?: (machine: Machine, configuration: AgentConfiguration) => void | Promise<void>) {
-  let content = source instanceof AssemblySource ? source : new AssemblySource(source)
+  // A retained machine never needs the distribution's declaration. Validate
+  // those bytes only when this opening actually initializes from them.
+  const distributed = () => source instanceof AssemblySource ? source : source = new AssemblySource(source)
+  let content!: AssemblyDeclaration, data!: AssemblyDefinition
   const lifecycle = log.scope('assembly')
-  let {data} = content
   const snapshot = new Map(environment)
   const managed = 'bind' in installed && installed.managed === true
-  if ('bind' in installed) installed.validate?.(data.capabilities,
-    data.entry === null || applicationEntry(data) ? undefined : data.entry)
   let assembly!: Assembly
   const bind = async (machine: Machine, expose: boolean, handoff: () => void,
     staged?: (bindings: readonly Binding[], load: CompositionLoader) => void) => {
@@ -225,10 +240,10 @@ export async function openAssembly(path: string | Store, source: Uint8Array | As
         if (!isReference(source.value) || source.value.$ref !== content.root)
           throw new Error('Machine configuration source changed during opening')
       } else {
-        const root = await machine.admit(content.bundle())
+        const root = await machine.admit(await content.bundle(content.root))
         await machine.state!.set('machine.configuration', 'source', 0, reference(root))
       }
-    }
+    } else await machine.admit(await content.bundle(content.root))
     if ('bind' in installed) installed.validate?.(data.capabilities,
       data.entry === null || applicationEntry(data) ? undefined : data.entry)
     // Only host Steps need a configured entry. Prepared applications are
@@ -351,17 +366,13 @@ export async function openAssembly(path: string | Store, source: Uint8Array | As
         const started = lifecycle.time()
         // Select the retained declaration before constructing Control. Loading it
         // only in bind would already have admitted a newer distribution's capacity.
-        if (managed) {
-          const source = await state.get('machine.configuration', 'source')
-          if (source.version) {
-            if (!isReference(source.value)) throw new Error('Invalid retained machine configuration source')
-            if (source.value.$ref !== content.root) {
-              content = new AssemblySource(await history.export(source.value.$ref))
-              data = content.data
-            }
-          }
-        }
-        lifecycle.emit('info', 'assembly.source', {machineId: history.machineId, outcome: 'completed', durationMs: lifecycle.elapsed(started), bytes: content.byteLength})
+        const retained = managed ? await state.get('machine.configuration', 'source') : undefined
+        if (retained?.version && !isReference(retained.value)) throw new Error('Invalid retained machine configuration source')
+        // History already owns the retained closure. Read its declaration
+        // directly; never export and re-import the whole selected source.
+        content = retained?.version ? await retainedDeclaration((retained.value as Reference).$ref, history) : distributed()
+        data = content.data
+        lifecycle.emit('info', 'assembly.source', {machineId: history.machineId, outcome: 'completed', durationMs: lifecycle.elapsed(started)})
         return data.limits.concurrency
       }, options)
       owner = restored.machine
@@ -413,7 +424,7 @@ export async function openAssembly(path: string | Store, source: Uint8Array | As
   }
 }
 
-function bindAssembly(source: AssemblySource, installed: readonly Binding[],
+function bindAssembly(source: AssemblyDeclaration, installed: readonly Binding[],
   usage: Usage,
   catalog: ModelCatalog, runtime?: CodeRuntime,
   environment: ReadonlyMap<string, string> = new Map(), unavailable: readonly string[] = [], managed = false, ceiling: readonly string[] = source.data.permissions,
@@ -459,13 +470,13 @@ function bindAssembly(source: AssemblySource, installed: readonly Binding[],
     permissions: ceiling, limits: data.limits, ...(data.startup ? { startup: true as const } : {}) })
 }
 
-async function initializeAssembly(machine: Machine, assembly: Assembly, source: AssemblySource, managed = false): Promise<Assembly> {
+async function initializeAssembly(machine: Machine, assembly: Assembly, source: AssemblyDeclaration, managed = false): Promise<Assembly> {
   const {data} = source
   for (const item of data.packages) {
     // A selection (including a removal tombstone) is user-owned. Defaults only
     // initialize absent selections; opening a host never overwrites that choice.
     if (!item.content || machine.selections.some(selection => selection.id === item.id)) continue
-    const bundle = source.bundle(item.content.$ref)
+    const bundle = await source.bundle(item.content.$ref)
     try {
       const root = await machine.prepare(bundle, assembly.grants)
       await machine.selectInstallation(item.id, 0, root)
@@ -509,7 +520,6 @@ export async function startAssembly(machine: Machine, assembly: Assembly, now: n
     }
   }
   checkAssembly(machine, assembly)
-  await machine.admit(assembly.source.bundle())
   if (!assembly.startup) return undefined
   const selection = assembly.entrySelection
   const current = startupExecution(machine, assembly)
