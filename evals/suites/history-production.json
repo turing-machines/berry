@@ -3,7 +3,8 @@
   "tests": [
     "tests/history-search.test.ts", "tests/history-recall.test.ts", "tests/state.test.ts",
     "tests/harness-sessions.test.ts", "tests/communication.test.ts", "tests/retained-index.test.ts",
-    "tests/component-contracts.test.ts", "tests/runtime-compatibility.test.ts", "tests/agent-source-update.test.ts"
+    "tests/component-contracts.test.ts", "tests/runtime-compatibility.test.ts", "tests/agent-source-update.test.ts",
+    "tests/longmemeval-retrieval.test.ts", "tests/life-history-judge.test.ts"
   ],
   "cases": [
     {"scenario": "evals/scenarios/life-history-windows.ts"},

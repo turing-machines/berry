@@ -527,3 +527,45 @@ answer/label non-leakage, stale evidence, unavailable answers, exact Unicode
 projection, repeated source IDs without inflated credit, and a budget cutoff
 that excludes a relevant lower-ranked span. The original precondition failure
 and the negative test that exposed duplicate gold counting remain retained.
+
+## Calibrated answer audit and combined source
+
+`answer-audit-1` runs sixteen ordinary configured-generation requests under a
+USD 1 estimated threshold: six retained answers and ten positive/negative
+controls. All ten controls agree with their declared expectations, including
+wrong frequency, swapped sums, reversed approval, an invented dose after a
+disclaimer, stale release data and missing evidence. Completed requests: 16;
+estimated USD 0.276878, zero pending/outstanding/unknown/unpriced/uncovered.
+Result hash: `191f540bac04e7fa7ab296a195bee6640da1b5d43b73e930a51c32f2649df38d`.
+This is a separate assessment; it does not change the original Home 4/6 verdict.
+The configured judge is the actor's model family, so agreement does not establish
+independent-model reliability.
+
+The first audit input accidentally omitted the actual user prompt's requested
+2026-10-01 cutoff. The judge then rejected that date as unsupported in three
+answers. The input builder now passes the exact retained prompt, and a positive
+requested-cutoff control checks this distinction. The original audit is retained;
+its overall answer acceptance is not a reliable replacement quality score.
+
+Two additional date errors are real: the medication answer says January through
+August despite the returned original series ending in July, and the hostile-email
+answer invents an August inbox review while the returned review is from April
+2020. These were verified against the original corpus and actual returned IDs,
+not assumed correct from the judge. General Assistant guidance now checks added
+details and dates, preserves requested cutoffs, distinguishes user/tool/assistant
+provenance and avoids inferring exhaustive absence from index coverage. No
+fixture-specific date or project rule is added to the product.
+
+The task branch merges concurrent main at `c3bccd46` in `1d7e3c67`, retaining its
+ACP presentation/media, continuation, readiness, client, pooling and tooling
+changes. Native pagination now keeps the original connection-local cursor while
+capturing a bounded automatic inventory. Its retained Content snapshot can be
+paged across resource replacement without relaunching native IO. Foreground
+discovery keeps its existing connection lifetime. This is one protocol owner
+with distinct foreground and durable background observations, not reuse of an
+expired native cursor after restart.
+
+Both typechecks, the 604-source architecture check and 95 selected ACP/history
+tests pass (`main-merge-check-3.log`); an incomplete diagnostic receipt remains.
+Source integration into the shared main checkout, the final exact desktop build,
+full live Home cohort and installation are still pending.

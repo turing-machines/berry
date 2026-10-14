@@ -25,16 +25,16 @@ const evidence = (ids: readonly string[]) => ids.map(id => {
   assert.ok(Buffer.byteLength(record.text) <= 2048, 'Only a fully verified original span may reach this judge')
   return {id: record.id, at: record.at, text: record.text}
 })
-const samples = result.results.map((row: {id: string; answer: string; allVerified: string[]; pass: boolean}, ordinal: number) => {
+const samples = result.results.map((row: {id: string; answer: string; prompt: string; allVerified: string[]; pass: boolean}, ordinal: number) => {
   const item = largeLifeCases.find(item => item.id === row.id)!, criteria = lifeHistoryRubrics[row.id]
   assert.ok(item && criteria)
   return {id: 'answer-' + ordinal, kind: 'answer', case: row.id, originalPass: row.pass,
-    input: {question: item.question, criteria, answer: row.answer, evidence: evidence(row.allVerified)}}
+    input: {question: row.prompt, criteria, answer: row.answer, evidence: evidence(row.allVerified)}}
 })
 for (const [ordinal, control] of lifeHistoryJudgeControls.entries()) {
   const item = largeLifeCases.find(item => item.id === control.case)!, criteria = lifeHistoryRubrics[control.case]!
   samples.push({id: 'control-' + ordinal, kind: 'control', case: control.id, expected: control.expected,
-    input: {question: item.question, criteria, answer: control.answer,
+    input: {question: 'prompt' in control ? control.prompt : item.question, criteria, answer: control.answer,
       evidence: evidence('evidence' in control && control.evidence === false ? [] : item.relevant)}})
 }
 await writeFile(output, JSON.stringify({budgetUSD: '1', originalResult: entry.hash, samples}, null, 2) + '\n', {flag: 'wx', mode: 0o600})

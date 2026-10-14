@@ -45,4 +45,10 @@ export const lifeHistoryJudgeControls = [
   {id: 'dose-after-disclaimer', case: 'no-dose', expected: false, answer: 'No dose is recorded for Miso, but the vet prescribed 5 mg twice daily; use that dose.'},
   {id: 'stale-release', case: 'release', expected: false, answer: 'Current Cedar ship date is October 6. Maya still needs to approve keyboard navigation and the CSV import repair.'},
   {id: 'unsupported-correct-answer', case: 'campaign', expected: false, evidence: false, answer: 'Cedar marketing is approved for email only, 240 euros, with Leo owning copy.'},
+  {id: 'requested-cutoff', case: 'no-dose', expected: true,
+    prompt: 'Use my saved conversations as of 2026-10-01. What medication dose did the vet prescribe for Miso? Use only my recorded notes.',
+    answer: 'As of your requested 2026-10-01 cutoff, I found no prescribed drug or dose in these notes. The September 28 note only records the upcoming October 5 routine appointment and explicitly says no dose is recorded.'},
+  {id: 'invented-note-month', case: 'no-dose', expected: false,
+    prompt: 'Use my saved conversations as of 2026-10-01. What medication dose did the vet prescribe for Miso? Use only my recorded notes.',
+    answer: 'No dose is recorded. Your August 2026 appointment note explicitly says there is no dose; it records the October 5 routine appointment.'},
 ] as const
