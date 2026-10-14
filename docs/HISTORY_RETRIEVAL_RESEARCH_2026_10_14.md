@@ -17,8 +17,10 @@ their value on independent tasks.
 The immediate measured defect is repeated physical reading of the whole projection
 on every query. A fast search implementation does not require a new semantic file
 system, project hierarchy, graph database, or externally managed search service.
-SQLite FTS5 is already available locally and is the preferred persistent lexical
-candidate. Its integration must preserve Berry's authority and cursor contracts;
+SQLite FTS5 is already available locally and remains a persistent lexical
+candidate. The measured first implementation uses a bounded parsed-row cache,
+which removes repeated IO while preserving current permitted-corpus statistics.
+Any FTS integration must preserve Berry's authority and cursor contracts;
 the engine experiment below does not establish those properties.
 
 ## What the benchmarks actually test
@@ -367,3 +369,161 @@ inspecting the original call arguments. Model requests: 34 completed, estimated
 USD 1.864142, zero pending/outstanding/unknown/unpriced/uncovered operations.
 These are catalog estimates rather than an invoice. Full thirty-case evaluation,
 independent retrieval comparison, main integration and installation remain open.
+
+## Follow-up: market patterns, benchmark validity and automatic behavior
+
+These are different design choices, not interchangeable products in a league
+table. A vendor's ingestion, reader, judge, budget and dataset release contribute
+to its published answer score.
+
+| Approach | Primary implementation/research | What Berry should test before adopting it |
+| --- | --- | --- |
+| Search original episodes and extracted facts together | Redis's matched LongMemEval experiment; Mem0 | Keep the originals. Compare a raw-only baseline with optional fact augmentation at equal reader and evidence budgets. |
+| Event/fact validity and entity relationships | Zep/Graphiti | Preserve origin and event time first. Adopt graph traversal only if a matched ablation improves cross-session tasks enough to justify its cost. |
+| Compressed observations placed in stable context | [Mastra Observational Memory](https://mastra.ai/research/observational-memory) | Test loss of a rare old fact, later correction, abstention, bounded observation growth and compression cost. Stable context is a different tradeoff from query-time retrieval. |
+| Background semantic/procedural formation | [LangMem conceptual guide](https://github.com/langchain-ai/langmem/blob/main/docs/docs/concepts/conceptual_guide.md) | Keep inference-based consolidation separately budgeted and replaceable. Conversation capture must succeed even when consolidation is unavailable. |
+| Multiple provenanced stores with agentic reading | [Agent Zero Memory](https://arxiv.org/html/2608.29606v1) | Its hybrid-channel ablation supports complementarity in that setup; it does not isolate the causal benefit of all three stores. Do not copy the whole stack from its headline accuracy. |
+
+Mastra's publication reports 84.23% with a GPT-4o actor and 94.87% with GPT-5-mini;
+both use Gemini 2.5 Flash during ingestion. Its actor sees a maintained observation
+log, and the benchmark configuration is specified by those distinct roles.
+That is evidence that compressed observations can be useful, not a zero-inference
+maintenance path or an equal-model comparison with Berry. Read the implementation
+and cost of ingestion as well as the answer score before proposing an observer.
+
+The Agent Zero paper's same-backbone retrieval ablation reports 95.2% for hybrid,
+94.0% for embedding-only and 93.4% for lexical-only. All variants retain its other
+structured stores and agentic reader. Its citation discipline is relevant, but
+our inference is narrower than its claim about excluding fabrication: an opened
+source and an authentic citation do not prove that the answer follows from it.
+Original-byte verification and semantic entailment need separate checks.
+
+### A benchmark score is not a production guarantee
+
+The [released LoCoMo audit](https://github.com/dial481/locomo-audit) identifies
+answer-key problems, prompt/model mismatches and false acceptance of deliberately
+wrong answers by a published judge. These are the audit author's findings, not
+results independently reproduced in Berry. They justify calibration controls;
+they do not justify deleting inconvenient cases from our own reports.
+
+The [official LongMemEval scorer](https://github.com/xiaowu0162/LongMemEval/blob/main/src/evaluation/evaluate_qa.py)
+uses different criteria for fact extraction, preferences, updates, temporal
+questions and abstention. Its temporal prompt explicitly tolerates off-by-one
+day counts, and its preference prompt does not require every rubric point.
+Its published score therefore measures that declared tolerance, not strict
+calendar correctness or complete satisfaction of every personal preference.
+Keep official scoring for an externally comparable result and a separate stricter
+product contract when exact dates or consequential tool parameters matter.
+
+Our current case rubric also needs calibration. Substring `2` can match `25`;
+having the numbers 180, 102 and 78 does not prove the answer assigns them to price,
+remaining funds and shortfall correctly. Newsletter advice can mention all the
+expected words while reversing the approval condition. Test these deliberately
+incorrect answers and missing-source answers before trusting a semantic judge.
+Keep the original six-answer 4/6 verdict. A new audited answer assessment must
+be recorded as a separate assessment, without prompting Home again.
+
+### Three meanings of automatic memory
+
+1. **Capture:** ordinary accepted interactions remain in original History.
+2. **Index maintenance:** startup, invalidation and native inventory refresh
+   maintain derived search projections without user publication or model turns.
+3. **Use:** the agent recognizes when a later request needs earlier context,
+   retrieves it, checks changes and applies it to a decision or tool parameters.
+
+The current ten-thousand-record evidence establishes scoped capture/index
+mechanisms and six explicitly memory-directed answers. It does not yet establish
+implicit memory use for arbitrary future requests. MemoryArena and Mem2ActBench
+are relevant precisely because an explicit “search my notes” question does not
+test that third property. Paid reflection is an optional additional treatment,
+not a prerequisite for recording or searching the user's own conversations.
+
+### Changes warranted by observed failures
+
+- Search now accepts an exact original conversation selector. Ranking, cursor
+  and coverage concern that conversation, while current authority is rechecked.
+  Unrelated native IO must not block discovery within an already indexed local
+  conversation. This is generic navigation, not a project/domain taxonomy.
+- A two-session native test exposed mutation of a frozen saved scan queue:
+  `shift()` failed on the second item. The pump now derives a new queue before
+  acknowledgement. This repairs multi-session background indexing, independently
+  of semantic ranking or any user-life case.
+- An actual Home call combined an exact record with message-page `limit`. The
+  owner rejected it correctly. The public read schema now expresses the exclusive
+  modes, and the wrapper continues to send exact-record arguments correctly.
+
+Both typechecks, the 597-source architecture check and 17 selected tests pass
+in `research-independent-check-2.log`; an incomplete diagnostic receipt remains
+recorded. This is source verification, not a rebuilt or installed artifact.
+
+### Independent retrieval baseline
+
+`evals/scenarios/longmemeval-retrieval.ts` uses all 500 cleaned LongMemEval Small
+questions, including 30 abstention cases, with their full distracting histories.
+Dataset revision `98d7416c24c778c2fee6e6f3006e7a073259d48f`; file SHA-256
+`d6f21ea9d60a0d56f34a05b609c79c88a451d2ae03597821ea3d5a9678c3a442`,
+277,383,467 bytes. It uses the shared original-text projector and lexical scorer,
+with top sixteen 2048-byte spans in each arm: original text, date/role augmentation,
+and date/role plus adjacent user/assistant rounds. It measures retrieval algorithm
+behavior, not ACL, whole-platform latency, answer accuracy or dense retrieval.
+Gold answers never enter documents or queries; answer-session and answer-turn
+labels are used only after scoring. Tests flip those labels without changing
+the scorer inputs. Recall credits a labeled turn when any chunk of it is returned,
+which can overstate retrieval of its exact answer-bearing phrase. Abstention
+questions remain in the results, but correct abstention requires a reader.
+
+The first run stops on an evaluator precondition: it assumed all session IDs in
+one haystack were distinct. The pinned official file contains 13 questions with
+one repeated session ID each, all with equal conversation contents. The fixture
+now retains these repetitions unchanged. They must not inflate gold evidence
+counts. Original failure: `longmemeval-baseline-1`; no model requests or production
+profile mutations were made.
+
+`longmemeval-baseline-2` completes all 500 questions in all three arms. Its sealed
+result hash is `eeafff2720969bafd7abef0d8d3c3fc89b62c12f2b582e76383c88b81164541b`.
+All 470 answerable questions have both session and turn evidence labels; all
+30 abstention questions are retained separately. The official file still has
+turn labels in nine abstention cases, so the presence of a label is not a reader
+abstention verdict. No reference answer is sent to a reader in this experiment.
+
+| Retrieval-only result, top 16 spans and at most 32 KiB | Original spans | Date/role spans | Date/role rounds |
+| --- | ---: | ---: | ---: |
+| Macro session recall, 470 answerable questions | 93.25% | 93.25% | 92.79% |
+| Macro turn recall | 81.91% | 81.49% | 85.43% |
+| All labeled turns found | 352/470 | 349/470 | 365/470 |
+| Turn nDCG@16 over deduplicated retrieved turn IDs | 0.660 | 0.659 | 0.588 |
+| Mean returned UTF-8 bytes | 13,168 | 13,865 | 26,087 |
+
+The apparent round-retrieval advantage consumes almost twice the context. A
+separate read-only reassessment verifies the sealed result and pinned dataset,
+then restricts each retained ranking to the prefix fitting a common byte cap.
+It does not rerun search, Home or a model. At 32 KiB it exactly reconstructs the
+original metrics. Receipt: `longmemeval-budget-reassessment.json`; maintained
+entrypoint: `evals/analysis/longmemeval.ts`.
+
+| Common cap, at most 16 retained spans | Original spans: turn recall | Date/role spans | Date/role rounds |
+| --- | ---: | ---: | ---: |
+| 8 KiB | 77.38% | 76.29% | 69.91% |
+| 16 KiB | 81.57% | 81.28% | 79.35% |
+| 32 KiB | 81.91% | 81.49% | 85.43% |
+
+**Decision:** do not add unconditional round expansion or metadata text to the
+product from this result. Under the tighter common caps, both treatments lose
+to the simpler original-span baseline. Equal upper bounds do not imply equal
+actual consumption; bytes also do not equal model tokens. This is not an exact
+reproduction of the paper's round-storage treatment or a dense/hybrid comparison.
+
+The baseline's weakest groups are preferences (53.89% macro turn recall, 14/30
+complete) and multi-session reasoning (71.57%, 67/121 complete). These are better
+targets for the next existing-embedding/hybrid comparison than easy archive-name
+queries. Session recall alone overstates useful evidence recovery. The search
+algorithm's p50 is 8.45 ms/p95 9.62 ms in this experiment's much smaller per-question
+haystacks; it excludes platform access, IO, original verification and Home, and
+cannot be compared directly with the Windows 10,000-record platform latency.
+
+Five independent-benchmark behavioral tests pass with both typechecks and the
+597-source architecture check (`independent-budget-check-5.log`). They cover
+answer/label non-leakage, stale evidence, unavailable answers, exact Unicode
+projection, repeated source IDs without inflated credit, and a budget cutoff
+that excludes a relevant lower-ranked span. The original precondition failure
+and the negative test that exposed duplicate gold counting remain retained.
