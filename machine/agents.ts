@@ -1,7 +1,7 @@
 import type { Machine } from './machine.ts'
 import {UnavailableBinding} from './control/bindings.ts'
 import type { Clock } from './control/clock.ts'
-import type { Limits } from './control/limits.ts'
+import { validateLimits, type Limits } from './control/limits.ts'
 import type { ExecutionView } from './control/execution.ts'
 import { address, encode, immutable, type Json } from './memory/value.ts'
 import { isObject } from '../utils/object.ts'
@@ -13,7 +13,7 @@ import {textEvidence} from './context/evidence.ts'
 import type {ExecutionQuery} from './control/executions.ts'
 import {reviewUpdate, requireUpdateReview} from './updates.ts'
 import {validateInput} from './control/tool-definition.ts'
-import type {Message} from './ports/port.ts'
+import {validateMessage, type Message} from './ports/port.ts'
 import {AgentPermissions} from './agent-permissions.ts'
 
 type PublicEntry = Readonly<{ target: string; permissions: readonly string[]; conversation?: true; origin?: Json }>
@@ -457,7 +457,8 @@ export class Agents {
     if (!this.entry) throw new Error('No default entry is selected; invoke an explicit prepared export')
     return this.start(this.entry, input, requestId, signal)
   }
-  resume(id: string): Promise<string> {
+  async resume(id: string, signal?: AbortSignal): Promise<string> {
+    await this.#readyInstance(this.#machine.queries.first(id), signal)
     const entry = this.#retained(this.#machine.inspect(id))
     this.instance(this.#machine.queries.first(id))
     if (!entry || !this.#machine.canResume(id)) throw new Error('Instance does not support continuation')
@@ -592,10 +593,32 @@ export class Agents {
 
   async sendInput(instanceId: string, message: Message, limits: Limits, signal?: AbortSignal) {
     const held = immutable({message, limits}), machine = this.#machine
+    validateMessage(held.message, false)
     this.instance(instanceId)
+    // Receipt recovery has no implementation dependency. Control validates the
+    // original bytes and provenance before considering current access or work.
+    if (machine.queries.inputReceipt(instanceId, held.message.id))
+      return machine.sendInstance(instanceId, held.message, held.limits, signal)
+    validateLimits(held.limits, this.#clock.now())
+    await this.#readyInstance(instanceId, signal)
     await this.#applySettings(instanceId)
+    signal?.throwIfAborted()
     const permissions = machine.inspect(machine.queries.latest(instanceId)).permissions
     return machine.sendInstance(instanceId, held.message, held.limits, signal, {permissions, conditions: []})
+  }
+
+  async #readyInstance(instanceId: string, signal?: AbortSignal): Promise<void> {
+    const machine = this.#machine
+    this.instance(instanceId)
+    const previous = machine.inspect(machine.queries.latest(instanceId)), origin = machine.executionOrigin(previous.id)
+    const applied = retainedExports(machine.installations, {...previous, ...(origin === undefined ? {} : {origin})})[0]?.prepared
+    const desired = machine.state && isObject(origin) && typeof origin.selection === 'string' && typeof origin.agent === 'string'
+      ? (await machine.agentPermissions.read(instanceId)).desired : undefined
+    const pending = new Set([applied, desired].flatMap(item => item?.preparing ? [item.root] : []))
+    await Promise.all([...pending].map(root => machine.readyPreparation(root, signal)))
+    signal?.throwIfAborted()
+    // Current selection and authority are read again by settings and Control.
+    // Waiting for a preparation neither pins a selection nor grants its Tools.
   }
 
   async applySettings(instanceId: string): Promise<boolean> {

@@ -8,6 +8,7 @@ import {address, immutable} from '../../machine/memory/value.ts'
 import {isObject} from '../../utils/object.ts'
 import {NativeAudioDevice} from './device.ts'
 import {AudioHelper} from './helper.ts'
+import {setImmediate as immediate} from 'node:timers/promises'
 
 export type AudioConfiguration = Readonly<{endpoints: readonly string[]; maxSamples: number; recording?: Readonly<{maxSeconds: number; segmentSamples: number}>}>
 
@@ -20,6 +21,7 @@ export class NativeAudioComponent extends Component<ComponentContribution> imple
   readonly #lifetime = new AbortController()
   #scope: string | undefined
   #discovering: Promise<DeviceInventory> | undefined
+  #initialObservation: Promise<void> | undefined
   #observation: ResourceObservation = {at: null, complete: false, scope: 'configured native audio input endpoints', status: 'unobserved'}
   #refresh: ReturnType<typeof setInterval> | undefined
   #bindings: readonly Binding[] = []
@@ -49,10 +51,11 @@ export class NativeAudioComponent extends Component<ComponentContribution> imple
         bytes: maxSeconds * 16000 * 8, pending: 1}}
       this.#bindings = Object.freeze([...this.#bindings, {id: tool.definition.name, version: address({scope: this.#scope!, definition: tool.definition, port}), tool, port}])
     }
-    // An unavailable endpoint does not remove this component's callable contract.
-    // Explicit discovery can observe recovery without reopening the machine.
-    await this.discover(this.#lifetime.signal).catch(() => {})
-    this.#lifetime.signal.throwIfAborted()
+    // Endpoint discovery does not construct the callable contract. Publish it
+    // first; the supplier owns and joins the optional bounded observation.
+    this.#initialObservation = immediate(undefined, {signal: this.#lifetime.signal}).then(async () => {
+      if (this.#observation.status === 'unobserved') await this.discover(this.#lifetime.signal)
+    }).catch(() => {})
     // The supplier owns both explicit and periodic observation. The same
     // single-flight scan never opens capture or manufactures device continuity.
     this.#refresh = setInterval(() => {void this.discover(this.#lifetime.signal).catch(() => {})}, 60000).unref()
@@ -113,6 +116,7 @@ export class NativeAudioComponent extends Component<ComponentContribution> imple
     clearInterval(this.#refresh)
     await Promise.all([...this.#devices.values()].map(device => device.close()))
     await this.#helper.close()
+    await this.#initialObservation
     await this.#discovering?.catch(() => {})
     this.#devices.clear()
   }

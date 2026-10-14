@@ -305,16 +305,22 @@ export class HostComponents implements MachineComponents {
   get code(): CodeUse {if (!this.#code) throw new Error('Host bootstrap is not open'); return this.#code}
   get files() {return this.#workspace ? workspaceBuildInput(this.#workspace) : undefined}
 
-  async #construct(id: string, plan: ReadonlyMap<string, ComponentPlan>, instances: Map<string, Component<ComponentContribution>>, machine: Machine, grants: readonly string[], implementations: ReadonlyMap<string, ComponentConstructor>, secrets: Secrets, accountConnection?: ComponentHost['accountConnection'], services?: ComponentHost['services']): Promise<Component<ComponentContribution>> {
+  async #construct(attachment: ComponentAttachment, id: string, plan: ReadonlyMap<string, ComponentPlan>, instances: Map<string, Component<ComponentContribution>>, machine: Machine, grants: readonly string[], implementations: Map<string, {module: ComponentModule; opening: Promise<ComponentConstructor>}>, secrets: Secrets, accountConnection?: ComponentHost['accountConnection'], services?: ComponentHost['services']): Promise<Component<ComponentContribution>> {
     if (instances.has(id)) return instances.get(id)!
     const entry = plan.get(id)
     if (!entry?.available || !entry.record.selection) throw new Error('Component dependency is unavailable: ' + id)
     const selected = entry.record.selection
     const source = this.#types.find(type => type.package.id === selected.package.id && type.package.revision === selected.package.revision)
-    const Type = implementations.get(id) ?? await source?.load()
+    if (selected.package.execution === 'host-module-v1' && !implementations.has(id)) {
+      attachment.signal.throwIfAborted()
+      const module = new ComponentModule(new ComponentAccess(machine, this.#clock, id, grants).content, entry.record)
+      implementations.set(id, {module, opening: module.open(attachment.signal)})
+    }
+    const Type = await (implementations.get(id)?.opening ?? source?.load())
+    attachment.signal.throwIfAborted()
     if (!Type) throw new Error('Shipped component implementation is unavailable: ' + selected.package.id)
     const dependencies = new Map<string, Component<ComponentContribution>>()
-    for (const [role, dependency] of Object.entries(selected.dependencies)) dependencies.set(role, await this.#construct(dependency, plan, instances, machine, grants, implementations, secrets, accountConnection, services))
+    for (const [role, dependency] of Object.entries(selected.dependencies)) dependencies.set(role, await this.#construct(attachment, dependency, plan, instances, machine, grants, implementations, secrets, accountConnection, services))
     const component = new Type({...this.#context!, ...(selected.package.contracts?.includes('secret-store-v1') && this.#options?.keyProtection ? {keyProtection: this.#options.keyProtection} : {}), secrets: secrets.consumer(entry.record),
       ...(selected.package.credentials?.some(field => field.managed) ? {credentials: secrets.managed(entry.record)} : {}),
       ...(accountConnection ? {accountConnection} : {}), permissions: grants, ...(services ? {services} : {}), access: new ComponentAccess(machine, this.#clock, id, grants)}, entry.record, dependencies)
@@ -404,20 +410,21 @@ export class HostComponents implements MachineComponents {
       observation.status = 'failed'; observation.reason = error instanceof Error ? error.message : 'Component activation failed'
     }
     const instances = new Map<string, Component<ComponentContribution>>()
-    const implementations = new Map<string, ComponentConstructor>()
+    const implementations = new Map<string, {module: ComponentModule; opening: Promise<ComponentConstructor>}>()
     const scope = new ComponentScope([], this.#log.with({machineId: machine.id}), attachment.signal)
     {
-      for (const [id, entry] of plan) if (entry.available && entry.record.selection?.package.execution === 'host-module-v1') {
-        const module = new ComponentModule(new ComponentAccess(machine, this.#clock, id, grants).content, entry.record)
-        attachment.own(module)
-        try {implementations.set(id, await module.open(attachment.signal))} catch (error) {failed(id, error)}
-        attachment.signal.throwIfAborted()
-      }
+      // Modules are borrowed by the concrete components created from them.
+      // Capture this owner before the scope so its code/files outlive users.
+      attachment.own({close: async () => {
+        const results = await Promise.allSettled([...implementations.values()].map(({module}) => module.close()))
+        const errors = results.flatMap(result => result.status === 'rejected' ? [result.reason] : [])
+        if (errors.length) throw new AggregateError(errors, 'Component module cleanup is unconfirmed')
+      }})
       attachment.own(scope)
       const storage = (id: string) => plan.get(id)?.record.selection?.package.contracts?.includes('secret-store-v1') === true
       const construct = async (stores: boolean) => {
-        for (const [id, entry] of plan) if (entry.available && (implementations.has(id) || this.#types.some(type => type.package.id === entry.record.selection?.package.id)) && storage(id) === stores) {
-          try {await this.#construct(id, plan, instances, machine, grants, implementations, secrets, account?.accountConnection.bind(account), services)} catch (error) {failed(id, error)}
+        for (const [id, entry] of plan) if (entry.available && (entry.record.selection?.package.execution === 'host-module-v1' || this.#types.some(type => type.package.id === entry.record.selection?.package.id)) && storage(id) === stores) {
+          try {await this.#construct(attachment, id, plan, instances, machine, grants, implementations, secrets, account?.accountConnection.bind(account), services)} catch (error) {failed(id, error)}
         }
       }
       await construct(true)
@@ -623,7 +630,7 @@ export class HostComponents implements MachineComponents {
           const before = contributions.length
           let published = false
           try {
-            for (const id of fresh) await this.#construct(id, plan, instances, machine, grants, implementations, secrets, account?.accountConnection.bind(account), services)
+            for (const id of fresh) await this.#construct(attachment, id, plan, instances, machine, grants, implementations, secrets, account?.accountConnection.bind(account), services)
             scope.add(fresh.map(id => instances.get(id)!))
             for (const item of scope.inspect().filter(item => fresh.includes(item.id))) await activate(registration(instances.get(item.id)!), true)
             signal.throwIfAborted()

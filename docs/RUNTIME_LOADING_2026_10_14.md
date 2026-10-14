@@ -427,3 +427,62 @@ reporter change is imported separately; it changes no runtime input. These
 source results still do not qualify a rebuilt or installed desktop. The actual
 HostComponents/openAssembly activation barrier remains required implementation
 work, along with final identical-workload Windows profiling and delivery.
+
+## Existing-instance input and optional observation
+
+HTTP no longer joins overall host initialization for existing-instance input or
+explicit resume. Agents joins only that instance's applied preparation and its
+selected access preparation, outside History admission. Current settings and
+Control independently recheck selection and grants afterward. An original input
+receipt reaches Control before any preparation or settings work; exact content
+and provenance remain checked there. Its original receipt survives an unavailable
+preparation, selection removal and an expired proposed replacement allowance.
+Genuinely new input retains its original deadline and caller cancellation.
+
+The HTTP witness recovers a retained input without a write, refuses changed bytes
+with 409, accepts input to an independent ready chat, keeps the writer available
+during another input's wait and releases only that caller on cancellation. A
+selection-removal control refuses new input after loading and preserves the old
+receipt. These paths do not load a missing implementation or grant a Tool.
+
+Native audio publishes its unchanged callable contracts before endpoint discovery.
+The supplier schedules its original bounded observation in the background and
+joins it on close; explicit discovery shares the same in-flight scan. Ordinary
+inventory getters remain inert, and an empty unobserved list proves no absence.
+Capture fixtures now explicitly discover before using a Device reference.
+The blocked-helper witness observes publication before discovery, one shared
+observation and terminated acquisition before close returns, with no late Device.
+
+`instance-audio-readiness-check-3.log` passes 31 selected input, permission-boundary
+and native capture/recording checks. Both typechecks and architecture pass.
+`instance-audio-readiness-check-2.log` passes 36 composition, server and restored
+read/Reset checks. The earlier cohort retains six failures in one capture fixture
+that assumed activation had already scanned devices; it is corrected and passes
+in the final cohort. Original input-fixture failures (409 versus 400, null versus
+undefined and the receipt projection's content hash) remain in the first three
+input logs. They are not product regressions or evidence of a clean full suite.
+
+## Demand-loaded trusted component modules
+
+HostComponents no longer imports every selected host-code module before opening
+foundational read access. Construction acquires only the selected module and its
+declared dependency closure, with the attachment retaining the original import
+operation and failure. Its module owners are captured before ComponentScope;
+reverse release closes concrete components before removing their program files.
+Secret stores and their actual dependencies retain the necessary earlier path.
+
+The actual trusted-module witness blocks top-level module initialization, observes
+the foundational UI channel first, then completes import and verifies that the
+component can still access its program during close. Its directory is removed
+only afterward. `module-readiness-check-2.log` passes both typechecks, the 598-file
+architecture check and 21 module, recovery, capability and attachment/read/Reset
+checks. The first attempt retains a missed live-construction argument type error;
+all construction sites now use the same attachment owner.
+
+This does not make arbitrary in-process JavaScript imports forcibly cancellable:
+the original controlled top-level-await test explicitly releases its gate before
+joined cleanup. Independent contribution admission/native preparation wiring,
+model/environment/document readiness, the remaining global configuration waits,
+CPU contention and final packaged Windows profiling/delivery remain required.
+No production Reset, grant/source mutation, inference or desktop replacement was
+performed by this source stage; no complete loading or latency claim is made.

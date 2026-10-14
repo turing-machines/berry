@@ -246,10 +246,12 @@ export class Server {
         throw new HTTPError(400, 'Unexpected query parameters')
       }
       // Prepared openings wait for their own preparation through Machine/Agents.
-      // Content IO and cancellation need only restored History. Configuration
-      // changes and existing-instance input still join catalog initialization.
+      // Content IO, cancellation and original input receipts need only History.
+      // Existing instances join their own preparation through the same owner.
+      // Configuration changes still require the current complete catalog.
       const opening = resource === 'executions' && path.length === 1
         || resource === 'agents' && ['open', 'start'].includes(action ?? '')
+        || resource === 'executions' && id !== undefined && ['messages', 'resume'].includes(action ?? '')
       if (request.method === 'POST' && !opening && !['resources', 'reset', 'files'].includes(resource!)
         && !(resource === 'bundles' && path.length === 1)
         && !['cancel', 'interrupt'].includes(action ?? '') && !(resource === 'machine' && id === 'stop'))
@@ -465,7 +467,7 @@ export class Server {
         object(await body(request), [])
         lifetime.signal.throwIfAborted()
         if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
-        const executionId = await this.#agents.resume(id)
+        const executionId = await this.#agents.resume(id, lifetime.signal)
         json({ machineId: this.#machine.id, executionId }, 202)
       } else if (isCallRead && id) {
         try { this.#machine.inspect(id) } catch { throw new HTTPError(404, 'Execution not found') }

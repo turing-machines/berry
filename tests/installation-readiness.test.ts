@@ -12,20 +12,25 @@ import {SystemClock} from '../adapters/clock/system.ts'
 import {packageBundle} from '../machine/package.ts'
 import {Agents, agentId} from '../machine/agents.ts'
 import {targetOf} from '../machine/control/step.ts'
+import {address} from '../machine/memory/value.ts'
 
-async function fixture(t: TestContext, active = false, closeFailure?: RegExp) {
+async function fixture(t: TestContext, active = false, closeFailure?: RegExp, conversation = false) {
   const code = new JavaScript(), native = compositionLoader(new ModelCatalog([]), [], code)
   const store = new MemoryStore(), seed = await compose(store, [], 2, {load: native})
   const source = (name: string, result: number) => packageBundle(buildComposition([{path: name + '.md',
-    content: `---\nname: ${name}\ndescription: Independent readiness witness\nlanguage: javascript\n---\nexport default () => ${result}`}], name),
+    content: `---\nname: ${name}\ndescription: Independent readiness witness\nlanguage: javascript\n${conversation ? 'conversation: true\nport: {input: true, output: true, limits: {messages: 32, bytes: 4096, pending: 8}}\n' : ''}---\nexport default () => ${result}`}], name),
     {name: 'test/' + name, version: '1'}, {[name]: {title: name, description: 'Independent readiness witness', entry: name}})
   const slow = await seed.prepare(source('slow', 7), []), fast = await seed.prepare(source('fast', 42), [])
   await seed.selectInstallation('slow', 0, slow)
   await seed.selectInstallation('fast', 0, fast)
   const slowContent = seed.installations.find(item => item.root === slow)!.installation.composition.$ref
   const retainedLimits = {calls: 4, steps: 16, concurrency: 2, deadline: Date.now() + 30000}
-  const original = active ? {slow: await seed.invoke(slow, 'slow', undefined, retainedLimits),
-    fast: await seed.invoke(fast, 'fast', undefined, retainedLimits)} : undefined
+  const seedAgents = new Agents(seed, {limits: {calls: 4, steps: 16, concurrency: 2, timeout: 30000}}, new SystemClock())
+  const original = active ? {slow: await seedAgents.start(agentId('slow', 'slow'), undefined, 'original-slow'),
+    fast: await seedAgents.start(agentId('fast', 'fast'), undefined, 'original-fast')} : undefined
+  const receipt = conversation && original ? await seedAgents.sendInput(original.slow,
+    {id: 'accepted-before-restart', content: 'Original accepted input'}, retainedLimits) : undefined
+  if (conversation && original) {await seed.cancel(original.slow); await seed.cancel(original.fast)}
   await seed.state!.set('fixture', 'marker', 0, 'Original retained setup')
   const records = await Array.fromAsync(store.read())
   await seed.close()
@@ -61,7 +66,7 @@ async function fixture(t: TestContext, active = false, closeFailure?: RegExp) {
   observe()
   try {await available.promise} finally {unwatch()}
   const limits = {calls: 4, steps: 16, concurrency: 2, deadline: Date.now() + 10000}
-  return {machine, opening, slow, fast, limits, original, release: () => release.resolve(),
+  return {machine, opening, slow, fast, limits, original, receipt, release: () => release.resolve(),
     aborted: () => aborted, loaded: () => loaded}
 }
 
@@ -205,4 +210,66 @@ test('HTTP admits ready work and restores its active root while another exact pr
   assert.equal(f.loaded(), false)
   f.release(); await f.opening
   assert.deepEqual(await f.machine.run(f.original!.slow), {status: 'completed', content: 7})
+})
+
+test('HTTP input recovers original receipts and admits a ready chat without joining another preparation', {timeout: 15000}, async t => {
+  const f = await fixture(t, true, undefined, true), token = 'readiness-input-original-token-0000000'
+  const host = new Host(f.machine, {token, limits: {calls: 4, steps: 16, concurrency: 2, timeout: 10000}},
+    new SystemClock(), [], undefined, undefined, undefined, undefined, f.opening)
+  t.after(() => host.close())
+  const url = await host.listen()
+  const send = async (id: string, message: {id: string; content: string}, status = 200) => {
+    const response = await fetch(url + '/executions/' + encodeURIComponent(id) + '/messages', {
+      method: 'POST', headers: {authorization: 'Bearer ' + token, 'content-type': 'application/json'},
+      body: JSON.stringify({messages: [message]}), signal: AbortSignal.timeout(2000),
+    })
+    assert.equal(response.status, status, await response.clone().text())
+    return response.json()
+  }
+  const revision = f.machine.revision
+  assert.deepEqual(await send(f.original!.slow, {id: 'accepted-before-restart', content: 'Original accepted input'}), f.receipt)
+  assert.equal(f.machine.revision, revision, 'Lost acknowledgement recovery writes no new work or settings')
+  await send(f.original!.slow, {id: 'accepted-before-restart', content: 'Changed bytes'}, 409)
+  const accepted = await send(f.original!.fast, {id: 'independent', content: 'Ready chat input'})
+  assert.notEqual(accepted.executionId, f.original!.fast)
+  assert.equal((await f.machine.read(accepted.executionId)).records.filter(item => item.direction === 'input').length, 1)
+  assert.equal(f.loaded(), false)
+  const agents = new Agents(f.machine, {limits: {calls: 4, steps: 16, concurrency: 2, timeout: 10000}}, new SystemClock())
+  assert.deepEqual(await agents.sendInput(f.original!.slow,
+    {id: 'accepted-before-restart', content: 'Original accepted input'}, {...f.limits, deadline: 1}), f.receipt)
+  await assert.rejects(agents.sendInput(f.original!.slow,
+    {id: 'expired-before-acceptance', content: 'Not accepted'}, {...f.limits, deadline: 1}), /Deadline/)
+  const cancelled = new AbortController()
+  const waiting = agents.sendInput(f.original!.slow, {id: 'cancelled-before-acceptance', content: 'Not accepted'}, f.limits, cancelled.signal)
+  const refused = assert.rejects(waiting, /Caller left/)
+  await new Promise(resolve => setImmediate(resolve))
+  cancelled.abort(new Error('Caller left')); await refused
+  assert.equal(f.aborted(), false, 'A caller cannot cancel the shared preparation')
+  assert.equal(f.machine.queries.inputReceipt(f.original!.slow, 'cancelled-before-acceptance'), null)
+  await f.machine.state!.set('fixture', 'during-input-wait', 0, 'The History writer remains available', t.signal)
+  const pending = agents.sendInput(f.original!.slow, {id: 'after-acquisition', content: 'Wait for this agent only'}, f.limits, t.signal)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(f.machine.queries.inputReceipt(f.original!.slow, 'after-acquisition'), null)
+  f.release(); await f.opening
+  const delivered = await pending
+  assert.notEqual(delivered.executionId, f.original!.slow)
+  assert.deepEqual(f.machine.queries.inputReceipt(f.original!.slow, 'after-acquisition'),
+    {...delivered, content: address('Wait for this agent only')})
+})
+
+test('an input wait cannot lend authority from an agent removed during preparation', {timeout: 15000}, async t => {
+  const f = await fixture(t, true, undefined, true)
+  const agents = new Agents(f.machine, {limits: {calls: 4, steps: 16, concurrency: 2, timeout: 10000}}, new SystemClock())
+  const input = {id: 'selection-removed-before-acceptance', content: 'Not accepted'}
+  const sending = agents.sendInput(f.original!.slow, input, f.limits, t.signal)
+  const refused = assert.rejects(sending, /Selected agent preparation is unavailable/)
+  await new Promise(resolve => setImmediate(resolve))
+  const selected = f.machine.selections.find(item => item.id === 'slow')!
+  await f.machine.selectInstallation(selected.id, selected.version, null)
+  f.release(); await f.opening; await refused
+  assert.equal(f.machine.queries.inputReceipt(f.original!.slow, input.id), null)
+  assert.equal(f.machine.queries.latest(f.original!.slow), f.original!.slow)
+  assert.deepEqual(await agents.sendInput(f.original!.slow,
+    {id: 'accepted-before-restart', content: 'Original accepted input'}, f.limits, t.signal), f.receipt,
+    'An original receipt remains observable after selection removal')
 })

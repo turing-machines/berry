@@ -16,7 +16,7 @@ async function supplier(mode = 'complete') {
   const component = new NativeAudioComponent('audio', {endpoints: [], maxSamples: 240000, recording: {maxSeconds: 60, segmentSamples: 16000}},
     new AudioHelper({command: process.execPath, args: [fixture, mode], files: [fixture], platform: process.platform,
       description: 'Controlled recording source', sharing: 'shared'}, {PATH: process.env.PATH ?? ''}))
-  await component.start(); return component
+  await component.start(); await component.discover(AbortSignal.timeout(10000)); return component
 }
 const pendingInput = () => new Promise<Message>(() => {})
 const call = (port: Port) => ({id: 'recording-use', signal: new AbortController().signal, port})

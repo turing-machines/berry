@@ -38,6 +38,7 @@ async function native(mode = 'complete', scope = 'controlled-host', selected: Au
     args: [helper, mode, scope], files: [helper], platform: process.platform, description: 'Controlled native helper', sharing: 'shared'},
     {...environment, ...(options.state ? {BERRY_AUDIO_FIXTURE_STATE: options.state} : {})}))
   await owner.start()
+  await owner.discover(AbortSignal.timeout(10000))
   return owner
 }
 const call = (id = 'capture', signal = AbortSignal.timeout(10000)) => ({id, signal})
@@ -189,7 +190,10 @@ test('supplier metadata retains failed initial discovery and periodic refresh up
     args: [fixture, 'complete', 'controlled-host'], files: [fixture], platform: process.platform, description: 'Controlled helper', sharing: 'shared'},
     {...environment, BERRY_AUDIO_FIXTURE_STATE: state}))
   t.after(() => owner.close())
-  const supplied = await owner.start(), failed = supplied.resourceObservation!
+  const supplied = await owner.start()
+  assert.equal(supplied.resourceObservation!.status, 'unobserved', 'Publication does not wait for discovery')
+  await assert.rejects(supplied.refreshResources!(call().signal), /Invalid|duplicate/)
+  const failed = supplied.resourceObservation!
   assert.deepEqual(supplied.resources, [])
   assert.equal(failed.status, 'failed')
   assert.equal(failed.complete, false)
@@ -207,6 +211,39 @@ test('supplier metadata retains failed initial discovery and periodic refresh up
   await owner.close()
   t.mock.timers.tick(60000)
   assert.equal(supplied.resources!.length, 0, 'Shutdown cancels periodic discovery')
+})
+
+test('native audio publishes its unchanged callable contract before discovery and joins the owned observation on close', {timeout: 10000}, async t => {
+  const helper = new AudioHelper({command: process.execPath, args: [fixture, 'complete'], files: [fixture],
+    platform: process.platform, description: 'Controlled pending discovery', sharing: 'shared'}, environment)
+  const owner = new NativeAudioComponent('audio', configuration, helper)
+  t.after(() => owner.close())
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  let published = false, publishedBeforeDiscovery = false, observations = 0, terminated = false
+  t.mock.method(helper, 'invoke', async (_value: unknown, signal: AbortSignal) => {
+    observations++; publishedBeforeDiscovery = published; entered.resolve()
+    const cancelled = Promise.withResolvers<never>()
+    const abort = () => cancelled.reject(signal.reason)
+    signal.throwIfAborted(); signal.addEventListener('abort', abort, {once: true})
+    try {
+      await Promise.race([release.promise, cancelled.promise])
+      return {scope: helper.scope, sources: [], complete: true}
+    } finally {signal.removeEventListener('abort', abort); terminated = true}
+  })
+  const supplied = await owner.start()
+  published = true
+  const bindings = supplied.bindings!.map(binding => ({id: binding.id, version: binding.version}))
+  assert.equal(supplied.resourceObservation!.status, 'unobserved')
+  await entered.promise
+  assert.equal(publishedBeforeDiscovery, true, 'The optional helper cannot hold component admission')
+  const explicit = owner.discover(t.signal)
+  const refused = assert.rejects(explicit)
+  await owner.close(); await refused
+  assert.equal(terminated, true)
+  assert.equal(observations, 1, 'Explicit discovery shares the owned in-flight observation')
+  release.resolve(); await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(supplied.bindings!.map(binding => ({id: binding.id, version: binding.version})), bindings)
+  assert.equal(supplied.resources!.length, 0)
 })
 
 test('malformed inventories and lost or oversized capture replies never create replacement work', async t => {

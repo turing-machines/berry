@@ -16,6 +16,49 @@ import {reference} from '../machine/memory/memory.ts'
 import {packageBundle} from '../machine/package.ts'
 import type {Binding} from '../machine/control/step.ts'
 import type {ComponentSnapshot} from '../machine/components.ts'
+import {ComponentManager} from '../machine/components.ts'
+
+test('an optional trusted module is imported after foundational read access and retains its files through component cleanup', {timeout: 15000}, async t => {
+  const key = 'berry_lazy_module_' + randomUUID().replaceAll('-', '_')
+  const globals = globalThis as unknown as Record<string, unknown>
+  const imported = Promise.withResolvers<string>(), release = Promise.withResolvers<void>(), readable = Promise.withResolvers<void>()
+  let published = false, publishedBeforeImport = false
+  const events: string[] = []
+  globals[key] = {loaded: (url: string) => {publishedBeforeImport = published; imported.resolve(url)}, waiting: release.promise, events}
+  const source = `import {Component} from './berry-sdk.mjs';
+import {access} from 'node:fs/promises';
+globalThis[${JSON.stringify(key)}].loaded(import.meta.url);
+await globalThis[${JSON.stringify(key)}].waiting;
+export default class Optional extends Component {
+  constructor(host, record) {super(record.id)}
+  start() {return {bindings: []}}
+  async close() {await access(new URL('./entry.mjs', import.meta.url)); globalThis[${JSON.stringify(key)}].events.push('component closed')}
+}`
+  const program = buildDirectory({type: 'directory', children: [{name: 'entry.mjs', value: {type: 'file', executable: false, blob: Buffer.from(source).toString('base64')}}]})
+  const {memory, root} = importBundle(program)
+  const moduleRoot = memory.put({implementation: 'host-module-v1', program: reference(root), entry: 'entry.mjs', dependencies: [], capabilities: [],
+    presentation: {name: 'Optional module', description: 'Controlled asynchronous import', publisher: 'Independent Vendor', version: '1', family: 'test'}})
+  const bytes = packageBundle(exportBundle(memory, moduleRoot), {name: 'independent/optional', version: '1'})
+  const {descriptor} = readComponentPackage(bytes, [])
+  const machine = await compose(new MemoryStore(), [], 1)
+  const host = await new HostComponents(undefined, undefined, {packages: [], capabilities: []}).open()
+  let opening: Promise<readonly Binding[]> | undefined
+  t.after(async () => {release.resolve(); await opening?.catch(() => {}); await host.close(); await machine.close(); delete globals[key]})
+  await machine.admit(bytes)
+  const manager = await new ComponentManager(machine.state!, []).open()
+  await manager.publish(descriptor)
+  await manager.select('optional', 0, {package: descriptor.id, revision: descriptor.revision, enabled: true, trusted: true})
+  opening = host.bind(machine, [], {version: 'controlled', entries: () => []}, undefined, () => {published = true; readable.resolve()})
+  await Promise.race([readable.promise, imported.promise.then(() => {assert.equal(published, true, 'Optional code must not precede foundational access')})])
+  assert.ok(host.channels(machine).some(channel => channel.name === 'ui'))
+  const artifact = fileURLToPath(new URL('../', await imported.promise))
+  assert.equal(publishedBeforeImport, true)
+  await access(artifact)
+  release.resolve(); await opening
+  await host.release(machine)
+  assert.deepEqual(events, ['component closed'])
+  await assert.rejects(access(artifact), {code: 'ENOENT'})
+})
 
 test('closing during a host module import rejects late publication and releases the exact materialized directory', {timeout: 15000}, async t => {
   const key = 'berry_module_' + randomUUID().replaceAll('-', '_')

@@ -21,6 +21,7 @@ test('capture composition retains original outcomes, reuses the finite library a
       new AudioHelper({command: process.execPath, args: [helper, mode === 'asr-failed' ? 'complete' : mode], files: [helper], platform: process.platform,
         description: 'Controlled capture supplier', sharing: 'shared'}, {PATH: process.env.PATH ?? ''}))
     await supplier.start()
+    await supplier.discover(AbortSignal.timeout(10000))
     const runtime = new JavaScript(), store = new MemoryStore()
     let root = '', requests = 0
     const bindings = [...supplier.bindings, {id: 'audio.transcribe', version: 'controlled', tool: {
