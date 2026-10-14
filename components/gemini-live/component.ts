@@ -1,3 +1,4 @@
+import {componentDescriptor} from "../descriptor.ts"
 import {readFileSync} from 'node:fs'
 import {readProviderDescriptions} from '../models/descriptions.ts'
 import {ModelProviderComponent} from '../models/provider.ts'
@@ -18,9 +19,7 @@ export function geminiLiveDescriptor(provider: string, connection = 'audio'): Se
 }
 
 export class GeminiLiveComponent extends ModelProviderComponent {
-  static readonly package = {credentials: [{path: ['secret'], destination: 'model:{id}', environment: ['GEMINI_API_KEY', 'GOOGLE_API_KEY']}],
-    id: 'gemini-live', revision: '6', presentation: {name: 'Gemini Live', description: 'Retained speech, bounded continuous audio, provider voice activity and declared function calls.',
-      publisher: 'Berry', version: '5', family: 'model-provider'}, dependencies: [], capabilities: [], configuration: ModelCredential.configuration, defaults: {}}
+  static readonly package = componentDescriptor(new URL("./package.yaml", import.meta.url))
   readonly #credential: ModelCredential
   readonly #content: ComponentContent | undefined
   constructor(host?: ComponentHost, installation?: ComponentRecord) {

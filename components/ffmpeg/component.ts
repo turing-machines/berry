@@ -1,3 +1,4 @@
+import {componentDescriptor} from "../descriptor.ts"
 import {createHash} from 'node:crypto'
 import {createReadStream, readFileSync} from 'node:fs'
 import {Component, type ComponentContext} from '../../machine/component.ts'
@@ -22,10 +23,7 @@ type Configuration = {ffmpeg: string; ffprobe: string; processTimeoutMs?: number
 // Finite processing borrows Computer's ProcessResource and the host Workspace.
 // Control schedules calls, Content retains outputs; there is no render service.
 export class FFmpegComponent extends Component<ComponentContribution> {
-  static readonly package = {id: 'ffmpeg', revision: '2', dependencies: ['computer'], capabilities: ['{id}.probe', '{id}.render', '{id}.sample'],
-    configuration: object({ffmpeg: {type: 'string'}, ffprobe: {type: 'string'},
-      processTimeoutMs: {type: 'integer', minimum: 1000, maximum: 3600000}, outputBytes: {type: 'integer', minimum: 1048576, maximum: 8589934592}}, ['ffmpeg', 'ffprobe']),
-    presentation: {name: 'FFmpeg', description: 'Inspect retained media, sample visual frames and render finite edits through Computer in the local workspace. No cloud credentials.', publisher: 'Berry', version: '2', family: 'tools'}}
+  static readonly package = componentDescriptor(new URL("./package.yaml", import.meta.url))
   readonly #host: ComponentHost
   readonly #computer: Component<ComponentContribution>
   readonly #configuration: Configuration
@@ -36,7 +34,7 @@ export class FFmpegComponent extends Component<ComponentContribution> {
     if (!computer) throw new Error('FFmpeg requires the selected Computer contract')
     super(record.id, [computer])
     this.#host = host; this.#computer = computer
-    validateValue(record.selection?.configuration, FFmpegComponent.package.configuration)
+    validateValue(record.selection?.configuration, FFmpegComponent.package.configuration!)
     this.#configuration = record.selection!.configuration as Configuration
   }
   async start(context: ComponentContext): Promise<ComponentContribution> {

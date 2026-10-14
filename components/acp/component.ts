@@ -1,16 +1,15 @@
+import {componentDescriptor} from "../descriptor.ts"
 import {Component, type ComponentContext} from '../../machine/component.ts'
 import type {ComponentRecord, ComponentPackage} from '../../machine/components.ts'
 import type {ComponentContribution} from '../contracts.ts'
 import type {ComponentHost} from '../host.ts'
 import {computerResource} from '../computer/contract.ts'
-import {acpConfiguration, readACPConfiguration, type ACPConfiguration} from './configuration.ts'
+import {readACPConfiguration, type ACPConfiguration} from './configuration.ts'
 import {ACPResource} from './resource.ts'
 import {address} from '../../machine/memory/value.ts'
 
 export class ACPComponent extends Component<ComponentContribution> {
-  static readonly package: ComponentPackage = {id: 'acp', revision: '9', dependencies: ['computer'], capabilities: ['{id}.prompt', '{id}.session', '{id}.sessions'],
-    presentation: {name: 'ACP harness', description: 'Use an explicitly reviewed local harness and its native profile through Berry conversations.',
-      publisher: 'Berry', version: '1', family: 'harness'}, configuration: acpConfiguration}
+  static readonly package: ComponentPackage = componentDescriptor(new URL("./package.yaml", import.meta.url))
   readonly #sessions: boolean
   readonly #computer: Component<ComponentContribution>
   readonly #configuration: ACPConfiguration
@@ -35,9 +34,5 @@ export class ACPComponent extends Component<ComponentContribution> {
 }
 
 export class ACPV8 extends ACPComponent {
-  static override readonly package: ComponentPackage = {...ACPComponent.package, revision: '8',
-    capabilities: ['{id}.prompt', '{id}.session', '{id}.interact', '{id}.connect', '{id}.operate', '{id}.delegate', '{id}.converse'],
-    configuration: {type: acpConfiguration.type!, oneOf: acpConfiguration.oneOf!,
-      properties: Object.fromEntries(Object.entries(acpConfiguration.properties!).filter(([name]) => name !== 'session')),
-      required: acpConfiguration.required!.filter(name => name !== 'session')}}
+  static override readonly package: ComponentPackage = componentDescriptor(new URL("./releases/v1/package.yaml", import.meta.url))
 }

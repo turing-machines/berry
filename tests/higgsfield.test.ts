@@ -70,7 +70,7 @@ test('Higgsfield website installations coexist with ordinary MCP without grants,
   const reopened = await open()
   assert.deepEqual(reopened.filter(b => ['mcp.gateway', 'first.mcp', 'second.mcp'].includes(b.id)).map(b => ({id: b.id, version: b.version})), original)
   assert.equal((await owner!.channels(machine).find(c => c.name === 'secrets')!.read(signal()) as any).entries.length, 0)
-  assert.equal(HiggsfieldComponent.package.defaults.tools.length, 0)
+  assert.deepEqual((HiggsfieldComponent.package.defaults as {tools: readonly string[]}).tools, [])
 })
 
 test('Higgsfield CLI import decodes the explicit vendor export without accepting endpoint or client overrides', () => {

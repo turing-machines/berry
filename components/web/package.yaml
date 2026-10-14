@@ -3,3 +3,18 @@ name: berry/web
 version: "4"
 component:
   module: ./component.ts#WebComponent
+  descriptor:
+    id: web
+    revision: "5"
+    presentation:
+      name: Berry Web Access
+      description: Public HTTP documents, previews, retained downloads and explicit file uploads.
+      publisher: Berry
+      version: "5"
+      family: web
+    dependencies: []
+    capabilities:
+      - "{id}.fetch"
+      - "{id}.preview"
+      - "{id}.download"
+      - "{id}.upload"

@@ -37,3 +37,10 @@ export interface ComponentType {
   readonly package: ComponentPackage
   new(host: ComponentHost, installation: ComponentRecord, dependencies: ReadonlyMap<string, Component<ComponentContribution>>): Component<ComponentContribution>
 }
+
+// Metadata is available before implementation code. Loading resolves one exact
+// trusted source; ComponentScope continues to own activation and cleanup.
+export type ComponentSource = Readonly<{
+  package: ComponentPackage
+  load(): Promise<ComponentType>
+}>

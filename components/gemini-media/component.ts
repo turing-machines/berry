@@ -1,3 +1,4 @@
+import {componentDescriptor} from "../descriptor.ts"
 import {readFileSync} from 'node:fs'
 import {setTimeout} from 'node:timers/promises'
 import {Component} from '../../machine/component.ts'
@@ -21,11 +22,7 @@ const ref = object({$ref: {type: 'string'}})
 // Existing Component owns its configured access and active calls. These finite
 // Tools need no new resource family, scheduler, job store or model registry.
 export class GeminiMediaComponent extends Component<ComponentContribution> {
-  static readonly package = {id: 'gemini-media', revision: '2', dependencies: [],
-    capabilities: ['{id}.image', '{id}.clip', '{id}.music', '{id}.collect'],
-    credentials: [{path: ['secret'], destination: 'model:{id}', environment: ['GEMINI_API_KEY', 'GOOGLE_API_KEY']}],
-    configuration: {...ModelCredential.configuration, required: ['secret']},
-    presentation: {name: 'Gemini Media', description: 'Finite image, video and music generation with original job recovery and shared Usage accounting.', publisher: 'Berry', version: '2', family: 'model-provider'}}
+  static readonly package = componentDescriptor(new URL("./package.yaml", import.meta.url))
   readonly #credential: ModelCredential
   readonly #lifetime = new AbortController()
   readonly #running = new Set<Promise<unknown>>()

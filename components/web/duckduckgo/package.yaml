@@ -3,3 +3,15 @@ name: berry/duckduckgo
 version: "1"
 component:
   module: ../search-component.ts#DuckDuckGoComponent
+  descriptor:
+    id: duckduckgo
+    revision: "2"
+    dependencies: []
+    capabilities:
+      - "{id}.search"
+    presentation:
+      name: DuckDuckGo HTML Search
+      description: Public HTML search; challenges are reported explicitly.
+      publisher: Berry
+      version: "1"
+      family: search

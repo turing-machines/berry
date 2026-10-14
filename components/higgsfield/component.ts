@@ -1,3 +1,4 @@
+import {componentDescriptor} from "../descriptor.ts"
 import {Component} from '../../machine/component.ts'
 import type {ComponentRecord} from '../../machine/components.ts'
 import type {ComponentHost} from '../host.ts'
@@ -15,16 +16,7 @@ export const higgsfieldWebsite = Object.freeze({resource: 'https://mcp.higgsfiel
 // Higgsfield website access is an OAuth MCP resource, not developer API access.
 // Reuse the existing MCP connection/custody owners with a vendor configuration.
 export class HiggsfieldComponent extends Component<ComponentContribution> {
-  static readonly package = {id: 'higgsfield', revision: '2', dependencies: [], capabilities: ['{id}.mcp'],
-    credentials: [{path: ['authorization'], destination: 'oauth:mcp:{id}', managed: true}],
-    configuration: {type: 'object' as const, properties: {
-      authentication: {type: 'string' as const, enum: ['browser', 'cli'], description: 'browser: sign in through Berry (default). cli: import official CLI credentials in Higgsfield account. Use a distinct credential name when changing methods or accounts.'},
-      authorization: {type: 'string' as const, description: 'Name for the managed OAuth credential in Berry Secrets. Connect your Higgsfield website account in Resource connections.'},
-      tools: {type: 'array' as const, maxItems: 128, items: {type: 'string' as const}, description: 'Provider tools eligible for an explicitly granted agent connection. [] permits discovery only; ["*"] permits all provider tools. Login itself grants no agent access.'},
-    }, required: ['authorization', 'tools'], additionalProperties: false},
-    defaults: {authorization: 'higgsfield-website', tools: []},
-    presentation: {name: 'Higgsfield', description: 'Use your Higgsfield account through browser OAuth or imported CLI credentials, bounded Tool discovery and existing account credits.',
-      publisher: 'Berry', version: '2', family: 'integration'}}
+  static readonly package = componentDescriptor(new URL("./package.yaml", import.meta.url))
   readonly #connections: MCPConnections
   readonly #authorization: ReturnType<typeof mcpAuthorization>
   readonly #clock: Clock
@@ -32,7 +24,7 @@ export class HiggsfieldComponent extends Component<ComponentContribution> {
     super(record.id)
     this.#clock = host.clock
     const configuration = record.selection?.configuration ?? HiggsfieldComponent.package.defaults
-    validateValue(configuration, HiggsfieldComponent.package.configuration)
+    validateValue(configuration, HiggsfieldComponent.package.configuration!)
     const {authorization, tools, authentication = 'browser'} = configuration as {authorization: string; tools: string[]; authentication?: 'browser' | 'cli'}
     if (!authorization.trim() || !host.credentials || !host.secrets) throw new Error('Higgsfield requires managed credential storage')
     const options = {servers: [{id: 'higgsfield', transport: 'http' as const, url: higgsfieldWebsite.resource, tools,

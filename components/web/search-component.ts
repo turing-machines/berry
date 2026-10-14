@@ -1,3 +1,4 @@
+import {componentDescriptor} from "../descriptor.ts"
 import {Component} from '../../machine/component.ts'
 import type {ComponentContribution} from '../contracts.ts'
 import type {ComponentHost} from '../host.ts'
@@ -18,10 +19,7 @@ export abstract class SearchComponent extends Component<ComponentContribution> {
 }
 
 export class SerperComponent extends SearchComponent {
-  static readonly package = {credentials: [{path: ['secret'], destination: 'search:{id}', environment: ['SERPER_API_KEY']}], id: 'serper', revision: '2', dependencies: [], capabilities: ['{id}.search'],
-    presentation: {name: 'Serper Search', description: 'Google search results through the Serper API. Requires your Serper credential.', publisher: 'Berry', version: '1', family: 'search'},
-    configuration: {type: 'object' as const, properties: {secret: {type: 'string' as const,
-      description: 'Credential custody name. Authorize search:<instance ID>, for example search:serper. No other search provider is selected when the credential is missing.'}}, additionalProperties: false}, defaults: {}}
+  static readonly package = componentDescriptor(new URL("./serper/package.yaml", import.meta.url))
   readonly #host: ComponentHost
   readonly #secret: string | undefined
   #resource: SerperSearch | undefined
@@ -29,7 +27,7 @@ export class SerperComponent extends SearchComponent {
   constructor(host: ComponentHost, installation: ComponentRecord) {
     super(installation.id)
     const configuration = installation.selection?.configuration ?? {}
-    validateValue(configuration, SerperComponent.package.configuration)
+    validateValue(configuration, SerperComponent.package.configuration!)
     this.#secret = (configuration as {secret?: string}).secret
     this.#host = host
   }
@@ -45,8 +43,7 @@ export class SerperComponent extends SearchComponent {
 
 // Available for an explicit distribution or installation; never a credential fallback.
 export class DuckDuckGoComponent extends SearchComponent {
-  static readonly package = {id: 'duckduckgo', revision: '2', dependencies: [], capabilities: ['{id}.search'],
-    presentation: {name: 'DuckDuckGo HTML Search', description: 'Public HTML search; challenges are reported explicitly.', publisher: 'Berry', version: '1', family: 'search'}}
+  static readonly package = componentDescriptor(new URL("./duckduckgo/package.yaml", import.meta.url))
   readonly resource: DuckDuckGoSearch
   constructor(host: ComponentHost, installation: ComponentRecord) {
     super(installation.id); void host

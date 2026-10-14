@@ -5,9 +5,9 @@ import {parseYaml} from '../utils/yaml.ts'
 import {Component} from '../machine/component.ts'
 import {readComponentDescriptor} from '../machine/components.ts'
 import {readManifest, type Manifest} from './manifest.ts'
-import type {ComponentType} from '../components/host.ts'
+import type {ComponentSource, ComponentType} from '../components/host.ts'
 import type {ComponentProfile} from '../components/profile.ts'
-import {immutable} from '../machine/memory/value.ts'
+import {address, immutable} from '../machine/memory/value.ts'
 import {readMachineConfig, type HostConfiguration} from './machine-config.ts'
 
 type Published = Readonly<{selector: string; path: string; manifest: Manifest}>
@@ -17,7 +17,7 @@ type Published = Readonly<{selector: string; path: string; manifest: Manifest}>
 // host-module profile and its exact-release trust boundary.
 export class Distribution {
   readonly #published: readonly Published[]
-  readonly #types = new Map<string, ComponentType>()
+  readonly #types = new Map<string, ComponentSource>()
   readonly #profiles: ComponentProfile[] = []
   #opening: Promise<this> | undefined
   constructor(path: string) {
@@ -43,14 +43,19 @@ export class Distribution {
     return this.#opening ??= this.#open()
   }
   async #open(): Promise<this> {
-    const types = new Map<string, ComponentType>(), profiles: ComponentProfile[] = []
+    const types = new Map<string, ComponentSource>(), profiles: ComponentProfile[] = []
     for (const item of this.#published) {
       const component = item.manifest.component
       if (component && 'module' in component) {
-        const Type = await this.#export(item.path, component.module) as ComponentType
-        if (typeof Type !== 'function' || !(Type.prototype instanceof Component)) throw new Error('Published component must extend Component')
-        readComponentDescriptor(Type.package)
-        types.set(item.selector, Type)
+        const descriptor = readComponentDescriptor(component.descriptor)
+        let loading: Promise<ComponentType> | undefined
+        types.set(item.selector, Object.freeze({package: descriptor, load: () => loading ??= (async () => {
+          const Type = await this.#export(item.path, component.module) as ComponentType
+          if (typeof Type !== 'function' || !(Type.prototype instanceof Component)) throw new Error('Published component must extend Component')
+          if (address(readComponentDescriptor(Type.package)) !== address(descriptor))
+            throw new Error('Component implementation differs from its captured package declaration: ' + item.selector)
+          return Type
+        })()}))
       }
       for (const path of component && 'module' in component ? component.profiles ?? [] : []) {
         const Profile = await this.#export(item.path, path) as new() => ComponentProfile
@@ -65,10 +70,10 @@ export class Distribution {
     this.#profiles.push(...profiles)
     return this
   }
-  get types(): readonly ComponentType[] {return [...this.#types.values()]}
+  get types(): readonly ComponentSource[] {return [...this.#types.values()]}
   get profiles(): readonly ComponentProfile[] {return Object.freeze([...this.#profiles])}
   get bundles(): readonly string[] {return this.#published.filter(item => !item.manifest.component).map(item => item.selector)}
-  component(selector: string): ComponentType | undefined {return this.#types.get(selector)}
+  component(selector: string): ComponentSource | undefined {return this.#types.get(selector)}
   manifest(selector: string): string | undefined {
     const entry = this.#published.find(item => item.selector === selector)
     return entry && (!entry.manifest.component || !('module' in entry.manifest.component)) ? entry.path : undefined

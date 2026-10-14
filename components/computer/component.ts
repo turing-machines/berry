@@ -1,3 +1,4 @@
+import {componentDescriptor} from "../descriptor.ts"
 import {Component, type ComponentContext} from '../../machine/component.ts'
 import {ProcessServiceDriver} from './service.ts'
 import type {ComponentContribution, BindingContext} from '../contracts.ts'
@@ -12,10 +13,7 @@ import {address, immutable} from '../../machine/memory/value.ts'
 export const computerNames = ['exec', 'write_stdin', 'create_directory', 'delete', 'list_directory', 'read_text', 'read_media', 'write_text', 'edit_text', 'retain_directory', 'export_directory', 'inspect_directory'].map(operation => '{id}.' + operation)
 
 export class LocalComputerComponent extends Component<ComponentContribution> {
-  static readonly package: ComponentPackage = {secretUses: ['process'], id: 'computer', revision: '3', optionalDependencies: ['docker-process-sandbox-v1'],
-    defaults: {},
-    configuration: {type: 'object' as const, properties: {projectRoots: {type: 'array' as const, maxItems: 32, items: {type: 'string' as const}, description: 'Additional native project directories approved for per-session workspace access.'}}, additionalProperties: false},
-    presentation: {name: 'Berry Local Computer', description: 'Local command execution, persistent terminals and workspace access.', publisher: 'Berry', version: '2', family: 'computer'}, dependencies: [], capabilities: computerNames}
+  static readonly package: ComponentPackage = componentDescriptor(new URL("./package.yaml", import.meta.url))
   readonly #host: ComponentHost
   readonly #sandbox: Component<ComponentContribution> | undefined
   readonly #requiredSandbox: ReturnType<typeof sandboxConfiguration> | undefined
@@ -53,7 +51,5 @@ export class LocalComputerComponent extends Component<ComponentContribution> {
 
 // A shipped release remains selectable by its exact captured descriptor.
 export class LocalComputerV2 extends LocalComputerComponent {
-  static override readonly package: ComponentPackage = {secretUses: ['process'], id: 'computer', revision: '2', optionalDependencies: ['docker-process-sandbox-v1'],
-    presentation: {name: 'Berry Local Computer', description: 'Local command execution, persistent terminals and workspace access.', publisher: 'Berry', version: '2', family: 'computer'}, dependencies: [],
-    capabilities: ['exec', 'write_stdin', 'create_directory', 'delete_path', 'list_directory', 'read_text_file', 'read_media_file', 'write_file', 'edit_file', 'import_directory', 'export_directory']}
+  static override readonly package: ComponentPackage = componentDescriptor(new URL("./releases/v2/package.yaml", import.meta.url))
 }

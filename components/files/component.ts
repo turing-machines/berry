@@ -1,3 +1,4 @@
+import {componentDescriptor} from "../descriptor.ts"
 import {Component} from '../../machine/component.ts'
 import type {ComponentRecord} from '../../machine/components.ts'
 import type {ComponentContribution} from '../contracts.ts'
@@ -8,8 +9,7 @@ import {isObject} from '../../utils/object.ts'
 // An independently selected workspace capability. It adds no process authority,
 // persistent inventory or new storage owner and preserves Computer's package.
 export class FileContentComponent extends Component<ComponentContribution> {
-  static readonly package = {id: 'files', revision: '3', dependencies: [], capabilities: ['{id}.retain', '{id}.read', '{id}.export'],
-    presentation: {name: 'Berry Retained Files', description: 'Retain, read and publish workspace files through scoped Content references.', publisher: 'Berry', version: '3', family: 'files'}}
+  static readonly package = componentDescriptor(new URL("./package.yaml", import.meta.url))
   readonly #host: ComponentHost
   constructor(host: ComponentHost, record: ComponentRecord) {
     super(record.id)

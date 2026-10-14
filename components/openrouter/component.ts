@@ -1,3 +1,4 @@
+import {componentDescriptor} from "../descriptor.ts"
 import {readFileSync} from 'node:fs'
 import {ModelProviderComponent} from '../models/provider.ts'
 import {ModelCredential} from '../models/credential.ts'
@@ -22,8 +23,7 @@ import type {BindingContext} from '../contracts.ts'
 const descriptions = readFileSync(new URL('./models.yaml', import.meta.url), 'utf8')
 
 export class OpenRouterComponent extends ModelProviderComponent {
-  static readonly package = {credentials: [{path: ['secret'], destination: 'model:{id}', environment: ['OPENROUTER_API_KEY']}], id: 'openrouter', revision: '2',
-    presentation: {name: 'OpenRouter Models', description: 'OpenRouter generation and classification connections across model vendors.', publisher: 'Berry', version: '2', family: 'model-provider'}, dependencies: [], capabilities: [], configuration: ModelCredential.configuration, defaults: {}}
+  static readonly package = componentDescriptor(new URL("./package.yaml", import.meta.url))
   readonly #credential: ModelCredential
   readonly #models: ReturnType<typeof readProviderDescriptions>
   readonly #access: BindingContext | undefined

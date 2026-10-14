@@ -1,0 +1,172 @@
+# Runtime loading, activation and interactive readiness
+
+Date: 2026-10-14. Status: implementation in progress; no completed-platform,
+final desktop delivery or latency-SLO claim.
+
+The user requested a foundation-level redesign of loading and initialization,
+using operating systems, Kubernetes, Unreal and other extensible platforms as
+evidence. The requirement covers cold opening, restart, Reset, ordinary use and
+background recovery. Showing a shell or improving one benchmark does not close it.
+
+Baseline main is `3beac89d`; isolated worktree is
+`refactor/runtime-readiness-20261014`. Thirty-three concurrent working paths were
+unchanged by the preceding Reset integration. Actual installed and running
+desktop is `d75b530f7d71ad9ad1f0e3aa49f956a09a3d2c94fe2b55440a4f8ad7b8a252f2`,
+built from the retained delivery lineage at `c05dbb51`, not this new source.
+That installation preserves all 1,684 values, revision 29656, generation 28999,
+five preparations, original instances/continuations, settings, custody and Usage.
+New source changes below are not yet installed.
+
+## Primary-source comparison
+
+The inspected [platform alignment](PLATFORM_ALIGNMENT.md),
+[terminology](TERMINOLOGY.md), [structure](STRUCTURE.md),
+[assembly](ASSEMBLY.md) and the existing
+[resource migration sequence](CAPABILITY_COMPOSITION.md#resource-migration-order)
+govern Berry ownership. The following transfers are design inferences, not claims
+that Berry implements those platforms or their enforcement boundaries.
+
+| Primary evidence | Relevant mechanism | Berry inference and limit |
+| --- | --- | --- |
+| [systemd v256 socket units](https://raw.githubusercontent.com/systemd/systemd/v256/man/systemd.socket.xml), [unit ordering](https://raw.githubusercontent.com/systemd/systemd/v256/man/systemd.unit.xml) | Socket activation supports demand-driven and parallel service starts. Ordering and requirement dependencies differ. | Expose the necessary endpoint before unrelated facilities finish. Retain actual dependency edges and cleanup ownership; no second generic supervisor. |
+| [Windows driver startup](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/improving-system-startup-performance), [application startup](https://learn.microsoft.com/en-us/windows/apps/develop/performance/app-startup-performance) | Defer unnecessary startup work, overlap required initialization, minimize modules in the critical path and load data progressively. | Classify work by the user journey it serves. A global all-components barrier is not justified by a declaration that those components are installed. |
+| [Apple launch optimization](https://developer.apple.com/documentation/xcode/reducing-your-app-s-launch-time), [responsiveness](https://developer.apple.com/documentation/xcode/improving-app-responsiveness) | Keep expensive initialization off the launch path and non-UI work off the main thread. Joining background work from the main thread negates concurrency. | A Promise or `async` keyword does not remove CPU work or an application-wide readiness dependency. Measure actual event-loop and interaction latency. |
+| [Kubernetes controllers](https://kubernetes.io/docs/concepts/architecture/controller/), [startup/readiness/liveness](https://kubernetes.io/docs/concepts/workloads/pods/probes/) | Desired and observed state differ; controllers own particular transitions. Readiness, startup and process health have different purposes. | Project configured membership immediately; track actual activation separately. Capability readiness gates the operation that needs it. Do not restart the whole UI because one supplier is pending. |
+| [Unreal asynchronous asset loading](https://dev.epicgames.com/documentation/en-us/unreal-engine/asynchronous-asset-loading-in-unreal-engine) | Hard references can load a whole asset graph. Metadata and soft references permit inspection before loading; asynchronous loading retains dependencies until completion. | Package descriptions must not import every implementation. Load selected implementation code explicitly, then publish validated contributions under its existing scope. No new universal asset/resource manager. |
+| [VS Code activation](https://code.visualstudio.com/api/references/activation-events), [extension host](https://code.visualstudio.com/api/advanced-topics/extension-host) | Activate for a relevant command/view/language; separate extension execution from UI work; avoid unconditional startup activation. | Declarative metadata, selected code, live acquisition and first use are separate boundaries. Dormant components must not spend startup CPU or start processes. |
+| [Node worker threads](https://nodejs.org/api/worker_threads.html) | Workers address CPU-heavy JavaScript; asynchronous I/O has a different implementation boundary. | Keep the existing storage/code workers. Move measured CPU work only at its owner with bounded transfers and cancellation; wrapping it in an async function is insufficient. |
+
+## Required ownership and loading law
+
+Keep one authoritative owner per fact: History/State for accepted data,
+Installations for preparation, ComponentManager for selection, ComponentScope
+for activation, Services/Schedules for ongoing intent and occurrences, and the
+existing client for navigation/drafts/feed. Loading does not grant authority.
+
+Three paths are required, chosen by demonstrated dependency:
+
+1. **Required before the particular action:** exact machine/generation and
+   destination checks, authentication, durable acceptance before effects and
+   the actual dependencies of an invoked operation. These waits remain bounded
+   and cancellable; they do not freeze rendering or unrelated observations.
+2. **Background:** independent activation, original-operation recovery, catalog
+   refresh, optional services and bounded reclamation. The original owner joins
+   work, records failure, rejects late publication into a changed lifetime and
+   preserves uncertainty. Background never means detached or silently retried.
+3. **On demand:** implementation modules, resource use and expensive views that
+   are not needed for the current journey. Concurrent consumers share one
+   acquisition under the existing owner. Inspection neither activates nor runs.
+
+Chat history, navigation, selection and drafting must remain available while
+unrelated capabilities load or fail. A preparation being loaded is distinct
+from a permanently unavailable exact binding. Accepted Targets/grants are never
+replaced by same-name placeholders. Earlier messages, publications, attachments,
+UI mounts and drafts cannot disappear during readiness changes.
+
+## Confirmed causes and ordered implementation gates
+
+1. **Metadata imports code.** `Distribution.open` imported all 32 component
+   implementations at module initialization, including unselected components.
+   A fresh Linux process observed 1,170 distinct module load URLs and 602 ms for
+   distribution import. The installed desktop also spent about two seconds
+   between backend launch and its first runtime log; that interval is broader
+   than the isolated import measurement and is not attributed entirely to it.
+   Move the exact declaration to the owning package manifest, load code only
+   when constructing a selected implementation, and reject declaration drift.
+   Remove static declaration copies and eager profile implementation imports.
+2. **Observation waits for activation.** `compose` restores History, State,
+   Installations and Control before component binding, but `openAssembly` does
+   not expose that restored owner until all binding/preparation completes.
+   Desktop consequently publishes its HTTP connection only after those tasks.
+   Separate restored read access, foundational account/UI channels and actual
+   work readiness. Keep one Machine/History writer and one server lifecycle.
+3. **Independent work shares global waits.** Component activation and
+   `Installations.bind` still collect a global result. Prepare and publish exact
+   independent entries under their owners; await only their actual dependency
+   closures. Keep deterministic conflict checks, authority and cancellation.
+4. **CPU work can delay observations.** Profiles show JSON validation/ownership
+   and History reconstruction consume runtime CPU. Identify long tasks after
+   gates 1–3, then remove redundant work or use existing bounded worker ownership.
+   Do not weaken content validation or retain another configuration database.
+5. **Client and shell readiness are coupled.** Desktop `ensure` resolves only
+   on full runtime readiness; account authentication then creates the client.
+   Chat display/drafts must hydrate once from the restored owner while relevant
+   send/actions report their own preparation state. Remove full-screen/remount
+   transitions caused solely by optional background initialization.
+6. **Release the entire journey.** Qualify source, actual rebuilt distribution,
+   installed predecessor compatibility and running artifact separately. Repeat
+   cold open, Reset and slow/failed component scenarios on the final source.
+   Preserve concurrent delivered UI/runtime fixes and all user state.
+
+These are scoped loading gates at the existing owners. They do not create a
+competing resource migration sequence or authorize uncertain effect replay.
+
+## Coverage ledger
+
+The full alignment coverage matrix is accounted for below. Inspection is not
+qualification. Remaining rows are explicit work, not a platform pass.
+
+| Alignment area | Inspected loading boundary / current finding | Remaining evidence |
+| --- | --- | --- |
+| Machine foundation | `compose`, Machine, Control restoration; one restored owner exists before binding | Early read publication and cancellation |
+| Control/Tools | Exact Target lookups and Host driving inspected | Pending dependency versus missing binding; no premature dispatch |
+| History/Store | Previous atomic Reset/direct page loading is installed | Slow storage and background CPU contention without duplicate writers |
+| Named State | Selection/CAS remains authoritative | Configuration changes during asynchronous acquisition |
+| Content/Memory | Physical page reuse and bounded loading inspected | Cache eviction and unchanged logical closure under staged loading |
+| Packages/manifests/build | Eager distribution graph confirmed; declarative extraction implemented | Drift refusal, package building and final packaging |
+| Software preparation | `Installations.open/bind` separates metadata internally but waits globally | Independent preparation publication and original captures |
+| Component configuration | Existing saved selection and dependency plan retained | Removed/disabled components never imported or activated |
+| Component activation | Existing scope/coalescing/cleanup and ordered admission inspected | Close/Reset during blocked module load and native acquisition |
+| Resources/catalogs | Contribution publication follows activation | Slow supplier cannot hide unrelated metadata or chat |
+| Devices | Audio implementation imported on startup; native opens are selected-owner work | Inert discovery, first use, cancellation and absent device |
+| Models | Provider SDKs imported eagerly through distribution; profile binding can defer imports | Available model independent of another pending provider |
+| Context/language | Loader is supplied above Control | No native work required for retained feed reads; captured context remains exact |
+| Compositions/agents/apps | Agents derive membership/history from accepted preparations | Selected agent and original instance visible before runtime dependencies |
+| Allowance/accounting | Existing Usage owner retained | No dispatch or accounting mutation from inspection/loading |
+| Credentials/custody | Account/Secrets bootstrap precedes other acquisition | Authentication remains real; exact custody preserved during staging |
+| Browser/workspace/sandbox | Concrete implementations remain selected-owner access | Browsing chat never starts browser/process/sandbox use |
+| Processes/services/schedules | Existing intent and cleanup owners retained | Original recovery in background; no duplicated occurrence or replay |
+| Ports/messages | History/Control readers need no live implementation | Input receipt, retained output and lost acknowledgement during readiness |
+| Streams/media | Retained content differs from live resource acquisition | File/media display while corresponding live provider is unavailable |
+| Mail/search/external data | Implementation code can be deferred by selection | No submission/discovery solely for opening chat |
+| Server/HostChannel | Listener currently starts after all binding | Authenticated reads early; action-specific bounded waits; channel lifetime |
+| Presentation/UI | UIHost currently constructed inside late attachment binding | Early retained publication, mount stability, stale action refusal |
+| Shared client/platform shell | Local connection/account/client waits traced | Real packaged history/draft/scroll responsiveness under blocked suppliers |
+| Update/runtime delivery | Actual predecessor d75 and preservation receipt captured | Final combined source/build/install/run identities and compatibility |
+| Reset/account affinity | Atomic retained generation installed | New generation chat before optional activation, unchanged account/custody |
+| Cloud/fleet/commercial | Public account/hosted-assembly boundary only | Shared staged contract qualification; private Cloud internals excluded |
+| Networking/external harness | Component/Port ownership retained; protocol internals not yet audited here | Observation without harness launch; original remote work identity |
+| Diagnostics/observability | Correlated phase logs and profiler evidence retained | First frame/chat/work milestones and bounded dependency waits |
+| Evaluation/build tooling | Existing workload owner, frozen qualification and desktop delivery retained | Negative controls plus actual final Windows journeys and timings |
+
+Protected `berry/`, vendor/generated code and private Cloud implementation are
+not rewrite destinations. Their runtime dependency exclusion remains enforced.
+The lifecycle paths used by the current platform are the refactor scope.
+Alignment A01–A04/A21/A26/A28 govern decomposition; A05–A10/A19/A22–A25/A29–A31
+govern identity/authority/preservation; A11–A18/A20 govern acceptance and bounded
+effects; A32 governs the final claim. All remain release obligations.
+
+## Evidence and completion requirements
+
+Task evidence is under `artifacts/runtime-readiness-2026-10-14/`.
+Initial metadata refactor observes 202 module URLs / 162 ms in a fresh Linux
+process, versus 1,170 / 602 ms. Every one of the 32 original descriptor values
+is unchanged. These individual measurements are not percentiles, a cold desktop
+benchmark or completed UX acceptance.
+
+Required counterexamples include: blocked/unavailable unused implementation;
+one slow selected supplier while reading and scrolling original chat; unrelated
+ready agent invocation; cancellation/Reset during initialization; stale completion
+after replacement; changed descriptor/Target/grant; lost input acknowledgement;
+missing native device; original service recovery without replay; retained UI and
+attachment access without a live provider; shutdown joining exact owned work.
+
+Record launch-to-frame, restored-identity-to-first-chat, action acceptance and
+required-capability wait separately. Measure cold and warm launches, 0/100
+messages, the observed configured setup, and foreground interaction during
+background loading. Inspect frame/long-task and API latency distributions, not
+only averages. No final numerical SLO is claimed before those workloads are run.
+Completion requires removal of the eager/global legacy paths, passing relevant
+failure and preservation witnesses, final desktop rebuild/delivery and verification
+of the running artifact. This document and the first loading gate do not close
+the user's goal.

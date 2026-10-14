@@ -42,7 +42,7 @@ import {ComponentModule, type ComponentConstructor} from '../components/module.t
 import {PackageComponent, readComponentPackage} from '../components/package.ts'
 import type {ComponentProfile} from '../components/profile.ts'
 import type {Services} from '../machine/services.ts'
-import type {ComponentHost, ComponentType} from '../components/host.ts'
+import type {ComponentHost, ComponentSource, ComponentType} from '../components/host.ts'
 import {openCloudAccount, initializeAccountModels} from './cloud-account.ts'
 import type {HostedAccount} from '@berry/cloud-client/machines'
 import type {InstalledComponentView} from '../machine/ui/components.ts'
@@ -229,13 +229,13 @@ export class HostComponents implements MachineComponents {
   #workspace: Workspace | undefined
   #code: JavaScript | undefined
   #context: ComponentHost | undefined
-  readonly #types: readonly ComponentType[]
+  readonly #types: readonly ComponentSource[]
   readonly #configuration: HostConfiguration
   #opening: Promise<this> | undefined
   #closing: Promise<void> | undefined
 
   constructor(options?: HostOptions, renderers: readonly UIRenderer[] = [htmlRenderer, a2uiRenderer, mcpAppRenderer, jsonRenderer],
-    configuration: HostConfiguration = {packages: defaultConfiguration.packages}, registrations: readonly ComponentRegistration[] = [], profiles: readonly ComponentProfile[] = distribution.profiles, types: readonly ComponentType[] = [], log = Logger.silent()) {
+    configuration: HostConfiguration = {packages: defaultConfiguration.packages}, registrations: readonly ComponentRegistration[] = [], profiles: readonly ComponentProfile[] = distribution.profiles, types: readonly (ComponentType | ComponentSource)[] = [], log = Logger.silent()) {
     this.#log = log
     this.#configuration = immutable(configuration)
     if (options) {
@@ -249,7 +249,7 @@ export class HostComponents implements MachineComponents {
     this.#extensions = Object.freeze([...registrations])
     this.#profiles = Object.freeze([...profiles])
     if (profiles.some(profile => !profile.id) || new Set(profiles.map(profile => profile.id)).size !== profiles.length) throw new Error('Component profile IDs must be unique')
-    this.#types = Object.freeze([...distribution.types, ...types])
+    this.#types = Object.freeze([...distribution.types, ...types.map(type => 'load' in type ? type : {package: type.package, load: async () => type})])
   }
 
   #scoped(id: string) {return Object.entries(this.#access).filter(([, scope]) => scope.component === id)}
@@ -307,7 +307,8 @@ export class HostComponents implements MachineComponents {
     const entry = plan.get(id)
     if (!entry?.available || !entry.record.selection) throw new Error('Component dependency is unavailable: ' + id)
     const selected = entry.record.selection
-    const Type = implementations.get(id) ?? this.#types.find(type => type.package.id === selected.package.id && type.package.revision === selected.package.revision)
+    const source = this.#types.find(type => type.package.id === selected.package.id && type.package.revision === selected.package.revision)
+    const Type = implementations.get(id) ?? await source?.load()
     if (!Type) throw new Error('Shipped component implementation is unavailable: ' + selected.package.id)
     const dependencies = new Map<string, Component<ComponentContribution>>()
     for (const [role, dependency] of Object.entries(selected.dependencies)) dependencies.set(role, await this.#construct(dependency, plan, instances, machine, grants, implementations, secrets, accountConnection, services))

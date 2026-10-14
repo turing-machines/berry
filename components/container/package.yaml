@@ -5,3 +5,16 @@ component:
   module: ./component.ts#DockerContainerComponent
   profiles:
     - ../model-server/profile.ts#TranscriptionProfile
+  descriptor:
+    secretUses:
+      - container
+    id: container
+    revision: "1"
+    presentation:
+      name: Berry Docker Containers
+      description: Managed containers through the configured Docker daemon.
+      publisher: Berry
+      version: "1"
+      family: container
+    dependencies: []
+    capabilities: []

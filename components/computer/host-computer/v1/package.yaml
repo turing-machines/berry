@@ -3,3 +3,40 @@ name: berry/host-computer
 version: "1"
 component:
   module: ../../host-component.ts#HostComputerV1
+  descriptor:
+    id: host-computer
+    revision: "1"
+    dependencies: []
+    contracts:
+      - computer
+    capabilities: []
+    configuration:
+      type: object
+      properties:
+        endpoint:
+          type: object
+          properties:
+            kind:
+              enum:
+                - wsl
+                - windows
+            distribution:
+              type: string
+            principal:
+              type: string
+          required:
+            - kind
+            - principal
+          additionalProperties: false
+        workspace:
+          type: string
+      required:
+        - endpoint
+        - workspace
+      additionalProperties: false
+    presentation:
+      name: Host environment
+      description: Durable process access in an explicitly selected Windows or WSL environment.
+      publisher: Berry
+      version: "1"
+      family: computer

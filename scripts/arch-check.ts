@@ -73,7 +73,7 @@ function allowed(from: string, to: string): boolean {
   if (from.startsWith('utils/')) return pureUtilities.has(to) || from === 'utils/yaml.ts' && to === 'yaml'
     || from === 'utils/json-path.ts' && to === 'jsonpath-rfc9535/parser'
   if (to.startsWith('utils/')) return pureUtilities.has(to)
-    || to === 'utils/yaml.ts' && (from.startsWith('native/') || from.startsWith('composition/') || from === 'components/models/descriptions.ts' || from === 'components/gemini-media/provider.mjs')
+    || to === 'utils/yaml.ts' && (from.startsWith('native/') || from.startsWith('composition/') || from === 'components/descriptor.ts' || from === 'components/models/descriptions.ts' || from === 'components/gemini-media/provider.mjs')
     || to === 'utils/json-path.ts' && (from.startsWith('native/') || ['composition/execution-data.ts', 'composition/machine-description.ts'].includes(from))
   if (from.startsWith('clients/shared/')) return to.startsWith('clients/shared/') || ['eventsource-parser', 'server/protocol.ts', 'server/observations.ts', 'machine/memory/value.ts'].includes(to)
     || from === 'clients/shared/connection.ts' && to === '@berry/cloud-client/machines'
@@ -121,7 +121,7 @@ function allowed(from: string, to: string): boolean {
   if (from.startsWith('components/') && ['components/mcp/connections.ts', 'components/mcp/authorization.ts'].includes(to)) return true
   if (from.startsWith('components/')) return to.startsWith('node:') || to.startsWith('adapters/') || to.startsWith('server/')
     || to.startsWith('components/' + from.split('/')[1] + '/')
-    || ['components/contracts.ts', 'components/host.ts', 'components/profile.ts', 'components/models/provider.ts', 'components/models/credential.ts', 'components/models/descriptions.ts'].includes(to)
+    || ['components/contracts.ts', 'components/host.ts', 'components/descriptor.ts', 'components/profile.ts', 'components/models/provider.ts', 'components/models/credential.ts', 'components/models/descriptions.ts'].includes(to)
     || from === 'components/host.ts' && to === 'components/sandbox/contract.ts'
     || from.startsWith('components/openrouter/') && ['components/anthropic/dialect.ts', 'components/anthropic/output.ts'].includes(to)
     || from.startsWith('components/openrouter/') && ['openai', '@typesafe-ai/sdk'].includes(to)

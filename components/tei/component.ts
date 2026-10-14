@@ -1,3 +1,4 @@
+import {componentDescriptor} from "../descriptor.ts"
 import {ModelProviderComponent} from '../models/provider.ts'
 import {ModelCredential} from '../models/credential.ts'
 import type {ComponentRecord} from '../../machine/components.ts'
@@ -5,13 +6,11 @@ import type {ComponentHost} from '../host.ts'
 import type {ModelDescriptor} from '../../machine/models/descriptor.ts'
 import type {Clock} from '../../machine/control/clock.ts'
 import {address} from '../../machine/memory/value.ts'
-import {readTEIConfiguration, teiConfiguration, teiDescriptor} from './configuration.ts'
+import {readTEIConfiguration, teiDescriptor} from './configuration.ts'
 import {TEIEmbeddingResource} from './resource.ts'
 
 export class TEIComponent extends ModelProviderComponent {
-  static readonly package = {id: 'tei', revision: '1', credentials: [{path: ['secret'], destination: 'model:{id}'}],
-    presentation: {name: 'Hugging Face TEI', description: 'Finite embeddings from an independently managed Text Embeddings Inference server, with an explicit model and vector-space declaration.',
-      publisher: 'Berry', version: '1', family: 'model-provider'}, dependencies: [], capabilities: [], configuration: teiConfiguration}
+  static readonly package = componentDescriptor(new URL("./package.yaml", import.meta.url))
   readonly #configuration
   readonly #credential: ModelCredential
   readonly #lifetime = new AbortController()

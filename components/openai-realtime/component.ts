@@ -1,3 +1,4 @@
+import {componentDescriptor} from "../descriptor.ts"
 import {readFileSync} from 'node:fs'
 import {readProviderDescriptions} from '../models/descriptions.ts'
 import {ModelProviderComponent} from '../models/provider.ts'
@@ -17,9 +18,7 @@ export function realtimeDescriptor(provider: string): SessionDescriptor {
 }
 
 export class OpenAIRealtimeComponent extends ModelProviderComponent {
-  static readonly package = {credentials: [{path: ['secret'], destination: 'model:{id}', environment: ['OPENAI_API_KEY']}],
-    id: 'openai-realtime', revision: '1', presentation: {name: 'OpenAI Realtime', description: 'Bounded model sessions with explicitly admitted text responses.',
-      publisher: 'Berry', version: '1', family: 'model-provider'}, dependencies: [], capabilities: [], configuration: ModelCredential.configuration, defaults: {}}
+  static readonly package = componentDescriptor(new URL("./package.yaml", import.meta.url))
   readonly #credential: ModelCredential
   constructor(host?: ComponentHost, installation?: ComponentRecord) {
     super(installation?.id ?? OpenAIRealtimeComponent.package.id)

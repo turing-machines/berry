@@ -1,7 +1,5 @@
 import type {ComponentProfile, ProfileCapability} from '../profile.ts'
 import {hasKeys, isObject} from '../../utils/object.ts'
-import {ModelServerClient} from './client.ts'
-import {ModelServerTranscription} from './transcription.ts'
 import type {Json} from '../../machine/memory/value.ts'
 import type {SecretResolver} from '../../machine/secrets.ts'
 import {serviceURL} from '../../adapters/http/service-url.ts'
@@ -28,6 +26,7 @@ export class TranscriptionProfile implements ComponentProfile {
       throw new Error('Inference connection requires {url, secret}; secret is a custody reference')
     const url = serviceURL(connection.url)
     const credential = await secrets.use(connection.secret, new URL(url).origin)
+    const [{ModelServerClient}, {ModelServerTranscription}] = await Promise.all([import('./client.ts'), import('./transcription.ts')])
     const operation = new ModelServerTranscription(scope.component, scope.id,
       new ModelServerClient({url, secret: connection.secret}, secrets, credential.version), selected.model, selected.revision,
       {scope: scope.identity, ready})

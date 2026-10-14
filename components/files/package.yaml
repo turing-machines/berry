@@ -3,3 +3,17 @@ name: berry/retained-files
 version: "2"
 component:
   module: ./component.ts#FileContentComponent
+  descriptor:
+    id: files
+    revision: "3"
+    dependencies: []
+    capabilities:
+      - "{id}.retain"
+      - "{id}.read"
+      - "{id}.export"
+    presentation:
+      name: Berry Retained Files
+      description: Retain, read and publish workspace files through scoped Content references.
+      publisher: Berry
+      version: "3"
+      family: files

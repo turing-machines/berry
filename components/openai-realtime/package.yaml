@@ -3,3 +3,29 @@ name: berry/openai-realtime
 version: "1"
 component:
   module: ./component.ts#OpenAIRealtimeComponent
+  descriptor:
+    credentials:
+      - path:
+          - secret
+        destination: model:{id}
+        environment:
+          - OPENAI_API_KEY
+    id: openai-realtime
+    revision: "1"
+    presentation:
+      name: OpenAI Realtime
+      description: Bounded model sessions with explicitly admitted text responses.
+      publisher: Berry
+      version: "1"
+      family: model-provider
+    dependencies: []
+    capabilities: []
+    configuration:
+      type: object
+      properties:
+        secret:
+          type: string
+          description: Stored credential name. Authorize the destination model:<instance ID>. A selected credential is
+            authoritative; missing access never switches to another account.
+      additionalProperties: false
+    defaults: {}

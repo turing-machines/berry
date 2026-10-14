@@ -3,3 +3,30 @@ name: berry/gemini-live
 version: "1"
 component:
   module: ./component.ts#GeminiLiveComponent
+  descriptor:
+    credentials:
+      - path:
+          - secret
+        destination: model:{id}
+        environment:
+          - GEMINI_API_KEY
+          - GOOGLE_API_KEY
+    id: gemini-live
+    revision: "6"
+    presentation:
+      name: Gemini Live
+      description: Retained speech, bounded continuous audio, provider voice activity and declared function calls.
+      publisher: Berry
+      version: "5"
+      family: model-provider
+    dependencies: []
+    capabilities: []
+    configuration:
+      type: object
+      properties:
+        secret:
+          type: string
+          description: Stored credential name. Authorize the destination model:<instance ID>. A selected credential is
+            authoritative; missing access never switches to another account.
+      additionalProperties: false
+    defaults: {}

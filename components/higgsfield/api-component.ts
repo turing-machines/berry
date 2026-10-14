@@ -1,3 +1,4 @@
+import {componentDescriptor} from "../descriptor.ts"
 import {readFileSync} from 'node:fs'
 import {ModelProviderComponent} from '../models/provider.ts'
 import {ModelCredential} from '../models/credential.ts'
@@ -12,11 +13,7 @@ import {HiggsfieldMedia, implementation} from './media.ts'
 
 const descriptions = readFileSync(new URL('./models.yaml', import.meta.url), 'utf8')
 export class HiggsfieldAPIComponent extends ModelProviderComponent {
-  static readonly package = {id: 'higgsfield-api', revision: '1', dependencies: [], capabilities: [],
-    credentials: [{path: ['secret'], destination: 'model:{id}', environment: ['HF_CREDENTIALS']}],
-    configuration: {...ModelCredential.configuration, required: ['secret']},
-    presentation: {name: 'Higgsfield API', description: 'Official SDK access to a separately funded Higgsfield developer account. API credits are admitted by Higgsfield, independently of website credits and Berry quota.',
-      publisher: 'Berry', version: '1', family: 'model-provider'}}
+  static readonly package = componentDescriptor(new URL("./higgsfield-api/package.yaml", import.meta.url))
   readonly #credential: ModelCredential
   readonly #models: ReturnType<typeof readProviderDescriptions>
   readonly #context: BindingContext | undefined
