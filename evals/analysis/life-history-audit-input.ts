@@ -5,6 +5,7 @@ import {join, resolve} from 'node:path'
 import {guardWorkload} from '../../scripts/workload.ts'
 import {largeLifeHistory, largeLifeHistoryVersion, largeLifeCases} from '../fixtures/life-history-large.ts'
 import {lifeHistoryRubrics, lifeHistoryJudgeControls} from '../fixtures/life-history-rubrics.ts'
+import {selectImplicitLifeCases, implicitLifeCaseOrigins} from '../fixtures/life-history-implicit.ts'
 
 // Build judge-only input from sealed, closed evidence. Never rerun Home or insert
 // the evaluator's criteria/answers into its original archive.
@@ -26,7 +27,7 @@ const evidence = (ids: readonly string[]) => ids.map(id => {
   return {id: record.id, at: record.at, text: record.text}
 })
 const samples = result.results.map((row: {id: string; answer: string; prompt: string; allVerified: string[]; pass: boolean}, ordinal: number) => {
-  const item = largeLifeCases.find(item => item.id === row.id)!, criteria = lifeHistoryRubrics[row.id]
+  const item = [...largeLifeCases, ...selectImplicitLifeCases()].find(item => item.id === row.id)!, criteria = lifeHistoryRubrics[implicitLifeCaseOrigins[row.id] ?? row.id]
   assert.ok(item && criteria)
   return {id: 'answer-' + ordinal, kind: 'answer', case: row.id, originalPass: row.pass,
     input: {question: row.prompt, criteria, answer: row.answer, evidence: evidence(row.allVerified)}}

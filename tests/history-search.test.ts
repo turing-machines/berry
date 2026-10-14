@@ -11,6 +11,7 @@ import {reference} from '../machine/memory/reference.ts'
 import type {Binding} from '../machine/control/step.ts'
 import type {Json} from '../machine/memory/value.ts'
 import {setup, limits, TestClock} from './helpers.ts'
+import {TranscriptWriter, appendTranscript} from '../components/acp/transcript.ts'
 
 const source: Binding = {id: 'conversation', version: '1', definition: {name: 'conversation', description: 'Original conversation'},
   port: {input: true, output: true, limits: {messages: 256, bytes: 4 * 1048576, pending: 128}},
@@ -32,6 +33,36 @@ async function capture(machine: Machine, text: string) {
   return reference(await machine.retain({type: 'conversation.transcript', version: 1, source: 'native', capture: text,
     coverage: 'complete', entries: 1, chunks: [chunk]}))
 }
+
+test('unchanged native replays retain projection rows and cursors while original activity changes replace them', async t => {
+  let owner: HistorySource, captures = 0, status: 'in_progress' | 'completed' = 'in_progress'
+  const f = await fixture(new MemoryStore(), () => [owner]); t.after(f.close)
+  const session = reference(await f.machine.retain('same native conversation'))
+  owner = {id: 'any-harness', identity: 'native-profile',
+    list: async () => ({supported: true, complete: true, items: [{session, cwd: '/project'}]}),
+    capture: async () => {
+      const writer = new TranscriptWriter(value => f.machine.retain(value), session, 'capture-' + ++captures)
+      for (const text of ['First orchid decision', 'Second orchid decision', 'Third orchid decision'])
+        await appendTranscript(writer, {sessionUpdate: 'agent_message_chunk', content: {type: 'text', text}})
+      await appendTranscript(writer, {sessionUpdate: 'tool_call', toolCallId: 'original-job', title: 'Inspect project', status})
+      return {transcript: await writer.finish('complete'), coverage: 'complete'}
+    }}
+  await f.search.caughtUp()
+  const first = await f.search.search('orchid', 1, permitted, signal())
+  assert.ok(first.cursor)
+  const rowsVersion = f.machine.state!.version('machine.history-search.rows')
+  f.clock.time += 300001
+  await f.search.caughtUp()
+  assert.equal(captures, 2, 'A timestamp-free source still gets its automatic fresh observation')
+  assert.equal(f.machine.state!.version('machine.history-search.rows'), rowsVersion, 'Capture/report IDs must not rewrite every unchanged original row')
+  const next = await f.search.search(undefined, 1, permitted, signal(), first.cursor!)
+  assert.equal(next.hits.length, 1); assert.notEqual(next.hits[0]!.text, first.hits[0]!.text)
+  status = 'completed'; f.clock.time += 300001
+  await f.search.caughtUp()
+  assert.equal(captures, 3)
+  assert.ok(f.machine.state!.version('machine.history-search.rows') > rowsVersion, 'A real original activity change replaces the source even if public words are unchanged')
+  await assert.rejects(() => f.search.search(undefined, 1, permitted, signal(), first.cursor!), /source changed/)
+})
 
 test('startup and new messages index automatically; idle and restart do not rewrite or reread original messages', async t => {
   const f = await fixture(); t.after(f.close)
