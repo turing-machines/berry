@@ -2,6 +2,7 @@ kind: component
 name: berry/serper
 version: "1"
 component:
+  contributes: {}
   module: ../search-component.ts#SerperComponent
   descriptor:
     credentials:

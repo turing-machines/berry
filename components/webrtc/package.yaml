@@ -2,6 +2,7 @@ kind: component
 name: berry/webrtc-audio
 version: "1"
 component:
+  contributes: {"drivers":["webrtc_*"]}
   module: ./component.ts#WebRTCAudioComponent
   descriptor:
     id: webrtc-audio

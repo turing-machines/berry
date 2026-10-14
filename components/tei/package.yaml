@@ -2,6 +2,7 @@ kind: component
 name: berry/tei
 version: "1"
 component:
+  contributes: {"providers":["{id}"],"models":["{id}-*"]}
   module: ./component.ts#TEIComponent
   descriptor:
     id: tei

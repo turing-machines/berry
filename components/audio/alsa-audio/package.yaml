@@ -2,6 +2,7 @@ kind: component
 name: berry/alsa-audio
 version: "2"
 component:
+  contributes: {}
   module: ../alsa-component.ts#AlsaAudioComponent
   descriptor:
     id: alsa-audio

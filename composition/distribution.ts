@@ -49,7 +49,8 @@ export class Distribution {
       if (component && 'module' in component) {
         const descriptor = readComponentDescriptor(component.descriptor)
         let loading: Promise<ComponentType> | undefined
-        types.set(item.selector, Object.freeze({package: descriptor, load: () => loading ??= (async () => {
+        types.set(item.selector, Object.freeze({package: descriptor,
+          ...(component.contributes ? {contributes: component.contributes} : {}), load: () => loading ??= (async () => {
           const Type = await this.#export(item.path, component.module) as ComponentType
           if (typeof Type !== 'function' || !(Type.prototype instanceof Component)) throw new Error('Published component must extend Component')
           if (address(readComponentDescriptor(Type.package)) !== address(descriptor))

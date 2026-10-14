@@ -2,6 +2,7 @@ kind: component
 name: berry/host-computer
 version: "1"
 component:
+  contributes: {}
   module: ../../host-component.ts#HostComputerV1
   descriptor:
     id: host-computer

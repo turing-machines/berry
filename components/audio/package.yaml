@@ -2,6 +2,7 @@ kind: component
 name: berry/windows-audio
 version: "3"
 component:
+  contributes: {}
   module: ./component.ts#WindowsAudioComponent
   descriptor:
     id: windows-audio

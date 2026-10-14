@@ -497,3 +497,71 @@ capture is `0e1ba9a2cdf17a5ba30e9ac07151cd045edee56585cf5b5d49a7fb8b89d95e7b`.
 Future readiness delivery must preserve that newer combined application. None of
 this turn's source changes is represented by an artifact built/installed by this
 task, and the same Windows completion gates remain open.
+
+## Declared contribution ownership and independent admission
+
+All 33 shipped component manifests now declare possible channel, driver,
+provider, model and environment names in `component.contributes`. This follows
+the declarative contribution mechanism documented by
+[VS Code](https://code.visualstudio.com/api/references/contribution-points),
+adapted to Berry's existing Component/ComponentScope ownership. It is a design
+transfer, not a VS Code compatibility or isolation claim. `components/contracts.ts`
+owns the plain declaration; `components/descriptor.ts` owns its validation and
+bounded namespace matching. No new registry, readiness record or database exists.
+
+The metadata remains separate from the accepted descriptor. Guarded observations
+before and after the change verify all 33 descriptor hashes remain identical;
+every shipped source has a declaration. `contribution-descriptors-before.json`
+and `contribution-descriptors-after.json` retain that evidence. Descriptions,
+configuration, declared callable IDs, revisions and existing Target inputs are
+unchanged. Reading contributions imports no implementation or supplier code.
+
+HostComponents derives admission ordering from actual dependencies and possible
+name overlap. Exact IDs, configured connection scopes and model namespaces share
+the binding namespace. Each role's transient frontier retains the latest promise
+per declared name/prefix; dense conflicts form chains rather than stored pairs
+of every predecessor. Source declarations are captured before asynchronous
+construction and actual supplied roles are checked before name reservation.
+An independent contribution can admit while an earlier peer is blocked. Its
+consumer still waits for its supplier's accepted contribution. A possible name
+collision preserves original deterministic ordering; failure of the first
+claimant permits the next valid one without another Tool effect. Configured
+connection scopes participate in the same exact-name frontier.
+
+The source witnesses cover independent admission, actual dependency ordering,
+both successful and failed first-owner collisions, model-name versus callable
+name overlap, channel namespaces and mutation of a captured declaration. An
+undeclared channel refuses and closes its provisional scope without publishing.
+`contribution-admission-check-3.log` passes both typechecks, the 599-file
+architecture check and 35 selected checks. The subsequent fixture/source cohort
+passes 19 module, provider, capability and read/Reset checks in
+`contribution-admission-check-5.log`; prefix/manifest witnesses pass 17 checks in
+`contribution-admission-check-6.log`. Original failures remain: the first attempt
+put a type/helper outside the permitted root boundary, corrected by using the
+existing contract/descriptor owners; check 4 used a nonexistent test path and
+was refused before checks. Check 7 likewise refused an incorrect test path;
+the corrected final capability/delegation cohort passes both typechecks,
+architecture and 11 checks in `contribution-admission-check-8.log`.
+No architecture waiver or new dependency is added.
+
+Extensions lacking declarations still use their original ordered admission;
+their migration/removal remains required. Component construction, incremental
+binding/model publication into openAssembly and exact native preparation are
+also incomplete: these checks establish contribution admission, not a ready
+agent dispatch while an unrelated real component is blocked. Final resource
+readiness, CPU/native profiling, packaged Windows journeys and delivery remain
+open. No production data, grants, inference or installed desktop was changed by
+this source stage.
+
+Owned implementation `9a005ec5`, combined with main's pooled-host/Fleet and session
+settings work at `fd93b7d0`, passes both typechecks, the 603-file architecture
+check and 28 acquisition, early read/Reset, host-channel ownership and pooled-host
+checks (`contribution-merged-check-1.log`). The original 33 descriptor hashes
+remain the preservation baseline. This is source qualification; no desktop
+artifact was built or installed by this stage.
+
+Main advanced during integration preflight; the ancestry guard refused before
+mutation. The new WebRTC/macOS source is retained in combined `50246937`, which
+passes both typechecks, architecture and 16 native-selection, signed-identity
+and contribution checks (`contribution-merged-check-2.log`). This is controlled
+Linux source evidence, not a physical macOS build or final Windows delivery.

@@ -15,6 +15,16 @@ import type {CallAuthority} from '../machine/invocation-authority.ts'
 import type {ToolDelegation} from '../machine/control/tool.ts'
 import type {Target} from '../machine/control/call.ts'
 
+// Possible ownership is declarative; it supplies no implementation or access.
+// A trailing * reserves a namespace whose exact names come from its supplier.
+export type ComponentContributions = Readonly<{
+  channels?: readonly string[]
+  drivers?: readonly string[]
+  providers?: readonly string[]
+  models?: readonly string[]
+  environment?: readonly string[]
+}>
+
 export interface ComponentContent {
   admit(bytes: Uint8Array): Promise<string>
   retain?(value: Json): Promise<string>

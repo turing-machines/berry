@@ -2,6 +2,7 @@ kind: component
 name: berry/resend
 version: "3"
 component:
+  contributes: {}
   module: ./resend-component.ts#ResendComponent
   descriptor:
     credentials:

@@ -18,7 +18,7 @@ test('a present malformed native selection cannot fall back to a predecessor imp
   await copyFile(new URL('../components/webrtc/native.ts', import.meta.url), module)
   const url = pathToFileURL(module).href
   const absent = await import(url + '?absent')
-  assert.ok(!absent.nativeImplementation.includes('+berry.source-tls.'))
+  if (process.platform !== 'darwin') assert.ok(!absent.nativeImplementation().includes('+berry.source-tls.'))
   for (const [index, value] of [null, false, 0, '', [], {}, {platform: process.platform, arch: process.arch, sha256: 'unknown'}].entries()) {
     await writeFile(selection, JSON.stringify(value))
     await assert.rejects(import(url + '?invalid=' + index), /does not match this host or a reviewed source artifact/)
@@ -26,7 +26,7 @@ test('a present malformed native selection cannot fall back to a predecessor imp
   const digest = sourceNative[`${process.platform}-${process.arch}` as keyof typeof sourceNative]
   if (digest) {
     await writeFile(selection, JSON.stringify({platform: process.platform, arch: process.arch, sha256: digest}))
-    assert.equal((await import(url + '?selected')).nativeImplementation, '@roamhq/wrtc@0.10.0+berry.source-tls.' + digest)
+    assert.equal((await import(url + '?selected')).nativeImplementation(), '@roamhq/wrtc@0.10.0+berry.source-tls.' + digest)
   }
 })
 

@@ -2,7 +2,7 @@
 // slow native callback or incompatible binary cannot unwind the machine host.
 import {createRequire} from 'node:module'
 import {limits, monotonic, type WorkerInput, type WorkerOutput, type Observation} from './protocol.ts'
-import {verifyWebRTCNative} from './native.ts'
+import {nativeImplementation, verifyWebRTCNative} from './native.ts'
 import {gatherIce} from '../../adapters/webrtc/gathering.ts'
 
 // The published addon declarations re-export undeclared browser globals. Keep
@@ -11,6 +11,7 @@ type AudioData = {samples: Int16Array; sampleRate: number; channelCount: number;
 type AudioSink = {stop(): void; ondata: ((data: AudioData) => void) | null}
 type AudioSource = {createTrack(): MediaStreamTrack; onData(data: Omit<AudioData, 'bitsPerSample'>): void}
 verifyWebRTCNative()
+if (process.argv[2] !== nativeImplementation()) throw new Error('The native WebRTC worker does not match its original host identity')
 const rtc: {RTCPeerConnection: typeof RTCPeerConnection; RTCRtpSender: typeof RTCRtpSender;
   nonstandard: {RTCAudioSource: new() => AudioSource; RTCAudioSink: new(track: MediaStreamTrack) => AudioSink}} = createRequire(import.meta.url)('@roamhq/wrtc')
 let peer: RTCPeerConnection | undefined, track: MediaStreamTrack | undefined

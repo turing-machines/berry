@@ -35,12 +35,13 @@ export class WebRTCAudioResource extends RealtimeAudioResource {
       ...(managed ? {account: managed.identity, relayPolicy: managed.profile} : {})})
     super(component, 'audio', identity)
     this.name = 'webrtc_' + address(component).slice(7, 31)
-    this.version = address({implementation: 'berry-webrtc-audio-4', native: nativeImplementation, identity})
+    this.version = address({implementation: 'berry-webrtc-audio-4', native: nativeImplementation(), identity})
     this.#host = host; this.#configuration = immutable(configuration); this.#managed = managed
   }
   async validate(configuration: Json) {
     validateValue(configuration, useSchema)
     if ((configuration as {seconds: number}).seconds > this.#configuration.maxSeconds) throw new ServiceRefusal(`Requested duration exceeds the installed transport limit of ${this.#configuration.maxSeconds} seconds; inspect the component settings before a new open`)
+    verifyWebRTCNative()
   }
   async start(id: string, configuration: Json, signal: AbortSignal): Promise<WebRTCAudioConnection> {
     configuration = immutable(configuration)

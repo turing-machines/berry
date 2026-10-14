@@ -44,6 +44,7 @@ import {PackageComponent, readComponentPackage} from '../components/package.ts'
 import type {ComponentProfile} from '../components/profile.ts'
 import type {Services} from '../machine/services.ts'
 import type {ComponentHost, ComponentSource, ComponentType} from '../components/host.ts'
+import {readContributions, contributionNames, matchesContribution, overlappingContribution} from '../components/descriptor.ts'
 import {openCloudAccount, initializeAccountModels} from './cloud-account.ts'
 import type {HostedAccount} from '@berry/cloud-client/machines'
 import type {InstalledComponentView} from '../machine/ui/components.ts'
@@ -51,7 +52,7 @@ import {readModelInventory, type ModelProvider} from '../machine/models/provider
 import type {ModelCatalog} from '../machine/models/catalog.ts'
 import {isModelOperationResource, type ModelOperationResource, type ModelResourceDescription} from '../machine/models/resource.ts'
 import type {MachineComponents} from './component-bindings.ts'
-import type {BoundComponent, ComponentContribution} from '../components/contracts.ts'
+import type {BoundComponent, ComponentContribution, ComponentContributions} from '../components/contracts.ts'
 import {ComponentAccess} from './component-access.ts'
 import {distribution, defaultConfiguration} from './distribution.ts'
 import type {HostConfiguration} from './machine-config.ts'
@@ -66,7 +67,7 @@ export type HostOptions = Readonly<{workspace: string; environment: Readonly<Rec
   keyProtection?: SecretKeyProtection; sandbox?: SandboxConfiguration; dockerEnvironment?: Readonly<Record<string, string>>;
   access?: ConnectionAccess; credentialEnvironment?: Readonly<Record<string, string>>; credentials?: readonly CredentialImport[]; browserEndpoint?: string}>
 export type ComponentRegistration = Readonly<{targets: readonly string[]; component: Component<ComponentContribution>;
-  revision?: string; steps?: readonly string[]}>
+  revision?: string; steps?: readonly string[]; contributes?: ComponentContributions}>
 
 const uiNames = ["machine.ui.publish", "machine.ui.inspect", "machine.ui.unpublish", "machine.ui.update", "machine.instance.send", "machine.ui.call", "machine.user.request", "machine.user.respond", "machine.user.terminal"]
 const instanceNames = ["machine.instance.read", "machine.instance.state.read", "machine.instance.state.write"]
@@ -249,10 +250,14 @@ export class HostComponents implements MachineComponents {
     }
     this.#renderers = renderers
     this.#access = readConnectionAccess(options?.access ?? {})
-    this.#extensions = Object.freeze([...registrations])
+    this.#extensions = Object.freeze(registrations.map(item => Object.freeze({...item, targets: Object.freeze([...item.targets]),
+      ...(item.steps ? {steps: Object.freeze([...item.steps])} : {}),
+      ...(item.contributes ? {contributes: contributionNames(readContributions(item.contributes), item.component.id)} : {})})))
     this.#profiles = Object.freeze([...profiles])
     if (profiles.some(profile => !profile.id) || new Set(profiles.map(profile => profile.id)).size !== profiles.length) throw new Error('Component profile IDs must be unique')
-    this.#types = Object.freeze([...distribution.types, ...types.map(type => 'load' in type ? type : {package: type.package, load: async () => type})])
+    this.#types = Object.freeze([...distribution.types, ...types].map(type => Object.freeze({package: immutable(type.package),
+      ...('load' in type ? {load: type.load.bind(type)} : {load: async () => type}),
+      ...(type.contributes ? {contributes: readContributions(type.contributes)} : {})})))
   }
 
   #scoped(id: string) {return Object.entries(this.#access).filter(([, scope]) => scope.component === id)}
@@ -512,6 +517,17 @@ export class HostComponents implements MachineComponents {
           if (models.some(resource => !registration.targets.includes(resource.id))) throw new Error('Undeclared component model: ' + registration.component.id)
           const modelNames = [...(value.providers ?? []).flatMap(provider => readModelInventory(provider.describe(), provider.id).models.map(model => model.connection)),
             ...models.map(resource => resource.id)]
+          if (registration.contributes) {
+            const declaration = registration.contributes
+            const roles = {channels: [...value.channels ?? [], ...attached?.value.channels ?? []].map(channel => channel.name),
+              drivers: (value.drivers ?? []).map(driver => driver.name), providers: (value.providers ?? []).map(provider => provider.id),
+              environment: Object.keys(value.environment ?? {})}
+            for (const role of ['channels', 'drivers', 'providers', 'environment'] as const)
+              if (roles[role].some(name => !(declaration[role] ?? []).some(pattern => matchesContribution(pattern, name))))
+                throw new Error('Undeclared component ' + role + ' contribution: ' + registration.component.id)
+            if (modelNames.some(name => ![...registration.targets, ...declaration.models ?? []].some(pattern => matchesContribution(pattern, name))))
+              throw new Error('Undeclared component model connection: ' + registration.component.id)
+          }
           const names = [...declared, ...scoped].map(binding => binding.id).concat(modelNames)
           if (new Set(names).size !== names.length || names.some(name => name.startsWith('machine.') || bindingNames.has(name))) throw new Error('Active capability name is already owned: ' + registration.component.id)
           if (Object.keys(value.environment ?? {}).some(name => environmentNames.has(name))) throw new Error('Active environment value is already owned: ' + registration.component.id)
@@ -536,38 +552,72 @@ export class HostComponents implements MachineComponents {
           catch (cleanup) {failed(registration.component.id, new AggregateError([error, cleanup], 'Component admission failed and cleanup is unconfirmed'))}
         }
       }
-      const registration = (component: Component<ComponentContribution>): ComponentRegistration => ({component, targets: componentCapabilities(plan.get(component.id)!.record.selection!.package, component.id)})
+      const registration = (component: Component<ComponentContribution>): ComponentRegistration => {
+        const pkg = plan.get(component.id)!.record.selection!.package
+        const source = this.#types.find(type => type.package.id === pkg.id && type.package.revision === pkg.revision)
+        return {component, targets: componentCapabilities(pkg, component.id),
+          ...(source?.contributes ? {contributes: contributionNames(source.contributes, component.id)} : {})}
+      }
       const activateAll = async (registrations: readonly ComponentRegistration[]) => {
-        const pending = new Set(registrations.filter(item => !activated.has(item.component.id)).map(item => item.component))
-        const dependents = new Map<Component<ComponentContribution>, Component<ComponentContribution>[]>()
-        const waiting = new Map<Component<ComponentContribution>, number>()
+        const pending = new Map(registrations.filter(item => !activated.has(item.component.id)).map(item => [item.component, item]))
+        const ordered: ComponentRegistration[] = [], visited = new Set<Component<ComponentContribution>>()
+        const visit = (component: Component<ComponentContribution>) => {
+          if (visited.has(component) || !pending.has(component)) return
+          visited.add(component)
+          for (const dependency of component.dependencies) visit(dependency as Component<ComponentContribution>)
+          ordered.push(pending.get(component)!)
+        }
+        for (const component of pending.keys()) visit(component)
+        const admitted = new Map<Component<unknown>, Promise<void>>()
+        const names = new Map<string, Map<string, Promise<void>>>(), prefixes = new Map<string, Map<string, Promise<void>>>()
+        let undeclared: Promise<void> | undefined
         const warm = (component: Component<ComponentContribution>) => {
           // Shared host extensions may supply the same mutable factory inputs.
           // Keep their existing publication boundary; machine-owned instances
           // acquire independently after their dependencies are admitted.
           if (!instances.has(component.id)) return
           if (!available(component.id) || component.dependencies.some(dependency => !available(dependency.id))) return
-          // The existing scope owns and joins acquisition. Admission below
-          // keeps its original order, including deterministic name refusal.
+          // The existing scope owns and joins acquisition. Admission waits only
+          // for declared dependencies and possible name conflicts below.
           void scope.activate(component).catch(() => {})
         }
-        for (const component of pending) {
-          let count = 0
-          for (const dependency of component.dependencies as readonly Component<ComponentContribution>[]) if (pending.has(dependency)) {
-            const children = dependents.get(dependency) ?? []
-            children.push(component); dependents.set(dependency, children); count++
+        for (const component of pending.keys()) if (!component.dependencies.some(dependency => pending.has(dependency as Component<ComponentContribution>))) warm(component)
+        for (const item of ordered) {
+          const declaration = item.contributes
+          const roles = declaration ? {bindings: [...item.targets, ...connectionScopes(item.component.id).map(([id]) => id), ...declaration.models ?? []],
+            channels: declaration.channels ?? [], drivers: declaration.drivers ?? [],
+            providers: declaration.providers ?? [], environment: declaration.environment ?? []} : undefined
+          const dependencies = new Set(item.component.dependencies.map(dependency => admitted.get(dependency)))
+          if (undeclared) dependencies.add(undeclared)
+          if (!roles) {
+            for (const index of [names, prefixes]) for (const slots of index.values()) for (const previous of slots.values()) dependencies.add(previous)
+          } else for (const [role, patterns] of Object.entries(roles)) for (const pattern of patterns) {
+            if (pattern.endsWith('*')) {
+              for (const index of [names, prefixes]) for (const [held, previous] of index.get(role) ?? [])
+                if (overlappingContribution(pattern, held)) dependencies.add(previous)
+            } else {
+              const previous = names.get(role)?.get(pattern)
+              if (previous) dependencies.add(previous)
+              for (const [held, previous] of prefixes.get(role) ?? []) if (matchesContribution(held, pattern)) dependencies.add(previous)
+            }
           }
-          waiting.set(component, count)
-        }
-        for (const component of pending) if (waiting.get(component) === 0) warm(component)
-        for (const item of registrations) {
-          await activate(item)
-          for (const child of dependents.get(item.component) ?? []) {
-            const count = waiting.get(child)! - 1
-            waiting.set(child, count)
-            if (count === 0) warm(child)
+          const opening = Promise.all(dependencies).then(async () => {
+            attachment.signal.throwIfAborted()
+            warm(item.component)
+            await activate(item)
+          })
+          admitted.set(item.component, opening)
+          // Keep only the latest admission for each declared name. Dense name
+          // conflicts form chains, without retaining every predecessor pair.
+          if (!roles) {names.clear(); prefixes.clear(); undeclared = opening}
+          else for (const [role, patterns] of Object.entries(roles)) for (const pattern of patterns) {
+            const index = pattern.endsWith('*') ? prefixes : names, slots = index.get(role) ?? new Map<string, Promise<void>>()
+            slots.set(pattern, opening); index.set(role, slots)
           }
         }
+        const results = await Promise.allSettled(admitted.values())
+        const failed = results.find(result => result.status === 'rejected')
+        if (failed?.status === 'rejected') throw failed.reason
       }
       await activateAll(scope.inspect().map(item => registration(instances.get(item.id)!)))
       await importCredentials(machine.state!, manager, secrets, [...this.#options?.credentials ?? [], ...await credentialCandidates(manager, this.#options?.credentialEnvironment ?? {})])
