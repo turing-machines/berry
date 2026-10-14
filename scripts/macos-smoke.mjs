@@ -53,28 +53,62 @@ try {
     import assert from 'node:assert/strict'
     import {realpathSync} from 'node:fs'
     import {mkdir} from 'node:fs/promises'
+    import {createRequire} from 'node:module'
+    import {setTimeout as delay} from 'node:timers/promises'
     import {Workspace} from ${JSON.stringify(pathToFileURL(join(host, 'adapters/workspace/workspace.ts')).href)}
     import {Pty} from ${JSON.stringify(pathToFileURL(join(host, 'components/computer/pty.ts')).href)}
     import {SystemClock} from ${JSON.stringify(pathToFileURL(join(host, 'adapters/clock/system.ts')).href)}
     import {processBoot} from ${JSON.stringify(pathToFileURL(join(host, 'components/computer/boot.ts')).href)}
     import {nativeImplementation, verifyWebRTCNative} from ${JSON.stringify(pathToFileURL(join(host, 'components/webrtc/native.ts')).href)}
     import {WebRTCAudioConnection} from ${JSON.stringify(pathToFileURL(join(host, 'components/webrtc/connection.ts')).href)}
+    import {gatherIce} from ${JSON.stringify(pathToFileURL(join(host, 'adapters/webrtc/gathering.ts')).href)}
     import {observeMacProcesses} from ${JSON.stringify(pathToFileURL(join(host, 'components/computer/process-observation.ts')).href)}
     const root = ${JSON.stringify(join(directory, 'workspace'))}
     await mkdir(root)
     const workspace = new Workspace(root)
-    const signal = AbortSignal.timeout(10000)
+    const signal = AbortSignal.timeout(30000)
     const created = await workspace.write(root + '/Résumé 🍓.txt', 'Exact Unicode bytes', undefined, signal)
     assert.equal((await workspace.read(root + '/Résumé 🍓.txt', signal)).version, created.version)
     await assert.rejects(workspace.write('../escape', 'Refuse', undefined, signal))
     assert.ok(await processBoot({}))
     verifyWebRTCNative()
-    const media = await WebRTCAudioConnection.open([], false, 5, signal)
-    try {assert.equal(media.read().native, nativeImplementation())}
-    finally {await media.close(); await media.done}
+    const rtc = createRequire(${JSON.stringify(pathToFileURL(join(host, 'package.json')).href)})('@roamhq/wrtc')
+    const peer = new rtc.RTCPeerConnection({iceServers: []})
+    let media
+    let sink, frames = 0, nonzeroSamples = 0
+    peer.ontrack = event => {
+      sink = new rtc.nonstandard.RTCAudioSink(event.track)
+      sink.ondata = frame => {
+        frames++
+        for (const sample of frame.samples) if (Math.abs(sample) > 100) nonzeroSamples++
+      }
+    }
+    const wait = async condition => {
+      while (!condition()) {signal.throwIfAborted(); await delay(10, undefined, {signal})}
+    }
+    try {
+      media = await WebRTCAudioConnection.open([], false, 25, signal)
+      assert.equal(media.read().native, nativeImplementation())
+      await peer.setRemoteDescription(await media.offer())
+      await peer.setLocalDescription(await peer.createAnswer())
+      const answer = await gatherIce(peer, signal, AbortSignal.timeout(7000))
+      await media.answer(answer.sdp)
+      await wait(() => peer.connectionState === 'connected')
+      const samples = new Int16Array(480)
+      for (let frame = 0; frame < 200; frame++) {
+        for (let index = 0; index < samples.length; index++)
+          samples[index] = Math.round(12000 * Math.sin(2 * Math.PI * 440 * (frame * 480 + index) / 48000))
+        await media.writable(media.generation, signal)
+        assert.equal(media.write(samples, media.generation).status, 'accepted')
+        await delay(10, undefined, {signal})
+      }
+      await media.drain(media.generation, signal)
+      await wait(() => frames >= 10 && nonzeroSamples > 4800)
+    } finally {sink?.stop(); peer.close(); if (media) {await media.close(); await media.done}}
     assert.equal(media.read().release, 'confirmed')
     assert.equal(media.read().forced, false)
-    console.log(JSON.stringify({webrtc: media.read(), scope: 'Native synthetic source and peer construction/release; no physical input or network negotiation'}))
+    console.log(JSON.stringify({webrtc: media.read(), frames, nonzeroSamples,
+      scope: 'Synthetic PCM through the signed packaged worker, SDK and local RTP; no physical audio or public relay'}))
     const observed = await observeMacProcesses(${JSON.stringify(join(host, `components/computer/runtime/darwin-${artifact.arch}/process-observation`))})
     assert.equal(observed.get(process.pid), realpathSync(process.execPath))
     const terminal = new Pty({command: process.execPath, args: ['-e', "process.stdout.write('macOS PTY')"], cwd: workspace.root,
@@ -83,9 +117,10 @@ try {
     assert.equal((await terminal.read()).exitCode, 0)
     assert.match((await terminal.read()).screen.lines.join('\\n'), /macOS PTY/)
     await workspace.close()
+    process.stdout.write('Packaged native facilities passed', () => process.exit(0))
   `
   const backend = spawnSync(join(runtime, 'node/bin/node'), ['--input-type=module', '-e', program], {
-    cwd: host, env: {...environment, HOME: profile}, timeout: 30000, encoding: 'utf8', maxBuffer: 65536})
+    cwd: host, env: {...environment, HOME: profile}, timeout: 45000, encoding: 'utf8', maxBuffer: 65536})
   await writeFile(join(directory, 'native.log'), backend.stdout + backend.stderr)
   assert.equal(backend.status, 0, 'Packaged native facilities failed; inspect native.log')
   const audio = spawnSync(join(host, 'components/audio/runtime/avfoundation'), ['self-test'], {
