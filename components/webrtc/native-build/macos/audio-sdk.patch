@@ -1,5 +1,14 @@
 --- a/modules/audio_device/mac/audio_device_mac.cc
 +++ b/modules/audio_device/mac/audio_device_mac.cc
+@@ -10,7 +10,7 @@
+ 
+ #include "modules/audio_device/mac/audio_device_mac.h"
+ 
+-#include <ApplicationServices/ApplicationServices.h>
++#include <CoreGraphics/CGEventSource.h>
+ #include <mach/mach.h>         // mach_task_self()
+ #include <sys/sysctl.h>        // sysctlbyname()
+ 
 @@ -278,7 +278,7 @@
    // main thread to issue notifications.
    AudioObjectPropertyAddress propertyAddress = {

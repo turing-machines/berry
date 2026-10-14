@@ -19,9 +19,9 @@
     "license": "MPL-2.0"
   },
   "macos": {
-    "audioSdkPatchSha256": "05ea56f29f4be2f126a6a88fb5c0b5d0acc93dc772feb02aaa41c5699f8ed68a",
+    "audioSdkPatchSha256": "29168d2c2b1e3fe439e43f334043bc85825bf972c3cb3679c620771acdfe3f6e",
     "audioSdkFiles": {
-      "modules/audio_device/mac/audio_device_mac.cc": "d6fdda5c48589c72586f9ec522de36b3db02994d6b981cbd688f926bb01408da",
+      "modules/audio_device/mac/audio_device_mac.cc": "7d6dddbf8350b9b6171a53027822f230224311cd0f41dd0020a5330d977d9a1e",
       "modules/audio_device/mac/audio_mixer_manager_mac.h": "097af0b19c07260e3e8ba91797e0ac1f37bd6282c70bea23435cb112f0c894b3"
     }
   },
