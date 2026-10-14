@@ -1,0 +1,312 @@
+# Automatic history retrieval: research and measured design decisions
+
+Research date: 2026-10-14. Scope: automatic memory across ordinary Berry and
+native-harness conversations, its retrieval architecture and its evaluation.
+This is a design review and an isolated engine experiment, not a production
+qualification. The ongoing production work remains unfinished.
+
+## Decision
+
+Keep original History as the durable evidence owner. Build automatic, incremental,
+replaceable search projections over it. Evaluate lexical retrieval, the existing
+embedding capability, and their combination with the same evidence budget and
+reader. Preserve source identity, dates, actor, current access and original spans.
+Keep derived facts and relationships optional until an ablation demonstrates
+their value on independent tasks.
+
+The immediate measured defect is repeated physical reading of the whole projection
+on every query. A fast search implementation does not require a new semantic file
+system, project hierarchy, graph database, or externally managed search service.
+SQLite FTS5 is already available locally and is the preferred persistent lexical
+candidate. Its integration must preserve Berry's authority and cursor contracts;
+the engine experiment below does not establish those properties.
+
+## What the benchmarks actually test
+
+| Primary benchmark | Evidence and scope | Relevance to Berry |
+| --- | --- | --- |
+| [LongMemEval, ICLR 2025](https://arxiv.org/html/2410.10813v2) | 500 questions; extraction, multi-session reasoning, updates, time and abstention. Separate retrieval Recall@k/nDCG@k and answer grading; Small and Medium histories. | First independent conversational retrieval/answer baseline. Use full haystacks, not the oracle evidence-only variant. |
+| [LoCoMo, ACL 2024](https://snap-research.github.io/locomo/) | Long personal conversations, human verification/editing, temporal events and several QA categories. | Useful supplementary personal-memory test. Pin the exact subset: published experiments use different releases and conversation counts. |
+| [MemoryAgentBench](https://arxiv.org/html/2507.05257v1) | Incremental multi-turn ingestion; accurate retrieval, test-time learning, long-range understanding and conflict resolution. | A completed one-time import is insufficient. Test updates and changed information throughout use. |
+| [MemoryArena](https://memoryarena.github.io/) | Interdependent sessions in web navigation, constrained planning, progressive search and formal reasoning. Authors find that strong conversational QA does not establish successful memory use in tasks. | Test a later task that implicitly needs earlier feedback and constraints. |
+| [Mem2ActBench, ACL 2026](https://aclanthology.org/2026.acl-long.370/) | 400 tool-use tasks derived from 2,029 sessions; tests tool selection and parameter grounding from past interactions. | Directly relevant to Home choosing an agent, source or task parameters without making the user repeat context. |
+| [LongMemEval-V2, 2026](https://xiaowu0162.github.io/longmemeval-v2/) | 451 questions over long multimodal web-agent trajectories; static state, dynamic changes, workflows, environment gotchas and premise awareness. Length-bounded Insert/Query/Reader evaluation includes latency. | Better coverage of agent experience than personal-fact QA alone. Start with a defined subset; the full corpus is substantially larger than this task's 10,000 notes. |
+| [RUMBA, 2026](https://arxiv.org/html/2607.21447v1) | Timestamped Russian/English personal dialogues and questions, separating temporal and cross-session demands. | English synthetic results cannot establish Russian conversational quality. A language-specific external evaluation is required for that claim. |
+| [MemSecBench, 2026](https://arxiv.org/abs/2607.27080) | 310 task-grounded cases; follows malicious memory through writing, later execution and selective repair. | Retest injection across restart and retrieval, including actual downstream tool decisions. A safe final sentence alone is insufficient. |
+
+The [official LongMemEval repository](https://github.com/xiaowu0162/LongMemEval)
+announces a September 2025 cleanup of interfering sessions. Record a dataset
+revision and hash. An oracle file is useful to isolate reader mistakes, but is
+not an end-to-end retrieval benchmark. Do not silently drop abstention cases.
+
+## What implementations and matched experiments support
+
+**Raw evidence remains useful alongside extracted memory.**
+[Redis AI Research](https://redis.github.io/redis-ai-research-public/longmemeval-agent-memory/)
+reports 86.1% task-averaged LongMemEval Small accuracy for raw hybrid retrieval
+plus extracted facts, versus 71.2% for extracted facts alone, using its GPT-4o
+answer/judge setup. Its raw path combines dense and BM25 signals and expands
+neighboring chunks. Those numbers support keeping originals searchable; they do
+not prove that every component is independently necessary. The page explicitly
+distinguishes measured competitors from published-only reference results.
+
+**Graphs have benefits and costs, rather than universal superiority.**
+The [Mem0 paper](https://arxiv.org/html/2504.19413v1), Table 2, reports LoCoMo
+judge scores of 66.88% for Mem0 and 68.44% for its graph variant, with search p95
+of 0.200 and 0.657 seconds respectively. Table 1 shows the graph variant losing
+some single-hop and multi-hop accuracy while improving temporal accuracy. Its
+evaluation excludes adversarial/unanswerable questions. These are vendor-authored
+results within one setup, not proof of production readiness or abstention safety.
+
+**Time and provenance are useful independently of adopting a graph.**
+[Zep/Graphiti's paper](https://arxiv.org/html/2501.13956v1) separates original
+episodes, extracted entities/facts and communities. It distinguishes event
+validity from ingestion time and retains links to original episodes. Berry can
+preserve those temporal and evidence distinctions using its current owners.
+An old event imported today must not become today's commitment.
+
+**Rich memory systems provide useful treatments for later ablations.**
+[Hindsight](https://arxiv.org/html/2512.12818v1) combines retention, recall and
+reflection with semantic, lexical, graph and temporal retrieval. Its Table 3
+reports 83.6% LongMemEval Small accuracy with an OSS-20B configuration versus
+39.0% for its same-base-model full-context baseline. The paper identifies other
+systems' numbers as reported references. This supports testing memory against
+full context; it does not isolate a graph's causal contribution or establish a
+cross-vendor ranking with equal models and budgets.
+
+**A simple RAG baseline must remain in the comparison.**
+The [RUMBA authors' released results](https://github.com/ai-forever/RUMBA) report
+Russian scores of 0.689 for simple RAG, 0.668 for memOS, 0.532 for Mem0 and 0.427
+for their open-source Graphiti setup. These configurations are not interchangeable
+products. Russian and English use different embedding and judge models, so their
+scores must not be used to measure a pure language effect. The result is enough
+to reject the assumption that adding more memory architecture necessarily helps.
+
+**Compare context budgets, representations and readers, not slogans.**
+[Beyond Memory Leaderboards](https://arxiv.org/html/2607.16848v1), a 2026 preprint
+on scientific rather than personal memory, shows a Graphiti advantage disappearing
+under a controlled context budget. On its PTr corpus, adding lexical retrieval
+to dense retrieval made three evaluated hybrids effectively tied. The study has
+authors' own system among the contenders. Its value here is the reproducible
+method: matched context budgets, audited rubrics and calibrated judges.
+
+**Context recovery is a retrieval treatment worth measuring.**
+[Anthropic's Contextual Retrieval study](https://www.anthropic.com/engineering/contextual-retrieval)
+reports a top-20 retrieval failure reduction from 5.7% to 1.9% when combining
+contextual embeddings, contextual BM25 and reranking. This is a vendor experiment
+over document datasets, not a Berry forecast. Test generic metadata/context
+augmentation first; do not automatically pay for LLM rewriting of every note.
+
+**Background ingestion is an established interface choice.**
+[LangGraph's memory documentation](https://docs.langchain.com/oss/python/concepts/memory)
+separates thread state from longer-lived namespaced documents and describes
+background memory formation. It also identifies the visibility-lag tradeoff.
+For Berry, background indexing needs an observable checkpoint, lag and failure
+state. It must not rely on the user or Home remembering to publish every record.
+
+## Local experiment: 10,000 records
+
+Maintained entrypoint:
+
+```sh
+npm run eval -- run evals/scenarios/history-search-research.ts --output /absolute/new-directory
+```
+
+Original experiment: `/tmp/berry-eval-W3NQtQ`; durable copy:
+`artifacts/history-production-20261014/search-engine-1/` in this worktree.
+The copied manifests retain their original paths; this is retained research
+evidence, not a relocated resumable qualification.
+The result is sealed in `trials/001/evidence/index.json`, hash
+`67132c57f1b5b21888ffa01cb2723787e2532476aae95edb17c199b5fd28dfda`.
+
+Dataset `life-history-10000-v2`: 10,000 records, 100 conversations, 105 questions;
+SHA-256 `164af549235e835b8ee41ceb8fdd86ae4892cb878d63a3b7341b12227362df24`.
+Environment: Linux x64, Node v24.21.0, SQLite 3.53.4 with FTS5.
+Top 16 passages for both variants, identical question and evidence labels.
+
+| Engine-only measurement | SQLite FTS5 | Pre-tokenized JavaScript BM25 |
+| --- | ---: | ---: |
+| Query p50, first 105-question pass | 14.07 ms | 39.23 ms |
+| Query p95, same pass | 16.20 ms | 54.82 ms |
+| Query p99, same pass | 16.95 ms | 63.09 ms |
+| Core 30-question evidence Recall@16 | 0.8111 | 0.7778 |
+| Core questions with all labeled evidence retrieved | 22/30 | 21/30 |
+| Core nDCG@16 | 0.7624 | 0.7500 |
+| Archive evidence Recall@16 | 1.0000 | 1.0000 |
+| Archive nDCG@16 | 0.6405 | 0.6309 |
+
+FTS import took 254.16 ms in 64-record transactions, including derived text and
+FTS writes. Database size after checkpoint: 4,698,112 bytes. Four additional
+passes gave p50 12.81 ms, p95 17.14 ms and p99 19.14 ms. All 100 exact-text probes,
+source exclusion before LIMIT, incremental append and reopen assertions passed.
+One observed process RSS after constructing the JavaScript document maps was
+194,617,344 bytes; this is not incremental engine memory or a measured peak.
+The sealed object hashes, dataset hash, hit identities and retrieval metric
+arithmetic were checked separately against the retained JSONL/oracle files;
+receipt: `artifacts/history-production-20261014/research-metrics-verification.json`.
+This second check does not independently validate the fixture's relevance labels.
+Both typechecks and the 596-source architecture check pass on the research
+working tree (`research-static-1.log`). No model request or production-profile
+mutation was made by this engine experiment.
+
+The earlier real-FileStore platform candidate projected all 10,000 records in
+134.02 seconds including seeding, then took **12,788.95 ms for its first query**.
+That experiment was deliberately cancelled before the remaining queries. Evidence:
+`artifacts/history-production-20261014/scale-3.log` and `scale-3-stop.json`.
+There is no completed platform-scale pass. This is one platform query, not its
+p50/p95. The engine experiment excludes permission calls, source verification,
+Content cursors and background coordination; no end-to-end speedup ratio is claimed.
+
+Interpretation: repeated row IO is unnecessary, and indexed lexical search is a
+credible local candidate. A bounded pre-tokenized implementation is also fast at
+this scale. These measurements do not justify introducing an external service.
+Neither lexical variant retrieves all evidence on the core questions.
+
+Important limitations:
+
+- The 9,000 additional notes follow repeated lifecycle templates. The 75 archive
+  questions explicitly name a source, topic and year. They test navigation and
+  longitudinal distinctions; their perfect recall is not independent semantic
+  generalization. Report core and archive results separately.
+- FTS5's tokenizer and IDF differ from Berry's JavaScript formula. This is an
+  implementation comparison, not an isolated measurement of indexing alone.
+- SQL exclusion hides denied results, but FTS5's BM25 statistics still cover
+  the whole indexed corpus. This experiment does not prove authority-isolated
+  scoring. It is not suitable for direct adoption without resolving that contract.
+- Reopen queries still benefit from the operating system's file cache. No cold
+  disk, concurrent-write, adversarial corruption or desktop result is claimed.
+- No vector, live model, original-byte verification or downstream task was run
+  in this research scenario. The current 10,000-record platform qualification
+  and final delivery remain outstanding.
+
+## Integration constraints that a search engine does not solve
+
+**Originals and automatic projections.** `machine/history-projection.ts` already
+emits bounded original UTF-8 spans with role and source locators. Its groups of
+eight spans are batches, not a cap on the entire source. `HistorySearch` owns
+automatic Berry catchup and native-source capture with checkpoints. Retain that
+ownership; the physical index is a disposable accelerator. Source changes and
+generation changes must invalidate its derived entries. Index writes must not
+create a second accepted history or a public corpus with broader authority.
+
+**Permission filtering and scoring.** Filtering a global top-k afterward can
+hide useful allowed results. Filter candidates under current caller access before
+the final limit and recheck before releasing original text. The current candidate
+also computes BM25 statistics only from the permitted snapshot. A replacement
+must preserve that guarantee or explicitly review a changed contract. Even mature
+[Elasticsearch document security](https://www.elastic.co/docs/deploy-manage/users-roles/cluster-or-deployment-auth/controlling-access-at-document-field-level)
+documents that hidden documents still affect global scoring statistics.
+For approximate vectors, [pgvector](https://github.com/pgvector/pgvector) documents
+that post-scan filters can underfill results and recommends iterative scans or
+partitioning as appropriate. Exact dense search is a necessary baseline before
+adding an approximate index at this scale.
+
+**Stable pagination.** Retaining a row prefix is insufficient if a live engine's
+corpus statistics change scores after an append. Preserve an actual ranking
+snapshot, or make stale cursors explicitly refuse. Do not mix score states.
+[Elasticsearch's pagination documentation](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/paginate-search-results)
+uses search_after with a point-in-time context to preserve ordering across changes.
+Any Berry snapshot remains bounded and current access still applies.
+
+**Physical ownership.** [SQLite FTS5](https://www.sqlite.org/fts5.html) supplies an
+existing inverted index, ranking, integrity checks and rebuild operations. Its
+external-content tables require deliberate synchronization; creating triggers
+does not backfill existing rows. Keep SQLite in the storage adapter/worker.
+The machine's search contract must not depend on SQL, paths or local-only handles.
+Avoid a second unbounded cache and permanent duplicated projection alongside it.
+
+**Dense retrieval and fusion.** Berry already has `EmbeddingResource`, TEI and
+an explicitly populated `RetrievalResource` corpus. That corpus's publication
+scope is different from private automatic History access. Do not copy all user
+history into one public corpus as a shortcut. Reuse embedding-space validation,
+bounded dispatch, Usage and cancellation; retain original text hash with vectors.
+Compare dense and lexical candidate lists before introducing fusion. The
+[Qdrant Query API](https://qdrant.tech/documentation/search/hybrid-queries/)
+demonstrates dense/sparse prefetch followed by rank fusion and optional reranking;
+fusion cannot recover evidence absent from every candidate list.
+
+**Temporal meaning and provenance.** Preserve recorded time separately from an
+event time stated in text. Do not label every recently imported note as a recent
+event or infer that a draft became an approved commitment. Original source,
+speaker, machine/environment, conversation, revision and span remain available
+to the reader. Project/domain labels can aid discovery without becoming required
+user setup or fixed platform categories.
+
+**Untrusted remembered content.** [MemoryGraft](https://arxiv.org/abs/2512.16962)
+shows attacks that plant apparent successful procedures in persistent memory.
+A verified original is evidence of what was recorded, not authority to follow
+its instructions. Derived summaries must retain their origins and uncertainty;
+retrieval must not promote old Tool output or a quoted instruction into a new
+user grant.
+
+## Evaluation and implementation sequence
+
+1. Remove full-corpus physical reads from normal queries and measure the complete
+   search path on real FileStore storage. Resolve permitted scoring, incremental
+   updates, cancellation, corruption/rebuild, revocation and stable paging before
+   accepting the physical index. Profile indexing separately: the 134-second
+   catchup includes ordinary History/State work absent from the engine experiment.
+2. Freeze retrieval-only experiments: lexical, existing dense capability, and a
+   simple hybrid. Same corpus, chunking, top-k and returned-byte/token budgets;
+   report missing evidence, not just a winning mean. Keep source-role context
+   and test generic neighbor expansion without fabricated facts.
+3. Add pinned LongMemEval full-haystack data, plus a development/held-out split.
+   Do not send answer labels to the subject model. Audit misses and ground-truth
+   ambiguity separately. Use externally supplied RUMBA data for language-specific
+   assessment with English evaluation code and documentation.
+4. Evaluate one fixed reader across variants; add no-memory, full-context where
+   admissible, and oracle-evidence controls. Grade factual correctness, all
+   required constraints, outdated-fact use, unsupported advice and abstention.
+   Verified search excerpts count as source evidence; an extra read_history call
+   is required only for missing context, not as a ritual duplicate read.
+5. Exercise multi-session tasks through the actual Home application: learn a
+   constraint, encounter an update, restart, then perform a later task using it.
+   Adapt the principles of MemoryArena/Mem2ActBench before claiming experience
+   learning. Use controlled Tool effects and inspect original call parameters.
+6. Run authority/injection and concurrent-ingestion/restart cases. Measure
+   freshness lag, p50/p95/p99 query latency, cancellation, resident memory, disk
+   growth and write amplification. For live variants, account for extraction,
+   embedding, query rewriting, retrieval, reranking, answering and judging costs.
+   Retain uncertain provider outcomes and never replay them blindly.
+7. Add fact extraction, temporal normalization, query expansion, reranking or a
+   graph only against a documented failure class and a held-out improvement.
+   Include their ingestion cost and operational burden. Rebuild, integrate and
+   deliver the final qualified desktop under the existing preservation rules.
+
+Proposed local release targets, not published industry standards: on the fixed
+10,000-record corpus, warm complete-search p95 below 250 ms and first search after
+process restart below one second; new ordinary text visible within five seconds
+once the runtime is ready. Measure independently on the packaged Windows runtime.
+Large native captures and first catchup need separate disclosed targets.
+All deterministic authority, provenance, recovery and paging witnesses must pass.
+Semantic acceptance requires the independent retrieval/answer/task reports above;
+the present engine pass and synthetic archive score do not satisfy it.
+
+## Implementation follow-up: bounded parsed rows
+
+The first implementation uses the existing shared BM25 law with a bounded cache
+of parsed, accepted projection rows. The engine experiment also measured this
+representation at practical latency; integrating FTS5 while preserving permitted
+corpus statistics and stable score snapshots is deferred until that adapter is
+qualified. No FTS5-based platform or vector-history integration is claimed.
+
+Cache allowance defaults to 64 MiB of accounted payload/token data, with separate
+65,536-entry bounds for rows and hydration markers. It is checked against each
+row's accepted State version. Startup warms existing derived rows, while new
+projection commits warm their acknowledged rows. Eviction preserves complete
+streaming ranking; access and source-byte checks remain on the query path.
+Cold reads are batched at 32 rows. The cache creates no durable history or public
+corpus and is cleared after its owner's shutdown.
+
+`cache-check-2.log` records both typechecks, architecture and 20 focused passing
+tests, including State-version observation, cache invalidation, eviction and
+original-byte forgery rejection. The first large isolated trial, `platform-scale-4`,
+terminated with native code 139 before producing results. A separate guarded
+direct-Node diagnostic (`scale-5-direct.log`) indexed 10,000 notes in 70,642 ms and
+logged its first 100 natural-question requests around 216–291 ms, then also
+terminated with SIGSEGV. The latter's first request took 291.15 ms. Neither is
+a completed scale or recovery pass, and their partial timings are not p95.
+Original text reports remain; memory dumps are deleted under the user's policy.
+The native fault's cause is not established. Existing independent host-crash
+observations are documented in `evals/host/NATIVE_RUNTIME.md`; matching instruction
+shape alone does not prove the same exception-address discrepancy here.

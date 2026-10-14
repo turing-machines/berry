@@ -1,5 +1,5 @@
 {
-  "description": "Automatic history at 1000 fictional original notes across 25 life areas. Scoped mechanics and explicit retrieval-quality observations; live Home is a separately budgeted scenario.",
-  "tests": ["tests/life-history.test.ts", "tests/history-search.test.ts", "tests/history-recall.test.ts"],
+  "description": "Automatic history at 10000 fictional original notes across 100 conversations and 25 life areas. Scoped mechanics and explicit retrieval-quality observations; live Home is a separately budgeted scenario.",
+  "tests": ["tests/life-history.test.ts", "tests/history-search.test.ts", "tests/history-recall.test.ts", "tests/state.test.ts"],
   "cases": [{"scenario": "evals/scenarios/life-history.ts"}]
 }

@@ -5,6 +5,7 @@ import {MemoryStore} from '../adapters/stores/memory.ts'
 import {Machine} from '../machine/machine.ts'
 import {State} from '../machine/history/state.ts'
 import {HistorySearch} from '../machine/history-search.ts'
+import {historySourceKey} from '../machine/history-projection.ts'
 import type {HistorySource} from '../machine/history-source.ts'
 import {reference} from '../machine/memory/reference.ts'
 import type {Binding} from '../machine/control/step.ts'
@@ -16,9 +17,10 @@ const source: Binding = {id: 'conversation', version: '1', definition: {name: 'c
   step: ({state}) => ({state, consume: [], calls: [], wait: true})}
 const permitted = async (source: {history: Record<string, Json>}) => source.history
 const signal = () => AbortSignal.timeout(10000)
-async function fixture(store = new MemoryStore(), sources: () => readonly HistorySource[] = () => []) {
+async function fixture(store = new MemoryStore(), sources: () => readonly HistorySource[] = () => [],
+  options: Readonly<{cacheBytes?: number; cacheEntries?: number}> = {}) {
   const clock = new TestClock(), f = await setup([source], store, clock)
-  const machine = new Machine(f.control, undefined, new State(f.history)), search = new HistorySearch(machine, clock, sources)
+  const machine = new Machine(f.control, undefined, new State(f.history)), search = new HistorySearch(machine, clock, sources, options)
   return {...f, machine, search, close: async () => {await search.close(); await machine.close()}}
 }
 async function eventually(check: () => Promise<boolean>) {
@@ -149,4 +151,87 @@ test('an unreadable native session does not starve the remaining archive', async
   await f.search.caughtUp()
   const result = await f.search.search('tangerine', 4, permitted, signal())
   assert.equal(result.hits.length, 1); assert.equal(result.coverage.complete, false)
+})
+
+test('global ranking crosses the former row boundary; cursor-only paging survives append without repeats', {timeout: 30000}, async t => {
+  const f = await fixture(); t.after(f.close)
+  const instances = await Promise.all(Array.from({length: 5}, () => f.machine.start('conversation', null, [], limits)))
+  const ordered = [...instances].sort((a, b) => historySourceKey('berry', a).localeCompare(historySourceKey('berry', b)))
+  for (const id of instances) for (let index = 0; index < 120; index++) {
+    const text = id === ordered.at(-1) && index === 119 ? 'needle comet original final decision' : 'needle routine background ' + index
+    await f.machine.send(id, {id: 'note-' + index, content: text})
+  }
+  await f.search.caughtUp()
+  const best = await f.search.search('needle comet', 1, permitted, signal())
+  assert.equal(best.coverage.scanned, 600); assert.equal(best.coverage.complete, true)
+  assert.equal(best.hits[0]!.text, 'needle comet original final decision')
+  assert.ok(best.cursor, 'More ranked matches can coexist with complete archive coverage')
+  const first = await f.search.search('needle', 3, permitted, signal())
+  assert.ok(first.cursor)
+  await f.machine.send(ordered[0]!, {id: 'append', content: 'needle comet new current decision'})
+  await f.search.caughtUp()
+  const next = await f.search.search(undefined, 3, permitted, signal(), first.cursor)
+  assert.equal(next.coverage.newer, true); assert.equal(next.coverage.complete, false)
+  assert.equal(next.coverage.scanned, 600, 'Continuation observes its original prefix')
+  const identity = (hit: typeof first.hits[number]) => JSON.stringify(hit.metadata.source)
+  assert.ok(next.hits.every(hit => !first.hits.some(original => identity(original) === identity(hit))))
+  assert.ok(!next.hits.some(hit => hit.text.includes('new current')))
+  await assert.rejects(() => f.search.search('changed', 3, permitted, signal(), first.cursor!), /another query/)
+  await assert.rejects(() => f.search.search(undefined, 3, async source => source.history.execution === ordered[0] ? undefined : source.history, signal(), first.cursor!), /access changed/)
+  const forged = {...await f.machine.value(first.cursor.snapshot.$ref) as Record<string, Json>, generation: f.machine.generation + 1}
+  const forgedReference = reference(await f.machine.retain(forged))
+  await assert.rejects(() => f.search.search(undefined, 3, permitted, signal(), {...first.cursor!, snapshot: forgedReference}), /generation/)
+  const fresh = await f.search.search('new current decision', 1, permitted, signal())
+  assert.equal(fresh.hits[0]!.text, 'needle comet new current decision')
+  assert.equal(fresh.coverage.scanned, 601)
+})
+
+test('cursor cannot continue a replaced or withdrawn native capture', async t => {
+  let f: Awaited<ReturnType<typeof fixture>>, stamp = '1', enabled = true
+  const native: HistorySource = {id: 'acp', identity: 'replaceable', list: async () => ({supported: true, complete: true,
+    items: [{session: reference(await f.machine.retain('native-session')), cwd: '/project', updatedAt: stamp}]}),
+    capture: async () => ({transcript: await capture(f.machine, ('apricot ' + stamp + ' ').repeat(1000)), coverage: 'complete'})}
+  f = await fixture(new MemoryStore(), () => enabled ? [native] : []); t.after(() => f.close())
+  await f.search.caughtUp()
+  const first = await f.search.search('apricot', 1, permitted, signal()); assert.ok(first.cursor)
+  stamp = '2'; f.clock.time += 60001; await f.search.caughtUp()
+  await assert.rejects(() => f.search.search(undefined, 1, permitted, signal(), first.cursor!), /changed or was withdrawn/)
+  const second = await f.search.search('apricot', 1, permitted, signal()); assert.ok(second.cursor)
+  enabled = false
+  await assert.rejects(() => f.search.search(undefined, 1, permitted, signal(), second.cursor!), /changed or was withdrawn/)
+})
+
+test('warm search avoids projection IO, invalidates changed State and still verifies original bytes', async t => {
+  const f = await fixture(); t.after(f.close)
+  const id = await f.machine.start('conversation', null, [], limits)
+  await f.machine.send(id, {id: 'original', content: 'original grapefruit agreement'})
+  await f.search.caughtUp()
+  const state = f.machine.state!, get = state.get.bind(state); let rowReads = 0
+  state.get = async (...args) => {if (args[0] === 'machine.history-search.rows') rowReads++; return get(...args)}
+  assert.equal((await f.search.search('grapefruit', 1, permitted, signal())).hits.length, 1)
+  assert.equal(rowReads, 0, 'Accepted projection writes warm the parsed cache')
+  const key = state.keys('machine.history-search.rows')[0]!, held = await state.get('machine.history-search.rows', key)
+  const row = held.value as any
+  await state.set('machine.history-search.rows', key, held.version, {...row,
+    items: row.items.map((item: any) => ({...item, text: 'forged blackberry agreement'}))})
+  rowReads = 0
+  assert.equal((await f.search.search('grapefruit', 1, permitted, signal())).hits.length, 0)
+  assert.equal(rowReads, 1, 'The cache observes a changed accepted row version')
+  await assert.rejects(() => f.search.search('blackberry', 1, permitted, signal()), /does not match its original/)
+  await f.search.close(); assert.equal(f.search.cache.entries, 0); assert.equal(f.search.cache.bytes, 0)
+})
+
+test('cache eviction and disabled caching preserve full ranking and original-source coverage', async t => {
+  for (const options of [{cacheBytes: 8000, cacheEntries: 2}, {cacheBytes: 0}]) {
+    const f = await fixture(new MemoryStore(), () => [], options); t.after(f.close)
+    const id = await f.machine.start('conversation', null, [], limits)
+    for (const [index, text] of ['needle plum decision', 'needle routine background', 'needle nectarine decision'].entries())
+      await f.machine.send(id, {id: 'record-' + index, content: text})
+    await f.search.caughtUp()
+    const result = await f.search.search('needle plum nectarine', 2, permitted, signal())
+    assert.equal(result.coverage.scanned, 3); assert.equal(result.coverage.complete, true)
+    assert.deepEqual(new Set(result.hits.map(hit => hit.text)), new Set(['needle plum decision', 'needle nectarine decision']))
+    assert.ok(f.search.cache.bytes <= (options.cacheBytes ?? 0))
+    assert.ok(f.search.cache.entries <= (options.cacheEntries ?? 0))
+  }
 })

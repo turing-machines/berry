@@ -1,21 +1,25 @@
 import type {Machine} from './machine.ts'
 import type {Clock} from './control/clock.ts'
 import {address, type Json} from './memory/value.ts'
-import {reference, type Reference} from './memory/reference.ts'
+import {isReference, reference, type Reference} from './memory/reference.ts'
 import type {HistorySource} from './history-source.ts'
 import {historySourceKey, projectHistory, type HistorySpan} from './history-projection.ts'
 import {readHistoryValue} from './history-read.ts'
 import {describeExecution} from './agents.ts'
-import {lexicalScores} from './retrieval.ts'
+import {lexicalDocument, lexicalScore, lexicalTokens} from './retrieval.ts'
+import {isObject} from '../utils/object.ts'
 
 const heads = 'machine.history-search.sources', rows = 'machine.history-search.rows', scans = 'machine.history-search.scans'
 type Source = {kind: 'berry' | 'native'; identity: string; history: Record<string, Json>; title: string; cwd?: string;
   after: number; progress: number; rows: number; epoch: string; complete: boolean; observed: number;
   transcript?: Reference; stamp?: string; seen?: string; error?: string; due?: number}
 type Row = {epoch: string; items: readonly HistorySpan[]}
+type CachedRow = {version: number; value: Row; documents: ReturnType<typeof lexicalDocument>[]; bytes: number}
 type Scan = {epoch: string; cursor?: Reference; items: {session: Reference; cwd: string; title?: string; updatedAt?: string}[];
   next?: Reference; complete: boolean; due: number; error?: string}
-export type HistorySearchCursor = {source: string; row: number; query: string; generation: number; revision: number}
+type Prefix = {key: string; epoch: string; rows: number}
+type Snapshot = {type: 'history-search.snapshot'; machine: string; generation: number; query: string; revision: number; pending: boolean; sources: Prefix[]}
+export type HistorySearchCursor = {snapshot: Reference; after: {score: number; id: string}}
 export type HistorySearchAccess = (source: Readonly<Pick<Source, 'kind' | 'identity' | 'history'>>) => Promise<Record<string, Json> | undefined>
 const rowKey = (source: string, epoch: string, ordinal: number) => source + ':' + epoch.slice(7) + ':' + String(ordinal).padStart(12, '0')
 
@@ -33,8 +37,17 @@ export class HistorySearch {
   readonly #requested = {berry: false, native: false}
   #opened = false
   #failure: string | undefined
-  constructor(machine: Machine, clock: Clock, sources: () => readonly HistorySource[] = () => []) {
+  readonly #cache = new Map<string, CachedRow>()
+  readonly #hydrated = new Map<string, {epoch: string; rows: number}>()
+  readonly #cacheBytes: number
+  readonly #cacheEntries: number
+  #bytes = 0
+  constructor(machine: Machine, clock: Clock, sources: () => readonly HistorySource[] = () => [],
+    options: Readonly<{cacheBytes?: number; cacheEntries?: number}> = {}) {
     this.#machine = machine; this.#clock = clock; this.#sources = sources
+    this.#cacheBytes = options.cacheBytes ?? 64 * 1024 * 1024; this.#cacheEntries = options.cacheEntries ?? 65536
+    if (![this.#cacheBytes, this.#cacheEntries].every(value => Number.isSafeInteger(value) && value >= 0))
+      throw new Error('Invalid history search cache capacity')
   }
   open(): void {
     if (this.#opened || this.#lifetime.signal.aborted) return
@@ -45,12 +58,60 @@ export class HistorySearch {
       while (!this.#lifetime.signal.aborted) {await this.#clock.wait(5000, this.#lifetime.signal); this.#wake()}
     })().catch(() => {})
   }
-  async close(): Promise<void> {this.#opened = false; this.#unwatch?.(); this.#lifetime.abort(); await this.#timer; await Promise.all(Object.values(this.#running))}
+  async close(): Promise<void> {
+    this.#opened = false; this.#unwatch?.(); this.#lifetime.abort(); await this.#timer; await Promise.all(Object.values(this.#running))
+    this.#cache.clear(); this.#hydrated.clear(); this.#bytes = 0
+  }
   async caughtUp(): Promise<void> {
     this.open(); this.#wake()
     while (Object.values(this.#running).some(Boolean)) await Promise.all(Object.values(this.#running))
   }
   get status() {return {automatic: true, running: Object.values(this.#running).some(Boolean), ...(this.#failure ? {error: this.#failure} : {})}}
+  get cache() {return {entries: this.#cache.size, bytes: this.#bytes, capacityBytes: this.#cacheBytes, capacityEntries: this.#cacheEntries}}
+  #remember(key: string, version: number, value: Row): CachedRow {
+    const previous = this.#cache.get(key)
+    if (previous) {this.#cache.delete(key); this.#bytes -= previous.bytes}
+    const documents = value.items.map(item => lexicalDocument(item.text))
+    // Payload/token accounting and a separate entry bound limit resident state.
+    // This is a cache allowance, not a claim about the JavaScript heap size.
+    const bytes = Buffer.byteLength(key) + Buffer.byteLength(JSON.stringify(value)) + 256
+      + documents.reduce((sum, document) => sum + 128 + [...document.counts.keys()].reduce((n, term) => n + Buffer.byteLength(term) + 64, 0), 0)
+    const cached = {version, value, documents, bytes}
+    if (this.#lifetime.signal.aborted || bytes > this.#cacheBytes || this.#cacheEntries === 0) return cached
+    while (this.#bytes + bytes > this.#cacheBytes || this.#cache.size >= this.#cacheEntries) {
+      const [oldKey, old] = this.#cache.entries().next().value!
+      this.#cache.delete(oldKey); this.#bytes -= old.bytes
+    }
+    this.#cache.set(key, cached); this.#bytes += bytes
+    return cached
+  }
+  async #row(key: string, epoch: string): Promise<CachedRow> {
+    const state = this.#machine.state!, version = state.version(rows, key), cached = this.#cache.get(key)
+    if (cached?.version === version) {
+      this.#cache.delete(key); this.#cache.set(key, cached)
+      if (cached.value.epoch !== epoch) throw new Error('Original history projection is unavailable')
+      return cached
+    }
+    const held = await state.get(rows, key), value = held.value as Row | null
+    if (!value || value.epoch !== epoch) throw new Error('Original history projection is unavailable')
+    return this.#remember(key, held.version, value)
+  }
+  async #warm(key: string, source: Source): Promise<void> {
+    if (!this.#cacheBytes || !this.#cacheEntries) return
+    const previous = this.#hydrated.get(key), signal = this.#lifetime.signal
+    for (let row = previous?.epoch === source.epoch ? previous.rows : 0; row < source.rows; row += 32) {
+      signal.throwIfAborted()
+      await Promise.all(Array.from({length: Math.min(32, source.rows - row)}, (_, index) => this.#row(rowKey(key, source.epoch, row + index), source.epoch)))
+      await this.#clock.wait(0, signal)
+    }
+    this.#mark(key, source)
+  }
+  #mark(key: string, source: Source): void {
+    if (!this.#cacheEntries) return
+    this.#hydrated.delete(key)
+    if (this.#hydrated.size >= this.#cacheEntries) this.#hydrated.delete(this.#hydrated.keys().next().value!)
+    this.#hydrated.set(key, {epoch: source.epoch, rows: source.rows})
+  }
   #wake(): void {
     if (!this.#opened || this.#lifetime.signal.aborted) return
     for (const kind of ['berry', 'native'] as const) {
@@ -72,11 +133,14 @@ export class HistorySearch {
       if (ordinal++ < source.progress) continue
       const row = rowKey(key, source.epoch, source.rows), prior = await state.get(rows, row)
       source = {...source, rows: source.rows + 1, progress: ordinal}
-      const written = await state.setBatch([{namespace: rows, key: row, version: prior.version, value: {epoch: source.epoch, items} as Json},
+      const value = {epoch: source.epoch, items}
+      const written = await state.setBatch([{namespace: rows, key: row, version: prior.version, value: value as Json},
         {namespace: heads, key, version: held.version, value: source as Json}], signal)
       held = written[1]!
+      this.#remember(row, written[0]!.version, written[0]!.value as Row)
       await this.#clock.wait(0, signal)
     }
+    this.#mark(key, source)
     await state.set(heads, key, held.version, {...source, progress: 0, after: source.after + 1, ...(transcript ? {complete: source.complete} : {})} as Json, signal)
   }
   async #berry(): Promise<void> {
@@ -89,6 +153,7 @@ export class HistorySearch {
         title: execution.id, after: 0, progress: 0, rows: 0, epoch: address([machine.id, machine.generation, execution.id]), complete: true, observed: 0}) as Source
       if (source.due && source.due > this.#clock.now()) continue
       try {
+        await this.#warm(key, source)
         const page = machine.queries.messageReferences(execution.id, source.after, undefined, 8)
         if (!page.records.length) continue
         const view = await describeExecution(machine, machine.inspect(machine.queries.latest(execution.id)), {context: false})
@@ -139,7 +204,10 @@ export class HistorySearch {
             const {error: _error, ...healthy} = source
             source = {...healthy, seen: scan.epoch}
             await this.#store(key, source, source.transcript!, {history: source.history, position: 0}, 'assistant', true)
-          } else if (source.seen !== scan.epoch) await state.set(heads, key, held.version, {...source, title: item.title ?? item.cwd, cwd: item.cwd, seen: scan.epoch} as Json, signal)
+          } else {
+            await this.#warm(key, source)
+            if (source.seen !== scan.epoch) await state.set(heads, key, held.version, {...source, title: item.title ?? item.cwd, cwd: item.cwd, seen: scan.epoch} as Json, signal)
+          }
           } catch (error) {
             if (signal.aborted || !this.#machine.available) throw error
             const current = await state.get(heads, key)
@@ -175,16 +243,31 @@ export class HistorySearch {
     const result: string[] = []; let after = ''
     for (;;) {const page = this.#machine.state!.keys(namespace, '', after, 256); result.push(...page); if (page.length < 256) return result; after = page.at(-1)!}
   }
-  async search(query: string, limit: number, access: HistorySearchAccess, signal: AbortSignal, cursor?: HistorySearchCursor) {
+  async search(query: string | undefined, limit: number, access: HistorySearchAccess, signal: AbortSignal, cursor?: HistorySearchCursor) {
     signal = AbortSignal.any([signal, this.#lifetime.signal])
     signal.throwIfAborted()
-    if (!query.trim() || !query.isWellFormed() || Buffer.byteLength(query) > 8192 || !Number.isInteger(limit) || limit < 1 || limit > 16) throw new Error('A bounded query and result limit are required')
-    const fingerprint = address(query), machine = this.#machine, state = machine.state!, revision = state.version(heads)
-    if (cursor && (cursor.query !== fingerprint || cursor.generation !== machine.generation || typeof cursor.source !== 'string'
-      || !Number.isSafeInteger(cursor.row) || cursor.row < 0)) throw new Error('Search cursor belongs to another query or generation')
-    if (cursor && cursor.revision !== revision) throw new Error('History index changed while paging; restart this query')
-    const found: {text: string; score: number; metadata: Record<string, Json>; owner: Source}[] = []
-    let scanned = 0, pending = false, next: HistorySearchCursor | undefined
+    const machine = this.#machine, state = machine.state!
+    let snapshot: Snapshot | undefined
+    if (cursor) {
+      try {
+        if (!isReference(cursor.snapshot) || !isObject(cursor.after) || typeof cursor.after.id !== 'string'
+          || typeof cursor.after.score !== 'number' || !Number.isFinite(cursor.after.score) || cursor.after.score <= 0) throw new Error()
+        const value = await machine.value(cursor.snapshot.$ref)
+        if (!isObject(value) || value.type !== 'history-search.snapshot' || value.machine !== machine.id || value.generation !== machine.generation
+          || typeof value.query !== 'string' || !Number.isSafeInteger(value.revision) || typeof value.pending !== 'boolean'
+          || !Array.isArray(value.sources) || value.sources.length > 4096) throw new Error()
+        snapshot = value as Snapshot
+        const keys = new Set<string>()
+        for (const source of snapshot.sources) if (!isObject(source) || typeof source.key !== 'string' || typeof source.epoch !== 'string'
+          || !Number.isSafeInteger(source.rows) || source.rows < 0 || keys.has(source.key)) throw new Error()
+        else keys.add(source.key)
+      } catch {throw new Error('History search cursor is unavailable for this machine generation')}
+      if (query !== undefined && query !== snapshot.query) throw new Error('Search cursor belongs to another query; continue with cursor only')
+      query = snapshot.query
+    }
+    if (typeof query !== 'string' || !query.trim() || !query.isWellFormed() || Buffer.byteLength(query) > 8192
+      || !Number.isInteger(limit) || limit < 1 || limit > 16) throw new Error('A bounded query or returned cursor and result limit are required')
+    let pending = false, changed = false, scopeChanged = false
     // Coverage includes sources not indexed yet. Otherwise startup could present
     // an empty result as a complete search of an existing archive.
     for (const execution of machine.executions) {
@@ -201,49 +284,97 @@ export class HistorySearch {
       const scan = (await state.get(scans, historySourceKey('native-owner', owner.identity))).value as Scan | null
       pending ||= !scan || !scan.complete || !!scan.error || !!scan.items.length || !!scan.next
     }
-    for (const key of await this.#keys(heads)) {
-      if (cursor && key < cursor.source) continue
-      const held = await state.get(heads, key), source = held.value as Source | null
-      if (!source) continue
-      if (source.kind === 'native' && !this.#sources().some(owner => owner.identity === source.identity)) continue
-      const history = await access(source)
-      if (!history) continue
-      pending ||= !source.complete || !!source.error || source.progress > 0 || (source.kind === 'native' ? source.after === 0
-        : source.after < machine.queries.messageReferences(String(source.history.execution), 0, undefined, 1).total)
-      for (let row = cursor?.source === key ? cursor.row : 0; row < source.rows; row++) {
+    const active = (source: Source) => source.kind !== 'native' || this.#sources().some(owner => owner.identity === source.identity)
+    if (!snapshot) {
+      const sources: Prefix[] = []
+      for (const key of await this.#keys(heads)) {
         signal.throwIfAborted()
-        if (scanned >= 512) {next = {source: key, row, query: fingerprint, generation: machine.generation, revision}; break}
-        const retained = (await state.get(rows, rowKey(key, source.epoch, row))).value as Row | null
-        if (!retained || retained.epoch !== source.epoch) throw new Error('Original history projection is unavailable')
-        scanned++
-        for (const item of retained.items) {
-          const selected = {...item.source, history}
-          found.push({text: item.text, score: 0, owner: source, metadata: {kind: 'conversation', title: source.title, role: item.role,
-            ...(source.cwd ? {cwd: source.cwd} : {}), source: selected}})
+        const source = (await state.get(heads, key)).value as Source | null
+        if (!source || !active(source) || !await access(source)) continue
+        pending ||= !source.complete || !!source.error || source.progress > 0 || (source.kind === 'native' ? source.after === 0
+          : source.after < machine.queries.messageReferences(String(source.history.execution), 0, undefined, 1).total)
+        sources.push({key, epoch: source.epoch, rows: source.rows})
+        if (sources.length > 4096) throw new Error('History search source limit exceeded')
+      }
+      snapshot = {type: 'history-search.snapshot', machine: machine.id, generation: machine.generation, query,
+        revision: state.version(heads), pending, sources}
+    }
+    const selected = snapshot
+    const current = async (prefix: Prefix) => {
+      const source = (await state.get(heads, prefix.key)).value as Source | null
+      if (!source || source.epoch !== prefix.epoch || source.rows < prefix.rows || !active(source))
+        throw new Error('An original history source changed or was withdrawn; restart this query')
+      changed ||= source.rows !== prefix.rows
+      return source
+    }
+    // Two passes share one observed source prefix and the bounded parsed-row
+    // cache. Each cached row is checked against its accepted State version;
+    // corpus statistics include only currently permitted source prefixes.
+    const documents = async function* (owner: HistorySearch) {
+      let scanned = 0, yieldedAt = owner.#clock.now()
+      for (const prefix of selected.sources) {
+        const source = await current(prefix), history = await access(source)
+        if (!history) {
+          if (cursor) throw new Error('History search access changed; restart this query')
+          scopeChanged = true; continue
+        }
+        for (let start = 0; start < prefix.rows; start += 32) {
+          signal.throwIfAborted()
+          const batch = await Promise.all(Array.from({length: Math.min(32, prefix.rows - start)}, (_, index) => owner.#row(rowKey(prefix.key, prefix.epoch, start + index), prefix.epoch)))
+          for (const [offset, retained] of batch.entries()) {
+            if (++scanned % 128 === 0 && owner.#clock.now() - yieldedAt >= 8) {
+              await owner.#clock.wait(0, signal); yieldedAt = owner.#clock.now()
+            }
+            for (const [index, item] of retained.value.items.entries()) yield {item, source, history, prefix,
+              id: rowKey(prefix.key, prefix.epoch, start + offset) + ':' + index, document: retained.documents[index]!}
+          }
         }
       }
-      if (next) break
     }
-    const hits: Omit<typeof found[number], 'owner'>[] = []; let bytes = 0
-    const scores = lexicalScores(query, found.map(item => item.text))
-    found.forEach((item, index) => {item.score = scores[index]!})
-    for (const hit of found.filter(item => item.score > 0).sort((a, b) => b.score - a.score).slice(0, limit)) {
+    const terms = [...new Set(lexicalTokens(query))], statistics = {documents: 0, tokens: 0, frequency: new Map<string, number>()}
+    for await (const {document} of documents(this)) {
+      statistics.documents++; statistics.tokens += document.length
+      for (const term of terms) if (document.counts.has(term)) statistics.frequency.set(term, (statistics.frequency.get(term) ?? 0) + 1)
+    }
+    type Candidate = {text: string; score: number; metadata: Record<string, Json>; owner: Source; prefix: Prefix; id: string}
+    const ranked: Candidate[] = []
+    const compare = (a: {score: number; id: string}, b: {score: number; id: string}) => b.score - a.score || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+    for await (const {item, source, history, prefix, id, document} of documents(this)) {
+      const score = lexicalScore(document, terms, statistics)
+      if (score <= 0 || cursor && compare({score, id}, cursor.after) <= 0) continue
+      const candidate: Candidate = {text: item.text, score, owner: source, prefix, id,
+        metadata: {kind: 'conversation', title: source.title, role: item.role,
+          ...(source.cwd ? {cwd: source.cwd} : {}), source: {...item.source, history}}}
+      const index = ranked.findIndex(hit => compare(candidate, hit) < 0)
+      ranked.splice(index < 0 ? ranked.length : index, 0, candidate)
+      if (ranked.length > limit + 1) ranked.pop()
+    }
+    const hits: Omit<Candidate, 'owner' | 'prefix' | 'id'>[] = []
+    let bytes = 0, after: HistorySearchCursor['after'] | undefined
+    for (const hit of ranked.slice(0, limit)) {
       signal.throwIfAborted()
-      if (!await access(hit.owner) || hit.owner.kind === 'native' && !this.#sources().some(owner => owner.identity === hit.owner.identity)) continue
+      await current(hit.prefix)
+      if (!await access(hit.owner)) {scopeChanged = true; continue}
       const source = hit.metadata.source as Record<string, Json>, history = source.history as Record<string, Json>
       const root = history.execution ? machine.queries.messageReferences(String(history.execution), Number(source.position), undefined, 1).records[0] : undefined
       const transcript = typeof source.transcript === 'string' ? reference(source.transcript) : undefined
       const page = await readHistoryValue({get: ref => machine.value(ref)}, root ? reference(root.record.content) : transcript!,
         {value: reference(String(source.value)), path: source.path as (string | number)[], offset: Number(source.startByte), limit: Math.max(4, Number(source.endByte) - Number(source.startByte))}, transcript)
       if (page.text !== hit.text || page.digest !== source.digest) throw new Error('Indexed text does not match its original source')
-      if (!await access(hit.owner)) continue
-      const {owner: _owner, ...result} = hit
-      bytes += Buffer.byteLength(JSON.stringify(result)); if (bytes > 32768) break
+      await current(hit.prefix)
+      if (!await access(hit.owner)) {scopeChanged = true; continue}
+      const {owner: _owner, prefix: _prefix, id: _id, ...result} = hit
+      bytes += Buffer.byteLength(JSON.stringify(result)); if (bytes > 31744) break
       hits.push(result)
+      after = {score: hit.score, id: hit.id}
     }
-    pending ||= revision !== state.version(heads)
+    changed ||= selected.revision !== state.version(heads)
     signal.throwIfAborted()
-    return {mode: 'lexical', algorithm: 'bm25-unicode-v1', hits, cursor: next ?? null,
-      coverage: {scope: 'permitted-original-history', complete: !next && !pending && !this.#failure, pending, scanned, ...(this.#failure ? {error: this.#failure} : {})}}
+    const next: HistorySearchCursor | null = after && ranked.length > hits.length
+      ? {snapshot: cursor?.snapshot ?? reference(await machine.retain(selected as Json)), after} : null
+    return {mode: 'lexical', algorithm: 'bm25-unicode-global-v1', hits, cursor: next,
+      coverage: {scope: 'permitted-original-history', complete: !pending && !selected.pending && !changed && !scopeChanged && !this.#failure,
+        pending: pending || selected.pending, newer: changed, scanned: selected.sources.reduce((sum, source) => sum + source.rows, 0),
+        passages: statistics.documents, revision: selected.revision, ...(this.#failure ? {error: this.#failure} : {})}}
   }
 }

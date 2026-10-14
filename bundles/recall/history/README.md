@@ -55,13 +55,36 @@ new captured projection; only a complete inventory can establish removal.
 Disabling a source immediately excludes its retained results. Existing captures
 and superseded derived rows remain immutable History evidence.
 
-Each search ranks at most 512 rows (4096 spans), returns at most sixteen hits and
-32 KiB of result data, and provides a cursor for further rows. Ranking is relative
-to this bounded search page. Index changes refuse a stale cursor; restart the
-query rather than combine snapshots. Coverage includes unprocessed sources,
-partial replay and failures. An empty result with incomplete coverage is not
-proof that the archive lacks a conversation. Search verifies each returned text
-and digest against the original value and exact UTF-8 extent.
+Search ranks globally across its observed accessible source prefixes. Two
+passes compute corpus statistics and select the best result page. A disposable
+parsed-row cache avoids repeated projection IO and tokenization; every hit still
+verifies its original bytes. Its default allowance is 64 MiB of accounted row and
+token payload, with separate limits of 65,536 rows and hydration markers. This is
+not a measured JavaScript heap bound. Cache entries follow accepted per-key State
+versions; eviction never narrows archive coverage. Startup warms existing derived
+rows without rereading covered original exchanges or publishing new records.
+Cold/evicted reads use batches of at most 32 rows; ranking retains at most seventeen
+candidates. Both passes check cancellation and yield after 128 rows when at least
+eight clock milliseconds have elapsed since the last yield. A query is
+at most 8192 UTF-8 bytes and observes at most 4096 sources. It returns at most
+sixteen original-verified hits with bounded result bytes. It makes no model call.
+
+A cursor retains the original query and source prefixes in ordinary immutable
+Content. Continue with the returned cursor alone; supplying a different query
+refuses. Ranking and tie order are global, including across sources beyond the
+former 512-row page. Appended messages preserve the observed prefix and set the
+newer-history coverage flag. Replaced or withdrawn native captures refuse the
+old traversal; a new query observes the new projection. Every continuation
+rechecks source access. A cursor, known Content reference or snapshot is never
+an authority grant.
+
+Coverage describes the observed archive independently of additional ranked
+matches. Its complete flag requires no lag, newer history, access change or
+projection failure. A cursor can coexist with complete coverage because all
+indexed rows were considered for ranking. A lexical miss is not a semantic
+absence proof. Search verifies each returned text and digest against its
+original value and exact UTF-8 extent; read_history supplies additional context
+without making a duplicate read mandatory for already verified search spans.
 
 The host owns automatic startup/shutdown; no maintenance schedule or autonomous
 model agent is needed. Existing installations retain their exact packages and

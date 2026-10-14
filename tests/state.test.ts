@@ -73,6 +73,25 @@ test('state predecessor observation follows exact key links with bounded generat
   assert.deepEqual(await Array.fromAsync(new State(history).versions('shared', 'item')), [])
 })
 
+test('key version observes other State writers and tombstones without reading stored values', async t => {
+  const history = await History.open(new MemoryStore(), () => 'state-key-version'), state = new State(history)
+  t.after(() => history.close())
+  const writer = new State(history)
+  assert.equal(state.version('shared', 'key'), 0)
+  const first = await writer.set('shared', 'key', 0, 'first')
+  const other = await writer.set('shared', 'other', 0, 'other')
+  const read = history.value.bind(history); let reads = 0
+  history.value = async ref => {reads++; return read(ref)}
+  assert.equal(state.version('shared', 'key'), first.version)
+  assert.equal(state.version('shared'), other.version)
+  assert.equal(reads, 0)
+  const removed = await writer.set('shared', 'key', first.version, null)
+  reads = 0
+  assert.equal(state.version('shared', 'key'), removed.version)
+  assert.equal(reads, 0)
+  assert.throws(() => state.version('shared', ''), /namespace or key/)
+})
+
 test('state publishes only acknowledged writes and reconciles uncertain append by reopening', async t => {
   const store = new MemoryStore(), history = await History.open(store, () => 'uncertain-state'), state = new State(history)
   const append = store.append.bind(store)

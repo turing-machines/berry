@@ -92,8 +92,9 @@ export class State {
 
   // A collection's version is derived from its existing heads, including removal
   // tombstones. It is an observation token, not another mutable revision record.
-  version(namespace: string): number {
+  version(namespace: string, key?: string): number {
     this.#synchronize()
+    if (key !== undefined) return this.#heads.get(location(namespace, key))?.version ?? 0
     location(namespace, '_')
     let version = 0
     for (const [name, head] of this.#heads) if ((JSON.parse(name) as [string, string])[0] === namespace) version = Math.max(version, head.version)

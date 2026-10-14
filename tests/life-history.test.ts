@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {lifeHistory, lifeSources} from '../evals/fixtures/life-history.ts'
 import {lifeCases, assessLifeAnswer, selectLifeCases} from '../evals/fixtures/life-history-cases.ts'
 import {lifeRetrieval} from '../evals/fixtures/life-history-retrieval.ts'
+import {largeLifeHistory, largeLifeSources, largeLifeCases} from '../evals/fixtures/life-history-large.ts'
 
 test('life dataset has a thousand distinct original notes and an independent, satisfiable oracle', () => {
   const records = lifeHistory(), ids = new Set(records.map(item => item.id))
@@ -23,8 +24,19 @@ test('life dataset has a thousand distinct original notes and an independent, sa
   assert.throws(() => selectLifeCases(['lens', 'lens']))
 })
 
-test('one thousand original notes survive automatic indexing, paging, access denial and restart', {timeout: 180000}, async () => {
-  const result = await lifeRetrieval(AbortSignal.timeout(170000))
-  assert.equal(result.records, 1000); assert.equal(result.sources, 25)
-  assert.equal(result.queries.length, 30)
+test('ten thousand records have distinct originals and historical decision questions', () => {
+  const records = largeLifeHistory(), ids = new Set(records.map(record => record.id))
+  assert.equal(records.length, 10000); assert.equal(ids.size, 10000)
+  assert.equal(new Set(records.map(record => record.text)).size, 10000)
+  assert.equal(largeLifeSources.length, 100)
+  assert.equal(largeLifeCases.length, 105)
+  assert.deepEqual(records, largeLifeHistory())
+  for (const item of largeLifeCases) assert.ok(item.relevant.every(id => ids.has(id)), item.id)
+  for (const source of largeLifeSources) assert.equal(records.filter(record => record.source === source.id).length, source.year === 2026 ? 40 : 120)
+})
+
+test('ten thousand originals survive automatic indexing, global ranking, access denial and restart', {timeout: 900000}, async () => {
+  const result = await lifeRetrieval(AbortSignal.timeout(890000), event => console.log(JSON.stringify(event)))
+  assert.equal(result.records, 10000); assert.equal(result.sources, 100)
+  assert.equal(result.queries.length, 105)
 })
