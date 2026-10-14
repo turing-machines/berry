@@ -10,6 +10,7 @@ import {setTimeout as delay} from 'node:timers/promises'
 import {HostPool} from '../../composition/host-pool.ts'
 import {buildAssembly} from '../../composition/assembly.ts'
 import {guardWorkload} from '../../scripts/workload.ts'
+import {Logger} from '../../utils/log.ts'
 
 type Connection = {url: string; token: string; machineId: string}
 const quantiles = (values: number[]) => {
@@ -34,7 +35,7 @@ if (process.argv[2] === '--load') {
         const response = await fetch(connection.url + path, {method: body === undefined ? 'GET' : 'POST',
           headers: {authorization: 'Bearer ' + connection.token, 'content-type': 'application/json'},
           ...(body === undefined ? {} : {body: JSON.stringify(body)}), signal: AbortSignal.timeout(60_000)})
-        if (!response.ok) throw new Error('HTTP ' + response.status)
+        if (!response.ok) throw new Error('HTTP ' + response.status + ': ' + (await response.text()).slice(0, 256))
         return await response.json() as any
       }
       const receipt = await request('/executions', {requestId: randomUUID(), input: expected})
@@ -77,7 +78,11 @@ if (process.argv[2] === '--load') {
   const declaration = join(root, 'assembly.yaml')
   await writeFile(declaration, 'capabilities: []\npackages: {density/echo: {version: "1", source: ./agent/package.yaml}}\nentry: density/echo\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 2, timeout: 60000}\n')
   const bundle = await buildAssembly(declaration), connections: Connection[] = []
-  const pool = new HostPool(root, physicalWorkers, targets.at(-1)! * perMachine, undefined, physicalWorkers, idleMs)
+  let diagnostics = Promise.resolve()
+  const log = new Logger({level: 'warn', timestamp: () => new Date().toISOString(), monotonic: () => performance.now(), sink: {write: record => {
+    diagnostics = diagnostics.then(() => appendFile(join(root, 'diagnostics.jsonl'), JSON.stringify(record) + '\n'))
+  }}})
+  const pool = new HostPool(root, physicalWorkers, targets.at(-1)! * perMachine, log, physicalWorkers, idleMs)
   const eventLoop = monitorEventLoopDelay({resolution: 20})
   eventLoop.enable()
   let phase = 'baseline', sampling = Promise.resolve(), timer: ReturnType<typeof setInterval> | undefined
@@ -158,6 +163,7 @@ if (process.argv[2] === '--load') {
     phase = 'closing'
     if (timer) clearInterval(timer)
     await pool.close()
+    await diagnostics
     await sampling
     await observing
     await sample()

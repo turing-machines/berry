@@ -33,7 +33,9 @@ export class Listener {
     // Zero selects Node's default, without assigning maxConnections=0 (which
     // means reject every socket on recent Node versions).
     if (maximumConnections) this.#server.maxConnections = maximumConnections
-    this.#server.maxRequestsPerSocket = 100
+    // A shared keep-alive socket can carry unrelated machine requests. A
+    // lifetime request counter makes Node reject valid pipelined work with 503
+    // before the machine admission handler; idle/header timeouts own transport.
     this.#server.on('error', error => {
       if (this.#port === undefined) return
       this.#failure = error

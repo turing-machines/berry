@@ -19,6 +19,28 @@ import {Api} from '../clients/shared/api.ts'
 import {createHash} from 'node:crypto'
 import {setTimeout as delay} from 'node:timers/promises'
 import {HTTPError} from '../server/request.ts'
+import {Listener} from '../server/listener.ts'
+
+test('shared keep-alive transport admits every valid pipelined request beyond one hundred uses', async t => {
+  let accepted = 0
+  const listener = new Listener(async (_request, response) => {
+    accepted++
+    response.writeHead(200, {'content-length': 2}).end('ok')
+  })
+  t.after(() => listener.close())
+  const address = new URL(await listener.listen()), count = 128
+  const socket = connect(Number(address.port), address.hostname)
+  t.after(() => {socket.destroy()})
+  socket.setTimeout(5000, () => socket.destroy(new Error('Pipelined responses timed out')))
+  let received = ''
+  socket.on('data', bytes => {received += bytes.toString()})
+  await once(socket, 'connect')
+  const closed = once(socket, 'close')
+  socket.write(Array.from({length: count}, (_, index) => `GET /${index} HTTP/1.1\r\nHost: ${address.host}\r\nConnection: ${index === count - 1 ? 'close' : 'keep-alive'}\r\n\r\n`).join(''))
+  await closed
+  assert.equal(accepted, count)
+  assert.deepEqual([...received.matchAll(/HTTP\/1\.1 (\d{3})/g)].map(match => Number(match[1])), Array(count).fill(200))
+})
 
 test('known channel refusals explain rejected resource changes without exposing unexpected failures', async t => {
   const resource: HostChannel = {name: 'change', read: async () => ({}),

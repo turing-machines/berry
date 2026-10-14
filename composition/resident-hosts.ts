@@ -237,7 +237,8 @@ export class ResidentHosts {
         try {
           const activation = await this.#wake(target)
           if (!response.destroyed) await activation.host!.server.handle(request, response, {port, path: match![2]!})
-        } catch {
+        } catch (error) {
+          this.#log.emit('warn', 'host.wake-failed', {...logError(error), targetId: target.id})
           if (!response.headersSent) response.writeHead(503, {'content-type': 'application/json', 'cache-control': 'no-store'})
             .end('{"error":"Machine activation is unavailable"}')
           else response.destroy()
