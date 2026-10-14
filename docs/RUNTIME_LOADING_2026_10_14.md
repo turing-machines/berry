@@ -780,7 +780,25 @@ shows delayed subscriptions capturing earlier follow intent. The candidate disab
 that independent follow policy and schedules insertion, size and composer follow
 through one cancellable animation frame that checks current intent before moving.
 An upward gesture cancels that frame; a late Latest response rechecks intent too.
-This is a candidate correction until the rebuilt packaged journey passes.
+Qualification 5 validates this correction in the rebuilt packaged journey.
 The precision-wheel witness reads its visible marker from the current tree so a
 lost marker fails immediately instead of waiting indefinitely for it to reappear;
 paging failures now retain the already captured painted frames.
+
+The maintained private comparison `evals/fixtures/configuration-projection.mjs`
+compares qualification 4 with the candidate on the exact same retained source and
+complete output hashes. Six baseline reads take 19.09–24.66 ms and perform six
+archive exports; six candidate reads take 0.066–0.721 ms and perform none. This
+isolates settings projection, not complete launch or Reset latency. The original
+stdin-only invocation did not reach the guarded worker and produced no measurements;
+the maintained file invocation and its original output are retained in
+`configuration-projection-comparison-2.jsonl`.
+
+Final combined runtime/UI source `df7c918a`, frozen capture `fda0b9d5`, passes both
+typechecks, architecture and all 126 selected tests in qualification 5. Actual
+Windows desktop `631c0b5c8b2f7244f1249b88b9eed2eb0931ee0193b63097ef369841f46bce54`
+is rebuilt in 34.8 seconds. All four packaged readiness, Reset, conversation-feed
+and Gen UI action journeys pass. The earlier failed/timed-out cohorts remain
+failures. This is scoped qualification; full foundation performance and delivery
+remain separate open obligations. The subsequent benchmark script and this
+evidence text change no packaged inputs.
