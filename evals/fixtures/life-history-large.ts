@@ -64,3 +64,10 @@ export const largeLifeCases: LifeCase[] = [
       facts: [[String(minutes)], [String(items)], [String(draft)], ['closed', 'archived', 'not open']]}
   }),
 ]
+
+export function selectLargeLifeCases(ids?: readonly string[]): LifeCase[] {
+  if (ids === undefined) return largeLifeCases.filter(item => !item.id.startsWith('archive-'))
+  if (!ids.length || new Set(ids).size !== ids.length || ids.some(id => !largeLifeCases.some(item => item.id === id)))
+    throw new Error('Select distinct existing life-history case IDs')
+  return ids.map(id => largeLifeCases.find(item => item.id === id)!)
+}

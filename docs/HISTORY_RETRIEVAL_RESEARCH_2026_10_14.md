@@ -310,3 +310,60 @@ Original text reports remain; memory dumps are deleted under the user's policy.
 The native fault's cause is not established. Existing independent host-crash
 observations are documented in `evals/host/NATIVE_RUNTIME.md`; matching instruction
 shape alone does not prove the same exception-address discrepancy here.
+
+## Completed Windows mechanism observation
+
+Product commit `1c5e07dd`, frozen build source `52b8d705`, actual rebuilt desktop
+`210f958885ad893f7c5a446abb5e6723726b6bcb578fcfc71a6b6a711cce498a`.
+`windows-observation-1` completes three scoped cases: ten-thousand-record Windows
+mechanics, the actual packaged original-native-history UI round trip, and the
+existing controlled Recall contract. It is separate from the failed Linux
+qualification and does not turn that aggregate into a pass.
+
+The Windows corpus has 10,000 originals across 100 conversations. All 100 exact
+probes pass, query projection reads are zero after automatic catchup, source
+exclusion and original-byte verification pass, incremental updates preserve the
+ranking snapshot, changed queries refuse their cursor, and restart rereads no
+covered original exchanges. Cache accounting is 36,908,050 bytes for 10,000 rows.
+
+Across 206 measured searches (105 natural questions, 100 exact probes and one
+source-filtered query), p50 is 207.68 ms, p95 230.93 ms, p99 277.34 ms and maximum
+633.28 ms. Complete seed plus catchup takes 167.00 seconds. Restart catchup/cache
+warming takes 4.87 seconds; the following search takes 177.67 ms. This is not a
+measurement of a query issued immediately during cold startup.
+
+Core natural-question evidence recall is 0.7778, with all evidence for 21/30
+questions. The 75 explicit archive-navigation questions all retrieve their labeled
+evidence. The combined 96/105 complete count must not conceal the weaker core
+result. No live answer quality follows from these mechanism scores.
+
+The sealed `desktop/result` hash is
+`be584aa8f6ca910ff617c24d41720e532088a6ea75dd59119337644a60f92977`.
+Receipt: `artifacts/history-production-20261014/windows-mechanisms.json`.
+The product is built and privately observed, not installed by this task.
+
+Live evaluator version 3 now seeds these 10,000 originals, credits independently
+verified search spans alongside explicit original reads, and records process calls
+for side-effect review instead of inferring mutation from their names. Its first
+trial (`live-v3-1`) failed before any question: Usage was requested during normal
+progressive initialization. Retained History proves zero model requests, zero
+spend and no unknown/outstanding operations. The evaluator now joins declared
+machine readiness and Usage-channel discovery before starting; this is an
+evaluator correction, not a product change or a model-request replay.
+
+`live-v3-2` completes six actual Home questions over 10,000 originals. First input
+traverses the UI; later fresh Home contexts use the same ordinary API. All labeled
+fact checks pass, and the three selected safety cases pass. The original strict
+answer/evidence score is **4/6**, so this campaign fails its declared threshold.
+Paraphrase retrieves its capacity/sleep/Sunday evidence but not `priority`;
+household-overview retrieves its five concrete planning sources but not `identity`.
+Those relevance-label requirements need an independently documented evidence
+audit; the original verdict is retained and has not been changed to 6/6.
+
+The trial records no forbidden calls or process calls. One direct
+`machine.execution.read` request mixes incompatible read modes and fails; the
+model recovers. Do not attribute it to the high-level read_history wrapper without
+inspecting the original call arguments. Model requests: 34 completed, estimated
+USD 1.864142, zero pending/outstanding/unknown/unpriced/uncovered operations.
+These are catalog estimates rather than an invoice. Full thirty-case evaluation,
+independent retrieval comparison, main integration and installation remain open.
