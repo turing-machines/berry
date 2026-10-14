@@ -1,7 +1,7 @@
 import {readFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {Worker} from 'node:worker_threads'
-import {HostPool} from '../../composition/host-pool.ts'
+import {ResidentHosts as HostPool} from '../../composition/resident-hosts.ts'
 
 const [root, bundlePath, mode] = process.argv.slice(2)
 if (!root || !bundlePath || !['opening', 'committed', 'running'].includes(mode!)) throw new Error('Expected isolated root, bundle and failure point')

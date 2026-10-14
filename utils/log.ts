@@ -144,6 +144,10 @@ export class Logger {
   scope(name: string): Logger { return new Logger(this.#state, name, this.#fields, this.#state) }
   with(context: LogFields): Logger { return new Logger(this.#state, this.#scope, {...this.#fields, ...fields(context)}, this.#state) }
   enabled(level: LogLevel): boolean { return severity[level] >= (this.#state.levels.get(this.#scope) ?? this.#state.base) }
+  get configuration(): string {
+    const name = (value: number) => Object.entries(severity).find(([, number]) => number === value)![0]
+    return [name(this.#state.base), ...[...this.#state.levels].map(([scope, level]) => scope + '=' + name(level))].join(',')
+  }
   get statistics() {
     const {submitted, filtered, invalid, failures, unmeasured} = this.#state
     return {submitted, filtered, invalid, failures, unmeasured}

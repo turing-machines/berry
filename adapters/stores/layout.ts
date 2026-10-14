@@ -27,7 +27,7 @@ export function journalLayout(root: string, workers: number) {
   if (layout.version !== 1 || !Number.isSafeInteger(layout.shards) || Number(layout.shards) < 1)
     throw new Error('Invalid shared journal layout')
   const shards = Number(layout.shards)
-  return (path: string) => {
+  const locate = (path: string) => {
     const namespace = relative(root, resolve(path)).split(sep).join('/')
     if (!namespace || namespace === '..' || namespace.startsWith('../') || isAbsolute(namespace)
       || namespace === '.journals' || namespace.startsWith('.journals/'))
@@ -35,4 +35,5 @@ export function journalLayout(root: string, workers: number) {
     const shard = createHash('sha256').update(namespace).digest().readUInt32BE() % shards
     return {shard, path: join(directory, shard + '.sqlite'), namespace}
   }
+  return Object.assign(locate, {shards})
 }

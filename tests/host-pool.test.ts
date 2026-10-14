@@ -13,10 +13,15 @@ import {once} from 'node:events'
 import {fileURLToPath} from 'node:url'
 import type {HostAnnouncement} from '../composition/run-host.ts'
 import {Host} from '../composition/host.ts'
+import {ResidentHosts} from '../composition/resident-hosts.ts'
+import {journalLayout} from '../adapters/stores/layout.ts'
+import {Worker} from 'node:worker_threads'
+import {request as rawRequest} from 'node:http'
+import {readFile} from 'node:fs/promises'
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, options: {resident?: boolean; workers?: number; vault?: boolean} = {}) {
   const root = await mkdtemp(join(tmpdir(), 'berry-host-pool-')), source = join(root, 'echo')
-  let owned: HostPool | undefined
+  let owned: HostPool | ResidentHosts | undefined
   const children: (() => Promise<void>)[] = []
   t.after(async () => {
     try {await Promise.all(children.map(close => close())); await owned?.close().catch(() => {})}
@@ -26,8 +31,10 @@ async function fixture(t: TestContext) {
   await writeFile(join(source, 'package.yaml'), 'kind: agent\nname: test/echo\nversion: "1"\ntitle: Echo\ndescription: Retain the supplied input.\nentry: echo\n')
   await writeFile(join(source, 'echo.md'), '---\nname: echo\ndescription: Return the supplied input.\nlanguage: javascript\ninput: {type: string}\noutput: {type: string}\n---\nexport default input => input\n')
   const declaration = join(root, 'assembly.yaml')
-  await writeFile(declaration, 'capabilities: []\npackages: {test/echo: {version: "1", source: ./echo/package.yaml}}\nentry: test/echo\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 2, timeout: 10000}\n')
-  const bundle = await buildAssembly(declaration), pool = new HostPool(root, 1, 32)
+  await writeFile(declaration, 'capabilities: []\npackages: {test/echo: {version: "1", source: ./echo/package.yaml}'
+    + (options.vault ? ', berry/vault: {version: "1"}' : '') + '}\nentry: test/echo\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 2, timeout: 10000}\n')
+  const Constructor = options.resident ? ResidentHosts : HostPool
+  const bundle = await buildAssembly(declaration), pool = new Constructor(root, options.workers ?? 1, 32, undefined, options.workers ?? 1)
   owned = pool
   const configuration = async (name: string) => {
     const workspace = join(root, name)
@@ -68,6 +75,15 @@ test('ordinary machine hosts share a process and evaluator while retaining indep
   assert.notEqual(ca.machineId, cb.machineId)
   assert.notEqual(ca.url, cb.url)
   assert.equal(new URL(ca.url).origin, new URL(cb.url).origin, 'Both machines must use the same physical listener')
+  assert.equal((await fetch(ca.url + '/machine', {headers: {authorization: 'Bearer ' + a.token, origin: new URL(ca.url).origin}})).status, 200)
+  const spoofedHost = await new Promise<number>((resolve, reject) => {
+    const request = rawRequest(ca.url + '/machine', {headers: {authorization: 'Bearer ' + a.token, host: 'untrusted.example'}}, response => {
+      response.resume(); response.once('end', () => resolve(response.statusCode!))
+    })
+    request.once('error', reject); request.end()
+  })
+  assert.equal(spoofedHost, 403)
+  assert.equal((await fetch(ca.url + '/machine', {headers: {authorization: 'Bearer ' + a.token, origin: 'https://untrusted.example'}})).status, 403)
   assert.equal((await cb.response('/machine', undefined, a.token)).status, 401)
   const ra = await ca.request('/executions', {requestId: 'same-request', input: 'first private value'})
   const rb = await cb.request('/executions', {requestId: 'same-request', input: 'second private value'})
@@ -138,7 +154,7 @@ test('one malformed assembly fails its own activation while another original mac
 })
 
 test('a failed handler attachment with confirmed cleanup can reopen without stopping its neighbor', async t => {
-  const f = await fixture(t), bad = await f.configuration('occupied'), good = await f.configuration('neighbor')
+  const f = await fixture(t, {resident: true}), bad = await f.configuration('occupied'), good = await f.configuration('neighbor')
   const peer = f.pool.open('neighbor', good)
   await peer.ready
   const open = t.mock.method(Host.prototype, 'open', () => Promise.reject(new Error('Handler attachment rejected')))
@@ -266,4 +282,74 @@ for (const mode of ['opening', 'committed', 'running']) test('storage loss while
   await restored.close()
   const reopened = await histories()
   for (let i = 0; i < retained.length; i++) assert.deepEqual(reopened[i]!.slice(0, retained[i]!.length), retained[i])
+})
+
+test('different journal partitions execute in different V8 groups behind one ingress and a lost group cannot close its peer', async t => {
+  const f = await fixture(t, {workers: 2}), layout = journalLayout(f.root, 2)
+  const names = new Map<number, string>()
+  for (let i = 0; names.size < 2; i++) {
+    const name = 'partition-' + i
+    names.set(layout(join(f.root, name + '.sqlite')).shard, name)
+  }
+  const workers: Worker[] = [], opened = (worker: Worker) => workers.push(worker)
+  process.on('worker', opened)
+  t.after(() => process.off('worker', opened))
+  const firstConfig = await f.configuration(names.get(0)!), secondConfig = await f.configuration(names.get(1)!)
+  const first = f.pool.open('first', firstConfig), a = await client(first, firstConfig.token)
+  const second = f.pool.open('second', secondConfig), b = await client(second, secondConfig.token)
+  assert.equal(new URL(a.url).origin, new URL(b.url).origin)
+  assert.ok(f.pool instanceof HostPool)
+  const before = await f.pool.statistics()
+  assert.equal(before.groups.filter(Boolean).length, 2)
+  assert.equal(workers.length, 2, 'The ingress owns two V8 groups, not one Worker per machine')
+  assert.equal((await b.response('/machine', undefined, firstConfig.token)).status, 401)
+  const lost = assert.rejects(first.released, /group exited/i)
+  await workers[0]!.terminate()
+  await lost
+  const receipt = await b.request('/executions', {requestId: 'surviving-group', input: 'peer remains available'})
+  assert.equal((await completed(t, b, receipt.executionId)).outcome.content, 'peer remains available')
+  assert.equal((await a.response('/machine')).status, 404)
+  await second.close()
+  await assert.rejects(f.pool.close(), /cleanup is unconfirmed/)
+})
+
+test('key protection stays with the original machine provider across worker execution and reopening', async t => {
+  const f = await fixture(t, {vault: true})
+  for (const name of ['first', 'second']) {
+    const configuration = await f.configuration(name)
+    const calls = {seal: 0, open: 0}
+    const keyProtection = {id: 'test-' + name,
+      async seal(bytes: Uint8Array) {assert.equal(this.id, 'test-' + name); calls.seal++; return new Uint8Array(bytes)},
+      async open(bytes: Uint8Array) {assert.equal(this.id, 'test-' + name); calls.open++; return new Uint8Array(bytes)}}
+    const start = {...configuration, components: {...configuration.components, keyProtection}}
+    const use = f.pool.open(name, start), connection = await client(use, configuration.token)
+    const snapshot = await connection.request('/resources/secrets')
+    const store = snapshot.stores.find((store: any) => store.id === 'vault')
+    assert.ok(store?.writable, JSON.stringify(snapshot))
+    await connection.request('/resources/secrets', {action: 'create', name: 'fixture', store: store.id,
+      identity: store.identity, revision: store.revision, value: 'isolated fixture secret', uses: ['fixture.destination'], hint: 'fixture'})
+    assert.ok(calls.seal > 0 && calls.open > 0)
+    await use.close()
+    const key = JSON.parse(await readFile(configuration.components.state + '.secrets/key.sealed', 'utf8'))
+    assert.equal(key.provider, keyProtection.id)
+    const reopened = f.pool.open(name, start), again = await client(reopened, configuration.token)
+    assert.ok((await again.request('/resources/secrets')).entries.some((reference: any) => reference.name === 'fixture'))
+    await reopened.close()
+  }
+})
+
+test('one streamed machine response can close without interrupting its peer on the shared ingress', async t => {
+  const f = await fixture(t), a = await f.configuration('stream-first'), b = await f.configuration('stream-second')
+  const first = f.pool.open('first', a), second = f.pool.open('second', b)
+  const endpoints = await Promise.all([first.ready, second.ready]), aborts = [new AbortController(), new AbortController()]
+  t.after(() => {for (const abort of aborts) abort.abort()})
+  const responses = await Promise.all(endpoints.map((endpoint, i) => fetch(endpoint.url + '/resources/secrets/events', {
+    headers: {authorization: 'Bearer ' + [a.token, b.token][i]}, signal: AbortSignal.any([t.signal, aborts[i]!.signal, AbortSignal.timeout(5000)])})))
+  for (const response of responses) {assert.equal(response.status, 200); assert.match(response.headers.get('content-type')!, /text\/event-stream/)}
+  const readers = responses.map(response => response.body!.getReader())
+  await Promise.all(readers.map(async reader => assert.equal((await reader.read()).done, false)))
+  await first.close()
+  assert.equal((await readers[1]!.read()).done, false)
+  for (const abort of aborts) abort.abort()
+  await second.close()
 })
