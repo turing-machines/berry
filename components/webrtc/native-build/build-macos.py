@@ -88,11 +88,19 @@ def inventory(directory):
 def clean_checkout(path, allow_roots=False):
     command = ["git", "diff", "--exit-code", "HEAD", "--", "."]
     if allow_roots:
+        validate_patched_sources(path)
         command.append(":(exclude)rtc_base/ssl_roots.h")
+        command.extend(":(exclude)" + name for name in INPUTS["macos"]["audioSdkFiles"])
     subprocess.run(command, cwd=path, check=True, timeout=120, stdout=subprocess.DEVNULL)
     untracked = output(["git", "ls-files", "--others", "--exclude-standard", "-z"], cwd=path)
     if any(Path(name).suffix in [".cc", ".hh", ".h", ".cpp", ".mm", ".m", ".gn", ".gni"] for name in untracked.split("\0") if name):
         raise RuntimeError("Additional native source is not part of the pinned checkout")
+
+
+def validate_patched_sources(src):
+    checked(HERE / "macos/audio-sdk.patch", INPUTS["macos"]["audioSdkPatchSha256"])
+    for name, sha256 in INPUTS["macos"]["audioSdkFiles"].items():
+        checked(src / name, sha256)
 
 
 def capture(root, cmake, ninja, arch):
@@ -208,7 +216,7 @@ def main():
                "binary": {"path": str(out / "wrtc.node"), "sha256": digest(out / "wrtc.node")},
                "rootsHeaderSha256": digest(src / "rtc_base/ssl_roots.h"),
                "licensesSha256": digest(root / "THIRD-PARTY-LICENSES.txt"),
-               "recipe": {name: digest(HERE / name) for name in ["inputs.json", "macos/CMakeLists.txt", "roots.ts", "build-macos.py", "verify.py", "LICENSE-MPL-2.0.txt"]},
+               "recipe": {name: digest(HERE / name) for name in ["inputs.json", "macos/CMakeLists.txt", "macos/audio-sdk.patch", "roots.ts", "build-macos.py", "verify.py", "LICENSE-MPL-2.0.txt"]},
                "acceptedForRuntime": False}
     with (root / "build-receipt.json").open("x") as file:
         file.write(json.dumps(receipt, indent=2) + "\n")

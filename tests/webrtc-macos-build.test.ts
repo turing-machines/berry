@@ -153,3 +153,40 @@ assert (root / 'valid/header.h').read_bytes() == b'header'
 `, recipe, root, preparation], {encoding: 'utf8', timeout: 10000, maxBuffer: 65536})
     assert.equal(result.status, 0, result.stderr)
   })
+
+test('native capture admits only the exact patched bytes and refuses other tracked source changes',
+  {skip: !python}, async t => {
+    const root = await mkdtemp(join(tmpdir(), 'berry-macos-patch-'))
+    t.after(() => rm(root, {recursive: true, force: true}))
+    const result = spawnSync('python3', ['-c', prelude + `
+import hashlib, subprocess
+root = pathlib.Path(sys.argv[2])
+def git(*args):
+    return subprocess.run(['git', '-c', 'user.name=Berry Test', '-c', 'user.email=test@example.invalid', *args], cwd=root, check=True, capture_output=True)
+git('init')
+(root / 'audio.cc').write_text('Original controlled audio source')
+(root / 'other.cc').write_text('Unchanged source')
+git('add', '.')
+git('commit', '-m', 'Controlled source')
+patched = b'Controlled patched audio source'
+(root / 'audio.cc').write_bytes(patched)
+recipe.INPUTS['macos']['audioSdkFiles'] = {'audio.cc': hashlib.sha256(patched).hexdigest()}
+recipe.clean_checkout(root, allow_roots=True)
+(root / 'audio.cc').write_text('An unreviewed change in the patched file')
+try:
+    recipe.clean_checkout(root, allow_roots=True)
+except RuntimeError:
+    pass
+else:
+    raise AssertionError('Additional changes inside a patched source were admitted')
+(root / 'audio.cc').write_bytes(patched)
+(root / 'other.cc').write_text('An unreviewed change outside the patch')
+try:
+    recipe.clean_checkout(root, allow_roots=True)
+except subprocess.CalledProcessError:
+    pass
+else:
+    raise AssertionError('An unrelated tracked source change was admitted')
+`, recipe, root], {encoding: 'utf8', timeout: 10000, maxBuffer: 65536})
+    assert.equal(result.status, 0, result.stderr)
+  })

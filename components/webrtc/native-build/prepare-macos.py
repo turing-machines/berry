@@ -130,6 +130,9 @@ def main():
     run([*gclient, "sync", "--shallow", "--no-history", "--nohooks", "-r", "src@" + INPUTS["webrtc"]["commit"], "-j", str(options.jobs)],
         "gclient-sync.log", root / "webrtc", 3600)
     src = root / "webrtc/src"
+    checked(HERE / "macos/audio-sdk.patch", INPUTS["macos"]["audioSdkPatchSha256"])
+    run(["git", "apply", "--check", HERE / "macos/audio-sdk.patch"], "audio-sdk-check.log", src)
+    run(["git", "apply", HERE / "macos/audio-sdk.patch"], "audio-sdk-apply.log", src)
     run([sys.executable, "tools/clang/scripts/update.py"], "clang.log", src)
     run([sys.executable, "lastchange.py", "-o", "LASTCHANGE"], "lastchange.log", src / "build/util")
     cmake = root / "tools/cmake/data/bin/cmake"

@@ -1,0 +1,67 @@
+--- a/modules/audio_device/mac/audio_device_mac.cc
++++ b/modules/audio_device/mac/audio_device_mac.cc
+@@ -278,7 +278,7 @@
+   // main thread to issue notifications.
+   AudioObjectPropertyAddress propertyAddress = {
+       kAudioHardwarePropertyRunLoop, kAudioObjectPropertyScopeGlobal,
+-      kAudioObjectPropertyElementMaster};
++      kAudioObjectPropertyElementMain};
+   CFRunLoopRef runLoop = NULL;
+   UInt32 size = sizeof(CFRunLoopRef);
+   int aoerr = AudioObjectSetPropertyData(
+@@ -339,7 +339,7 @@
+ 
+   AudioObjectPropertyAddress propertyAddress = {
+       kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal,
+-      kAudioObjectPropertyElementMaster};
++      kAudioObjectPropertyElementMain};
+   WEBRTC_CA_LOG_WARN(AudioObjectRemovePropertyListener(
+       kAudioObjectSystemObject, &propertyAddress, &objectListenerProc, this));
+ 
+@@ -1549,7 +1549,7 @@
+ 
+   AudioObjectPropertyAddress propertyAddress = {
+       kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal,
+-      kAudioObjectPropertyElementMaster};
++      kAudioObjectPropertyElementMain};
+   UInt32 size = 0;
+   WEBRTC_CA_RETURN_ON_ERR(AudioObjectGetPropertyDataSize(
+       kAudioObjectSystemObject, &propertyAddress, 0, NULL, &size));
+@@ -1573,7 +1573,7 @@
+ 
+   AudioObjectPropertyAddress propertyAddressDefault = {
+       hardwareProperty, kAudioObjectPropertyScopeGlobal,
+-      kAudioObjectPropertyElementMaster};
++      kAudioObjectPropertyElementMain};
+ 
+   AudioDeviceID usedID;
+   UInt32 uintSize = sizeof(UInt32);
+@@ -1675,7 +1675,7 @@
+     }
+     AudioObjectPropertyAddress propertyAddress = {
+         hardwareProperty, kAudioObjectPropertyScopeGlobal,
+-        kAudioObjectPropertyElementMaster};
++        kAudioObjectPropertyElementMain};
+     UInt32 size = sizeof(UInt32);
+     WEBRTC_CA_RETURN_ON_ERR(AudioObjectGetPropertyData(
+         kAudioObjectSystemObject, &propertyAddress, 0, NULL, &size, &usedID));
+@@ -1732,7 +1732,7 @@
+ 
+   AudioObjectPropertyAddress propertyAddress = {
+       defaultDeviceSelector, kAudioObjectPropertyScopeGlobal,
+-      kAudioObjectPropertyElementMaster};
++      kAudioObjectPropertyElementMain};
+ 
+   // Get the actual device IDs
+   int numberDevices =
+--- a/modules/audio_device/mac/audio_mixer_manager_mac.h
++++ b/modules/audio_device/mac/audio_mixer_manager_mac.h
+@@ -12,6 +12,8 @@
+ #define AUDIO_DEVICE_AUDIO_MIXER_MANAGER_MAC_H_
+ 
+ #include <CoreAudio/CoreAudio.h>
++#include <CoreFoundation/CoreFoundation.h>
++#include <CoreServices/CoreServices.h>
+ 
+ #include "modules/audio_device/include/audio_device.h"
+ #include "rtc_base/logging.h"
