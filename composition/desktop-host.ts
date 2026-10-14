@@ -61,7 +61,9 @@ try {
       if (!current || !host || stopping || reopen || current.machine.executions.length) return
       reopen = true
       const original = host
-      setImmediate(() => {if (!stopping && host === original) void original.close()})
+      setImmediate(() => {
+        if (!stopping && host === original) void original.server.drain().then(() => original.close()).catch(() => {})
+      })
     }
     await reset.complete()
     mkdirSync(workspace, { recursive: true })

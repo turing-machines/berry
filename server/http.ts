@@ -17,6 +17,7 @@ import {Logger, logError, logRoute} from '../utils/log.ts'
 import {serviceRoute, serveService} from './service-proxy.ts'
 import {Listener} from './listener.ts'
 import {checkBearer, checkOrigin, authorizationCallback} from './admission.ts'
+import {isObject} from '../utils/object.ts'
 
 export type RequestContext = Readonly<{port: number; path: string; observed?: () => void}>
 
@@ -177,13 +178,14 @@ export class Server {
     this.#responses.set(response, request.method === 'POST')
     const started = this.#log.time(), requestId = randomUUID()
     let route = 'admission', reported = false
+    let operation: string | undefined
     const report = () => {
       if (reported) return
       reported = true
       response.removeListener('finish', report); response.removeListener('close', report)
       const durationMs = this.#log.elapsed(started), complete = response.writableFinished
       this.#log.emit(!complete || response.statusCode >= 400 ? 'warn' : request.method === 'GET' && durationMs < 2000 ? 'debug' : 'info',
-        'http.request', {requestId, route, method: ['GET', 'POST', 'HEAD', 'OPTIONS'].includes(request.method ?? '') ? request.method : 'OTHER',
+        'http.request', {requestId, route, ...(operation ? {operation} : {}), method: ['GET', 'POST', 'HEAD', 'OPTIONS'].includes(request.method ?? '') ? request.method : 'OTHER',
           statusCode: response.statusCode, durationMs, complete,
           outcome: !complete ? 'disconnected' : response.statusCode >= 500 ? 'failed' : response.statusCode >= 400 ? 'refused' : 'completed'})
     }
@@ -444,6 +446,8 @@ export class Server {
         if (action === undefined && request.method === 'GET') json(await target.read(lifetime.signal))
         else if (action === undefined && request.method === 'POST') {
           const value = await body(request) as Json
+          if (id === 'account' && isObject(value)
+            && ['providers', 'signin', 'signup', 'session', 'refresh', 'resume', 'models'].includes(String(value.action))) operation = String(value.action)
           if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
           json(await target.send(value, lifetime.signal))
         }

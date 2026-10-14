@@ -78,6 +78,30 @@ export class DesktopMachine {
     if (this.#status === 'Running' && this.#connection && this.#child?.pid === this.#connection.pid && this.#child.exitCode === null) {
       return Promise.resolve({url: this.#connection.url, token: this.#connection.token, sameHost: true})
     }
+    // An in-process reopen retains this exact child. Join its next readiness
+    // message rather than probing its retiring endpoint or admitting a writer.
+    const child = this.#child
+    if (child && child.pid === this.#connection?.pid && child.exitCode === null) {
+      if (this.#failure) return Promise.reject(new Error(this.#failure))
+      this.#starting ??= new Promise((resolve, reject) => {
+        const finish = (error, value) => {
+          child.off('message', ready); child.off('error', failed); child.off('exit', failed)
+          if (error) reject(error); else resolve(value)
+        }
+        const failed = () => finish(new Error(this.#failure ?? 'The original local machine stopped before readiness'))
+        const ready = message => {
+          if (message?.type === 'failed') {failed(); return}
+          if (message?.type !== 'ready') return
+          try {
+            const observed = connection(message.connection)
+            if (this.#child !== child || this.#stopping || observed.pid !== child.pid) throw new Error('Local machine ownership changed before readiness')
+            finish(undefined, {url: observed.url, token: observed.token, sameHost: true})
+          } catch (error) {finish(error)}
+        }
+        child.on('message', ready); child.once('error', failed); child.once('exit', failed)
+      }).finally(() => {this.#starting = undefined})
+      return this.#starting
+    }
     this.#starting ??= this.#start(this.#epoch).catch(error => { this.#change('Failed'); throw error }).finally(() => { this.#starting = undefined })
     return this.#starting
   }
