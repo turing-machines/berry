@@ -645,6 +645,28 @@ test('a blocked automatic transition cannot hold the due work of an independent 
   await Promise.race([next.promise, deadline])
 })
 
+test('automatic residency maintenance does not enumerate the logical machine inventory', async t => {
+  const workers = groupProcesses(t), f = await fixture(t, {idleMs: 1000})
+  assert.ok(f.pool instanceof HostPool)
+  let inventory: Map<unknown, unknown> | undefined
+  const set = Map.prototype.set
+  const capture = t.mock.method(Map.prototype, 'set', function(this: Map<unknown, unknown>, key: unknown, value: unknown) {
+    if (value && typeof value === 'object' && 'lastUsed' in value && 'use' in value && 'wakeAt' in value) inventory = this
+    return set.call(this, key, value)
+  })
+  const first = await f.configuration('inventory-first'), second = await f.configuration('inventory-second')
+  const uses = [f.pool.open('inventory-first', first), f.pool.open('inventory-second', second)]
+  capture.mock.restore()
+  await Promise.all(uses.map(use => use.ready))
+  assert.ok(inventory)
+  assert.equal(await f.pool.reclaim('inventory-first'), true)
+  assert.equal(workers.length, 1)
+  const exited = once(workers[0]!, 'close', {signal: AbortSignal.timeout(10000)})
+  const scan = t.mock.method(inventory, 'values', () => {throw new Error('Residency performed a full inventory scan')})
+  try {await exited} finally {scan.mock.restore()}
+  assert.equal((await f.pool.statistics()).sleeping, 2)
+})
+
 test('an idle application client observes its machine without periodic inventory reads or a resident kernel', async t => {
   const f = await fixture(t, {idleMs: 200}), start = await f.configuration('idle-client')
   assert.ok(f.pool instanceof HostPool)

@@ -11,6 +11,7 @@ import {journalLayout} from '../adapters/stores/layout.ts'
 import {immutable} from '../machine/memory/value.ts'
 import type {SecretKeyProtection} from '../machine/secrets.ts'
 import {Logger, logError} from '../utils/log.ts'
+import {Deadlines} from '../utils/deadlines.ts'
 import type {HostAnnouncement} from './run-host.ts'
 import type {HostUse, PooledStart} from './resident-hosts.ts'
 import type {GroupConfiguration, GroupMessage, GroupRequest, GroupStart, GroupReply} from './host-pool-worker.ts'
@@ -229,7 +230,9 @@ export class HostPool {
   #closing: Promise<void> | undefined
   #timer: ReturnType<typeof setTimeout> | undefined
   #deadline = Infinity
-  readonly #maintenance = new Map<number, Promise<void>>()
+  readonly #maintenance = new Map<number, {task: Promise<void>; pending: Set<Record>}>()
+  readonly #idle = new Deadlines<Record>()
+  readonly #scheduled = new Deadlines<Record>()
   readonly #observers = new Map<Record, Set<Observer>>()
   #heartbeat: ReturnType<typeof setInterval> | undefined
 
@@ -322,10 +325,13 @@ export class HostPool {
     await record.transition
     if (record.stopping || this.#closing) throw new Error('Host use is closing')
     if (record.active) {const active = record.active; await active.readable.promise; return active}
-    return record.opening ??= this.#activate(record).catch(error => {
+    if (record.opening) return record.opening
+    record.opening = this.#activate(record).catch(error => {
       if (!record.active) this.#finish(record, [{status: 'rejected', reason: error}, {status: 'fulfilled', value: undefined}])
       throw error
     }).finally(() => {record.opening = undefined; this.#arm(record)})
+    this.#arm(record)
+    return record.opening
   }
 
   async #activate(record: Record): Promise<Activation> {
@@ -397,6 +403,7 @@ export class HostPool {
   #stop(record: Record): Promise<void> {
     if (!record.stopping) {
       record.stopping = true
+      this.#arm(record)
       if (record.active) {
         try {record.active.group.stop(record.active.handle)}
         catch (error) {record.active.closed.reject(error); record.active.released.reject(error)}
@@ -420,6 +427,7 @@ export class HostPool {
       return true
     }).finally(() => {record.transition = undefined; this.#arm(record)})
     record.transition = transition; active.retirement = transition
+    this.#arm(record)
     return transition
   }
 
@@ -432,11 +440,15 @@ export class HostPool {
 
   #arm(changed?: Record): void {
     if (this.#closing) return
+    if (changed) this.#schedule(changed)
     const now = performance.now()
-    const due = (record: Record) => this.#maintenance.has(record.index) ? Infinity : this.#due(record, now)
-    let deadline = changed ? due(changed) : Infinity
-    if (!changed) for (const record of this.#records.values()) deadline = Math.min(deadline, due(record))
-    if (!Number.isFinite(deadline)) return
+    // Idle residence uses a monotonic clock; retained schedules use wall time.
+    // Clock changes adjust the earliest wall deadline without visiting machines.
+    let deadline = Math.min(this.#idle.next, now + this.#scheduled.next - Date.now())
+    if (!Number.isFinite(deadline)) {
+      clearTimeout(this.#timer); this.#timer = undefined; this.#deadline = Infinity
+      return
+    }
     deadline = Math.min(deadline, now + 60000)
     if (deadline >= this.#deadline) return
     clearTimeout(this.#timer); this.#deadline = deadline
@@ -445,13 +457,19 @@ export class HostPool {
       // One automatic transition per existing process group. A slow storage
       // release cannot hold another group's due work, and a wake storm never
       // starts a second maintenance task in the same scheduling domain.
-      const due = new Map<number, Record[]>(), now = performance.now()
-      for (const record of this.#records.values()) {
-        if (this.#maintenance.has(record.index) || this.#due(record, now) > now) continue
-        const queue = due.get(record.index) ?? []
-        queue.push(record); due.set(record.index, queue)
+      const due = new Map<number, Set<Record>>()
+      const collect = (record: Record) => {
+        const pending = this.#maintenance.get(record.index)?.pending
+        if (pending) {pending.add(record); return}
+        const queue = due.get(record.index) ?? new Set<Record>()
+        queue.add(record); due.set(record.index, queue)
       }
+      let record: Record | undefined
+      const now = performance.now(), wall = Date.now()
+      while ((record = this.#idle.take(now)) !== undefined) collect(record)
+      while ((record = this.#scheduled.take(wall)) !== undefined) collect(record)
       for (const [index, records] of due) {
+        const pending = new Set(records)
         const task = Promise.resolve().then(async () => {
           for (const record of records) {
             if (this.#closing) break
@@ -465,14 +483,24 @@ export class HostPool {
             }
           }
         }).finally(() => {
-          if (this.#maintenance.get(index) === task) this.#maintenance.delete(index)
+          if (this.#maintenance.get(index)?.task === task) this.#maintenance.delete(index)
+          for (const record of pending) this.#schedule(record)
           this.#arm()
         })
-        this.#maintenance.set(index, task)
+        this.#maintenance.set(index, {task, pending})
       }
       this.#arm()
     }, Math.max(1, deadline - now))
     this.#timer.unref()
+  }
+
+  #schedule(record: Record): void {
+    this.#idle.delete(record); this.#scheduled.delete(record)
+    if (record.stopping || record.transition || record.opening || this.#closing) return
+    const maintenance = this.#maintenance.get(record.index)
+    if (maintenance) {maintenance.pending.add(record); return}
+    if (!record.active && record.wakeAt !== undefined) this.#scheduled.set(record, record.wakeAt)
+    else if (this.#idleMs && record.active?.ready && !record.requests) this.#idle.set(record, record.lastUsed + this.#idleMs)
   }
 
   #listen(bind: PooledStart['bind'] = 'loopback'): Promise<string> {
@@ -530,6 +558,7 @@ export class HostPool {
 
   #hold(record: Record): () => void {
     record.requests++
+    this.#arm(record)
     let held = true
     return () => {
       if (!held) return
@@ -664,8 +693,9 @@ export class HostPool {
   close(): Promise<void> {
     return this.#closing ??= (async () => {
       clearTimeout(this.#timer); clearInterval(this.#heartbeat)
+      this.#idle.clear(); this.#scheduled.clear()
       for (const observers of this.#observers.values()) for (const observer of observers) observer.close()
-      const results = await Promise.allSettled([...this.#records.values()].map(record => record.use.close()).concat([...this.#maintenance.values()]))
+      const results = await Promise.allSettled([...this.#records.values()].map(record => record.use.close()).concat([...this.#maintenance.values()].map(value => value.task)))
       const groups = await Promise.allSettled([...this.#retiring.filter((value): value is Promise<void> => !!value),
         ...this.#groups.flatMap(group => group ? [group.close()] : [])])
       this.#agent.destroy()
