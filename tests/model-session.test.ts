@@ -5,7 +5,7 @@ import {once} from 'node:events'
 import {createServer} from 'node:https'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
-import {mkdtemp, readFile, rm} from 'node:fs/promises'
+import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {OpenAIRealtimeResource} from '../components/openai-realtime/resource.ts'
@@ -33,8 +33,11 @@ type Observation = {configuration: any; inputs: any[]; responses: number}
 let directory: string, cert: string, key: string
 before(async () => {
   directory = await mkdtemp(join(tmpdir(), 'berry-session-tls-'))
+  const configuration = join(directory, 'openssl.cnf')
+  await writeFile(configuration, '[req]\nprompt=no\ndistinguished_name=dn\n[dn]\nCN=localhost\n[extensions]\nsubjectAltName=IP:127.0.0.1\n')
   await promisify(execFile)('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes',
-    '-keyout', join(directory, 'key.pem'), '-out', join(directory, 'cert.pem'), '-subj', '/CN=localhost', '-addext', 'subjectAltName=IP:127.0.0.1', '-days', '1'])
+    '-keyout', join(directory, 'key.pem'), '-out', join(directory, 'cert.pem'), '-subj', '/CN=localhost',
+    '-config', configuration, '-extensions', 'extensions', '-days', '1'], {timeout: 15000, maxBuffer: 65536})
   cert = await readFile(join(directory, 'cert.pem'), 'utf8')
   key = await readFile(join(directory, 'key.pem'), 'utf8')
 })

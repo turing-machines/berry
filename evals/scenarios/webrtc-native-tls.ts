@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {createHash, X509Certificate} from 'node:crypto'
-import {readFile} from 'node:fs/promises'
+import {readFile, writeFile} from 'node:fs/promises'
 import {join, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {createServer} from 'node:tls'
@@ -37,8 +37,10 @@ export default scenario({id: 'webrtc-native-tls', version: '1', boundary: 'contr
     await context.evidence.json('candidate', {sdk, binary, sha256, endpoint, wrongHostnameEndpoint, expectedRelayAddress,
       host: process.platform, architecture: process.arch, node: process.version})
     const certificate = join(context.workspace, 'untrusted.pem'), key = join(context.workspace, 'untrusted.key')
+    const configuration = join(context.workspace, 'openssl.cnf')
+    await writeFile(configuration, '[req]\nprompt=no\ndistinguished_name=dn\n[dn]\nCN=localhost\n[extensions]\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n', {flag: 'wx'})
     const generated = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
-      '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1', '-keyout', key, '-out', certificate],
+      '-subj', '/CN=localhost', '-config', configuration, '-extensions', 'extensions', '-keyout', key, '-out', certificate],
     {timeout: 15000, maxBuffer: 65536, stdio: 'pipe'})
     assert.equal(generated.status, 0, 'The controlled TLS certificate must be generated before testing native refusal')
     const cert = await readFile(certificate), privateKey = await readFile(key)

@@ -53,7 +53,7 @@ jobs:
             tests/retained-files.test.ts tests/computer.test.ts tests/computer-resource.test.ts \
             tests/computer-terminal.test.ts tests/computer-journey.test.ts tests/process-ownership.test.ts \
             tests/process-boot.test.ts tests/process-evidence.test.ts tests/runtime-discovery.test.ts \
-            tests/secrets.test.ts tests/acp-mcp.test.ts tests/desktop.test.ts \
+            tests/secrets.test.ts tests/acp-mcp.test.ts tests/model-session.test.ts tests/desktop.test.ts \
             tests/presentation-owner.test.ts tests/native-dependencies.test.ts tests/macos-package.test.ts \
             tests/macos-sign.test.ts tests/desktop-lifetime.test.ts tests/desktop-macos-update.test.ts \
             tests/macos-process-observation.test.ts \
