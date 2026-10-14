@@ -66,16 +66,16 @@ jobs:
         run: |
           npm run desktop:build -- darwin ${{ matrix.arch }}
           node scripts/macos-package.ts clients/desktop/release/${{ matrix.output }}/Berry.app
-      - name: Exercise the packaged shell, runtime, files, PTY and window lifetime
-        run: node scripts/macos-smoke.mjs clients/desktop/release/${{ matrix.output }}/Berry.app
-      - name: Install, replace a running private instance and verify retained History
-        run: node scripts/macos-install-smoke.mjs clients/desktop/release/${{ matrix.output }}/Berry.app
       - name: Archive the exact development application
         run: |
           mkdir -p artifacts/macos
           ditto -c -k --sequesterRsrc --keepParent clients/desktop/release/${{ matrix.output }}/Berry.app artifacts/macos/berry-macos-${{ matrix.arch }}.zip
           cp clients/desktop/release/${{ matrix.output }}/berry-package.json artifacts/macos/
           shasum -a 256 artifacts/macos/berry-macos-${{ matrix.arch }}.zip > artifacts/macos/archive.sha256
+      - name: Exercise the packaged shell, runtime, files, PTY and window lifetime
+        run: node scripts/macos-smoke.mjs clients/desktop/release/${{ matrix.output }}/Berry.app
+      - name: Install, replace a running private instance and verify retained History
+        run: node scripts/macos-install-smoke.mjs clients/desktop/release/${{ matrix.output }}/Berry.app
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
