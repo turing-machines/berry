@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {lifeHistory, lifeSources} from '../evals/fixtures/life-history.ts'
-import {lifeCases, assessLifeAnswer} from '../evals/fixtures/life-history-cases.ts'
+import {lifeCases, assessLifeAnswer, selectLifeCases} from '../evals/fixtures/life-history-cases.ts'
 import {lifeRetrieval} from '../evals/fixtures/life-history-retrieval.ts'
 
 test('life dataset has a thousand distinct original notes and an independent, satisfiable oracle', () => {
@@ -18,6 +18,9 @@ test('life dataset has a thousand distinct original notes and an independent, sa
     assert.equal(assessLifeAnswer(item, item.facts.map(values => values[0]).join(' '), []).pass, false, 'An answer alone cannot pass evidence verification')
   }
   assert.ok(new Set(lifeCases.map(item => item.group)).size >= 10)
+  assert.deepEqual(selectLifeCases(['lens', 'conflict']).map(item => item.id), ['lens', 'conflict'])
+  assert.throws(() => selectLifeCases(['unknown']))
+  assert.throws(() => selectLifeCases(['lens', 'lens']))
 })
 
 test('one thousand original notes survive automatic indexing, paging, access denial and restart', {timeout: 180000}, async () => {

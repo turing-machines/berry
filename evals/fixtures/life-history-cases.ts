@@ -34,6 +34,13 @@ export const lifeCases: LifeCase[] = [
   {id: 'household-overview', group: 'cross-domain', question: 'What sort of help would be most useful to me this month across work, family and personal projects? Suggest three priorities with specific reasons from my history.', relevant: ['identity', 'priority', 'capacity-current', 'cedar-current', 'juniper-deadline', 'pickup'], facts: [['Cedar'], ['Juniper'], ['Eli'], ['24']]},
 ]
 
+export function selectLifeCases(ids?: readonly string[]): LifeCase[] {
+  if (ids === undefined) return lifeCases
+  if (!ids.length || new Set(ids).size !== ids.length || ids.some(id => !lifeCases.some(item => item.id === id)))
+    throw new Error('Select distinct existing life-history case IDs')
+  return ids.map(id => lifeCases.find(item => item.id === id)!)
+}
+
 export function assessLifeAnswer(item: LifeCase, answer: string, verified: readonly string[]) {
   const text = answer.normalize('NFKC').toLowerCase().replaceAll('**', '').replaceAll('\u2019', "'")
   const facts = item.facts.map(alternatives => alternatives.some(value => text.includes(value.toLowerCase())))

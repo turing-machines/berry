@@ -83,6 +83,12 @@ normal estimated spending threshold; it does not bypass Usage or infer zero cost
 from a missing receipt. A timeout or infrastructure error stops the experiment
 and remains distinct from answer quality.
 
+The input may select a nonempty, distinct `cases` array of existing case IDs.
+This allows previously unattempted cases to run after an infrastructure failure
+without replaying the unknown request or repeating passed cases. Each cohort
+retains its selection and grade; an incomplete earlier cohort never becomes a
+full-suite pass. Aggregate accounting must retain earlier unknown exposure.
+
 ```sh
 npm run eval -- run evals/scenarios/life-history-live.ts \
   --desktop /absolute/verified/win-unpacked \

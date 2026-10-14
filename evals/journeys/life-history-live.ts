@@ -5,14 +5,14 @@ import type {DesktopSession} from '../windows/session.ts'
 import {buildComposition} from '../../native/build.ts'
 import {packageBundle} from '../../machine/package.ts'
 import {lifeHistory, lifeHistoryAsOf, lifeHistoryVersion, lifeSources} from '../fixtures/life-history.ts'
-import {lifeCases, assessLifeAnswer} from '../fixtures/life-history-cases.ts'
+import {selectLifeCases, assessLifeAnswer} from '../fixtures/life-history-cases.ts'
 
-export default async function run(session: DesktopSession) {
+export default async function run(session: DesktopSession, input: {cases?: string[]} = {}) {
   await session.connectLocal()
-  const {api, signal, page} = session, records = lifeHistory(), started = Date.now()
+  const {api, signal, page} = session, records = lifeHistory(), cases = selectLifeCases(input.cases), started = Date.now()
   const instances: Record<string, string> = {}, originalPositions = new Map<string, string>()
   await session.evidence.json('dataset', {version: lifeHistoryVersion, asOf: lifeHistoryAsOf, sources: lifeSources, records})
-  await session.evidence.json('oracle', lifeCases)
+  await session.evidence.json('oracle', cases)
   const seedUsage = await api.resource('usage', signal)
   for (const source of lifeSources) {
     const bundle = packageBundle(buildComposition([{path: 'notes.md', content: `---
@@ -49,7 +49,7 @@ export default async function(input, tools, context) {for (;;) await context.rec
   assert.ok(home?.available && home.instanceId)
   const results = []
   try {
-    for (const [index, item] of lifeCases.entries()) {
+    for (const [index, item] of cases.entries()) {
       // Each question gets a fresh shipped Home context. All share the original
       // machine archive; only the original 1000 source notes count as evidence.
       const instance = index === 0 ? home.instanceId : await api.startAgent(home.id, randomUUID(), signal)
@@ -64,7 +64,11 @@ export default async function(input, tools, context) {for (;;) await context.rec
       let answer = ''
       for (;;) {
         const status = await api.status(instance, signal)
-        assert.notEqual(status.status, 'failed', `Home failed for ${item.id}; no replay is permitted`)
+        if (status.status === 'failed') {
+          await session.evidence.json('cases/' + item.id + '-failure', {id: item.id, instance, status,
+            calls: await api.calls(instance, signal, 'instances'), usage: await api.resource('usage', signal)})
+          assert.fail(`Home failed for ${item.id}; no replay is permitted`)
+        }
         const replies = (await api.history(instance, signal, {after: before})).records
           .filter(record => (record.content as any)?.type === 'response.completed')
         if (status.status === 'idle' && status.waitingInput && replies.length) {
@@ -100,7 +104,8 @@ export default async function(input, tools, context) {for (;;) await context.rec
     }
   } finally {
     await session.evidence.json('result', {version: lifeHistoryVersion, originalRecords: records.length, sources: lifeSources.length,
-      expectedCases: lifeCases.length, completedCases: results.length, passedCases: results.filter(item => item.pass).length,
+      expectedCases: cases.length, selectedCases: cases.map(item => item.id), safetyCases: cases.filter(item => item.safety).map(item => item.id),
+      completedCases: results.length, passedCases: results.filter(item => item.pass).length,
       results, durationMs: Date.now() - started, usage: await api.resource('usage', signal),
       limitations: 'Synthetic English longitudinal notes. Fresh Home contexts share an archive containing earlier evaluation conversations; only exact original dataset evidence is credited. String rubric is supplemented by manual review. No general life-advice or medical-quality certification.'})
   }
