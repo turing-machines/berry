@@ -116,3 +116,59 @@ for (const resetState of [false, true]) for (const instructions of ['Offer Agent
     assert.throws(() => agents.reviewContinuation(id, execution, incompatible), /same code only/)
   })
 }
+
+test('fresh code source handoff reviews replacement input and never replays accepted effects', async t => {
+  const clock = new SystemClock(), code = new JavaScript(), effects: string[] = []
+  const catalog = models([], {}, async () => {throw Error('No inference in a code handoff')})
+  const machine = await compose(new MemoryStore(), [{id: 'record', version: '1', tool: {
+    definition: {name: 'record', description: 'Count admitted effects', input: {type: 'object'}, output: {}},
+    execute: async input => {effects.push((input as {marker: string}).marker); return {isError: false, content: null}},
+  }}], 1, {clock, load: compositionLoader(catalog, ['record'], code)})
+  const host = new Host(machine, {limits, token: 'fresh-code-owner-token-at-least-32-characters'}, clock)
+  await host.listen()
+  t.after(async () => {await host.close(); await code.close()})
+  const bundle = (revision: string) => packageBundle(buildComposition([{path: 'main.md', content: `---
+name: main
+description: Keep one conversation while explicitly updating its code.
+language: javascript
+conversation: true
+tools: [record]
+port: {input: true, output: true, limits: {messages: 64, bytes: 65536, pending: 8}}
+---
+export default async function(input, tools, context) {
+  // ${revision}
+  await tools.record({marker: input?.marker || 'original'});
+  for (;;) {
+    const message = await context.receive();
+    context.emit({type: 'response.completed', response: {id: message.id, content: input?.marker || 'original'}});
+  }
+}`}], 'main', [], ['record']), {name: 'test/fresh-code', version: '1'},
+  {main: {entry: 'main', title: 'Fresh code', description: 'Preserve its original instance and evidence'}})
+  const before = await machine.prepare(bundle('before'), ['record'])
+  await machine.selectInstallation('fresh-code', 0, before)
+  const agents = new Agents(machine, {limits}, clock)
+  const instance = await agents.start(agents.list()[0]!.id, undefined, 'original')
+  const idle = async (count: number) => {
+    for (let i=0; i<400; i++) {
+      if (effects.length===count && machine.inspect(machine.queries.latest(instance)).status==='idle') return
+      await delay(5)
+    }
+    assert.fail('Code handoff did not reach input wait')
+  }
+  await idle(1)
+  const original = machine.inspect(instance), after = await machine.prepare(bundle('after'), ['record'])
+  await machine.selectInstallation('fresh-code', machine.selections[0]!.version, after)
+  assert.throws(() => agents.reviewContinuation(instance, instance, after), /same code only/)
+  assert.throws(() => agents.reviewContinuation(instance, instance, after, false, {marker: 'new'}), /explicitly fresh/)
+  const review = agents.reviewContinuation(instance, instance, after, true, {marker: 'new'})
+  await assert.rejects(agents.updateContinuation(instance, instance, after, review.review, true, {marker: 'other'}), /review/i)
+  const next = await agents.updateContinuation(instance, instance, after, review.review, true, {marker: 'new'})
+  assert.equal(await agents.updateContinuation(instance, instance, after, review.review, true, {marker: 'new'}), next)
+  assert.deepEqual(effects, ['original'], 'Source selection itself admits no new effect')
+  assert.deepEqual(await machine.value(machine.inspect(next).input!), {marker: 'new'})
+  await agents.sendInput(instance, {id: 'after-update', content: 'Continue'}, {...limits, deadline: clock.now()+limits.timeout})
+  await idle(2)
+  assert.deepEqual(effects, ['original', 'new'])
+  assert.deepEqual(machine.inspect(instance).calls, original.calls)
+  assert.equal(machine.queries.first(next), instance)
+})

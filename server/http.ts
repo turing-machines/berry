@@ -344,13 +344,13 @@ export class Server {
           throw new HTTPError(409, 'Conversation settings belong to a different machine generation')
         json(await this.#operation(() => this.#agents.configure(id, Number(data.version), data.permissions as string[], lifetime.signal)))
       } else if (resource === 'instances' && id && action === 'update' && request.method === 'POST') {
-        const data = object(await body(request), ['executionId', 'preparation', 'dryRun', 'review', 'resetState'])
+        const data = object(await body(request), ['executionId', 'preparation', 'dryRun', 'review', 'resetState', 'input'])
         if (typeof data.executionId !== 'string' || typeof data.preparation !== 'string' || data.resetState !== undefined && data.resetState !== true
           || data.dryRun !== undefined && data.dryRun !== true || data.review !== undefined && typeof data.review !== 'string'
           || (data.dryRun === true) === (typeof data.review === 'string')) throw new HTTPError(400, 'Review the exact execution and selected preparation before updating the conversation')
         json(await this.#operation(async () => data.dryRun
-          ? this.#agents.reviewContinuation(id, data.executionId as string, data.preparation as string, data.resetState === true)
-          : {executionId: await this.#agents.updateContinuation(id, data.executionId as string, data.preparation as string, data.review as string, data.resetState === true)}))
+          ? this.#agents.reviewContinuation(id, data.executionId as string, data.preparation as string, data.resetState === true, data.input as Json | undefined)
+          : {executionId: await this.#agents.updateContinuation(id, data.executionId as string, data.preparation as string, data.review as string, data.resetState === true, data.input as Json | undefined)}))
       } else if (resource === 'executions' && id && action === 'messages' && request.method === 'POST') {
         const data = object(await body(request), ['messages'])
         if (!Array.isArray(data.messages) || data.messages.length !== 1) throw new HTTPError(400, 'Execution input requires one original message')

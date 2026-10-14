@@ -125,9 +125,9 @@ export class Control {
     this.#subscriptions.notify('machine')
   }
   hasTarget(target: Target): boolean { return this.#bindings.get(target) !== undefined }
-  supportsSourceUpdate(target: Target): boolean {
+  supportsSourceUpdate(target: Target, fresh = false): boolean {
     const binding = this.#bindings.get(target)?.implementation
-    return !!binding && 'step' in binding && !!binding.resume && binding.sourceUpdates === true
+    return !!binding && 'step' in binding && !!binding.resume && (binding.sourceUpdates === true || fresh && binding.sourceUpdates === 'fresh')
   }
   canResume(id: string): boolean { return this.#continuation(this.view(id)) !== undefined }
   watch(notify: (error?: Error) => void): () => void {
@@ -289,12 +289,14 @@ export class Control {
   }
 
   async resume(id: string, limits: Limits, permissions?: readonly string[], replacement?: Readonly<{
-    target: Target; origin: Json; expected?: string; resetState?: true; check(transaction: Transaction): void
+    target: Target; origin: Json; expected?: string; resetState?: true; input?: Json; check(transaction: Transaction): void
   }>): Promise<string> {
     const held = immutable(limits), grants = permissions === undefined ? undefined : immutable(permissions)
     const selected = replacement && immutable({target: replacement.target, origin: replacement.origin,
       ...(replacement.expected === undefined ? {} : {expected: replacement.expected}),
-      ...(replacement.resetState ? {resetState: true as const} : {})})
+      ...(replacement.resetState ? {resetState: true as const} : {}),
+      ...(replacement.input === undefined ? {} : {input: replacement.input})})
+    if (selected?.input !== undefined && !selected.resetState) throw new Error('Replacement input requires an explicitly fresh source continuation')
     const check = replacement?.check.bind(replacement)
     return this.#history.transaction(transaction => {
       check?.(transaction)
@@ -337,14 +339,15 @@ export class Control {
 
   // The binding selects retained state. A terminal execution is never reopened,
   // and its effects are never dispatched again. One predecessor has one successor.
-  async #resume(transaction: Transaction, id: string, limits: Limits, permissions?: readonly string[], replacement?: Readonly<{target: Target; origin: Json; expected?: string; resetState?: true}>): Promise<string> {
+  async #resume(transaction: Transaction, id: string, limits: Limits, permissions?: readonly string[], replacement?: Readonly<{target: Target; origin: Json; expected?: string; resetState?: true; input?: Json}>): Promise<string> {
     this.#available()
     const previous = this.view(id)
     const existing = this.#executions.next(id)
     if (existing) {
       const successor = this.view(existing)
       if (replacement && (successor.resetState !== replacement.resetState || address(successor.target) !== address(replacement.target)
-        || address(successor.origin ?? null) !== address(replacement.origin) || address(successor.permissions) !== address(permissions ?? null))) {
+        || address(successor.origin ?? null) !== address(replacement.origin) || address(successor.permissions) !== address(permissions ?? null)
+        || replacement.input !== undefined && successor.input !== address(replacement.input))) {
         throw new Error('Execution already has a different continuation')
       }
       return existing
@@ -362,11 +365,13 @@ export class Control {
     const granted = permissions ?? executionPermissions(previous)
     if (new Set(granted).size !== granted.length || granted.some(id => !this.#bindings.has(id))) throw new Error('Invalid continuation permissions')
     if (replacement?.resetState && (previous.calls.some(call => !call.outcome) || previous.inbox.length
-      || previous.ports[id]?.pending.length || !this.supportsSourceUpdate(binding.target)))
+      || previous.ports[id]?.pending.length || !this.supportsSourceUpdate(binding.target, true)))
       throw new Error('Fresh conversation state requires settled work and a supported explicit source update')
-    const inputRef = previous.position ? previous.position.input : previous.input
-    const input = inputRef === null ? undefined : await this.value(inputRef)
-    const content = this.#retained([previous.state, inputRef, ...this.#operands(previous)].filter(ref => ref !== null))
+    const originalInput = previous.position ? previous.position.input : previous.input
+    const input = replacement?.input !== undefined ? replacement.input : originalInput === null ? undefined : await this.value(originalInput)
+    const inputRef = input === undefined ? null : address(input)
+    const content = this.#retained([previous.state, originalInput, ...this.#operands(previous)].filter(ref => ref !== null))
+    if (input !== undefined) content.memory.put(input)
     const retained = replacement?.resetState || previous.state === null ? null : await content.memory.get(previous.state)
     const messages = []
     for (const messageId of previous.ports[id]!.pending) {
@@ -391,7 +396,7 @@ export class Control {
         ...(replacement?.resetState ? {resetState: true as const} : {}),
         ...(replacement ? {origin: replacement.origin} : {}) },
       { type: 'execution.stepped', executionId: next, at, state: address(state), consume: [], calls: [], wait: true },
-    ], [...content.values, state])
+    ], [...content.values, ...(input === undefined ? [] : [input]), state])
     return next
   }
 
@@ -1198,7 +1203,8 @@ export class Control {
               || address((previous.position?.target ?? previous.target).definition) !== address(event.target.definition)
               || address(previous.target.port ?? null) !== address(event.target.port ?? null))
             || previous.target.kind !== 'step' || event.target.kind !== 'step'
-            || !previous.target.port?.input || !event.target.port?.input || (previous.position ? previous.position.input : previous.input) !== event.input
+            || !previous.target.port?.input || !event.target.port?.input
+            || (previous.position ? previous.position.input : previous.input) !== event.input && !(event.resetState && event.origin !== undefined)
             || this.#executions.next(event.previousExecutionId) !== undefined
             || [...changed.values()].some(execution => execution.view.previousExecutionId === event.previousExecutionId)) {
             throw new Error('Invalid execution continuation')

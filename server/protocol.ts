@@ -52,7 +52,7 @@ export type BundleInspection = Readonly<{root: string; package: PackageDefinitio
   exports?: readonly string[]; requirements?: CompositionRequirements['requirements']}>
 export type UnresolvedCall = Readonly<{executionId: string; call: Call; inFlight: boolean}>
 export type ConversationUpdate = UpdateReview & Readonly<{instanceId: string; executionId: string; preparation: string;
-  target: Target; permissions: readonly string[]; origin: Json}>
+  target: Target; permissions: readonly string[]; origin: Json; resetState?: true; input?: Json}>
 
 export const {immutable, parse} = jsonCodec()
 export type Reader<T> = (value: unknown) => T

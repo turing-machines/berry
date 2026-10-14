@@ -69,7 +69,7 @@ export class Bindings {
         : Object.freeze({ ...common, definition: target.definition, step: binding.step.bind(binding),
           ...(binding.interrupt ? {interrupt: binding.interrupt.bind(binding)} : {}),
           ...(binding.describeState ? { describeState: binding.describeState.bind(binding) } : {}),
-          ...(binding.resume ? { resume: binding.resume.bind(binding), ...(binding.sourceUpdates ? {sourceUpdates: true as const} : {}) } : {}) })
+          ...(binding.resume ? { resume: binding.resume.bind(binding), ...(binding.sourceUpdates ? {sourceUpdates: binding.sourceUpdates} : {}) } : {}) })
       added.set(key, previous ?? added.get(key) ?? Object.freeze({ target, implementation }))
     }
     return () => {

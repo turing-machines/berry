@@ -20,7 +20,7 @@ export default async function run(session: DesktopSession) {
   }
   await session.connectLocal()
   const originalMachine = await session.api.info(session.signal)
-  const bytes = packageBundle(buildComposition([{path: 'main.md', content: `---
+  const originalSource = `---
 name: main
 description: Retain the same input-driven conversation across a reviewed Tool contract update.
 language: javascript
@@ -31,11 +31,14 @@ port: {input: true, output: true, limits: {messages: 128, bytes: 65536, pending:
 export default async function (input, tools, context) {
   for (;;) {
     const message = await context.receive();
-    const held = await tools.get_state({key: 'release-transition'});
-    if (message.content === 'seed') await tools.set_state({key: 'release-transition', version: held.version, value: 'original-value'});
+    const held = await tools['get_state']({key: 'release-transition'});
+    if (message.content === 'seed') await tools['set_state']({key: 'release-transition', version: held.version, value: 'original-value'});
     context.emit({type: 'response.completed', response: {id: message.id, content: held.value || 'seeded'}});
   }
-}`}], 'main'), {name: 'test/release-transition', version: '1'}, {witness: {entry: 'main', title: 'Release witness', description: 'Controlled retained conversation'}})
+}`
+  const packaged = (source: string, grants: string[]) => packageBundle(buildComposition([{path: 'main.md', content: source}], 'main', [], grants),
+    {name: 'test/release-transition', version: '1'}, {witness: {entry: 'main', title: 'Release witness', description: 'Controlled retained conversation'}})
+  const bytes = packaged(originalSource, ['get_state', 'set_state'])
   const content = await session.api.admit(bytes, session.signal)
   const prepared = await session.api.prepare(content, ['get_state', 'set_state'], session.signal)
   await session.api.selectInstallation('release-witness', 0, prepared.root, session.signal)
@@ -75,13 +78,15 @@ export default async function (input, tools, context) {
   const grants = (await components()).permissions.selected
   await session.api.resource('components', session.signal, {action: 'permissions', version: grants.version,
     permissions: [...new Set([...grants.permissions.filter(id => !['get_state','set_state'].includes(id)), 'machine.state.read','machine.state.write'])]})
-  const next = await session.api.prepare(content, ['machine.state.read','machine.state.write'], session.signal,
-    {get_state: 'machine.state.read', set_state: 'machine.state.write'})
+  const nextContent = await session.api.admit(packaged(originalSource.replaceAll('get_state', 'machine.state.read').replaceAll('set_state','machine.state.write'),
+    ['machine.state.read', 'machine.state.write']), session.signal)
+  const next = await session.api.prepare(nextContent, ['machine.state.read','machine.state.write'], session.signal)
   const selected = (await session.api.installations(session.signal)).find(item => item.id === 'release-witness')!
   const review = await session.api.reviewInstallation(selected.id, selected.version, next.root, session.signal)
   await session.api.applyInstallation(selected.id, selected.version, next.root, review.review, session.signal)
   const held = (await session.api.instances(session.signal)).find(item => item.id === instance)!
-  await session.api.applyConversationUpdate(await session.api.reviewConversationUpdate(instance, held.executionId, next.root, session.signal), session.signal)
+  await session.api.applyConversationUpdate(await session.api.reviewConversationUpdate(instance, held.executionId, next.root, session.signal,
+    {resetState: true, input: {resume: 'reviewed-input'}}), session.signal)
   await session.api.sendInput(instance, {id: 'second', content: 'read'}, session.signal)
   await session.wait(() => session.historyRecords(instance), rows => rows.some(row => row.direction === 'output' && JSON.stringify(row.content).includes('original-value')))
   const after = await session.historyRecords(instance)
