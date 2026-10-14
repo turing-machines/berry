@@ -72,3 +72,13 @@ trial. The artifact alone does not provide Fleet supervision, network/edge
 authorization, a hosted user journey, off-host recovery or measured capacity.
 Optional browser, Python/audio and external-provider facilities require their
 own host capability and acceptance profiles.
+
+The image prepares Node's portable module compile cache during its build. It
+loads public assembly modules and the exact code worker under runtime UID 1000,
+which is part of Node's cache namespace, then closes that worker
+without submitting a guest proposal. Runtime workers inherit the cache location
+and read root-owned immutable image files; no customer history, credentials or
+execution results enter this cache. Node validates source bytes, options and
+version, and a miss falls back to normal compilation. `NODE_DISABLE_COMPILE_CACHE=1`
+retains Node's explicit disable control. The image remains usable without cache
+hits; compare actual cold-start latency on the destination CPU and pinned Node.

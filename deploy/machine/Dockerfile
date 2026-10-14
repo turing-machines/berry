@@ -25,12 +25,21 @@ RUN npm --prefix clients/app ci --ignore-scripts --no-audit --no-fund
 RUN npm --prefix clients/ui-kit ci --ignore-scripts --no-audit --no-fund
 COPY evals/host/mode.ts ./evals/host/mode.ts
 RUN npm run ui:build
-RUN rm -rf clients scripts evals .build-cache
+COPY deploy/machine/compile-cache.mjs ./deploy/machine/compile-cache.mjs
+# Node validates cached modules against its version, options and source bytes.
+# Its namespace also includes the UID, so prepare as the runtime user.
+RUN mkdir /opt/berry/.node-compile-cache && chown 1000:1000 /opt/berry/.node-compile-cache
+USER 1000:1000
+RUN NODE_COMPILE_CACHE=/opt/berry/.node-compile-cache NODE_COMPILE_CACHE_PORTABLE=1 node deploy/machine/compile-cache.mjs
+USER 0:0
+RUN chown -R 0:0 /opt/berry/.node-compile-cache && chmod -R a+rX,a-w /opt/berry/.node-compile-cache
+RUN rm -rf clients scripts evals deploy .build-cache
 
 FROM node:24.21.0-bookworm-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20
 WORKDIR /opt/berry
 COPY --from=build /opt/berry/ ./
-ENV NODE_ENV=production HOME=/data/home BERRY_SERVER_PORT=8080
+ENV NODE_ENV=production HOME=/data/home BERRY_SERVER_PORT=8080 \
+    NODE_COMPILE_CACHE=/opt/berry/.node-compile-cache NODE_COMPILE_CACHE_PORTABLE=1
 USER 1000:1000
 STOPSIGNAL SIGTERM
 ENTRYPOINT ["node", "composition/serve.ts"]
