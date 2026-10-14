@@ -29,6 +29,37 @@ import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import {SerperComponent} from '../components/web/search-component.ts'
 import {credentialCandidates, importCredentials} from '../composition/credential-import.ts'
 import {MachinePermissions} from '../machine/permissions.ts'
+import {seedResetConversation} from '../evals/fixtures/reset-workload.ts'
+
+test('live Reset of 100 conversation messages retains shared setup without a copied program snapshot or rereading discarded History', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-reset-live-')), file = join(directory, 'machine.sqlite')
+  let fresh: History | undefined
+  t.after(async () => {await fresh?.close(); rmSync(directory, {recursive: true, force: true})})
+  mkdirSync(join(directory, 'workspace'))
+  const history = await History.open(new FileStore(file), () => 'live-reset'), state = new State(history)
+  const configured = {text: 'Original shared program content\n'.repeat(10000)}
+  const source = {programs: Array.from({length: 24}, () => configured)}
+  const root = await history.retain(source)
+  await state.set('machine.configuration', 'source', 0, {$ref: root})
+  const machine = new Machine(await Control.open(history, new Bindings([]), new SystemClock(), 2), undefined, state)
+  const conversation = await seedResetConversation(machine)
+  const reset = new Reset(directory)
+  reset.request(machine.id, machine.generation)
+  await machine.close(() => reset.capture(machine))
+  const intent = readFileSync(join(directory, 'reset-pending.json'), 'utf8')
+  assert.ok(Buffer.byteLength(intent) < 4096)
+  assert.ok(!intent.includes('Original shared program content'), 'The intent names original content; it never copies it')
+  const read = t.mock.method(FileStore.prototype, 'read', () => {throw new Error('Live Reset cannot decode discarded History')})
+  await reset.complete()
+  read.mock.restore()
+  fresh = await History.open(new FileStore(file), () => assert.fail('Identity must survive'))
+  assert.equal(fresh.machineId, machine.id)
+  assert.deepEqual(await fresh.value(root), source)
+  assert.equal(readFileSync(file).includes(Buffer.from('Original user message')), false)
+  assert.ok(conversation.startsWith(machine.id + '/execution/'))
+  const restored = new State(fresh)
+  assert.deepEqual((await restored.get('machine.configuration', 'source')).value, {$ref: root})
+})
 
 test('reset keeps configured connections, exact custody, import receipts and narrowed permissions without ambient keys', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-reset-setup-')), file = join(directory, 'machine.sqlite')
@@ -114,10 +145,10 @@ test('reset resumes interrupted account retention without signing out, redirecti
   await history.close()
   const reset = new Reset(directory, async state => ({entries: await retainCloudAccount(state)}))
   reset.request('account-reset', 0)
-  const commit = State.prototype.commitBatch
-  const fault = t.mock.method(State.prototype, 'commitBatch', async function (this: State, ...args: Parameters<State['commitBatch']>) {
-    const result = await commit.apply(this, args)
-    throw new Error('Interrupted after the first restoration commit: ' + result.length)
+  const publish = FileStore.prototype.reset
+  const fault = t.mock.method(FileStore.prototype, 'reset', async function (this: FileStore, ...args: Parameters<FileStore['reset']>) {
+    await publish.apply(this, args)
+    throw new Error('Interrupted after atomic configuration publication')
   })
   await assert.rejects(reset.complete(), /Interrupted after/)
   fault.mock.restore()
@@ -221,7 +252,7 @@ test('reset retires unreachable process evidence without blocking a fresh genera
   await fresh.close()
 })
 
-test('prepared reset refuses an advanced original head before cleanup without scanning old payloads', async t => {
+test('prepared reset refuses an advanced original head before cleanup', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-reset-head-')), file = join(directory, 'machine.sqlite')
   t.after(() => rmSync(directory, {recursive: true, force: true}))
   const history = await History.open(new FileStore(file), () => 'head-reset')
@@ -231,8 +262,7 @@ test('prepared reset refuses an advanced original head before cleanup without sc
   await history.close()
   mkdirSync(join(directory, 'workspace')); writeFileSync(join(directory, 'workspace', 'keep'), 'untouched')
   writeFileSync(join(directory, 'reset-pending.json'), JSON.stringify({machineId: 'head-reset', generation: 0,
-    retained: {generation: prepared, entries: [], values: []}}))
-  t.mock.method(FileStore.prototype, 'read', () => {throw new Error('Old payloads must not be read during prepared erasure')})
+    retained: {revision: prepared, entries: [], roots: []}}))
   await assert.rejects(new Reset(directory).complete(), /History changed after reset preparation/)
   assert.equal(readFileSync(join(directory, 'workspace', 'keep'), 'utf8'), 'untouched')
   assert.ok(new Reset(directory).pending)

@@ -27,7 +27,7 @@ if (cache) environment.NODE_COMPILE_CACHE = cache
 // TAP retains exitCode/signal for a file-level process failure. The default
 // summary can reduce a native crash to the unactionable string "test failed".
 try {
-  const result = await runTests(['--test', '--test-reporter=tap', `--test-concurrency=${Math.max(1, Math.min(maximumWorkers, Number(process.env.BERRY_WORKLOAD_WORKERS ?? maximumWorkers), availableParallelism() - 1))}`,
+  const result = await runTests(['--test', `--test-concurrency=${Math.max(1, Math.min(maximumWorkers, Number(process.env.BERRY_WORKLOAD_WORKERS ?? maximumWorkers), availableParallelism() - 1))}`,
     ...(shard ? [`--test-shard=${shard}`] : []),
     ...files], environment)
   process.exitCode = result.code ?? 1

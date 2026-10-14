@@ -1,11 +1,12 @@
 import { parentPort, workerData } from 'node:worker_threads'
 import { SqliteStore } from './sqlite.ts'
-import type {StoreBoundary, ContentLocation} from '../../machine/history/store.ts'
+import type {StoreBoundary, ContentLocation, StoreRecord} from '../../machine/history/store.ts'
 
 export type Request = Readonly<{ id: number } & (
   | { operation: 'read'; after: number }
   | { operation: 'get'; locations: readonly ContentLocation[] }
-  | { operation: 'append' | 'reset'; sequence: number; record: string }
+  | { operation: 'append'; sequence: number; record: string }
+  | { operation: 'reset'; sequence: number; record: string; retained: readonly StoreRecord[] }
   | { operation: 'initialize'; records: readonly Readonly<{ sequence: number; record: string }>[] }
   | { operation: 'close' }
   | { operation: 'boundaries' }
@@ -34,7 +35,8 @@ port.on('message', (request: Request) => {
     }
     if (request.operation === 'initialize') store.initialize(request.records)
     else if (request.operation === 'close') store.close()
-    else store[request.operation](request.sequence, request.record)
+    else if (request.operation === 'reset') store.reset(request.sequence, request.record, request.retained)
+    else store.append(request.sequence, request.record)
     port.postMessage({ id: request.id } satisfies Reply)
     if (request.operation === 'close') port.close()
   } catch (error) {

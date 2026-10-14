@@ -18,6 +18,7 @@
 !scripts/workload.ts
 !evals/lease.ts
 !evals/evidence.ts
+!evals/host/mode.ts
 !vendor/berry-cloud-client-0.1.0.tgz
 **/.git
 **/.env*

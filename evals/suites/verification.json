@@ -3,6 +3,7 @@
   "tests": [
     "tests/build-cache.test.ts",
     "tests/check-inputs.test.ts",
+    "tests/client-boundaries.test.ts",
     "tests/test-selection.test.ts",
     "tests/test-diagnostics.test.ts",
     "tests/evaluation-qualification.test.ts",

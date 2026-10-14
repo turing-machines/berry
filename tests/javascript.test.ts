@@ -132,3 +132,25 @@ test('closing a runtime during startup joins its worker without aborting the hos
   const result = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', source], {timeout: 30000, maxBuffer: 65536})
   assert.deepEqual(JSON.parse(result.stdout), {closed: 24})
 })
+
+test('a Tool-length idle gap reuses compute transport with fresh guest state and does not keep the host alive', async () => {
+  const source = `
+    import assert from 'node:assert/strict';
+    import {setTimeout as delay} from 'node:timers/promises';
+    import {JavaScript} from ${JSON.stringify(new URL('../adapters/code/javascript.ts', import.meta.url).href)};
+    let opened = 0;
+    process.on('worker', () => opened++);
+    const runtime = new JavaScript();
+    const step = runtime.compile('let count = 0; export default input => ({count: ++count, input})');
+    const input = ${JSON.stringify(input)};
+    assert.deepEqual((await step(input)).result.content, {count: 1, input: 'hello'});
+    await delay(1500);
+    assert.deepEqual((await step({...input, input: 'another invocation'})).result.content,
+      {count: 1, input: 'another invocation'});
+    assert.equal(opened, 1, 'Waiting for a Tool must not reinitialize the executor');
+    console.log(JSON.stringify({opened}));
+    // Deliberately omit close: idle transport must not hold the host open.
+  `
+  const result = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', source], {timeout: 15000, maxBuffer: 65536})
+  assert.deepEqual(JSON.parse(result.stdout), {opened: 1})
+})

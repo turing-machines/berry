@@ -23,6 +23,7 @@ COPY clients/shared/ ./clients/shared/
 COPY clients/ui-kit/ ./clients/ui-kit/
 RUN npm --prefix clients/app ci --ignore-scripts --no-audit --no-fund
 RUN npm --prefix clients/ui-kit ci --ignore-scripts --no-audit --no-fund
+COPY evals/host/mode.ts ./evals/host/mode.ts
 RUN npm run ui:build
 RUN rm -rf clients scripts evals .build-cache
 

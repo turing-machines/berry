@@ -14,6 +14,49 @@ import {MemoryStore} from '../adapters/stores/memory.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {buildComposition} from '../native/build.ts'
 import {Logger} from '../utils/log.ts'
+import type {ComponentRecord} from '../machine/components.ts'
+
+test('independent acquisitions overlap while dependent starts and contribution admission keep their original order', {timeout: 10000}, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-independent-acquisition-'))
+  const gate = Promise.withResolvers<void>(), slowStarted = Promise.withResolvers<void>(), peerStarted = Promise.withResolvers<void>()
+  const events: string[] = []
+  class Slow extends Component<ComponentContribution> {
+    static readonly package = {id: 'slow', revision: '1', dependencies: [], capabilities: []}
+    constructor(_host: ComponentHost, record: ComponentRecord) {super(record.id)}
+    async start(): Promise<ComponentContribution> {
+      slowStarted.resolve(); await gate.promise
+      return {bind: () => {events.push('slow admitted'); return {value: {bindings: []}}}}
+    }
+  }
+  class Child extends Component<ComponentContribution> {
+    static readonly package = {id: 'child', revision: '1', dependencies: ['slow'], capabilities: []}
+    constructor(_host: ComponentHost, record: ComponentRecord, dependencies: ReadonlyMap<string, Component<ComponentContribution>>) {super(record.id, [...dependencies.values()])}
+    start(): ComponentContribution {
+      assert.ok(events.includes('slow admitted'), 'A dependent cannot borrow a contribution before its admission')
+      events.push('child started')
+      return {bind: () => {events.push('child admitted'); return {value: {bindings: []}}}}
+    }
+  }
+  class Peer extends Component<ComponentContribution> {
+    static readonly package = {id: 'peer', revision: '1', dependencies: [], capabilities: []}
+    constructor(_host: ComponentHost, record: ComponentRecord) {super(record.id)}
+    start(): ComponentContribution {
+      peerStarted.resolve()
+      return {bind: () => {events.push('peer admitted'); return {value: {bindings: []}}}}
+    }
+  }
+  const path = join(directory, 'machine.yaml')
+  await writeFile(path, stringify({packages: {slow: {version: '1'}, child: {version: '1'}, peer: {version: '1'}},
+    capabilities: [], permissions: [], entry: null, limits: {calls: 1, steps: 4, concurrency: 1, timeout: 10000}}))
+  const components = await new HostComponents(undefined, undefined, undefined, [], [], [Slow, Child, Peer]).open()
+  const opening = openAssembly(new MemoryStore(), await buildAssembly(path), components, {}, async () => {throw Error('No model requests')}, components.code)
+  t.after(async () => {gate.resolve(); const opened = await opening; await components.close(); await opened.machine.close(); await rm(directory, {recursive: true, force: true})})
+  await slowStarted.promise
+  await peerStarted.promise
+  assert.deepEqual(events, [], 'Both independent starts overlap before the slow contribution is admitted')
+  gate.resolve(); await opening
+  assert.deepEqual(events, ['slow admitted', 'child started', 'child admitted', 'peer admitted'])
+})
 
 async function fixture(t: TestContext) {
   const directory = await mkdtemp(join(tmpdir(), 'berry-acquisition-'))

@@ -524,7 +524,39 @@ export class HostComponents implements MachineComponents {
         }
       }
       const registration = (component: Component<ComponentContribution>): ComponentRegistration => ({component, targets: componentCapabilities(plan.get(component.id)!.record.selection!.package, component.id)})
-      for (const item of scope.inspect()) await activate(registration(instances.get(item.id)!))
+      const activateAll = async (registrations: readonly ComponentRegistration[]) => {
+        const pending = new Set(registrations.filter(item => !activated.has(item.component.id)).map(item => item.component))
+        const dependents = new Map<Component<ComponentContribution>, Component<ComponentContribution>[]>()
+        const waiting = new Map<Component<ComponentContribution>, number>()
+        const warm = (component: Component<ComponentContribution>) => {
+          // Shared host extensions may supply the same mutable factory inputs.
+          // Keep their existing publication boundary; machine-owned instances
+          // acquire independently after their dependencies are admitted.
+          if (!instances.has(component.id)) return
+          if (!available(component.id) || component.dependencies.some(dependency => !available(dependency.id))) return
+          // The existing scope owns and joins acquisition. Admission below
+          // keeps its original order, including deterministic name refusal.
+          void scope.activate(component).catch(() => {})
+        }
+        for (const component of pending) {
+          let count = 0
+          for (const dependency of component.dependencies as readonly Component<ComponentContribution>[]) if (pending.has(dependency)) {
+            const children = dependents.get(dependency) ?? []
+            children.push(component); dependents.set(dependency, children); count++
+          }
+          waiting.set(component, count)
+        }
+        for (const component of pending) if (waiting.get(component) === 0) warm(component)
+        for (const item of registrations) {
+          await activate(item)
+          for (const child of dependents.get(item.component) ?? []) {
+            const count = waiting.get(child)! - 1
+            waiting.set(child, count)
+            if (count === 0) warm(child)
+          }
+        }
+      }
+      await activateAll(scope.inspect().map(item => registration(instances.get(item.id)!)))
       await importCredentials(machine.state!, manager, secrets, [...this.#options?.credentials ?? [], ...await credentialCandidates(manager, this.#options?.credentialEnvironment ?? {})])
       plan = await manager.plan()
       for (const observation of observations) {
@@ -537,7 +569,7 @@ export class HostComponents implements MachineComponents {
       const registrations = [...scope.inspect().map(item => registration(instances.get(item.id)!)), ...this.#registered]
       for (const [id, entry] of plan) if (entry.available && !entry.record.selection?.package.release && !registrations.some(item => item.component.id === id))
         failed(id, new Error('No implementation is registered for this component installation'))
-      for (const item of registrations) await activate(item)
+      await activateAll(registrations)
       const bindings: Binding[] = []
       const packages = new Map<string, PackageComponent>()
       const suppliedResources = (id: string): readonly Resource[] => {

@@ -30,6 +30,7 @@ export class Machine {
   get quiescing(): boolean {return this.#control.quiescing}
   get revision(): number { return this.#control.revision }
   get generation(): number { return this.#control.generation }
+  replacement(...args: Parameters<Control['replacement']>) {return this.#control.replacement(...args)}
   get executions() { return this.#control.executions }
   get queries() { return this.#control.queries }
   // Public observation adds model accounting without teaching Control model

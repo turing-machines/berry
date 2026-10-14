@@ -79,7 +79,6 @@ const signal = () => AbortSignal.timeout(15000)
 test('a declarative stdio MCP capability borrows its one declared resident process across restart', {timeout: 30000}, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-package-stdio-')), workspace = join(directory, 'workspace')
   await mkdir(workspace)
-  t.after(() => rm(directory, {recursive: true, force: true}))
   const memory = new Memory(), root = memory.put({implementation: 'component-v1', dependencies: ['computer'],
     services: {peer: {driver: 'process', configuration: {name: 'Packaged peer', command: process.execPath,
       args: [fileURLToPath(new URL('./fixtures/mcp-server.mjs', import.meta.url))]}}},
@@ -98,7 +97,7 @@ test('a declarative stdio MCP capability borrows its one declared resident proce
   }
   let owner = await open()
   const close = async () => {await owner.host.close(); await owner.machine.close()}
-  t.after(close)
+  t.after(async () => {await close(); await rm(directory, {recursive: true, force: true})})
   const admin = () => owner.host.channels(owner.machine).find(channel => channel.name === 'components')!
   const acquired = await admin().send({action: 'acquire', source, integrity: 'sha256:' + createHash('sha256').update(bytes).digest('hex')}, signal()) as any
   await admin().send({id: 'provider', version: 0, selection: {package: acquired.package.id, revision: acquired.package.revision,

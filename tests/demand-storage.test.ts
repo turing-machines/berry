@@ -192,14 +192,16 @@ test('cancellation, deadline and shutdown during argument loading cannot start a
 
 test('SQLite point reads reproduce the same closure after restart with an empty cache', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-cold-values-'))
-  t.after(() => rm(directory, { recursive: true, force: true }))
+  const opened: History[] = []
+  t.after(async () => {for (const history of opened) await history.close(); await rm(directory, {recursive: true, force: true})})
   const path = join(directory, 'history.sqlite'), history = await History.open(new FileStore(path), () => 'sqlite-values')
+  opened.push(history)
   const payload = { text: 'cold data'.repeat(5000) }, root: Json = { payload: reference(address(payload)) }
   await history.commit(1, [{ type: 'data' }], [payload, root])
   const bytes = await history.export()
   await history.close()
   const next = await History.open(new FileStore(path), () => 'unused', { cacheBytes: 0 })
-  t.after(() => next.close())
+  opened.push(next)
   assert.deepEqual(next.cache, { bytes: 0, values: 0 })
   assert.deepEqual(await next.export(), bytes)
   assert.deepEqual((await next.load(address(root))).get(address(payload)), payload)

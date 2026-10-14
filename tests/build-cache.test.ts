@@ -1,4 +1,4 @@
-import {test} from 'node:test'
+import {test, type TestContext} from 'node:test'
 import {execFileSync} from 'node:child_process'
 import {readdirSync} from 'node:fs'
 import assert from 'node:assert/strict'
@@ -7,9 +7,16 @@ import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {buildCacheDirectory, cachedBuild, fingerprint} from '../scripts/build-cache.ts'
 
+function isolatedCache(t: TestContext, directory: string) {
+  const previous = process.env.BERRY_BUILD_CACHE
+  process.env.BERRY_BUILD_CACHE = join(directory, 'receipts')
+  t.after(() => {if (previous === undefined) delete process.env.BERRY_BUILD_CACHE; else process.env.BERRY_BUILD_CACHE = previous})
+}
+
 test('build receipts reuse content, invalidate changed/missing outputs, and never use timestamps as identity', async t => {
   const root = await mkdtemp(join(tmpdir(), 'berry-build-cache-'))
   t.after(() => rm(root, {recursive: true, force: true}))
+  isolatedCache(t, root)
   await mkdir(join(root, 'input')); await writeFile(join(root, 'input/source'), 'one')
   let builds = 0
   const run = () => cachedBuild({name: 'fixture', root, inputs: () => fingerprint(root, ['input']), outputs: () => ['output'],
@@ -33,6 +40,7 @@ test('build receipts reuse content, invalidate changed/missing outputs, and neve
 test('concurrent builds join one stage and failures or changing inputs do not certify outputs', async t => {
   const root = await mkdtemp(join(tmpdir(), 'berry-build-concurrency-'))
   t.after(() => rm(root, {recursive: true, force: true}))
+  isolatedCache(t, root)
   await writeFile(join(root, 'input'), 'a')
   let builds = 0
   const options = {name: 'fixture', root, inputs: () => fingerprint(root, ['input']), outputs: () => ['output'],
@@ -50,9 +58,7 @@ test('concurrent builds join one stage and failures or changing inputs do not ce
 test('shared receipts do not reserve another checkout output tree', {timeout: 10000}, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-build-isolation-'))
   t.after(() => rm(directory, {recursive: true, force: true}))
-  const prior = process.env.BERRY_BUILD_CACHE
-  process.env.BERRY_BUILD_CACHE = join(directory, 'receipts')
-  t.after(() => {if (prior === undefined) delete process.env.BERRY_BUILD_CACHE; else process.env.BERRY_BUILD_CACHE = prior})
+  isolatedCache(t, directory)
   const first = join(directory, 'first'), second = join(directory, 'second')
   await mkdir(first); await mkdir(second)
   let release!: () => void, entered!: () => void
@@ -72,9 +78,7 @@ test('shared receipts do not reserve another checkout output tree', {timeout: 10
 test('fresh captures restore verified outputs without a build and own independent writable bytes', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-build-restore-'))
   t.after(() => rm(directory, {recursive: true, force: true}))
-  const prior = process.env.BERRY_BUILD_CACHE
-  process.env.BERRY_BUILD_CACHE = join(directory, 'receipts')
-  t.after(() => {if (prior === undefined) delete process.env.BERRY_BUILD_CACHE; else process.env.BERRY_BUILD_CACHE = prior})
+  isolatedCache(t, directory)
   let builds = 0
   const first = join(directory, 'first'), second = join(directory, 'second'), third = join(directory, 'third'), fourth = join(directory, 'fourth')
   for (const root of [first, second, third, fourth]) {
@@ -108,9 +112,7 @@ test('fresh captures restore verified outputs without a build and own independen
 test('stage receipts retain only eight recent input variants', async t => {
   const root = await mkdtemp(join(tmpdir(), 'berry-build-retention-'))
   t.after(() => rm(root, {recursive: true, force: true}))
-  const prior = process.env.BERRY_BUILD_CACHE
-  process.env.BERRY_BUILD_CACHE = join(root, 'receipts')
-  t.after(() => {if (prior === undefined) delete process.env.BERRY_BUILD_CACHE; else process.env.BERRY_BUILD_CACHE = prior})
+  isolatedCache(t, root)
   for (let input = 0; input < 10; input++) await cachedBuild({name: 'bounded', root, inputs: () => String(input), outputs: () => ['output'],
     build: () => writeFile(join(root, 'output'), String(input))})
   assert.equal((await readdir(join(root, 'receipts/stages/bounded'))).length, 8)
@@ -119,9 +121,7 @@ test('stage receipts retain only eight recent input variants', async t => {
 test('restoring missing outputs verifies existing siblings before replacing them', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-build-partial-'))
   t.after(() => rm(directory, {recursive: true, force: true}))
-  const prior = process.env.BERRY_BUILD_CACHE
-  process.env.BERRY_BUILD_CACHE = join(directory, 'receipts')
-  t.after(() => {if (prior === undefined) delete process.env.BERRY_BUILD_CACHE; else process.env.BERRY_BUILD_CACHE = prior})
+  isolatedCache(t, directory)
   const first = join(directory, 'first'), second = join(directory, 'second'), edited = join(directory, 'edited')
   for (const root of [first, second, edited]) await mkdir(root)
   const options = (root: string) => ({name: 'siblings', root, inputs: () => 'same inputs', outputs: () => ['one', 'two'],
