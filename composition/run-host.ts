@@ -28,7 +28,8 @@ export type HostRun = Readonly<{closed: Promise<void>; released: Promise<void>}>
 // closed retains the activation result; released joins its original cleanup.
 // Neither promise certifies an unobserved external effect or another process.
 export function runHost(start: HostStart, signal: AbortSignal,
-  report: (value: HostAnnouncement) => void = () => {}, log = Logger.silent(), openStore?: () => Store): HostRun {
+  report: (value: HostAnnouncement) => void = () => {}, log = Logger.silent(), openStore?: () => Store,
+  serve?: (host: Host) => Promise<string>): HostRun {
   const release = Promise.withResolvers<void>(), failures: unknown[] = []
   const closed = activate().then(() => {
     if (failures.length) throw new AggregateError(failures, 'Host activation cleanup is unconfirmed')
@@ -103,7 +104,7 @@ export function runHost(start: HostStart, signal: AbortSignal,
               phase = 'http'
               // Handoff ends when Host accepts the machine, before fallible IO.
               // Assembly must not reclaim its writer after a listener failure.
-              listening = host.listen(port).then(address => {
+              listening = (serve ? serve(host) : host.listen(port)).then(address => {
                 url = address
                 // Reopening initial account setup retains its selected listener.
                 port = Number(new URL(url).port)

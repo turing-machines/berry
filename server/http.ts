@@ -1,4 +1,4 @@
-import { createServer, type IncomingMessage, type ServerResponse, type Server as HTTPServer } from 'node:http'
+import type {IncomingMessage, ServerResponse} from 'node:http'
 import { once } from 'node:events'
 import { timingSafeEqual, randomUUID } from 'node:crypto'
 import type { Machine } from '../machine/machine.ts'
@@ -14,6 +14,9 @@ import type {MachineInfo, ExecutionStatus, Instance, HistoryPage, Observation} f
 import {serveFile, receiveFile} from './files.ts'
 import {Logger, logError, logRoute} from '../utils/log.ts'
 import {serviceRoute, serveService} from './service-proxy.ts'
+import {Listener} from './listener.ts'
+
+export type RequestContext = Readonly<{port: number; path: string}>
 
 export type Configuration = Readonly<{
   token: string
@@ -35,7 +38,8 @@ export class Server {
   readonly #agents: Agents
   readonly #clock: Clock
   readonly #configuration: Configuration
-  readonly #http: HTTPServer
+  #listener: Listener | undefined
+  readonly #responses = new Set<ServerResponse>()
   readonly #settle: (error?: unknown) => void
   readonly #resourceSource: () => readonly HostChannel[]
   #resources: ReadonlyMap<string, HostChannel> = new Map()
@@ -44,7 +48,6 @@ export class Server {
   readonly #initialization: Promise<void> | undefined
   #initializing = false
   #resetting = false
-  #port: number | undefined
   #closing: Promise<void> | undefined
   #stopping = false
   #fault: unknown
@@ -78,38 +81,24 @@ export class Server {
     this.closed = new Promise<void>((resolve, reject) => { settle = error => error === undefined ? resolve() : reject(error) })
     this.#settle = settle
     void this.closed.catch(() => {})
-    this.#http = createServer({ requestTimeout: 300000, headersTimeout: 10000, maxHeaderSize: 8192 }, (request, response) => {
-      void this.#handle(request, response)
-    })
-    this.#http.maxConnections = 32
-    this.#http.maxRequestsPerSocket = 100
-    this.#http.on('error', error => {
-      if (this.#port !== undefined) this.#fail(error)
-    })
   }
 
   async listen(port = 0): Promise<string> {
-    if (!Number.isInteger(port) || port < 0 || port > 65535 || this.#port !== undefined || this.#stopping) throw new Error('Invalid server listen')
-    await new Promise<void>((resolve, reject) => {
-      const failed = (error: Error) => reject(error)
-      this.#http.once('error', failed)
-      this.#http.listen(port, this.#configuration.bind === 'all-ipv4' ? '0.0.0.0' : '127.0.0.1', () => {
-        this.#http.removeListener('error', failed)
-        resolve()
-      })
-    })
-    this.#port = (this.#http.address() as { port: number }).port
-    this.#log.emit('info', 'http.listening', {port: this.#port})
-    return `http://127.0.0.1:${this.#port}`
+    if (this.#listener || this.#stopping) throw new Error('Invalid server listen')
+    const listener = this.#listener = new Listener((request, response, port) => this.handle(request, response,
+      {port, path: request.url ?? ''}), this.#configuration.bind)
+    void listener.closed.catch(error => this.#fail(error))
+    const url = await listener.listen(port)
+    this.#log.emit('info', 'http.listening', {port: Number(new URL(url).port)})
+    return url
   }
 
   close(): Promise<void> {
     if (this.#closing) return this.#closing
     this.#stopping = true
     this.#closing = (async () => {
-      const stopped = new Promise<void>(resolve => this.#http.close(() => resolve()))
-      this.#http.closeAllConnections()
-      await stopped
+      for (const response of this.#responses) response.destroy()
+      await this.#listener?.close()
       this.#settle(this.#fault)
     })()
     return this.#closing
@@ -128,9 +117,9 @@ export class Server {
     if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) throw new HTTPError(401, 'Bearer token required')
   }
 
-  #origin(request: IncomingMessage, response: ServerResponse): boolean {
+  #origin(request: IncomingMessage, response: ServerResponse, context: RequestContext): boolean {
     const origin = request.headers.origin
-    if (![`127.0.0.1:${this.#port}`, `localhost:${this.#port}`].includes(request.headers.host ?? '')
+    if (![`127.0.0.1:${context.port}`, `localhost:${context.port}`].includes(request.headers.host ?? '')
       || origin !== undefined && origin !== this.#configuration.clientOrigin) {
       throw new HTTPError(403, 'Host or Origin is not allowed')
     }
@@ -138,7 +127,7 @@ export class Server {
       response.setHeader('access-control-allow-origin', origin)
       response.setHeader('vary', 'Origin')
     }
-    if (request.method !== 'OPTIONS' || request.url?.startsWith('/services/')) return false
+    if (request.method !== 'OPTIONS' || context.path.startsWith('/services/')) return false
     const headers = (request.headers['access-control-request-headers'] ?? '').split(',').map(h => h.trim().toLowerCase()).filter(Boolean)
     if (!origin || !['GET', 'HEAD', 'POST'].includes(request.headers['access-control-request-method'] ?? '')
       || headers.some(h => !['authorization', 'content-type', 'last-event-id', 'range', 'if-range', 'x-berry-filename'].includes(h))) {
@@ -167,7 +156,10 @@ export class Server {
     finally {signal.removeEventListener('abort', abort)}
   }
 
-  async #handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+  // A trusted listener supplies its bound port and the selected machine-relative
+  // path. Headers, body and authorization remain the original client request.
+  async handle(request: IncomingMessage, response: ServerResponse, context: RequestContext): Promise<void> {
+    this.#responses.add(response)
     const started = this.#log.time(), requestId = randomUUID()
     let route = 'admission', reported = false
     const report = () => {
@@ -202,11 +194,11 @@ export class Server {
     try {
       this.#readResources()
       if (this.#stopping || this.#resetting || !this.#machine.available) throw new HTTPError(503, 'Machine is unavailable')
-      if (this.#origin(request, response)) return
-      const callback = /^\/resources\/([a-z][a-z0-9-]{0,63})\/callback\?/.exec(request.url ?? '')
+      if (this.#origin(request, response, context)) return
+      const callback = /^\/resources\/([a-z][a-z0-9-]{0,63})\/callback\?/.exec(context.path)
       if (request.method === 'GET' && callback && this.#resources.get(callback[1]!)?.callback) {
-        if (request.url!.length > 8192) throw new HTTPError(400, 'Authorization callback exceeds its allowance')
-        const parameters = new URL(request.url!, 'http://localhost').searchParams
+        if (context.path.length > 8192) throw new HTTPError(400, 'Authorization callback exceeds its allowance')
+        const parameters = new URL(context.path, 'http://localhost').searchParams
         if ([...parameters.keys()].some(key => !['connection', 'state', 'code', 'iss', 'error', 'error_description'].includes(key) || parameters.getAll(key).length !== 1)) {
           throw new HTTPError(400, 'Unsupported authorization callback')
         }
@@ -218,8 +210,8 @@ export class Server {
         return
       }
       this.#authenticate(request)
-      if (!request.url?.startsWith('/') || request.url.startsWith('//') || request.url.length > 4096) throw new HTTPError(400, 'Invalid request URL')
-      const application = serviceRoute(request.url)
+      if (!context.path.startsWith('/') || context.path.startsWith('//') || context.path.length > 4096) throw new HTTPError(400, 'Invalid request URL')
+      const application = serviceRoute(context.path)
       if (application) {
         route = 'services'
         const resource = this.#resources.get('services')
@@ -227,7 +219,7 @@ export class Server {
         await serveService(request, response, application, resource.endpoint.bind(resource), lifetime.signal)
         return
       }
-      const url = new URL(request.url, 'http://localhost')
+      const url = new URL(context.path, 'http://localhost')
       let path: string[]
       try { path = url.pathname.slice(1).split('/').map(decodeURIComponent) }
       catch { throw new HTTPError(400, 'Invalid encoded path') }
@@ -538,6 +530,7 @@ export class Server {
       clearTimeout(timeout)
       lifetime.abort()
       response.removeListener('close', closed)
+      this.#responses.delete(response)
     }
   }
 
