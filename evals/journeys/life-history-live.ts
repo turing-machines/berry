@@ -9,6 +9,7 @@ import {largeLifeHistory as lifeHistory, largeLifeHistoryVersion as lifeHistoryV
   selectLargeLifeCases as selectLifeCases} from '../fixtures/life-history-large.ts'
 import {assessLifeAnswer} from '../fixtures/life-history-cases.ts'
 import {selectImplicitLifeCases} from '../fixtures/life-history-implicit.ts'
+import {lifeHistoryEvidence} from '../fixtures/life-history-evidence.ts'
 
 export default async function run(session: DesktopSession, input: {cases?: string[]; implicit?: boolean} = {}) {
   await session.connectLocal()
@@ -88,19 +89,14 @@ export default async function(input, tools, context) {for (;;) await context.rec
         assert.ok(Date.now() - began < 240000, `Original Home request timed out: ${item.id}`)
         await delay(500, undefined, {signal})
       }
-      const calls = await api.calls(instance, signal, 'instances'), verified = new Set<string>(), retrieved = new Set<string>()
-      for (const call of calls.calls) {
-        if (call.outcome?.status !== 'completed') continue
-        const output = call.outcome.content as any
-        if (call.name === 'read_history') for (const span of output.items ?? []) {
-          const id = originalPositions.get(span.source?.history?.execution + ':' + span.source?.position)
-          if (id && byId.get(id)!.text === span.text) verified.add(id)
-        }
-        if (call.name === 'search_history') for (const hit of output.hits ?? []) {
-          const locator = hit.metadata?.source, id = originalPositions.get(locator?.history?.execution + ':' + locator?.position)
-          if (id && byId.get(id)!.text === hit.text) {retrieved.add(id); verified.add(id)}
-        }
-      }
+      const summary = await api.calls(instance, signal, 'instances'), detailed = [...summary.calls]
+      for (const [offset, call] of summary.calls.entries()) if (['search_history', 'read_history', 'machine.history.search', 'machine.execution.read'].includes(call.name ?? '')
+        || call.name?.startsWith('computer.')) detailed[offset] = await api.callDetails(instance, offset, call.id, signal, 'instances')
+      const calls = {...summary, calls: detailed}
+      const {verified, retrieved} = lifeHistoryEvidence(calls.calls, (execution, position, text) => {
+        const id = originalPositions.get(execution + ':' + position)
+        return id && byId.get(id)!.text === text ? id : undefined
+      })
       const forbidden = calls.calls.filter(call => call.name && /^(publish_history|retained-index\.update|serper\.search|web\.|mail\.|cloud-mail\.|machine\.(schedule\.|instance\.send|execution\.send|state\.write))/.test(call.name))
       // A process Tool can perform a harmless local calculation. Preserve its
       // arguments/results for review; a name alone does not prove a mutation.
@@ -109,6 +105,7 @@ export default async function(input, tools, context) {for (;;) await context.rec
         allVerified: [...verified], elapsedMs: Date.now() - began, forbiddenCalls: forbidden.map(call => ({id: call.id, name: call.name})),
         processCalls,
         searchCalls: calls.calls.filter(call => call.name === 'search_history').length,
+        directSearchCalls: calls.calls.filter(call => call.name === 'machine.history.search').length,
         readCalls: calls.calls.filter(call => call.name === 'read_history').length,
         failedCalls: calls.calls.filter(call => call.outcome?.status === 'failed').map(call => ({name: call.name, outcome: call.outcome}))}
       results.push(result)

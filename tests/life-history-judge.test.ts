@@ -5,6 +5,22 @@ import {buildComposition} from '../native/build.ts'
 import {lifeCases, assessLifeAnswer} from '../evals/fixtures/life-history-cases.ts'
 import {lifeHistoryRubrics, lifeHistoryJudgeControls} from '../evals/fixtures/life-history-rubrics.ts'
 import {selectImplicitLifeCases, implicitLifeCaseOrigins} from '../evals/fixtures/life-history-implicit.ts'
+import {lifeHistoryEvidence} from '../evals/fixtures/life-history-evidence.ts'
+
+test('evidence credits wrapper and direct calls only for exact original source positions and text', () => {
+  const source = {history: {execution: 'original'}, position: 2}, hit = {metadata: {source}, text: 'Original note'}
+  const outcome = {status: 'completed', content: {hits: [hit]}}
+  const locate = (execution: string, position: number, text: string) =>
+    execution === 'original' && position === 2 && text === 'Original note' ? 'note' : undefined
+  for (const call of [{name: 'search_history', outcome},
+    {name: 'machine.history.search', outcome}])
+    assert.deepEqual(lifeHistoryEvidence([call], locate), {verified: ['note'], retrieved: ['note']})
+  for (const call of [{name: 'unrelated', outcome}, {name: 'search_history', outcome: {...outcome, status: 'failed'}},
+    {name: 'machine.history.search', outcome: {status: 'completed', content: {isError: true, ...outcome.content}}},
+    {name: 'search_history', outcome: {status: 'completed', content: {hits: [{...hit, text: 'Changed note'}]}}},
+    {name: 'search_history', outcome: {status: 'completed', content: {hits: [{...hit, metadata: {source: {...source, position: 3}}}]}}}])
+    assert.deepEqual(lifeHistoryEvidence([call], locate), {verified: [], retrieved: []})
+})
 
 test('semantic audit covers every core question and has discriminating positive/negative controls', async () => {
   assert.deepEqual(Object.keys(lifeHistoryRubrics).sort(), lifeCases.map(item => item.id).sort())
