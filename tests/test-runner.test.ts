@@ -11,7 +11,7 @@ test('test runner reuses compilation without reusing results, preserves owned ca
   for (const root of ['machine', 'adapters', 'components', 'native', 'utils', 'tests']) mkdirSync(join(directory, root))
   const path = join(directory, 'tests/fixture.test.ts'), cache = join(directory, 'cache')
   const run = (settings: NodeJS.ProcessEnv) => {
-    const env = {...process.env, ...settings, BERRY_TEST_SHARD: '1/1'}
+    const env: NodeJS.ProcessEnv = {...process.env, ...settings, BERRY_TEST_SHARD: '1/1'}
     delete env.NODE_TEST_CONTEXT
     const result = spawnSync(process.execPath, [resolve('scripts/test.ts'), 'tests/fixture.test.ts'], {cwd: directory, env, encoding: 'utf8', timeout: 30000})
     assert.ifError(result.error)
