@@ -104,7 +104,7 @@ export default async function run(session: DesktopSession) {
     boundary: 'released HTTP request through editable Home', beforeGeneration: original.generation,
     afterGeneration: (await session.api.info(signal)).generation})
   assert.equal(posts, 2, 'Exactly one request per explicit reset')
-  await session.wait(() => session.api.info(signal), value => value.resources.includes('usage'))
+  await session.wait(() => session.api.info(signal), value => value.resources?.includes('usage') === true)
   const usage = await session.api.resource('usage', signal) as {completed: number; outstanding: number; unknown: number}
   assert.equal(usage.completed, 0); assert.equal(usage.outstanding, 0); assert.equal(usage.unknown, 0)
   assert.deepEqual(missingResources, [], 'Observers cannot carry retired resource channels into the new generation')
