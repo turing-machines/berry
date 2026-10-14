@@ -1,11 +1,17 @@
-// Build-time preparation of immutable runtime modules, never customer work.
+// Build immutable startup content and modules, never customer work.
 import assert from 'node:assert/strict'
+import {writeFile} from 'node:fs/promises'
+import {fileURLToPath} from 'node:url'
 import {Worker} from 'node:worker_threads'
 import {getCompileCacheDir, flushCompileCache} from 'node:module'
 
 assert.ok(getCompileCacheDir(), 'The hosted image build must enable its module cache')
 assert.equal(process.getuid(), 1000, 'Prepare the cache under the runtime UID')
-await import('../../composition/assembly.ts')
+const {buildAssembly} = await import('../../composition/assembly.ts')
+// Use the same public bundle compiler as desktop packaging. The image owns
+// this generated file; machine identity, History and custody enter only at run time.
+await writeFile(new URL('../../assemblies/hosted/machine.bundle', import.meta.url),
+  await buildAssembly(fileURLToPath(new URL('../../assemblies/hosted/machine.yaml', import.meta.url))), {flag: 'wx'})
 flushCompileCache()
 
 // Loading this exact worker caches its complete TypeScript graph. A null
