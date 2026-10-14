@@ -1,10 +1,9 @@
-import {test, type TestContext} from 'node:test'
+import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {createServer, request as requestHTTP} from 'node:http'
 import type {lookup} from 'node:dns/promises'
 import {gzipSync} from 'node:zlib'
-import {mkdtempSync, mkdirSync, rmSync} from 'node:fs'
-import {tmpdir} from 'node:os'
+import {mkdirSync} from 'node:fs'
 import {join} from 'node:path'
 import {PublicHttp, publicAddress, webFailure, type WebReader, type WebResponse, WebError} from '../adapters/http/client.ts'
 import {DuckDuckGoSearch, SerperSearch, duckResults, searchBinding} from '../components/web/search.ts'
@@ -27,14 +26,11 @@ import {JavaScript} from '../adapters/code/javascript.ts'
 import {stringify} from 'yaml'
 import {readContent} from '../machine/ports/content.ts'
 import type {Json} from '../machine/memory/value.ts'
+import {storageDirectory} from './fixtures/storage-directory.ts'
 
 const signal = () => AbortSignal.timeout(5000)
 const reply = (text: string | Buffer, type = 'text/html', status = 200, url = 'https://example.com/page'): WebResponse => ({url, status, headers: {'content-type': type}, bytes: Buffer.from(text)})
 const reader = (response: WebResponse): WebReader => ({async read() { return response }})
-const directory = (t: TestContext): string => {
-  const path = mkdtempSync(join(tmpdir(), 'berry-web-'))
-  t.after(() => rmSync(path, {recursive: true, force: true})); return path
-}
 const bindings = (http: WebReader) => [...webTools('web', http), searchBinding(new DuckDuckGoSearch('search', http))]
 async function call(http: WebReader, name: string, args: Json) {
   const binding = bindings(http).find(item => item.id === name)!
@@ -226,15 +222,15 @@ test('preview discovery reuses public HTTP, ignores active oEmbed HTML and valid
 })
 
 test('ordinary native agents share web Tools under grants and retain accepted results after reopening', async t => {
-  const path = directory(t), work = join(path, 'workspace'); mkdirSync(work)
-  const workspace = new Workspace(work), code = new JavaScript()
-  t.after(() => code.close()); t.after(() => workspace.close())
+  const fixture = storageDirectory(t, 'berry-web-'), path = fixture.path, work = join(path, 'workspace'); mkdirSync(work)
+  fixture.own(new Workspace(work))
+  const code = fixture.own(new JavaScript())
   let requests = 0
   const http: WebReader = {async read(url) { requests++; return url.includes('duckduckgo') ? reply(searchHTML) : reply('<h1>Shared source</h1>') }}
   const tools = bindings(http), catalog = new ModelCatalog([])
   const options = {load: compositionLoader(catalog, ["search.search", "web.fetch"], code)}
   let machine = await compose(join(path, 'history.sqlite'), tools, 2, options)
-  t.after(() => machine.close())
+  fixture.own({close: () => machine.close()})
   const source = (name: string, tool: string) => ({path: `${name}.md`, content: `---\n${stringify({name, description: 'Web composition witness', language: 'javascript', tools: [tool]})}---\nexport default async function(input, tools) { return tools[${JSON.stringify(tool)}](input) }`})
   const bundle = buildComposition([source('research', "search.search"), source('reader', "web.fetch")], 'research', ['reader'], ["search.search", "web.fetch"])
   await assert.rejects(machine.prepare(bundle, ["search.search"]), /denied|permission|grant/i)
