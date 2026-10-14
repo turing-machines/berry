@@ -20,17 +20,26 @@ if (selection !== undefined && (!selection || typeof selection !== 'object' || A
   || selection.platform !== process.platform || selection.arch !== process.arch
   || sourceNative[`${selection.platform}-${selection.arch}` as keyof typeof sourceNative] !== selection.sha256))
   throw new Error('The selected native WebRTC distribution does not match this host or a reviewed source artifact')
-// Preserve the exact non-Windows predecessor. Corrected Windows implementations
-// cannot satisfy an already accepted Target for the defective prebuild.
-export const nativeImplementation = selection ? '@roamhq/wrtc@0.10.0+berry.source-tls.' + selection.sha256 : process.platform === 'win32'
-  ? '@roamhq/wrtc@0.10.0+berry.llvm149521.' + windowsNativeCorrected
-  : '@roamhq/wrtc@0.10.0'
+const native = createRequire(import.meta.url)
+const binary = () => join(dirname(native.resolve(`@roamhq/wrtc-${process.platform}-${process.arch}`)), 'wrtc.node')
+let darwinDigest: string | undefined
+
+// Mach-O signing changes addon bytes. Capture the final bytes when an enabled
+// component requests its identity, rather than inventing a published-prebuild
+// identity for a signed artifact. Optional native inputs are not read at import.
+export function nativeImplementation(): string {
+  if (selection) return '@roamhq/wrtc@0.10.0+berry.source-tls.' + selection.sha256
+  if (process.platform === 'win32') return '@roamhq/wrtc@0.10.0+berry.llvm149521.' + windowsNativeCorrected
+  if (process.platform === 'darwin') {
+    darwinDigest ??= nativeDigest(readFileSync(binary()))
+    return '@roamhq/wrtc@0.10.0+sha256.' + darwinDigest
+  }
+  return '@roamhq/wrtc@0.10.0'
+}
 
 export function verifyWebRTCNative(): void {
-  const native = createRequire(import.meta.url)
   native.resolve('@roamhq/wrtc')
-  const entry = native.resolve(`@roamhq/wrtc-${process.platform}-${process.arch}`)
-  const observed = nativeDigest(readFileSync(join(dirname(entry), 'wrtc.node')))
+  const observed = nativeDigest(readFileSync(binary()))
   if (selection) {
     if (observed !== selection.sha256) throw new Error('Native WebRTC bytes do not match the original distribution selection')
     return
@@ -38,4 +47,8 @@ export function verifyWebRTCNative(): void {
   if ((Object.values(sourceNative) as readonly string[]).includes(observed)) throw new Error('A source native artifact requires its explicit distribution selection')
   if (process.platform === 'win32' && observed !== windowsNativeCorrected)
     throw new Error('Windows WebRTC requires the qualified LLVM delay-load backport; rebuild the distribution before enabling this component')
+  if (process.platform === 'darwin') {
+    nativeImplementation()
+    if (observed !== darwinDigest) throw new Error('macOS WebRTC bytes changed after native identity was captured; no native use was opened')
+  }
 }

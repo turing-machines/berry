@@ -128,7 +128,7 @@ them. Swift compiler and selected macOS SDK identity participate in build reuse.
 | Executable discovery and ACP | The shared source already scans explicit PATH, Homebrew and bounded version-manager locations without executing candidates. macOS uses POSIX path rules and exact metadata/byte review. Local launch and ACP file/terminal operations use the existing Computer owner. | Finder's sparse PATH, Homebrew symlinks, native installed harnesses, interactive authentication, file callbacks, attachments, terminal output and restart. Custom installation roots must be explicit. |
 | Secrets | Desktop `safeStorage` uses the existing key-protection IPC owner; vault files and directories retain POSIX private-mode checks. No provider key is added to general process environments. | Keychain first access, refusal/locked Keychain, application updates, native-account login and encrypted retained secrets. Stable Developer ID signing is a separate release requirement. |
 | Native audio | New `berry/avfoundation-audio@1` supplies ordinary discovery, finite capture and task-scoped segmented recording. It chooses one `AVCaptureDevice.uniqueID`, validates every delivered PCM buffer and bounds acquisition/output. It never silently selects the default device or reopens a failed use. | Swift compilation, synthetic native framing, actual input capture, permission denial/revocation, unplug, rate changes, producer pressure, stop/drain, shutdown and physical acoustics. |
-| Browser and WebRTC | The isolated Electron guest browser and reviewed macOS wrtc prebuild stay behind existing Browser/Resource boundaries. The package inspector requires the actual target addon. Renderer microphone permission still requires a trusted top-level application request and OS consent. | Guest screenshots/downloads, file upload, WebRTC negotiation, real capture/render, TLS/TURN, WAN and browser/device loss. Native-addon availability alone proves none of these. |
+| Browser and WebRTC | The isolated Electron guest browser and locked macOS wrtc prebuild stay behind existing Browser/Resource boundaries. The package inspector requires the actual target addon. Darwin's implementation identity includes the exact signed addon digest; host/worker disagreement refuses before native loading. A separate native source/CA candidate recipe is prepared below. Renderer microphone permission still requires a trusted top-level application request and OS consent. | Guest screenshots/downloads, file upload, native candidate compilation/ABI, WebRTC negotiation, real capture/render, TLS/TURN, WAN and browser/device loss. Native-addon availability or byte identity alone proves none of these. |
 | Shared client and shell | macOS uses native application/edit/window menu roles, traffic-light placement, Dock activation, `open-url`, `.webloc` shortcuts and a menu-bar resident lifetime. Per-window menu removal is limited to its Windows/Linux API. Microphone usage text and minimal JIT/audio entitlements are declared. | Cmd shortcuts, system dialogs, clipboard, drag/drop, Retina/multiple displays, notifications, URL activation, close/reopen, sleep/wake and Quit on a real desktop. |
 | Models, routines, server, State, Schedules, MCP and HTTP services | Their common machine contracts remain shared; no macOS-specific core or provider loop is introduced. Native source checks exercise the relevant file/process/storage dependencies. | Account/provider calls and end-to-end agent tasks on the Mac, including restart and timer behavior after sleep. Linux evidence is scoped to Linux. |
 | Docker services and sandbox | The adapter requests an actual Linux Docker engine and validates its quota features. A macOS host may use a separately installed compatible engine/VM. The bounded ext4 Workspace contract remains a Linux-volume feature. | Docker socket/context selection, bind-mount sharing, VM resource limits, cancellation and volume identity on the chosen installation. Local native cwd access is not a sandbox. |
@@ -163,6 +163,29 @@ is retained. The owner never tears down a session inside its native callback.
 The native `self-test` feeds actual synthetic CoreMedia buffers through the same
 format validation and framing code. It opens no physical input and cannot prove
 OS permission, capture conversion or device quality.
+
+## Native WebRTC trust preparation
+
+The locked Intel and Apple Silicon addon archives were independently checked
+against their npm SHA-512 integrity. Static inspection finds neither ISRG Root
+X1 nor X2 in their builtin CA bytes. This is a native TURN TLS qualification
+concern, not a claim that a particular Mac handshake has failed: neither addon
+was executed here. The source build updates only the generated CA store and
+preserves hostname and certificate verification.
+
+The [native macOS candidate recipe](../../components/webrtc/native-build/README.md#native-macos-candidate-preparation-2026-10-14)
+captures a native compiler/SDK/dependency input set and rechecks it before an
+isolated build for the host architecture. This separate dependency build requires
+full Xcode; ordinary Berry preparation above requires the Command Line Tools.
+Candidate receipts remain unqualified, and the reviewed artifact selector does
+not accept new Mac candidates automatically. Native load, trust refusals, media,
+playout and the final signed addon bytes need their own acceptance evidence.
+
+The ordinary Darwin component includes the final signed addon SHA-256 in its
+implementation identity. It preserves that original identity for its lifetime,
+checks bytes before opening, and requires the worker to agree before loading the
+SDK. A signing change therefore cannot borrow an npm-only predecessor identity.
+The hash does not replace code-signature or network qualification checks.
 
 ## Signing and release boundaries
 
@@ -224,3 +247,4 @@ arguments or trial artifacts.
 | [Apple CodeDirectory hashes](https://developer.apple.com/documentation/technotes/tn3126-inside-code-signing-hashes), [Electron single-instance API](https://www.electronjs.org/docs/latest/api/app), [launchctl](https://github.com/apple-oss-distributions/launchd/blob/main/man/launchctl.1) | Record the native full SHA256 code identity, target Quit through the profile's instance owner and select the GUI-session launch environment. |
 | [Darwin ps rendering](https://github.com/apple-oss-distributions/adv_cmds/blob/main/ps/print.c), [Darwin strvis](https://github.com/apple-oss-distributions/Libc/blob/main/gen/FreeBSD/vis.c), [public libproc interface](https://github.com/apple-oss-distributions/xnu/blob/main/libsyscall/wrappers/libproc/libproc.h), [libproc implementation](https://github.com/apple-oss-distributions/xnu/blob/main/libsyscall/wrappers/libproc/libproc.c) | Human-readable command paths are escaped and cannot establish exact native paths. Observe raw paths through proc_pidpath; a zero result does not by itself prove process exit. |
 | [GitHub runner images](https://github.com/actions/runner-images), [hosted runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) | Explicit native `macos-15` arm64 and `macos-15-intel` x64 jobs. A workflow declaration is not execution evidence. |
+| [Pinned native addon build](https://github.com/node-webrtc/node-webrtc/blob/75f1f55642d803ee558abd7f99b1915598ad21a0/CMakeLists.txt), [Mozilla CA conversion](https://curl.se/docs/caextract.html) | Native macOS linkage and C++ ABI must agree across the addon/libwebrtc boundary. CA data updates preserve TLS verification; the actual stock Mac bytes and native candidate still require trust trials. |
