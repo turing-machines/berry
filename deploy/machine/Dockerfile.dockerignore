@@ -35,3 +35,5 @@ bundles/agent-builder-old
 assemblies/hosted/machine.bundle
 clients/app/src/generated
 clients/app/public/diagram-runtime-*.js
+clients/app/android
+clients/app/ios
