@@ -508,7 +508,7 @@ export class HostPool {
             const path = new URL(match![2]!, active.endpoint!.url).pathname
             if (request.method === 'GET' && !request.headers['transfer-encoding']
               && (!request.headers['content-length'] || request.headers['content-length'] === '0')
-              && /^\/(?:resources|ports)\/[^/]+\/events$/.test(path))
+              && /^\/(?:machine|(?:resources|ports)\/[^/]+)\/events$/.test(path))
               await this.#observe(record, request, response, active, finish, path.startsWith('/ports/'))
             else await this.#forward(request, response, active.endpoint!.url)
           }
