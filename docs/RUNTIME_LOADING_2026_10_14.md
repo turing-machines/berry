@@ -250,3 +250,15 @@ descriptions from implementation availability and publish component contribution
 through their existing owners. CPU/native-worker profiling, first fresh-Home
 presentation, packaged interaction qualification, final rebuild and installation
 remain required. No readiness-stage desktop artifact has been delivered.
+
+## Early Home presentation source
+
+Home selection now includes its verified unopened agent, so retained preparations
+after Reset can display the ordinary ConversationFeed and editable draft before
+startup creates an instance. RetainedWork keeps one presentation key for Home
+through that adoption; the late instance updates the same pane rather than
+mounting another workspace. A preparing conversation can be selected for reading
+without invoking unavailable code. The same Home selection projection drives
+navigation and display. `home-shell-check-1.log` passes both typechecks,
+architecture and seven client identity/draft/adoption checks. Actual DOM/focus,
+first-frame and packaged Reset acceptance remain unverified at this source stage.

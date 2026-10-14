@@ -3,7 +3,7 @@ import {Notice} from '../ui/notice.tsx'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { BackHandler, ScrollView, Text, View } from 'react-native'
 import { useTheme } from '../ui/theme.tsx'
-import { type Client, type Snapshot } from '../client.ts'
+import {selectedHome, type Client, type Snapshot} from '../client.ts'
 import type { Environment } from '../platform/contracts.ts'
 import { Button } from '../ui/button.tsx'
 import {Loading} from './startup.tsx'
@@ -50,7 +50,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
   const taskbar = useTaskbarPosition(environment.storage)
   const [place, setPlace] = useState<'home' | 'instance' | 'agents' | 'settings' | 'account' | 'service' | 'resources' | 'surface' | 'component'>(dedicated || environment.presentation.initial ? 'instance' : 'home')
   const homeId = state.home?.instanceId
-  const isHome = !!homeId && state.instanceId === homeId
+  const isHome = selectedHome(state)
   // Navigation reads the retained startup instance, independently of old closed
   // view preferences. Background observations must not override a destination.
   const showHome = () => {setPlace('home'); void client?.selectHome()}
@@ -162,7 +162,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
   }
   const feed = client?.conversation
   const showWork = place === 'instance' || place === 'home' && isHome
-  const selectedWork = !api || !client ? undefined : showWork ? {id: state.instanceId ?? state.agentId ?? 'empty', render: (active: boolean) =>
+  const selectedWork = !api || !client ? undefined : showWork ? {id: isHome ? 'home' : state.instanceId ?? state.agentId ?? 'empty', render: (active: boolean) =>
     <AgentWorkspace api={api} state={state} feed={feed} active={active} environment={environment} services={services.value?.items ?? []}
       views={views} componentViews={components.value?.activation.views ?? []} newConversation={newConversation}
       manage={!dedicated && installedAgent ? () => showAgents(installedAgent.id) : undefined}
@@ -250,7 +250,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
           await reopen(id === undefined ? undefined : {kind: 'agent', id, machineId: state.machineId, generation: state.generation})
         }} : {})}
         configure={configure} /> : null}
-    <RetainedWork key={`${state.machineId}/${state.generation}`} selected={selectedWork} opened={[...opened.map(item => item.id), ...(homeId ? [homeId] : [])]} />
+    <RetainedWork key={`${state.machineId}/${state.generation}`} selected={selectedWork} opened={[...opened.map(item => item.id), ...(state.home?.agentId ? ['home'] : [])]} />
     </ConversationAccessHost>}
     </ApplicationShell>
   </View>

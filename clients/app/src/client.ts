@@ -35,6 +35,11 @@ export function selectedAgent(state: Snapshot): Agent | Instance | undefined {
     ?? state.agents?.find(agent => agent.id === state.agentId)
 }
 
+export function selectedHome(state: Snapshot): boolean {
+  return state.home?.instanceId !== undefined ? state.instanceId === state.home.instanceId
+    : state.home?.agentId !== undefined && !state.instanceId && state.agentId === state.home.agentId
+}
+
 const errorText = (error: unknown) => error instanceof Error ? error.message : 'The machine could not be reached'
 const retryable = (error: unknown) => error === undefined || error instanceof TypeError || error instanceof TransportError
   || error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)
@@ -204,7 +209,7 @@ export class Client extends ObservableState<Snapshot> {
   }
 
   async select(id: string): Promise<void> {
-    if (this.state.resetting || !this.state.agents?.some(agent => agent.id === id && agent.conversation && agent.available)) return
+    if (this.state.resetting || !this.state.agents?.some(agent => agent.id === id && agent.conversation && (agent.available || agent.preparing))) return
     this.#selected = id
     this.#work = undefined
     this.publish({selecting: true})
@@ -222,6 +227,8 @@ export class Client extends ObservableState<Snapshot> {
   async selectHome(): Promise<void> {
     const id = this.state.home?.instanceId
     if (id && id !== this.state.instanceId) await this.selectInstance(id)
+    else if (!id && this.state.home?.agentId && this.state.home.agentId !== this.state.agentId)
+      await this.select(this.state.home.agentId)
   }
 
   async openHome(): Promise<void> {
