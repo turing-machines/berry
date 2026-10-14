@@ -1,4 +1,6 @@
-import {parentPort, workerData} from 'node:worker_threads'
+import {createHash} from 'node:crypto'
+import {getHeapStatistics} from 'node:v8'
+import {performance} from 'node:perf_hooks'
 import {ResidentHosts, type HostUse, type PooledStart} from './resident-hosts.ts'
 import {Logger, type LogRecord} from '../utils/log.ts'
 import type {HostAnnouncement} from './run-host.ts'
@@ -9,7 +11,8 @@ export type GroupStart = Omit<PooledStart, 'components'> & Readonly<{
   protection?: string
 }>
 export type GroupRequest = Readonly<
-  | {kind: 'open'; handle: number; id: string; start: GroupStart}
+  | {kind: 'configure'; configuration: GroupConfiguration}
+  | {kind: 'open'; handle: number; id: string; start: Omit<GroupStart, 'bundle'> & {artifact: string; bundle?: Uint8Array}}
   | {kind: 'stop'; handle: number}
   | {kind: 'reclaim'; handle: number; request: number}
   | {kind: 'statistics' | 'shutdown'; request: number}
@@ -18,19 +21,22 @@ export type GroupRequest = Readonly<
 export type GroupMessage = Readonly<
   | {kind: 'announcement'; handle: number; value: HostAnnouncement}
   | {kind: 'closed' | 'released'; handle: number; error?: string}
-  | {kind: 'reply'; request: number; statistics?: GroupStatistics; reclaimed?: Readonly<{wakeAt?: number}>; error?: string}
+  | {kind: 'reply'; request: number; statistics?: {pid: number; heap: ReturnType<typeof getHeapStatistics>;
+    cpu: NodeJS.CpuUsage; loop: ReturnType<typeof performance.eventLoopUtilization>; resident: GroupStatistics};
+    reclaimed?: Readonly<{wakeAt?: number}>; error?: string}
   | {kind: 'protection'; handle: number; request: number; operation: 'seal' | 'open'; bytes: Uint8Array}
   | {kind: 'log'; record: LogRecord}
 >
 export type GroupReply = Extract<GroupMessage, {kind: 'reply'}>
 export type GroupConfiguration = Readonly<{root: string; codeWorkers: number; codeQueue: number; storageWorkers: number; logging: string}>
 
-if (!parentPort) throw new Error('Machine groups require their owning worker port')
-const port = parentPort, configuration = workerData as GroupConfiguration
-const log = new Logger({sink: {write: record => port.postMessage({kind: 'log', record} satisfies GroupMessage)},
-  level: configuration.logging, timestamp: () => new Date().toISOString(), monotonic: () => performance.now()})
-const hosts = new ResidentHosts(configuration.root, configuration.codeWorkers, configuration.codeQueue, log, configuration.storageWorkers)
+if (!process.send) throw new Error('Machine groups require their owning process channel')
+const port = {postMessage(message: GroupMessage, delivered?: () => void) {
+  if (process.connected) process.send!(message, error => {if (!error) delivered?.()})
+}}
+let hosts: ResidentHosts | undefined
 const uses = new Map<number, {id: string; use: HostUse}>(), protection = new Map<number, ReturnType<typeof Promise.withResolvers<Uint8Array>>>()
+const artifacts = new Map<string, {bytes: Uint8Array; uses: number}>()
 let sequence = 0
 const failure = (error: unknown) => error instanceof Error ? error.message : 'Machine group operation failed'
 const protect = (handle: number, operation: 'seal' | 'open', bytes: Uint8Array): Promise<Uint8Array> => {
@@ -39,7 +45,26 @@ const protect = (handle: number, operation: 'seal' | 'open', bytes: Uint8Array):
   port.postMessage({kind: 'protection', handle, request, operation, bytes: new Uint8Array(bytes)} satisfies GroupMessage)
   return result.promise
 }
-port.on('message', (message: GroupRequest) => {
+const shutdown = async () => {
+  const stopping = hosts?.close()
+  void stopping?.catch(() => {})
+  await Promise.allSettled([...uses.values()].map(({use}) => use.closed))
+  await stopping
+}
+process.once('disconnect', () => {
+  for (const pending of protection.values()) pending.reject(new Error('Key protection owner disconnected'))
+  protection.clear()
+  void shutdown().catch(() => {process.exitCode = 1})
+})
+process.on('message', (message: GroupRequest) => {
+  if (message.kind === 'configure') {
+    if (hosts) throw new Error('Machine group is already configured')
+    const configuration = message.configuration
+    const log = new Logger({sink: {write: record => port.postMessage({kind: 'log', record})},
+      level: configuration.logging, timestamp: () => new Date().toISOString(), monotonic: () => performance.now()})
+    hosts = new ResidentHosts(configuration.root, configuration.codeWorkers, configuration.codeQueue, log, configuration.storageWorkers)
+    return
+  }
   if (message.kind === 'protection-result') {
     const held = protection.get(message.request)
     if (!held) return
@@ -50,10 +75,20 @@ port.on('message', (message: GroupRequest) => {
   }
   if (message.kind === 'open') {
     const {handle, id, start} = message
+    let held: {bytes: Uint8Array; uses: number} | undefined
+    let acquired = false
     try {
+      if (!hosts) throw new Error('Machine group is not configured')
       if (uses.has(handle)) throw new Error('Machine group handle is already owned')
-      const {protection: protector, ...configuration} = start
-      const use = hosts.open(id, {...configuration, components: {...start.components,
+      const {protection: protector, bundle, artifact, ...configuration} = start
+      held = artifacts.get(artifact)
+      if (bundle) {
+        if (held || createHash('sha256').update(bundle).digest('hex') !== artifact) throw new Error('Invalid machine source transfer')
+        artifacts.set(artifact, held = {bytes: new Uint8Array(bundle), uses: 0})
+      }
+      if (!held) throw new Error('Machine source is unavailable')
+      held.uses++; acquired = true
+      const use = hosts.open(id, {...configuration, bundle: held.bytes, components: {...start.components,
         ...(protector ? {keyProtection: {id: protector, seal: bytes => protect(handle, 'seal', bytes), open: bytes => protect(handle, 'open', bytes)}} : {})}})
       uses.set(handle, {id, use})
       void use.readable.then(value => port.postMessage({kind: 'announcement', handle, value} satisfies GroupMessage), () => {})
@@ -62,22 +97,23 @@ port.on('message', (message: GroupRequest) => {
         port.postMessage({kind: 'closed', handle, error: failure(error)} satisfies GroupMessage))
       void use.released.then(() => {port.postMessage({kind: 'released', handle} satisfies GroupMessage)}, error =>
         port.postMessage({kind: 'released', handle, error: failure(error)} satisfies GroupMessage))
-      void Promise.allSettled([use.closed, use.released]).then(() => uses.delete(handle))
+      const original = held
+      void Promise.allSettled([use.closed, use.released]).then(() => {
+        uses.delete(handle)
+        if (--original.uses === 0) artifacts.delete(artifact)
+      })
     } catch (error) {
+      if (acquired && held && --held.uses === 0) artifacts.delete(start.artifact)
       port.postMessage({kind: 'closed', handle, error: failure(error)} satisfies GroupMessage)
       port.postMessage({kind: 'released', handle} satisfies GroupMessage)
     }
     return
   }
   if (message.kind === 'stop') {void uses.get(message.handle)?.use.close().catch(() => {}); return}
-  const shutdown = async () => {
-    const stopping = hosts.close()
-    void stopping.catch(() => {})
-    await Promise.allSettled([...uses.values()].map(({use}) => use.closed))
-    await stopping
-  }
   const operation = async (): Promise<Omit<GroupReply, 'kind' | 'request'>> => {
-    if (message.kind === 'statistics') return {statistics: await hosts.statistics()}
+    if (!hosts) throw new Error('Machine group is not configured')
+    if (message.kind === 'statistics') return {statistics: {pid: process.pid, heap: getHeapStatistics(),
+      cpu: process.cpuUsage(), loop: performance.eventLoopUtilization(), resident: await hosts.statistics()}}
     if (message.kind === 'reclaim') {
       const entry = uses.get(message.handle), reclaimed = entry && await hosts.reclaim(entry.id)
       return reclaimed === undefined ? {} : {reclaimed}
@@ -86,7 +122,7 @@ port.on('message', (message: GroupRequest) => {
     return {}
   }
   void operation().then(value => port.postMessage({kind: 'reply', request: message.request,
-    ...value} satisfies GroupMessage), error =>
-    port.postMessage({kind: 'reply', request: message.request, error: failure(error)} satisfies GroupMessage))
-    .finally(() => {if (message.kind === 'shutdown') port.close()})
+    ...value} satisfies GroupMessage, message.kind === 'shutdown' ? () => process.disconnect() : undefined), error =>
+    port.postMessage({kind: 'reply', request: message.request, error: failure(error)} satisfies GroupMessage,
+      message.kind === 'shutdown' ? () => process.disconnect() : undefined))
 })

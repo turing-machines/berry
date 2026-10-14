@@ -8,16 +8,36 @@ import {HostPool, type HostUse} from '../composition/host-pool.ts'
 import {buildAssembly} from '../composition/assembly.ts'
 import {FileStore} from '../adapters/stores/file.ts'
 import {FileStorePool} from '../adapters/stores/pool.ts'
-import {spawn} from 'node:child_process'
+import {spawn, ChildProcess} from 'node:child_process'
 import {once} from 'node:events'
 import {fileURLToPath} from 'node:url'
 import type {HostAnnouncement} from '../composition/run-host.ts'
 import {Host} from '../composition/host.ts'
 import {ResidentHosts} from '../composition/resident-hosts.ts'
 import {journalLayout} from '../adapters/stores/layout.ts'
-import {Worker} from 'node:worker_threads'
 import {request as rawRequest} from 'node:http'
 import {readFile} from 'node:fs/promises'
+
+function groupProcesses(t: TestContext, observe?: (message: any) => void): ChildProcess[] {
+  const groups: ChildProcess[] = []
+  // Node installs send on each IPC-enabled child after spawning; it is not a
+  // prototype method. Observe the original transport after that installation.
+  const prototype = ChildProcess.prototype as ChildProcess & {spawn(options: unknown): unknown}
+  const spawn = prototype.spawn
+  t.mock.method(prototype, 'spawn', function(this: ChildProcess, options: unknown) {
+    const result = spawn.call(this, options)
+    if (this.send) {
+      const send = this.send
+      t.mock.method(this, 'send', function(this: ChildProcess, ...args: Parameters<ChildProcess['send']>) {
+        if ((args[0] as {kind?: string})?.kind === 'configure') groups.push(this)
+        observe?.(args[0])
+        return send.apply(this, args)
+      })
+    }
+    return result
+  })
+  return groups
+}
 
 async function fixture(t: TestContext, options: {resident?: boolean; workers?: number; vault?: boolean; idleMs?: number; schedules?: boolean} = {}) {
   const root = await mkdtemp(join(tmpdir(), 'berry-host-pool-')), source = join(root, 'echo')
@@ -70,9 +90,17 @@ async function completed(t: TestContext, connection: Awaited<ReturnType<typeof c
 }
 
 test('ordinary machine hosts share a process and evaluator while retaining independent HTTP authority and durable identity', async t => {
+  const sources: Uint8Array[] = []
+  groupProcesses(t, message => {if (message.kind === 'open' && message.start.bundle) sources.push(message.start.bundle)})
   const f = await fixture(t), a = await f.configuration('first'), b = await f.configuration('second')
   const first = f.pool.open('first', a), second = f.pool.open('second', b)
   const [ca, cb] = await Promise.all([client(first, a.token), client(second, b.token)])
+  assert.equal(sources.length, 1, 'Identical source crosses the process boundary once while borrowed')
+  assert.deepEqual(sources[0], a.bundle)
+  assert.ok(f.pool instanceof HostPool)
+  const groups = (await f.pool.statistics()).groups.filter(group => group !== undefined)
+  assert.equal(groups.length, 1)
+  assert.notEqual(groups[0]!.pid, process.pid, 'The shared group owns a separate reclaimable address space')
   assert.notEqual(ca.machineId, cb.machineId)
   assert.notEqual(ca.url, cb.url)
   assert.equal(new URL(ca.url).origin, new URL(cb.url).origin, 'Both machines must use the same physical listener')
@@ -292,9 +320,7 @@ test('different journal partitions execute in different V8 groups behind one ing
     const name = 'partition-' + i
     names.set(layout(join(f.root, name + '.sqlite')).shard, name)
   }
-  const workers: Worker[] = [], opened = (worker: Worker) => workers.push(worker)
-  process.on('worker', opened)
-  t.after(() => process.off('worker', opened))
+  const workers = groupProcesses(t)
   const firstConfig = await f.configuration(names.get(0)!), secondConfig = await f.configuration(names.get(1)!)
   const first = f.pool.open('first', firstConfig), a = await client(first, firstConfig.token)
   const second = f.pool.open('second', secondConfig), b = await client(second, secondConfig.token)
@@ -302,10 +328,12 @@ test('different journal partitions execute in different V8 groups behind one ing
   assert.ok(f.pool instanceof HostPool)
   const before = await f.pool.statistics()
   assert.equal(before.groups.filter(Boolean).length, 2)
-  assert.equal(workers.length, 2, 'The ingress owns two V8 groups, not one Worker per machine')
+  assert.equal(workers.length, 2, 'The ingress owns two shared processes, not one process per machine')
   assert.equal((await b.response('/machine', undefined, firstConfig.token)).status, 401)
-  const lost = assert.rejects(first.released, /group exited/i)
-  await workers[0]!.terminate()
+  const lost = assert.rejects(first.released, /group (exited|disconnected)/i)
+  const stopped = once(workers[0]!, 'close')
+  workers[0]!.kill('SIGKILL')
+  await stopped
   await lost
   const receipt = await b.request('/executions', {requestId: 'surviving-group', input: 'peer remains available'})
   assert.equal((await completed(t, b, receipt.executionId)).outcome.content, 'peer remains available')
@@ -358,22 +386,21 @@ test('one streamed machine response can close without interrupting its peer on t
 })
 
 test('a wake waits for the empty group to release its original storage workers before creating a replacement', async t => {
-  const workers: Worker[] = [], opened = (worker: Worker) => workers.push(worker)
-  process.on('worker', opened)
+  const workers = groupProcesses(t)
   const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
-  t.after(() => {release.resolve(); process.off('worker', opened)})
+  t.after(() => {release.resolve()})
   const f = await fixture(t), configuration = await f.configuration('handoff')
   assert.ok(f.pool instanceof HostPool)
   const c = await client(f.pool.open('handoff', configuration), configuration.token)
   assert.equal(workers.length, 1)
-  const worker = workers[0]!, send = worker.postMessage.bind(worker)
+  const worker = workers[0]!, send = worker.send.bind(worker)
   let held = false
-  t.mock.method(worker, 'postMessage', (...args: Parameters<Worker['postMessage']>) => {
-    const message = args[0]
+  t.mock.method(worker, 'send', (...args: Parameters<ChildProcess['send']>) => {
+    const message = args[0] as {kind?: string}
     if (!held && message?.kind === 'shutdown') {
       held = true; entered.resolve()
       void release.promise.then(() => send(...args))
-      return
+      return true
     }
     return send(...args)
   })
@@ -434,10 +461,7 @@ test('idle kernel reclamation releases its writer and evaluator without ending t
 })
 
 test('shared ingress wakes one idle activation for concurrent requests and keeps peer identities independent', async t => {
-  const workers: Worker[] = [], exited = new Set<Worker>()
-  const opened = (worker: Worker) => {workers.push(worker); worker.once('exit', () => exited.add(worker))}
-  process.on('worker', opened)
-  t.after(() => process.off('worker', opened))
+  const workers = groupProcesses(t)
   const f = await fixture(t, {workers: 2, idleMs: 100})
   const first = await f.configuration('sleep-first'), second = await f.configuration('sleep-second')
   const a = await client(f.pool.open('first', first), first.token), b = await client(f.pool.open('second', second), second.token)
@@ -450,7 +474,7 @@ test('shared ingress wakes one idle activation for concurrent requests and keeps
     await delay(20)
   }
   const count = workers.length
-  assert.equal(exited.size, count, 'An empty group must actually exit, releasing its V8 heap')
+  assert.ok(workers.every(worker => worker.exitCode !== null), 'An empty group must actually exit, releasing its address space')
   assert.equal((await a.response('/machine', undefined, second.token)).status, 401)
   assert.equal((await fetch(a.url + '/machine', {headers: {authorization: 'Bearer ' + first.token, origin: 'https://untrusted.example'}})).status, 403)
   assert.equal((await fetch(a.url + '/machine', {method: 'OPTIONS', headers: {origin: new URL(a.url).origin,

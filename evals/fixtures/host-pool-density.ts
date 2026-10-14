@@ -21,6 +21,35 @@ const quantiles = (values: number[]) => {
   return {count: values.length, p50: at(.5), p95: at(.95), p99: at(.99), maximum: values.at(-1) ?? null}
 }
 
+async function processTree(exclude?: number) {
+  const pending = [process.pid], seen = new Set<number>(), disappeared: number[] = []
+  const processes: {pid: number; rssBytes: number; pssBytes: number; threads: number; openFiles: number; userTicks: number; systemTicks: number}[] = []
+  while (pending.length) {
+    const pid = pending.pop()!
+    if (pid === exclude || seen.has(pid)) continue
+    seen.add(pid)
+    try {
+      const root = '/proc/' + pid
+      const [status, pss, stat, children, descriptors] = await Promise.all([readFile(root + '/status', 'utf8'),
+        readFile(root + '/smaps_rollup', 'utf8'), readFile(root + '/stat', 'utf8'),
+        readFile(root + '/task/' + pid + '/children', 'utf8'), readdir(root + '/fd')])
+      const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
+      const rss = /^VmRSS:\s+(\d+)/m.exec(status), proportional = /^Pss:\s+(\d+)/m.exec(pss)
+      if (!rss || !proportional) {disappeared.push(pid); continue}
+      processes.push({pid, rssBytes: Number(rss[1]) * 1024,
+        pssBytes: Number(proportional[1]) * 1024, threads: Number(/^Threads:\s+(\d+)/m.exec(status)![1]),
+        openFiles: descriptors.length, userTicks: Number(fields[11]), systemTicks: Number(fields[12])})
+      pending.push(...children.trim().split(/\s+/).filter(Boolean).map(Number))
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && (error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+      disappeared.push(pid)
+    }
+  }
+  return {processes, disappeared, pssBytes: processes.reduce((sum, value) => sum + value.pssBytes, 0),
+    rssBytes: processes.reduce((sum, value) => sum + value.rssBytes, 0),
+    userTicks: processes.reduce((sum, value) => sum + value.userTicks, 0), systemTicks: processes.reduce((sum, value) => sum + value.systemTicks, 0)}
+}
+
 // The load generator has a separate process: its sockets, CPU and heap do not
 // enter the measured kernel's resident memory or process CPU counters.
 if (process.argv[2] === '--load') {
@@ -95,6 +124,7 @@ if (process.argv[2] === '--load') {
   const eventLoop = monitorEventLoopDelay({resolution: 20})
   eventLoop.enable()
   let phase = 'baseline', sampling = Promise.resolve(), timer: ReturnType<typeof setInterval> | undefined
+  let loadPid: number | undefined
   let workerSnapshot = await pool.statistics(), workerSnapshotAt = Date.now(), workerSnapshotError: string | undefined
   let observing: Promise<void> | undefined
   const observeWorkers = () => observing ??= pool.statistics().then(value => {
@@ -111,6 +141,7 @@ if (process.argv[2] === '--load') {
       threads: Number(/^Threads:\s+(\d+)/m.exec(status)![1]), openFiles: (await readdir('/proc/self/fd')).length,
       pssBytes: Number(/^Pss:\s+(\d+)/m.exec(pss)![1]) * 1024,
       host: {cpuTicks: cpu.split('\n')[0]!.trim().split(/\s+/).slice(1).map(Number), cpuPressure: pressure.trim()},
+      hostTree: await processTree(loadPid),
       eventLoopMs: {p99: eventLoop.percentile(99) / 1e6, maximum: eventLoop.max / 1e6}}
     await appendFile(join(root, 'metrics.jsonl'), JSON.stringify(metric) + '\n')
   }
@@ -154,6 +185,7 @@ if (process.argv[2] === '--load') {
       eventLoop.reset()
       const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--load', path, String(perMachine)],
         {stdio: ['ignore', 'pipe', 'pipe'], env: {PATH: process.env.PATH}, timeout: 90_000})
+      loadPid = child.pid
       let output = '', diagnostic = ''
       child.stdout.on('data', data => {output += data})
       child.stderr.on('data', data => {diagnostic += data; if (diagnostic.length > 65536) child.kill('SIGTERM')})
@@ -161,6 +193,7 @@ if (process.argv[2] === '--load') {
         child.once('error', reject)
         child.once('close', (code, signal) => resolve({code, signal}))
       })
+      loadPid = undefined
       await appendFile(join(root, 'results.jsonl'), JSON.stringify({phase, machines: target,
         hostPid: process.pid, loadPid: child.pid, exit: exit.code, signal: exit.signal,
         result: output.trim() ? JSON.parse(output) : null, diagnostic: diagnostic.slice(-4096)}) + '\n')

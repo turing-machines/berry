@@ -1,4 +1,4 @@
-import {Worker} from 'node:worker_threads'
+import {fork, type ChildProcess} from 'node:child_process'
 import {createHash} from 'node:crypto'
 import {Agent, request as httpRequest, type IncomingMessage, type ServerResponse} from 'node:http'
 import {Listener} from '../server/listener.ts'
@@ -20,11 +20,13 @@ type GroupUse = Readonly<{
   protection?: SecretKeyProtection
 }>
 
-// One V8 event loop is a scheduling and GC domain. Its machine uses have their
-// own lifecycle; disappearance of a worker never fabricates clean releases.
+// One shared process is a scheduling, GC and address-space domain. Many machines
+// borrow it; retiring the last use returns native pages to the OS as well as JS
+// objects. Process loss never fabricates clean machine releases.
 class Group {
-  readonly #worker: Worker
-  readonly #uses = new Map<number, {use: GroupUse; closed: boolean; released: boolean}>()
+  readonly #worker: ChildProcess
+  readonly #uses = new Map<number, {use: GroupUse; artifact: string; closed: boolean; released: boolean}>()
+  readonly #artifacts = new Map<string, number>()
   readonly #requests = new Map<number, ReturnType<typeof Promise.withResolvers<GroupReply>>>()
   readonly #exited = Promise.withResolvers<void>()
   readonly #unusedCallback: () => void
@@ -34,11 +36,11 @@ class Group {
 
   constructor(configuration: GroupConfiguration, log: Logger, unused: () => void) {
     this.#unusedCallback = unused
-    this.#worker = new Worker(new URL('./host-pool-worker.ts', import.meta.url), {
-      workerData: configuration,
+    this.#worker = fork(new URL('./host-pool-worker.ts', import.meta.url), [], {
+      serialization: 'advanced', stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
       execArgv: process.execArgv.flatMap((arg, index, args) =>
-        arg === '--import' || arg === '--require' ? [arg, args[index + 1]!]
-        : arg.startsWith('--import=') || arg.startsWith('--require=') ? [arg] : []),
+        arg === '--import' || arg === '--require' || arg === '--max-old-space-size' ? [arg, args[index + 1]!]
+        : arg.startsWith('--import=') || arg.startsWith('--require=') || arg.startsWith('--max-old-space-size=') ? [arg] : []),
     })
     this.#worker.on('message', (message: GroupMessage) => {
       if (message.kind === 'log') {
@@ -62,12 +64,12 @@ class Group {
       else if (message.kind === 'closed') {
         held.closed = true
         use.closed(message.error ? new Error(message.error) : undefined)
-        if (held.released) {this.#uses.delete(message.handle); this.#unused()}
+        if (held.released) this.#release(message.handle)
       }
       else if (message.kind === 'released') {
         held.released = true
         use.released(message.error ? new Error(message.error) : undefined)
-        if (held.closed) {this.#uses.delete(message.handle); this.#unused()}
+        if (held.closed) this.#release(message.handle)
       } else if (message.kind === 'protection') {
         void (async () => {
           try {
@@ -82,10 +84,14 @@ class Group {
       }
     })
     this.#worker.on('error', error => this.#fail(error))
-    this.#worker.on('exit', code => {
-      this.#fail(new Error('Machine group exited before its original release (' + code + ')'))
-      this.#exited.resolve()
+    this.#worker.on('exit', (code, signal) => {
+      if (!this.#closing || this.#uses.size || this.#requests.size)
+        log.emit('error', 'host.group-exited', {processId: this.#worker.pid, exitCode: code ?? undefined, reason: signal ?? 'exit'})
+      this.#fail(new Error('Machine group exited before its original release (' + (signal ?? code) + ')'))
     })
+    this.#worker.once('close', () => this.#exited.resolve())
+    this.#worker.once('disconnect', () => {if (!this.#closing) this.#fail(new Error('Machine group disconnected'))})
+    this.#send({kind: 'configure', configuration})
   }
 
   #fail(error: Error): void {
@@ -98,18 +104,33 @@ class Group {
       if (!released) use.released(error)
     }
     this.#uses.clear()
+    this.#artifacts.clear()
+    if (this.#worker.exitCode === null && this.#worker.signalCode === null) this.#worker.kill()
   }
 
   #send(message: GroupRequest): void {
     if (this.#failure) throw this.#failure
-    this.#worker.postMessage(message)
+    if (!this.#worker.connected) throw new Error('Machine group transport is closed')
+    this.#worker.send(message, error => {if (error) this.#fail(error)})
   }
 
   open(handle: number, id: string, start: GroupStart, use: GroupUse): void {
     if (this.#closing) throw new Error('Machine group is closing')
-    this.#uses.set(handle, {use, closed: false, released: false})
-    try {this.#send({kind: 'open', handle, id, start})}
-    catch (error) {this.#uses.delete(handle); throw error}
+    const {bundle, ...settings} = start, artifact = createHash('sha256').update(bundle).digest('hex')
+    const uses = this.#artifacts.get(artifact) ?? 0
+    this.#artifacts.set(artifact, uses + 1)
+    this.#uses.set(handle, {use, artifact, closed: false, released: false})
+    try {this.#send({kind: 'open', handle, id, start: {...settings, artifact, ...(uses ? {} : {bundle: new Uint8Array(bundle)})}})}
+    catch (error) {this.#release(handle); throw error}
+  }
+  #release(handle: number): void {
+    const held = this.#uses.get(handle)
+    if (!held) return
+    this.#uses.delete(handle)
+    const remaining = this.#artifacts.get(held.artifact)! - 1
+    if (remaining) this.#artifacts.set(held.artifact, remaining)
+    else this.#artifacts.delete(held.artifact)
+    this.#unused()
   }
   stop(handle: number): void {this.#send({kind: 'stop', handle})}
   #unused(): void {
@@ -125,10 +146,9 @@ class Group {
   }
   async reclaim(handle: number) {return (await this.#request({kind: 'reclaim', handle})).reclaimed}
   async statistics() {
-    if (this.#failure || this.#closing || this.#worker.threadId < 0) return undefined
+    if (this.#failure || this.#closing || !this.#worker.connected) return undefined
     try {
-      const [reply, heap, cpu] = await Promise.all([this.#request({kind: 'statistics'}), this.#worker.getHeapStatistics(), this.#worker.cpuUsage()])
-      return {threadId: this.#worker.threadId, heap, cpu, loop: this.#worker.performance.eventLoopUtilization(), resident: reply.statistics}
+      return (await this.#request({kind: 'statistics'})).statistics
     } catch (error) {
       if (this.#failure || this.#closing || (error as NodeJS.ErrnoException).code === 'ERR_WORKER_NOT_RUNNING') return undefined
       throw error
