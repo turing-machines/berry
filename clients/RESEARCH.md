@@ -496,3 +496,12 @@ unset values. Shared controls keep native keyboard and accessible names.
 inherited/unset values, invalid numbers, permission filtering and keyboard
 selection, profile saving, and light/dark/narrow layouts. The packaged acceptance
 selection is `evals/suites/settings-ui.json`.
+
+Session settings use the same label/value rows, switches and segmented choices.
+Long catalogs use the shared platform Select instead of expanding every value
+into the dialog. SettingsGrid wraps from two columns to one according to its
+containing surface. Invalidating a conversation settings revision retains its
+last observed controls with writes disabled; the next confirmed revision replaces
+them. A transient empty invalidation cannot collapse the open settings dialog.
+`evals/suites/session-settings.json` checks real ACP configuration, every painted
+dialog frame, responsive layouts and the unsent conversation draft.

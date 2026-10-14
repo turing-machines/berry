@@ -38,6 +38,68 @@ export default async function run(session: DesktopSession) {
   await expect(page.getByText('Sign-in process finished. Continue below.',{exact:true})).toBeVisible()
   await session.evidence.save('native-login.png',await page.screenshot(),'image/png')
   await page.getByRole('button',{name:'Continue after sign-in',exact:true}).click()
+  const composer = page.getByRole('textbox', {name: 'Message', exact: true})
+  await composer.fill('Keep this settings draft')
+  await page.getByRole('button', {name: 'Session settings', exact: true}).click()
+  const settings = page.getByRole('dialog', {name: 'Session settings', exact: true})
+  await expect(settings.getByTestId('setting-row')).toHaveCount(8)
+  const firstRows = await settings.getByTestId('setting-row').evaluateAll(rows => rows.slice(0, 2).map(row => {
+    const {x, y, width, height} = row.getBoundingClientRect(); return {x, y, width, height}
+  }))
+  assert.ok(Math.abs(firstRows[0]!.y - firstRows[1]!.y) <= 1 && firstRows[1]!.x - firstRows[0]!.x > 300, 'Wide settings use two columns')
+  assert.ok(firstRows.every(row => row.height < 90), 'A long option catalog occupies one compact control')
+  await settings.evaluate(dialog => {
+    const controls = [...dialog.querySelectorAll('[role="switch"],select')]
+    const initial = dialog.getBoundingClientRect()
+    const audit = {dialog, controls, initial: {x: initial.x, y: initial.y, width: initial.width, height: initial.height}, active: true,
+      frames: [] as {connected: boolean; open: boolean; rows: number; sameControls: boolean; x: number; y: number; width: number; height: number}[]}
+    Object.assign(window, {settingsAudit: audit})
+    const sample = () => {
+      if (!audit.active) return
+      const rect = dialog.getBoundingClientRect()
+      audit.frames.push({connected: dialog.isConnected, open: dialog.hasAttribute('open'), rows: dialog.querySelectorAll('[data-testid="setting-row"]').length,
+        sameControls: controls.every(control => control.isConnected && dialog.contains(control)), x: rect.x, y: rect.y, width: rect.width, height: rect.height})
+      requestAnimationFrame(sample)
+    }
+    sample()
+  })
+  const model = settings.getByRole('combobox', {name: 'Model', exact: true})
+  await model.selectOption('careful')
+  await expect(model).toHaveValue('careful'); await expect(model).toBeEnabled()
+  const focus = settings.getByRole('switch', {name: 'Focus', exact: true})
+  await focus.click(); await expect(focus).toBeChecked(); await expect(focus).toBeEnabled()
+  const settingsFrames = await page.evaluate(() => {
+    const audit = (window as unknown as {settingsAudit: {active: boolean; frames: unknown[]; initial: unknown}}).settingsAudit
+    audit.active = false; return {frames: audit.frames, initial: audit.initial}
+  })
+  await session.evidence.json('settings-continuity', settingsFrames)
+  const initial = settingsFrames.initial as {x: number; y: number; width: number; height: number}
+  const frames = settingsFrames.frames as {connected: boolean; open: boolean; rows: number; sameControls: boolean; x: number; y: number; width: number; height: number}[]
+  assert.ok(frames.length > 10 && frames.every(frame => frame.connected && frame.open && frame.rows === 8 && frame.sameControls
+    && Math.abs(frame.x - initial.x) <= 1 && Math.abs(frame.y - initial.y) <= 1 && Math.abs(frame.width - initial.width) <= 1
+    && Math.abs(frame.height - initial.height) <= 1), 'Applying values keeps the same dialog, controls and geometry on every painted frame')
+  await session.evidence.save('session-settings-wide.png', await page.screenshot(), 'image/png')
+  await page.emulateMedia({colorScheme: 'dark'})
+  await session.evidence.save('session-settings-dark.png', await page.screenshot(), 'image/png')
+  await page.emulateMedia({colorScheme: 'light'})
+  const viewport = page.viewportSize() ?? await page.evaluate(() => ({width: innerWidth, height: innerHeight}))
+  await page.setViewportSize({width: 390, height: 844})
+  const narrowRows = await settings.getByTestId('setting-row').evaluateAll(rows => rows.map(row => row.getBoundingClientRect().x))
+  assert.ok(narrowRows.every(x => Math.abs(x - narrowRows[0]!) <= 1), 'Narrow settings use one column')
+  assert.equal(await settings.evaluate(dialog => dialog.scrollWidth > dialog.clientWidth), false)
+  const focusLabel = settings.getByText('Focus', {exact: true})
+  assert.ok(Math.abs((await focusLabel.boundingBox())!.y - (await focus.boundingBox())!.y) < 24, 'A narrow toggle stays beside its label')
+  await session.evidence.save('session-settings-narrow.png', await page.screenshot(), 'image/png')
+  const context = settings.getByRole('combobox', {name: 'Context window', exact: true})
+  await context.scrollIntoViewIfNeeded(); await context.focus()
+  const scroll = settings.getByTestId('dialog-content'), beforeScroll = await scroll.evaluate(node => node.scrollTop)
+  await context.selectOption('large')
+  await expect(context).toHaveValue('large'); await expect(context).toBeEnabled(); await expect(context).toBeFocused()
+  assert.ok(Math.abs(await scroll.evaluate(node => node.scrollTop) - beforeScroll) <= 1, 'Applying a setting retains the dialog reading position')
+  await session.evidence.json('settings-scroll', {before: beforeScroll, after: await scroll.evaluate(node => node.scrollTop), focused: true})
+  await page.getByRole('button', {name: 'Close session settings', exact: true}).click()
+  await expect(composer).toHaveValue('Keep this settings draft')
+  await page.setViewportSize(viewport)
   const send = async (text: string, reply?: string) => {
     await page.getByRole('textbox', {name: 'Message', exact: true}).fill(text)
     await page.getByRole('button', {name: 'Send', exact: true}).click()

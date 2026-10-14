@@ -453,6 +453,41 @@ test('session choices share the ordinary durable outbox without sending or repla
   await f.machine.cancel(restored.snapshot().executionId!)
 })
 
+test('settings invalidation retains observed controls, blocks stale changes and accepts the confirmed replacement', async t => {
+  const release = Promise.withResolvers<void>()
+  t.after(() => release.resolve())
+  const ready = {type: 'conversation.settings', revision: 'original', attachments: ['image'],
+    options: [{id: 'focus', name: 'Focus', type: 'boolean', value: false}]}
+  const worker: Binding = {id: 'apply-setting', version: '1', tool: {definition: {name: 'apply-setting', description: 'Delayed setting acknowledgement'},
+    execute: async () => {await release.promise; return {isError: false, content: null}}}}
+  const program: Binding = {...chat, step: ({state, messages, results}) => {
+    if (!state) return {state: true, consume: [], consumeMessages: [], calls: [], wait: true, updates: [{kind: 'message', content: ready}]}
+    if (messages.length) return {state: true, consume: [], consumeMessages: messages.map(message => message.id), calls: [{target: 'apply-setting'}], wait: true,
+      updates: [{kind: 'message', content: {type: 'conversation.settings', revision: null, options: [], attachments: []}},
+        {kind: 'progress', content: {type: 'conversation.activity', state: 'preparing'}}]}
+    return {state: true, consume: results.map(result => result.id), consumeMessages: [], calls: [], wait: true,
+      updates: [{kind: 'message', content: {...ready, revision: 'confirmed', options: [{...ready.options[0]!, value: true}]}}]}
+  }}
+  const f = await fixture(t, fetch, program, [worker]), client = f.create()
+  await client.connect()
+  await until(() => client.conversation!.snapshot().settings?.revision === 'original')
+  await client.conversation!.edit({text: 'Unsent draft', attachments: []})
+  await client.conversation!.configure('focus', true)
+  await until(() => f.machine.executions.some(execution => execution.calls.some(call => call.target?.definition.name === 'apply-setting' && !call.outcome)))
+  await until(() => client.conversation!.snapshot().activity === 'preparing')
+  const waiting = client.conversation!.snapshot()
+  assert.equal(waiting.settings?.revision, null)
+  assert.deepEqual(waiting.settings?.options, ready.options)
+  assert.deepEqual(waiting.settings?.attachments, ready.attachments)
+  await client.conversation!.configure('focus', true)
+  assert.equal((await f.machine.read(f.id)).records.filter(record => record.direction === 'input').length, 1)
+  release.resolve()
+  await until(() => client.conversation!.snapshot().settings?.revision === 'confirmed')
+  assert.equal(client.conversation!.snapshot().settings!.options[0]!.value, true)
+  assert.equal(client.conversation!.snapshot().draft.text, 'Unsent draft')
+  await f.machine.cancel(client.snapshot().executionId!)
+})
+
 test('recorded recovery prevents sending into an interrupted session and retains the draft across reopening', async t => {
   const settings = {type: 'conversation.settings', revision: null, options: [], attachments: [],
     recovery: 'new-conversation', notice: 'Start a new conversation to continue.'}

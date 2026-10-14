@@ -1,4 +1,4 @@
-import {forwardRef, type ReactNode} from 'react'
+import {Children, forwardRef, type ReactNode} from 'react'
 import {Platform, Pressable, ScrollView, Switch, Text, View, type ScrollViewProps} from 'react-native'
 import {Ionicons} from '@expo/vector-icons'
 import type {IconName, TextFieldProps} from './contracts.ts'
@@ -33,21 +33,28 @@ export function SettingsSection({title, description, children, collapsible = fal
 }
 
 /** Slots compose controls, values and actions without owning their drafts. */
-export function SettingRow({label, description, children, stacked = false, hint}: {
-  label: string; description?: string | undefined; children: ReactNode; stacked?: boolean; hint?: string | undefined
+export function SettingRow({label, description, children, stacked = false, compact = false, hint}: {
+  label: string; description?: string | undefined; children: ReactNode; stacked?: boolean; compact?: boolean; hint?: string | undefined
 }) {
   const {color} = useTheme()
   return <CompactControls description={description}><View testID="setting-row" style={{minWidth: 0, flexDirection: stacked ? 'column' : 'row', flexWrap: stacked ? 'nowrap' : 'wrap',
-    alignItems: stacked ? 'stretch' : 'center', columnGap: 32, rowGap: 10, paddingVertical: 16, borderBottomWidth: 1, borderBottomColor: color.border}}>
-    <View style={{minWidth: 0, gap: 4, ...(stacked ? {width: '100%' as const} : {flexBasis: 240, flexGrow: 1, flexShrink: 1})}}>
+    alignItems: stacked ? 'stretch' : 'center', columnGap: compact ? 16 : 32, rowGap: compact ? 8 : 10, paddingVertical: compact ? 12 : 16, borderBottomWidth: 1, borderBottomColor: color.border}}>
+    <View style={{minWidth: 0, gap: 4, ...(stacked ? {width: '100%' as const} : {flexBasis: compact ? 120 : 240, flexGrow: 1, flexShrink: 1})}}>
       <View style={{flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8}}>
         <Text style={{color: color.ink, fontSize: 14, lineHeight: 20, fontWeight: '500'}}>{label}</Text>
         {!!hint && <Text style={{color: color.muted, fontSize: 11, lineHeight: 18}}>{hint}</Text>}
       </View>
       {!!description && <Text selectable style={{color: color.secondary, fontSize: 12, lineHeight: 18, maxWidth: 380}}>{description}</Text>}
     </View>
-    <View style={{minWidth: 0, gap: 6, ...(stacked ? {width: '100%' as const} : {flexBasis: 280, flexGrow: 1, flexShrink: 1, maxWidth: 320})}}>{children}</View>
+    <View style={{minWidth: 0, gap: 6, ...(stacked ? {width: '100%' as const} : {flexBasis: compact ? 150 : 280, flexGrow: 1, flexShrink: 1, maxWidth: 320})}}>{children}</View>
   </View></CompactControls>
+}
+
+/** Column count follows the containing surface, including narrow docks. */
+export function SettingsGrid({children}: {children: ReactNode}) {
+  return <View testID="settings-grid" style={{flexDirection: 'row', flexWrap: 'wrap', columnGap: 24, alignItems: 'flex-start'}}>
+    {Children.map(children, child => <View style={{flexBasis: 340, flexGrow: 1, flexShrink: 1, minWidth: 0}}>{child}</View>)}
+  </View>
 }
 
 export function SettingsField({label, description, ...props}: TextFieldProps & {label: string}) {
@@ -63,7 +70,7 @@ export function SettingsChoices<T extends string>({options, value, change, disab
   value: T; change(value: T): void; disabled?: boolean
 }) {
   const {color} = useTheme()
-  return <View style={{flexDirection: 'row', flexWrap: 'wrap', alignSelf: 'flex-end', padding: 3, gap: 2, borderRadius: 10, backgroundColor: color.panel,
+  return <View style={{flexDirection: 'row', flexWrap: 'wrap', alignSelf: 'flex-end', maxWidth: '100%', padding: 3, gap: 2, borderRadius: 10, backgroundColor: color.panel,
     borderWidth: 1, borderColor: color.border}}>
     {options.map(option => <Pressable key={option.value} accessibilityRole="button" accessibilityLabel={option.accessibilityLabel ?? option.label}
       accessibilityState={{selected: value === option.value, disabled}} disabled={disabled} onPress={() => change(option.value)}
