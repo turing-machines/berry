@@ -97,6 +97,7 @@ test('slow native IO does not block local indexing, and unavailable inventory ne
   await eventually(async () => (await f.search.search('apricot', 4, permitted, signal())).hits.length === 1)
   const result = await f.search.search('absent', 4, permitted, signal())
   assert.equal(result.coverage.complete, false); assert.equal(result.coverage.pending, true)
+  await eventually(async () => (await f.search.search('apricot', 4, permitted, signal(), undefined, {execution: id})).coverage.complete)
   const hidden = await f.search.search('apricot', 4, async () => undefined, signal())
   assert.equal(hidden.hits.length, 0)
   assert.equal(hidden.coverage.complete, true, 'Denied native archives are not disclosed through coverage')
@@ -234,4 +235,48 @@ test('cache eviction and disabled caching preserve full ranking and original-sou
     assert.ok(f.search.cache.bytes <= (options.cacheBytes ?? 0))
     assert.ok(f.search.cache.entries <= (options.cacheEntries ?? 0))
   }
+})
+
+test('conversation-scoped search binds its ranking and cursor without granting source access', async t => {
+  const f = await fixture(); t.after(f.close)
+  const one = await f.machine.start('conversation', null, [], limits), two = await f.machine.start('conversation', null, [], limits)
+  for (const [id, prefix] of [[one, 'one'], [two, 'two']] as const) for (let index = 0; index < 3; index++)
+    await f.machine.send(id!, {id: prefix + index, content: prefix + ' melon agreement ' + index})
+  await f.search.caughtUp()
+  const history = {execution: one}
+  const first = await f.search.search('melon', 1, permitted, signal(), undefined, history)
+  assert.equal(first.coverage.scanned, 3); assert.equal(first.coverage.complete, true)
+  assert.deepEqual(first.coverage.history, history); assert.ok(first.cursor)
+  assert.ok(first.hits.every(hit => hit.text.startsWith('one ')))
+  await f.machine.send(two, {id: 'elsewhere', content: 'two melon newly appended'})
+  await f.search.caughtUp()
+  const next = await f.search.search(undefined, 1, permitted, signal(), first.cursor)
+  assert.equal(next.coverage.newer, false); assert.equal(next.coverage.complete, true)
+  assert.ok(next.hits.every(hit => hit.text.startsWith('one ') && hit.text !== first.hits[0]!.text))
+  await assert.rejects(() => f.search.search(undefined, 1, permitted, signal(), first.cursor!, {execution: two}), /another history selection/)
+  const denied = await f.search.search('melon', 3, async source => source.history.execution === one ? undefined : source.history, signal(), undefined, history)
+  assert.equal(denied.hits.length, 0); assert.equal(denied.coverage.scanned, 0)
+  await assert.rejects(() => f.search.search('melon', 1, permitted, signal(), undefined, {execution: one, source: 'forged'} as any), /History selection/)
+})
+
+test('native conversation selection does not include sibling sessions or denied sources', async t => {
+  let f: Awaited<ReturnType<typeof fixture>>, first: ReturnType<typeof reference>, second: ReturnType<typeof reference>
+  const native: HistorySource = {id: 'acp', identity: 'scoped-profile', list: async () => ({supported: true, complete: true,
+    items: [{session: first, cwd: '/one', title: 'First'}, {session: second, cwd: '/two', title: 'Second'}]}),
+    capture: async session => ({transcript: await capture(f.machine, session.$ref === first.$ref ? 'native melon first' : 'native melon second'), coverage: 'complete'})}
+  f = await fixture(new MemoryStore(), () => [native]); t.after(() => f.close())
+  first = reference(await f.machine.retain('first')); second = reference(await f.machine.retain('second'))
+  const local = await f.machine.start('conversation', null, [], limits)
+  await f.machine.send(local, {id: 'local', content: 'local melon'})
+  await f.search.caughtUp()
+  const result = await f.search.search('melon', 4, permitted, signal(), undefined, {source: 'acp', session: first, agent: 'navigation-label'})
+  const scan = await f.machine.state!.get('machine.history-search.scans', historySourceKey('native-owner', native.identity))
+  const head = await f.machine.state!.get('machine.history-search.sources', historySourceKey('native', native.identity + ':' + first.$ref))
+  assert.equal(result.coverage.scanned, 1); assert.equal(result.coverage.complete, true, JSON.stringify({coverage: result.coverage, status: f.search.status, scan, head}))
+  assert.deepEqual(result.hits.map(hit => hit.text), ['native melon first'])
+  await f.machine.send(local, {id: 'pending', content: 'local melon not projected yet'})
+  const scoped = await f.search.search('melon', 4, permitted, signal(), undefined, {source: 'acp', session: first})
+  assert.equal(scoped.coverage.complete, true); assert.equal(scoped.coverage.pending, false)
+  const hidden = await f.search.search('melon', 4, async source => source.kind === 'native' ? undefined : source.history, signal(), undefined, {source: 'acp', session: first})
+  assert.equal(hidden.hits.length, 0); assert.equal(hidden.coverage.scanned, 0)
 })

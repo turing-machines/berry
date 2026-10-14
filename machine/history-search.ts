@@ -18,10 +18,21 @@ type CachedRow = {version: number; value: Row; documents: ReturnType<typeof lexi
 type Scan = {epoch: string; cursor?: Reference; items: {session: Reference; cwd: string; title?: string; updatedAt?: string}[];
   next?: Reference; complete: boolean; due: number; error?: string}
 type Prefix = {key: string; epoch: string; rows: number}
-type Snapshot = {type: 'history-search.snapshot'; machine: string; generation: number; query: string; revision: number; pending: boolean; sources: Prefix[]}
+export type HistorySelection = Readonly<{execution: string} | {source: string; session: Reference; agent?: string}>
+type Snapshot = {type: 'history-search.snapshot'; machine: string; generation: number; query: string; history?: HistorySelection; revision: number; pending: boolean; sources: Prefix[]}
 export type HistorySearchCursor = {snapshot: Reference; after: {score: number; id: string}}
 export type HistorySearchAccess = (source: Readonly<Pick<Source, 'kind' | 'identity' | 'history'>>) => Promise<Record<string, Json> | undefined>
 const rowKey = (source: string, epoch: string, ordinal: number) => source + ':' + epoch.slice(7) + ':' + String(ordinal).padStart(12, '0')
+function selectHistory(value: unknown): HistorySelection {
+  const identifier = (value: unknown): value is string => typeof value === 'string' && !!value.trim() && value.length <= 1024 && value.isWellFormed()
+  if (isObject(value)) {
+    if (identifier(value.execution) && Object.keys(value).every(key => key === 'execution')) return {execution: value.execution}
+    if (identifier(value.source) && isObject(value.session) && isReference(value.session as Json) && (value.agent === undefined || identifier(value.agent))
+      && Object.keys(value).every(key => ['source', 'session', 'agent'].includes(key)))
+      return {source: value.source, session: value.session as Reference}
+  }
+  throw new Error('History selection requires an original Berry instance or native source and session')
+}
 
 // A platform-owned projection of original public exchanges. No public corpus
 // mutation or publication is involved. State checkpoints and immutable rows share
@@ -217,7 +228,7 @@ export class HistorySearch {
             await state.set(heads, key, current.version, {...original, seen: scan.epoch,
               error: error instanceof Error ? error.message.slice(0, 256) : 'Native history unavailable'} as Json, signal)
           }
-          scan.items.shift()
+          scan = {...scan, items: scan.items.slice(1)}
         }
         const more = scan.items.length > 0 || !!scan.next
         if (!more) {
@@ -243,10 +254,12 @@ export class HistorySearch {
     const result: string[] = []; let after = ''
     for (;;) {const page = this.#machine.state!.keys(namespace, '', after, 256); result.push(...page); if (page.length < 256) return result; after = page.at(-1)!}
   }
-  async search(query: string | undefined, limit: number, access: HistorySearchAccess, signal: AbortSignal, cursor?: HistorySearchCursor) {
+  async search(query: string | undefined, limit: number, access: HistorySearchAccess, signal: AbortSignal,
+    cursor?: HistorySearchCursor, history?: HistorySelection) {
     signal = AbortSignal.any([signal, this.#lifetime.signal])
     signal.throwIfAborted()
     const machine = this.#machine, state = machine.state!
+    let selection = history === undefined ? undefined : selectHistory(history)
     let snapshot: Snapshot | undefined
     if (cursor) {
       try {
@@ -257,17 +270,25 @@ export class HistorySearch {
           || typeof value.query !== 'string' || !Number.isSafeInteger(value.revision) || typeof value.pending !== 'boolean'
           || !Array.isArray(value.sources) || value.sources.length > 4096) throw new Error()
         snapshot = value as Snapshot
+        if (snapshot.history !== undefined) snapshot = {...snapshot, history: selectHistory(snapshot.history)}
         const keys = new Set<string>()
         for (const source of snapshot.sources) if (!isObject(source) || typeof source.key !== 'string' || typeof source.epoch !== 'string'
           || !Number.isSafeInteger(source.rows) || source.rows < 0 || keys.has(source.key)) throw new Error()
         else keys.add(source.key)
       } catch {throw new Error('History search cursor is unavailable for this machine generation')}
       if (query !== undefined && query !== snapshot.query) throw new Error('Search cursor belongs to another query; continue with cursor only')
+      if (selection && address(selection) !== address(snapshot.history ?? null))
+        throw new Error('Search cursor belongs to another history selection; continue with cursor only')
+      selection = snapshot.history
       query = snapshot.query
     }
     if (typeof query !== 'string' || !query.trim() || !query.isWellFormed() || Buffer.byteLength(query) > 8192
       || !Number.isInteger(limit) || limit < 1 || limit > 16) throw new Error('A bounded query or returned cursor and result limit are required')
     let pending = false, changed = false, scopeChanged = false
+    const matches = (source: Pick<Source, 'kind' | 'history'>) => !selection || ('execution' in selection
+      ? source.kind === 'berry' && source.history.execution === selection.execution
+      : source.kind === 'native' && source.history.source === selection.source
+        && source.history.session !== undefined && isReference(source.history.session) && source.history.session.$ref === selection.session.$ref)
     // Coverage includes sources not indexed yet. Otherwise startup could present
     // an empty result as a complete search of an existing archive.
     for (const execution of machine.executions) {
@@ -275,11 +296,13 @@ export class HistorySearch {
       const total = machine.queries.messageReferences(execution.id, 0, undefined, 1).total
       if (!total) continue
       const source = {kind: 'berry' as const, identity: execution.id, history: {execution: execution.id}}
+      if (!matches(source)) continue
       if (!await access(source)) continue
       const saved = (await state.get(heads, historySourceKey('berry', execution.id))).value as Source | null
       pending ||= !saved || saved.after < total || !!saved.error
     }
     for (const owner of this.#sources()) {
+      if (selection && ('execution' in selection || selection.source !== owner.id)) continue
       if (!await access({kind: 'native', identity: owner.identity, history: {source: owner.id}})) continue
       const scan = (await state.get(scans, historySourceKey('native-owner', owner.identity))).value as Scan | null
       pending ||= !scan || !scan.complete || !!scan.error || !!scan.items.length || !!scan.next
@@ -290,19 +313,20 @@ export class HistorySearch {
       for (const key of await this.#keys(heads)) {
         signal.throwIfAborted()
         const source = (await state.get(heads, key)).value as Source | null
-        if (!source || !active(source) || !await access(source)) continue
+        if (!source || !matches(source) || !active(source) || !await access(source)) continue
         pending ||= !source.complete || !!source.error || source.progress > 0 || (source.kind === 'native' ? source.after === 0
           : source.after < machine.queries.messageReferences(String(source.history.execution), 0, undefined, 1).total)
         sources.push({key, epoch: source.epoch, rows: source.rows})
         if (sources.length > 4096) throw new Error('History search source limit exceeded')
       }
       snapshot = {type: 'history-search.snapshot', machine: machine.id, generation: machine.generation, query,
+        ...(selection ? {history: selection} : {}),
         revision: state.version(heads), pending, sources}
     }
     const selected = snapshot
     const current = async (prefix: Prefix) => {
       const source = (await state.get(heads, prefix.key)).value as Source | null
-      if (!source || source.epoch !== prefix.epoch || source.rows < prefix.rows || !active(source))
+      if (!source || !matches(source) || source.epoch !== prefix.epoch || source.rows < prefix.rows || !active(source))
         throw new Error('An original history source changed or was withdrawn; restart this query')
       changed ||= source.rows !== prefix.rows
       return source
@@ -368,12 +392,13 @@ export class HistorySearch {
       hits.push(result)
       after = {score: hit.score, id: hit.id}
     }
-    changed ||= selected.revision !== state.version(heads)
+    if (!selected.history) changed ||= selected.revision !== state.version(heads)
     signal.throwIfAborted()
     const next: HistorySearchCursor | null = after && ranked.length > hits.length
       ? {snapshot: cursor?.snapshot ?? reference(await machine.retain(selected as Json)), after} : null
     return {mode: 'lexical', algorithm: 'bm25-unicode-global-v1', hits, cursor: next,
       coverage: {scope: 'permitted-original-history', complete: !pending && !selected.pending && !changed && !scopeChanged && !this.#failure,
+        history: selected.history ?? null,
         pending: pending || selected.pending, newer: changed, scanned: selected.sources.reduce((sum, source) => sum + source.rows, 0),
         passages: statistics.documents, revision: selected.revision, ...(this.#failure ? {error: this.#failure} : {})}}
   }

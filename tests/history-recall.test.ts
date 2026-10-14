@@ -8,6 +8,7 @@ import {packageBundle} from '../machine/package.ts'
 import {Host} from '../composition/host.ts'
 import type {Json} from '../machine/memory/value.ts'
 import {harnessSessionMachine} from './fixtures/harness-session-machine.ts'
+import {validateInput, InvalidParams} from '../machine/control/tool-definition.ts'
 
 test('history is automatically indexed, searched, verified and continued without publication or inference', {timeout: 90000}, async t => {
   const f = await harnessSessionMachine(); t.after(f.close)
@@ -107,6 +108,13 @@ test('original message reads reject unrelated values and retained prefix paging 
   assert.ok(page.records.length)
   const exact = await run({execution: instance, record: {position: page.records[0].position, read: {value: page.records[0].content}}})
   assert.equal(exact.status, 'completed')
+  const read = f.communication.bindings.find(binding => binding.id === 'machine.execution.read')!
+  assert.ok('tool' in read)
+  const record = {position: page.records[0].position, read: {value: page.records[0].content}}
+  assert.doesNotThrow(() => validateInput(read.tool.definition, {execution: instance, record}))
+  for (const pagination of [{limit: 8}, {after: 0}, {until: page.until}])
+    assert.throws(() => validateInput(read.tool.definition, {execution: instance, record, ...pagination}), InvalidParams,
+      'The published schema must reject mixing an exact value with message pagination before dispatch')
   const unrelated = {$ref: await f.machine.retain('Unrelated private content')}
   const denied = await run({execution: instance, record: {position: page.records[0].position, read: {value: unrelated}}})
   assert.notEqual(denied.status, 'completed')

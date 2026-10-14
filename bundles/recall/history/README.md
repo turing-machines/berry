@@ -10,6 +10,9 @@ history, chooses a corpus or asks an agent to maintain the index.
 
 - `search_history` searches accessible original history and returns verified text,
   exact source locators, titles, native project directories and coverage.
+  Its optional `history` selector accepts a prior hit's original conversation
+  locator. Ranking and coverage then concern only that conversation; unrelated
+  native IO or source updates do not make its observed prefix incomplete.
 - `read_history` reads a selected permitted conversation or verifies the exact
   original span returned by search, without navigating or prompting.
 - `open_history` presents the original Berry instance or opens the selected native
@@ -71,7 +74,8 @@ sixteen original-verified hits with bounded result bytes. It makes no model call
 
 A cursor retains the original query and source prefixes in ordinary immutable
 Content. Continue with the returned cursor alone; supplying a different query
-refuses. Ranking and tie order are global, including across sources beyond the
+or conversation selector refuses. Access is still rechecked for every page;
+selecting a source never grants it. Ranking and tie order are global, including across sources beyond the
 former 512-row page. Appended messages preserve the observed prefix and set the
 newer-history coverage flag. Replaced or withdrawn native captures refuse the
 old traversal; a new query observes the new projection. Every continuation
