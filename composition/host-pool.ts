@@ -36,6 +36,11 @@ export class HostPool {
 
   get(id: string): HostUse | undefined {return this.#hosts.get(id)}
 
+  async statistics() {
+    const [code, storage] = await Promise.all([this.#code.statistics(), this.#storage.statistics()])
+    return {machines: this.#hosts.size, code, storage}
+  }
+
   open(id: string, start: PooledStart): HostUse {
     if (this.#closing) throw new Error('Host pool is closing')
     if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new Error('Host activation requires a bounded identity')

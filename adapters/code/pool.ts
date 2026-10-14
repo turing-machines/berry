@@ -35,6 +35,10 @@ export class JavaScriptPool {
     this.#maximum = maximumQueued
   }
 
+  async statistics() {
+    return {uses: this.#uses.size, queued: this.#queued, workers: await Promise.all(this.#workers.map(worker => worker.statistics()))}
+  }
+
   open(): CodeUse {
     if (this.#closed) throw new Error('JavaScript pool is closed')
     const use: Use = {closed: false, queue: new Set(), active: new Set()}
