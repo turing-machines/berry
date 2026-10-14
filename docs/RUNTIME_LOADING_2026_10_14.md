@@ -262,3 +262,59 @@ without invoking unavailable code. The same Home selection projection drives
 navigation and display. `home-shell-check-1.log` passes both typechecks,
 architecture and seven client identity/draft/adoption checks. Actual DOM/focus,
 first-frame and packaged Reset acceptance remain unverified at this source stage.
+
+## Packaged blocked-acquisition witness
+
+The maintained `runtime-readiness` desktop journey installs a real controlled
+host-module Component in a private profile. Its start waits on the journey's
+owned loopback HTTP supplier. Across restart and Reset, both the retained Home
+and fresh Home remain editable while that supplier is still blocked. Reset
+cancels the old acquisition, and late Home adoption retains the exact composer
+DOM node and typed draft. No inference is dispatched.
+
+The first actual rebuilt Windows artifact, `c567772a47d09e7c44782377836232e5cb53345a87b7d6444ccc5deb3964aedd`,
+comes from source `c575e9e9`, capture `b28c4d3057aecfb5b7e3351ce542a0994daa1487a71bf38ce159282d511f35a1`.
+Its `qualification-1-resume-1/experiment/trials/001` passes. In this one controlled
+observation, restart through editable retained Home takes 3,663.902 ms and Reset
+through editable fresh Home takes 1,742.757 ms. These are interactive boundaries,
+not all-capabilities-ready timings or launch percentiles.
+
+The original qualification retains 54 passes and a Node SIGSEGV in the assembly
+readiness file. Unchanged captured-source resume passes the selected checks,
+builds the actual desktop, then passes the blocked-acquisition journey. Its
+next Reset presentation journey fails with `Unknown endpoint`; the aggregate
+is not qualified. Earlier receipts remain intact. The resumed terminal attempt
+is retained at `qualification-1-resume-1`; its original receipt paths reference
+`/tmp/berry-qualification-BOhpoH`.
+
+That failure exposed two distinct boundaries. Workspace resource observations
+must leave the old generation during explicit Reset; their existing hook owns
+abort and cleanup. They now disable while Reset is active, without toggling on
+ordinary background reconnection. Separately, the evaluation must join the
+specific Usage channel before asserting billing: an editable chat intentionally
+does not certify every optional channel. The journey now checks for retired
+service/schedule/notification observers returning 404, while its measured
+interactive boundary remains the editable composer.
+
+The running user artifact is independently delivered `58f28ab602d5f42331e7cfd403585bc07137b0b5e25a7b9c314de073f863e618`;
+this task's candidate is not installed. A new build is required for the Workspace
+correction. The global component contribution barrier before preparation binding
+still remains: this journey proves responsive chat and cancellation, not ready
+agent execution during a blocked unrelated Component start. That barrier,
+action-specific input/configuration waits, workload profiling and final combined
+delivery remain obligations of the active goal.
+
+`qualification-3` qualifies the corrected stage from `14a6abbe`, capture
+`af6282e3b824b777ed33f8a55df90bb0394c4fbd83ddcd7d8f4522a302af03ee`.
+Both typechecks, architecture, 57 selected tests and all four actual Windows
+journeys pass. Its rebuilt artifact is `0ffc2d9edd03c00633e21869fe5018dc221c66b2528222aecb6c94e5616bbfd4`.
+The repeated controlled observation takes 4,058.022 ms through retained editable
+Home and 1,870.704 ms through editable fresh Home after Reset; the corrected
+Reset journey observes no retired service/schedule/notification 404 responses.
+Feed reading, precision-wheel scrolling, pagination, streamed output, retained
+restoration, entry layout and Gen UI lost-acknowledgement action delivery pass
+their scoped cases. `packaged-stage-verified.json` records the original results.
+The earlier attempt `qualification-2` stops at an evaluator type error before
+packaging; the optional channel predicate is corrected in this qualified source.
+These passes do not close the remaining component barrier or certify concurrent
+later source changes. This artifact has not been installed.
