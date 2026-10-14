@@ -622,3 +622,11 @@ undeclared extensions and global configuration waits retain work. Tool catalog
 readiness needs its own operation-specific witness. No final cold/Reset latency,
 packaged Windows, production model quality, installed or running readiness claim
 is made by this stage. Current source has not yet been rebuilt or installed.
+
+Combined source `29f837d1` retains main's History retrieval, consumer presentation,
+ACP and pooled-host changes. Its final affected cohort passes 74 checks, both
+typechecks and the 614-file architecture check in
+`staged-publication-merged-check-1.log`. The later main change `2170cb7f` only edits
+the independent live History journey's Usage observation and is also retained;
+it does not change these checked implementation inputs. This qualification does
+not include that paid journey or repeat unchanged checks.
