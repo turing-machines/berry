@@ -121,6 +121,19 @@ scripts were removed. The UI compiler itself owns its guard and cache, including
 when invoked directly; there is no separate uncached UI entrypoint. Expo and
 Electron Builder are implementation tools invoked by their build owners.
 
+Windows packaging separates Electron Builder's unsigned shell image from final
+distribution assembly. Renderer, host, dependencies and packaging changes rebuild
+the shell; backend-only changes reuse its verified bytes and assemble the current
+runtime outside `app.asar`. Each completed distribution gets its own full manifest
+and retains independent writable files. Both stages use the existing bounded
+build receipts and output-writer leases. This still builds the actual final
+distribution; it never certifies an older runtime. Other platforms retain Electron
+Builder's complete resource/signing transaction. The focused qualification suite
+is `evals/suites/desktop-package.json`.
+Build workers copy restored trees with Node's synchronous clone/copy primitive,
+avoiding a worker round trip for every filesystem entry. Content verification,
+independent writable copies and output ownership are unchanged.
+
 Local `ui:build`, `client:build` and `desktop:build` share bounded stage receipts
 in Git's common directory (`berry-build-cache`, at most eight small input-keyed
 receipts per stage). Linked worktrees share it automatically. `BERRY_BUILD_CACHE`
