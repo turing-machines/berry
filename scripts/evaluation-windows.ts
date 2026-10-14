@@ -4,8 +4,7 @@ import {mkdir, readFile, writeFile} from 'node:fs/promises'
 import {randomUUID} from 'node:crypto'
 import {join, resolve, win32} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
-import {prepareDesktop, hostPath, windowsPath, windowsArgument} from '../evals/windows/platform.ts'
-import {lease} from '../evals/lease.ts'
+import {prepareDesktop, hostPath, windowsPath, windowsArgument, retainDesktop} from '../evals/windows/platform.ts'
 import {runExperiment} from '../evals/runner.ts'
 
 const directory = process.argv[2] ?? resolve('clients/desktop/release/win-unpacked')
@@ -17,7 +16,7 @@ const associationBefore = association()
 const runtime = await prepareDesktop(process.cwd(), directory, node, resolve('clients/app/node_modules'))
 const work = hostPath(win32.join(runtime.root, 'job-witness-' + randomUUID()))
 await mkdir(work)
-const release = await lease('desktop-cache-use:' + randomUUID(), work, hostPath(runtime.root))
+const release = await retainDesktop(runtime, work)
 try {
   const childCode = join(work, 'child.cjs')
   await writeFile(childCode, `const {spawn}=require('node:child_process'); const {writeFileSync}=require('node:fs');

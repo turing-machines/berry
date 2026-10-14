@@ -203,6 +203,14 @@ test('missing sender admission and invalid configuration cannot start inference'
   })
 })
 
+test('timer provenance cannot substitute for a session response sender call or its Usage authority', async t => {
+  const f = await fixture(t, 'normal')
+  const io = port([{id: 'timer', source: {schedule: 'schedule:' + 'a'.repeat(64), at: 1000}, content: {type: 'respond', input: 'Not an admitted response call'}}])
+  await assert.rejects(f.selected.session.execute(f.selected.session.prepare({instructions: 'No inference', tools: []}, f.selected.settings), call(io)), /admitted sender call/)
+  assert.equal(f.records.reduce((sum, record) => sum + record.responses, 0), 0)
+  assert.equal((await f.usage.read() as any).completed, 0)
+})
+
 test('loss, response timeout and event pressure preserve an unknown charge without replay', async t => {
   for (const mode of ['loss', 'silent', 'flood']) await t.test(mode, async t => {
     const f = await fixture(t, mode, {max_duration_ms: 250})

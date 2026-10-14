@@ -319,13 +319,13 @@ export class Server {
         await this.#operation(() => this.#machine.reconcile(id, data['reason'] as string))
         json({ unresolvedCalls: this.#machine.unresolvedCalls })
       } else if (resource === 'agents' && id && action === 'open' && request.method === 'POST') {
-        object(await body(request), [])
+        const data = object(await body(request), ['input'])
         lifetime.signal.throwIfAborted()
         if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
         const agent = this.#agents.list().find(agent => agent.id === id)
         if (!agent?.conversation) throw new HTTPError(403, 'Agent does not expose a conversation')
         if (!agent.available) throw new HTTPError(409, agent.reason ?? 'Agent is unavailable')
-        const executionId = await this.#agents.open(id)
+        const executionId = await this.#agents.open(id, data.input)
         json({ machineId: this.#machine.id, executionId }, 202)
       } else if (resource === 'instances' && path.length === 1 && request.method === 'GET') {
         json(await this.#agents.instances(integer(url.searchParams.get('after'), 0), integer(url.searchParams.get('limit'), 64)) satisfies {items: readonly Instance[]; cursor: number; more: boolean})

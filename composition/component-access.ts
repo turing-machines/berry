@@ -2,7 +2,7 @@ import type {Machine} from '../machine/machine.ts'
 import type {Clock} from '../machine/control/clock.ts'
 import {Endpoint} from '../machine/endpoint.ts'
 import {address, immutable} from '../machine/memory/value.ts'
-import type {BindingContext, ComponentContent, ComponentState, ComponentInputs} from '../components/contracts.ts'
+import type {BindingContext, ComponentContent, ComponentState, ComponentInputs, ComponentOrigin} from '../components/contracts.ts'
 import {RecipientAccess} from './recipient.ts'
 
 // This is the authority boundary between the host and a bound component.
@@ -12,8 +12,15 @@ export class ComponentAccess implements BindingContext {
   readonly content: ComponentContent
   readonly state: ComponentState
   readonly inputs: ComponentInputs
+  readonly origin: ComponentOrigin
   constructor(machine: Machine, clock: Clock, id: string, grants?: readonly string[]) {
     this.machineId = machine.id
+    this.origin = async callId => {
+      const caller = await machine.queries.atCall(callId)
+      const call = caller.calls.find(item => item.id === callId)
+      if (!call?.target || !call.target.id.startsWith(id + '.')) throw new Error('Call does not belong to this component')
+      return {instance: machine.queries.first(caller.rootId), execution: caller.id}
+    }
     this.content = Object.freeze({admit: machine.admit.bind(machine), retain: machine.retain.bind(machine),
       export: machine.export.bind(machine), value: machine.value.bind(machine)})
     const namespace = (collection: string) => {

@@ -28,12 +28,13 @@ def windows(argv,timeout=60,cwd=None):
    if child.poll() is None:child.wait(timeout=8)
   output.seek(0);error.seek(0)
   return subprocess.CompletedProcess(argv,code,output.read().decode('utf-8',errors='replace'),error.read().decode('utf-8',errors='replace'))
-files=[source/'TemperatureWidget.cs',source/'app.manifest',source/'Checks.cs',source/'CloseWidget.cs',source/'check-collector.ps1',source.parent/'windows-telemetry.ps1',source.parent/'HostPolicy.cs',source.parent/'limits.json']
+files=[source/'TemperatureWidget.cs',source/'app.manifest',source/'Checks.cs',source/'CloseWidget.cs',source/'check-collector.ps1',source.parent/'windows-telemetry.ps1',source.parent/'HostPolicy.cs',source.parent/'limits.json',repo/'evals/windows/job.cs']
 hashes={str(p.relative_to(repo)):hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
 identity=hashlib.sha256(json.dumps(hashes,sort_keys=True).encode()).hexdigest()
 build=Path('/mnt/c/Users/LEGION/AppData/Local/Temp/BerryTemperatureBuild')/identity
 build.mkdir(parents=True,exist_ok=True)
 exe=build/'BerryTemperature.exe'; checks=build/'Checks.exe';closer=build/'CloseWidget.exe'
+candidate_guard=build/'WorkloadJob.exe'
 script="""$ErrorActionPreference='Stop'
 $csc=Join-Path $env:WINDIR 'Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe'
 & $csc /nologo /target:winexe /optimize+ /utf8output /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll MANIFEST OUT SOURCE POLICYSOURCE
@@ -42,6 +43,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Widget build failed' }
 if ($LASTEXITCODE -ne 0) { throw 'Widget check build failed' }
 & $csc /nologo /target:exe /utf8output CLOSEOUT CLOSESOURCE
 if ($LASTEXITCODE -ne 0) { throw 'Widget closer build failed' }
+& $csc /nologo /target:exe /optimize+ /utf8output /reference:System.Web.Extensions.dll JOBOUT JOBSOURCE POLICYSOURCE
+if ($LASTEXITCODE -ne 0) { throw 'Workload job build failed' }
 & CHECKEXE LIMITS
 if ($LASTEXITCODE -ne 0) { throw 'Widget model checks failed' }
 $tokens=$null;$errors=$null
@@ -50,12 +53,14 @@ if ($errors.Count) { throw ($errors | Out-String) }
 & COLLECTORCHECK -Source COLLECTOR -Output COLLECTORRESULT
 """
 replacements={'CLOSEOUT':quote('/out:'+wp(closer)),'CLOSESOURCE':quote(wp(source/'CloseWidget.cs')),'POLICYSOURCE':quote(wp(source.parent/'HostPolicy.cs')),'LIMITS':quote(wp(source.parent/'limits.json')),'MANIFEST':quote('/win32manifest:'+wp(source/'app.manifest')),'OUT':quote('/out:'+wp(exe)),'SOURCE':quote(wp(source/'TemperatureWidget.cs')),'REF':quote('/reference:'+wp(exe)),'CHECKOUT':quote('/out:'+wp(checks)),'CHECKSOURCE':quote(wp(source/'Checks.cs')),'CHECKEXE':quote(wp(checks)),'COLLECTOR':quote(wp(source.parent/'windows-telemetry.ps1')),'COLLECTORCHECK':quote(wp(source/'check-collector.ps1')),'COLLECTORRESULT':quote(wp(out/'collector-checks.json'))}
+replacements.update(JOBOUT=quote('/out:'+wp(candidate_guard)),JOBSOURCE=quote(wp(repo/'evals/windows/job.cs')))
 for key,value in sorted(replacements.items(),key=lambda item:len(item[0]),reverse=True):
  script=script.replace(key,value)
 result=windows([r'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand',base64.b64encode(script.encode('utf-16le')).decode()],timeout=60)
 (out/'build.log').write_text(result.stdout+result.stderr)
 assert result.returncode==0,result.stdout+result.stderr
 print(result.stdout,flush=True)
+guard=candidate_guard
 records=[]
 for scenario in ['normal','stale','live']:
  state=build/('test-'+scenario);state.mkdir(exist_ok=True)

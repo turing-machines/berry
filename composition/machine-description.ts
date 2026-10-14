@@ -141,6 +141,7 @@ async function describe(machine: Machine, sources: Sources, scope: WorkScope, si
       status: !prepared ? 'pending' : prepared.available ? 'available' : 'unavailable',
       target: entries.get(agentId(selection.id, name))?.target ?? null,
       conversation: entries.get(agentId(selection.id, name))?.conversation === true,
+      connections: prepared?.installation.connections ?? {},
       package: prepared?.package ? {name: prepared.package.name, version: prepared.package.version} : null,
     }))
   })

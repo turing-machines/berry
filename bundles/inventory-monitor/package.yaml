@@ -1,0 +1,6 @@
+kind: agent
+name: example/inventory-monitor
+version: "1"
+title: Inventory monitor
+description: Check a supplied inventory snapshot without inference, directly or in the background.
+entry: monitor

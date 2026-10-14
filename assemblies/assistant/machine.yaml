@@ -57,6 +57,8 @@ permissions:
   - machine.execution.list
   - machine.execution.inspect
   - machine.execution.start
+  - machine.agent.open
+  - machine.instance.present
   - machine.execution.send
   - machine.execution.subscribe
   - machine.execution.unsubscribe
@@ -159,6 +161,8 @@ capabilities:
   - machine.execution.list
   - machine.execution.inspect
   - machine.execution.start
+  - machine.agent.open
+  - machine.instance.present
   - machine.execution.send
   - machine.execution.subscribe
   - machine.execution.unsubscribe
@@ -239,7 +243,7 @@ packages:
   berry/vault:
     version: "1"
   berry/local-computer:
-    version: "2"
+    version: "3"
   berry/docker-services:
     version: "1"
   berry/mcp:

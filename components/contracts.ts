@@ -32,10 +32,14 @@ export interface ComponentInputs {
   accept(scope: string, recipient: Recipient, message: Message, callId: string, authority?: CallAuthority['kind']): Promise<Readonly<{executionId: string; sequence?: number}>>
 }
 
+// Read the original public instance of an accepted call to this component.
+// This is provenance, not authority to send input or read conversation content.
+export type ComponentOrigin = (callId: string) => Promise<Readonly<{instance: string; execution: string}>>
+
 // Host implementations receive the operations they use, never the Machine
 // facade. State collections and input receipt identities are component-scoped.
 // This interface is a dependency boundary, not a sandbox for host code.
-export type BindingContext = Readonly<{machineId: string; content: ComponentContent; state: ComponentState; inputs: ComponentInputs}>
+export type BindingContext = Readonly<{machineId: string; content: ComponentContent; state: ComponentState; inputs: ComponentInputs; origin?: ComponentOrigin}>
 export type BoundComponent = Readonly<{bindings: readonly Binding[]; resources?: readonly Resource[]; channels?: readonly HostChannel[];
   // Reconstruct an exact accepted callable over this same owned lifetime.
   // Returning no binding refuses it; the host verifies the complete Target.

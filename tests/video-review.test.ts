@@ -87,7 +87,7 @@ for (const computer of [true, false]) test(`the actual solution review preserves
   const grants = ["machine.instance.state.read", "machine.instance.state.write", "machine.service.inspect", "machine.service.replace", 'video.review']
   const declaration = join(directory, 'assembly.yaml')
   await writeFile(declaration, stringify({entry: null, capabilities: grants.filter(id => !id.startsWith('video.')),
-    packages: {'berry/vault': {version: '1'}, ...(computer ? {'berry/local-computer': {version: '2'}} : {})}, permissions: grants.filter(id => !id.startsWith('video.')),
+    packages: {'berry/vault': {version: '1'}, ...(computer ? {'berry/local-computer': {version: '3'}} : {})}, permissions: grants.filter(id => !id.startsWith('video.')),
     limits: {calls: 64, steps: 128, concurrency: 2, timeout: 30000}}))
   const assembly = await buildAssembly(declaration)
   const open = async () => {

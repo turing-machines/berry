@@ -30,13 +30,37 @@ existing execution. The recipient selects fresh work or retained state; it does
 not select a model or a chat UI. The tool schema defines framing and limits.
 Do not give a process the owner's machine token. Keep protocol replies separate
 from explicit machine.service.write actions; never retry an uncertain stdin action.
-machine.schedule.create admits bounded routine executions at intervals. Set an explicit
-end, run count, per-run limits and missed-event policy. The host must be running;
-overlaps are skipped. Pause prevents future work without cancelling accepted work.
+machine.schedule.create activates any ordinary prepared agent or public export.
+Use its exact root/entry and, for a public agent, its catalog agent ID. Omit
+interval for one occurrence; set interval for recurring work. until/maxRuns are
+optional bounds on the intent; every occurrence still needs finite calls, steps,
+concurrency and timeout. The machine must run to admit work. Fresh runs start
+independent instances; instance explicitly targets an existing input-capable
+instance and skips busy turns. Source changes never retarget existing intent.
+Inspect schedules and their referenced execution outcomes separately: accepted
+work is not proof of success. Pause prevents future work without cancelling
+accepted work. Resume discards time spent paused; update requires the current
+version, a complete configuration and a future start, retaining counts and Pause.
+These management Tools require their explicit grants. A background agent can
+instead use the narrower machine.schedule.next to inspect its own schedule and
+choose its next start from the returned now/version, within its original bounds.
+It cannot undo a user Pause. Waiting needs no model. Put checkpoint, relevance
+and quiet/notify policy in the ordinary composition. Use an explicit notification
+or message action when communication is warranted; a routine result is not an
+automatic user notification. After uncertain effects inspect original History
+before proposing another action; recovery must not create a new request identity.
 computer.write_text creates missing parent directories within the workspace. File paths and
 command cwd may be relative to the shared workspace or absolute within its root,
 which the file tools describe. computer.read_media returns file
 bytes with the supplied MIME type for supported model input.
+For generated video, images and other complete files, use the separately granted
+web.download to retain the original URL, then files.export to place its file
+reference in the workspace. web.fetch is a bounded document reader, not the
+large-file download path. Check the actual grants before starting a batch; if
+download/export access is missing, use the shared access card to request it when
+local files are needed. Do not replace missing authority with shell/network
+commands. A remote URL may be used directly when that meets the request, but it
+does not establish a saved or offline asset. Never regenerate to recover a download.
 Use computer.retain_directory to retain a selected project or generated directory in
 machine memory. Its returned root identifies exact captured content, including
 binary files and empty directories. computer.export_directory restores that root into a
@@ -58,7 +82,9 @@ installed site resources use the HTTP URL from serve. Do not navigate to a
 workspace path or file:/// URI, and do not keep a preview server alive with exec.
 Read the returned page and console evidence to establish readiness. Use a current
 snapshot to obtain element references before clicking or typing. Take a screenshot
-when visual evidence matters. Browser calls are sequential; people can also change
+when visual evidence matters; omit filename for an inline visual observation,
+which already saves the capture and avoids a separate media read. Browser calls
+are sequential; people can also change
 the page, so refresh stale observations. A failed or interrupted observation does
 not prove the preceding action failed: inspect the current state before repeating
 anything that changes it. Cite visited URLs when reporting information from pages.

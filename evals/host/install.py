@@ -66,7 +66,7 @@ Register-ScheduledTask -TaskName BerryWorkloadTelemetry -Action $action -Princip
     username = pwd.getpwuid(os.getuid()).pw_name
     root_script = '''set -eu
 install -d -m 755 /usr/local/lib/berry-workloads
-for name in limits.json settings.py client.py policy.py supervisor.py journal.py cleanup.py fence.py npm-shell docker; do install -m 755 "$1/$name" "/usr/local/lib/berry-workloads/$name"; done
+for name in limits.json settings.py client.py policy.py supervisor.py journal.py cleanup.py fence.py npm-shell docker windows-job.cjs; do install -m 755 "$1/$name" "/usr/local/lib/berry-workloads/$name"; done
 python3 -c 'import json,sys;from pathlib import Path;Path("/usr/local/lib/berry-workloads/daemon.json").write_text(json.dumps({"dockerHost":json.loads(Path(sys.argv[1]).read_text())["dockerHost"]}))' "$3"
 cat > /etc/systemd/system/berry-workloads.slice <<'UNIT'
 [Unit]
@@ -89,7 +89,7 @@ User=$2
 Slice=berry-workloads.slice
 Delegate=cpu memory pids
 Environment=BERRY_WORKLOAD_CONFIG=$3
-ExecStartPre=+/usr/bin/chown $2 /sys/fs/cgroup/berry.slice/berry-workloads.slice/cpu.max
+ExecStartPre=+/usr/bin/chown $2 /sys/fs/cgroup/berry.slice/berry-workloads.slice/cpu.max /sys/fs/cgroup/berry.slice/berry-workloads.slice/memory.max /sys/fs/cgroup/berry.slice/berry-workloads.slice/memory.swap.max /sys/fs/cgroup/berry.slice/berry-workloads.slice/pids.max
 ExecStart=/usr/bin/python3 /usr/local/lib/berry-workloads/supervisor.py
 ExecStopPost=/usr/bin/python3 /usr/local/lib/berry-workloads/cleanup.py
 ExecStopPost=+/usr/bin/python3 /usr/local/lib/berry-workloads/fence.py

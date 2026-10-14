@@ -7,6 +7,14 @@ or `scripts/`; task artifact directories hold results, logs and captured source.
 The [industry review and process decisions](RESEARCH.md) explain the current
 changes and their limits. Historical evidence is preserved.
 
+Desktop trials clean derived browser caches on close and retire their duplicate
+Windows evidence objects only after verified, durable collection. The original
+index and destination receipt remain. Machine History, credentials, logs, source
+and failure reports stay retained. `berry-storage.timer` also sweeps completed
+trial caches, deletes WSL crash dumps without compression, and retires unused
+builds every five minutes; exact artifact leases protect active evaluations.
+See [storage maintenance](host/README.md) and `evals/suites/storage-maintenance.json`.
+
 | Need | Command |
 | --- | --- |
 | Inspect a controlled selection without running it | `node scripts/eval.ts plan evals/suites/desktop.json` |
@@ -462,6 +470,24 @@ view, including an accepted submission followed by a complaint. This shared UI
 uses a controlled account peer; the SQL and native-agent paths have separate
 acceptance records.
 
+## Ordinary background agents
+
+`evals/suites/agent-schedules.json` qualifies durable activation/management,
+current authority, exact command and occurrence receipts, SIGKILL recovery,
+compute backpressure and both native reference packages. It includes the full
+64-schedule controlled-clock capacity case and actual packaged management,
+conversation-feed and client-UX journeys. The management journey compiles the
+reference packages from the packaged runtime's `bundles` directory and checks
+lost acknowledgement, an existing instance's recorded timer provenance and
+SQLite reopen without repeated effects. No production profile is used.
+
+The separate `evals/scenarios/agent-reflection-live.ts` requires input such as
+`{"budgetUSD":"0.50"}` and the configured OpenRouter credential. It checks a
+quiet note and an actionable deadline, explicit notification, and no further
+inference after unchanged-data restart. Its finite budget is an estimate, not
+a provider invoice cap. `preflight:true` verifies compilation and an empty
+zero-inference path only; that intentionally cannot pass the live quality grader.
+
 ## Other platform witnesses
 
 `acp-client-projection` uses the shipped ACP composition, real Computer/process
@@ -605,6 +631,22 @@ Version 2 requires an observed profile without audio support and sends only an
 unsupported audio attachment, whose original outcome must be refused. Metadata
 inspection can launch the native process; inference is not admitted. These lifecycle checks and controlled ACP permission
 tests do not replace real native work, native authentication or update acceptance.
+
+`harness-sessions` checks native inventory, exact selected-session opening,
+inert imported history and same-instance continuation in the packaged UI with
+an independent controlled ACP peer. Run `evals/suites/harness-sessions.json`
+for its selected checks and three desktop journeys.
+
+`harness-sessions-live` exercises the visible Home composer with the shipped
+model and actual WSL Codex/Claude accounts. It lists conversations, chooses a
+current numbered entry, recalls an original native marker, restarts Berry and
+reopens the same conversation. Input requires a finite `budgetUSD` and accepts
+`profiles`, `location`, `nativeHome` and previously created `seeds`. Reuse retained
+seeds by exact native ID; titles can change after continuation. Run with a completed
+`--desktop` distribution and `OPENROUTER_API_KEY`. The Berry machine/profile stays
+isolated; native account quotas are separate from Home's catalog USD estimate.
+Keep original failed or financially unknown trials; this live case is never
+resumed automatically. A passing pair does not qualify arbitrary old histories.
 
 `evals/scenarios/acp-conversation.ts` exercises the packaged Windows Conversation
 against an isolated machine and an independently implemented ACP process on the

@@ -18,6 +18,20 @@ import {retainFile} from '../machine/files.ts'
 import {Api} from '../clients/shared/api.ts'
 import {createHash} from 'node:crypto'
 import {setTimeout as delay} from 'node:timers/promises'
+import {HTTPError} from '../server/request.ts'
+
+test('known channel refusals explain rejected resource changes without exposing unexpected failures', async t => {
+  const resource: HostChannel = {name: 'change', read: async () => ({}),
+    send: async input => {throw input === 'known' ? new HTTPError(409, 'Schedule changed; inspect its current version before updating') : new Error('private transport diagnostic')},
+    subscribe: async function* () {yield {}}}
+  const f = await fixture(t, undefined, undefined, [resource])
+  const known = await f.request('/resources/change', 'known')
+  assert.equal(known.status, 409)
+  assert.deepEqual(await known.json(), {error: 'Schedule changed; inspect its current version before updating'})
+  const unexpected = await f.request('/resources/change', 'unexpected')
+  assert.equal(unexpected.status, 409)
+  assert.deepEqual(await unexpected.json(), {error: 'Machine rejected the operation'})
+})
 
 async function fixture(t: TestContext, store?: FaultStore, clientOrigin?: string, resources: readonly HostChannel[] = [], bind?: 'all-ipv4') {
   const history = await History.open(store ?? new MemoryStore(), () => 'server-test')

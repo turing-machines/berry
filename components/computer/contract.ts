@@ -33,6 +33,15 @@ export interface ComputerTextAccess {
   readText(path:string, line:number, limit:number|undefined, signal:AbortSignal):Promise<Readonly<{content:string;version:string}>>
   writeText(path:string, content:string, version:string|undefined, signal:AbortSignal):Promise<Readonly<{version:string}>>
 }
+export type ComputerWorkspace = ComputerTextAccess & Readonly<{root: string; version: string; directory(path: string): Promise<string>;
+  importFile(source: string, path: string, expected: Readonly<{bytes: number; sha256: string}>, signal: AbortSignal): Promise<string>}>
+export interface ComputerWorkspaceAccess {
+  workspace(path: string, signal: AbortSignal): Promise<ComputerWorkspace>
+}
+export function computerWorkspaceAccess(resource: ProcessResource): ComputerWorkspaceAccess | undefined {
+  return resource.interfaces.some(item => item.name === 'berry.workspace.select' && item.version === 1)
+    && 'workspace' in resource && typeof resource.workspace === 'function' ? resource as ProcessResource & ComputerWorkspaceAccess : undefined
+}
 export function computerTextAccess(resource:ProcessResource):ComputerTextAccess|undefined {
   return resource.interfaces.some(item=>item.name==='berry.workspace.text' && item.version===1)
     && 'readText' in resource && typeof resource.readText==='function' && 'writeText' in resource && typeof resource.writeText==='function'

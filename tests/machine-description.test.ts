@@ -373,9 +373,12 @@ test('machine work context follows accepted history, exact grants and continuati
   const limits = {calls: 10, steps: 20, concurrency: 2, deadline: Date.now() + 20000}
   const id = await f.machine.start('writer', 'Draft Cedar', [], limits, undefined,
     {preparation: reference(preparation), agent: 'writer', selection: 'team'})
-  const hidden = await f.machine.start('writer', 'PRIVATE REQUEST', ['dangerous'], limits, undefined,
-    {preparation: reference(privatePreparation), agent: 'writer', selection: 'private-team'})
+  const privateOrigin = {preparation: reference(privatePreparation), agent: 'writer', selection: 'private-team'}
+  await assert.rejects(f.machine.start('writer', 'PRIVATE REQUEST', ['dangerous'], limits, undefined, privateOrigin), /Selected agent preparation is unavailable/)
+  await f.machine.selectInstallation('private-team', 0, privatePreparation)
+  const hidden = await f.machine.start('writer', 'PRIVATE REQUEST', ['dangerous'], limits, undefined, privateOrigin)
   await f.machine.run(id); await f.machine.run(hidden)
+  await f.machine.selectInstallation('private-team', f.machine.selections.find(selection => selection.id === 'private-team')!.version, null)
   const read = async (reader = f) => {
     const {outcome} = await reader.run({select: ['$.machine.work', '$.machine.agents']})
     assert.equal(outcome.status, 'completed', JSON.stringify(outcome))

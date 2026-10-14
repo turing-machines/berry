@@ -1,6 +1,6 @@
 import {createHash, randomUUID} from 'node:crypto'
 import {createReadStream} from 'node:fs'
-import {mkdir, open, readFile, rename, rm} from 'node:fs/promises'
+import {mkdir, open, readFile, rename, rm, lstat, realpath} from 'node:fs/promises'
 import {join} from 'node:path'
 
 export const digest = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex')
@@ -142,6 +142,23 @@ export class Evidence {
     return this.#serial(async () => {
       if (this.#sealed) throw new Error('Evidence is sealed')
       this.#gaps.push(this.#redactor.text(reason)); await this.#index()
+    })
+  }
+  // A collected native replica need not retain a second copy of every blob.
+  // Only this writer's completed, fsynced saves can acknowledge the transfer;
+  // partial/corrupt/oversized collection never authorizes removal.
+  retireReplica(directory: string, prefix: string): Promise<void> {
+    return this.#serial(async () => {
+      const source = await EvidenceReader.open(directory)
+      if (!source.index.sealed) return
+      if (await realpath(directory) === await realpath(this.directory) || (await lstat(directory)).isSymbolicLink()
+        || (await lstat(join(directory, 'objects'))).isSymbolicLink()) throw new Error('Invalid evidence replica directory')
+      for (const entry of source.index.entries) {
+        if (!this.#entries.some(saved => saved.name === prefix + entry.name && saved.hash === entry.hash
+          && saved.bytes === entry.bytes && saved.mediaType === entry.mediaType)) throw new Error('Evidence replica was not completely collected')
+      }
+      await writeJson(join(directory, 'retired.json'), {destination: this.directory, sourceIndex: source.hash, prefix})
+      for (const hash of new Set(source.index.entries.map(entry => entry.hash))) await rm(join(directory, 'objects', hash), {force: true})
     })
   }
   seal(): Promise<void> { return this.#serial(async () => { this.#sealed = true; await this.#index() }) }

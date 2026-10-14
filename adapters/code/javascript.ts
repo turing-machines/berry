@@ -17,6 +17,7 @@ export class JavaScript implements CodeRuntime {
   readonly #terminating = new Set<Promise<number>>()
   #idle: ReturnType<typeof setTimeout> | undefined
   #sequence = 0
+  #space = Promise.withResolvers<void>()
   readonly #pending = new Map<number, { resolve: (step: Step) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>()
 
   compile(source: string, options: CodeOptions = {}) {
@@ -28,21 +29,39 @@ export class JavaScript implements CodeRuntime {
       const encoded = await encodeInput(input)
       if (this.#closed) throw new Error('JavaScript runtime is closed')
       if (Buffer.byteLength(encoded) > limits.bytes) throw new Error('JavaScript input limit exceeded')
-      if (this.#pending.size >= capacity) throw new Error('JavaScript compute capacity exceeded')
-      clearTimeout(this.#idle)
-      const worker = this.#worker ?? this.#open()
-      const id = this.#sequence++
-      worker.ref()
-      return new Promise((resolve, reject) => {
+      return this.#submit(source, options, encoded, performance.now() + queueTimeout)
+    }
+  }
+
+  async #submit(source: string, options: CodeOptions, encoded: string, deadline: number): Promise<Step> {
+    // Capacity delays the caller's unaccepted pure proposal. It does not turn
+    // a valid program into an invalid transition or dispatch another effect.
+    // Only 32 envelopes may be posted to the worker; waiting and posted work
+    // share the original finite transport deadline, never a renewed timeout.
+    while (this.#pending.size >= capacity) {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        await Promise.race([this.#space.promise, new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('JavaScript compute admission deadline exceeded')), Math.max(0, deadline - performance.now()))
+        })])
+      } finally {clearTimeout(timer)}
+      if (this.#closed) throw new Error('JavaScript runtime is closed')
+    }
+    if (this.#closed) throw new Error('JavaScript runtime is closed')
+    const remaining = deadline - performance.now()
+    if (remaining <= 0) throw new Error('JavaScript compute admission deadline exceeded')
+    clearTimeout(this.#idle)
+    const worker = this.#worker ?? this.#open(), id = this.#sequence++
+    worker.ref()
+    return new Promise((resolve, reject) => {
         // Module initialization and earlier proposals are transport waiting,
         // not this proposal's compute time. Each executing proposal retains
         // the original compute limit; queued work has its own finite bound.
-        const timer = setTimeout(() => this.#fail(worker, new Error('JavaScript worker queue deadline exceeded')), queueTimeout)
+        const timer = setTimeout(() => this.#fail(worker, new Error('JavaScript worker queue deadline exceeded')), remaining)
         this.#pending.set(id, { resolve, reject, timer })
         try { worker.postMessage({ id, source, options, input: encoded }) }
         catch { this.#fail(worker, new Error('JavaScript worker is unavailable')) }
-      })
-    }
+    })
   }
 
   async close(): Promise<void> {
@@ -71,6 +90,7 @@ export class JavaScript implements CodeRuntime {
         return
       }
       this.#pending.delete(id)
+      this.#release()
       clearTimeout(pending.timer)
       if (error) pending.reject(new Error(error))
       else pending.resolve(step)
@@ -91,6 +111,7 @@ export class JavaScript implements CodeRuntime {
     clearTimeout(this.#idle)
     for (const pending of this.#pending.values()) { clearTimeout(pending.timer); pending.reject(error) }
     this.#pending.clear()
+    this.#release()
     // Normal cleanup joins initialization and closes the worker's own port.
     // Interrupting asynchronous module initialization can abort V8 itself.
     // A stuck worker still has the same bounded forced-termination fallback.
@@ -103,5 +124,11 @@ export class JavaScript implements CodeRuntime {
     }) : worker.terminate()
     this.#terminating.add(stopped)
     void stopped.then(() => this.#terminating.delete(stopped))
+  }
+
+  #release(): void {
+    const previous = this.#space
+    this.#space = Promise.withResolvers<void>()
+    previous.resolve()
   }
 }

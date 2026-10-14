@@ -453,7 +453,7 @@ also requires `name`, `store` and `identity`. Replacement and removal require th
 entry's immutable `id`, not its display name. New environment imports use names
 such as `OPENROUTER_API_KEY`; components select the saved reference. Writes compare revisions atomically and
 refuse stale edits. Do not put credential values in arguments, prompts or workspace
-files. The granted `machine.secret.list` Tool returns metadata only.
+files. The granted `list_secrets` Tool returns metadata only.
 `computer.exec` and `machine.service.start` accept, for example,
 `environment: [{name: "API_TOKEN", secret: "ACCOUNT_TOKEN"}]`; the owner must
 have granted that secret the exact destination `process`. Ordinary literal
@@ -539,7 +539,7 @@ Linux host, with total capacity no greater than the declared MiB limit. It is
 checked before file access and process admission; missing/replaced volumes and
 nested mounts refuse work. Container bind mounts exclude nested mounts too.
 All ordinary file writes, service processes, MCP processes and downloaded files
-consume the same OS-enforced capacity and inode supply. `computer.list_directory` returns
+consume the same OS-enforced capacity and inode supply. `list_directory` returns
 `disk` with capacity, used/available bytes and inode availability. These are
 observations, not reservations; filesystem metadata and temporary atomic-write
 staging also consume capacity. Sparse logical lengths are not allocated bytes.
@@ -657,7 +657,7 @@ The feed permits 128 unread items. `bundles/reminders` exports
 `reminders.publish`; the assistant's `schedule_reminder` uses its own exact
 prepared export and ordinary Schedules for one bounded occurrence. Supply the due
 Unix timestamp and acceptable lateness explicitly. The machine must be running
-within that window. `machine.schedule.pause` cancels future admission, not an occurrence
+within that window. `pause_schedule` cancels future admission, not an occurrence
 already accepted.
 
 The support composition calls classification and generation routines with typed
@@ -713,9 +713,9 @@ npm run cli -- start --request-id project-1 --input '"Inspect the project, fix t
 npm run cli -- wait <execution-id> --timeout 180000
 ```
 
-This assembly provides `computer.create_directory`, `computer.delete`, `computer.list_directory`,
-`computer.read_text`, `computer.read_media`, `computer.write_text`, `computer.edit_text`, `computer.exec` and
-`computer.write_stdin`. Text reads
+This assembly provides `create_directory`, `delete_path`, `list_directory`,
+`read_text_file`, `read_media_file`, `write_file`, `edit_file`, `computer.exec` and
+`write_stdin`. Text reads
 return whole-file versions; mutations refuse stale versions. Media reads return
 native content parts. Finite commands close stdin and allow at most 30 seconds
 and 64 KiB of output. Their stdout/stderr fragments use the common call port.
@@ -728,7 +728,7 @@ sandbox. State must be outside it. Pipes use POSIX process groups or the Windows
 live-tree termination boundary. Persistent hosts keep yielded commands and process
 services in private owners at `<state-file>.processes/`. A backend crash leaves
 the original owner running; observation authenticates its random identity and
-exact binding, never a retained PID. Reconnecting `computer.write_stdin` preserves the
+exact binding, never a retained PID. Reconnecting `write_stdin` preserves the
 session's original deadline. An unavailable owner returns retained evidence with
 unknown state and refuses further input. Journals contain filtered output and
 bounded metadata; environment credentials cross private IPC only. At most 128

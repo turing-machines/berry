@@ -26,8 +26,8 @@ const numeric = new Set(['durationMs', 'queueMs', 'delayMs', 'count', 'bytes', '
   'pending', 'active', 'capacity', 'attempt', 'statusCode', 'processId', 'exitCode', 'uptimeMs', 'rssBytes',
   'heapBytes', 'cpuUserMs', 'cpuSystemMs', 'eventLoopDelayMs', 'inputTokens', 'outputTokens', 'cachedTokens',
   'dropped', 'written', 'submitted', 'failures', 'filtered', 'invalid', 'queuedBytes', 'sequence', 'port', 'cacheBytes',
-  'meanMs', 'maximumMs', 'p50UpperMs', 'p95UpperMs', 'p99UpperMs', 'overflow', 'unmeasured'])
-const identifiers = new Set(['machineId', 'executionId', 'callId', 'rootId', 'parentCallId', 'requestId', 'runId', 'targetId', 'artifactId', 'valueId'])
+  'meanMs', 'maximumMs', 'p50UpperMs', 'p95UpperMs', 'p99UpperMs', 'overflow', 'unmeasured', 'sourceLine', 'sourceColumn'])
+const identifiers = new Set(['machineId', 'executionId', 'callId', 'rootId', 'parentCallId', 'requestId', 'runId', 'targetId', 'artifactId', 'valueId', 'sourceId'])
 const words = new Set(['operation', 'outcome', 'phase', 'reason', 'route', 'method', 'service', 'category', 'errorType', 'errorCode', 'mode'])
 const booleans = new Set(['observed', 'recovering', 'cached', 'replayed', 'complete'])
 

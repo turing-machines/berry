@@ -1,10 +1,16 @@
 import {execFileSync} from 'node:child_process'
 import {join, resolve, win32} from 'node:path'
 import {access, realpath} from 'node:fs/promises'
+import {randomUUID} from 'node:crypto'
+import {lease} from '../lease.ts'
 
 export type DesktopRuntime = Readonly<{
   identity: string; executable: string; node: string; job: string; root: string; playwright: string; playwrightVersion: string
 }>
+export function retainDesktop(runtime: DesktopRuntime, directory: string): Promise<() => Promise<void>> {
+  if (!/^[a-f0-9]{64}$/.test(runtime.identity)) throw new Error('Invalid retained desktop identity')
+  return lease('desktop-cache-use:' + runtime.identity + ':' + randomUUID(), directory, hostPath(runtime.root))
+}
 export function windowsPath(path: string): string {
   if (win32.isAbsolute(path) && !path.startsWith('/')) return path
   if (process.platform === 'win32') return resolve(path)

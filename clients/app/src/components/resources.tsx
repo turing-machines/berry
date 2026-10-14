@@ -1,6 +1,6 @@
 import {useState} from 'react'
 import {Text, View} from 'react-native'
-import type {Instance} from '../../../shared/api.ts'
+import type {Api, Instance} from '../../../shared/api.ts'
 import type {Snapshot} from '../client.ts'
 import type {Environment} from '../platform/contracts.ts'
 import type {InstalledComponentView} from '../../../../machine/ui/components.ts'
@@ -12,6 +12,7 @@ import type {ServiceView} from './service.tsx'
 import type {SurfaceView} from './surface.tsx'
 import {serviceHasView} from '../views.ts'
 import {instanceStatus} from '../presentation.ts'
+import {Schedules} from './schedules.tsx'
 
 import type {ScheduleView} from '../../../../server/observations.ts'
 export type {ScheduleView} from '../../../../server/observations.ts'
@@ -22,13 +23,14 @@ export function activityTime(timestamp: number) {
   return date.toLocaleDateString([], {month: 'short', day: 'numeric', ...(date.getFullYear() !== today.getFullYear() ? {year: 'numeric'} : {})})
 }
 
-export function Resources({tab, navigate, state, environment, componentViews, surfaces, pending, services, schedules, schedulesConnected, error,
-  openInstance, openComponent, openSurface, openService, pauseSchedule, openAgents}: {
+export function Resources({api, tab, navigate, state, environment, componentViews, surfaces, pending, services, schedules, schedulesConnected, error,
+  openInstance, openComponent, openSurface, openService, openAgents}: {
+  api: Api
   tab: 'recent' | 'tools' | 'scheduled'; navigate(tab: 'recent' | 'tools' | 'scheduled'): void
   state: Snapshot; environment: Environment; componentViews: readonly InstalledComponentView[]; surfaces: readonly SurfaceView[]
   pending: readonly {id: string; error: string}[]; services: readonly ServiceView[]; schedules: readonly ScheduleView[]
   schedulesConnected: boolean; error: string; openInstance(id: string): void; openComponent(view: InstalledComponentView): void
-  openSurface(view: SurfaceView): void; openService(id: string): void; pauseSchedule(id: string): void; openAgents(): void
+  openSurface(view: SurfaceView): void; openService(id: string): void; openAgents(): void
 }) {
   const {color} = useTheme()
   const [search, setSearch] = useState(''), [filter, setFilter] = useState<'all' | 'working' | 'attention'>('all')
@@ -123,16 +125,7 @@ export function Resources({tab, navigate, state, environment, componentViews, su
         </Details>}
       </View>)}
       {!componentViews.length && !surfaces.length && !pending.length && !services.length && <CollectionEmpty icon="grid-outline" title="No tools to open yet" description="Views from your components and agents will appear here when available." />}
-    </> : <>
-      {schedules.map(item => <View key={item.id} style={card}>
-        <Text style={{color: color.ink, fontWeight: '600'}}>{item.configuration.name}</Text>
-        <StatusLabel label={item.status === 'active' ? 'Scheduled' : item.status === 'paused' ? 'Paused' : item.status === 'completed' ? 'Finished' : item.status === 'failed' ? 'Needs attention' : 'Status unavailable'} attention={!!item.reason} />
-        <Text style={{color: color.secondary, fontSize: 12}}>{item.runs} {item.runs === 1 ? 'run' : 'runs'}</Text>
-        {!!item.reason && <Details><Text selectable style={{color: color.secondary}}>{item.reason}</Text></Details>}
-        <View style={{alignItems: 'flex-start'}}><Button label="Pause" accessibilityLabel={`Pause ${item.configuration.name}`} icon="pause-outline" disabled={!schedulesConnected || item.status !== 'active'} onPress={() => pauseSchedule(item.id)} /></View>
-      </View>)}
-      {!schedules.length && <CollectionEmpty icon="calendar-outline" title="Nothing scheduled" description="Reminders and recurring activities will appear here once they are set up." />}
-    </>}
+    </> : <Schedules api={api} state={state} environment={environment} items={schedules} connected={schedulesConnected} />}
     {!!error && <View accessibilityRole="alert"><Text style={{color: color.danger}}>Something needs attention. Check the details before trying again.</Text><Details><Text selectable style={{color: color.secondary}}>{error}</Text></Details></View>}
   </CollectionPage>
 }

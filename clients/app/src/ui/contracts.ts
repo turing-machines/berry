@@ -32,3 +32,8 @@ export type TextFieldProps = Omit<TextInputProps, 'accessibilityLabel'> & {
 export type NoticeProps = Omit<TextProps, 'accessibilityRole' | 'accessibilityLiveRegion'> & {
   tone?: 'error' | 'status' | 'info'
 }
+
+export type ChoicesProps = {
+  label: string; options: readonly {id:string;label:string;description?:string}[]; selected: readonly string[]
+  multiple?: boolean; disabled: boolean; change(id:string):void
+}

@@ -109,7 +109,6 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
     }
   }, [place, serviceId, services.value, services.connected])
   const schedules = useResource(api, 'schedules', !dedicated && (state.resources?.includes('schedules') ?? false), readSchedules)
-  const [scheduleError, setScheduleError] = useState('')
   const notifications = useNotifications(api, environment, !dedicated && (state.resources?.includes('notifications') ?? false))
   const hasAccount = !dedicated
   const [confirmReset, setConfirmReset] = useState(false)
@@ -236,13 +235,12 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
     {api && client && !!state.machineId && <ConversationAccessHost key={`${state.machineId}/${state.generation}`} api={api} machineId={state.machineId} generation={state.generation}>
       {place === 'home' && !isHome && client ? <Home state={state} pendingAgents={pendingAgents} agents={showAgents}
       configure={configure} retry={() => {void client.connect()}} open={() => {void showInstance(client.openHome())}} />
-      : place === 'resources' && api && client ? <Resources state={state} environment={environment} tab={resourceTab} navigate={showResources}
+      : place === 'resources' && api && client ? <Resources api={api} state={state} environment={environment} tab={resourceTab} navigate={showResources}
         componentViews={components.value?.activation.views ?? []} surfaces={surfaces.value?.items ?? []} pending={surfaces.value?.pending ?? []}
         services={services.value?.items ?? []} schedules={schedules.value?.items ?? []} schedulesConnected={schedules.connected}
-        error={scheduleError || schedules.value?.error || viewState.error || ''}
+        error={schedules.value?.error || schedules.error || viewState.error || ''}
         openInstance={id => {void showInstance(client.selectInstance(id))}} openComponent={view => {setSelectedComponent(componentViewReference(view)); setPlace('component')}}
         openSurface={view => {setSelectedOffer(undefined); setSurface({surface: view.surface, revision: view.revision}); setPlace('surface')}} openService={showService}
-        pauseSchedule={id => {setScheduleError(''); void api.resource('schedules', new AbortController().signal, {id}).catch(error => setScheduleError(error instanceof Error ? error.message : 'Pause failed'))}}
         openAgents={showAgents} />
       : place === 'agents' && api && client ? <Agents api={api} environment={environment} state={state} pendingAgents={pendingAgents} initialAgent={managedAgent} offers={surfaces.value?.offers ?? []} renderOffer={offerButton}
         open={id => {void showInstance(client.select(id))}} launch={id => {void showInstance(client.launch(id))}}

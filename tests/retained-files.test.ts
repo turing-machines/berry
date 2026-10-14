@@ -181,7 +181,7 @@ test('the optional file package composes native consumers while existing Compute
   const workspace = join(directory, 'workspace')
   await mkdir(workspace)
   const declaration = join(directory, 'assembly.yaml')
-  await writeFile(declaration, "capabilities:\n  - computer.read_text\npackages:\n  berry/local-computer:\n    version: \"2\"\nentry: null\npermissions:\n  - computer.read_text\nlimits:\n  calls: 8\n  steps: 16\n  concurrency: 2\n  timeout: 10000\n")
+  await writeFile(declaration, "capabilities:\n  - computer.read_text\npackages:\n  berry/local-computer:\n    version: \"3\"\nentry: null\npermissions:\n  - computer.read_text\nlimits:\n  calls: 8\n  steps: 16\n  concurrency: 2\n  timeout: 10000\n")
   const assembly = await buildAssembly(declaration)
   const open = async () => {
     const host = await new HostComponents({workspace, state, environment: {}}, undefined, assemblyConfiguration(assembly)).open()

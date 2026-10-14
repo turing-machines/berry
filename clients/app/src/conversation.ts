@@ -13,15 +13,21 @@ import {immutable, type OutputSource} from '../../../server/protocol.ts'
 import {ObservableState} from '../../shared/state.ts'
 import {isObject} from '../../../utils/object.ts'
 import {fencedCode} from '../../../utils/markdown.ts'
+import {readNavigation, type Navigation} from '../../../machine/ui/navigation.ts'
+import {isReference, type Reference} from '../../../machine/memory/reference.ts'
 
 export type Draft = Readonly<{ text: string; attachments: readonly Part[] }>
 type Pending = Readonly<{ id: string; content: Json; at?: number }>
 export type ReadingAnchor = Readonly<{id: string; position: number; offset: number}>
-type Saved = Readonly<{ generation?: number; executionId?: string | undefined; draft: Draft; pending?: Pending | undefined; anchor?: ReadingAnchor | null }>
+type Saved = Readonly<{ generation?: number; executionId?: string | undefined; draft: Draft; pending?: Pending | undefined; anchor?: ReadingAnchor | null;
+  navigated?: readonly string[]}>
 // A progress message groups the lines that connected work reported through the
 // conversation's port: the builder's commentary, not the assistant's answer.
 export type MessageView = Readonly<{id: string; at: number; position: number; provisional?: boolean}> & (Readonly<{role: 'user' | 'assistant'; content: Json; source?: OutputSource}>
   | Readonly<{role: 'progress'; content: readonly string[]}>
+  | Readonly<{role: 'history'; content: Reference}>
+  | Readonly<{role: 'navigation'; content: Navigation}>
+  | Readonly<{role: 'scheduled'; content: Json}>
   | Readonly<{role: 'activity'; content: ActivityReport}>)
 export type Snapshot = Readonly<{
   status: 'connecting' | 'connected' | 'offline' | 'closed'
@@ -92,6 +98,7 @@ export class Conversation extends ObservableState<Snapshot> {
   #saved: Saved = { draft: empty }
   #cursor = 0
   readonly #livePresentations = new Set<string>()
+  #submittedHere: string | undefined
   readonly #openedPresentations = new Set<string>()
   #previewId: string | undefined
   #previewSource:OutputSource | undefined
@@ -119,6 +126,16 @@ export class Conversation extends ObservableState<Snapshot> {
     return true
   }
 
+  async claimNavigation(messageId: string, navigation: Navigation): Promise<boolean> {
+    if (!this.#livePresentations.has(messageId) || navigation.trigger.instance !== this.state.instanceId
+      || this.#submittedHere !== navigation.trigger.message || this.#saved.navigated?.includes(navigation.call)) return false
+    // Persist the claim before navigation; replay or a second observer cannot
+    // turn a retained publication into another automatic workspace switch.
+    this.#saved = {...this.#saved, navigated: [...this.#saved.navigated ?? [], navigation.call].slice(-128)}
+    await this.#save()
+    return true
+  }
+
   #save(): Promise<void> {
     if (!this.#key) return Promise.reject(new Error('Connect before editing a message'))
     return this.#write(this.#key, JSON.stringify(this.#saved))
@@ -136,6 +153,7 @@ export class Conversation extends ObservableState<Snapshot> {
       || saved.generation !== undefined && (!Number.isSafeInteger(saved.generation) || saved.generation < 0)
       || saved.pending !== undefined && (typeof saved.pending.id !== 'string' || !Object.hasOwn(saved.pending, 'content')))
       throw new Error('Saved conversation could not be read')
+    if (saved.navigated !== undefined && (!Array.isArray(saved.navigated) || saved.navigated.length > 128 || saved.navigated.some(id => typeof id !== 'string' || id.length > 512))) throw new Error('Invalid saved presentation correlation')
     if (saved.anchor != null && (typeof saved.anchor.id !== 'string' || !Number.isSafeInteger(saved.anchor.position)
       || saved.anchor.position < 0 || !Number.isFinite(saved.anchor.offset))) throw new Error('Saved reading position could not be read')
     return immutable(saved)
@@ -348,14 +366,18 @@ export class Conversation extends ObservableState<Snapshot> {
     if (this.state.settings?.recovery !== 'restart-session' || this.state.pending) return
     await this.#submit({type:'conversation.restart'})
   }
+  async reconnectSession(): Promise<void> {
+    if (this.state.settings?.recovery !== 'reconnect-session' || this.state.pending) return
+    await this.#submit({type: 'conversation.reconnect'})
+  }
 
   async #submit(change?: ConversationConfigure | ConversationRestart): Promise<void> {
     if (this.hasNewer) await this.history('latest')
     let id = this.state.executionId
     const agent = this.state.agent
     if (!agent?.conversation || !agent.available || this.state.status !== 'connected' || this.state.sending || this.state.selecting) return
-    if (this.state.settings?.recovery === 'new-conversation') return
-    if (this.state.settings?.recovery === 'restart-session' && !readConversationRestart(change ?? this.#saved.pending?.content)) return
+    if (['new-conversation', 'blocked-session'].includes(this.state.settings?.recovery ?? '')) return
+    if (['restart-session', 'reconnect-session'].includes(this.state.settings?.recovery ?? '') && !readConversationRestart(change ?? this.#saved.pending?.content)) return
     if ('acceptsInput' in agent && !agent.acceptsInput) {
       this.publish({error: agent.reason ?? 'This instance cannot accept input'})
       return
@@ -379,6 +401,7 @@ export class Conversation extends ObservableState<Snapshot> {
         pending = { id: this.#identity(), content, at: Date.now() }
         const draft = change ? this.#saved.draft : empty
         this.#saved = { ...this.#saved, pending, draft }
+        if (!change) this.#submittedHere = pending.id
         this.publish({pending, draft, ...(this.state.settings ? {settings: {...this.state.settings, revision: null}} : {})})
       }
       this.#saved = {...this.#saved, anchor: null}
@@ -521,6 +544,7 @@ export class Conversation extends ObservableState<Snapshot> {
       if (record.sequence <= this.#cursor) continue
       if (record.sequence !== this.#cursor + 1) throw new Error('Conversation output has a gap')
       const position = this.#position++
+      const sourceExecution = record.source && 'execution' in record.source ? record.source.execution : undefined
       const response = record.kind === 'message' ? completed(record.content) : undefined
       let presentation = false
       try { presentation = record.kind === 'message' && Boolean(readPresentation(response ? response.content : record.content)) } catch { /* Invalid completed output remains visible data. */ }
@@ -530,13 +554,16 @@ export class Conversation extends ObservableState<Snapshot> {
       const inline = declared || typeof response?.content === 'string' && !!fencedCode(response.content,'spec')
       const audio = record.kind === 'message' && audioInvitation(record.content)
       const report = record.kind === 'message' && record.direction === 'output' && readActivityReport(record.content)
+      const navigation = record.kind === 'message' && record.direction === 'output' && readNavigation(record.content)
+      const transcript = record.kind === 'message' && record.direction === 'output' && isObject(record.content) && record.content.type === 'conversation.history'
+        && isReference(record.content.transcript as Json) ? record.content.transcript as Reference : undefined
       const offered = record.kind === 'message' && record.direction === 'output'
-        && (!record.source || record.source.execution === executionId) && readConversationCommands(record.content)
+        && (!record.source || sourceExecution === executionId) && readConversationCommands(record.content)
       const configured = record.kind === 'message' && record.direction === 'output'
-        && (!record.source || record.source.execution === executionId) && readConversationSettings(record.content)
+        && (!record.source || sourceExecution === executionId) && readConversationSettings(record.content)
       const intent = record.direction === 'output'
-        && (!record.source || record.source.execution === executionId) && readConversationActivity(record.content)
-      const interrupted = record.direction === 'output' && (!record.source || record.source.execution === executionId)
+        && (!record.source || sourceExecution === executionId) && readConversationActivity(record.content)
+      const interrupted = record.direction === 'output' && (!record.source || sourceExecution === executionId)
         && isObject(record.content) && record.content.type === 'response.interrupted'
       if (record.direction === 'input') {
         if (settings) settings = {...settings, revision: null}
@@ -544,7 +571,7 @@ export class Conversation extends ObservableState<Snapshot> {
           && record.content && typeof record.content === 'object' && 'type' in record.content
           && ['execution.output', 'execution.completed'].includes(String(record.content.type))
         if (!notification && !readConversationConfigure(record.content) && !readConversationRestart(record.content)) {
-          const message:MessageView={id:record.id,at:record.at,position,role:'user',content:record.content}
+          const message:MessageView={id:record.id,at:record.at,position,role:record.source && 'schedule' in record.source ? 'scheduled' : 'user',content:record.content}
           const index=messages.findIndex(message=>message.id===record.id)
           if(index<0)messages.push(message);else messages[index]=message
         }
@@ -552,6 +579,11 @@ export class Conversation extends ObservableState<Snapshot> {
           this.#saved = { ...this.#saved, pending: undefined }
           void this.#save().catch(error => this.publish({ error: errorText(error) }))
         }
+      } else if (transcript) {
+        if (!messages.some(message => message.role === 'history' && message.content.$ref === transcript.$ref)) messages.push({id: record.id, at: record.at, position, role: 'history', content: transcript})
+      } else if (navigation) {
+        messages.push({id: record.id, at: record.at, position, role: 'navigation', content: navigation})
+        if (live) this.#livePresentations.add(record.id)
       } else if (offered) {
         commands = offered
       } else if (configured) {
@@ -563,13 +595,13 @@ export class Conversation extends ObservableState<Snapshot> {
         if (message) messages.push(message)
         preview = ''
       } else if (report) {
-        const id = JSON.stringify(['activity', executionId, record.source?.execution ?? executionId, report.id])
+        const id = JSON.stringify(['activity', executionId, sourceExecution ?? executionId, report.id])
         const index = messages.findIndex(message => message.id === id && message.role === 'activity')
         if (index < 0) messages.push({id, at: record.at, position, role: 'activity', content: report})
         else messages[index] = {...messages[index]!, role: 'activity', content: report}
       } else if (audio) {
         messages.push({id: record.id, at: record.at, position, role: 'assistant', content: record.content, source: {executionId, recordId: record.id}})
-      } else if (record.kind === 'message' && record.source !== undefined && record.source.execution !== executionId && !presentation && !inline && !attachments) {
+      } else if (record.kind === 'message' && record.source !== undefined && sourceExecution !== executionId && !presentation && !inline && !attachments) {
         // Words of a connected child, forwarded through this conversation's port.
         // Its completed lines join one running progress group; its streamed
         // fragments wait for their completion rather than typing as the assistant.

@@ -58,7 +58,7 @@ export default scenario({
     // Drive the occurrences here: pause the ten-minute cadence and run them back to back.
     // The machine may already have admitted the first occurrence; one continuation at a time.
     const realCadence = context.input.cadence === 'real'
-    if (!realCadence) await driver.api.resource('schedules', context.signal, {id: schedule.id})
+    if (!realCadence) await driver.api.resource('schedules', context.signal, {action: 'pause', id: schedule.id})
     const occurrences: unknown[] = []
     let delivered = false
     const note = async (round: number | string, view: {outcome?: {status: string; content?: unknown} | null}) => {

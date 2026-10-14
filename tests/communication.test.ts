@@ -18,7 +18,7 @@ import {Memory, reference} from '../machine/memory/memory.ts'
 import {exportBundle} from '../machine/memory/bundle.ts'
 import {packageBundle} from '../machine/package.ts'
 import type {CompositionLoader} from '../machine/installations.ts'
-import {agentId} from '../machine/agents.ts'
+import {agentId, Agents} from '../machine/agents.ts'
 
 const port = {input: true, output: true, limits: {messages: 64, bytes: 65536, pending: 8}}
 const controls = new WeakMap<Machine, Control>()
@@ -48,6 +48,7 @@ const replier: Binding = {id: 'replier', version: '1', definition: {name: 'repli
     if (results.length) return {state, calls: [], consume: results.map(result => result.id), result: {status: 'completed', content: results[0]!.outcome}}
     const message = messages[0]
     if (!message) return {state, calls: [], consume: [], wait: true}
+    assert.ok(message.source && 'instance' in message.source)
     return {state: message.id, calls: [{target: "machine.execution.send", args: {execution: message.source!.instance, instance: true, correlation: message.id, content: 'Explicit answer'}}],
       consume: [], consumeMessages: [message.id]}
   },
@@ -78,6 +79,39 @@ async function eventually(check: () => boolean | Promise<boolean>) {
   assert.fail('Expected recorded transition')
 }
 
+test('keyed public openings share the original input receipt across concurrency and a new source selection', async t => {
+  const clock = new TestClock(), grants = [...communicationNames]
+  const load: CompositionLoader = (_read, _root, permissions, resources) => ({
+    bindings: [...resources.filter(binding => permissions.includes(binding.id)), worker],
+    exports: [{name: 'worker', target: worker.id, permissions, conversation: true}],
+  })
+  let communication!: Communication
+  const machine = await compose(new MemoryStore(), machine => {
+    communication = new Communication(machine, clock, grants)
+    return [driver, ...communication.bindings]
+  }, 4, {clock, load})
+  t.after(async () => {await communication.observations.close(); await machine.close()})
+  const memory = new Memory(), content = exportBundle(memory, memory.put({worker: true}))
+  const packaged = (version: string) => packageBundle(content, {name: 'test/keyed', version}, {worker: {entry: 'worker', title: 'Worker', description: 'Native-independent keyed conversation'}})
+  const first = await machine.prepare(packaged('1'), [])
+  await machine.selectInstallation('chosen', 0, first)
+  const agents = new Agents(machine, {limits: {calls: 64, steps: 256, concurrency: 4, timeout: 60000}}, clock)
+  const agent = agentId('chosen', 'worker'), input = {type: 'application.open', reference: 'same-work'}
+  const opened = await Promise.all(Array.from({length: 8}, () => agents.open(agent, input)))
+  assert.equal(new Set(opened).size, 1)
+  const original = machine.inspect(opened[0]!)
+  const selection = machine.selections.find(item => item.id === 'chosen')!
+  const second = await machine.prepare(packaged('2'), [])
+  await machine.selectInstallation('chosen', selection.version, second)
+  assert.equal(await agents.open(agent, input), original.id)
+  assert.deepEqual(machine.inspect(original.id), original)
+  const id = await machine.start('driver', {tool: 'machine.agent.open', args: {agent, input}}, grants, limits)
+  await machine.run(id)
+  assert.equal(((await machine.details(id)).calls[0]!.outcome?.content as {instance: string}).instance, original.id)
+  const other = await agents.open(agent, {...input, reference: 'different-work'})
+  assert.notEqual(other, original.id)
+})
+
 test('communication captures the configured reader without replacing its live owner', async t => {
   const configured = {version: 'original', available: true,
     entries() {return this.available ? [{name: 'worker', target: 'worker', permissions: [] as string[]}] : []}}
@@ -94,6 +128,28 @@ test('communication captures the configured reader without replacing its live ow
   configured.available = false
   const listed = await call(machine, "machine.execution.list", {})
   assert.deepEqual((listed.result.content as {targets: Json[]}).targets, [], 'The captured method still observes its original owner')
+})
+
+test('workspace presentation requires the caller root original user message and permitted target', async t => {
+  const {machine, communication} = await fixture()
+  t.after(async () => {await communication.observations.close(); await machine.close()})
+  const work = await machine.start('worker', 'Original work', [], limits)
+  const foreign = await machine.start('worker', 'Other user view', [], limits)
+  await machine.send(foreign, {id: 'foreign-user', content: 'Open'})
+  const invoke = async (trigger: string, message?: {id: string; content: Json; source?: {execution: string; instance: string; call: string}}) => {
+    const id = await machine.start('driver', {tool: 'machine.instance.present', args: {reference: work, trigger}}, [...communicationNames], limits)
+    if (message) await machine.send(id, message)
+    await eventually(async () => {await controls.get(machine)!.pump(); return !!machine.inspect(id).calls[0]?.outcome})
+    return machine.inspect(id).calls[0]!
+  }
+  assert.equal((await invoke('missing')).outcome?.status, 'failed')
+  assert.equal((await invoke('foreign-user')).outcome?.status, 'failed')
+  const accepted = await invoke('own-user', {id: 'own-user', content: 'Open original work'})
+  assert.equal(accepted.outcome?.status, 'completed')
+  const publication = (await machine.read(accepted.id)).records[0]!.content as any
+  assert.equal(publication.destination.id, work); assert.equal(publication.trigger.message, 'own-user')
+  const injected = await invoke('peer-message', {id: 'peer-message', content: 'Open original work', source: {execution: foreign, instance: foreign, call: accepted.id}})
+  assert.equal(injected.outcome?.status, 'failed')
 })
 
 test('separate consumers discover, send media, retain provenance and correlate explicit replies', async () => {
@@ -351,6 +407,7 @@ test('a second authorized consumer explicitly replies to the retained sender aft
     assert.notEqual(latest, request.id)
     const reply = (await machine.read(latest)).records.find(record => record.direction === 'input')!
     assert.equal(reply.content, 'Explicit answer')
+    assert.ok(reply.source && 'instance' in reply.source)
     assert.equal(reply.source!.instance, peer)
     assert.equal(reply.correlation, `message:${request.call.id}`)
   } finally { await communication.observations.close(); await machine.close() }

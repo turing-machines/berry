@@ -75,10 +75,12 @@ export async function inspectConversationFeed(page: FeedPage, records: HistoryPa
   const feed = page.getByTestId('conversation-history')
   const settle = () => page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
   const inspect = async () => {
-    // The virtual list temporarily mounts hidden rows to measure them. Those
-    // are not rendered answers; inspect them when they enter the visible window.
-    const rows = await page.getByTestId('conversation-message').evaluateAll(nodes => nodes.filter(node =>
-      getComputedStyle(node).visibility === 'visible').map(node => ({
+    // A virtualizer can retain hidden, inert rows to preserve embedded forms.
+    // Inspect the presented rows as each window scrolls; final coverage still
+    // requires every original answer and surface to have been visited.
+    const rows = await page.getByTestId('conversation-message').evaluateAll(nodes => nodes
+      .filter(node => getComputedStyle(node).visibility === 'visible' && !node.closest('[inert]'))
+      .map(node => ({
       id: (node as HTMLElement).dataset.messageId!, text: (node as HTMLElement).innerText,
     })))
     for (const {id, text} of rows) {
@@ -87,7 +89,7 @@ export async function inspectConversationFeed(page: FeedPage, records: HistoryPa
       const message = page.locator('[data-message-id=' + JSON.stringify(id) + ']')
       const expected = answers.get(id)
       if (expected !== undefined && !copied.has(id)) {
-        assert.ok(text.includes(expected), 'Retained answer is absent from its message: ' + JSON.stringify({id, expected, text}))
+        assert.ok(text.includes(expected), 'Retained answer is absent from its message: ' + JSON.stringify({id, expected, text: text.slice(0, 1024)}))
         assert.ok(!/"(?:inputResponse|interactionResponse|rawInput|toolCallId|surface)"\s*:/u.test(text), 'Service payload leaked into the answer: ' + id)
         // Activating a mounted row must not scroll it into view and evict the
         // next virtualized row from the snapshot being inspected.

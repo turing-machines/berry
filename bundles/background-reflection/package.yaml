@@ -1,0 +1,6 @@
+kind: agent
+name: example/background-reflection
+version: "1"
+title: Reflection
+description: Review newly supplied notes and explicitly decide whether to notify.
+entry: reflect

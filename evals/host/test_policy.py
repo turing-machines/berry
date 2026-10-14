@@ -330,6 +330,22 @@ class PolicyUpdateTests(unittest.TestCase):
                 client.wait_for_policy({'windowsDirectory': directory, 'bin': str(Path(__file__).parent)})
                 wait.assert_called_once_with(1)
 
+    def test_qualified_handover_admits_without_draining_but_cannot_authorize_later_code(self):
+        import json
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root/'host.json').write_text(json.dumps({'implementation':'original'}))
+            (root/'compatibility.json').write_text(json.dumps({'installed':'current','accepted':['original']}))
+            config = {'windowsDirectory':directory,'bin':directory}
+            with patch.object(client, 'implementation', return_value='current'), patch.object(client.time, 'sleep') as wait:
+                client.wait_for_policy(config)
+                wait.assert_not_called()
+            def stop(_): (root/'host.json').write_text(json.dumps({'stopped':True}))
+            with patch.object(client, 'implementation', return_value='later'), patch.object(client.subprocess, 'run') as state, patch.object(client.time, 'sleep', side_effect=stop) as wait:
+                state.return_value.returncode=0
+                client.wait_for_policy(config)
+                wait.assert_called_once_with(1)
+
 
 class DockerTests(unittest.TestCase):
     env = {'BERRY_WORKLOAD_ID':'test', 'BERRY_WORKLOAD_DOCKER_HOST':'unix:///var/run/docker-native.sock'}
@@ -337,6 +353,15 @@ class DockerTests(unittest.TestCase):
     def test_new_container_gets_shared_parent_and_exact_owner(self):
         args = docker.guarded(['container','run','--rm','alpine','true'], self.env)
         self.assertEqual(args[:4], ['container','run','--cgroup-parent=berry-workloads.slice','--label=berry.workload=test'])
+
+    def test_unrestricted_local_containers_keep_live_parent_and_cancellation_owner(self):
+        args = docker.guarded(['container','run','--gpus=all','--privileged','alpine','true'], self.env, True)
+        self.assertEqual(args, ['container','run','--cgroup-parent=berry-workloads.slice','--label=berry.workload=test','--gpus=all','--privileged','alpine','true'])
+        self.assertEqual(docker.guarded(['create','alpine'], self.env, True)[1:3], ['--cgroup-parent=berry-workloads.slice','--label=berry.workload=test'])
+        for args in [['build','.'],['compose','up'],['pull','alpine'],['--host','tcp://remote','run','alpine'],['run','--cgroup-parent=explicit','alpine']]:
+            self.assertEqual(docker.guarded(args, self.env, True), args)
+        for env in [dict(self.env, DOCKER_HOST='unix:///other'), dict(self.env, DOCKER_CONTEXT='other')]:
+            self.assertEqual(docker.guarded(['run','alpine'], env, True), ['run','alpine'])
 
     def test_unqualified_paths_refuse_before_dispatch(self):
         for args in [['run','--gpus=all','image'],['run','--privileged','image'],['run','--cgroup-parent=other','image'],

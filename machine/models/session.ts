@@ -21,7 +21,7 @@ export type SessionExchange = Readonly<{
   receive(signal: AbortSignal): Promise<SessionCommand | ListenCommand | Readonly<{type: 'close'}>>
   emit(event: SessionEvent): Promise<boolean>
 }>
-export type ResponseScope = Readonly<{session: string; message: string; source: MessageSource}>
+export type ResponseScope = Readonly<{session: string; message: string; source: Extract<MessageSource, {call: string}>}>
 // The provider receives only the admitted media operations, never transport
 // lookup, signaling or permission to open another source.
 export type SessionAudio = Readonly<{

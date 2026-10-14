@@ -51,10 +51,30 @@ def load(path=PATH):
 LIMITS, IDENTITY = load()
 
 
+class ModeSelection:
+    """One user-owned selection shared by WSL, Windows jobs and the widget."""
+    def __init__(self, directory):
+        self.path = Path(directory) / 'mode'
+        self.value = 'guarded'
+        self.error = None
+
+    def read(self):
+        try:
+            value = self.path.read_text(encoding='utf-8-sig').strip()
+            if value not in ('guarded', 'unrestricted'):
+                raise ValueError('Unknown workload mode')
+            self.value, self.error = value, None
+        except FileNotFoundError:
+            self.value, self.error = 'guarded', None
+        except (OSError, ValueError) as error:
+            self.error = str(error)
+        return self.value
+
+
 def implementation(directory=None):
     """Identity of executable host inputs, independent of hot numeric settings."""
     directory = Path(directory) if directory is not None else Path(__file__).parent
     digest = hashlib.sha256()
-    for name in ('settings.py', 'policy.py', 'supervisor.py', 'client.py', 'journal.py', 'cleanup.py', 'fence.py', 'npm-shell', 'docker'):
+    for name in ('settings.py', 'policy.py', 'supervisor.py', 'client.py', 'journal.py', 'cleanup.py', 'fence.py', 'npm-shell', 'docker', 'windows-job.cjs'):
         digest.update(name.encode() + b'\0' + (directory / name).read_bytes() + b'\0')
     return digest.hexdigest()

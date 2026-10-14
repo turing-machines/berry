@@ -47,7 +47,8 @@ export async function prepareAttachments(content: Json, capabilities: AgentCapab
 }
 
 export async function publishAttachments(parts: readonly (ContentBlock | FileInput)[], workspace: Workspace, call: string,
-  host: Readonly<{platform: string; file(path: string, signal: AbortSignal): Promise<string>}>,
+  host: Readonly<{platform: string; file(path: string, signal: AbortSignal): Promise<string>;
+    importFile?(source: string, path: string, expected: Readonly<{bytes: number; sha256: string}>, signal: AbortSignal): Promise<string>}>,
   signal: AbortSignal, emit: (value: Json) => Promise<void>): Promise<ContentBlock[]> {
   const prompt: ContentBlock[] = [], directory = join('.berry-attachments', address(call).slice(7))
   for (const [index, part] of parts.entries()) {
@@ -59,7 +60,8 @@ export async function publishAttachments(parts: readonly (ContentBlock | FileInp
     await workspace.createDirectory(directory, signal)
     const relative = join(directory, name)
     await workspace.restoreFile(relative, part.source(), part, signal)
-    const path = await host.file(await workspace.path(relative), signal)
+    const staged = await host.file(await workspace.path(relative), signal)
+    const path = host.importFile ? await host.importFile(staged, relative, part, signal) : staged
     const uri = pathToFileURL(path, {windows: host.platform === 'win32'}).href
     await emit({type: 'acp.attachment', name: part.name, mediaType: part.mediaType, bytes: part.bytes, sha256: part.sha256, uri})
     prompt.push({type: 'resource_link', uri, name: part.name, mimeType: part.mediaType, size: part.bytes},

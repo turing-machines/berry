@@ -9,6 +9,23 @@ import {originalSchema} from './fixtures/mcp.ts'
 import {modelContent} from '../adapters/models/format.ts'
 import {mcpOutcome} from '../adapters/mcp/content.ts'
 
+test('long structured documents retain one verbatim body and independent prose without rewriting the original MCP receipt', () => {
+  const document = 'A complete original instruction, including punctuation and line breaks.\n'.repeat(40)
+  const original = {isError: false, content: {result: {structuredContent: {workflow: 'site', nested: {content: document}}, content: [
+    {type: 'text', text: 'Bundle file site/reference.md:\n\n' + document},
+    {type: 'text', text: 'Independent warning: do not publish without authorization.'},
+    {type: 'text', text: document + 'Different trailing evidence must stay intact.'},
+  ]}}}
+  const before = address(original), parts = readContent(mcpContent(original).result.content)!.parts
+  assert.deepEqual(JSON.parse((parts[0] as {text: string}).text), original.content.result.structuredContent)
+  assert.equal((parts[1] as {text: string}).text, 'Bundle file site/reference.md:\n\n[The document text is included verbatim in structuredContent above.]')
+  assert.equal((parts[2] as {text: string}).text, original.content.result.content[1]!.text)
+  assert.equal((parts[3] as {text: string}).text, original.content.result.content[2]!.text)
+  assert.equal(address(original), before)
+  const onlyBody = mcpContent({isError: false, content: {result: {structuredContent: {content: document}, content: [{type: 'text', text: document}]}}})
+  assert.equal(readContent(onlyBody.result.content)!.parts.length, 1)
+})
+
 test('MCP media uses ordinary typed Content while private UI metadata stays outside model input', () => {
   const original = {isError: false, content: {server: 'arbitrary', tool: 'render', result: {
     _meta: {privateAppState: 'host-only'}, structuredContent: {done: true}, content: [

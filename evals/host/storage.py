@@ -76,6 +76,20 @@ def maintain(apply=False, projects=()):
                 raise RuntimeError(result.stderr[-int(limits['reportFileBytes']):])
             return result.stdout
 
+        # Use native filesystem operations for Windows temporary trees. Crash
+        # dumps expire without compression; the user explicitly chose deletion.
+        native = Path('/mnt/c/Berry/resources/runtime/node/node.exe')
+        if apply and native.is_file():
+            script = Path(__file__).with_name('storage-files.ts')
+            windows_script = subprocess.check_output(['wslpath', '-w', str(script)], text=True).strip()
+            for operation in ('dumps', 'trials'):
+                try:
+                    report[operation] = json.loads(run(['/usr/bin/python3', config['client'], str(native), windows_script, operation]))
+                    report['errors'].extend({'owner': operation, 'message': str(error)}
+                                            for error in report[operation].get('errors', []))
+                except Exception as error:
+                    report['errors'].append({'owner': operation, 'message': str(error)})
+
         try:
             roots = [Path(project).resolve()/suffix for project in projects
                      for suffix in ('artifacts', 'node_modules/.cache')]

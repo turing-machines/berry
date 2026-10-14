@@ -1,5 +1,9 @@
 # Harness conversation
 
+The [session continuation architecture](../../docs/HARNESS_SESSION_CONTINUATION.md)
+defines the pending structured opening and imported-transcript extensions for
+existing native conversations. The current bundle behavior is described below.
+
 This optional package is a deterministic code Conversation over the configured
 `acp.session` capability. The native harness owns its agent loop. Berry supplies
 ordinary conversation history, streamed answers, advisory activity, permission
@@ -8,14 +12,14 @@ drafts and agent projection.
 The exact Tool targets are captured by normal preparation; no vendor names or
 ACP parsers belong in the shared client.
 
-Install the reviewed `berry/acp@1` component as `acp` and retain an explicit
+Install the reviewed `berry/acp@2` component as `acp` and retain an explicit
 machine ceiling for `acp.converse`, `machine.call.read`, `machine.call.send`, `machine.call.cancel`,
 `machine.user.request`, `machine.user.terminal`, `machine.ui.unpublish`,
 `machine.ui.publish`, `machine.instance.send`, `machine.instance.read`, `machine.instance.state.read` and `machine.instance.state.write` before preparing
 this bundle, connecting its abstract `acp.session` name to the exact `acp.converse`
 binding. Select the public conversation
 through Installations. Discovered installations use the existing Agents Add flow
-with `berry/harness@1` and a captured binding for that exact installation.
+with `berry/harness@2` and a captured binding for that exact installation.
 New Add reviews include these capabilities. The explicit version-1/2/3/4/5/6 to version-7
 conversation update shows its UI access before changing the selected package and
 ceiling atomically. Existing preparations, native associations and conversations

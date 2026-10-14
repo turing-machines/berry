@@ -1,5 +1,5 @@
 kind: component
 name: berry/acp
-version: "1"
+version: "2"
 component:
   module: ./component.ts#ACPComponent

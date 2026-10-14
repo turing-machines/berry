@@ -1,4 +1,4 @@
-import { Control } from './control/control.ts'
+import { Control, InstanceInputRefusal } from './control/control.ts'
 import {address, immutable, type Json} from './memory/value.ts'
 import type { Limits } from './control/limits.ts'
 import type {Target} from './control/call.ts'
@@ -62,8 +62,13 @@ export class Machine {
   hasTarget(target: Target): boolean { return this.#control.hasTarget(target) }
   supportsSourceUpdate(target: Target): boolean { return this.#control.supportsSourceUpdate(target) }
   get unresolvedCalls() { return this.#control.unresolvedCalls }
-  start(target: string, input: Json | undefined, permissions: readonly string[], limits: Limits, requestId?: string, origin?: Json): Promise<string> {
-    return this.#control.start(target, input, permissions, limits, requestId, origin)
+  start(target: string, input: Json | undefined, permissions: readonly string[], limits: Limits, requestId?: string, origin?: Json, signal?: AbortSignal): Promise<string> {
+    const held = immutable({permissions, ...(origin === undefined ? {} : {origin})})
+    return this.#control.start(target, input, held.permissions, limits, requestId, held.origin, {...(signal ? {signal} : {}), check: async transaction => {
+      const admission = await this.agentPermissions.opening(held.origin, held.permissions)
+      if (admission.refusal) throw new Error(admission.refusal)
+      if (admission.conditions.length) this.state!.assertConditions(transaction, admission.conditions)
+    }})
   }
   run(id: string, signal?: AbortSignal) { return this.#control.run(id, signal) }
   cancel(id: string): Promise<void> { return this.#control.cancel(id) }
@@ -86,16 +91,17 @@ export class Machine {
   }
   send(id: string, message: Message): Promise<number> { return this.#control.send(id, message) }
   sendInstance(id: string, message: Message, limits: Limits, signal?: AbortSignal,
-    admission?: Readonly<{permissions: readonly string[]; conditions: readonly StateCondition[]; refusal?: string}>) {
+    admission?: Readonly<{permissions: readonly string[]; conditions: readonly StateCondition[]; refusal?: string; target?: Target; idle?: boolean}>) {
     const held = admission && immutable(admission)
     const intent = immutable({message, limits})
-    return this.#control.sendInstance(id, intent.message, intent.limits, signal, {...(held ? {permissions: held.permissions} : {}),
+    return this.#control.sendInstance(id, intent.message, intent.limits, signal, {...(held ? {permissions: held.permissions,
+      ...(held.target ? {target: held.target} : {}), ...(held.idle === undefined ? {} : {idle: held.idle})} : {}),
       check: async transaction => {
         // Control recovers an original receipt first. Only genuinely new input
         // reads current permission intent, under the same admission transaction.
         const configured = await this.agentPermissions.admission(id)
         const refusal = held?.refusal ?? configured.refusal
-        if (refusal) throw new Error(refusal)
+        if (refusal) throw new InstanceInputRefusal(refusal)
         const conditions = [...held?.conditions ?? [], ...configured.conditions]
         if (!conditions.length) return
         if (!this.state) throw new Error('Conversation settings require persistent State')
@@ -142,9 +148,9 @@ export class Machine {
   checkInstallation(id: string, version: number, root: string) { return this.#installed().check(id, version, root) }
   prepare(bytes: Uint8Array, permissions: readonly string[], connections?: InstallationConnections): Promise<string> { return this.#installed().prepare(bytes, permissions, connections) }
   inspectBundle(root: string, connections?: InstallationConnections) { return this.#installed().inspect(root, connections) }
-  invoke(root: string, entry: string, input: Json | undefined, limits: Limits, requestId?: string, origin?: Json): Promise<string> {
+  invoke(root: string, entry: string, input: Json | undefined, limits: Limits, requestId?: string, origin?: Json, signal?: AbortSignal): Promise<string> {
     const accepted = this.#installed().entry(root, entry)
-    return this.start(accepted.target, input, accepted.permissions, limits, requestId, origin)
+    return this.start(accepted.target, input, accepted.permissions, limits, requestId, origin, signal)
   }
   retainedConfiguration() {return this.#installations?.retainConfiguration() ?? Promise.resolve({entries: [], values: []})}
   close(finalize?: () => Promise<void>, release?: () => Promise<void>): Promise<void> { return this.#control.close(finalize, release) }

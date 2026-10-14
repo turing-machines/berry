@@ -5,7 +5,7 @@ import type {TrialContext} from '../scenario.ts'
 import {writeJson, EvidenceReader} from '../evidence.ts'
 import {sourcePath} from '../snapshot.ts'
 import {ProcessDriver} from './process.ts'
-import {windowsPath, hostPath, windowsArgument, type DesktopRuntime} from '../windows/platform.ts'
+import {windowsPath, hostPath, windowsArgument, retainDesktop, type DesktopRuntime} from '../windows/platform.ts'
 import {collectLogs} from '../diagnostics.ts'
 
 // A session that ends without sealing, after an interruption or a crash, exported
@@ -54,6 +54,10 @@ export class DesktopDriver {
     if (!context.desktop) throw new Error('Desktop scenario requires --desktop and a completed Windows distribution')
     if (options.nativeHome !== undefined && !/^[a-zA-Z]:\\/.test(options.nativeHome)) throw new Error('Borrowed native home must be an explicit Windows account directory')
     const {desktop} = context
+    if (options.previous) {
+      const release = await retainDesktop(options.previous, context.directory)
+      context.defer('desktop-predecessor-cache', release)
+    }
     const manifest = JSON.parse(await readFile(join(context.directory, 'manifest.json'), 'utf8'))
     const directory = hostPath(win32.join(desktop.root, 'trials', manifest.id)), configuration = join(directory, 'private.json')
     await mkdir(directory, {recursive: true})
@@ -87,6 +91,7 @@ export class DesktopDriver {
     context.collect('desktop', async () => {
       await copyFile(join(directory, 'usage.json'), join(context.directory, 'usage.json')).catch(error => {if (error.code !== 'ENOENT') throw error})
       await collectDesktopEvidence(directory, context.evidence)
+      await context.evidence.retireReplica(join(directory, 'evidence'), 'desktop/')
     })
     let closed = false
     void child.done.then(() => {closed = true})

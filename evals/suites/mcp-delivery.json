@@ -22,6 +22,9 @@
       "scenario": "evals/scenarios/acp-conversation.ts"
     },
     {
+      "scenario": "evals/scenarios/harness-sessions.ts"
+    },
+    {
       "scenario": "evals/scenarios/agent-permissions.ts"
     }
   ]

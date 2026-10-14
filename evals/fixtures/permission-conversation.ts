@@ -82,7 +82,8 @@ export async function permissionConversation(subject: PermissionSubject, credent
         input: {type: 'object', properties: {}, additionalProperties: false}}, execute: async () => {
         effects.push('higgsfield.mcp'); throw new Error('Status and permission questions must not dispatch provider operations')
       }}}]
-    return [...actual, ...external.filter(id => !actual.some(binding => binding.id === id)).map(id => ({id, version: 'permission-evaluation', tool: {
+    return [...actual, ...external.filter(id => !actual.some(binding => binding.id === id)).map(id => ({id, version: 'permission-evaluation',
+      ...(id === 'machine.instance.present' ? {port: {input: false, output: true, limits: {messages: 1, bytes: 8192, pending: 1}}} : {}), tool: {
       definition: {name: id.replaceAll(/[^a-zA-Z0-9_-]/g, '_'), description: 'Unrelated operation: '+id}, execute: async () => {
         effects.push(id); throw new Error('Unexpected external operation in a permission discussion: '+id)
       },

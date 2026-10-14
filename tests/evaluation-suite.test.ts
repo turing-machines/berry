@@ -110,6 +110,10 @@ test('independent experiments retain the shared desktop cache concurrently and c
       await delay(25)
     }
     assert.equal((await uses()).length, 2, 'Both owners protect cached artifacts between launches')
+    for (const path of await uses()) {
+      const held = JSON.parse(await readFile(join(cache, path), 'utf8'))
+      assert.ok(held.resource.startsWith('desktop-cache-use:' + runtime.identity + ':'), 'Every lease identifies its exact protected artifact')
+    }
     controllers[0]!.abort()
     assert.equal((await active[0]!).status, 'interrupted')
     assert.equal((await uses()).length, 1, 'Stopping one owner preserves its peer and the unrelated delivery')

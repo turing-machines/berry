@@ -32,7 +32,7 @@ packages:
   berry/vault:
     version: "1"
   berry/local-computer:
-    version: "2"
+    version: "3"
   berry/openrouter:
     version: "2"
   berry/workspace:

@@ -1,0 +1,32 @@
+import {useEffect, useRef, useState} from 'react'
+import {Text, View} from 'react-native'
+import type {Api} from '../../../shared/api.ts'
+import type {Conversation} from '../conversation.ts'
+import {readNavigation, type Navigation} from '../../../../machine/ui/navigation.ts'
+import {destination} from '../../../shared/destination.ts'
+import {Button} from '../ui/button.tsx'
+import {useTheme} from '../ui/theme.tsx'
+
+export function WorkNavigation({api, conversation, messageId, navigation, onInstance}: {api: Api; conversation: Conversation;
+  messageId: string; navigation: Navigation; onInstance?: ((id: string, kind?: 'instance' | 'execution') => void) | undefined}) {
+  const {color} = useTheme(), [valid, setValid] = useState(false), [error, setError] = useState('')
+  const navigate = useRef(onInstance)
+  navigate.current = onInstance
+  useEffect(() => {
+    const lifetime = new AbortController()
+    void (async () => {
+      const target = destination(navigation.destination), state = conversation.snapshot()
+      if (target.machineId !== state.machineId || target.generation !== state.generation) throw new Error('This link belongs to an earlier machine generation.')
+      const [caller, output, work] = await Promise.all([api.inspect(navigation.execution, lifetime.signal), api.read(navigation.call, 0, lifetime.signal), api.workspace(target.id, lifetime.signal)])
+      const receipt = caller.calls.find(call => call.id === navigation.call)
+      const original = output.records.find(record => record.direction === 'output' && record.id === navigation.call)
+      if (receipt?.target?.id !== 'machine.instance.present' || !receipt.dispatched || !original || !readNavigation(original.content)
+        || JSON.stringify(original.content) !== JSON.stringify(navigation) || work.id !== target.id) throw new Error('The original workspace publication is unavailable.')
+      lifetime.signal.throwIfAborted(); setValid(true)
+      if (navigate.current && await conversation.claimNavigation(messageId, navigation)) {lifetime.signal.throwIfAborted(); navigate.current?.(target.id)}
+    })().catch(error => {if (!lifetime.signal.aborted) setError(error instanceof Error ? error.message : 'Work could not be opened')})
+    return () => lifetime.abort()
+  }, [api, conversation, messageId, navigation])
+  return <View style={{gap: 4}}><Button label={'Open ' + navigation.title} disabled={!valid || !onInstance} onPress={() => onInstance?.(navigation.destination.id)} />
+    {!!error && <Text style={{color: color.secondary, fontSize: 12}}>{error}</Text>}</View>
+}

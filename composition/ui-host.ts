@@ -131,7 +131,7 @@ export class UIHost {
           if (definition.name === inspect.name) return {isError: false, content: await this.#observe(owner, input as {source?: SurfaceReference; after?: string; limit?: number})}
           if (definition.name === show.name) {
             if (!call.port || !receipt.output) throw new UIRefusal('UI output requires an explicitly connected output port')
-            const result=await this.#publish(owner,call.id,input as PublicationInput,accepted.position?.permissions ?? accepted.permissions,call.signal,profile.selected.get((input as PublicationInput).format))
+            const result=await this.#publish(owner,caller.rootId,call.id,input as PublicationInput,accepted.position?.permissions ?? accepted.permissions,call.signal,profile.selected.get((input as PublicationInput).format))
             const source={surface:result.surface,revision:result.revision}
             await call.port.emit({id:call.id,kind:'message',content:{presentation:[source]}})
             return {isError:false,content:source}
@@ -154,10 +154,10 @@ export class UIHost {
             const instanceId = context ? context.publication.instanceId : owner
             if (!instanceId) throw new UIRefusal('This UI action has no attached instance')
             if (context && action?.access?.input !== 'instance') throw new UIRefusal('This action has no instance input authority')
-            const receipt = await machine.sendInstance(instanceId, {id: `ui-input:${address(call.id).slice(7)}`, content: (input as {content: Json}).content,
+            const receipt = await this.#actions.sendInput(context?.publication ?? {instanceId,inputExecutionId:caller.rootId}, {id: `ui-input:${address(call.id).slice(7)}`, content: (input as {content: Json}).content,
               source: {execution: caller.id, instance: owner, call: call.id},
               ...(context ? {correlation: context.interaction.id} : {})},
-              context?.interaction.limits ?? root.limits, call.signal)
+              context?.interaction.limits ?? machine.inspect(caller.rootId).limits, call.signal)
             return {isError: false, content: receipt}
           }
           let result: Publication
@@ -209,7 +209,7 @@ export class UIHost {
           const renderer=(this.#contracts.get(address(response.capability))??this.#renderers).get(format)
           if(response.presentation){
             if(!response.available || !renderer)throw new UIRefusal('The captured presentation catalog is unavailable')
-            const publication=await this.#publish(response.owner,response.id,response.presentation,response.permissions,signal,renderer)
+            const publication=await this.#publish(response.owner,response.inputExecutionId,response.id,response.presentation,response.permissions,signal,renderer)
             return {before:'',after:'',complete:true,source:{surface:publication.surface,revision:publication.revision}}
           }
           if(!renderer?.response)throw new UIRefusal('Inline UI renderer is not installed')
@@ -228,7 +228,7 @@ export class UIHost {
               ...(["machine.instance.state.read","machine.instance.state.write"].includes(name)?{access:{state:'instance' as const}}:name==="machine.instance.send"?{access:{input:'instance' as const}}:{})}
           })
           if(parsed.document===undefined)throw new UIRefusal('Inline UI response has no complete document')
-          const publication=await this.#publish(response.owner,response.id,{format:value.format,document:parsed.document,
+          const publication=await this.#publish(response.owner,response.inputExecutionId,response.id,{format:value.format,document:parsed.document,
             title:parsed.title ?? 'Generated interface',fallback:parsed.before.slice(0,512) || 'Generated component interface',actions},response.permissions,signal,renderer,response.targets)
           return {...prose,complete:true,source:{surface:publication.surface,revision:publication.revision}}
         }
@@ -365,11 +365,13 @@ export class UIHost {
     const offer = interfaces.find(item => item.name === name)
     if (!offer) throw new UIRefusal('Unknown declared interface')
     if ((offer.scope === 'instance') !== (instanceId !== undefined)) throw new UIRefusal('This interface requires its declared instance scope')
+    let inputExecutionId: string | undefined
     if (instanceId !== undefined) {
       this.#instance(instanceId)
       const current = this.#machine.inspect(this.#machine.queries.latest(instanceId)), origin = this.#machine.executionOrigin(current.id)
       if (!retainedExports(this.#machine.installations, {...current, ...(origin === undefined ? {} : {origin})}).some(item => item.prepared.root === root && item.entry.name === offer.entry))
         throw new UIRefusal('Interface does not belong to this exact instance binding and preparation')
+      inputExecutionId = current.id
     }
     const document = this.#document(root, offer.index, offer.format)
     const actions = bindInterfaceActions(this.#machine, root, offer.actions, installation.permissions)
@@ -377,7 +379,7 @@ export class UIHost {
     await this.#files(document)
     const publication = await this.surfaces.publish(owner, 'launch', {title: offer.title, fallback: offer.fallback, document, actions, active: true,
       ...(offer.events ? {events: offer.events} : {}),
-      ...(instanceId === undefined ? {} : {instanceId})}, undefined, signal)
+      ...(instanceId === undefined ? {} : {instanceId}), ...(inputExecutionId ? {inputExecutionId} : {})}, undefined, signal)
     return {surface: publication.surface, revision: publication.revision}
   }
 
@@ -398,7 +400,7 @@ export class UIHost {
     if (added.length) await this.#machine.admit(exportBundle(memory,memory.put(added)))
   }
 
-  async #publish(owner:string, id:string, args:PublicationInput, permissions:readonly string[], signal:AbortSignal, renderer:UIRenderer|undefined, targets?:readonly Target[]) {
+  async #publish(owner:string, inputExecutionId:string, id:string, args:PublicationInput, permissions:readonly string[], signal:AbortSignal, renderer:UIRenderer|undefined, targets?:readonly Target[]) {
     const memory=new Memory()
     if (args.previous && (await this.surfaces.resolve(args.previous)).document.format === 'input') throw new UIRefusal('Input requests are immutable; publish a new question')
     let actions:readonly UIAction[]
@@ -416,7 +418,7 @@ export class UIHost {
     await this.#retain(memory,{document,actions})
     const instanceId=args.previous ? (await this.surfaces.resolve(args.previous)).instanceId : owner
     return this.surfaces.publish(owner,id,{title:args.title,fallback:args.fallback,document,actions,active:true,
-      ...(instanceId?{instanceId}:{})},args.previous,signal)
+      ...(instanceId?{instanceId,inputExecutionId}:{})},args.previous,signal)
   }
 
   async #prepareDocument(input: DocumentInput, actions:readonly UIAction[],renderer:UIRenderer|undefined): Promise<Publication['document']> {

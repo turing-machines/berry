@@ -1,0 +1,205 @@
+{
+  "computer": {
+    "capabilities": [
+      "exec",
+      "write_stdin",
+      "create_directory",
+      "delete_path",
+      "list_directory",
+      "read_text_file",
+      "read_media_file",
+      "write_file",
+      "edit_file",
+      "import_directory",
+      "export_directory"
+    ],
+    "dependencies": [],
+    "id": "computer",
+    "optionalDependencies": [
+      "docker-process-sandbox-v1"
+    ],
+    "presentation": {
+      "description": "Local command execution, persistent terminals and workspace access.",
+      "family": "computer",
+      "name": "Berry Local Computer",
+      "publisher": "Berry",
+      "version": "2"
+    },
+    "revision": "2",
+    "secretUses": [
+      "process"
+    ]
+  },
+  "harness": {
+    "capabilities": [
+      "{id}.prompt",
+      "{id}.session",
+      "{id}.interact",
+      "{id}.connect",
+      "{id}.operate",
+      "{id}.delegate",
+      "{id}.converse"
+    ],
+    "configuration": {
+      "oneOf": [
+        {
+          "required": [
+            "seconds"
+          ],
+          "type": "object"
+        },
+        {
+          "required": [
+            "timeouts"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "bridge": {
+          "type": "string"
+        },
+        "cwd": {
+          "description": "Absolute directory in this machine workspace. The harness may load its configuration and plugins. This is not an OS sandbox.",
+          "type": "string"
+        },
+        "home": {
+          "description": "Explicit native profile home. The harness owns its credentials and saved sessions there; Berry does not import or delete them.",
+          "type": "string"
+        },
+        "location": {
+          "additionalProperties": false,
+          "properties": {
+            "distribution": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "local",
+                "wsl",
+                "windows"
+              ]
+            },
+            "principal": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        "runtime": {
+          "description": "The exact candidate and integrity returned by explicit runtime byte review. This borrows the program; it neither installs nor upgrades it.",
+          "type": "object"
+        },
+        "seconds": {
+          "description": "Maximum duration of one turn, including startup and permission waits. Idle conversations hold no process.",
+          "maximum": 300,
+          "minimum": 5,
+          "type": "integer"
+        },
+        "timeouts": {
+          "additionalProperties": false,
+          "properties": {
+            "human": {
+              "description": "Total time for all human questions and native login interactions in one use. Repeated questions do not renew it.",
+              "maximum": 1800,
+              "minimum": 5,
+              "type": "integer"
+            },
+            "setup": {
+              "description": "Cumulative setup and session-restore allowance in seconds, excluding explicit human questions.",
+              "maximum": 300,
+              "minimum": 5,
+              "type": "integer"
+            },
+            "work": {
+              "description": "Cumulative native prompt execution allowance in seconds, excluding explicit human questions.",
+              "maximum": 3600,
+              "minimum": 5,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "setup",
+            "work",
+            "human"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "runtime",
+        "cwd",
+        "home",
+        "location",
+        "bridge"
+      ],
+      "type": "object"
+    },
+    "dependencies": [
+      "computer"
+    ],
+    "id": "harness",
+    "presentation": {
+      "description": "Use an existing agent in its original host environment and native account.",
+      "family": "harness",
+      "name": "Installed harness",
+      "publisher": "Berry",
+      "version": "1"
+    },
+    "revision": "8"
+  },
+  "host-computer": {
+    "capabilities": [],
+    "configuration": {
+      "additionalProperties": false,
+      "properties": {
+        "endpoint": {
+          "additionalProperties": false,
+          "properties": {
+            "distribution": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "wsl",
+                "windows"
+              ]
+            },
+            "principal": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "principal"
+          ],
+          "type": "object"
+        },
+        "workspace": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "endpoint",
+        "workspace"
+      ],
+      "type": "object"
+    },
+    "contracts": [
+      "computer"
+    ],
+    "dependencies": [],
+    "id": "host-computer",
+    "presentation": {
+      "description": "Durable process access in an explicitly selected Windows or WSL environment.",
+      "family": "computer",
+      "name": "Host environment",
+      "publisher": "Berry",
+      "version": "1"
+    },
+    "revision": "1"
+  }
+}

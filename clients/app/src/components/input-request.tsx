@@ -2,6 +2,7 @@ import {useEffect, useState} from 'react'
 import {Text, View} from 'react-native'
 import {TextField} from '../ui/text-field.tsx'
 import type {InputRequest, InputAnswer} from '../../../../machine/ui/input.ts'
+import {Choices} from '../platform/choices'
 import {Button} from '../ui/button.tsx'
 import {useTheme} from '../ui/theme.tsx'
 import {Details} from '../ui/collection.tsx'
@@ -29,13 +30,11 @@ export function InputRequestView({request, answer, disabled, submit}: {
   </View>
   return <View style={{gap:8}}>
     {question}
-    <View style={{flexDirection:'row',flexWrap:'wrap',gap:6}}>
-      {request.options.map(option=><Button key={option.id} label={option.label} selected={selected.includes(option.id)} disabled={locked}
-        onPress={()=>setSelected(prior=>request.multiple ? prior.includes(option.id) ? prior.filter(id=>id!==option.id) : [...prior,option.id] : [option.id])} />)}
-    </View>
+    <Choices label="Answer options" options={request.options} selected={selected} multiple={request.multiple} disabled={locked}
+      change={id=>setSelected(prior=>request.multiple ? prior.includes(id) ? prior.filter(value=>value!==id) : [...prior,id] : [id])} />
     {request.allowText && <TextField accessibilityLabel="Your answer" placeholder="Your answer" value={text} editable={!locked} onChangeText={setText}
       multiline maxLength={8000} />}
-    <View style={{flexDirection:'row',gap:8}}>
+    <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
       <Button label="Send answer" primary disabled={locked || !selected.length && !text.trim()}
         onPress={()=>{void send({status:'answered',selected,text})}} />
       <Button label="Decline" disabled={locked} onPress={()=>{void send({status:'declined',selected:[],text:''})}} />

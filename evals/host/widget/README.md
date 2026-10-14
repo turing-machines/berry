@@ -15,6 +15,15 @@ are not displayed as current temperatures. Graphs leave missing intervals blank.
 The window restores its position and pin preference and admits one instance per
 user data directory. Opening its shortcut again raises the existing window.
 
+Two visible buttons, **Guarded** and **Unrestricted**, choose the shared test,
+evaluation and build policy. A click writes the per-user `workloads/mode`
+selection immediately, without elevation or restarting work. Linux and Windows
+workload owners read it every 100 ms; evaluator resource waiters check within
+250 ms. The current choice survives closing and reopening the widget. Guarded
+is the default when no selection exists. Unrestricted removes host admission and
+capacity restrictions; process cancellation, command deadlines and artifact
+writer exclusion remain. See the [host policy contract](../README.md).
+
 While open, the widget holds a timestamped PID/start-time lease for the existing
 `BerryWorkloadTelemetry` task. That collector may run while either the workload
 host or the widget is alive. It measures only temperatures/fans when there is no
@@ -47,8 +56,9 @@ python3 evals/host/widget/build.py
 ```
 
 This orchestrator requires a live workload telemetry session and wraps each
-Windows compiler/check process in the existing bounded Windows job helper,
-including its shared CPU budget, fresh sensors and process lifetime. It does not
+Windows compiler/check process in the existing Windows job helper. The current
+selection controls its CPU budget and sensor requirements; process lifetime
+remains bounded in both modes. It does not
 queue the Windows compiler behind unrelated Linux jobs.
 
 After reviewing the generated previews, install and open it:
@@ -56,6 +66,11 @@ After reviewing the generated previews, install and open it:
 ```sh
 python3 evals/host/widget/install.py
 ```
+
+When only the widget/job executable changes, `--collector-receipt <verified.json>`
+reuses an earlier collector witness after checking the exact installed collector
+and numeric policy hashes. This avoids repeating an unchanged elevated sensor
+test while keeping the new executable's delivery receipt independent.
 
 The installer checks final source hashes before copying the executable to
 `%LOCALAPPDATA%\Programs\BerryTemperature\BerryTemperature.exe`. It creates
@@ -68,6 +83,13 @@ from historical receipts. The installer closes only an earlier copy of this
 widget through its normal window-close handler, preserving history/settings.
 This is a separate Windows utility; it does not
 replace, restart or rebuild the user's Berry application.
+
+Delivery also installs the exact verified `WorkloadJob.exe` under a content hash
+in `%LOCALAPPDATA%\Programs\BerryWorkloads`, then atomically publishes its receipt
+to `workloads/windows-job.json`. The installed host uses it for both current and
+frozen evaluation launchers. Old images are preserved, including while in use.
+To publish an already qualified helper independently of the widget window, use
+`python3 evals/host/windows_job.py --build <widget-build.json>`.
 
 The shared policy reader keeps its last valid document if an update has missing
 fields or malformed JSON. The revision-8 build includes a regression check for

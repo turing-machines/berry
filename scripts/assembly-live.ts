@@ -110,7 +110,7 @@ for (const name of cases.filter(name => !selected.length || selected.includes(na
     const entry = name === 'workspace' ? 'workspace-task' : 'media-task'
     writeFileSync(join(path, 'package.yaml'), stringify({kind: 'agent', name: `test/assembly-${name}`, version: '1', title: name === 'workspace' ? 'Workspace task' : 'Media task', description: `Exercise the ${name} assembly.`, entry, ...(name === 'workspace' ? {imports: [{name: 'compaction', manifest: resolve('bundles/compaction/package.yaml'), export: 'compaction'}]} : {})}))
     writeFileSync(join(path, 'assembly.yaml'), stringify({ models: { preference: [connection] },
-      capabilities: tools, packages: {'berry/openrouter': {version: '2'}, ...(name === 'workspace' ? {'berry/local-computer': {version: '2'}} : {}),
+      capabilities: tools, packages: {'berry/openrouter': {version: '2'}, ...(name === 'workspace' ? {'berry/local-computer': {version: '3'}} : {}),
         [`test/assembly-${name}`]: {version: '1', source: './package.yaml'}},
       entry: `test/assembly-${name}`,
       permissions: [connection, ...tools],

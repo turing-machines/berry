@@ -38,6 +38,17 @@ class Policy:
         self.thermal = CpuTemperature(self.limits)
         self.sensor_deadline = None
         self.sensor_stamp = None
+        self.mode = 'guarded'
+
+    def select(self, mode, now):
+        if mode not in ('guarded', 'unrestricted'):
+            raise ValueError('Unknown workload mode')
+        if mode == self.mode: return
+        self.mode = mode
+        # Returning to guarded mode gives existing work the ordinary sensor
+        # recovery allowance. Time spent unrestricted is not sensor failure.
+        self.cool_since = self.sensor_stamp = None
+        self.sensor_deadline = now + self.limits['temperature']['recoverySeconds']
 
     def configure(self, limits):
         self.limits = limits
@@ -46,6 +57,9 @@ class Policy:
         self.thermal.limits = limits
 
     def observe(self, now, temperature, age, available, pressure, queued, cpu_busy=None, sample_time=None):
+        if self.mode == 'unrestricted':
+            return {'policyRevision': self.limits['revision'], 'cpus': None, 'slots': None,
+                    'admit': True, 'stop': False, 'reason': None}
         c, t, p = (self.limits[key] for key in ('cpu', 'temperature', 'pressure'))
         reason = None
         reduce = False

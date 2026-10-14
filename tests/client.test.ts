@@ -16,6 +16,7 @@ import { SystemClock } from '../adapters/clock/system.ts'
 import type { Binding } from '../machine/control/step.ts'
 import type { Json } from '../machine/memory/value.ts'
 import {hostAgentId, hostAgentMachine} from './fixtures/host-agent.ts'
+import type {Navigation} from '../machine/ui/navigation.ts'
 
 const token = 'client-test-token-at-least-32-characters'
 
@@ -138,6 +139,72 @@ async function fixture(t: TestContext, request: typeof fetch = fetch, program: B
   t.after(() => server.close())
   return { machine, id, values, create, url }
 }
+
+test('opening Agents while the initial connection is pending cannot invalidate its identity', async t => {
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  let hold = true
+  const f = await fixture(t, async (url, init) => {
+    if (hold && new URL(String(url)).pathname === '/instances') {
+      hold = false; entered.resolve(); await release.promise
+    }
+    return fetch(url, init)
+  })
+  const client = f.create(), connecting = client.connect()
+  try {
+    await entered.promise
+    await client.refreshAgents()
+    assert.equal(client.snapshot().status, 'connecting')
+    assert.equal(client.snapshot().error, undefined)
+  } finally {release.resolve(); await connecting}
+  assert.equal(client.snapshot().status, 'connected')
+  assert.equal(client.snapshot().instanceId, f.id)
+  assert.equal(f.machine.executions.length, 1)
+})
+
+test('a retired catalog observation cannot close the replacement connection or its draft', async t => {
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  let hold = false
+  const f = await fixture(t, async (url, init) => {
+    const response = await fetch(url, init)
+    if (hold && new URL(String(url)).pathname === '/machine') {
+      hold = false
+      const value = await response.json()
+      entered.resolve(); await release.promise
+      return Response.json({...value, machineId: 'retired-observation'})
+    }
+    return response
+  })
+  const client = f.create()
+  await client.connect()
+  await client.conversation!.edit({text: 'Keep this draft', attachments: []})
+  hold = true
+  const refreshing = client.refreshAgents()
+  try {await entered.promise; await client.connect()}
+  finally {release.resolve(); await refreshing}
+  assert.equal(client.snapshot().status, 'connected')
+  assert.equal(client.snapshot().error, undefined)
+  assert.equal(client.conversation!.snapshot().draft.text, 'Keep this draft')
+})
+
+test('an actual scope change still refuses catalog replacement and retains the saved draft', async t => {
+  let changed = false
+  const f = await fixture(t, async (url, init) => {
+    const response = await fetch(url, init)
+    if (changed && new URL(String(url)).pathname === '/machine') {
+      const value = await response.json()
+      return Response.json({...value, generation: value.generation + 1})
+    }
+    return response
+  })
+  const client = f.create()
+  await client.connect()
+  await client.conversation!.edit({text: 'Original generation draft', attachments: []})
+  changed = true
+  await client.refreshAgents()
+  assert.equal(client.snapshot().status, 'offline')
+  assert.match(client.snapshot().error!, /identity or generation changed/)
+  assert.ok([...f.values.values()].some(value => value.includes('Original generation draft')))
+})
 
 test('conversation captures its destination before waiting for storage', async t => {
   const f = await fixture(t), api = new Api({url: f.url, token}, fetch)
@@ -656,6 +723,26 @@ test('only newly observed presentations can open once; history, reconnect and vi
   await f.machine.cancel(reopened.snapshot().executionId!)
 })
 
+test('workspace navigation follows only the originating view and is inert after replay, even after its input acknowledgement', async t => {
+  let instance = '', generation = 0, machineId = ''
+  const program: Binding = {...chat, step: ({messages}) => ({state: null, consume: [], calls: [], wait: true, consumeMessages: messages.map(message => message.id),
+    updates: messages.map(message => ({kind: 'message' as const, content: {type: 'ui.navigation', call: 'accepted:' + message.id, execution: instance, title: 'Original work',
+      trigger: {instance, message: message.id}, destination: {machineId, generation, kind: 'instance', id: instance}}}))})}
+  const f = await fixture(t, fetch, program), client = f.create(), observer = f.create()
+  instance = f.id; generation = f.machine.generation; machineId = f.machine.id
+  await client.connect(); await observer.connect(); await delay(30)
+  await client.conversation!.edit({text: 'Open this work', attachments: []}); await client.conversation!.send()
+  await until(() => client.conversation!.snapshot().messages.some(message => message.role === 'navigation') && observer.conversation!.snapshot().messages.some(message => message.role === 'navigation'))
+  const message = client.conversation!.snapshot().messages.find(message => message.role === 'navigation')!
+  assert.equal(client.conversation!.snapshot().pending, undefined)
+  assert.equal(await observer.conversation!.claimNavigation(message.id, message.content as Navigation), false)
+  assert.equal(await client.conversation!.claimNavigation(message.id, message.content as Navigation), true)
+  assert.equal(await client.conversation!.claimNavigation(message.id, message.content as Navigation), false)
+  client.close(); const restored = f.create(); await restored.connect()
+  assert.equal(await restored.conversation!.claimNavigation(message.id, message.content as Navigation), false)
+  await f.machine.cancel(f.id)
+})
+
 test('a completed structured response consolidates its streamed fragments into one presentation', async t => {
   const content={presentation:[{surface:'surface:'+'b'.repeat(64),revision:1}]}
   const program:Binding={...chat,step:({messages})=>({state:null,consume:[],calls:[],wait:true,consumeMessages:messages.map(m=>m.id),
@@ -749,6 +836,23 @@ test('observation notifications remain in History without appearing as user chat
   await again.connect()
   await until(() => again.conversation!.snapshot().messages.length === 6)
   assert.deepEqual(again.conversation!.snapshot().messages, client.conversation!.snapshot().messages)
+})
+
+test('scheduled input retains its recorded provenance and is never rendered as a human message', async t => {
+  const f = await fixture(t), client = f.create()
+  await client.connect()
+  const source = {schedule: 'schedule:' + 'a'.repeat(64), at: 1000}
+  await f.machine.send(f.id, {id: 'scheduled', source, content: 'Check for new inventory'})
+  await f.machine.send(f.id, {id: 'human', content: {source, text: 'This object is my message'}})
+  await until(() => client.conversation!.snapshot().messages.filter(item => item.role === 'assistant').length === 2)
+  const messages = client.conversation!.snapshot().messages
+  assert.equal(messages.find(item => item.id === 'scheduled')?.role, 'scheduled')
+  assert.equal(messages.find(item => item.id === 'human')?.role, 'user', 'Content cannot forge host provenance')
+  assert.deepEqual((await f.machine.read(f.id)).records.find(item => item.id === 'scheduled')?.source, source)
+  const again = f.create()
+  await again.connect()
+  await until(() => again.conversation!.snapshot().messages.length === messages.length)
+  assert.deepEqual(again.conversation!.snapshot().messages, messages)
 })
 
 test('advisory activity snapshots replace only their own source and replay without executing work', async t => {

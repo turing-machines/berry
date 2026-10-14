@@ -18,11 +18,11 @@ async function connect(){
 }
 try{
   let page=await connect()
-  await expect(page.getByRole('button',{name:'Detailed',exact:true})).toBeVisible()
-  await expect(page.getByRole('button',{name:'Detailed',exact:true})).toBeDisabled()
+  await expect(page.getByRole('radio',{name:'Detailed',exact:true})).toBeVisible()
+  await expect(page.getByRole('radio',{name:'Detailed',exact:true})).toBeDisabled()
   await page.getByRole('button',{name:'Answer question',exact:true}).click()
   await expect(page.getByRole('button',{name:'Hide answer controls',exact:true})).toHaveCount(0)
-  await page.getByRole('button',{name:'Detailed',exact:true}).click()
+  await page.getByRole('radio',{name:'Detailed',exact:true}).click()
   let lost=false
   await page.route('**/resources/ui',async route=>{
     const command=route.request().postDataJSON()
@@ -39,8 +39,8 @@ try{
   browser=await chromium.launchPersistentContext(profile,{headless:true,channel:'chromium',viewport:{width:1100,height:850}})
   page=await connect()
   await expect(page.getByText('Continued: Detailed',{exact:true})).toBeVisible()
-  await expect(page.getByText('Answer delivered',{exact:true})).toBeVisible()
-  await expect(page.getByRole('button',{name:'Detailed',exact:true})).toHaveCount(0)
+  await expect(page.getByText('Answer delivered to agent',{exact:true})).toBeVisible()
+  await expect(page.getByRole('radio',{name:'Detailed',exact:true})).toHaveCount(0)
   await expect(page.getByRole('button',{name:'Send answer',exact:true})).toHaveCount(0)
   await expect(page.locator('iframe')).toHaveCount(0)
   assert.deepEqual(errors,[])

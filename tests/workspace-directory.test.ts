@@ -174,7 +174,7 @@ export default async function(input, tools) { return tools[input.tool](input.arg
 `)
   await writeFile(join(f.directory, 'package.yaml'), "kind: agent\nname: test/snapshot\nversion: \"1\"\ntitle: Test agent\ndescription: Controlled application fixture\nentry: snapshot\n")
   const declaration = join(f.directory, 'assembly.yaml'), state = join(f.directory, 'machine.sqlite')
-  await writeFile(declaration, "capabilities: [computer.retain_directory, computer.export_directory]\npackages: {berry/local-computer: {version: \"2\"}, test/snapshot: {version: \"1\", source: ./package.yaml}}\nentry: test/snapshot\npermissions: [computer.retain_directory, computer.export_directory]\nlimits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}\n")
+  await writeFile(declaration, "capabilities: [computer.retain_directory, computer.export_directory]\npackages: {berry/local-computer: {version: \"3\"}, test/snapshot: {version: \"1\", source: ./package.yaml}}\nentry: test/snapshot\npermissions: [computer.retain_directory, computer.export_directory]\nlimits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}\n")
   const installed = f.own(await new HostComponents({ workspace: f.root, state, environment: {} }).open()), bytes = await buildAssembly(declaration)
   const open = () => openAssembly(state, bytes, installed, {}, () => { throw new Error('No network') }, installed.code)
   let { machine, assembly } = await open()
@@ -239,7 +239,7 @@ test('host validation precedes storage and denied application grants publish no 
   }
   await writeFile(join(f.directory, 'main.md'), "---\nname: snapshot\ndescription: Snapshot tool grant witness\nlanguage: javascript\ntools: [computer.retain_directory]\n---\nexport default function(input) { return null }\n")
   await writeFile(join(f.directory, 'package.yaml'), "kind: agent\nname: test/snapshot\nversion: \"1\"\ntitle: Test agent\ndescription: Controlled application fixture\nentry: snapshot\n")
-  await writeFile(declaration, "capabilities: [computer.retain_directory]\npackages: {berry/local-computer: {version: \"2\"}, test/snapshot: {version: \"1\", source: ./package.yaml}}\nentry: test/snapshot\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}\n")
+  await writeFile(declaration, "capabilities: [computer.retain_directory]\npackages: {berry/local-computer: {version: \"3\"}, test/snapshot: {version: \"1\", source: ./package.yaml}}\nentry: test/snapshot\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}\n")
   await assert.rejects(openAssembly(state, await buildAssembly(declaration), installed, {}, fetch, installed.code), /grant|permission/)
   // Application admission must consult retained selections first. Opening
   // History is not acceptance, and a refused preparation cannot publish work.
