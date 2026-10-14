@@ -1,19 +1,19 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
-import {mkdtempSync, writeFileSync, rmSync, existsSync} from 'node:fs'
-import {join, dirname} from 'node:path'
+import {mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync} from 'node:fs'
+import {join, dirname, resolve} from 'node:path'
 import {tmpdir} from 'node:os'
 
 test('test runner reuses compilation without reusing results, preserves owned caches and disables caching for coverage', t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-test-runner-'))
   t.after(() => rmSync(directory, {recursive: true, force: true}))
-  const path = join(directory, 'fixture.test.mjs'), cache = join(directory, 'cache')
+  for (const root of ['machine', 'adapters', 'components', 'native', 'utils', 'tests']) mkdirSync(join(directory, root))
+  const path = join(directory, 'tests/fixture.test.ts'), cache = join(directory, 'cache')
   const run = (settings: NodeJS.ProcessEnv) => {
-    const env = {...process.env, ...settings}
-    delete env.BERRY_TEST_SHARD
+    const env = {...process.env, ...settings, BERRY_TEST_SHARD: '1/1'}
     delete env.NODE_TEST_CONTEXT
-    const result = spawnSync(process.execPath, ['scripts/test.ts', path], {env, encoding: 'utf8', timeout: 30000})
+    const result = spawnSync(process.execPath, [resolve('scripts/test.ts'), 'tests/fixture.test.ts'], {cwd: directory, env, encoding: 'utf8', timeout: 30000})
     assert.ifError(result.error)
     assert.equal(result.signal, null, result.stderr)
     return result
@@ -21,7 +21,10 @@ test('test runner reuses compilation without reusing results, preserves owned ca
   const fixture = (success: boolean) => writeFileSync(path, `import {test} from 'node:test'
     import assert from 'node:assert/strict'
     import {getCompileCacheDir} from 'node:module'
-    test('executed', () => { console.log('CACHE ' + JSON.stringify(getCompileCacheDir() ?? null)); assert.equal(${success}, true) })`)
+    test('executed', () => {
+      assert.equal(process.env.BERRY_TEST_SHARD, undefined, 'An outer shard cannot narrow nested fixtures')
+      console.log('CACHE ' + JSON.stringify(getCompileCacheDir() ?? null)); assert.equal(${success}, true)
+    })`)
   const reportedCache = (output: string) => {
     const match = output.match(/# CACHE (.*)/)
     assert.ok(match, output)
