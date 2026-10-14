@@ -7,10 +7,20 @@ import {once} from 'node:events'
 import {fileURLToPath} from 'node:url'
 import {writeJson} from '../evals/evidence.ts'
 import {Logger} from '../utils/log.ts'
+import {beginTiming, timingContext} from '../evals/timing.ts'
 
 // The invocation, not individual temporary fixtures, owns retained diagnostics.
 // A bounded transcript keeps draining after its cap; logs cannot kill a test.
 export async function runTests(args: string[], environment: NodeJS.ProcessEnv, output: {stdout: Writable; stderr: Writable} = {stdout: process.stdout, stderr: process.stderr}) {
+  const timing = beginTiming('test', 'node-tests', environment)
+  try {
+    const result = await runTestProcess(args, {...environment, BERRY_DEVELOPMENT_PARENT_ID: timing.id}, output)
+    timing.finish(result.code === 0 && !result.signal ? 'pass' : 'error')
+    return result
+  } finally {timing.finish('error')}
+}
+
+async function runTestProcess(args: string[], environment: NodeJS.ProcessEnv, output: {stdout: Writable; stderr: Writable}) {
   const mode = environment.BERRY_TEST_OUTPUT ?? 'compact'
   if (!['compact', 'tap'].includes(mode)) throw new Error('BERRY_TEST_OUTPUT must be compact or tap')
   if (args.some(arg => arg.startsWith('--test-reporter'))) throw new Error('runTests owns reporters; use BERRY_TEST_OUTPUT=tap for full console output')
@@ -21,7 +31,7 @@ export async function runTests(args: string[], environment: NodeJS.ProcessEnv, o
   const directory = join(resolve(environment.BERRY_TEST_LOG_ROOT ?? 'artifacts/tests'), new Date().toISOString().replaceAll(':', '-') + '-' + randomUUID())
   await mkdir(directory, {recursive: true, mode: 0o700})
   const revision = spawnSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}), workingStatus = spawnSync('git', ['status', '--porcelain'], {encoding: 'utf8'})
-  const report = {started: new Date().toISOString(), cwd: process.cwd(), node: process.version, args: command, level,
+  const report = {started: new Date().toISOString(), cwd: process.cwd(), node: process.version, args: command, level, timing: timingContext(environment),
     source: {commit: revision.status === 0 ? revision.stdout.trim() : null, dirty: workingStatus.status === 0 ? !!workingStatus.stdout : null}}
   await writeJson(join(directory, 'run.json'), {...report, status: 'running'})
   output.stderr.write('Test diagnostics: ' + directory + '\n')
