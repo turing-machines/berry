@@ -552,3 +552,10 @@ agent dispatch while an unrelated real component is blocked. Final resource
 readiness, CPU/native profiling, packaged Windows journeys and delivery remain
 open. No production data, grants, inference or installed desktop was changed by
 this source stage.
+
+Owned implementation `9a005ec5`, combined with main's pooled-host/Fleet and session
+settings work at `fd93b7d0`, passes both typechecks, the 603-file architecture
+check and 28 acquisition, early read/Reset, host-channel ownership and pooled-host
+checks (`contribution-merged-check-1.log`). The original 33 descriptor hashes
+remain the preservation baseline. This is source qualification; no desktop
+artifact was built or installed by this stage.
