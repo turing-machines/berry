@@ -109,9 +109,9 @@ test('benchmark observation preserves cancellation through garbage collection an
   const path = join(config.workspace, '..', 'cancellation.mjs')
   writeFileSync(path, script)
   const result = spawnSync(process.execPath, ['--expose-gc', path],
-    {encoding: 'utf8', timeout: 20000})
+    {encoding: 'utf8', timeout: 20000, killSignal: 'SIGKILL'})
   assert.equal(result.error, undefined, 'Completed cancellation must leave no SDK deadline keeping the process alive')
-  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.status, 0, result.stderr || 'Unexpected child signal: ' + result.signal)
   assert.deepEqual(JSON.parse(result.stdout), {status: 'cancelled', aborted: true})
 })
 
@@ -125,7 +125,7 @@ test('the finite benchmark process exits after owned cleanup even when a transpo
         ? 'new Promise((_, reject) => { const signal = init.signal; if (signal.aborted) reject(signal.reason); else signal.addEventListener("abort", () => reject(signal.reason), {once:true}); })'
         : 'Response.json({choices:[{finish_reason:"stop",message:{role:"assistant",content:"Done"}}]})'};`
     const result = spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(preload)}`,
-      'bench/terminal-bench/src/task.ts', path], { encoding: 'utf8', timeout: 20000,
+      'bench/terminal-bench/src/task.ts', path], { encoding: 'utf8', timeout: 20000, killSignal: 'SIGKILL',
       env: { PATH: process.env.PATH, OPENROUTER_API_KEY: 'fixture-not-a-key' } })
     assert.equal(result.error, undefined, 'An accepted terminal outcome must not wait for an unrelated handle')
     assert.equal(result.status, deadline ? 1 : 0, result.stderr)

@@ -1,13 +1,49 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtemp, rm} from 'node:fs/promises'
+import {mkdtemp, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {Worker} from 'node:worker_threads'
+import {spawnSync} from 'node:child_process'
 import {FileStore} from '../adapters/stores/file.ts'
 import {FileStorePool} from '../adapters/stores/pool.ts'
 import {History} from '../machine/history/history.ts'
 import {address} from '../machine/memory/value.ts'
+
+test('storage shutdown acknowledges durable History and exits despite inherited preload timers', {timeout: 30000}, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-store-preload-'))
+  t.after(() => rm(root, {recursive: true, force: true}))
+  for (const isolated of [false, true]) {
+    const program = `
+import assert from 'node:assert/strict'
+import {writeFileSync} from 'node:fs'
+import {FileStore} from ${JSON.stringify(new URL('../adapters/stores/file.ts', import.meta.url).href)}
+import {FileStorePool} from ${JSON.stringify(new URL('../adapters/stores/pool.ts', import.meta.url).href)}
+import {History} from ${JSON.stringify(new URL('../machine/history/history.ts', import.meta.url).href)}
+import {address} from ${JSON.stringify(new URL('../machine/memory/value.ts', import.meta.url).href)}
+const path = ${JSON.stringify(join(root, isolated ? 'process.sqlite' : 'thread.sqlite'))}
+const pool = new FileStorePool(1, undefined, 256, ${isolated})
+const original = await History.open(new FileStore(path, {}, pool), () => 'original-preloaded-store')
+await original.commit(1, [{type:'original'}], ['retained preload witness'])
+await original.close()
+await pool.close()
+const reopened = await History.open(new FileStore(path), () => assert.fail('History identity was replaced'))
+assert.equal(reopened.machineId, 'original-preloaded-store')
+assert.equal(reopened.revision, 2)
+assert.equal(await reopened.value(address('retained preload witness')), 'retained preload witness')
+await reopened.close()
+writeFileSync(1, 'Original History reopened after shutdown\\n')
+process.exit(0)
+`
+    const script = join(root, isolated ? 'process.mjs' : 'thread.mjs')
+    await writeFile(script, program)
+    const result = spawnSync(process.execPath, ['--import', 'data:text/javascript,setInterval(()%20%3D%3E%20%7B%7D%2C%2060000)',
+      script], {encoding: 'utf8', timeout: 10000, killSignal: 'SIGKILL', maxBuffer: 65536})
+    assert.ifError(result.error)
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stdout, 'Original History reopened after shutdown\n')
+  }
+})
 
 test('isolated journal retirement returns its address space and a later open keeps the exact History', async t => {
   const root = await mkdtemp(join(tmpdir(), 'berry-isolated-store-')), pool = new FileStorePool(1, root, 256, true)

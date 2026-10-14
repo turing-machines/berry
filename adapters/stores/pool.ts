@@ -152,7 +152,14 @@ class StorageWorker {
 
   close(): Promise<void> {
     return this.#closing ??= (async () => {
-      try {await this.request(0, {operation: 'shutdown'}); await this.stopped}
+      try {
+        await this.request(0, {operation: 'shutdown'})
+        // The owner has received the acknowledgement that every journal is
+        // closed. Inherited preload timers must not keep this worker alive.
+        this.#terminating ??= this.#worker instanceof Worker ? this.#worker.terminate().then(() => this.stopped)
+          : (this.#worker.kill('SIGKILL'), this.stopped)
+        await this.#terminating
+      }
       catch (error) {
         this.#fail(error instanceof Error ? error : new Error('Storage shutdown failed'))
         await this.stopped
