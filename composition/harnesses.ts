@@ -46,7 +46,6 @@ export class HarnessDiscovery implements HostChannel {
   #observed = new Map<string, Observed>()
   #unavailable: readonly string[] = []
   #incomplete = true
-  #polling: Promise<void> | undefined
   #scanning: Promise<void> | undefined
   #observedAt: number | null = null
   #attemptedAt: number | null = null
@@ -114,14 +113,6 @@ export class HarnessDiscovery implements HostChannel {
             changed: !!saved && (saved.runtime.candidate.id !== item.runtime.id || saved.bridge !== bridgeIdentity(item.profile)
               || packaged?.name === 'berry/harness-' + item.profile.id && previousConversationVersions.includes(packaged.version))} : {})}
       }))}
-  }
-  async open(): Promise<void> {
-    this.#polling ??= (async () => {
-      while (!this.#lifetime.signal.aborted) {
-        await this.#scan().catch(() => {})
-        await this.#clock.wait(60000, this.#lifetime.signal)
-      }
-    })().catch(() => {})
   }
   async #review(id: string, signal: AbortSignal, operation: 'add' | 'update' = 'add', requestedAccess?: readonly string[]) {
     const held = this.#observed.get(id)
@@ -270,7 +261,6 @@ export class HarnessDiscovery implements HostChannel {
   }
   async close(): Promise<void> {
     this.#lifetime.abort()
-    await this.#polling
     await this.#scanning?.catch(() => {})
     await Promise.allSettled([...new Set([...this.#observed.values()].map(item => item.source))].map(source => source.close()))
     this.#observed.clear()

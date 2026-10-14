@@ -144,3 +144,17 @@ test('lost opening acknowledgement cannot release the writer before its worker e
   try {assert.equal(reopened.machineId, 'fresh-after-confirmed-release')}
   finally {await reopened.close()}
 })
+
+test('telemetry tolerates an actual worker exit between its liveness check and heap observation', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-store-observer-exit-')), pool = new FileStorePool(1)
+  const store = new FileStore(join(root, 'original.sqlite'), {}, pool)
+  t.after(async () => {await store.close(); await pool.close(); await rm(root, {recursive: true, force: true})})
+  await Array.fromAsync(store.read())
+  const original = Worker.prototype.getHeapStatistics
+  t.mock.method(Worker.prototype, 'getHeapStatistics', async function(this: Worker, ...args: Parameters<Worker['getHeapStatistics']>) {
+    await this.terminate()
+    return original.apply(this, args)
+  })
+  const [statistics] = await pool.statistics()
+  assert.equal(statistics!.worker, undefined)
+})

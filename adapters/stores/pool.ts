@@ -55,8 +55,13 @@ class StorageWorker {
 
   async statistics() {
     if (this.#worker.threadId < 0) return undefined
-    const [heap, cpu] = await Promise.all([this.#worker.getHeapStatistics(), this.#worker.cpuUsage()])
-    return {threadId: this.#worker.threadId, heap, cpu, loop: this.#worker.performance.eventLoopUtilization(), pending: this.#pending}
+    try {
+      const [heap, cpu] = await Promise.all([this.#worker.getHeapStatistics(), this.#worker.cpuUsage()])
+      return {threadId: this.#worker.threadId, heap, cpu, loop: this.#worker.performance.eventLoopUtilization(), pending: this.#pending}
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ERR_WORKER_NOT_RUNNING') throw error
+      return undefined
+    }
   }
 
   request(store: number, operation: Operation | Open | Readonly<{operation: 'shutdown'}>): Promise<Reply> {

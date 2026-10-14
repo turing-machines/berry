@@ -22,8 +22,13 @@ export class JavaScript implements CodeRuntime {
   async statistics() {
     const worker = this.#worker
     if (!worker || worker.threadId < 0) return undefined
-    const [heap, cpu] = await Promise.all([worker.getHeapStatistics(), worker.cpuUsage()])
-    return {threadId: worker.threadId, heap, cpu, loop: worker.performance.eventLoopUtilization(), pending: this.#pending.size}
+    try {
+      const [heap, cpu] = await Promise.all([worker.getHeapStatistics(), worker.cpuUsage()])
+      return {threadId: worker.threadId, heap, cpu, loop: worker.performance.eventLoopUtilization(), pending: this.#pending.size}
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ERR_WORKER_NOT_RUNNING') throw error
+      return undefined
+    }
   }
 
   compile(source: string, options: CodeOptions = {}) {
