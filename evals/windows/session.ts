@@ -251,10 +251,21 @@ export class DesktopSession {
     await this.expect(this.page.getByTestId('account-gate').or(this.page.getByRole('button', {name: 'Home', exact: true})).first()).toBeVisible({timeout: Math.max(1, this.deadline - Date.now())})
     // Join the desktop's existing startup. A retained connection.json belongs
     // to the previous runtime until the new owner publishes its ready receipt.
-    const connection = await this.page.evaluate(() => (window as unknown as {
-      berry: {connection(): Promise<{url: string; token: string; sameHost: boolean}>}
-    }).berry.connection())
-    const api = new Api(connection, this.#request, 'poll', this.log), info = await api.info(this.signal)
+    let api: Api, info: Awaited<ReturnType<Api['info']>>
+    for (;;) {
+      this.signal.throwIfAborted()
+      const connection = await this.page.evaluate(() => (window as unknown as {
+        berry: {connection(): Promise<{url: string; token: string; sameHost: boolean}>}
+      }).berry.connection())
+      api = new Api(connection, this.#request, 'poll', this.log)
+      try {info = await api.info(this.signal); break}
+      catch (error) {
+        // Account setup can reopen the original owner between IPC and this
+        // read. Join its current connection; never replay an account action.
+        if (!(error instanceof Error) || !error.message.includes('transport failed (ECONNREFUSED)')) throw error
+        await delay(50, undefined, {signal: this.signal})
+      }
+    }
     if (this.#machineId && info.machineId !== this.#machineId) throw new Error('Restart changed the retained machine identity')
     this.#machineId = info.machineId; this.#api = api; this.#accountedApi = api
     if (signIn) {
