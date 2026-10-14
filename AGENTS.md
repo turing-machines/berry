@@ -1,5 +1,10 @@
 # Berry contributor instructions
 
+User rule (2026-10-14): Work on code. Do not create or update documentation,
+write-ups or narrative reports unless the user explicitly requests them. Keep
+communication concise. Required tests, builds and delivery verification still
+apply. An explicit request to save a rule authorizes updating instruction files.
+
 Use this file for the standing working rules. [PROJECT_NOTES.md](PROJECT_NOTES.md)
 preserves the full prior instructions, user decisions, subsystem contracts and
 delivery evidence verbatim. Those decisions remain applicable to their subjects;
