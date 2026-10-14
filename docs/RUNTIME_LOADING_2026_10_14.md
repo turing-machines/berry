@@ -303,3 +303,18 @@ still remains: this journey proves responsive chat and cancellation, not ready
 agent execution during a blocked unrelated Component start. That barrier,
 action-specific input/configuration waits, workload profiling and final combined
 delivery remain obligations of the active goal.
+
+`qualification-3` qualifies the corrected stage from `14a6abbe`, capture
+`af6282e3b824b777ed33f8a55df90bb0394c4fbd83ddcd7d8f4522a302af03ee`.
+Both typechecks, architecture, 57 selected tests and all four actual Windows
+journeys pass. Its rebuilt artifact is `0ffc2d9edd03c00633e21869fe5018dc221c66b2528222aecb6c94e5616bbfd4`.
+The repeated controlled observation takes 4,058.022 ms through retained editable
+Home and 1,870.704 ms through editable fresh Home after Reset; the corrected
+Reset journey observes no retired service/schedule/notification 404 responses.
+Feed reading, precision-wheel scrolling, pagination, streamed output, retained
+restoration, entry layout and Gen UI lost-acknowledgement action delivery pass
+their scoped cases. `packaged-stage-verified.json` records the original results.
+The earlier attempt `qualification-2` stops at an evaluator type error before
+packaging; the optional channel predicate is corrected in this qualified source.
+These passes do not close the remaining component barrier or certify concurrent
+later source changes. This artifact has not been installed.
