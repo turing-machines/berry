@@ -176,6 +176,9 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
     isScrolling={value => {scrolling.current = value; if (!value && userScroll.current) captureReading()}}
     startReached={pageAtEdge} endReached={pageAtEdge}
     totalListHeightChanged={() => {
+      // Measurements can move rows after scrolling has settled without another
+      // scroll event. Persist the geometry from the committed padding next frame.
+      if (!following.current && userScroll.current) {captureReading(); return}
       if (following.current) {
         // ResizeObserver can precede the DOM padding commit. Read its actual end
         // next frame, and recheck intent so a new gesture cancels this correction.

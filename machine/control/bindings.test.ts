@@ -45,6 +45,7 @@ test('preparation holds only an exact pending identity and each borrower release
   assert.equal(pending.preparing(target), true)
   assert.equal(pending.get(target), undefined)
   assert.deepEqual(pending.targets, [], 'Waiting publishes no callable or capability')
+  assert.deepEqual(pending.describe(target), target, 'The accepted contract is readable without a callable')
   pending.prepare([{...original, version: '2'}])()
   assert.equal(pending.get(target), undefined, 'A same-name replacement cannot resolve the original hold')
   first(); first()
@@ -52,6 +53,22 @@ test('preparation holds only an exact pending identity and each borrower release
   second()
   assert.equal(pending.preparing(target), false)
   assert.equal(pending.get(target), undefined)
+})
+
+test('historical descriptions never select an ambiguous name or install a callable', () => {
+  const source = {id: 'operation', version: '1', tool: {definition: {name: 'operation', description: 'Original'},
+    execute: async () => ({isError: false, content: null})}}
+  const first = new Bindings([source]).targets[0]!, second = {...first, version: '2'}
+  const bindings = new Bindings([]), release = bindings.defer([first, second])
+  assert.equal(bindings.has(first.id), true)
+  assert.equal(bindings.describe(first.id), undefined)
+  assert.deepEqual(bindings.describe(first), first)
+  assert.deepEqual(bindings.describe(second), second)
+  assert.equal(bindings.get(first), undefined)
+  assert.deepEqual(bindings.implementations, [])
+  release()
+  assert.equal(bindings.preparing(first), false)
+  assert.deepEqual(bindings.describe(first), first, 'Release ends loading, not accepted History')
 })
 
 test('an exact implementation is usable while another preparation still holds the same Target', () => {

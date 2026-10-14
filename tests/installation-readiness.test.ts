@@ -11,6 +11,7 @@ import {Host} from '../composition/host.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {packageBundle} from '../machine/package.ts'
 import {Agents, agentId} from '../machine/agents.ts'
+import {targetOf} from '../machine/control/step.ts'
 
 async function fixture(t: TestContext, active = false, closeFailure?: RegExp) {
   const code = new JavaScript(), native = compositionLoader(new ModelCatalog([]), [], code)
@@ -77,6 +78,50 @@ test('a slow preparation holds neither the History writer nor an independent acc
   assert.equal(f.machine.installations.every(item => item.available), true)
   const slow = await f.machine.invoke(f.slow, 'slow', undefined, f.limits)
   assert.deepEqual(await f.machine.run(slow), {status: 'completed', content: 7})
+})
+
+test('a native preparation restores before an optional implementation and waits only when that exact Tool is called', {timeout: 15000}, async t => {
+  const runtime = new JavaScript(), store = new MemoryStore(), catalog = new ModelCatalog([])
+  let effects = 0, acquired = false
+  const ready = {id: 'ready', version: 'original', tool: {definition: {name: 'ready', description: 'Independent ready capability'},
+    execute: async () => ({isError: false, content: 'Ready result'})}}
+  const delayed = {id: 'delayed', version: 'original', tool: {definition: {name: 'delayed', description: 'Exact delayed capability'},
+    execute: async () => {assert.equal(acquired, true); effects++; return {isError: false, content: 'Original delayed result'}}}}
+  const native = compositionLoader(catalog, ['ready', 'delayed'], runtime)
+  const seed = await compose(store, [ready, delayed], 2, {load: native})
+  const bytes = buildComposition([{path: 'agent.md', content: '---\nname: agent\ndescription: Use only the requested capability\nlanguage: javascript\ntools: [ready, delayed]\n---\nexport default (input, tools) => input ? tools.delayed() : tools.ready()\n'}], 'agent', [], ['ready', 'delayed'])
+  const root = await seed.prepare(bytes, ['ready', 'delayed']), installation = seed.installations[0]!.installation
+  const records = await Array.fromAsync(store.read())
+  await seed.close()
+  const restored = await restoreMachine(new MemoryStore(records), 2), machine = restored.machine
+  const supplier = Promise.withResolvers<void>()
+  let initialized = false
+  const opening = restored.bind([ready], native, supplier.promise)
+  void opening.then(() => {initialized = true}, () => {})
+  t.after(async () => {supplier.resolve(); await opening.catch(() => {}); await machine.close(); await runtime.close()})
+  await machine.readyPreparation(root, t.signal)
+  assert.equal(initialized, false)
+  assert.deepEqual(machine.installations[0]!.installation, installation)
+  assert.equal(machine.installations[0]!.available, true)
+  assert.equal(machine.installations[0]!.reason, undefined, 'An implementation still loading is not an unavailable resource')
+  assert.equal(machine.hasTarget(targetOf(delayed)), false, 'No placeholder implementation is registered')
+  const limits = {calls: 4, steps: 16, concurrency: 1, deadline: Date.now() + 10000}
+  const independent = await machine.invoke(root, 'agent', false, limits)
+  assert.deepEqual(await machine.run(independent), {status: 'completed', content: 'Ready result'})
+  const pending = await machine.invoke(root, 'agent', true, limits)
+  const planned = Promise.withResolvers<void>()
+  const unwatch = machine.watch(() => {if (machine.inspect(pending).calls.length) planned.resolve()})
+  const running = machine.run(pending, t.signal)
+  try {await planned.promise} finally {unwatch()}
+  const call = machine.inspect(pending).calls[0]!
+  assert.deepEqual(call.target, targetOf(delayed)); assert.equal(call.dispatched, false); assert.equal(call.outcome, null)
+  assert.equal(effects, 0)
+  await machine.state!.set('fixture', 'while-tool-loading', 0, 'Independent accepted write', t.signal)
+  acquired = true; machine.supply([delayed]); supplier.resolve()
+  await opening
+  assert.deepEqual(await running, {status: 'completed', content: 'Original delayed result'})
+  assert.equal(effects, 1)
+  assert.equal(machine.installations[0]!.reason, undefined, 'Availability is derived from the actual binding owner')
 })
 
 test('cancelling one pending invocation preserves its preparation and creates no execution', {timeout: 15000}, async t => {

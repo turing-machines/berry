@@ -14,6 +14,7 @@ import { parseRoutine } from '../native/parse.ts'
 import { setup, limits, flush, tool, FaultStore, modelState, modelRequest } from './helpers.ts'
 import {Retained} from '../machine/memory/retained.ts'
 import {readRequest} from '../machine/models/request.ts'
+import {targetOf} from '../machine/control/step.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import type { ContextState, ContextTurn } from '../machine/context/context.ts'
 import type { ContextPolicy } from '../machine/context/policy.ts'
@@ -786,7 +787,7 @@ test("machine.context.read reads the exact calling position input after a transf
     assert.equal((result.content as any).calls.length, 2, 'Only calls from F are presented')
     return answer('checked')
   }
-  const imported = new Map([['child', {binding: child, permissions: ["machine.context.read"]} ]])
+  const imported = new Map([['child', {target: targetOf(child), permissions: ["machine.context.read"]} ]])
   const routines = composeRoutines([parseRoutine(source('next: F\n', 'A', 'A')),
     parseRoutine(source('tools: [child]\n', 'F', 'F'))], model, [reader], ['test-model', 'F', 'child', "machine.context.read"], new Map(), false, imported).routines
   const opened = await setup([...model.bindings, reader, child, ...routines.map(r => r.binding)])

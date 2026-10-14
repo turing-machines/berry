@@ -2,6 +2,15 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {decodeUtf8, utf8Length} from './utf8.ts'
 
+test('UTF-8 size agrees with the native encoder for every UTF-16 code unit and surrogate boundary', () => {
+  const encoder = new TextEncoder()
+  for (let code = 0; code <= 0xffff; code++) {
+    const value = String.fromCharCode(code)
+    for (const text of [value, '\ud800' + value, value + '\udc00'])
+      assert.equal(utf8Length(text), encoder.encode(text).length, code.toString(16))
+  }
+})
+
 test('allocation-free UTF-8 sizes agree with independent platform encoders, including broken UTF-16', () => {
   const encoder = new TextEncoder()
   const values = ['', 'ASCII', 'Привет', '日本語', '😀🍓', '\ud800', '\udfff', 'a\ud800b\udfff', '\ud800\ud800\udfff', '\ufeff\u0000']

@@ -23,7 +23,7 @@ import { Subscriptions } from '../ports/subscriptions.ts'
 import type { BundleLimits } from '../memory/bundle.ts'
 import {Logger, logError} from '../../utils/log.ts'
 
-const failure = (content: string): Outcome => ({ status: 'failed', content })
+const failure = (content: Json): Outcome => ({ status: 'failed', content })
 
 export class AdmissionClosed extends Error {
   constructor() {super('Machine admission is closed for host shutdown')}
@@ -761,7 +761,7 @@ export class Control {
       }
       if (step.next) {
         if (Object.keys(step.next).some(key => !['target', 'args', 'permissions'].includes(key))) throw new Error('Invalid transfer')
-        const next = this.#bindings.get(step.next.target)?.target
+        const next = this.#bindings.describe(step.next.target)
         const grants = step.next.permissions ?? permissions
         if (!next || next.kind !== 'step' || !permissions.includes(next.id) || new Set(grants).size !== grants.length
           || grants.some(id => !permissions.includes(id))) throw new Error('Transfer target or permissions unavailable')
@@ -790,7 +790,7 @@ export class Control {
     const values: Json[] = [...retained.values, step.state, ...(step.updates ?? []).map(update => update.content)]
     for (const [slot, request] of step.calls.entries()) {
       const id = `${this.machineId}/call/${expected}/${slot}`
-      const target = this.#bindings.get(request.target)?.target ?? null
+      const target = this.#bindings.describe(request.target) ?? null
       let rejection: string | null = null
       const grants: readonly string[] = request.permissions ?? permissions
       try {
@@ -822,7 +822,7 @@ export class Control {
       ...(step.wait === undefined ? {} : { wait: step.wait }) }, ...followups,
     ...updates.map(message => ({ type: 'port.message' as const, executionId: execution.id, at, portId: execution.id, message }))]
     if (step.next) {
-      const next = this.#bindings.get(step.next.target)!.target
+      const next = this.#bindings.describe(step.next.target)!
       if (step.next.args !== undefined) values.push(step.next.args)
       events.push({type: 'execution.advanced', executionId: execution.id, at, target: next,
         input: step.next.args === undefined ? null : address(step.next.args), permissions: step.next.permissions ?? permissions,
@@ -844,7 +844,9 @@ export class Control {
     if (!binding || !call.target || address(binding.target) !== address(call.target)
       || !('tool' in binding.implementation) || !execution.permissions.includes(binding.target.id)) {
       this.#log.emit('warn', 'call.admission', {executionId: execution.id, callId: call.id, outcome: 'refused', reason: 'binding-unavailable'})
-      await this.#settle(transaction, call.id, failure('Recorded tool binding is unavailable or changed'), false)
+      await this.#settle(transaction, call.id, failure({reason: 'resource_unavailable',
+        ...(call.target ? {target: call.target.id} : {}),
+        message: 'Recorded tool binding is unavailable or changed. This admission dispatched no external operation; earlier uncertain attempts remain unconfirmed.'}), false)
       return
     }
     const controller = new AbortController()

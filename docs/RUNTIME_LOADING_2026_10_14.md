@@ -318,3 +318,112 @@ The earlier attempt `qualification-2` stops at an evaluator type error before
 packaging; the optional channel predicate is corrected in this qualified source.
 These passes do not close the remaining component barrier or certify concurrent
 later source changes. This artifact has not been installed.
+
+## Accepted contracts before implementation availability
+
+Bindings now owns separate exact Target descriptions and actual implementations.
+Descriptions are transient indexes over accepted History, not another database
+or permission store. An ambiguous historical name cannot select a version. Native
+imports carry contracts and grants rather than host methods; restored loader
+proposals return the original Target set separately from available implementations.
+Installations verifies both that set and every supplied implementation against
+the original immutable receipt. The `UnavailableTool` implementation is deleted.
+Control admits a planned call against its contract, then waits for an exact owned
+loading hold or refuses a missing new dispatch. Previously dispatched effects
+remain unknown without original recovery evidence; access returning cannot rewrite
+them. Current-name selection, grants and exact implementation checks stay distinct.
+
+Restored binding can overlap a resource acquisition owned by the surrounding
+attachment. It holds original preparation and execution Targets until that owner
+settles, while each verified native preparation becomes usable independently.
+The acquisition owner remains responsible for cancellation/join before final
+capture; the promise does not create another resource lifetime. An exact ready
+implementation bypasses any other holder immediately. Availability warnings now
+derive from Bindings and its transient cache revision, rather than retaining an
+independent stale warning string.
+
+The native witness in `tests/installation-readiness.test.ts` restores the original
+preparation with one real operation still absent, executes its ready branch,
+records the delayed branch without dispatch, performs an independent State write,
+then supplies the exact original implementation and observes one effect. Separate
+controls cover changed/withdrawn identities, ambiguous names, lost acknowledgements,
+retained unknown effects and access returning without reopening. Historical tests
+now assert the retained installation contract and absence of a fake callable.
+
+This removes the implementation-coupled refusal representation; it does not yet
+wire incremental HostComponents publication or remove the overall component
+collection barrier in openAssembly. Model/environment/document reconstruction,
+specific action waits, CPU/native profiling and final combined delivery remain
+required. The earlier packaged artifact does not contain this source stage.
+
+`contracts-serial-1.log` passes all 95 selected checks on the final contract
+implementation with an explicit Node `--test-concurrency=1` and compile cache.
+Both typechecks and architecture pass in `contracts-check-4.log`; the three
+focused final cohorts pass 23, 16 and 57 checks, respectively. The first parallel
+cohort retains five historical assertions expecting refusal implementations and
+one file-level Node SIGSEGV; the assertions now check the retained contracts and
+absence of a callable. Serial success does not establish a native crash repair.
+The initial check invocation also retains a WSL interop/service-start failure;
+using the existing live system interop endpoint starts the same installed workload
+owner without changing its mode or bypassing admission.
+
+## Profiled CPU work and UTF-8 counting
+
+The existing `scripts/reset-profile.ts` runs at `d8cdce62` in an owned Linux
+profile with zero and 100 messages, controlled unused credentials and no inference.
+It preserves the machine identity and exact preparations/selections through Reset.
+CPU samples attribute 234.995 ms of initial opening to `utils/utf8.ts` and
+682.511 ms to `machine/memory/json.ts`. The latter remains the larger measured
+owner; this does not attribute the earlier Windows long task to an SDK import.
+
+At `1a7aa9cd`, UTF-8 size counting uses indexed UTF-16 units without an encoded
+buffer or per-character strings. All 20 UTF-8/document/chunk/storage checks pass,
+including independent TextEncoder/Buffer oracles and malformed surrogate cases.
+`utf8-benchmark-2.log` compares the two implementations in one process, alternating
+order over identical inputs. Median costs per call are 5.902→1.346 ms for one
+million ASCII characters, 8.211→2.046 ms for one million mixed UTF-16 units and
+0.559→0.091 ms for the same retained diagnostic document. This is function-level
+evidence only.
+
+The second full profile does **not** improve: initial opening is 2,811→2,959 ms,
+warm 0-message reopening 1,070→1,391 ms and 100-message reopening 1,034→1,330 ms.
+Its physical reads also differ (711→744), and profiler work is present. These
+observations do not establish an end-to-end benefit or the cause of the regression.
+Both original profiles and `utf8-profile-comparison.json` remain evidence; final
+identical-workload Windows acceptance is still required. The benchmark's first
+attempt retains a wrong generated-file-path failure before executing comparisons.
+
+After importing the development-timing owner from main, `development-time-contracts/`
+records the current coding session's timeline. Its whole-session active wall time
+is 88,027.719 s, measured union 39,404.717 s and unattributed 48,623.002 s; command,
+tool and compaction lanes overlap and cannot be added. Those whole-session values
+are neither this loading goal's elapsed time nor evidence of model inference.
+See `evals/DEVELOPMENT_TIME.md` for coverage and native OTel limits.
+The report has 44.76% measured coverage, three uncertain turns and one malformed
+record. No native model-transport segment is associated with this session;
+36 unassociated segments are retained separately. Unattributed time cannot be
+assigned to inference, reasoning or another cause from this report.
+
+The current installed manifest now identifies independently delivered
+`4504492359491758dce0f73d8d331a24195ae66dd8674dbbd65e3a3e352742bf`.
+Its ACP delivery includes later completed fixes; a future readiness delivery must
+preserve that lineage. The contract and UTF-8 source stages are not yet packaged
+or installed by this task, and no final-app readiness claim is made.
+
+The first combined source with main's activation-refusal and development-timing
+repairs passes both typechecks, architecture and 91 selected lifecycle,
+account/agent/UI and installation checks (`contracts-merged-check-1.log`).
+CPU caller analysis attributes the largest JSON sample groups to document-page
+publication (127.693 ms), hashing (90.245 ms), packed-memory admission (82.439 ms)
+and bundle writing (55.179 ms). `contracts-profile/machine-AxTUSf/json-callers.json`
+retains that attribution; it is a sampling observation, not proof that validation
+may be removed at an external boundary.
+
+The subsequent combined source at `1fd9a3b0` includes main's native macOS,
+shared JavaScript pool and ACP contract/feed repairs. Both typechecks, the
+598-file architecture check and 29 selected pool, preparation and attachment
+lifetime checks pass (`contracts-merged-check-2.log`). Main's later qualification
+reporter change is imported separately; it changes no runtime input. These
+source results still do not qualify a rebuilt or installed desktop. The actual
+HostComponents/openAssembly activation barrier remains required implementation
+work, along with final identical-workload Windows profiling and delivery.

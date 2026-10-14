@@ -7,6 +7,13 @@ qualification steps. Use `npm run dev:time -- --session current` for a session
 report and a standard Perfetto timeline. See [development timing](DEVELOPMENT_TIME.md)
 for historical receipts, native Codex transport capture and accounting limits.
 
+Qualification console output is JSON Lines: phase transitions, child PIDs,
+elapsed times, selection counts and a final summary with `reportPath`. The exact
+selection, logs, source/artifact identities and full errors remain in
+`qualification.json`. Unchanged saves do not repeat progress; terminal summaries
+do not echo the entire document. Use `eval status <directory>` when full current
+state is needed. Error previews are bounded; the original report is unchanged.
+
 Use maintained commands and case files. Keep executable automation in `evals/`
 or `scripts/`; task artifact directories hold results, logs and captured source.
 The [industry review and process decisions](RESEARCH.md) explain the current

@@ -8,6 +8,7 @@ import {snapshot} from '../evals/snapshot.ts'
 import {readSuite, planSuite, selectCases} from '../evals/suite.ts'
 import {qualify} from '../evals/qualification.ts'
 import {alive} from '../evals/nightly/process.ts'
+import {qualificationReporter} from './eval-reporter.ts'
 
 const args = process.argv.slice(2)
 const operation = args.shift(), selected = args.shift()
@@ -49,6 +50,7 @@ if (operation === 'status') {
 } else if (operation === 'plan') {
   console.log(JSON.stringify(await planSuite(process.cwd(), selectCases(await readSuite(process.cwd(), selected), options['--cases']?.split(','))), null, 2))
 } else if (operation === 'qualify' || operation === 'resume') {
+  const reporter = qualificationReporter(value => console.log(JSON.stringify(value)))
   const previous = operation === 'resume' ? JSON.parse(await readFile(join(resolve(selected), 'qualification.json'), 'utf8')) : undefined
   const result = await qualify({root: process.cwd(), suite: previous?.suite ?? selected, signal: controller.signal, hostSecrets: credentials(process.env),
     ...(options['--check'] ? {check: options['--check'] as 'suite' | 'full'} : {}),
@@ -58,8 +60,8 @@ if (operation === 'status') {
     ...(options['--native-source'] ? {nativeSource: options['--native-source']} : {}),
     ...(options['--windows-node'] ? {windowsNode: options['--windows-node']} : {}),
     ...(options['--browser-directory'] ? {browserDirectory: resolve(options['--browser-directory'])} : {}),
-    onProgress: (directory, report) => console.log(JSON.stringify({directory, status: report.status, step: report.steps.at(-1)}))})
-  console.log(JSON.stringify(result, null, 2))
+    onProgress: reporter.progress})
+  reporter.complete(result.directory, result.report)
   process.exitCode = result.report.status === 'pass' ? 0 : 1
 } else if (operation === 'run' || operation === 'suite') {
   const input = options['--input'] ? JSON.parse(await readFile(options['--input'], 'utf8')) : {}

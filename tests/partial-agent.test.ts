@@ -9,7 +9,7 @@ import {ModelCatalog} from '../machine/models/catalog.ts'
 import {buildComposition} from '../native/build.ts'
 import {packageBundle} from '../machine/package.ts'
 import {Agents} from '../machine/agents.ts'
-import type {Binding} from '../machine/control/step.ts'
+import {targetOf, type Binding} from '../machine/control/step.ts'
 import type {ToolResult} from '../machine/control/tool.ts'
 
 test('missing optional operations warn without blocking available work or replaying an earlier uncertain effect', async t => {
@@ -41,6 +41,7 @@ test('missing optional operations warn without blocking available work or replay
   assert.deepEqual(restored.selections, [selected])
   assert.equal(restored.installations[0]!.available, true)
   assert.match(restored.installations[0]!.reason!, /Work may be incomplete.*optional/)
+  assert.equal(restored.hasTarget(targetOf(absent)), false, 'Restoration retains descriptions without installing a fake Tool')
   const agents = new Agents(restored, {limits: {calls: 4, steps: 12, concurrency: 1, timeout: 10000}}, new SystemClock())
   assert.equal(agents.list()[0]!.available, true)
   assert.match(agents.list()[0]!.reason!, /optional/)
@@ -52,6 +53,15 @@ test('missing optional operations warn without blocking available work or replay
   const refused = await restored.invoke(preparation, 'agent', 'optional', limits())
   assert.match(JSON.stringify(await restored.run(refused)), /resource_unavailable/)
   assert.equal(effects, 1, 'The new attempt is refused before any external dispatch')
+  restored.supply([{...absent, tool: {...absent.tool, execute: async () => {
+    effects++; return {isError: false, content: 'Explicit new work after original access returned'}
+  }}}])
+  assert.equal(restored.installations[0]!.reason, undefined, 'Late availability is derived from Bindings without reopening or rewriting the preparation')
+  const fresh = await restored.invoke(preparation, 'agent', 'optional', limits())
+  assert.deepEqual(await restored.run(fresh), {status: 'completed', content: 'Explicit new work after original access returned'})
+  assert.equal(effects, 2)
+  assert.ok(restored.inspect(interrupted).calls.some(call => call.target?.id === 'optional' && call.outcome?.status === 'unknown'),
+    'Returning access never rewrites an earlier uncertain effect')
   const after = await restored.export()
   await restored.close()
   const returned = await compose(new MemoryStore(), [ready, absent], 1, {load, bundle: after})
@@ -59,5 +69,5 @@ test('missing optional operations warn without blocking available work or replay
   assert.equal(returned.installations[0]!.available, true)
   assert.equal(returned.installations[0]!.reason, undefined)
   assert.deepEqual(await returned.outcome(returned.inspect(working).outcome!), {status: 'completed', content: 'available result'})
-  assert.equal(effects, 1)
+  assert.equal(effects, 2)
 })

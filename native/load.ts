@@ -18,6 +18,7 @@ import {isObject} from '../utils/object.ts'
 import {sessionConnections} from './session.ts'
 import {compare} from '../utils/string.ts'
 import {callablePresentation} from '../machine/control/callable-presentation.ts'
+import type {Target} from '../machine/control/call.ts'
 
 // One preparation selects external dependencies across its complete import
 // closure. Names remain authored names; authority always names actual bindings.
@@ -55,14 +56,14 @@ export function compositionLoader(management: ContextManagement, catalog: ModelC
   const current = typeof ceiling === 'function' ? ceiling : () => ceiling
   management = contextManagement(management)
   const snapshot = new Map(environment)
-  const load = async (...[read, root, permissions, resources, _expected, captures, connections]: Parameters<CompositionLoader>): Promise<BoundComposition> => {
+  const load = async (...[read, root, permissions, resources, expected, captures, connections]: Parameters<CompositionLoader>): Promise<BoundComposition> => {
     const granted = Object.freeze([...current()])
     if (new Set(permissions).size !== permissions.length) throw new Error('Duplicate installation permissions')
     const denied = permissions.find(id => !granted.includes(id))
     if (denied !== undefined) throw new UnavailableBinding(`Installation permission exceeds the machine grant: ${denied}`)
     const modelIds = new Set(catalog.bindings.map(binding => binding.id))
     const tools = resources.filter(binding => 'tool' in binding && !modelIds.has(binding.id) && granted.includes(binding.id))
-    return loadComposition(management, read, root, catalog, tools, permissions, code, true, snapshot, captures, connections)
+    return loadComposition(management, read, root, catalog, tools, permissions, code, true, snapshot, captures, connections, expected)
   }
   load.describe = (...[read, root]: Parameters<NonNullable<CompositionLoader['describe']>>) => {
     const {entry, resources, interfaces} = readCompositionDefinition(read(root))
@@ -136,7 +137,7 @@ export function compositionLoader(management: ContextManagement, catalog: ModelC
 // binds under this receiver's grants; a diamond shares one effective binding.
 export function loadComposition(management: ContextManagement, read: (ref: string) => Json, root: string, catalog: ModelCatalog,
   tools: readonly Binding[], permissions: readonly string[], code?: CodeRuntime, scoped = true,
-  environment: ReadonlyMap<string, string> = new Map(), captures: ReadonlyMap<string, Json> = new Map(), connections?: InstallationConnections): BoundComposition {
+  environment: ReadonlyMap<string, string> = new Map(), captures: ReadonlyMap<string, Json> = new Map(), connections?: InstallationConnections, retainedTargets: readonly Target[] = []): BoundComposition {
   type Loaded = BoundComposition & Readonly<{ interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string>; content: Content }>
   const loaded = new Map<string, Loaded>(), active = new Set<string>()
   const capturedValues = new Map<string, Json>(), values = new Map<string, Json>()
@@ -152,6 +153,7 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
       if (!permissions.includes(id)) throw new UnavailableBinding(`Composition requirement is not granted: ${id}`)
     }
     const imports = new Map<string, ImportedBinding>(), dependencies = new Map<string, Binding>()
+    const dependencyTargets = new Map<string, Target>()
     const interfaces = new Map<string, readonly Dependency[]>()
     const libraries = new Map((source.definition.imports ?? []).flatMap(item => 'composition' in item
       ? [[item.composition.$ref, load(item.composition.$ref, true)] as const] : []))
@@ -195,10 +197,10 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
     if (roots.length > 1) values.set(contentRoot, roots)
     const reader = new Content(id => values.has(id) ? values.get(id)! : read(id), contentRoot)
     const readers = new Set([reader.binding.id])
-    imports.set('load', { binding: reader.binding, permissions: [] })
+    imports.set('load', {target: targetOf(reader.binding), permissions: []})
     if (source.definition.resources) {
       const binding = new ContentResourceReader(read, source.definition.resources).binding()
-      imports.set('read_resource', { binding, permissions: [] })
+      imports.set('read_resource', {target: targetOf(binding), permissions: []})
       dependencies.set(binding.id, binding)
     }
     for (const item of source.definition.imports ?? []) {
@@ -211,45 +213,49 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
       if (isRoutine(definition)) {
         const entry = dependency.exports.find(entry => entry.name === item.export)!
         const binding = dependency.bindings.find(binding => binding.id === entry.target)!
-        imports.set(item.name, { binding, permissions: entry.permissions, source: definition })
+        imports.set(item.name, {target: targetOf(binding), permissions: entry.permissions, source: definition})
       }
       for (const [ref, tools] of dependency.interfaces) {
         const named = tools.map(tool => {
-          const binding = dependency.bindings.find(binding => binding.id === tool.target.id)!
-          let name = [...imports].find(([, entry]) => address(targetOf(entry.binding)) === address(tool.target))?.[0]
+          const target = dependency.targets!.find(target => target.id === tool.target.id)!
+          let name = [...imports].find(([, entry]) => address(entry.target) === address(tool.target))?.[0]
             ?? tool.name ?? contentToolName(tool.target)
-          if (imports.has(name) && imports.get(name)!.binding.id !== binding.id) name = `${item.name}_${name}`
-          if (imports.has(name) && imports.get(name)!.binding.id !== binding.id) throw new Error('Conflicting imported content binding')
-          imports.set(name, { binding, permissions: tool.permissions })
+          if (imports.has(name) && imports.get(name)!.target.id !== target.id) name = `${item.name}_${name}`
+          if (imports.has(name) && imports.get(name)!.target.id !== target.id) throw new Error('Conflicting imported content binding')
+          imports.set(name, {target, permissions: tool.permissions})
           return {...tool, name}
         })
         if (interfaces.has(ref) && address(interfaces.get(ref)) !== address(named)) throw new Error('Ambiguous imported content interface')
         interfaces.set(ref, named)
       }
       for (const binding of dependency.bindings) dependencies.set(binding.id, binding)
+      for (const target of dependency.targets!) dependencyTargets.set(target.id, target)
     }
     const names = source.routines.map(routine => routine.definition.name)
     const granted = [...new Set([...permissions, ...(scoped ? names : []),
-      ...[...imports.values()].flatMap(item => [item.binding.id, ...item.permissions])])]
+      ...[...imports.values()].flatMap(item => [item.target.id, ...item.permissions])])]
     const retained = [...captures.values()].filter(value => isObject(value) && value.implementation === 'routine-v1' && value.content === reader.root)
     if (retained.length > 1) throw new UnavailableBinding('Ambiguous retained native construction')
     const ownConnections = selected && Object.fromEntries(source.definition.requirements.filter(name => Object.hasOwn(selected, name)).map(name => [name, selected[name]!]))
-    const { routines, bindings: nativeBindings, interfaces: boundInterfaces, readers: boundReaders, capture, dependencies: requiredBindings } = composeRoutines(management, source.routines, catalog, tools,
+    const { routines, bindings: nativeBindings, interfaces: boundInterfaces, readers: boundReaders, capture, dependencies: requiredBindings, targets: requiredTargets } = composeRoutines(management, source.routines, catalog, tools,
       granted, new Map(), scoped, imports, code, {reader, sources: source.sources, interfaces, readers}, environment, retained[0],
-      ownConnections && Object.keys(ownConnections).length ? ownConnections : undefined)
+      ownConnections && Object.keys(ownConnections).length ? ownConnections : undefined, retainedTargets)
     const used = new Set(routines.flatMap(routine => routine.permissions))
     // Grants describe authority. Only authored dependencies pin external versions.
     const bindings = [...requiredBindings, ...dependencies.values(), ...nativeBindings]
-    if (used.has(reader.binding.id)) bindings.push(reader.binding)
+    const targets = new Map([...requiredTargets, ...dependencyTargets.values(), ...bindings.map(targetOf)].map(target => [target.id, target]))
+    if (used.has(reader.binding.id)) {bindings.push(reader.binding); targets.set(reader.binding.id, targetOf(reader.binding))}
     for (const selected of boundInterfaces.values()) for (const dependency of selected) {
       if (bindings.some(binding => binding.id === dependency.target.id)) continue
-      const binding = [...tools, reader.binding, ...[...imports.values()].map(item => item.binding)].find(binding => binding.id === dependency.target.id)
-      if (!binding) throw new UnavailableBinding('Content interface has no bound implementation')
-      bindings.push(binding)
+      const binding = [...tools, reader.binding, ...dependencies.values()].find(binding => binding.id === dependency.target.id)
+      if (binding) bindings.push(binding)
+      else if (!retainedTargets.some(target => address(target) === address(dependency.target)))
+        throw new UnavailableBinding('Content interface has no accepted Target')
+      targets.set(dependency.target.id, dependency.target)
     }
     const exposed = new Set([source.definition.entry, ...source.exports.map(definition => definition.definition.name)])
     capturedValues.set(address(capture), capture)
-    const result = {content: reader, interfaces: boundInterfaces, readers: boundReaders, bindings: [...new Map(bindings.map(binding => [binding.id, binding])).values()], exports: routines.filter(routine => exposed.has(targetOf(routine.binding).definition.name)).map(routine => ({
+    const result = {content: reader, interfaces: boundInterfaces, readers: boundReaders, targets: [...targets.values()], bindings: [...new Map(bindings.map(binding => [binding.id, binding])).values()], exports: routines.filter(routine => exposed.has(targetOf(routine.binding).definition.name)).map(routine => ({
       name: targetOf(routine.binding).definition.name, target: routine.binding.id, permissions: routine.permissions,
       ...(source.routines.some(item => item.definition.name === targetOf(routine.binding).definition.name && 'conversation' in item && item.conversation)
         ? { conversation: true as const } : {}),
