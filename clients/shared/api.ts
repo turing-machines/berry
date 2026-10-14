@@ -51,6 +51,9 @@ export class TransportError extends Error {
 }
 
 const transportChanged = Symbol('Hosted transport credential changed')
+type Snapshot = {value: unknown; bytes: number}
+type WatchUse = {queue: Snapshot[]; bytes: number; failure?: {cause: unknown}; wake(): void}
+type Watched = {uses: Set<WatchUse>; last?: Snapshot; failed: boolean}
 
 export class Api {
   readonly log: Logger
@@ -62,6 +65,10 @@ export class Api {
   readonly #fetch: typeof fetch
   readonly #poll: boolean
   readonly #streams = new Set<AbortController>()
+  readonly #watched = new Map<string, Watched>()
+  #watchRevision = 0
+  #watchStop: AbortController | undefined
+  #watchTask: Promise<void> | undefined
 
   constructor(connection: Connection, request: typeof fetch, observation: 'stream' | 'poll' = 'stream', log = Logger.silent()) {
     this.log = log.scope('client-http')
@@ -354,8 +361,7 @@ export class Api {
     if (this.#poll) {
       for (;;) {yield await this.info(signal); await pause(signal, 1000)}
     }
-    for await (const event of this.#events(() => '/machine/events', signal, 'Machine observation is unavailable'))
-      yield readMachineInfo(parse(event.data))
+    for await (const value of this.#watch('machine', signal)) yield readMachineInfo(value)
   }
 
   async info(signal: AbortSignal): Promise<MachineInfo> {
@@ -408,11 +414,100 @@ export class Api {
       }
     }
     try {
+      if (!transient) {
+        if (!/^[a-z][a-z0-9-]{0,63}$/.test(name)) throw new Error('Invalid observation resource')
+        yield* this.#watch('resources/' + name, signal)
+        return
+      }
       for await (const event of this.#events(() => `/resources/${encodeURIComponent(name)}/events`, signal, 'Resource stream is unavailable'))
         yield parse(event.data)
     } catch (error) {
       if (!signal.aborted) this.log.emit('warn', 'observation.failed', {...logError(error), route: 'resources', outcome: 'failed'})
       throw error
+    }
+  }
+
+  // Read projections share one connection per Api authority. Exact transient
+  // streams and durable Port cursors keep their existing independent owners.
+  async *#watch(topic: string, signal: AbortSignal): AsyncGenerator<unknown> {
+    signal.throwIfAborted()
+    let row = this.#watched.get(topic)
+    const created = !row || row.failed
+    if (created) {
+      if (!row && this.#watched.size >= 64) throw new Error('Observation topic limit exceeded')
+      row = {uses: new Set(), failed: false}; this.#watched.set(topic, row)
+    }
+    const held = row!, changed = {value: Promise.withResolvers<void>()}
+    const use: WatchUse = {queue: held.last ? [held.last] : [], bytes: held.last?.bytes ?? 0,
+      wake: () => {const previous = changed.value; changed.value = Promise.withResolvers<void>(); previous.resolve()}}
+    held.uses.add(use); signal.addEventListener('abort', use.wake)
+    if (created) this.#changeWatch()
+    try {
+      for (;;) {
+        signal.throwIfAborted()
+        if (use.failure) throw use.failure.cause
+        const value = use.queue.shift()
+        if (value) {use.bytes -= value.bytes; yield value.value}
+        else await changed.value.promise
+      }
+    } finally {
+      signal.removeEventListener('abort', use.wake); held.uses.delete(use)
+      if (!held.uses.size && this.#watched.get(topic) === held) {this.#watched.delete(topic); this.#changeWatch()}
+    }
+  }
+
+  #changeWatch(): void {
+    this.#watchRevision++; this.#watchStop?.abort()
+    if (this.#watchTask || !this.#watched.size) return
+    const task = Promise.resolve().then(() => this.#runWatch()).finally(() => {
+      if (this.#watchTask !== task) return
+      this.#watchTask = undefined
+      if ([...this.#watched.values()].some(row => !row.failed)) this.#changeWatch()
+    })
+    this.#watchTask = task
+    void task.catch(() => {})
+  }
+
+  async #runWatch(): Promise<void> {
+    while (this.#watched.size) {
+      const selected = new Map([...this.#watched].filter(([, row]) => !row.failed))
+      if (!selected.size) return
+      const revision = this.#watchRevision, stop = new AbortController()
+      this.#watchStop = stop
+      try {
+        const query = new URLSearchParams({topics: [...selected.keys()].sort().join(',')})
+        for await (const event of this.#events(() => '/observations?' + query, stop.signal, 'Machine observation is unavailable')) {
+          const failed = event.event?.startsWith('unavailable/') === true
+          const topic = failed ? event.event!.slice(12) : event.event
+          const row = topic === undefined ? undefined : selected.get(topic)
+          if (!row) throw new Error('Observation belongs to another topic')
+          if (failed) {
+            row.failed = true
+            for (const use of row.uses) {use.failure = {cause: new Error('Observation resource is unavailable')}; use.wake()}
+            continue
+          }
+          const snapshot = {value: parse(event.data), bytes: utf8Length(event.data)}
+          row.last = snapshot
+          for (const use of row.uses) {
+            if (use.failure) continue
+            if (use.bytes + snapshot.bytes > 2_097_152) {
+              use.failure = {cause: new Error('Observation reader exceeded its pending byte allowance')}
+              use.queue.length = 0; use.bytes = 0
+            }
+            else {use.queue.push(snapshot); use.bytes += snapshot.bytes}
+            use.wake()
+          }
+        }
+        if (revision === this.#watchRevision) throw new Error('Machine observation ended')
+      } catch (cause) {
+        if (!stop.signal.aborted) {
+          for (const row of selected.values()) {
+            row.failed = true
+            for (const use of row.uses) {use.failure = {cause}; use.wake()}
+          }
+          return
+        }
+      } finally {if (this.#watchStop === stop) this.#watchStop = undefined}
     }
   }
 

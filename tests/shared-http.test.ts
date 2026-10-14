@@ -11,6 +11,10 @@ import {Bindings} from '../machine/control/bindings.ts'
 import {Control} from '../machine/control/control.ts'
 import {hostAgentMachine} from './fixtures/host-agent.ts'
 import {ask, configuration} from './fixtures/server-bindings.ts'
+import {compose} from '../composition/compose.ts'
+import {Api} from '../clients/shared/api.ts'
+import type {HostChannel} from '../server/channel.ts'
+import {setTimeout as delay} from 'node:timers/promises'
 
 test('listener bind failure and close during opening retain exact socket ownership', {timeout: 5000}, async t => {
   const first = new Listener(async (_request, response) => {response.end('original')})
@@ -25,6 +29,66 @@ test('listener bind failure and close during opening retain exact socket ownersh
   await Promise.all([bound, stopped])
   await opening.closed
   await assert.rejects(fetch(await bound, {signal: AbortSignal.timeout(1000)}))
+})
+
+test('one authority shares metadata streams and releases only removed interests', {timeout: 10000}, async t => {
+  const opened: string[] = [], closed: string[] = [], requests: string[] = []
+  const channels: HostChannel[] = ['alpha', 'beta'].map(name => ({name,
+    read: async () => ({name}), send: async () => ({}),
+    async *subscribe(signal) {
+      opened.push(name)
+      try {yield {name}; await delay(60000, undefined, {signal})} finally {closed.push(name)}
+    },
+  }))
+  const machine = await compose(new MemoryStore(), [], 1), token = 'controlled-metadata-owner'.repeat(2)
+  const host = new Host(machine, {token, limits: {calls: 2, steps: 4, concurrency: 1, timeout: 5000}}, new SystemClock(), channels)
+  t.after(() => host.close())
+  const url = await host.listen(), api = new Api({url, token}, async (url, init) => {requests.push(String(url)); return fetch(url, init)})
+  const controls = Array.from({length: 4}, () => new AbortController())
+  t.after(() => {for (const control of controls) control.abort()})
+  const readers = [api.observeInfo(controls[0]!.signal), api.observe('alpha', controls[1]!.signal),
+    api.observe('alpha', controls[2]!.signal), api.observe('beta', controls[3]!.signal)]
+  const first = await Promise.all(readers.map(reader => reader.next()))
+  assert.equal((first[0]!.value as {machineId: string}).machineId, machine.id)
+  assert.deepEqual(first.slice(1).map(value => value.value), [{name: 'alpha'}, {name: 'alpha'}, {name: 'beta'}])
+  assert.equal(requests.length, 1); assert.deepEqual(opened.sort(), ['alpha', 'beta'])
+  controls[1]!.abort(); await readers[1]!.return(undefined)
+  assert.equal(requests.length, 1, 'Another reader retains the same source and connection')
+  controls[2]!.abort(); await readers[2]!.return(undefined)
+  assert.deepEqual((await readers[3]!.next()).value, {name: 'beta'})
+  assert.equal(requests.length, 2)
+  assert.ok(closed.includes('alpha'))
+  const foreign = new Api({url, token: 'foreign-metadata-owner'.repeat(2)}, fetch)
+  await assert.rejects(foreign.observe('beta', AbortSignal.timeout(1000)).next())
+  assert.equal((await api.info(AbortSignal.timeout(1000))).machineId, machine.id)
+  for (const query of ['topics=machine,machine', 'topics=machine&after=0']) {
+    const response = await fetch(url + '/observations?' + query, {headers: {authorization: 'Bearer ' + token}})
+    assert.ok([400, 404].includes(response.status))
+  }
+  await assert.rejects(api.observe('missing', AbortSignal.timeout(1000)).next(), /unavailable/)
+  assert.deepEqual((await readers[3]!.next()).value, {name: 'beta'})
+  controls[0]!.abort(); controls[3]!.abort()
+  await Promise.all([readers[0]!.return(undefined), readers[3]!.return(undefined)])
+})
+
+test('cold observation joins a restoring resource while already readable topics remain available', {timeout: 10000}, async t => {
+  const initialized = Promise.withResolvers<void>(), channels: HostChannel[] = []
+  const machine = await compose(new MemoryStore(), [], 1), token = 'controlled-cold-owner'.repeat(2)
+  const host = new Host(machine, {token, limits: {calls: 2, steps: 4, concurrency: 1, timeout: 5000}}, new SystemClock(),
+    () => channels, undefined, undefined, undefined, undefined, initialized.promise)
+  const stop = new AbortController()
+  t.after(async () => {stop.abort(); initialized.resolve(); await host.close()})
+  const api = new Api({url: await host.listen(), token}, fetch)
+  const info = api.observeInfo(stop.signal), resource = api.observe('restoring', stop.signal)
+  let received = false
+  const pending = resource.next().then(value => {received = true; return value})
+  assert.equal((await info.next()).value!.machineId, machine.id)
+  assert.equal(received, false, 'A missing resource is pending until its original initialization completes')
+  channels.push({name: 'restoring', read: async () => ({restored: true}), send: async () => ({}),
+    async *subscribe(signal) {yield {restored: true}; await delay(60000, undefined, {signal})}})
+  initialized.resolve()
+  assert.deepEqual((await pending).value, {restored: true})
+  stop.abort(); await Promise.all([info.return(undefined), resource.return(undefined)])
 })
 
 test('shared HTTP retains per-machine authority, callbacks and independent streaming shutdown', {timeout: 10000}, async t => {

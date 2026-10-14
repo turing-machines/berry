@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
+import {setTimeout as delay} from 'node:timers/promises'
 import {join} from 'node:path'
 import type {DesktopSession} from '../windows/session.ts'
 import {FileStore} from '../../adapters/stores/file.ts'
@@ -15,7 +16,7 @@ function accountEvidence(value: Account) {
   // evidence projection so it is not mistaken for a credential to redact.
   return {...observation, secretReference: secret}
 }
-export default async function run(session: DesktopSession, input: {origin: string}) {
+export default async function run(session: DesktopSession, input: {origin: string; hosted?: boolean}) {
   const {expect} = session
   let stage = 'initial account'
   const actions: string[] = []
@@ -117,7 +118,57 @@ export default async function run(session: DesktopSession, input: {origin: strin
   await session.api.resource('account', session.signal, {action: 'refresh'})
   assert.deepEqual((await read()).quotas, charged.quotas)
   await expect(session.page.getByText(/Development supplier received:/).last()).toBeVisible()
-  await session.evidence.json('result', {signup: true, verification: true, signIn: true, modelReply: true, quotaCharged: true, retained: true})
+  if (input.hosted) {
+    stage = 'hosted entry'
+    page = session.page
+    for (const path of ['/__dev/status', '/api/account']) {
+      const refused = await fetch(input.origin + path, {headers: {origin: new URL(page.url()).origin, 'sec-fetch-site': 'cross-site'}, signal: session.signal})
+      assert.equal(refused.status, 403, path)
+    }
+    await page.getByRole('button', {name: 'Account menu', exact: true}).click()
+    await page.getByRole('button', {name: 'Manage account', exact: true}).click()
+    await page.getByRole('button', {name: 'Developer settings', exact: true}).click()
+    await page.getByRole('button', {name: 'Manage machines', exact: true}).click()
+    await page.getByRole('button', {name: 'Create hosted machine', exact: true}).click()
+    const openHosted = page.getByRole('button', {name: 'Open machine', exact: true}), placementDeadline = Date.now() + 60000
+    while (!await openHosted.isVisible() || !await openHosted.isEnabled()) {
+      assert.ok(Date.now() < placementDeadline, 'Hosted placement did not become ready')
+      await page.getByRole('button', {name: 'Refresh machines', exact: true}).click()
+      await delay(500, undefined, {signal: session.signal})
+    }
+    await openHosted.click()
+    await page.getByRole('button', {name: 'Continue with Email', exact: true}).click()
+    await page.getByRole('textbox', {name: 'Email', exact: true}).fill(email)
+    await page.getByLabel('Password', {exact: true}).fill(password)
+    await page.getByRole('button', {name: 'Sign in', exact: true}).click()
+    await page.getByRole('button', {name: 'Home', exact: true}).click()
+    const composer = page.getByRole('textbox', {name: 'Message', exact: true})
+    await expect(composer).toBeEditable({timeout: 60000})
+    const idleDeadline = Date.now() + 15000
+    const sleeping = await session.wait(async () => {
+      assert.ok(Date.now() < idleDeadline, 'The open desktop kept the idle hosted kernel resident')
+      return (await (await fetch(input.origin + '/__dev/status', {signal: session.signal})).json()).hosting.residency
+    },
+      value => value.machines === 1 && value.resident === 0)
+    await session.evidence.json('hosted-before-idle', sleeping)
+    stage = 'hosted account after idle'
+    const stableUntil = Date.now() + 10000
+    while (Date.now() < stableUntil) {
+      await delay(500, undefined, {signal: session.signal})
+      const status = await (await fetch(input.origin + '/__dev/status', {signal: session.signal})).json()
+      assert.equal(status.hosting.residency.resident, 0, 'An unchanged open workspace must not wake its kernel')
+    }
+    await delay(65000, undefined, {signal: session.signal})
+    await session.wait(async () => (await (await fetch(input.origin + '/__dev/status', {signal: session.signal})).json()).hosting.residency,
+      value => value.resident === 0)
+    await session.evidence.json('hosted-after-idle', await (await fetch(input.origin + '/__dev/status', {signal: session.signal})).json())
+    await expect(composer).toBeEditable()
+    await composer.fill('Continue after the hosted machine slept.')
+    await page.getByRole('button', {name: 'Send', exact: true}).click()
+    await expect(page.getByText(/Development supplier received/).last()).toBeVisible({timeout: 60000})
+  }
+  await session.evidence.json('result', {signup: true, verification: true, signIn: true, modelReply: true, quotaCharged: true, retained: true,
+    ...(input.hosted ? {hostedIdle: true} : {})})
   await session.evidence.json('account-actions', actions)
   } catch (error) {throw new Error(`Local Cloud ${stage} (${actions.join(',')}): ${error instanceof Error ? error.message : String(error)}`)}
 }

@@ -11,6 +11,7 @@ export type Snapshot = Readonly<{
   status: 'connecting' | 'connected' | 'offline' | 'closed'
   machineId?: string | undefined
   generation?: number
+  revision?: number | undefined
   resettable?: boolean
   resetting?: boolean
   resetPhase?: string | undefined
@@ -139,7 +140,7 @@ export class Client extends ObservableState<Snapshot> {
       if (!agent) {
         await this.#detach()
         this.#selected = undefined
-        this.publish({status: 'connected', machineId: info.machineId, generation: info.generation,
+        this.publish({status: 'connected', machineId: info.machineId, generation: info.generation, revision: info.revision,
           resettable: info.resettable, resources: info.resources ?? [], entry: info.entry, home: info.home,
           agents: info.agents, pending: info.pending ?? [], instances, instanceId: undefined, agentId: undefined, executionId: undefined,
           execution: undefined, selecting: false})
@@ -171,7 +172,7 @@ export class Client extends ObservableState<Snapshot> {
       lifetime.signal.throwIfAborted()
       if (!reuse) await this.#detach()
       lifetime.signal.throwIfAborted()
-      this.publish({machineId: info.machineId, generation: info.generation, resettable: info.resettable,
+      this.publish({machineId: info.machineId, generation: info.generation, revision: info.revision, resettable: info.resettable,
         resources: info.resources ?? [], entry: info.entry, home: info.home, agents: info.agents, pending: info.pending ?? [], instances,
         instanceId: instance?.id, agentId: agent.id, executionId: id, execution: undefined,work:this.#work?instance:undefined})
       if (agent.conversation) {
@@ -313,7 +314,7 @@ export class Client extends ObservableState<Snapshot> {
         await this.connect()
         return
       }
-      this.publish({agents: info.agents, pending: info.pending ?? [], instances, entry: info.entry, home: info.home, resources: info.resources ?? []})
+      this.publish({revision: info.revision, agents: info.agents, pending: info.pending ?? [], instances, entry: info.entry, home: info.home, resources: info.resources ?? []})
       const selected = this.#work ? await this.#api.workspace(this.#work,signal) : instances.find(item => item.id === this.state.instanceId)
       signal.throwIfAborted()
       if(this.#work)this.publish({work:selected})

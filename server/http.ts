@@ -18,6 +18,7 @@ import {serviceRoute, serveService} from './service-proxy.ts'
 import {Listener} from './listener.ts'
 import {checkBearer, checkOrigin, authorizationCallback} from './admission.ts'
 import {isObject} from '../utils/object.ts'
+import {watch} from './watch.ts'
 
 export type RequestContext = Readonly<{port: number; path: string; observed?: () => void}>
 
@@ -172,6 +173,13 @@ export class Server {
     finally {signal.removeEventListener('abort', abort)}
   }
 
+  async *#observeResource(name: string, signal: AbortSignal): AsyncIterable<unknown> {
+    if (!this.#resources.has(name)) {await this.#prepare(signal); this.#readResources()}
+    const channel = this.#resources.get(name)
+    if (!channel) throw new HTTPError(404, 'Observation resource is unavailable')
+    yield* channel.subscribe(signal)
+  }
+
   // A trusted listener supplies its bound port and the selected machine-relative
   // path. Headers, body and authorization remain the original client request.
   async handle(request: IncomingMessage, response: ServerResponse, context: RequestContext): Promise<void> {
@@ -257,8 +265,9 @@ export class Server {
       const isHistoryRead = ['instances','executions'].includes(resource!) && id && action === 'history' && request.method === 'GET'
       const isCallRead = ['executions', 'instances'].includes(resource!) && id && action === 'calls' && request.method === 'GET'
       const isExport = resource === 'bundles' && path.length <= 2 && request.method === 'GET'
-      if ([...url.searchParams.keys()].some(key => !(isPortRead || isInstanceRead || isHistoryRead || isCallRead || isExport)
-        || !(isExport ? ['bytes', 'values'] : isHistoryRead ? ['before', 'after', 'around', 'limit', 'pending'] : isCallRead ? ['after', 'limit', 'details'] : ['after', 'limit']).includes(key) || url.searchParams.getAll(key).length !== 1)) {
+      const isWatch = resource === 'observations' && path.length === 1 && request.method === 'GET'
+      if ([...url.searchParams.keys()].some(key => !(isPortRead || isInstanceRead || isHistoryRead || isCallRead || isExport || isWatch)
+        || !(isWatch ? ['topics'] : isExport ? ['bytes', 'values'] : isHistoryRead ? ['before', 'after', 'around', 'limit', 'pending'] : isCallRead ? ['after', 'limit', 'details'] : ['after', 'limit']).includes(key) || url.searchParams.getAll(key).length !== 1)) {
         throw new HTTPError(400, 'Unexpected query parameters')
       }
       // Prepared openings wait for their own preparation through Machine/Agents.
@@ -272,7 +281,30 @@ export class Server {
         && !(resource === 'bundles' && path.length === 1)
         && !['cancel', 'interrupt'].includes(action ?? '') && !(resource === 'machine' && id === 'stop'))
         await this.#prepare(lifetime.signal)
-      if (resource === 'machine' && path.length === 1 && request.method === 'GET') {
+      if (isWatch) {
+        const topics = (url.searchParams.get('topics') ?? '').split(',')
+        if (!topics.length || topics.length > 64 || new Set(topics).size !== topics.length
+          || topics.some(topic => topic !== 'machine' && !/^resources\/[a-z][a-z0-9-]{0,63}$/.test(topic))
+          || request.headers['last-event-id']) throw new HTTPError(400, 'Use bounded unique observation topics without a replay cursor')
+        const sources = new Map<string, (signal: AbortSignal) => AsyncIterable<unknown>>()
+        for (const topic of topics) {
+          if (topic === 'machine') sources.set(topic, signal => this.#observeInfo(signal))
+          else sources.set(topic, signal => this.#observeResource(topic.slice(10), signal))
+        }
+        clearTimeout(timeout); timeout = undefined
+        response.writeHead(200, {'content-type': 'text/event-stream; charset=utf-8'})
+        const initial = new Set(topics)
+        for await (const item of watch(sources, lifetime.signal)) {
+          const {name} = item, failed = 'failure' in item
+          if (failed) this.#log.emit('warn', 'http.observation-failed', {...logError(item.failure), route: 'observations'})
+          const data = `event: ${failed ? 'unavailable/' : ''}${name}\ndata: ${failed ? 'null' : JSON.stringify(item.value)}\n\n`
+          if (Buffer.byteLength(data) > 2_097_152) throw new Error('Observation exceeds 2 MiB')
+          if (!response.write(data)) await once(response, 'drain', {signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(10000)])})
+          initial.delete(name)
+          if (!initial.size) observation()
+        }
+        response.end()
+      } else if (resource === 'machine' && path.length === 1 && request.method === 'GET') {
         json(this.#info())
       } else if (resource === 'machine' && id === 'events' && path.length === 2 && request.method === 'GET') {
         if (request.headers['last-event-id']) throw new HTTPError(400, 'Machine observations have no replay cursor')

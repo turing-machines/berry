@@ -16,7 +16,7 @@ export interface LogSink { write(record: LogRecord): void }
 // Only fixed public endpoint categories cross the diagnostic boundary.
 export function logRoute(path: string): string {
   const resource = path.split(/[/?]/, 3)[1]
-  return ['machine', 'targets', 'files', 'resources', 'agents', 'instances', 'executions', 'bundles', 'values', 'ports',
+  return ['machine', 'observations', 'targets', 'files', 'resources', 'agents', 'instances', 'executions', 'bundles', 'values', 'ports',
     'reset', 'calls', 'preparations', 'installations', 'account-signin'].includes(resource ?? '') ? resource! : 'unknown'
 }
 

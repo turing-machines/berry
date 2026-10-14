@@ -37,7 +37,7 @@ export function useAccount(api: Api | undefined, enabled: boolean) {
     return () => clearTimeout(timer)
   }, [value?.access?.until])
   useEffect(() => {
-    if (!api || !enabled || !observation.connected || value?.phase !== 'saved') {
+    if (!api || !enabled || !observation.connected || !value || !['saved', 'connected'].includes(value.phase)) {
       savedRefresh.current = undefined
       return
     }
@@ -48,8 +48,13 @@ export function useAccount(api: Api | undefined, enabled: boolean) {
     const until = value.access?.until
     if (!until || until <= Date.now() || working || value.busy || operation.current?.api === api
       || savedRefresh.current?.api === api && savedRefresh.current.until === until) return
-    savedRefresh.current = {api, until}
-    void act({action: 'refresh'})
+    const refresh = () => {
+      savedRefresh.current = {api, until}
+      void act({action: value.phase === 'saved' ? 'refresh' : 'session'})
+    }
+    if (value.phase === 'saved') {refresh(); return}
+    const timer = setTimeout(refresh, Math.max(0, until - Date.now() - 15000))
+    return () => clearTimeout(timer)
   }, [api, enabled, observation.connected, value?.phase, value?.busy, value?.access?.until, working, act])
   useBillingRefresh(value, enabled && observation.connected, act, billingRefresh)
   return {...observation, scope: 'machine' as const, act, error: error || observation.error, working, signingOut,

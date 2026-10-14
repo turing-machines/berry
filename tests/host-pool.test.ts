@@ -14,7 +14,6 @@ import {fileURLToPath} from 'node:url'
 import type {HostAnnouncement} from '../composition/run-host.ts'
 import {Host} from '../composition/host.ts'
 import {ResidentHosts} from '../composition/resident-hosts.ts'
-import {journalLayout} from '../adapters/stores/layout.ts'
 import {request as rawRequest} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {readEvents} from '../adapters/http/events.ts'
@@ -804,24 +803,15 @@ test('a blocked automatic transition cannot hold the due work of an independent 
   const workers = groupProcesses(t, (message, worker) => {if (message.kind === 'open') memberships.set(message.id, worker)})
   const f = await fixture(t, {workers: 2, idleMs: 1000})
   assert.ok(f.pool instanceof HostPool)
-  const layout = journalLayout(f.root, 2), first = await f.configuration('independent-first')
-  let second = await f.configuration('independent-second')
-  for (let i = 0; layout(first.components.state).shard % 2 === layout(second.components.state).shard % 2; i++) {
-    assert.ok(i < 100, 'The fixture must select distinct storage groups')
-    second = await f.configuration('independent-second-' + i)
-  }
-  let third = await f.configuration('same-group')
-  for (let i = 0; layout(first.components.state).shard % 2 !== layout(third.components.state).shard % 2; i++) {
-    assert.ok(i < 100, 'The third fixture must share the first storage group')
-    third = await f.configuration('same-group-' + i)
-  }
-  const uses = [f.pool.open('independent-first', first), f.pool.open('independent-second', second), f.pool.open('same-group', third)]
+  const [first, second, third] = await Promise.all(['independent-first', 'independent-second', 'same-group'].map(name => f.configuration(name)))
+  const uses = [f.pool.open('independent-first', first!), f.pool.open('independent-second', second!), f.pool.open('same-group', third!)]
   await Promise.all(uses.map(use => use.ready))
   assert.equal(workers.length, 2)
   const entered = Promise.withResolvers<void>(), independent = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
-  const next = Promise.withResolvers<void>(), blocked = memberships.get('same-group')!
-  assert.ok(blocked === memberships.get('independent-first') || blocked === memberships.get('independent-second'))
-  assert.notStrictEqual(memberships.get('independent-first'), memberships.get('independent-second'))
+  const owners = ['independent-first', 'independent-second', 'same-group'].map(name => memberships.get(name))
+  assert.ok(owners.every(Boolean)); assert.equal(new Set(owners).size, 2)
+  const next = Promise.withResolvers<void>(), blocked = workers.find(worker => owners.filter(owner => owner === worker).length === 2)!
+  assert.ok(blocked, 'Select the actual shared compute group independently of journal placement')
   let blockedRequests = 0
   for (const worker of workers) {
     const send = worker.send.bind(worker)
@@ -891,7 +881,7 @@ test('an idle application client observes its machine without periodic inventory
   const before = paths.length
   await delay(1600)
   assert.equal(paths.length, before, 'The idle client must not poll machine, instance or resource inventories')
-  assert.ok(paths.includes('/machine/events'))
+  assert.ok(paths.includes('/observations'))
   assert.equal((await f.pool.statistics()).resident, 0)
   assert.equal(client.snapshot().status, 'connected')
   assert.equal(client.snapshot().machineId, endpoint.machineId)

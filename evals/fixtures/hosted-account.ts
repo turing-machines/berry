@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {createServer} from 'node:http'
+import {Readable} from 'node:stream'
+import {pipeline} from 'node:stream/promises'
 import {HostingPeer} from '../../tests/fixtures/hosting.ts'
 
 /** Controlled account/ingress peer for the packaged client journey. It is not
@@ -26,11 +28,18 @@ export async function hostedAccountPeer(options: {unavailableFirstRenewal?: bool
         observations.unavailableRenewals++
         res.writeHead(503, {'content-type': 'application/json'}).end('{"error":"Initial runtime is reopening"}'); return
       }
-      const response = await fetch(route.url + url.pathname.slice(('/api/machines/' + machineId).length) + url.search,
-        {method: req.method!, redirect: 'error', headers: {authorization: 'Bearer ' + route.token, 'content-type': 'application/json'},
-          ...(bytes.length ? {body: bytes} : {}), signal: AbortSignal.timeout(15_000)})
-      res.writeHead(response.status, {'content-type': response.headers.get('content-type') ?? 'application/json'})
-      res.end(Buffer.from(await response.arrayBuffer())); return
+      const stopped = new AbortController(), abort = () => stopped.abort()
+      res.once('close', abort); req.once('aborted', abort)
+      try {
+        const response = await fetch(route.url + url.pathname.slice(('/api/machines/' + machineId).length) + url.search,
+          {method: req.method!, redirect: 'error', headers: {authorization: 'Bearer ' + route.token, 'content-type': 'application/json'},
+            ...(bytes.length ? {body: bytes} : {}), signal: stopped.signal})
+        res.writeHead(response.status, {'content-type': response.headers.get('content-type') ?? 'application/json'})
+        if (response.body) await pipeline(Readable.fromWeb(response.body as import('node:stream/web').ReadableStream), res, {signal: stopped.signal})
+        else res.end()
+      } catch (error) {if (!stopped.signal.aborted) throw error}
+      finally {res.off('close', abort); req.off('aborted', abort)}
+      return
     }
     const bytes = Buffer.concat(await Array.fromAsync(req)), input = bytes.length ? JSON.parse(bytes.toString()) : {}
     const reply = (value: unknown, status = 200) => {res.writeHead(status, {'content-type': 'application/json'}).end(JSON.stringify(value))}
@@ -76,7 +85,7 @@ export async function hostedAccountPeer(options: {unavailableFirstRenewal?: bool
       enrollments.set(id, e); reply(publicDevice(e)); return
     }
     throw new Error('Unsupported controlled account path: ' + url.pathname)
-  })().catch(error => {observations.errors.push(String(error)); res.writeHead(500).end('{}')})})
+  })().catch(error => {observations.errors.push(String(error)); if (res.headersSent) res.destroy(); else res.writeHead(500).end('{}')})})
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   origin = 'http://127.0.0.1:' + (server.address() as {port: number}).port
   return {origin, accountId, machineId, email, password, observations,

@@ -163,32 +163,31 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
   }
   const browserViews = componentViews.filter(view => view.available && view.profile === 'browser')
   const browser = browserViews.length === 1 ? browserViews[0] : undefined
-  const observedCall = useRef<string | undefined>(undefined)
+  const observedCall = useRef<string | undefined | null>(null)
+  const firstOffers = useRef(true)
+  useEffect(() => {observedCall.current = null}, [api, browser?.owner, browser?.revision, browser?.resource])
+  useEffect(() => {firstOffers.current = true}, [api, instanceId])
   const recentCalls = useRef(state.execution?.calls)
   recentCalls.current = state.execution?.calls
   useEffect(() => {
     if (!browser || !active) return
     const controller = new AbortController()
-    let timer: ReturnType<typeof setTimeout> | undefined, initial = true
     const observe = async () => {
       try {
         const value = readBrowserEvent(await api.resource(browser.resource, controller.signal))
         if (controller.signal.aborted) return
-        if (value.type === 'state' && value.callId) {
-          if (!initial && value.callId !== observedCall.current && recentCalls.current?.some(call => call.id === value.callId))
+        if (value.type === 'state') {
+          if (observedCall.current !== null && value.callId && value.callId !== observedCall.current && recentCalls.current?.some(call => call.id === value.callId))
             setPanel({type: 'component', view: componentViewReference(browser)})
           observedCall.current = value.callId
         }
-        initial = false
       } catch { /* Discovery cannot infer a view from a failed observation. */ }
-      if (!controller.signal.aborted) timer = setTimeout(() => {void observe()}, 1000)
     }
     void observe()
-    return () => {controller.abort(); clearTimeout(timer)}
-  }, [api, browser?.owner, browser?.revision, browser?.resource, active])
+    return () => controller.abort()
+  }, [api, browser?.owner, browser?.revision, browser?.resource, active, state.revision])
   useEffect(()=>{
     const controller=new AbortController()
-    let timer:ReturnType<typeof setTimeout> | undefined, initial=true
     setError('')
     if(!instanceId||!ui){setOffers([]);return}
     if(!restored || !active)return
@@ -200,19 +199,18 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
         setOffers(items);setError('')
         const usable=items.filter(offer=>!offerUnavailable(offer,formats,api.sameHost))
         setChoice(current => current !== undefined ? current : usable.length===1 ? {kind:'offer',reference:offerReference(usable[0]!)} : undefined)
-        if(initial && items.length && conversation && !openAgent && savedView.current === undefined)setPanel(current => current ?? {type:'interface'})
-        initial=false
+        if(firstOffers.current && items.length && conversation && !openAgent && savedView.current === undefined)setPanel(current => current ?? {type:'interface'})
+        firstOffers.current=false
       } catch(error) {
         if(!controller.signal.aborted){
           setError(error instanceof Error?error.message:'Instance interfaces unavailable')
-          if(initial && conversation && !openAgent && savedView.current === undefined)setPanel(current => current ?? {type:'interface'})
+          if(firstOffers.current && conversation && !openAgent && savedView.current === undefined)setPanel(current => current ?? {type:'interface'})
         }
       }
-      if(!controller.signal.aborted)timer=setTimeout(()=>{void observe()},1000)
     }
     void observe()
-    return()=>{controller.abort();clearTimeout(timer)}
-  },[api,instanceId,ui,attempt,conversation,restored,active])
+    return()=>controller.abort()
+  },[api,instanceId,ui,attempt,conversation,restored,active,state.revision])
   useEffect(() => {
     if (!restored) return
     const fresh = attached.filter(service => !seenServices.current.has(service.id))

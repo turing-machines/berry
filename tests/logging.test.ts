@@ -325,7 +325,7 @@ test('client observation failure logs bounded metadata and cancels the original 
   const records: LogRecord[] = [], log = testLogger({sink: {write: record => {records.push(record)}}, level: 'debug'})
   let cancelled = false
   const api = new Api({url: 'http://localhost:1', token: 'private-stream-token-123456789012345'}, async () => new Response(new ReadableStream({
-    start(controller) {controller.enqueue(new TextEncoder().encode('data: private-malformed-output\n\n'))},
+    start(controller) {controller.enqueue(new TextEncoder().encode('event: resources/private-resource\ndata: private-malformed-output\n\n'))},
     cancel() {cancelled = true},
   }), {headers: {'content-type': 'text/event-stream'}}), 'stream', log)
   await assert.rejects(Array.fromAsync(api.observe('private-resource', AbortSignal.timeout(5000))))

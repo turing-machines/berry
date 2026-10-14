@@ -137,7 +137,7 @@ function ClientView() {
     try {
       if (environment.presentation.error) throw new Error(environment.presentation.error)
       setError('')
-      const api = new Api(settings, environment.request, 'poll', environment.diagnostics?.log)
+      const api = new Api(settings, environment.request, settings.sameHost ? 'poll' : 'stream', environment.diagnostics?.log)
       setEndpoint(previous => ({api, settings, id: (previous?.id ?? 0) + 1, ...(destination ? {destination} : {})}))
     } catch (error) {setError(error instanceof Error ? error.message : 'Connection failed')}
   }
