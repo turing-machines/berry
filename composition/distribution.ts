@@ -1,4 +1,5 @@
 import {readFileSync} from 'node:fs'
+import {setImmediate as yieldToIO} from 'node:timers/promises'
 import {fileURLToPath, pathToFileURL} from 'node:url'
 import {dirname, resolve} from 'node:path'
 import {parseYaml} from '../utils/yaml.ts'
@@ -20,6 +21,7 @@ export class Distribution {
   readonly #types = new Map<string, ComponentSource>()
   readonly #profiles: ComponentProfile[] = []
   #opening: Promise<this> | undefined
+  #turn: Promise<void> = Promise.resolve()
   constructor(path: string) {
     const value = parseYaml(readFileSync(path, 'utf8'), 'Invalid distribution index')
     if (!Array.isArray(value) || value.some(item => typeof item !== 'string' || !/^\.\.?\//.test(item)))
@@ -35,6 +37,12 @@ export class Distribution {
   async #export(manifest: string, location: string): Promise<unknown> {
     const [path, name, extra] = location.split('#')
     if (!path || !name || extra || !path.startsWith('.')) throw new Error('Distribution module requires a relative path and named export')
+    // Loading and evaluating a module graph is synchronous work. Begin one graph
+    // per event-loop turn so requests arriving meanwhile are served in between;
+    // a module still awaiting its own top-level work never delays the next.
+    const turn = this.#turn.then(() => yieldToIO())
+    this.#turn = turn
+    await turn
     const module = await import(pathToFileURL(resolve(dirname(manifest), path)).href)
     if (!(name in module)) throw new Error('Distribution export is unavailable: ' + location)
     return module[name]

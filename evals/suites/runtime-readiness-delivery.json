@@ -1,5 +1,5 @@
 {
-  "description": "Staged runtime loading and canonical value reuse through actual packaged restart, Reset, retained feed and generated input. Controlled private profiles; no production data or inference. The complete foundation refactor remains a separate completion obligation.",
+  "description": "Staged runtime loading through actual packaged cold launch, warm reopen with 0 and 100 messages, Reset, retained feed and generated input. Controlled private profiles; no production data or inference.",
   "tests": [
     "tests/service-readiness.test.ts",
     "tests/service-opening-ownership.test.ts",
@@ -30,12 +30,33 @@
     "tests/instance-input.test.ts",
     "tests/client-home-readiness.test.ts",
     "tests/runtime-compatibility.test.ts",
-    "tests/desktop.test.ts"
+    "tests/desktop.test.ts",
+    "tests/mcp.test.ts",
+    "tests/a2ui.test.ts",
+    "tests/ui-catalog.test.ts",
+    "tests/ui-catalog-retention.test.ts",
+    "tests/audio-capture.test.ts",
+    "tests/audio-capture-composition.test.ts",
+    "tests/audio-recording.test.ts",
+    "tests/content-loading.test.ts",
+    "tests/assembly-source.test.ts",
+    "tests/host-pool.test.ts"
   ],
   "cases": [
-    {"scenario": "evals/scenarios/runtime-readiness.ts"},
-    {"scenario": "evals/scenarios/reset-presentation.ts"},
-    {"scenario": "evals/scenarios/conversation-feed.ts"},
-    {"scenario": "evals/scenarios/gen-ui-actions.ts"}
+    {
+      "scenario": "evals/scenarios/startup-latency.ts"
+    },
+    {
+      "scenario": "evals/scenarios/runtime-readiness.ts"
+    },
+    {
+      "scenario": "evals/scenarios/reset-presentation.ts"
+    },
+    {
+      "scenario": "evals/scenarios/conversation-feed.ts"
+    },
+    {
+      "scenario": "evals/scenarios/gen-ui-actions.ts"
+    }
   ]
 }
