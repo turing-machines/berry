@@ -18,6 +18,11 @@ export default async function run(session: DesktopSession) {
   await session.close(); await session.launch(undefined, {credentials: false}); await session.attachLocal()
   const {page, expect, signal} = session
   const original = await session.api.info(signal)
+  const missingResources: string[] = []
+  page.on('response', response => {
+    const path = new URL(response.url()).pathname
+    if (response.status() === 404 && /^\/resources\/(services|schedules|notifications)$/.test(path)) missingResources.push(path)
+  })
   const composer = page.getByRole('textbox', {name: 'Message', exact: true})
   await expect(composer).toBeEditable()
   await composer.fill('Reset presentation witness draft')
@@ -99,11 +104,13 @@ export default async function run(session: DesktopSession) {
     boundary: 'released HTTP request through editable Home', beforeGeneration: original.generation,
     afterGeneration: (await session.api.info(signal)).generation})
   assert.equal(posts, 2, 'Exactly one request per explicit reset')
+  await session.wait(() => session.api.info(signal), value => value.resources?.includes('usage') === true)
   const usage = await session.api.resource('usage', signal) as {completed: number; outstanding: number; unknown: number}
   assert.equal(usage.completed, 0); assert.equal(usage.outstanding, 0); assert.equal(usage.unknown, 0)
+  assert.deepEqual(missingResources, [], 'Observers cannot carry retired resource channels into the new generation')
   await session.evidence.save('fresh-home.png', await page.screenshot(), 'image/png')
   await session.evidence.json('groups', geometries)
   await session.evidence.json('result', {groupsInFlow: true, responsive: true, cancelPreservesGeneration: true,
     immediateProgress: true, centeredLogo: true, exclusiveProgress: true, refusalVisible: true, refusedDraftRetained: true,
-    automaticHome: true, freshDraft: true, singleDispatch: true})
+    automaticHome: true, freshDraft: true, singleDispatch: true, observersRetired: true})
 }

@@ -37,7 +37,7 @@ export function ConversationList({ref, conversation, state, inset, header, foote
       return row && row.y <= position.current + 1 && row.y + row.height > position.current + 1
     })
     if (visible) conversation.remember({id: visible.id, position: visible.position,
-      offset: Math.max(0, position.current - rows.current.get(visible.id)!.y)})
+      offset: Math.max(0, position.current - rows.current.get(visible.id)!.y), ...(visible.transcript ? {transcript: visible.transcript} : {})})
   }
   const settle = () => {
     if (frame.current !== undefined) return
@@ -115,6 +115,10 @@ export function ConversationList({ref, conversation, state, inset, header, foote
         position.current = contentOffset.y
         if (following.current && !atEnd) settle()
         if (following.current) conversation.remember(null); else remember()
+        if (!following.current && !current.current.loadingHistory) {
+          if (contentOffset.y < 300 && conversation.hasOlder) void conversation.history('older')
+          else if (contentSize.height - layoutMeasurement.height - contentOffset.y < 300 && conversation.hasNewer) void conversation.history('newer')
+        }
       }}
       onContentSizeChange={(_width, height) => {size.current.height = height; settle()}}
       onLayout={event => {size.current.viewport = event.nativeEvent.layout.height; settle()}}

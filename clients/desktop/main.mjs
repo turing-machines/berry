@@ -1,9 +1,12 @@
 import {credentialEnvironment} from './generated/credentials.mjs'
 import {requireCompleteDeployment} from './generated/deployment.mjs'
+import {desktopProcess, desktopQuit} from './generated/lifetime.mjs'
+import {macArtifact} from './signature.mjs'
 import {app, BrowserWindow, dialog, Menu, Tray, nativeImage, ipcMain, safeStorage, powerMonitor, shell, screen, Notification, nativeTheme} from 'electron'
 import {join} from 'node:path'
 import {createHash} from 'node:crypto'
 import {readFile, writeFile, mkdir, rm} from 'node:fs/promises'
+import {realpathSync} from 'node:fs'
 import {serveAssets} from './assets.mjs'
 import {DesktopMachine, backendEnvironmentKeys} from './machine.mjs'
 import {Resident} from './resident.mjs'
@@ -13,6 +16,7 @@ import {destination, destinationURL, parseDestination} from './generated/destina
 import {connection as readConnection} from './generated/connection.mjs'
 import {light, dark} from './generated/appearance.mjs'
 import {shortcutContent} from './shortcuts.mjs'
+import {installApplicationMenu} from './menu.mjs'
 import {NodeLogging} from './generated/node-logging.mjs'
 import {logError, parseLog} from './generated/log.mjs'
 
@@ -36,10 +40,18 @@ const receive = raw => {
 }
 app.on('open-url', (event, raw) => {event.preventDefault(); receive(raw)})
 for (const raw of process.argv.filter(value => value.startsWith('berry://'))) receive(raw)
-if (!app.requestSingleInstanceLock()) app.quit()
+const executable = realpathSync(process.execPath)
+const quit = process.argv.includes('--berry-quit')
+let available = true
+if (app.isPackaged && process.platform === 'darwin' && !quit) {
+  try {requireCompleteDeployment(join(app.getPath('userData'), 'machine'))}
+  catch (error) {available = false; console.error(error.message)}
+}
+if (!available || !app.requestSingleInstanceLock({quit, executable}) || quit) app.quit()
 else {
-  let assets, resident, machine, browser, presentations, logging
-  app.on('second-instance', (_event, args) => {
+  let assets, resident, machine, browser, presentations, logging, lifetime
+  app.on('second-instance', (_event, args, _directory, request) => {
+    if (desktopQuit(request, executable)) {app.quit(); return}
     const links = args.filter(value => value.startsWith('berry://'))
     if (links.length) for (const raw of links) receive(raw)
     else resident?.open()
@@ -47,8 +59,10 @@ else {
   app.on('window-all-closed', () => {if (!resident) app.quit()})
   app.whenReady().then(async () => {
     if (app.isPackaged) requireCompleteDeployment(join(process.resourcesPath, '..'))
-    const artifactId = app.isPackaged && process.platform === 'win32' ? 'sha256:' + createHash('sha256')
-      .update(await readFile(join(process.resourcesPath, '..', '.berry-desktop-files.json'))).digest('hex') : undefined
+    const artifactId = !app.isPackaged ? undefined : process.platform === 'win32' ? 'sha256:' + createHash('sha256')
+      .update(await readFile(join(process.resourcesPath, '..', '.berry-desktop-files.json'))).digest('hex')
+      : process.platform === 'darwin' ? await macArtifact(join(process.resourcesPath, '../..')) : undefined
+    lifetime = await desktopProcess(join(app.getPath('userData'), 'desktop-process.json'), executable, artifactId)
     logging = new NodeLogging({service: 'desktop', file: join(app.getPath('logs'), 'desktop.jsonl'), level: process.env.BERRY_LOG, artifactId})
     const log = logging.log.scope('desktop')
     const clientPort = app.commandLine.getSwitchValue('client-port')
@@ -111,7 +125,7 @@ else {
       logging.write({...record, attributes: {...record.attributes, artifactId}})
       return true
     })
-    const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT', 'LANG', 'LC_ALL', ...backendEnvironmentKeys]
+    const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'TMPDIR', 'PATHEXT', 'LANG', 'LC_ALL', 'LC_CTYPE', ...backendEnvironmentKeys]
       .flatMap(key => process.env[key] ? [[key, process.env[key]]] : []))
     machine = new DesktopMachine({directory: join(directory, 'machine'), origin: assets.url, artifactId,
       runtime: join(process.resourcesPath, 'runtime'), environment, browserEndpoint, changed: () => {
@@ -226,7 +240,8 @@ else {
     resident = new Resident({app, window, Tray, Menu, machine, icon: icon.resize({width: process.platform === 'darwin' ? 18 : 32}),
       present: () => presentations.create(undefined),
       failed: error => log.emit('error', 'backend.failed', logError(error)),
-      stop: async () => {await machine.stop(); await browser.close(); await presentations.close(); await assets.close(); await logging.close()}})
+      stop: async () => {await machine.stop(); await browser.close(); await presentations.close(); await assets.close(); await logging.close(); await lifetime.close()}})
+    installApplicationMenu(Menu, process.platform, () => resident.open())
     // An explicitly isolated profile must not replace the user's OS association.
     if (app.isPackaged && !profile) app.setAsDefaultProtocolClient('berry')
     activate = async target => {
@@ -244,6 +259,6 @@ else {
     logging?.log.scope('desktop').emit('error', 'desktop.failed', logError(error))
     dialog.showErrorBox('Berry could not start', error.message)
     try {await machine?.stop(); await browser?.close(); await assets?.close()}
-    finally {await logging?.close(); app.quit()}
+    finally {await logging?.close(); await lifetime?.close(); app.quit()}
   })
 }

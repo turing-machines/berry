@@ -25,14 +25,15 @@ RUN npm --prefix clients/app ci --ignore-scripts --no-audit --no-fund
 RUN npm --prefix clients/ui-kit ci --ignore-scripts --no-audit --no-fund
 COPY evals/host/mode.ts ./evals/host/mode.ts
 RUN npm run ui:build
-COPY deploy/machine/compile-cache.mjs ./deploy/machine/compile-cache.mjs
+COPY deploy/machine/prepare.mjs ./deploy/machine/prepare.mjs
 # Node validates cached modules against its version, options and source bytes.
 # Its namespace also includes the UID, so prepare as the runtime user.
-RUN mkdir /opt/berry/.node-compile-cache && chown 1000:1000 /opt/berry/.node-compile-cache
+RUN mkdir /opt/berry/.node-compile-cache && chown 1000:1000 /opt/berry/.node-compile-cache /opt/berry/assemblies/hosted
 USER 1000:1000
-RUN NODE_COMPILE_CACHE=/opt/berry/.node-compile-cache NODE_COMPILE_CACHE_PORTABLE=1 node deploy/machine/compile-cache.mjs
+RUN NODE_COMPILE_CACHE=/opt/berry/.node-compile-cache NODE_COMPILE_CACHE_PORTABLE=1 node deploy/machine/prepare.mjs
 USER 0:0
 RUN chown -R 0:0 /opt/berry/.node-compile-cache && chmod -R a+rX,a-w /opt/berry/.node-compile-cache
+RUN chown -R 0:0 /opt/berry/assemblies/hosted && chmod 0444 /opt/berry/assemblies/hosted/machine.bundle
 RUN rm -rf clients scripts evals deploy .build-cache
 
 FROM node:24.21.0-bookworm-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20
@@ -43,4 +44,4 @@ ENV NODE_ENV=production HOME=/data/home BERRY_SERVER_PORT=8080 \
 USER 1000:1000
 STOPSIGNAL SIGTERM
 ENTRYPOINT ["node", "composition/serve.ts"]
-CMD ["/data/state/machine.sqlite", "assemblies/hosted/machine.yaml", "/data/workspace"]
+CMD ["/data/state/machine.sqlite", "--bundle", "assemblies/hosted/machine.bundle", "/data/workspace"]

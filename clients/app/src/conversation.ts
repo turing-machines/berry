@@ -15,17 +15,19 @@ import {isObject} from '../../../utils/object.ts'
 import {fencedCode} from '../../../utils/markdown.ts'
 import {readNavigation, type Navigation} from '../../../machine/ui/navigation.ts'
 import {isReference, type Reference} from '../../../machine/memory/reference.ts'
+import {transcriptPage, concatTranscriptContent, type TranscriptPage, type TranscriptPosition} from './transcript.ts'
+import {activityReportId} from './activity.ts'
 
 export type Draft = Readonly<{ text: string; attachments: readonly Part[] }>
 type Pending = Readonly<{ id: string; content: Json; at?: number }>
-export type ReadingAnchor = Readonly<{id: string; position: number; offset: number}>
+export type ReadingAnchor = Readonly<{id: string; position: number; offset: number; transcript?: TranscriptPosition}>
 type Saved = Readonly<{ generation?: number; executionId?: string | undefined; draft: Draft; pending?: Pending | undefined; anchor?: ReadingAnchor | null;
   navigated?: readonly string[]}>
 // A progress message groups the lines that connected work reported through the
 // conversation's port: the builder's commentary, not the assistant's answer.
-export type MessageView = Readonly<{id: string; at: number; position: number; provisional?: boolean}> & (Readonly<{role: 'user' | 'assistant'; content: Json; source?: OutputSource}>
+export type MessageView = Readonly<{id: string; at: number; position: number; provisional?: boolean; inert?: boolean; transcript?: TranscriptPosition}> & (Readonly<{role: 'user' | 'assistant'; content: Json; source?: OutputSource}>
   | Readonly<{role: 'progress'; content: readonly string[]}>
-  | Readonly<{role: 'history'; content: Reference}>
+  | Readonly<{role: 'history'; content: Reference; notice?: string}>
   | Readonly<{role: 'navigation'; content: Navigation}>
   | Readonly<{role: 'scheduled'; content: Json}>
   | Readonly<{role: 'activity'; content: ActivityReport}>)
@@ -107,11 +109,56 @@ export class Conversation extends ObservableState<Snapshot> {
   #position = 0
   #bookmarkTimer: ReturnType<typeof setTimeout> | undefined
   #writes: Promise<void> = Promise.resolve()
+  #messages: readonly MessageView[] = []
+  readonly #transcripts = new Map<string, TranscriptPage>()
 
   constructor(api: Api, storage: Storage, identity: () => string, viewId: string,
     open: () => Promise<Conversation | undefined>) {
     super({ status: 'connecting', messages: [], preview: '', draft: empty, sending: false })
     this.#api = api; this.#storage = storage; this.#identity = identity; this.#viewId = viewId; this.#open = open
+  }
+  protected override publish(change: Partial<Snapshot>): void {
+    if (change.messages) this.#messages = immutable(change.messages)
+    const messages: MessageView[] = []
+    for (const message of this.#messages) {
+      if (message.role !== 'history') {messages.push(message); continue}
+      const page = this.#transcripts.get(message.content.$ref)
+      if (!page) {messages.push({...message, notice: 'Loading messages…'}); continue}
+      // A bounded window never places later live turns immediately after an
+      // earlier transcript page with an undisplayed gap between them.
+      if (page.start > 0) messages.length = 0
+      if (page.manifest.coverage !== 'complete') messages.push({...message,
+        notice: page.manifest.reason ?? 'Some messages are unavailable from this connection.'})
+      const grouped = new Map<string, number>()
+      for (const entry of page.entries) {
+        const key = entry.report ? JSON.stringify(['activity', entry.report.id]) : entry.nativeId && entry.role !== 'activity' ? JSON.stringify([entry.role, entry.nativeId]) : undefined
+        const index = key === undefined ? undefined : grouped.get(key), previous = index === undefined ? undefined : messages[index]
+        if (previous && index !== undefined && entry.report) messages[index] = {...previous, role: 'activity', content: entry.report}
+        else if (previous && index !== undefined && (previous.role === 'assistant' || previous.role === 'user'))
+          messages[index] = {...previous, content: concatTranscriptContent(previous.content, entry.content ?? entry.text)}
+        else {
+          if (key !== undefined) grouped.set(key, messages.length)
+          messages.push({id: message.content.$ref + '/' + (key ?? entry.ordinal), at: entry.at ? Date.parse(entry.at) || 0 : 0,
+            position: message.position, inert: true, transcript: {reference: message.content.$ref, ordinal: entry.ordinal},
+            ...(entry.report ? {role: 'activity', content: entry.report} : entry.role === 'activity' ? {role: 'progress', content: [entry.text]} : {role: entry.role, content: entry.content ?? entry.text})})
+        }
+      }
+      if (page.end < page.manifest.entries) break
+    }
+    super.publish({...change, messages})
+  }
+
+  async #readTranscripts(signal: AbortSignal): Promise<void> {
+    const references = new Set(this.#messages.filter(message => message.role === 'history').map(message => message.content.$ref))
+    for (const reference of this.#transcripts.keys()) if (!references.has(reference)) this.#transcripts.delete(reference)
+    for (const reference of references) if (!this.#transcripts.has(reference)) {
+      const anchor = this.#saved.anchor?.transcript
+      const ordinal = anchor?.reference === reference ? anchor.ordinal : undefined
+      const page = await transcriptPage(this.#api, reference, signal, ordinal !== undefined && Number.isSafeInteger(ordinal) ? {around: ordinal} : {})
+      signal.throwIfAborted()
+      this.#transcripts.set(reference, page)
+      this.publish({})
+    }
   }
   #scope(machineId: string): string {
     const scope = machineId
@@ -156,6 +203,8 @@ export class Conversation extends ObservableState<Snapshot> {
     if (saved.navigated !== undefined && (!Array.isArray(saved.navigated) || saved.navigated.length > 128 || saved.navigated.some(id => typeof id !== 'string' || id.length > 512))) throw new Error('Invalid saved presentation correlation')
     if (saved.anchor != null && (typeof saved.anchor.id !== 'string' || !Number.isSafeInteger(saved.anchor.position)
       || saved.anchor.position < 0 || !Number.isFinite(saved.anchor.offset))) throw new Error('Saved reading position could not be read')
+    if (saved.anchor?.transcript && (!/^sha256:[a-f0-9]{64}$/.test(saved.anchor.transcript.reference)
+      || !Number.isSafeInteger(saved.anchor.transcript.ordinal) || saved.anchor.transcript.ordinal < 0)) throw new Error('Saved transcript position could not be read')
     return immutable(saved)
   }
 
@@ -213,7 +262,7 @@ export class Conversation extends ObservableState<Snapshot> {
     clearTimeout(this.#bookmarkTimer)
     if (this.#bookmarkTimer !== undefined) void this.#save().catch(error => this.publish({error: errorText(error)}))
     this.#bookmarkTimer = undefined
-    if (!retained) {this.#livePresentations.clear();this.#openedPresentations.clear()}
+    if (!retained) {this.#livePresentations.clear();this.#openedPresentations.clear();this.#transcripts.clear()}
     this.#lifetime.abort()
     this.#stream?.abort()
     this.#stream = undefined
@@ -308,12 +357,15 @@ export class Conversation extends ObservableState<Snapshot> {
     return !signal.aborted
   }
 
-  get hasNewer(): boolean {const history = this.state.history; return !!history && (history.end < history.total || history.frozen === true)}
+  get hasOlder(): boolean {return !!this.state.history?.start || [...this.#transcripts.values()].some(page => page.start > 0)}
+  get hasNewer(): boolean {const history = this.state.history; return !!history && (history.end < history.total || history.frozen === true)
+    || [...this.#transcripts.values()].some(page => page.end < page.manifest.entries)}
 
   remember(anchor: ReadingAnchor | null): void {
     if (!this.#key || this.state.selecting || this.state.loadingHistory) return
     const previous = this.#saved.anchor
-    if (previous === anchor || previous && anchor && previous.id === anchor.id && previous.position === anchor.position && previous.offset === anchor.offset) return
+    if (previous === anchor || previous && anchor && previous.id === anchor.id && previous.position === anchor.position && previous.offset === anchor.offset
+      && previous.transcript?.reference === anchor.transcript?.reference && previous.transcript?.ordinal === anchor.transcript?.ordinal) return
     const captured = immutable(anchor)
     this.#saved = {...this.#saved, anchor: captured}
     this.publish({anchor: captured})
@@ -324,13 +376,23 @@ export class Conversation extends ObservableState<Snapshot> {
   async history(direction: 'older' | 'newer' | 'latest'): Promise<void> {
     const history = this.state.history
     if (!history || this.state.loadingHistory || this.state.selecting) return
-    if (direction === 'older' && history.start === 0 || direction === 'newer' && !this.hasNewer) return
+    if (direction === 'older' && !this.hasOlder || direction === 'newer' && !this.hasNewer) return
     const signal = this.#lifetime.signal
     this.#stream?.abort(); this.#stream = undefined
     if (direction === 'latest') this.#saved = {...this.#saved, anchor: null}
     this.publish({loadingHistory: true, error: undefined})
     try {
       await this.#save()
+      const imported = [...this.#transcripts].find(([, page]) => direction === 'older' ? page.start > 0 : direction === 'newer' && page.end < page.manifest.entries)
+      if (imported) {
+        const [reference, previous] = imported
+        const page = await transcriptPage(this.#api, reference, signal, direction === 'older' ? {before: previous.start} : {after: previous.end})
+        signal.throwIfAborted()
+        this.#transcripts.set(reference, page); this.publish({})
+        if (!this.hasNewer) this.#observe(this.state.executionId!, signal)
+        return
+      }
+      if (direction === 'latest') this.#transcripts.clear()
       await this.#history(signal, direction === 'latest' ? {} : {around: direction === 'older' ? history.start : history.end})
       signal.throwIfAborted()
       if (!this.hasNewer) this.#observe(this.state.executionId!, signal)
@@ -431,7 +493,7 @@ export class Conversation extends ObservableState<Snapshot> {
       const awaiting = receipt.executionId === this.state.executionId && receipt.sequence > this.#cursor
         && !this.state.messages.some(message=>message.id===pending.id)
         && !readConversationConfigure(pending.content) && !readConversationRestart(pending.content)
-      this.publish({pending:undefined,...(awaiting ? {messages:[...this.state.messages,{id:pending.id,at:pending.at ?? Date.now(),
+      this.publish({pending:undefined,...(awaiting ? {messages:[...this.#messages,{id:pending.id,at:pending.at ?? Date.now(),
         position:this.#position+receipt.sequence-this.#cursor,role:'user' as const,content:pending.content}]} : {})})
       await this.#save()
       const observed = await this.#api.status(id ?? receipt.executionId, signal)
@@ -502,6 +564,7 @@ export class Conversation extends ObservableState<Snapshot> {
     }
     this.publish({history: {start, end: first.end, total: first.total, partial: append ? this.state.history?.partial ?? false : first.partial}, execution: first.execution,
       executionId: first.execution.id, anchor: this.#saved.anchor, pending: this.#saved.pending, draft: this.#saved.draft})
+    await this.#readTranscripts(signal)
   }
 
   #restorePending(): void {
@@ -526,7 +589,7 @@ export class Conversation extends ObservableState<Snapshot> {
     const message = this.#takePreview(this.state.preview)
     if (!message) return
     if (live && message.source) this.#livePresentations.add(message.id)
-    this.publish({messages: [...this.state.messages, message], preview: '', previewEntry: undefined, previewSource: undefined})
+    this.publish({messages: [...this.#messages, message], preview: '', previewEntry: undefined, previewSource: undefined})
   }
 
   #takePreview(content: string) {
@@ -539,7 +602,7 @@ export class Conversation extends ObservableState<Snapshot> {
   }
 
   #apply(page: Page, executionId:string, previous = false, live = false): void {
-    let messages = [...this.state.messages], preview = this.state.preview, commands = this.state.commands, settings = this.state.settings, activity = this.state.activity
+    let messages = [...this.#messages], preview = this.state.preview, commands = this.state.commands, settings = this.state.settings, activity = this.state.activity
     for (const record of page.records) {
       if (record.sequence <= this.#cursor) continue
       if (record.sequence !== this.#cursor + 1) throw new Error('Conversation output has a gap')
@@ -595,7 +658,7 @@ export class Conversation extends ObservableState<Snapshot> {
         if (message) messages.push(message)
         preview = ''
       } else if (report) {
-        const id = JSON.stringify(['activity', executionId, sourceExecution ?? executionId, report.id])
+        const id = activityReportId(executionId, sourceExecution ?? executionId, report.id)
         const index = messages.findIndex(message => message.id === id && message.role === 'activity')
         if (index < 0) messages.push({id, at: record.at, position, role: 'activity', content: report})
         else messages[index] = {...messages[index]!, role: 'activity', content: report}
@@ -647,7 +710,7 @@ export class Conversation extends ObservableState<Snapshot> {
     if (!previous && this.state.history) {
       let start = this.state.history.start
       let partial = this.state.history.partial
-      const held = this.state.messages
+      const held = this.#messages
       if (held.length > 240 && !this.#saved.anchor) {
         const boundary = held.findIndex((message, index) => index >= held.length - 180 && message.role === 'user')
         const first = boundary > 0 ? boundary : held.length - 180
@@ -681,6 +744,7 @@ export class Conversation extends ObservableState<Snapshot> {
           for await (const page of this.#api.subscribe(id, this.#cursor, signal)) {
             signal.throwIfAborted()
             this.#apply(page,id,false,caughtUp)
+            await this.#readTranscripts(signal)
             if (!page.more) caughtUp = true
             failures = 0
             this.publish({ status: 'connected', ...(this.state.status !== 'connected' ? { error: undefined } : {}) })

@@ -46,6 +46,8 @@ permissions:
   - windows-audio.capture
   - alsa-audio.devices
   - alsa-audio.capture
+  - avfoundation-audio.devices
+  - avfoundation-audio.capture
   - openrouter-gpt-6-sol
   - openrouter-gpt-6-sol-stream
   - serper.search
@@ -156,6 +158,8 @@ capabilities:
   - windows-audio.capture
   - alsa-audio.devices
   - alsa-audio.capture
+  - avfoundation-audio.devices
+  - avfoundation-audio.capture
   - serper.search
   - web.fetch
   - web.preview
@@ -268,6 +272,10 @@ packages:
     version: "2"
     platforms:
       - linux
+  berry/avfoundation-audio:
+    version: "1"
+    platforms:
+      - darwin
   berry/web:
     version: "4"
   berry/serper:

@@ -375,7 +375,11 @@ test('the ordinary hosted process makes every shipped agent available after sign
     const opened = async (count: number) => {
       const until = Date.now() + 40000
       while (Date.now() < until) {
+        // Readable and fully initialized are separate lifecycle observations.
+        // Count completed openings so post-sign-in checks cannot select the
+        // initial listener that the original process is about to retire.
         const lines = output.trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
+          .filter(value => value.phase === 'running')
         if (lines.length >= count) return lines[count - 1] as {url: string; machineId: string; executionId?: string}
         if (child.exitCode !== null || child.signalCode !== null) throw new Error('Hosted process exited: ' + errors)
         await delay(20)

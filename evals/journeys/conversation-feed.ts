@@ -111,30 +111,16 @@ export async function inspectConversationFeed(page: FeedPage, records: HistoryPa
       }
     }
   }
-  // Scroll within each bounded history window; loading an earlier window can
-  // replace rows entirely, so inspect before and after every move.
-  for (let windows = 0; windows < 256; windows++) {
-    await feed.dispatchEvent('wheel', {deltaY: 100000})
-    await feed.evaluate(node => {node.scrollTop = node.scrollHeight})
-    await settle()
-    for (let step = 0; step < 512; step++) {
-      const top = await feed.evaluate(node => node.scrollTop)
-      await inspect()
-      await feed.dispatchEvent('wheel', {deltaY: -1})
-      await feed.evaluate((node, top) => {node.scrollTop = Math.max(0, top - Math.max(100, node.clientHeight / 2))}, top)
-      await settle()
-      if (top <= 1) break
-      assert.ok(step < 511, 'Conversation window exceeded the bounded scroll audit')
-    }
-    const earlier = page.getByRole('button', {name: 'Earlier messages', exact: true})
-    if (!await earlier.count()) {
-      assert.deepEqual([...copied.keys()].sort(), [...answers.keys()].sort(), 'Every retained answer must be inspected, including earlier pages')
-      assert.deepEqual([...checkedSurfaces].sort(), [...surfaces].sort(), 'Every retained standalone surface must be inspected')
-      return {rows: [...seen].map(([id, text]) => ({id, text})), answers: [...copied].map(([id, text]) => ({id, text})), surfaces: [...checkedSurfaces], windows: windows + 1}
-    }
-    await earlier.click()
-    await page.getByRole('button', {name: 'Loading messages…', exact: true}).waitFor({state: 'hidden'})
+  // Automatic paging preserves the reading anchor. Keep scrolling through the
+  // same list until every original answer and surface has actually been seen.
+  for (let step = 0; step < 8192; step++) {
+    await inspect()
+    if (copied.size === answers.size && checkedSurfaces.size === surfaces.size)
+      return {rows: [...seen].map(([id, text]) => ({id, text})), answers: [...copied].map(([id, text]) => ({id, text})), surfaces: [...checkedSurfaces], scrolls: step}
+    const top = await feed.evaluate(node => node.scrollTop)
+    await feed.dispatchEvent('wheel', {deltaY: -1})
+    await feed.evaluate((node, top) => {node.scrollTop = Math.max(0, top - Math.max(100, node.clientHeight / 2))}, top)
     await settle()
   }
-  throw new Error('Conversation exceeded the bounded history audit')
+  throw new Error('Automatic history scrolling did not present every original answer and surface')
 }

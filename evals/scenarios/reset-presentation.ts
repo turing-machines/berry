@@ -10,7 +10,7 @@ export default scenario({id: 'reset-presentation', version: '1', boundary: 'desk
   graders: [{id: 'reset-presentation', version: '1', required: true, async assess(evidence) {
     const result = await evidence.json<Record<string, boolean>>('desktop/result')
     const checks = ['groupsInFlow', 'responsive', 'cancelPreservesGeneration', 'immediateProgress', 'centeredLogo', 'exclusiveProgress',
-      'refusalVisible', 'refusedDraftRetained', 'automaticHome', 'freshDraft', 'singleDispatch']
+      'refusalVisible', 'refusedDraftRetained', 'automaticHome', 'freshDraft', 'singleDispatch', 'observersRetired']
     return {status: checks.every(key => result[key] === true) ? 'pass' : 'fail',
       explanation: 'Actual packaged UI verifies nested groups, both widths and the entire controlled reset transition without touching the user profile or dispatching inference.',
       evidence: ['desktop/result', 'desktop/groups', 'desktop/expanded-390.png', 'desktop/expanded-1180.png', 'desktop/resetting.png', 'desktop/fresh-home.png']}

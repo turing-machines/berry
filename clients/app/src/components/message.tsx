@@ -12,8 +12,10 @@ import {InlineUI} from './inline-ui.tsx'
 import {Prose} from '../platform/prose'
 import {isObject} from '../../../../utils/object.ts'
 import {fencedCode} from '../../../../utils/markdown.ts'
+import {readContent} from '../../../../machine/ports/content.ts'
 
-export function Message({ value, mine, provisional = false, onOpen, renderSurface, api, source }: { value: Json; mine: boolean; provisional?: boolean; api?:Api; source?:OutputSource|undefined; onOpen(parts: readonly MediaPart[], index: number): void; renderSurface?(source: SurfaceReference, index: number, onReady?:()=>void): ReactNode }) {
+export function Message({ value, mine, provisional = false, inert = false, onOpen, renderSurface, api, source }: { value: Json; mine: boolean; provisional?: boolean; inert?: boolean; api?:Api; source?:OutputSource|undefined; onOpen(parts: readonly MediaPart[], index: number): void; renderSurface?(source: SurfaceReference, index: number, onReady?:()=>void): ReactNode }) {
+  if (inert) return <MessageBody value={value} mine={mine} provisional={false} inert onOpen={onOpen} />
   if(!mine && api && source && renderSurface && isObject(value) && value.type==='ui.presentation')return <InlineUI api={api} source={source} text={JSON.stringify(value)} provisional={false} renderSurface={renderSurface}
     renderText={text=><Message value={text} mine={false} onOpen={onOpen}/>}/>
   const inline = !mine && typeof value === 'string' ? fencedCode(value, 'spec') : undefined
@@ -30,9 +32,11 @@ export function Message({ value, mine, provisional = false, onOpen, renderSurfac
   </FeedContent>
 }
 
-function MessageBody({value,mine,provisional,onOpen}: {value:Json;mine:boolean;provisional:boolean;onOpen(parts:readonly MediaPart[],index:number):void}) {
+function MessageBody({value,mine,provisional,inert=false,onOpen}: {value:Json;mine:boolean;provisional:boolean;inert?:boolean;onOpen(parts:readonly MediaPart[],index:number):void}) {
   const {color}=useTheme()
-  const {text,parts}=messageContent(value,mine)
+  const retained = inert ? readContent(value) : undefined
+  const {text,parts}=inert ? {text: retained ? retained.parts.filter(part => 'text' in part).map(part => part.text).join('\n')
+    : typeof value === 'string' ? value : JSON.stringify(value), parts: retained?.parts ?? []} : messageContent(value,mine)
   const media = parts.filter((part): part is MediaPart => !('text' in part))
   return <FeedContent>
     {!!text && <View testID="message-bubble" style={{ maxWidth: '100%', opacity: mine && provisional ? 0.72 : 1, borderRadius: 18, ...(mine ? { borderBottomRightRadius: 5 } : { borderBottomLeftRadius: 5 }),

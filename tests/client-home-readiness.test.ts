@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {Client} from '../clients/app/src/client.ts'
+import {Client, selectedHome} from '../clients/app/src/client.ts'
 import {Api} from '../clients/shared/api.ts'
 import {Host} from '../composition/host.ts'
 import {Agents} from '../machine/agents.ts'
@@ -49,6 +49,7 @@ for (const mode of ['main', 'independent', 'selected', 'different-generation', '
   } else if (mode.endsWith('launcher')) {
     assert.ok(client.conversation)
     assert.equal(client.snapshot().instanceId, undefined)
+    assert.equal(selectedHome(client.snapshot()), true, 'The verified Home launcher is already a chat view before its instance is ready')
     await client.conversation.edit({text: 'Keep the draft I typed during startup', attachments: []})
   } else assert.equal(client.conversation, undefined)
   const original = client.conversation
@@ -59,6 +60,7 @@ for (const mode of ['main', 'independent', 'selected', 'different-generation', '
     assert.equal(client.snapshot().instanceId, home)
     assert.equal(client.conversation?.snapshot().executionId, home)
     assert.equal(client.snapshot().status, 'connected')
+    assert.equal(selectedHome(client.snapshot()), true)
     if (original) {
       assert.equal(client.conversation, original, 'Home readiness must retain the original draft owner')
       assert.equal(client.conversation.snapshot().draft.text, 'Keep the draft I typed during startup')

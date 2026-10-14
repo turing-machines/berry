@@ -87,7 +87,7 @@ export class HarnessComponent extends Component<ComponentContribution> {
           launch: async (configuration, cwd, _signal, limits = {inputBytes: 1048576, bytes: 1048576}) => ({launch: {
             command: entry ? executable : configuration.runtime.candidate.path,
             args: entry ? [entry] : configuration.runtime.candidate.args, cwd, timeout: acpTimeout(configuration),
-            ...limits, inheritEnvironment: ['PATH', 'LANG', 'LC_ALL', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT', 'APPDATA', 'LOCALAPPDATA'],
+            ...limits, inheritEnvironment: ['PATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'SystemRoot', 'TEMP', 'TMP', 'TMPDIR', 'PATHEXT', 'APPDATA', 'LOCALAPPDATA'],
           }, environment: [{name: 'HOME', value: config.home}, {name: 'USERPROFILE', value: config.home},
             ...(profile.bridge ? [{name: profile.bridge.executableVariable, value: config.runtime.candidate.path}] : []),
             // Both native adapters may start Node children. Select this exact

@@ -1,6 +1,6 @@
 ---
 name: conversation
-description: A deterministic conversation using the explicitly selected acp.session binding. The native harness owns inference and session settings. This composition projects text, activity, declared settings and permission questions. It never retries an unknown operation.
+description: A deterministic conversation using the explicitly selected acp.session binding. The native harness owns inference and session settings. This composition projects common text, media, activity, declared settings and permission questions. It never retries an unknown operation.
 language: javascript
 catalog: true
 conversation: true
@@ -39,7 +39,7 @@ export default async function(input, tools, context) {
   // Ordinary chat opening has no input and waits for its first Port message.
   const imported = input && typeof input === 'object' && input.type === 'conversation.open'
     && input.session && typeof input.session.$ref === 'string' && Object.keys(input).length === 2;
-  const queued = input === undefined || imported ? [] : [{id: 'invocation-input', content: input}];
+  const queued = input === undefined || imported || resume ? [] : [{id: 'invocation-input', content: input}];
   const receive = () => pending ??= context.receive();
   const take = async () => {const value = await receive(); pending = undefined; return value;};
   const reply = (message, text) => context.emit({type: 'response.completed', response: {id: 'response:' + message.id, content: text}});
@@ -84,56 +84,27 @@ export default async function(input, tools, context) {
         await tools["machine.call.send"]({call: receipt.callId, content: {type: 'acp.tool_result', request: event.request, call: original.call, outcome}});
       })().catch(() => {callbackFailure = true;}).finally(() => {original.done = true;});
     };
-    let fragment = '', streamed = '', segment = 0;
-    const reports = new Map();
+    let fragment = '', streamed = '', segment = 0, presented = false;
     const hostReports = new Map();
     const flush = () => {
       if (!fragment) return;
       context.emit({type: 'response.completed', response: {id: message.id + ':segment:' + segment++, content: fragment}});
       fragment = '';
     };
-    const project = update => {
-      if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') {
-        fragment += update.content.text; streamed += update.content.text;
-        context.emit(update.content.text);
+    const project = (update, report, content) => {
+      if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') content = update.content.text;
+      if (update.sessionUpdate === 'agent_message_chunk' && content !== undefined) {
+        if (typeof content === 'string') {
+          fragment += content; streamed += content;
+          context.emit(content);
+        } else {
+          flush();
+          context.emit({type: 'response.completed', response: {id: message.id + ':segment:' + segment++, content}});
+        }
+        presented ||= typeof content !== 'string' || content.length > 0;
         return;
       }
-      if (!['plan', 'tool_call', 'tool_call_update'].includes(update.sessionUpdate)) return;
-      let abbreviated = false;
-      const clip = (value, limit) => {
-        if (value.length <= limit) return value;
-        abbreviated = true; return value.slice(0, limit);
-      };
-      const status = value => ({pending: 'pending', in_progress: 'running', completed: 'completed', failed: 'failed'})[value] || 'unknown';
-      let report;
-      if (update.sessionUpdate === 'plan') {
-        if (update.entries.length > 32) abbreviated = true;
-        report = {type: 'activity.report', id: receipt.callId + ':plan', title: 'Plan',
-          status: update.entries.length && update.entries.every(entry => entry.status === 'completed') ? 'completed' : 'running',
-          steps: update.entries.slice(0, 32).map(entry => ({text: clip(entry.content, 1024), status: status(entry.status)}))};
-      } else {
-        if (typeof update.toolCallId !== 'string' || update.toolCallId.length > 512) return;
-        const old = reports.get(update.toolCallId) || {};
-        // ACP updates omit unchanged fields; null is also absence. Empty arrays
-        // are replacements. This is turn-local projection, not native state.
-        const current = {...old, ...Object.fromEntries(Object.entries(update).filter(([, value]) => value != null))};
-        if (!reports.has(update.toolCallId) && reports.size >= 128) throw new Error('Native activity report allowance exceeded');
-        reports.set(update.toolCallId, current);
-        let text = '';
-        const changes = [];
-        for (const item of current.content || []) {
-          if (item.type === 'content' && item.content.type === 'text') text += (text ? '\n' : '') + item.content.text;
-          else if (item.type === 'diff') {
-            if (changes.length < 8) changes.push({path: clip(item.path, 1024), before: item.oldText == null ? null : clip(item.oldText, 4096), after: clip(item.newText, 4096)});
-            else abbreviated = true;
-          } else abbreviated = true;
-        }
-        report = {type: 'activity.report', id: receipt.callId + ':tool:' + update.toolCallId,
-          title: clip(current.title || 'Agent operation', 512), status: status(current.status),
-          text: clip(text, 8192), changes};
-      }
-      flush();
-      context.emit({...report, abbreviated});
+      if (report) {flush(); context.emit(report);}
     };
     try {
       let after = 0;
@@ -154,6 +125,7 @@ export default async function(input, tools, context) {
           }
           if (event.type === 'acp.session') session = event.session;
           if (event.type === 'conversation.history') context.emit(event);
+          if (event.type === 'activity.report') {flush(); context.emit(event);}
           if (event.type === 'acp.update' && event.native.update.sessionUpdate === 'available_commands_update') {
             const names = new Set();
             const commands = event.native.update.availableCommands.filter(command => {
@@ -165,7 +137,7 @@ export default async function(input, tools, context) {
           }
           // Loaded native history is already represented by Berry History.
           // Replaying it here would duplicate answers and reactivate old work.
-          if (event.type === 'acp.update' && event.phase === 'turn') project(event.native.update);
+          if (event.type === 'acp.update' && event.phase === 'turn') project(event.native.update, event.presentation, event.content);
           if (event.type === 'acp.file_requested' || event.type === 'acp.terminal_requested') {
             const terminal = event.type === 'acp.terminal_requested';
             const key = terminal ? 'terminal:' + event.terminalId : 'file:' + event.request;
@@ -248,7 +220,7 @@ export default async function(input, tools, context) {
       flush();
       if (change) continue;
       if (result.status === 'refused') reply(message, result.message);
-      else if (!initial && !streamed) reply(message, result.text || (result.result?.stopReason === 'cancelled' ? 'The native turn was cancelled.' : 'The native turn finished without a text reply. See Activity.'));
+      else if (!initial && !streamed && !presented) reply(message, result.text || (result.result?.stopReason === 'cancelled' ? 'The native turn was cancelled.' : 'The native turn finished without a text reply. See Activity.'));
       else if (result.result?.stopReason === 'cancelled') reply(message, 'The native turn was cancelled. Partial output is retained above.');
     } catch (error) {
       flush();

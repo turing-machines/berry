@@ -68,29 +68,62 @@ export async function readNativeHistory(process: ProcessHandle, signal: AbortSig
   } finally {connection.close(); await transport.close()}
 }
 
-// One explicit metadata read. The caller owns the process; no session, callbacks,
-// scoped MCP endpoint or prompt is opened. Native cursors remain opaque and are
-// wrapped with their exact source/runtime identity by the resource.
+// Automatic ingestion captures one bounded inventory while native cursors stay
+// on their original connection. Its owner pages the retained snapshot afterward;
+// a durable background checkpoint never replays a connection-local cursor.
 export async function listNativeSessions(process: ProcessHandle, signal: AbortSignal, source: string, scope: string,
-  retain: (value: Json) => Promise<string>, query: Readonly<{cwd?: string; cursor?: string}>): Promise<NativeSessionPage> {
-  const transport = new ACPTransport(process, signal, {frameBytes: 4 * 1048576, outputBytes: 65536, totalBytes: 8 * 1048576})
-  const app = client({name: 'Berry session discovery'})
-    .onNotification('session/update', () => {transport.notificationHandled()})
-  const connection = app.connect(transport.stream)
+  retain: (value: Json) => Promise<string>): Promise<NativeSessionPage> {
+  const scan = new NativeSessionScan(process, signal), items: NativeSessionPage['items'][number][] = [], cursors = new Set<string>()
+  let cursor: string | undefined
   try {
-    const initialized = await connection.agent.request('initialize', {protocolVersion: PROTOCOL_VERSION, clientInfo: {name: 'Berry', version: '1'}, clientCapabilities: {}})
-    if (initialized.protocolVersion !== PROTOCOL_VERSION) throw new Error('Session discovery requires ACP v1')
-    const capabilities = sessionCapabilities(initialized.agentCapabilities ?? {})
-    if (!capabilities.list) return {capabilities, items: [], supported: false, complete: false} as const
-    const page = await connection.agent.request<ListSessionsResponse, ListSessionsRequest>('session/list', query)
-    if (page.sessions.length > 512 || page.nextCursor && page.nextCursor.length > 8192) throw new Error('Native session page exceeds the discovery allowance')
-    const items = []
-    for (const item of page.sessions) {
-      signal.throwIfAborted()
-      const native = nativeSession({source, scope, nativeId: item.sessionId, cwd: item.cwd})
-      items.push({session: reference(await retain(native)), cwd: native.cwd,
-        ...(item.title ? {title: item.title.slice(0, 1024)} : {}), ...(item.updatedAt ? {updatedAt: item.updatedAt} : {})})
+    for (;;) {
+      const page = await scan.list(signal, source, scope, retain, cursor === undefined ? {} : {cursor})
+      items.push(...page.items)
+      if (items.length > 4096) throw new Error('Automatic native inventory exceeds its source allowance')
+      if (!page.next) return {...page, items}
+      if (cursors.has(page.next)) throw new Error('Native inventory cursor did not advance')
+      cursors.add(page.next); cursor = page.next
     }
-    return {capabilities, items, supported: true, complete: !page.nextCursor, ...(page.nextCursor ? {next: page.nextCursor} : {})}
-  } finally {connection.close(); await transport.close()}
+  } finally {await scan.close()}
+}
+
+// A cursor is owned by this exact discovery connection. Computer owns its
+// process. No native session, callbacks, MCP endpoint or prompt is opened.
+export class NativeSessionScan {
+  readonly #transport: ACPTransport
+  readonly #connection
+  readonly #initialized
+  #closing: Promise<void> | undefined
+  constructor(process: ProcessHandle, signal: AbortSignal) {
+    const transport = this.#transport = new ACPTransport(process, signal, {frameBytes: 4 * 1048576, outputBytes: 65536, totalBytes: 8 * 1048576})
+    this.#connection = client({name: 'Berry session discovery'})
+      .onNotification('session/update', () => {transport.notificationHandled()}).connect(transport.stream)
+    this.#initialized = this.#connection.agent.request('initialize', {protocolVersion: PROTOCOL_VERSION, clientInfo: {name: 'Berry', version: '1'}, clientCapabilities: {}})
+    void this.#initialized.catch(() => {})
+  }
+  get available(): boolean {return !this.#closing && !this.#connection.signal.aborted}
+  async list(signal: AbortSignal, source: string, scope: string, retain: (value: Json) => Promise<string>,
+    query: Readonly<{cwd?: string; cursor?: string}>): Promise<NativeSessionPage> {
+    const abort = () => {void this.close().catch(() => {})}
+    signal.throwIfAborted(); signal.addEventListener('abort', abort, {once: true})
+    try {
+      const initialized = await this.#initialized
+      if (initialized.protocolVersion !== PROTOCOL_VERSION) throw new Error('Session discovery requires ACP v1')
+      const capabilities = sessionCapabilities(initialized.agentCapabilities ?? {})
+      if (!capabilities.list) return {capabilities, items: [], supported: false, complete: false} as const
+      const page = await this.#connection.agent.request<ListSessionsResponse, ListSessionsRequest>('session/list', query)
+      if (page.sessions.length > 512 || page.nextCursor && page.nextCursor.length > 8192) throw new Error('Native session page exceeds the discovery allowance')
+      const items = []
+      for (const item of page.sessions) {
+        signal.throwIfAborted()
+        const native = nativeSession({source, scope, nativeId: item.sessionId, cwd: item.cwd})
+        items.push({session: reference(await retain(native)), cwd: native.cwd,
+          ...(item.title ? {title: item.title.slice(0, 1024)} : {}), ...(item.updatedAt ? {updatedAt: item.updatedAt} : {})})
+      }
+      return {capabilities, items, supported: true, complete: !page.nextCursor, ...(page.nextCursor ? {next: page.nextCursor} : {})}
+    } finally {signal.removeEventListener('abort', abort)}
+  }
+  close(): Promise<void> {
+    return this.#closing ??= (async () => {this.#connection.close(); await this.#transport.close()})()
+  }
 }

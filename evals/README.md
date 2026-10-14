@@ -2,6 +2,11 @@
 
 ## Daily workflow
 
+Development timing is captured automatically by check/build stages, tests and
+qualification steps. Use `npm run dev:time -- --session current` for a session
+report and a standard Perfetto timeline. See [development timing](DEVELOPMENT_TIME.md)
+for historical receipts, native Codex transport capture and accounting limits.
+
 Use maintained commands and case files. Keep executable automation in `evals/`
 or `scripts/`; task artifact directories hold results, logs and captured source.
 The [industry review and process decisions](RESEARCH.md) explain the current
@@ -120,6 +125,19 @@ entrypoints. Package-local direct desktop packaging and raw web-export npm
 scripts were removed. The UI compiler itself owns its guard and cache, including
 when invoked directly; there is no separate uncached UI entrypoint. Expo and
 Electron Builder are implementation tools invoked by their build owners.
+
+Windows packaging separates Electron Builder's unsigned shell image from final
+distribution assembly. Renderer, host, dependencies and packaging changes rebuild
+the shell; backend-only changes reuse its verified bytes and assemble the current
+runtime outside `app.asar`. Each completed distribution gets its own full manifest
+and retains independent writable files. Both stages use the existing bounded
+build receipts and output-writer leases. This still builds the actual final
+distribution; it never certifies an older runtime. Other platforms retain Electron
+Builder's complete resource/signing transaction. The focused qualification suite
+is `evals/suites/desktop-package.json`.
+Build workers copy restored trees with Node's synchronous clone/copy primitive,
+avoiding a worker round trip for every filesystem entry. Content verification,
+independent writable copies and output ownership are unchanged.
 
 Local `ui:build`, `client:build` and `desktop:build` share bounded stage receipts
 in Git's common directory (`berry-build-cache`, at most eight small input-keyed

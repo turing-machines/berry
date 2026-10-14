@@ -164,7 +164,7 @@ test("computer.write_text creates shared missing parents for a batch without wea
   for (let index = 0; index < results.length; index++) {
     assert.equal(await readFile(join(f.root, 'project/agent', index + '.md'), 'utf8'), 'Routine ' + index)
   }
-  assert.deepEqual(await readdir(join(f.root, 'project/agent')), ['0.md', '1.md', '2.md', '3.md', '4.md', '5.md'])
+  assert.deepEqual((await readdir(join(f.root, 'project/agent'))).sort(), ['0.md', '1.md', '2.md', '3.md', '4.md', '5.md'])
   const competing = await Promise.all(['first', 'second'].map(content => f.call("computer.write_text", {path: 'new/nested/file', content})))
   assert.equal(competing.filter(result => !result.isError).length, 1)
   assert.equal(await readFile(join(f.root, 'new/nested/file'), 'utf8'), 'first')
@@ -231,6 +231,23 @@ test('absolute and relative paths address the same workspace files without widen
     await assert.rejects(f.workspace.write(outside, 'escape', undefined, signal))
   }
   assert.equal(await readFile(path, 'utf8'), 'two')
+})
+
+test('a configured root alias accepts absolute files without admitting links inside it', async t => {
+  const f = await fixture(t), alias = f.root + '-alias'
+  await symlink(f.root, alias, 'junction')
+  t.after(() => rm(alias, {force: true}))
+  const workspace = new Workspace(alias)
+  t.after(() => workspace.close())
+  const file = join(alias, 'project', 'Résumé 🍓.txt')
+  const created = await workspace.write(file, 'Keep Unicode bytes', undefined, signal)
+  assert.equal((await workspace.read('project/Résumé 🍓.txt', signal)).version, created.version)
+  assert.equal((await workspace.read(join(workspace.root, 'project/Résumé 🍓.txt'), signal)).version, created.version)
+  await workspace.edit(file, created.version, 'Keep', 'Preserve', signal)
+  await symlink(join(f.root, 'project'), join(f.root, 'inner-link'), 'junction')
+  await assert.rejects(workspace.read(join(alias, 'inner-link/Résumé 🍓.txt'), signal), /Links/)
+  await assert.rejects(workspace.write(join(alias + '-sibling', 'escape'), 'No', undefined, signal), /leaves/)
+  assert.equal(await readFile(file, 'utf8'), 'Preserve Unicode bytes')
 })
 
 test('concurrent writes have one winner; ambiguous edits and pre-cancelled writes leave bytes intact', async t => {

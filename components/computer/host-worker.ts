@@ -18,7 +18,7 @@ import type {ComputerWorkspace} from './contract.ts'
 // This shipped helper runs in the selected OS/principal. Discovery is read-only;
 // after explicit configuration, actual work uses the ordinary durable Computer.
 const environment = Object.fromEntries(Object.entries(process.env).filter(([key, value]) => value !== undefined
-  && ['PATH', 'LANG', 'LC_ALL', 'SYSTEMROOT', 'TEMP', 'TMP', 'PATHEXT', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'PROGRAMFILES'].includes(key.toUpperCase()))) as Record<string, string>
+  && ['PATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'SYSTEMROOT', 'TEMP', 'TMP', 'TMPDIR', 'PATHEXT', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'PROGRAMFILES'].includes(key.toUpperCase()))) as Record<string, string>
 // WSL interoperability inherits a Linux PATH. Read only the native account's
 // registered search path through a fixed system command, without startup files.
 const lifetime = new AbortController(), handles = new Map<string, ProcessHandle>()

@@ -83,6 +83,10 @@ export class Host {
       const url = await this.server.listen(port)
       if (this.#stopping) throw new Error('Host is closing')
       this.#log.emit('info', 'host.readable', {durationMs: this.#log.elapsed(started), count: this.#channels.size})
+      // Control can drive independently bound preparations. Exact retained
+      // Targets still being restored remain pending at the binding owner.
+      this.#ready = true
+      this.#configure(); this.#drive()
       const activate = async () => {
         if (this.#stopping) return
         await this.#openChannels()

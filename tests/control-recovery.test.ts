@@ -14,6 +14,35 @@ const relay = (name: string, targets: string[]) => program(({state, results}) =>
     ...(count === targets.length ? {result: {status: 'completed' as const, content: ['READY']}} : {})}
 }, name)
 
+for (const resolution of ['original', 'changed', 'withdrawn'] as const) test(`retained effect waits for its own binding restoration: ${resolution}`, async t => {
+  let effects = 0, recoveries = 0
+  const operation = {id: 'effect', version: '1', tool: {definition: {name: 'effect', description: 'Original external receipt'},
+    execute: async (): Promise<ToolResult> => {effects++; return new Promise(() => {})},
+    recover: async (): Promise<ToolResult> => {recoveries++; return {isError: false, content: 'Original receipt'}}}}
+  const parent = relay('main', ['effect']), peer = program(() => ({state: null, consume: [], calls: [],
+    result: {status: 'completed', content: ['Independent result']}}), 'peer')
+  const first = await setup([parent, peer, operation]), id = await first.control.start('main', undefined, ['effect'], limits)
+  await first.control.pump()
+  const retained = first.control.view(id).calls[0]!
+  assert.equal(retained.dispatched, true)
+  const records = await Array.fromAsync(first.store.read())
+  await first.control.close()
+  const next = await setup([parent, peer], new MemoryStore(records))
+  t.after(() => next.control.close())
+  const release = next.bindings.defer([retained.target!])
+  await next.control.pump()
+  assert.equal(next.control.view(id).calls[0]!.outcome, null, 'Readiness delay is not an unknown external result')
+  const independent = await next.control.start('peer', undefined, [], limits)
+  assert.deepEqual(await next.control.run(independent), {status: 'completed', content: ['Independent result']})
+  assert.equal(effects, 1); assert.equal(recoveries, 0)
+  if (resolution !== 'withdrawn') next.bindings.prepare([{...operation, version: resolution === 'original' ? '1' : '2'}])()
+  release()
+  await next.control.run(id)
+  assert.equal(effects, 1, 'Restoration never repeats the accepted external effect')
+  assert.equal(recoveries, resolution === 'original' ? 1 : 0)
+  assert.equal(next.control.view(id).calls[0]!.outcome?.status, resolution === 'original' ? 'completed' : 'unknown')
+})
+
 test('automatic host recovery waits until retained resources are ready', async t => {
   const entered = Promise.withResolvers<void>(), ready = Promise.withResolvers<void>()
   let open = false, effects = 0

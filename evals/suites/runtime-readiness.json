@@ -1,0 +1,20 @@
+{
+  "description": "Demand-loaded distribution, restored chat before component activation, independent exact preparation/receipt recovery and stable Home adoption through actual packaged restart/Reset. No production profile or live inference.",
+  "tests": [
+    "tests/distribution-loading.test.ts",
+    "tests/assembly-readiness.test.ts",
+    "tests/installation-readiness.test.ts",
+    "tests/client-home-readiness.test.ts",
+    "tests/component-attachment-lifetime.test.ts",
+    "tests/component-acquisition.test.ts",
+    "tests/control-recovery.test.ts",
+    "machine/control/bindings.test.ts",
+    "tests/desktop.test.ts"
+  ],
+  "cases": [
+    {"scenario": "evals/scenarios/runtime-readiness.ts"},
+    {"scenario": "evals/scenarios/reset-presentation.ts"},
+    {"scenario": "evals/scenarios/conversation-feed.ts"},
+    {"scenario": "evals/scenarios/gen-ui-actions.ts"}
+  ]
+}

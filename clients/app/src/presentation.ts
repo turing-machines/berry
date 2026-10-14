@@ -63,6 +63,7 @@ export function serviceUnavailable(service: ServiceView, sameHost: boolean, host
 }
 
 export function instanceStatus(item: Instance) {
+  if (item.preparing) return 'Starting'
   if (!item.available) return 'Needs attention'
   if (item.status === 'unknown') return 'Status unavailable'
   if (item.status === 'running') return 'Running'

@@ -69,7 +69,7 @@ export class Presentations {
     const changed = () => {clearTimeout(geometry); geometry = setTimeout(retain, 200)}
     window.on('resize', changed); window.on('move', changed)
     retain()
-    window.setMenu(null)
+    if (process.platform !== 'darwin') window.setMenu(null)
     sender.setWindowOpenHandler(() => ({action: 'deny'}))
     sender.on('will-navigate', (event, url) => { if (new URL(url).origin !== this.#options.origin) event.preventDefault() })
     // A cross-origin iframe's load event cannot prove that Chromium admitted

@@ -20,6 +20,7 @@
 - ./components/browser/package.yaml
 - ./components/audio/package.yaml
 - ./components/audio/alsa-audio/package.yaml
+- ./components/audio/avfoundation-audio/package.yaml
 - ./components/webrtc/package.yaml
 - ./components/web/package.yaml
 - ./components/web/serper/package.yaml

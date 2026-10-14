@@ -372,20 +372,21 @@ test('desktop forwards host capability configuration without persisting it as th
     process.on('message', message => {
       if (message.type === 'stop') process.exit(0)
       if (message.type === 'boot') {
-        const keys = ['BERRY_HOST_CONFIG', 'BERRY_BUDGET_USD', 'DOCKER_CONTEXT', 'UNGRANTED_VARIABLE']
+        const keys = ['BERRY_HOST_CONFIG', 'BERRY_BUDGET_USD', 'DOCKER_CONTEXT', 'TMPDIR', 'LC_CTYPE', 'UNGRANTED_VARIABLE']
         writeFileSync(join(process.argv[2], 'observed.json'), JSON.stringify(Object.fromEntries(keys.map(key => [key, process.env[key] ?? null]))))
         process.send({type:'ready',connection:{url:'http://127.0.0.1:1',token:'x'.repeat(32),machineId:'fixture',pid:process.pid}})
       }
     })
   `)
   const {DesktopMachine} = await import(new URL('../clients/desktop/machine.mjs', import.meta.url).href)
-  const environment = {BERRY_HOST_CONFIG: join(directory, 'host.yaml'), BERRY_BUDGET_USD: '5', DOCKER_CONTEXT: 'fixture', UNGRANTED_VARIABLE: 'excluded'}
+  const environment = {BERRY_HOST_CONFIG: join(directory, 'host.yaml'), BERRY_BUDGET_USD: '5', DOCKER_CONTEXT: 'fixture',
+    TMPDIR: join(directory, 'private-native-temp'), LC_CTYPE: 'UTF-8', UNGRANTED_VARIABLE: 'excluded'}
   const machine = new DesktopMachine({directory: profile, runtime, origin: 'http://127.0.0.1:1', environment,
     credentials: async () => ({openrouter: 'unused'})})
   t.after(async () => {await machine.stop(); rmSync(directory, {recursive: true, force: true})})
   await machine.ensure()
   assert.deepEqual(JSON.parse(readFileSync(join(profile, 'observed.json'), 'utf8')), {...environment, UNGRANTED_VARIABLE: null})
-  assert.deepEqual(JSON.parse(readFileSync(join(profile, 'host.json'), 'utf8')), {})
+  assert.deepEqual(JSON.parse(readFileSync(join(profile, 'host.json'), 'utf8')), {TMPDIR: environment.TMPDIR, LC_CTYPE: 'UTF-8'})
 })
 
 test('desktop awaits backend readiness past the old deadline, shares startup and exposes actual phases', async t => {

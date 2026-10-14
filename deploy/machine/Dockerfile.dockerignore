@@ -19,7 +19,7 @@
 !evals/lease.ts
 !evals/evidence.ts
 !evals/host/mode.ts
-!deploy/machine/compile-cache.mjs
+!deploy/machine/prepare.mjs
 !vendor/berry-cloud-client-0.1.0.tgz
 **/.git
 **/.env*
@@ -31,3 +31,4 @@
 **/*.exe
 adapters/json-render/dist
 bundles/agent-builder-old
+assemblies/hosted/machine.bundle

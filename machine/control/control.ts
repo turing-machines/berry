@@ -430,11 +430,13 @@ export class Control {
         }
         const configured = this.#bindings.get(execution.view.position?.target ?? execution.view.target)
         if (!configured || address(configured.target) !== address(execution.view.position?.target ?? execution.view.target)) {
+          if (this.#bindings.preparing(execution.view.position?.target ?? execution.view.target)) return
           await this.#finishTree(transaction, id, failure('Recorded program binding is unavailable or changed'))
           return
         }
         for (const call of execution.view.calls) {
           if (call.dispatched && !call.outcome && !this.#inFlight.has(call.id)) {
+            if (call.target && this.#bindings.preparing(call.target)) continue
             const binding = call.target && this.#bindings.get(call.target)
             if (binding && address(binding.target) === address(call.target) && 'tool' in binding.implementation && binding.implementation.tool.recover) {
               // Recovery reuses the old reservation but must respect the current
@@ -462,6 +464,7 @@ export class Control {
       const pending = [...this.#execution(id).view.calls].sort((a, b) => Number(this.#unresolved.has(b.id)) - Number(this.#unresolved.has(a.id)))
       for (const planned of pending) {
         if (planned.outcome || planned.childId || planned.dispatched || this.#inFlight.has(planned.id)) continue
+        if (planned.target && this.#bindings.preparing(planned.target)) continue
         const args = planned.args === null ? undefined : await this.value(planned.args)
         const available = await this.#history.transaction(async transaction => {
           this.#available()

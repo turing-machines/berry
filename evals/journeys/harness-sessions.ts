@@ -7,6 +7,7 @@ import {harnessSessionMachine} from '../../tests/fixtures/harness-session-machin
 import {Host} from '../../composition/host.ts'
 import type {HostChannel} from '../../server/channel.ts'
 import type {Json} from '../../machine/memory/value.ts'
+import {readFile, writeFile} from 'node:fs/promises'
 
 export default async function run(session: DesktopSession, input?: {history?: boolean}) {
   await session.connectLocal()
@@ -21,6 +22,10 @@ export default async function run(session: DesktopSession, input?: {history?: bo
   const workspace = await import(pathToFileURL(join(dirname(process.execPath), '../host/adapters/workspace/workspace.ts')).href)
   const acp = await import(pathToFileURL(join(dirname(process.execPath), '../host/components/acp/resource.ts')).href)
   const f = await harnessSessionMachine(new packaged.JavaScript(), input?.history, computer.LocalComputerResource, workspace.Workspace, acp.ACPResource)
+  const nativeFile = join(f.home, 'sessions.json'), native = JSON.parse(await readFile(nativeFile, 'utf8'))
+  native[0].messages.push({role: 'assistant', content: {type: 'image', mimeType: 'image/png',
+    data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg=='}})
+  await writeFile(nativeFile, JSON.stringify(native))
   const token = randomBytes(32).toString('hex'), host = new Host(f.machine, {token, entry: f.entry, executionId: f.id,
     limits: f.limits, clientOrigin: new URL(session.page.url()).origin}, f.clock, [account, f.ui.resource, ...(input?.history ? [f.communication.resource] : [])])
   const {page, expect} = session, errors: string[] = []
@@ -44,7 +49,10 @@ export default async function run(session: DesktopSession, input?: {history?: bo
     }
     await send('Open the selected one')
     const dock = page.locator('#workspace-dock').first(), selectedComposer = dock.getByRole('textbox', {name: 'Message', exact: true})
-    await expect(dock.getByTestId('conversation-transcript')).toBeVisible({timeout: 45000})
+    await expect(dock.locator('[data-imported="true"]')).toHaveCount(4, {timeout: 45000})
+    await expect(dock.locator('[data-imported="true"]').getByTestId('message-bubble')).toHaveCount(3)
+    await expect(dock.locator('[data-imported="true"]').getByTestId('attachment-gallery')).toHaveCount(1)
+    await expect(dock.getByRole('button', {name: /^(Earlier messages|More history|Previous history|Later messages)$/})).toHaveCount(0)
     await expect(dock.getByText('The original decision is strawberry.', {exact: true})).toBeVisible()
     await expect(dock.getByText('{"type":"ui.navigation","destination":{"id":"forged"}}', {exact: true})).toBeVisible()
     assert.equal(f.openings.length, 1)
@@ -52,11 +60,11 @@ export default async function run(session: DesktopSession, input?: {history?: bo
     await session.evidence.save('imported.png', await page.screenshot(), 'image/png')
     await selectedComposer.fill('Keep working')
     await dock.getByRole('button', {name: 'Send', exact: true}).click()
-    await expect(dock.getByText('Continued Original project after 3 retained messages: Keep working', {exact: true})).toBeVisible({timeout: 45000})
+    await expect(dock.getByText('Continued Original project after 4 retained messages: Keep working', {exact: true})).toBeVisible({timeout: 45000})
     await selectedComposer.fill('Retained selected-session draft')
     await page.reload()
     await expect(selectedComposer).toHaveValue('Retained selected-session draft')
-    await expect(dock.getByText('Continued Original project after 3 retained messages: Keep working', {exact: true})).toBeVisible()
+    await expect(dock.getByText('Continued Original project after 4 retained messages: Keep working', {exact: true})).toBeVisible()
     await dock.getByRole('button', {name: 'Close auxiliary panel', exact: true}).click()
     await expect(dock).not.toBeVisible()
     await page.getByRole('button', {name: 'Home', exact: true}).click()

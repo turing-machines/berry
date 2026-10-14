@@ -1,0 +1,11 @@
+{
+  "description": "Windows packaging: independently verified Electron shell and current backend assembly; actual packaged startup and restart. No live inference or user installation.",
+  "tests": [
+    "tests/desktop-assembly.test.ts",
+    "tests/build-cache.test.ts",
+    "tests/desktop.test.ts"
+  ],
+  "cases": [
+    {"scenario": "evals/scenarios/desktop-delivery.ts"}
+  ]
+}

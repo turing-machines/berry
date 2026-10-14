@@ -5,7 +5,8 @@ import {setup, program, tool, TestClock} from './helpers.ts'
 import {hostAgentId, hostAgentMachine} from './fixtures/host-agent.ts'
 import {Host} from '../composition/host.ts'
 import {Api} from '../clients/shared/api.ts'
-import {activityRows, outcomeText} from '../clients/app/src/activity.ts'
+import {ActivityReports, activityRows, outcomeText} from '../clients/app/src/activity.ts'
+import {TranscriptWriter} from '../components/acp/transcript.ts'
 
 test('HTTP activity observes live nested and parallel calls across pages without opening test instances', async t => {
   const gate = Promise.withResolvers<void>(), started = Promise.withResolvers<void>()
@@ -114,4 +115,55 @@ test('instance activity retains every segment while execution observation stays 
   assert.deepEqual(all.calls[0], original.calls[0])
   assert.equal((await api.calls(next, signal)).calls.length, 1)
   assert.equal((await api.calls(id, signal)).outcome?.status, 'cancelled')
+})
+
+test('shared Activity joins imported reports and live patches across pages and instance continuations', async t => {
+  let transcript = ''
+  const chat = {...program(({state, messages}) => ({state: true, consume: [], calls: [], wait: true,
+    consumeMessages: messages.map(message => message.id), updates: state === null ? [
+      {kind: 'message' as const, content: {type: 'conversation.history', transcript: {$ref: transcript}}},
+      ...Array.from({length: 130}, (_, index) => ({kind: 'message' as const, content: 'Ordinary output ' + index})),
+      {kind: 'message' as const, content: {type: 'activity.report', id: 'same-native-id', title: 'Live operation', status: 'running'}},
+    ] : messages.map(() => ({kind: 'message' as const, content: {type: 'activity.report', id: 'same-native-id', title: 'Live operation', status: 'completed'}})),
+  }), 'chat'), resume: () => null,
+    port: {input: true, output: true, limits: {messages: 512, bytes: 4_194_304, pending: 8}}}
+  const clock = new TestClock(); clock.time = Date.now()
+  const f = await setup([chat], undefined, clock), writer = new TranscriptWriter(f.history.retain.bind(f.history), {}, 'original-capture')
+  await writer.append({role: 'activity', text: 'Imported operation', report: {type: 'activity.report', id: 'same-native-id', title: 'Imported operation', status: 'running'}})
+  for (let index = 0; index < 70; index++) await writer.append({role: 'assistant', text: 'x'.repeat(16384)})
+  await writer.append({role: 'activity', text: 'Imported operation', report: {type: 'activity.report', id: 'same-native-id', title: 'Imported operation', status: 'completed'}})
+  transcript = (await writer.finish('complete')).$ref
+  const entry = {target: 'chat', permissions: [], conversation: true as const}, machine = await hostAgentMachine(f, entry)
+  const token = 'shared-activity-reports-token-at-least-32-characters'
+  const host = new Host(machine, {entry, token, limits: {calls: 8, steps: 16, concurrency: 1, timeout: 60000}}, clock)
+  const reads: string[] = [], api = new Api({url: await host.listen(), token}, async (url, options) => {
+    reads.push(String(url)); return fetch(url, options)
+  }), signal = AbortSignal.timeout(10000)
+  t.after(() => host.close())
+  const id = await api.openAgent(hostAgentId('chat'), signal)
+  while (!machine.inspect(id).waitingInput) {signal.throwIfAborted(); await delay(5)}
+  const reports = new ActivityReports(), refresh = async () => {for await (const _ of reports.refresh(api, id, 'instances', signal)) {}}
+  let revision = machine.revision
+  await refresh()
+  assert.deepEqual(reports.items.map(({report}) => [report.title, report.status]), [['Imported operation', 'completed'], ['Live operation', 'running']])
+  assert.equal(machine.revision, revision, 'Activity reads never dispatch work or change History')
+  assert.ok(reads.filter(url => url.includes('/history')).length >= 2, 'Reports beyond the first page remain visible')
+  const importedReads = reads.filter(url => url.includes('/values/')).length
+  await machine.send(id, {id: 'finish-report', content: 'Finish'})
+  while (machine.inspect(id).ports[id]!.records.at(-1)?.direction !== 'output') {signal.throwIfAborted(); await delay(5)}
+  await refresh()
+  assert.deepEqual(reports.items.map(({report}) => report.status), ['completed', 'completed'])
+  assert.equal(reads.filter(url => url.includes('/values/')).length, importedReads, 'Immutable imports are not reread on every live refresh')
+  await machine.cancel(id)
+  const next = await machine.resume(id, {calls: 8, steps: 16, concurrency: 1, deadline: clock.now() + 60000})
+  await machine.send(next, {id: 'next-report', content: 'Continue'})
+  while (!machine.inspect(next).waitingInput || machine.inspect(next).ports[next]?.records.at(-1)?.direction !== 'output') {signal.throwIfAborted(); await delay(5)}
+  revision = machine.revision
+  await refresh()
+  assert.deepEqual(reports.items.map(({report}) => [report.title, report.status]), [['Imported operation', 'completed'], ['Live operation', 'completed'], ['Live operation', 'running']])
+  assert.equal(new Set(reports.items.map(item => item.id)).size, 3, 'Identical report IDs from different execution sources never collide')
+  const exact = new ActivityReports()
+  for await (const _ of exact.refresh(api, next, 'executions', signal)) {}
+  assert.deepEqual(exact.items.map(({report}) => [report.title, report.status]), [['Imported operation', 'completed'], ['Live operation', 'running']])
+  assert.equal(machine.revision, revision)
 })

@@ -19,9 +19,27 @@ export class UnavailableResource extends UnavailableBinding {}
 export class Bindings {
   readonly #bindings = new Map<string, Configured>()
   readonly #selected = new Map<string, string>()
+  readonly #preparing = new Map<string, number>()
   #targets: readonly Target[] | undefined
   constructor(bindings: readonly Binding[]) { this.prepare(bindings)() }
   has(id: string): boolean { return this.#selected.has(id) }
+  preparing(target: Target): boolean {return !this.get(target) && this.#preparing.has(address(target))}
+  // A retained Target can await its original implementation. This records no
+  // callable, replacement identity or authority; resolution still requires get.
+  defer(targets: readonly Target[]): () => void {
+    const keys = [...new Set(targets.map(target => address(target)))]
+    for (const key of keys) this.#preparing.set(key, (this.#preparing.get(key) ?? 0) + 1)
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      for (const key of keys) {
+        const remaining = this.#preparing.get(key)! - 1
+        if (remaining) this.#preparing.set(key, remaining)
+        else this.#preparing.delete(key)
+      }
+    }
+  }
   get(target: string | Target): Configured | undefined {
     const key = typeof target === 'string' ? this.#selected.get(target) : address(target)
     const known = key === undefined ? undefined : this.#bindings.get(key)

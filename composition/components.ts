@@ -15,6 +15,7 @@ import type {SandboxConfiguration} from '../components/sandbox/contract.ts'
 import {Workspace} from '../adapters/workspace/workspace.ts'
 import {Secrets, type SecretKeyProtection} from '../machine/secrets.ts'
 import {JavaScript} from '../adapters/code/javascript.ts'
+import type {JavaScriptPool, CodeUse} from '../adapters/code/pool.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {existsSync, realpathSync, statSync} from 'node:fs'
 import {resolve, dirname, basename, relative, sep} from 'node:path'
@@ -59,6 +60,7 @@ import type {HostChannel} from '../server/channel.ts'
 
 export type HostOptions = Readonly<{workspace: string; environment: Readonly<Record<string, string>>; state: string;
   workspaceIdentity?: string;
+  codePool?: JavaScriptPool;
   hostedAccount?: HostedAccount;
   accountModelsAvailable?(): void;
   keyProtection?: SecretKeyProtection; sandbox?: SandboxConfiguration; dockerEnvironment?: Readonly<Record<string, string>>;
@@ -227,7 +229,7 @@ export class HostComponents implements MachineComponents {
   #packages: readonly ComponentPackage[] = []
   #host: ComponentScope | undefined
   #workspace: Workspace | undefined
-  #code: JavaScript | undefined
+  #code: CodeUse | undefined
   #context: ComponentHost | undefined
   readonly #types: readonly ComponentSource[]
   readonly #configuration: HostConfiguration
@@ -239,8 +241,9 @@ export class HostComponents implements MachineComponents {
     this.#log = log
     this.#configuration = immutable(configuration)
     if (options) {
-      const {keyProtection, hostedAccount, accountModelsAvailable, ...settings} = options
+      const {keyProtection, hostedAccount, accountModelsAvailable, codePool, ...settings} = options
       this.#options = Object.freeze({...immutable(settings),
+        ...(codePool ? {codePool} : {}),
         ...(keyProtection ? {keyProtection} : {}), ...(hostedAccount ? {hostedAccount} : {}),
         ...(accountModelsAvailable ? {accountModelsAvailable} : {})})
     }
@@ -270,7 +273,7 @@ export class HostComponents implements MachineComponents {
             if (statSync(parent).dev === statSync(workspace.root).dev) throw new Error('Machine state must be outside the bounded workspace filesystem so disk exhaustion cannot block History')
           }
         }
-        this.#code = new JavaScript()
+        this.#code = options?.codePool?.open() ?? new JavaScript()
         this.#context = {clock: this.#clock, environment: options?.environment ?? {},
           ...(this.#workspace ? {workspace: this.#workspace} : {}),
           ...(statePath ? {state: statePath} : {}), ...(options?.sandbox ? {sandbox: options.sandbox} : {}),
@@ -299,7 +302,7 @@ export class HostComponents implements MachineComponents {
       }
     })()
   }
-  get code(): JavaScript {if (!this.#code) throw new Error('Host bootstrap is not open'); return this.#code}
+  get code(): CodeUse {if (!this.#code) throw new Error('Host bootstrap is not open'); return this.#code}
   get files() {return this.#workspace ? workspaceBuildInput(this.#workspace) : undefined}
 
   async #construct(id: string, plan: ReadonlyMap<string, ComponentPlan>, instances: Map<string, Component<ComponentContribution>>, machine: Machine, grants: readonly string[], implementations: ReadonlyMap<string, ComponentConstructor>, secrets: Secrets, accountConnection?: ComponentHost['accountConnection'], services?: ComponentHost['services']): Promise<Component<ComponentContribution>> {

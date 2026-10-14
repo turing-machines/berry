@@ -15,7 +15,7 @@ import {MemoryStore} from '../../adapters/stores/memory.ts'
 import {readHarnesses, readHarnessReview} from '../../server/harnesses.ts'
 import {buildComposition} from '../../native/build.ts'
 
-export default scenario({id: 'harness-session-inventory', version: '1', boundary: 'api', modelMode: 'live', resources: ['native-harness'],
+export default scenario({id: 'harness-session-inventory', version: '2', boundary: 'api', modelMode: 'live', resources: ['native-harness'],
   timeoutMs: 180000, evidenceBytes: 134217728,
   description: 'Real explicitly selected native account, official bridge and normal harness installation. Read ACP metadata and optionally load one old session from an exact approved cwd; never send a prompt, create a native session or read private storage formats.',
   async run(context) {
@@ -24,7 +24,7 @@ export default scenario({id: 'harness-session-inventory', version: '1', boundary
     for (const path of [executable, nativeHome, cwd]) assert.ok(typeof path === 'string' && isAbsolute(path))
     assert.ok(before === undefined || typeof before === 'string' && Number.isFinite(Date.parse(before)))
     const clock = new SystemClock(), declaration = join(context.workspace, 'assembly.yaml')
-    const permissions = ['machine.catalog.read', 'machine.call.read', 'machine.call.send', 'machine.call.cancel', 'machine.user.request', 'machine.user.request',
+    const permissions = ['machine.catalog.read', 'machine.call.read', 'machine.call.send', 'machine.call.cancel', 'machine.user.request',
       'machine.user.terminal', 'machine.user.respond', 'machine.ui.unpublish', 'machine.ui.publish', 'machine.instance.send', 'machine.instance.read', 'machine.instance.state.read', 'machine.instance.state.write', 'machine.execution.list']
     await writeFile(declaration, stringify({packages: {'berry/local-computer': {version: '3', config: {projectRoots: [cwd]}}},
       entry: null, permissions, capabilities: [...permissions], limits: {calls: 64, steps: 256, concurrency: 4, timeout: 150000}}))
@@ -52,7 +52,7 @@ export default scenario({id: 'harness-session-inventory', version: '1', boundary
     await close(); storage = new MemoryStore(await Array.fromAsync(storage.read())); owner = await open()
     const selected = owner.machine.selections.find(item => item.id === receipt.installation)!
     const preparation = owner.machine.installations.find(item => item.root === selected.preparation)!
-    const conversation = preparation.installation.connections!['acp.session']!, source = conversation.slice(0, -9), listing = source + '.sessions'
+    const conversation = preparation.installation.connections!['acp.session']!, source = conversation.slice(0, conversation.lastIndexOf('.')), listing = source + '.sessions'
     const program = buildComposition([{path: 'observe.md', content: `---
 name: observe
 description: Read native metadata and optionally load an old explicitly scoped session without inference.

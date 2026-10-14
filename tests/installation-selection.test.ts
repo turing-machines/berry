@@ -96,7 +96,7 @@ test('a bare machine admits arbitrary bundle data; installation-shaped bytes car
   const retained = await restored.selectInstallation('forged', 0, root)
   assert.equal(retained.root, root)
   assert.equal(retained.preparation, undefined, 'Selecting transferred preparation-shaped data grants no execution authority')
-  assert.throws(() => restored.invoke(root, 'entry', undefined, {...limits, deadline: clock.now() + 1000}), /Unknown installed/)
+  await assert.rejects(restored.invoke(root, 'entry', undefined, {...limits, deadline: clock.now() + 1000}), /Unknown installed/)
 })
 
 test('selection replacement, copies, removal and rollback preserve exact instances and survive reopening', async t => {

@@ -21,7 +21,7 @@ export const conversationRequest = (agent: string, input?: Json) => `conversatio
 
 // Control's atomic request index owns keyed openings, including an acknowledgement
 // lost across a later source selection. It never substitutes the original input.
-export async function openConversation(machine: Machine, agent: string, entry: PublicEntry, input: Json | undefined, limits: Limits): Promise<string> {
+export async function openConversation(machine: Machine, agent: string, entry: PublicEntry, input: Json | undefined, limits: Limits, signal?: AbortSignal): Promise<string> {
   const request = conversationRequest(agent, input)
   const existing = () => {
     const prior = machine.queries.request(request)
@@ -33,7 +33,7 @@ export async function openConversation(machine: Machine, agent: string, entry: P
   const prior = existing()
   if (prior !== undefined) return prior
   if (!entry.conversation) throw new Error('Agent does not expose a conversation')
-  try {return await machine.start(entry.target, input, entry.permissions, limits, request, entry.origin)}
+  try {return await machine.start(entry.target, input, entry.permissions, limits, request, entry.origin, signal)}
   catch (error) {const accepted = existing(); if (accepted !== undefined) return accepted; throw error}
 }
 const settingsNamespace = AgentPermissions.namespace
@@ -43,7 +43,7 @@ export type ConversationSettings = Readonly<{instanceId: string; title: string; 
     selected?: Pick<Target, 'version' | 'delegation'>; applied?: Pick<Target, 'version' | 'delegation'>
   }>)[]}>
 export const agentId = (installation: string, name: string): string => `installation:${address([installation, name]).slice(7)}`
-type ListedEntry = PublicEntry & AgentDeclaration & Readonly<{name: string; origin: Json; available: boolean; acceptsEmptyInput: boolean; reason?: string; selection: Machine['selections'][number]}>
+type ListedEntry = PublicEntry & AgentDeclaration & Readonly<{name: string; origin: Json; available: boolean; preparing?: true; acceptsEmptyInput: boolean; reason?: string; selection: Machine['selections'][number]}>
 
 // All readers project the same selected declarations. This is neither a second
 // installation registry nor authority to invoke an observed agent.
@@ -52,7 +52,7 @@ export function selectedAgentEntries(machine: Machine): ReadonlyMap<string, List
   for (const selection of machine.selections) {
     const selected = machine.installations.find(item => item.root === selection.preparation)
     if (!selected) continue
-    const {installation, available, reason} = selected
+    const {installation, available, preparing, reason} = selected
     for (const [name, agent] of Object.entries(selected.agents)) {
       const entry = installation.exports.find(entry => entry.name === agent.entry)!
       const binding = installation.bindings.find(binding => binding.id === entry.target)!
@@ -60,6 +60,7 @@ export function selectedAgentEntries(machine: Machine): ReadonlyMap<string, List
       try {validateInput(binding.definition, undefined); acceptsEmptyInput = true} catch { /* Explicit input is required. */ }
       entries.set(agentId(selection.id, name), {...entry, ...agent, name, selection,
         origin: {preparation: reference(selected.root), agent: name, selection: selection.id}, available, acceptsEmptyInput,
+        ...(preparing ? {preparing} : {}),
         ...(reason === undefined ? {} : {reason})})
     }
   }
@@ -277,6 +278,7 @@ export class Agents {
         ...(entry.welcome === undefined ? {} : {welcome: entry.welcome}),
         ...(entry.selection ? {selection: entry.selection} : {}),
         available: entry.available, ...(entry.reason === undefined ? {} : { reason: entry.reason }),
+        ...(entry.preparing ? {preparing: entry.preparing} : {}),
         ...(!entry.conversation ? {acceptsEmptyInput: entry.acceptsEmptyInput} : {}),
         conversation: entry.conversation === true, ...(executionId ? { executionId, instanceId: this.#machine.queries.first(executionId) } : {}) }
     })
@@ -311,7 +313,9 @@ export class Agents {
       // identify earlier work. A matching package cannot supply public labels.
       const definition = agent ? {name: agent.id, title: agent.title, description: agent.description,
         ...(agent.welcome === undefined ? {} : {welcome: agent.welcome})} : initial.target.definition
-      return {...entry, ...definition, welcome: agent?.welcome, available: prepared.available, ...(prepared.reason === undefined ? {} : {reason: prepared.reason})}
+      return {...entry, ...definition, welcome: agent?.welcome, available: prepared.available,
+        ...(prepared.preparing ? {preparing: prepared.preparing} : {}),
+        ...(prepared.reason === undefined ? {} : {reason: prepared.reason})}
     }
     if (origin !== undefined) return
     const configured = this.#configuration.entry?.target === target ? this.#configuration.entry : undefined
@@ -326,8 +330,9 @@ export class Agents {
     const entry = this.#retained(execution)
     const definition: Pick<AgentDeclaration, 'description' | 'welcome'> & {name: string; title?: string} = entry ?? initial.target.definition
     const available = entry?.available === true
+    const preparing = !!entry && 'preparing' in entry && entry.preparing === true
     const continuable = available && this.#machine.canResume(execution.id)
-    const reason = !available ? (entry && 'reason' in entry ? entry.reason : undefined) ?? 'Recorded agent binding is unavailable'
+    const reason = preparing ? undefined : !available ? (entry && 'reason' in entry ? entry.reason : undefined) ?? 'Recorded agent binding is unavailable'
       : execution.outcome && !continuable ? 'This instance has finished and does not support continuation' : undefined
     const activity = this.#machine.queries.activity(id)
     // Interface metadata never decides lifetime. A continuing binding can wait
@@ -343,6 +348,7 @@ export class Agents {
       ...(definition.title === undefined ? {} : {title: definition.title}),
       ...(entry?.welcome === undefined ? {} : {welcome: entry.welcome}),
       executionId: execution.id, conversation: entry?.conversation === true,
+      ...(preparing ? {preparing: true as const} : {}),
       ...(reason === undefined ? {} : {reason}),
       startedAt: activity.startedAt, updatedAt: activity.updatedAt, revision: activity.revision,
       acceptsInput: available && (execution.outcome ? continuable : execution.target.port?.input === true),
@@ -402,9 +408,17 @@ export class Agents {
       outcome:state.outcome,waitingInput:view.waitingInput}
   }
 
-  #accepted(target: string) {
-    const entry = this.#public().get(target)
+  async #accepted(target: string, signal?: AbortSignal) {
+    let entry = this.#public().get(target)
     if (!entry) throw new Error('Unknown public agent')
+    if (entry.preparing) {
+      const selected = entry.selection
+      await this.#machine.readyPreparation(selected.preparation!, signal)
+      entry = this.#public().get(target)
+      if (!entry || entry.selection.version !== selected.version || entry.selection.preparation !== selected.preparation)
+        throw new Error('Agent selection changed while its preparation was loading')
+    }
+    signal?.throwIfAborted()
     if (!entry.available) throw new Error(entry.reason ?? 'Agent is unavailable')
     return entry
   }
@@ -415,13 +429,19 @@ export class Agents {
 
   // The default conversation-opening policy reuses one chain. Explicit instance
   // creation below is independent of this UI policy and of interface support.
-  async open(target: string, input?: Json): Promise<string> {
-    const entry = this.#accepted(target)
+  async open(target: string, input?: Json, signal?: AbortSignal): Promise<string> {
+    // Reopening the retained view requires no implementation acquisition.
+    // Only a genuinely new opening joins this selected preparation's loading.
+    if (input === undefined && this.#public().get(target)?.conversation) {
+      const current = this.current(target)
+      if (current) return current
+    }
+    const entry = await this.#accepted(target, signal)
     if (!entry.conversation) throw new Error('Agent does not expose a conversation')
     if (input === undefined) {const current = this.current(target); if (current) return current}
-    return this.#machine.queries.latest(await openConversation(this.#machine, target, entry, input, this.#limits()))
+    return this.#machine.queries.latest(await openConversation(this.#machine, target, entry, input, this.#limits(), signal))
   }
-  async start(target: string, input: Json | undefined, requestId: string): Promise<string> {
+  async start(target: string, input: Json | undefined, requestId: string, signal?: AbortSignal): Promise<string> {
     if (!/^[a-zA-Z0-9._:-]{1,128}$/.test(requestId)) throw new Error('Invalid instance request ID')
     const request = `instance:${address([target, requestId]).slice(7)}`
     const accepted = this.#machine.queries.request(request)
@@ -430,12 +450,12 @@ export class Agents {
       if (initial.input !== (input === undefined ? null : address(input))) throw new Error('Instance request ID was already used with different input')
       return initial.id
     }
-    const entry = this.#accepted(target)
-    return this.#machine.start(entry.target, input, entry.permissions, this.#limits(), request, entry.origin)
+    const entry = await this.#accepted(target, signal)
+    return this.#machine.start(entry.target, input, entry.permissions, this.#limits(), request, entry.origin, signal)
   }
-  startEntry(input: Json | undefined, requestId: string): Promise<string> {
+  startEntry(input: Json | undefined, requestId: string, signal?: AbortSignal): Promise<string> {
     if (!this.entry) throw new Error('No default entry is selected; invoke an explicit prepared export')
-    return this.start(this.entry, input, requestId)
+    return this.start(this.entry, input, requestId, signal)
   }
   resume(id: string): Promise<string> {
     const entry = this.#retained(this.#machine.inspect(id))

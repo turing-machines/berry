@@ -1,17 +1,21 @@
 import {guardWorkload} from './workload.ts'
-import { spawnSync } from 'node:child_process'
-import { writeDesktopManifest } from './desktop-deploy.ts'
+import { execFileSync, spawnSync } from 'node:child_process'
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs'
-import {cachedBuild, fingerprint, sourceOnly, buildEnvironment} from './build-cache.ts'
+import {cachedBuild, fingerprint, sourceOnly} from './build-cache.ts'
 import {createRequire, stripTypeScriptTypes} from 'node:module'
 import {desktopSources} from '../clients/desktop/sources.ts'
-import {dirname, relative} from 'node:path'
+import {dirname, relative, resolve} from 'node:path'
+import {writeMacPackageReceipt} from './macos-package.ts'
+import {assembleDesktop, desktopShellFingerprint} from './desktop-assemble.ts'
 
 await guardWorkload()
 
 const [platform = process.platform, arch = process.arch] = process.argv.slice(2)
 const target = { win32: 'win', darwin: 'mac', linux: 'linux' }[platform]
 if (!target || !['x64', 'arm64'].includes(arch)) throw new Error('Usage: npm run desktop:build -- <win32|darwin|linux> <x64|arm64>')
+if (platform === 'darwin' && (process.platform !== 'darwin' || process.arch !== arch))
+  throw new Error('Build macOS on a native Mac of the target architecture so signing and native dependencies can be verified')
+const directory = `clients/desktop/release/${target}${arch === 'x64' ? '' : '-' + arch}${platform === 'darwin' ? '' : '-unpacked'}`
 const npm = process.env.npm_execpath
 if (!npm) throw new Error('Use npm run desktop:build')
 function run(args: string[]) {
@@ -21,29 +25,51 @@ function run(args: string[]) {
 }
 run([npm, 'run', 'client:build'])
 run([npm, 'run', 'desktop:runtime', '--', platform, arch])
-await cachedBuild({name: `package-${platform}-${arch}`,
-  inputs: () => fingerprint(process.cwd(), ['clients/desktop', 'clients/shared', 'scripts/desktop-build.ts', 'scripts/desktop-deploy.ts'], sourceOnly)
-    + fingerprint(process.cwd(), [...Object.values(desktopSources), createRequire(import.meta.url).resolve('@berry/cloud-client/machines')])
-    + fingerprint(process.cwd(), ['clients/desktop/runtime', 'clients/app/dist', 'clients/app/assets/icon.png',
-      'clients/desktop/node_modules/.package-lock.json']) + buildEnvironment(),
-  outputs: () => [platform === 'win32' ? `clients/desktop/release/win${arch === 'x64' ? '' : '-' + arch}-unpacked` : 'clients/desktop/release'],
-  build() {
-    mkdirSync('clients/desktop/generated', {recursive: true})
-    for (const [name, source] of Object.entries(desktopSources)) {
-      let code = stripTypeScriptTypes(readFileSync(source, 'utf8')).replaceAll("'@berry/cloud-client/machines'", "'./cloud-machines.mjs'")
-      for (const [dependency, path] of Object.entries(desktopSources)) {
-        let specifier = relative(dirname(source), path).replaceAll('\\', '/')
-        if (!specifier.startsWith('.')) specifier = './' + specifier
-        code = code.replaceAll(`'${specifier}'`, `'./${dependency}'`)
-      }
-      writeFileSync(`clients/desktop/generated/${name}`, code)
+const application = `win${arch === 'x64' ? '' : '-' + arch}-unpacked`
+const shell = `.build-cache/desktop-shell-${platform}-${arch}`
+const shellInputs = () => desktopShellFingerprint(process.cwd()) + fingerprint(process.cwd(), ['scripts/desktop-assemble.ts'])
+function generate() {
+  mkdirSync('clients/desktop/generated', {recursive: true})
+  for (const [name, source] of Object.entries(desktopSources)) {
+    let code = stripTypeScriptTypes(readFileSync(source, 'utf8')).replaceAll("'@berry/cloud-client/machines'", "'./cloud-machines.mjs'")
+    for (const [dependency, path] of Object.entries(desktopSources)) {
+      let specifier = relative(dirname(source), path).replaceAll('\\', '/')
+      if (!specifier.startsWith('.')) specifier = './' + specifier
+      code = code.replaceAll(`'${specifier}'`, `'./${dependency}'`)
     }
-    writeFileSync('clients/desktop/generated/cloud-machines.mjs', readFileSync(createRequire(import.meta.url).resolve('@berry/cloud-client/machines'), 'utf8'))
-    run(['clients/desktop/node_modules/electron-builder/cli.js', '--projectDir', 'clients/desktop', `--${target}`, `--${arch}`, '--dir'])
+    writeFileSync(`clients/desktop/generated/${name}`, code)
+  }
+  writeFileSync('clients/desktop/generated/cloud-machines.mjs', readFileSync(createRequire(import.meta.url).resolve('@berry/cloud-client/machines'), 'utf8'))
+}
+if (platform === 'win32') await cachedBuild({name: `shell-${platform}-${arch}`, inputs: shellInputs,
+  outputs: () => [shell + '/' + application], build() {
+    generate()
+    const configuration = JSON.parse(readFileSync('clients/desktop/package.json', 'utf8')).build
+    // A complete explicit configuration is required: Builder merges option
+    // arrays into package.json, so an empty override retains its runtime entry.
+    mkdirSync(shell, {recursive: true})
+    const path = resolve(shell, 'shell.json')
+    writeFileSync(path, JSON.stringify({...configuration, directories: {...configuration.directories, output: resolve(shell)},
+      extraResources: configuration.extraResources.filter((entry: {from?: string; to?: string}) => entry.from !== 'runtime' || entry.to !== 'runtime')}))
+    run(['clients/desktop/node_modules/electron-builder/cli.js', '--projectDir', 'clients/desktop', '--config', path, '--win', `--${arch}`, '--dir'])
+  }})
+await cachedBuild({name: `package-${platform}-${arch}`,
+  inputs: () => (platform === 'win32' ? fingerprint(process.cwd(), [shell + '/' + application, 'scripts/desktop-assemble.ts']) : shellInputs())
+    + fingerprint(process.cwd(), ['clients/desktop/runtime', 'scripts/desktop-build.ts', 'scripts/desktop-deploy.ts', 'scripts/macos-package.ts']),
+  outputs: () => [directory],
+  async build() {
     if (platform === 'win32') {
-      const directory = `clients/desktop/release/win${arch === 'x64' ? '' : '-' + arch}-unpacked`
-      writeFileSync(`${directory}/.berry-desktop-capabilities.json`, JSON.stringify({isolatedProfiles: true}))
-      writeDesktopManifest(directory)
+      await assembleDesktop(shell + '/' + application, 'clients/desktop/runtime', directory)
+    } else {
+      generate()
+      run(['clients/desktop/node_modules/electron-builder/cli.js', '--projectDir', 'clients/desktop', `--${target}`, `--${arch}`, '--dir'])
+      if (platform === 'darwin') {
+        const revision = execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim()
+        console.log(JSON.stringify(writeMacPackageReceipt(directory + '/Berry.app', {revision,
+          input: fingerprint(process.cwd(), ['clients/desktop', 'clients/shared', 'clients/app', 'scripts/desktop-build.ts',
+            'scripts/desktop-runtime.ts', 'scripts/macos-package.ts'], sourceOnly)
+            + fingerprint(process.cwd(), ['clients/desktop/runtime', 'clients/app/dist'])})))
+      }
     }
 
   }})

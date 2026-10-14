@@ -65,6 +65,13 @@ claim and original pending operation. Unknown prompt, setting, observation or
 cleanup effects block continuation; recovery never repeats uncertain work.
 Reopening loads confirmed native history and does not resend prompts.
 
+Baseline ACP does not require optional list/load/resume support. A live session
+can accept successive admitted uses on its original connection. If that peer
+cannot restore sessions, closing the connection makes continuation unavailable;
+Berry never substitutes a new native session. Known ownership and read-only
+preflight refusals are failed Tool results. A failure after native dispatch keeps
+the original uncertainty and claim.
+
 A canonical session may reuse its initialized process after confirmed work.
 At most four idle connections are retained; they occupy no Tool slot, accept no
 callbacks without an admitted use, and close after five minutes. Each process
@@ -141,6 +148,38 @@ a model or grants access. Opening a listed reference uses the same session owner
 reviewed project roots and durable native-session claim. A known native session
 resolves to its original Berry instance; discovery cannot create another writer.
 Origin-bound transcript import preserves original messages as historical evidence.
+
+Opaque discovery cursors belong to one initialized connection, including locally
+retained page slices. An explicit fresh scan retires the previous scan. Idle scans
+expire after 60 seconds and their owned process has a 300-second total lifetime.
+A stale cursor cannot launch a replacement or retire another active scan.
+
+`berry/harness-sessions.continue_session` composes exact opening with ordinary
+instance input delivery. Its input receipt establishes acceptance, not completion.
+Assistant must not call another instance's native prompt Tool directly.
+
+Replay streams into bounded immutable Content chunks independently of live Port
+event limits. The manifest retains original ACP updates as well as the display
+projection. Obtained image, audio and embedded binary bytes use ordinary Content
+files. Native resource links remain observations until an authorized reader
+obtains their bytes. Live and imported plans/Tool patches share `ACPReports`;
+reported native activity grants no Berry Tool or action authority.
+Live and imported message content share `acpMessageContent`. Image, audio and
+embedded file bytes use ordinary Content and media components; resource links
+stay observations. Displaying output requires no attachment input grant and
+does not claim that the harness understood supplied media.
+The common Activity tab observes these same reports from the original instance's
+complete continuation chain and captured transcript chunks. It replaces each
+source-scoped report with its latest snapshot, alongside the ordinary admitted
+call tree. Closing the tab aborts reads without cancelling the agent's work.
+
+The shared Conversation feed reads overlapping transcript windows and pages at
+scroll edges. Stable native message IDs join exact chunks; equal text without IDs
+never merges separate observations. Imported prose, media and activity use the
+common feed components and remain inert. Bookmarks retain capture and ordinal,
+without writing machine History. Later load-only replays remain evidence, and a
+common activity report discloses the possible gap after outside native work;
+the opening snapshot is never advertised as a current native-store revision.
 
 The current discovery packages expose this catalog in addition to the explicit
 session capability profile. Retained predecessor package descriptors remain exact;

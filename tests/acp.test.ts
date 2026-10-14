@@ -37,9 +37,17 @@ import {ClaudeCodeProfile, type HarnessProfile} from '../components/acp/profiles
 import type {SessionConfiguration} from '../components/acp/session.ts'
 import {tool as testTool} from './helpers.ts'
 import {retainFile, readFile as readRetainedFile, fileBytes} from '../machine/files.ts'
+import {readContent} from '../machine/ports/content.ts'
+import {acpMessageContent} from '../components/acp/presentation.ts'
 
 const clock = new SystemClock(), linux = {skip: process.platform !== 'linux'}
 const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP'].flatMap(name => process.env[name] ? [[name, process.env[name]!]] : []))
+
+async function refused(operation: Promise<ToolResult>) {
+  const result = await operation
+  assert.equal(result.isError, true)
+  assert.equal((result.content as {error: {type: string}}).error.type, 'acp_continuation_refused')
+}
 
 async function fixture(t: TestContext, session: ACPSessionCapabilities = {interaction: false, authentication: false, workspace: false, tools: false, attachments: false}) {
   const root = await mkdtemp(join(tmpdir(), 'berry-acp-')), home = join(root, 'home'), directory = join(root, 'workspace'), bin = join(root, 'bin')
@@ -61,6 +69,35 @@ async function fixture(t: TestContext, session: ACPSessionCapabilities = {intera
   const tool = (resource: ACPResource) => {const binding = resource.binding; assert.ok('tool' in binding); return binding.tool}
   return {root, home, configuration, computer, resource, history, state, store, open, tool, trace, directory, command}
 }
+
+test('live ACP image, audio and embedded resources use verified ordinary Content without attachment input grants', linux, async t => {
+  const f = await fixture(t), binding = f.resource.sessionBinding, signal = AbortSignal.timeout(20000), channel = port(signal)
+  assert.ok('tool' in binding)
+  const result = await binding.tool.execute({operation:'prompt',content:'media'}, {id:'live-media',signal,port:channel.io})
+  assert.equal(result.isError, false)
+  const events = channel.events.map(event => event.content).filter(value => (value as {type?:string}).type === 'acp.update') as {
+    native: {update: {content: {type: string; data?: string; resource?: {blob?: string}}}}; content?: Json}[]
+  const media = events.filter(event => typeof event.content === 'object')
+  assert.equal(media.length, 3)
+  for (const [index, event] of media.entries()) {
+    const part = readContent(event.content)!.parts[0]!
+    assert.ok('file' in part)
+    const manifest = readRetainedFile(await f.history.value(part.file.$ref))
+    const bytes = Buffer.concat(await Array.fromAsync(fileBytes({get: f.history.value.bind(f.history)}, manifest)))
+    const native = event.native.update.content
+    assert.deepEqual(bytes, Buffer.from(native.data ?? native.resource!.blob!, 'base64'))
+    assert.equal(part.bytes, bytes.length)
+    assert.equal(part.filename, ['native-image', 'native-audio', 'native-attachment'][index])
+  }
+  assert.ok(events.some(event => event.content === 'Native document text.'))
+  assert.ok(events.some(event => event.content === '[Native resource: External native resource]'))
+  assert.equal((await f.trace()).filter(event => event.type === 'prompt').length, 1)
+})
+
+test('native media rejects invalid byte encodings and MIME substitutions before client presentation', () => {
+  assert.throws(() => acpMessageContent({sessionUpdate:'agent_message_chunk',content:{type:'image',mimeType:'text/html',data:'AQID'}}), /media type/)
+  assert.throws(() => acpMessageContent({sessionUpdate:'agent_message_chunk',content:{type:'audio',mimeType:'audio/wav',data:'broken'}}), /base64/)
+})
 
 test('file-capable ACP retains a multi-megabyte native report in Content and completes without expanding the Port',linux,async t=>{
   const f=await fixture(t, {interaction: true, authentication: true, workspace: true, tools: true, attachments: true}),binding=f.open(undefined,{runtime:f.configuration.runtime,cwd:f.directory,home:f.home,session:f.configuration.session,seconds:60}).sessionBinding,
@@ -94,7 +131,7 @@ test('lost native observation retention blocks completion and continuation witho
   const signal=AbortSignal.timeout(20000),channel=port(signal)
   await assert.rejects(binding.tool.execute({operation:'prompt',content:'lost-tool-report',tools:[]},{id:'lost-report',signal,port:channel.io}),
     error=>JSON.stringify(errorDiagnostic(error)).includes('native observation retention failed'))
-  await assert.rejects(binding.tool.execute({operation:'prompt',session:'lost-report',content:'Do not replay',tools:[]},
+  await refused(binding.tool.execute({operation:'prompt',session:'lost-report',content:'Do not replay',tools:[]},
     {id:'after-lost-report',signal,port:port(signal).io}))
   assert.equal((await f.trace()).filter(event=>event.type==='prompt').length,1)
 })
@@ -163,8 +200,8 @@ test('a stalled notification admission stops the original burst and keeps later 
   const original=channel.events.filter(event=>(event.content as {native?:{update?:{sessionUpdate:string}}}).native?.update?.sessionUpdate==='agent_message_chunk')
   assert.equal(original.length,3)
   gate.resolve()
-  await assert.rejects(binding.tool.execute({operation:'prompt',session:'stalled-burst',content:'Never repeat',tools:[]},
-    {id:'blocked-burst',signal,port:port(signal).io}),/continuity/)
+  await refused(binding.tool.execute({operation:'prompt',session:'stalled-burst',content:'Never repeat',tools:[]},
+    {id:'blocked-burst',signal,port:port(signal).io}))
   assert.equal((await f.trace()).filter(event=>event.type==='prompt').length,1)
 })
 
@@ -241,7 +278,7 @@ test('a losing warm-session claimant cannot close or evict the CAS winner connec
   const winner=binding.tool.execute({operation:'prompt',session,tools:[],content:'Winning prompt'},{id:'racer-winner',signal,port:channel.io})
   void winner.catch(()=>{})
   const loser=binding.tool.execute({operation:'prompt',session,tools:[],content:'Never dispatch'},{id:'racer-loser',signal,port:port(signal).io})
-  await assert.rejects(loser,/continuity/);release.resolve()
+  await refused(loser);release.resolve()
   assert.equal((await winner).isError,false)
   const next=port(signal)
   assert.equal((await binding.tool.execute({operation:'prompt',session,tools:[],content:'Next prompt'},
@@ -468,7 +505,7 @@ export default async function(input,tools,context){
     const original=machine.inspect(id).calls.find(call=>call.target?.id==='acp.session')!,binding=f.resource.sessionBinding
     assert.ok('tool' in binding)
     const signal=new AbortController().signal
-    await assert.rejects(binding.tool.execute({operation:'prompt',session:original.id,content:'Never repeat',tools:[]},{id:'blocked-after-mcp-loss',signal,port:port(signal).io}),/continuity/)
+    await refused(binding.tool.execute({operation:'prompt',session:original.id,content:'Never repeat',tools:[]},{id:'blocked-after-mcp-loss',signal,port:port(signal).io}))
     assert.equal((await f.trace()).filter(item=>item.type==='prompt').length,1)
   } else {
     assert.deepEqual(JSON.parse(response.result.content[0].text),await machine.outcome(call.outcome!))
@@ -481,15 +518,18 @@ test('the shipped conversation delegates only its captured tools across simultan
   const supplied = Array.from({length: 80}, (_, index) => 'operation_' + index)
   const presentation=["machine.ui.publish","machine.instance.send","machine.instance.state.read","machine.instance.state.write","machine.catalog.read"]
   const permissions=['acp.session','echo','beta',...supplied,...controls,...presentation]
-  let ui!:UIHost
+  let ui!:UIHost, resource!: ACPResource
   const machine=await compose(new MemoryStore(),machine=>{
     ui=new UIHost(machine,clock)
+    resource = f.open({get: (collection, key) => machine.state!.get('acp-' + collection, key),
+      set: (collection, key, version, value, signal) => machine.state!.set('acp-' + collection, key, version, value, signal),
+      keys: (collection, ...args) => machine.state!.keys('acp-' + collection, ...args)}, undefined, machine.retain.bind(machine))
     return [machineTool(machine, {host: {platform: 'linux', architecture: 'x64', mode: 'local'}, environment: new Map(),
       components: async () => [], observations: () => [], harnesses: async () => undefined, now: () => clock.now()}),
-      f.resource.sessionBinding,...supplied.map(name => ({id: name, version: '1', tool: {definition: {name, description: 'A complete provider schema. '.repeat(50)}, execute: async () => {throw new Error('Unrequested operation')}}})),...['echo','beta'].map(name=>testTool(async args=>{invocations.push(name);return {isError:false,content:args as Json}},name)),
+      resource.sessionBinding,...supplied.map(name => ({id: name, version: '1', tool: {definition: {name, description: 'A complete provider schema. '.repeat(50)}, execute: async () => {throw new Error('Unrequested operation')}}})),...['echo','beta'].map(name=>testTool(async args=>{invocations.push(name);return {isError:false,content:args as Json}},name)),
       ...new Communication(machine,clock,permissions).bindings,...ui.bindings,...instanceTools(machine,ui.instanceScope)]
   },6,{clock,load:compositionLoader(new ModelCatalog([]),permissions,code)})
-  t.after(async()=>{await machine.close();await Promise.allSettled(runs);await ui.close();await code.close()})
+  t.after(async()=>{await resource.close();await machine.close();await Promise.allSettled(runs);await ui.close();await code.close()})
   const base=await readFile(new URL('../bundles/acp/conversation.md',import.meta.url),'utf8')
   for(const name of ['echo','beta']){
     const granted=['acp.session',name,...supplied,...controls,...presentation],source=base.replace('tools:\n','tools:\n  - '+name+'\n')
@@ -578,8 +618,8 @@ test('ACP terminal loss stops its original child and keeps uncertain native cont
   await assert.rejects(binding.tool.execute({operation:'prompt',content:'terminal-loss'},{id:'lost-command',signal,port:port(signal).io}),/continuity/)
   const original=await f.computer.attach('lost-command:terminal:1');await original.done
   assert.equal(original.finished,true);assert.equal(original.cleanupFailure,undefined)
-  await assert.rejects(binding.tool.execute({operation:'prompt',session:'lost-command',content:'Never replay'},
-    {id:'after-loss',signal,port:port(signal).io}),/continuity/)
+  await refused(binding.tool.execute({operation:'prompt',session:'lost-command',content:'Never replay'},
+    {id:'after-loss',signal,port:port(signal).io}))
   await delay(1600)
   assert.equal(await readFile(join(f.directory,'terminal-late.txt'),'utf8').catch(()=>null),null)
   assert.equal((await f.trace()).filter(event=>event.type==='prompt').length,1)
@@ -713,14 +753,18 @@ test('session inspect and select/boolean changes use native declarations without
   await restored.tool.execute({operation: 'prompt', session: first.session, configuration: focused.configuration, content: 'First actual message'}, {id: 'first-prompt', signal, port: port(signal).io})
   const loaded = (await restored.tool.execute({operation: 'inspect', session: first.session}, {id: 'restored', signal, port: port(signal).io})).content as typeof first
   assert.deepEqual(loaded.settings, focused.settings)
-  await assert.rejects(f.tool(f.open()).execute({text: 'Do not adopt another contract', session: first.session}, {id: 'wrong-contract', signal, port: port(signal).io}), /continuity/)
+  await refused(f.tool(f.open()).execute({text: 'Do not adopt another contract', session: first.session}, {id: 'wrong-contract', signal, port: port(signal).io}))
 })
 
 test('multipart dispatch preserves ordered bytes and links; unsupported input refuses the whole prompt and leaves continuity usable', linux, async t => {
-  const f = await fixture(t), binding = f.resource.sessionBinding, signal = new AbortController().signal
+  const f = await fixture(t), signal = new AbortController().signal
+  let binding = f.resource.sessionBinding
   assert.ok('tool' in binding)
-  const run = (args: Json, id: string) => binding.tool.execute(args, {id, signal, port: port(signal).io})
-    .catch(error => {t.diagnostic(JSON.stringify({id, error: errorDiagnostic(error)})); throw error})
+  const run = (args: Json, id: string) => {
+    assert.ok('tool' in binding)
+    return binding.tool.execute(args, {id, signal, port: port(signal).io})
+      .catch(error => {t.diagnostic(JSON.stringify({id, error: errorDiagnostic(error)})); throw error})
+  }
   const raw = Buffer.alloc(3 * 1048576 - 7, 0x5a).toString('base64')
   const content = {parts: [{text: 'Inspect all parts'}, {mediaType: 'image/png', raw}, {mediaType: 'audio/wav', raw: 'YWJj'},
     {mediaType: 'application/pdf', raw: 'ZmlsZQ==', filename: 'document.pdf'}, {mediaType: 'text/plain', url: 'https://example.test/reference', filename: 'Reference'}]}
@@ -732,6 +776,9 @@ test('multipart dispatch preserves ordered bytes and links; unsupported input re
   assert.equal(parts[3].resource.blob, 'ZmlsZQ==')
   assert.match(parts[3].resource.uri, /^urn:berry:attachment:[a-f0-9]{64}$/)
   assert.equal(parts[4].uri, 'https://example.test/reference')
+  await f.resource.close()
+  binding = f.open().sessionBinding
+  assert.ok('tool' in binding)
   await writeFile(join(f.home, 'capabilities.json'), '{}')
   const refused = await run({operation: 'prompt', session: 'multipart', content}, 'refused')
   assert.equal((refused.content as {status: string}).status, 'refused')
@@ -790,12 +837,17 @@ for (const operation of ['prompt','inspect']) for (const foreign of [false,true]
     assert.equal(result.text,operation==='prompt' ? 'Confirmed answer' : '')
     const late=channel.events.filter(event=>(event.content as {type?:string;phase?:string}).type==='acp.update'
       && (event.content as {phase?:string}).phase==='finished')
-    assert.equal(late.length,4)
-    assert.equal(result.settings.options.find(option=>option.id==='focus')?.value,true)
-    assert.equal(result.configuration.find(option=>option.id==='focus')?.value,true)
+    assert.ok(late.length <= 4)
     if(operation==='inspect')await rm(join(f.home,'late-metadata'))
+    const next = port(signal)
     const continuation=(await binding.tool.execute({operation:'prompt',session:'post-response',content:'Next'},
-      {id:'after-completion',signal,port:port(signal).io})).content as {text:string}
+      {id:'after-completion',signal,port:next.io})).content as {text:string;settings:ConversationSettings;configuration:SessionConfiguration}
+    const idle = next.events.filter(event => (event.content as {type?:string;phase?:string}).type === 'acp.update'
+      && (event.content as {phase?:string}).phase === 'idle'
+      && (event.content as {native:{update:{sessionUpdate:string}}}).native.update.sessionUpdate !== 'available_commands_update')
+    assert.equal(late.length + idle.length, 4, 'Every late update stays with its original connection and next admitted use')
+    assert.equal(continuation.settings.options.find(option=>option.id==='focus')?.value,true)
+    assert.equal(continuation.configuration.find(option=>option.id==='focus')?.value,true)
     assert.equal(continuation.text,operation==='prompt' ? 'Reply 2: Next' : 'Reply 1: Next')
   }
 })
@@ -887,23 +939,30 @@ test('session content validates exact envelopes, MIME, HTTPS references and fini
 })
 
 test('ACP v1 modes are a declared fallback; an explicit empty config list takes precedence', linux, async t => {
-  const f = await fixture(t), binding = f.resource.sessionBinding, signal = new AbortController().signal
+  const f = await fixture(t), signal = new AbortController().signal
+  let binding = f.resource.sessionBinding
   assert.ok('tool' in binding)
   await writeFile(join(f.home, 'modes-only'), '')
-  const run = async (args: Json, id: string) => (await binding.tool.execute(args, {id, signal, port: port(signal).io})).content as {
-    settings: ConversationSettings; configuration: SessionConfiguration; status: string}
+  const run = async (args: Json, id: string) => {
+    assert.ok('tool' in binding)
+    return (await binding.tool.execute(args, {id, signal, port: port(signal).io})).content as {
+      settings: ConversationSettings; configuration: SessionConfiguration; status: string}
+  }
   const initial = await run({operation: 'inspect'}, 'mode-inspect')
   assert.deepEqual(initial.settings.options.map(option => option.id), ['mode'])
   const chosen = await run({operation: 'configure', session: 'mode-inspect', revision: initial.settings.revision, id: 'mode', value: 'careful'}, 'choose-mode')
   assert.equal(chosen.settings.options[0]!.value, 'careful')
   await run({operation: 'prompt', session: 'mode-inspect', configuration: chosen.configuration, content: 'Use the selected mode'}, 'mode-prompt')
   assert.equal((await f.trace()).find(item => item.type === 'prompt').settings[0].currentValue, 'careful')
+  await f.resource.close()
+  binding = f.open().sessionBinding
+  assert.ok('tool' in binding)
   await writeFile(join(f.home, 'empty-config'), '')
   const empty = await run({operation: 'inspect', session: 'mode-inspect'}, 'empty')
   assert.deepEqual(empty.settings.options, [])
   const refused = await run({operation: 'configure', session: 'mode-inspect', revision: empty.settings.revision, id: 'mode', value: 'fast'}, 'no-mode')
   assert.equal(refused.status, 'refused')
-  assert.equal((await f.trace()).filter(item => item.type === 'mode').length, 2)
+  assert.equal((await f.trace()).filter(item => item.type === 'mode').length, 1, 'A retained connection does not reapply an unchanged setting')
 })
 
 test('the complete setter response replaces an interim native configuration notification', linux, async t => {
@@ -925,7 +984,7 @@ test('loss after applying a native setting keeps the original claim and never re
     {id: 'uncertain-change', signal, port: port(signal).io}), /continuity/)
   const restored = f.open(new State(f.history)).sessionBinding
   assert.ok('tool' in restored)
-  await assert.rejects(restored.tool.execute({operation: 'inspect', session: 'initial'}, {id: 'cannot-reopen', signal, port: port(signal).io}), /continuity/)
+  await refused(restored.tool.execute({operation: 'inspect', session: 'initial'}, {id: 'cannot-reopen', signal, port: port(signal).io}))
   assert.equal((await f.trace()).filter(item => item.type === 'configure').length, 1)
   assert.equal((await f.trace()).filter(item => item.type === 'prompt').length, 0)
   assert.equal(((await f.state.get('sessions', 'initial')).value as {pending: string}).pending, 'uncertain-change')
@@ -945,7 +1004,7 @@ test('ACP text uses exact native continuity, inert loaded history and selective 
   assert.equal(prompts.length, 2); assert.equal(prompts[0].native, prompts[1].native)
   assert.ok(trace.filter(event => event.type === 'process').every(event => !event.sentinel && !event.injected))
   assert.equal((await f.state.get('sessions', 'first')).value && ((await f.state.get('sessions', 'first')).value as {pending: Json}).pending, null)
-  await assert.rejects(f.tool(resource).execute({text: 'Foreign', session: 'native-other'}, {id: 'foreign', signal, port: two.io}), /continuity/)
+  await refused(f.tool(resource).execute({text: 'Foreign', session: 'native-other'}, {id: 'foreign', signal, port: two.io}))
   assert.equal((await f.trace()).filter(event => event.type === 'prompt').length, 2)
 })
 
@@ -972,20 +1031,33 @@ test('lost prompt, wrong-session update and oversized protocol frame keep contin
     await assert.rejects(f.tool(f.resource).execute({text}, {id: 'original', signal, port: channel.io}), /continuity/)
     if (text === 'loss') assert.match(JSON.stringify(channel.events), /Partial before loss/)
     const resource = f.open(new State(f.history))
-    await assert.rejects(f.tool(resource).execute({text: 'Never dispatch', session: 'original'}, {id: 'later', signal, port: channel.io}), /continuity/)
+    await refused(f.tool(resource).execute({text: 'Never dispatch', session: 'original'}, {id: 'later', signal, port: channel.io}))
     assert.equal(await f.tool(resource).recover!({text}, {id: 'original', signal, port: channel.io}), undefined)
     assert.equal((await f.trace()).filter(event => event.type === 'prompt').length, 1)
     assert.equal(((await f.state.get('sessions', 'original')).value as {pending: string}).pending, 'original')
   }
 })
 
-test('unsupported native continuation retains the handshake and refuses before opening or prompting', linux, async t => {
+test('baseline ACP works without optional restoration and refuses a lost session without replacement', linux, async t => {
   const f = await fixture(t), signal = new AbortController().signal, channel = port(signal)
   await writeFile(join(f.home, 'no-resume'), '')
-  await assert.rejects(f.tool(f.resource).execute({text: 'Never send'}, {id: 'unsupported', signal, port: channel.io}), /continuity/)
-  assert.equal(channel.events.length, 1)
-  assert.equal((channel.events[0]!.content as {type: string}).type, 'acp.initialized')
-  assert.deepEqual((await f.trace()).map(event => event.type), ['process','initialize'])
+  const binding = f.resource.sessionBinding
+  assert.ok('tool' in binding)
+  assert.equal((await binding.tool.execute({operation: 'inspect'}, {id: 'baseline', signal, port: channel.io})).isError, false)
+  for (const content of ['First task', 'Next task']) assert.equal((await binding.tool.execute({operation: 'prompt', session: 'baseline', content},
+    {id: content, signal, port: port(signal).io})).isError, false)
+  const original = await f.state.get('sessions', 'baseline')
+  await f.resource.close()
+  const next = f.open().sessionBinding
+  assert.ok('tool' in next)
+  await refused(next.tool.execute({operation: 'prompt', session: 'baseline', content: 'Do not replace the session'},
+    {id: 'lost-connection', signal, port: port(signal).io}))
+  assert.deepEqual(await f.state.get('sessions', 'baseline'), original)
+  const trace = await f.trace()
+  assert.equal(trace.filter(event => event.type === 'process').length, 1)
+  assert.equal(trace.filter(event => event.type === 'new').length, 1)
+  assert.equal(trace.filter(event => event.type === 'prompt').length, 2)
+  assert.equal(trace.some(event => ['load', 'resume'].includes(event.type)), false)
 })
 
 test('State refusal before native ID retention never sends the prompt; candidate replacement never launches', linux, async t => {
@@ -999,7 +1071,9 @@ test('State refusal before native ID retention never sends the prompt; candidate
   assert.equal((await f.trace()).filter(event => event.type === 'prompt').length, 0)
   assert.equal((await f.trace()).filter(event => event.type === 'new').length, 1)
   await writeFile(f.command, (await readFile(f.command, 'utf8')) + '\n// changed\n')
-  await assert.rejects(f.tool(f.resource).execute({text: 'Changed'}, {id: 'changed', signal, port: channel.io}), /continuity/)
+  const changed = await f.tool(f.resource).execute({text: 'Changed'}, {id: 'changed', signal, port: channel.io})
+  assert.equal(changed.isError, true)
+  assert.equal((changed.content as {error: {type: string}}).error.type, 'acp_setup_refused')
   assert.equal((await f.trace()).filter(event => event.type === 'process').length, 1)
 })
 
@@ -1066,7 +1140,7 @@ test('read-only setup refusal preserves a confirmed native session and permits a
   const changed = await binding.tool.execute({operation: 'prompt', session: 'first', content: 'Never send'}, {id: 'changed', signal, port: port(signal).io})
   assert.equal((changed.content as {error: {type: string}}).error.type, 'acp_setup_refused')
   assert.deepEqual(await f.state.get('sessions', 'first'), beforeChange)
-  assert.equal((await f.trace()).filter(item => item.type === 'process').length, 2)
+  assert.equal((await f.trace()).filter(item => item.type === 'process').length, 1, 'Read-only refusals preserve the original live process')
 })
 
 test('native authentication refusal retains its boundary and protocol code without external messages or credentials', linux, async t => {
@@ -1078,7 +1152,7 @@ test('native authentication refusal retains its boundary and protocol code witho
     assert.doesNotMatch(JSON.stringify(diagnostic), /fixture-private|Native secret/)
     return true
   })
-  await assert.rejects(f.tool(f.resource).execute({text: 'Never repeat', session: 'native-auth'}, {id: 'blocked', signal, port: port(signal).io}), /continuity/)
+  await refused(f.tool(f.resource).execute({text: 'Never repeat', session: 'native-auth'}, {id: 'blocked', signal, port: port(signal).io}))
   assert.equal((await f.trace()).filter(event => event.type === 'prompt').length, 1)
 })
 
@@ -1090,7 +1164,7 @@ test('competing continuation cannot overlap the original native claim; cancellat
   void running.catch(() => {})
   for (let i = 0; i < 500 && !(await f.trace()).some(event => event.text === 'hanging'); i++) await delay(10)
   assert.ok((await f.trace()).some(event => event.text === 'hanging'))
-  await assert.rejects(f.tool(f.open()).execute({text: 'Racing', session: 'first'}, {id: 'racer', signal, port: first.io}), /continuity/)
+  await refused(f.tool(f.open()).execute({text: 'Racing', session: 'first'}, {id: 'racer', signal, port: first.io}))
   controller.abort()
   const result = await running
   assert.equal((result.content as {result: {stopReason: string}}).result.stopReason, 'cancelled')
@@ -1137,15 +1211,13 @@ test('scoped MCP launch diagnostics retain the failing stage and OS code without
     if(args[0].endsWith(':mcp:1'))throw Object.assign(new Error('private-external-body-and-credential'),{code:'ENOENT'})
     return own(...args)
   })
-  await assert.rejects(binding.tool.execute({operation:'prompt',content:'Never dispatched',tools:[{
+  const result = await binding.tool.execute({operation:'prompt',content:'Never dispatched',tools:[{
     name:'echo',description:'An unused offered tool',input:{type:'object',properties:{},additionalProperties:false},
-  }]},{id:'mcp-launch-failure',signal,port:port(signal).io}),error=>{
-    const diagnostic=errorDiagnostic(error), cause=diagnostic.cause
-    assert.match(cause!.message,/ACP launch scoped MCP process:/)
-    assert.equal(cause!.code,'ENOENT')
-    assert.ok(!JSON.stringify(diagnostic).includes('private-external'))
-    return true
-  })
+  }]},{id:'mcp-launch-failure',signal,port:port(signal).io})
+  assert.equal(result.isError, true)
+  const error = (result.content as {error: {type: string; phase: string; code: string}}).error
+  assert.equal(error.type, 'acp_setup_refused'); assert.equal(error.phase, 'launch scoped MCP process'); assert.equal(error.code, 'ENOENT')
+  assert.ok(!JSON.stringify(result).includes('private-external'))
   assert.equal((await f.trace()).filter(event=>event.type==='prompt').length,0)
 })
 
@@ -1157,7 +1229,7 @@ for (const contract of ['text predecessor', 'session predecessor', 'interactive'
   const open = () => compose(store, machine => {
     resource = f.open({get: (collection, key) => machine.state!.get('acp-' + collection, key),
       set: (collection, key, version, value, signal) => machine.state!.set('acp-' + collection, key, version, value, signal),
-      keys: (collection, ...args) => machine.state!.keys('acp-' + collection, ...args)})
+      keys: (collection, ...args) => machine.state!.keys('acp-' + collection, ...args)}, undefined, machine.retain.bind(machine))
     ui = new UIHost(machine, clock)
     return [resource.binding, resource.sessionBinding, ...new Communication(machine, clock, permissions).bindings, ...ui.bindings, ...instanceTools(machine, ui.instanceScope)]
   }, 4, {clock, load: compositionLoader(new ModelCatalog([]), permissions, code)})

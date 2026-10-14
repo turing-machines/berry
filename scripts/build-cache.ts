@@ -1,10 +1,11 @@
 import {createHash, randomUUID} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
-import {closeSync, constants, lstatSync, openSync, readFileSync, readlinkSync, readSync, readdirSync, realpathSync, statSync, existsSync} from 'node:fs'
-import {cp, mkdir, mkdtemp, readFile, rename, rm, writeFile} from 'node:fs/promises'
+import {closeSync, constants, cpSync, lstatSync, openSync, readFileSync, readlinkSync, readSync, readdirSync, realpathSync, statSync, existsSync} from 'node:fs'
+import {mkdir, mkdtemp, readFile, rename, rm, writeFile} from 'node:fs/promises'
 import {dirname, isAbsolute, join, relative, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {lease} from '../evals/lease.ts'
+import {beginTiming} from '../evals/timing.ts'
 
 const ownSource = fileURLToPath(import.meta.url)
 export const hash = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex')
@@ -67,7 +68,9 @@ async function restoreOutputs(root: string, previous: {root: string; paths: stri
   try {
     for (const path of previous.paths) {
       await mkdir(dirname(join(temporary, path)), {recursive: true})
-      await cp(join(previous.root, path), join(temporary, path), {recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE})
+      // Build workers copy synchronously: per-entry worker round trips dominate
+      // large dependency trees. Node retains the same clone/copy semantics.
+      cpSync(join(previous.root, path), join(temporary, path), {recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE})
     }
     // A concurrently edited, retired or corrupt donor is a miss, never evidence.
     if (fingerprint(temporary, previous.paths) !== previous.output) return false
@@ -91,6 +94,16 @@ async function restoreOutputs(root: string, previous: {root: string; paths: stri
 // A new capture restores those bytes instead of invoking the compiler/packager.
 // Edited existing outputs rebuild. Failed work never certifies a new result.
 export async function cachedBuild(options: {name: string; root?: string; inputs: () => string;
+  outputs: () => readonly string[]; build: () => void | Promise<void>}): Promise<{reused: boolean; elapsedMs: number; input: string; output: string; restoredFrom?: string}> {
+  const timing = beginTiming(options.name.startsWith('check-') ? 'check' : 'build', options.name)
+  try {
+    const result = await buildStage(options)
+    timing.finish('pass', {cached: result.reused, input: result.input, output: result.output})
+    return result
+  } finally {timing.finish('error')}
+}
+
+async function buildStage(options: {name: string; root?: string; inputs: () => string;
   outputs: () => readonly string[]; build: () => void | Promise<void>}): Promise<{reused: boolean; elapsedMs: number; input: string; output: string; restoredFrom?: string}> {
   const root = resolve(options.root ?? process.cwd()), cache = buildCacheDirectory(root)
   if (!/^[a-z0-9-]+$/.test(options.name)) throw new Error('Invalid build stage')

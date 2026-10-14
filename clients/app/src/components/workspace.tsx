@@ -3,7 +3,7 @@ import {Notice} from '../ui/notice.tsx'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { BackHandler, ScrollView, Text, View } from 'react-native'
 import { useTheme } from '../ui/theme.tsx'
-import { type Client, type Snapshot } from '../client.ts'
+import {selectedHome, type Client, type Snapshot} from '../client.ts'
 import type { Environment } from '../platform/contracts.ts'
 import { Button } from '../ui/button.tsx'
 import {Loading} from './startup.tsx'
@@ -50,7 +50,8 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
   const taskbar = useTaskbarPosition(environment.storage)
   const [place, setPlace] = useState<'home' | 'instance' | 'agents' | 'settings' | 'account' | 'service' | 'resources' | 'surface' | 'component'>(dedicated || environment.presentation.initial ? 'instance' : 'home')
   const homeId = state.home?.instanceId
-  const isHome = !!homeId && state.instanceId === homeId
+  const isHome = selectedHome(state)
+  const observes = (name: string) => !state.resetting && (state.resources?.includes(name) ?? false)
   // Navigation reads the retained startup instance, independently of old closed
   // view preferences. Background observations must not override a destination.
   const showHome = () => {setPlace('home'); void client?.selectHome()}
@@ -73,13 +74,13 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
   }, [dedicated, place])
   const [settingsTab, setSettingsTab] = useState<'general' | 'components' | 'secrets'>('general')
   const settingsScroll = useRef<ScrollView>(null)
-  const components = useResource(api, 'components', state.resources?.includes('components') ?? false, readComponents)
+  const components = useResource(api, 'components', observes('components'), readComponents)
   const componentView = selectedComponent ? resolveComponentView(components.value?.activation.views ?? [], selectedComponent) : undefined
   const pendingAgents: PendingAgent[] = (state.pending ?? []).flatMap(item => item.agents.map(agent =>
     ({...agent, pending: true as const, available: false as const, installation: item.id, version: item.version, reason: item.reason})))
   const [surface, setSurface] = useState<SurfaceReference>()
   const [selectedOffer, setSelectedOffer] = useState<OfferReference>()
-  const surfaces = useResource(api, 'ui', !dedicated && (state.resources?.includes('ui') ?? false), readUI)
+  const surfaces = useResource(api, 'ui', !dedicated && observes('ui'), readUI)
   const offer = selectedOffer ? resolveOffer(surfaces.value?.offers ?? [], selectedOffer) : undefined
   const openInterface = (offer: InterfaceOffer) => {
     setSurface(undefined); setSelectedOffer(offerReference(offer)); setPlace('surface')
@@ -102,14 +103,14 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
     setPlace(!dedicated && next.instanceId === next.home?.instanceId ? 'home' : 'instance')
   }
   const [serviceId, setServiceId] = useState<string>()
-  const services = useResource(api, 'services', state.resources?.includes('services') ?? false, readServices)
+  const services = useResource(api, 'services', observes('services'), readServices)
   useEffect(() => {
     if (place === 'service' && services.connected && services.value?.items.some(item => item.id === serviceId && !serviceHasView(item))) {
       setServiceId(undefined); setResourceTab('tools'); setPlace('resources')
     }
   }, [place, serviceId, services.value, services.connected])
-  const schedules = useResource(api, 'schedules', !dedicated && (state.resources?.includes('schedules') ?? false), readSchedules)
-  const notifications = useNotifications(api, environment, !dedicated && (state.resources?.includes('notifications') ?? false))
+  const schedules = useResource(api, 'schedules', !dedicated && observes('schedules'), readSchedules)
+  const notifications = useNotifications(api, environment, !dedicated && observes('notifications'))
   const hasAccount = !dedicated
   const [confirmReset, setConfirmReset] = useState(false)
   useEffect(() => {
@@ -162,7 +163,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
   }
   const feed = client?.conversation
   const showWork = place === 'instance' || place === 'home' && isHome
-  const selectedWork = !api || !client ? undefined : showWork ? {id: state.instanceId ?? state.agentId ?? 'empty', render: (active: boolean) =>
+  const selectedWork = !api || !client ? undefined : showWork ? {id: isHome ? 'home' : state.instanceId ?? state.agentId ?? 'empty', render: (active: boolean) =>
     <AgentWorkspace api={api} state={state} feed={feed} active={active} environment={environment} services={services.value?.items ?? []}
       views={views} componentViews={components.value?.activation.views ?? []} newConversation={newConversation}
       manage={!dedicated && installedAgent ? () => showAgents(installedAgent.id) : undefined}
@@ -250,7 +251,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
           await reopen(id === undefined ? undefined : {kind: 'agent', id, machineId: state.machineId, generation: state.generation})
         }} : {})}
         configure={configure} /> : null}
-    <RetainedWork key={`${state.machineId}/${state.generation}`} selected={selectedWork} opened={[...opened.map(item => item.id), ...(homeId ? [homeId] : [])]} />
+    <RetainedWork key={`${state.machineId}/${state.generation}`} selected={selectedWork} opened={[...opened.map(item => item.id), ...(state.home?.agentId ? ['home'] : [])]} />
     </ConversationAccessHost>}
     </ApplicationShell>
   </View>

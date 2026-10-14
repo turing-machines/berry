@@ -14,7 +14,9 @@ import {logError} from '../utils/log.ts'
 const args = process.argv.slice(2)
 const bundleIndex = args.indexOf('--bundle')
 const bundlePath = bundleIndex < 0 ? undefined : args.splice(bundleIndex, 2)[1]
-const [state, declaration, workspace, ...extra] = args
+const [state, sourceOrWorkspace, explicitWorkspace, ...extra] = args
+const declaration = bundleIndex < 0 ? sourceOrWorkspace : undefined
+const workspace = bundleIndex < 0 ? explicitWorkspace : sourceOrWorkspace
 let installed: HostComponents | undefined
 let host: Host | undefined
 let phase = 'configuration'
@@ -23,8 +25,8 @@ const logging = new NodeLogging({service: 'machine', ...(process.env.BERRY_LOG ?
   ...(process.env.BERRY_LOG_FILE ? {file: process.env.BERRY_LOG_FILE} : {})})
 const log = logging.log
 try {
-  if (!state || extra.length || bundleIndex >= 0 && (!bundlePath || declaration)
-    || args.some(value => value.startsWith('--'))) throw new Error('Usage: npm start -- <state-file> [assembly.yaml] [workspace] | <state-file> --bundle <bundle>')
+  if (!state || extra.length || bundleIndex >= 0 && (!bundlePath || explicitWorkspace)
+    || args.some(value => value.startsWith('--'))) throw new Error('Usage: npm start -- <state-file> [assembly.yaml] [workspace] | <state-file> --bundle <bundle> [workspace]')
   const token = process.env.BERRY_SERVER_TOKEN
   if (!token) throw new Error('BERRY_SERVER_TOKEN is required')
   const port = Number(process.env.BERRY_SERVER_PORT ?? '8080')
@@ -61,8 +63,9 @@ try {
       installed = await new HostComponents({ workspace: workspace ?? process.cwd(), state, ...hostConfiguration(process.env),
         ...(account ? {hostedAccount: account, accountModelsAvailable: modelsAvailable} : {}),
         credentialEnvironment: credentialEnvironment(process.env),
-        environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8',
-          ...Object.fromEntries(['SystemRoot', 'TEMP', 'TMP', 'PATHEXT'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : [])) } }, undefined, undefined, undefined, undefined, undefined, log).open()
+        environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: process.platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8',
+          LC_ALL: process.platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8',
+          ...Object.fromEntries(['SystemRoot', 'TEMP', 'TMP', 'TMPDIR', 'PATHEXT'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : [])) } }, undefined, undefined, undefined, undefined, undefined, log).open()
       phase = 'assembly'
       const initialized = Promise.withResolvers<void>()
       void initialized.promise.catch(() => {})

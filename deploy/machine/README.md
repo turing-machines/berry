@@ -19,8 +19,13 @@ Keep the OCI index/manifest and image configuration digests distinct when moving
 between Docker image stores.
 
 The process is the ordinary `node composition/serve.ts`; there is no hosted
-machine implementation or second execution lifecycle. The default declaration
-is `assemblies/hosted/machine.yaml`: an empty Home with the ordinary Vault installation
+machine implementation or second execution lifecycle. The build compiles the
+reviewed `assemblies/hosted/machine.yaml` into an immutable `machine.bundle`,
+using the same assembly compiler as desktop packaging. The default command reads
+that exact bundle and supplies `/data/workspace` explicitly; startup does not
+recompile the shipped packages. The source declaration remains the configuration
+authority, and the image digest binds both source and generated content. This
+repository's base declaration provides an empty Home with the ordinary Vault installation
 for account custody. No agent starts and no model request is admitted by this
 declaration. Model selection, installed behavior and permissions retain their
 existing explicit machine owners. The model-free `assemblies/machine.yaml`
@@ -74,7 +79,7 @@ Optional browser, Python/audio and external-provider facilities require their
 own host capability and acceptance profiles.
 
 The image prepares Node's portable module compile cache during its build. It
-loads public assembly modules and the exact code worker under runtime UID 1000,
+compiles the public assembly and loads the exact code worker under runtime UID 1000,
 which is part of Node's cache namespace, then closes that worker
 without submitting a guest proposal. Runtime workers inherit the cache location
 and read root-owned immutable image files; no customer history, credentials or

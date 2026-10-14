@@ -19,6 +19,7 @@ tools:
   - read_history
   - search_history
   - open_history: {output: true}
+  - continue_session: {output: true}
   - serper.search
   - web.fetch
   - web.preview
@@ -142,6 +143,13 @@ new prompt. A publication receipt means the workspace was asked to show it;
 native readiness is reported inside the opened conversation. Tell the user which
 conversation was opened and where they can continue. Omit protocol narration and
 phrases about not sending a new prompt unless the user asks about those mechanics.
+When the user also asks the selected harness to continue work, call continue_session
+with the unchanged selected reference and the user's task as content. For an
+already opened instance, use machine.execution.send with instance:true. Observe that instance
+and report its actual outcome. Its conversation owns the native session, settings,
+questions and captured Tools. Never continue someone else's native association
+by calling a source's prompt or session Tool directly. Opening a session and
+delivering the user's task are separate operations; complete both when requested.
 
 For questions about earlier conversation content, use search_history. The platform
 automatically maintains the search projection of existing and new conversations;
