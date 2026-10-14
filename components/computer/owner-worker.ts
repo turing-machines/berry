@@ -30,7 +30,7 @@ process.once('message', async (message: OwnerStart) => {
     if (cuts.size > 128) cuts.delete(cuts.values().next().value!)
     return value
   }
-  const snapshot = async (): Promise<OwnerJournal> => {
+  const snapshot = async (allOutput = true): Promise<OwnerJournal> => {
     const pages: OwnerJournal['pages'] = []
     if (subject) {
       let after = subject.cursor
@@ -38,7 +38,7 @@ process.once('message', async (message: OwnerStart) => {
       for (;;) {
         const value = subject instanceof Process ? subject.read(after, bounds.find(cursor => cursor > after)) : await subject.read(after)
         pages.push({after, value})
-        if (!value.more) break
+        if (!value.more || !allOutput) break
         if (value.cursor <= after || pages.length > 256) throw new Error('Process journal cursor did not advance')
         after = value.cursor
       }
@@ -73,7 +73,12 @@ process.once('message', async (message: OwnerStart) => {
         let value: unknown
         // The live owner answers from what it observes; its journal is the
         // record for when it is gone and may briefly be behind.
-        if (input.action === 'status') {await persist().catch(() => {}); value = latest}
+        if (input.action === 'status') {
+          // Live observation does not rewrite or transfer the entire output
+          // journal. A terminal receipt still joins its full durable snapshot.
+          if (finished) {await persist(); value = latest}
+          else value = await snapshot(false)
+        }
         else {
           if (!subject) throw new Refusal('Subject has not started')
           if (input.action === 'read') value = given(await subject.read(input.after))

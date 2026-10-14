@@ -25,10 +25,17 @@ test('admitted delegation opens the original public workspace; settled output wa
   assert.equal(peer.status, 'running')
   assert.equal(f.counts().notices, 0, 'Twelve intermediate responses do not cause twelve assistant model turns')
   await f.agents.applySelectedSettings()
-  await until(() => f.machine.inspect(f.machine.queries.latest(f.home)).status === 'idle'
-    && f.machine.unresolvedCalls.length === 1
-    && f.machine.unresolvedCalls[0]!.call.target?.id === 'hold'
-    && f.machine.unresolvedCalls[0]!.inFlight)
+  await until(async () => {
+    if (f.machine.inspect(f.machine.queries.latest(f.home)).status !== 'idle'
+      || f.machine.unresolvedCalls.length !== 1
+      || f.machine.unresolvedCalls[0]!.call.target?.id !== 'hold'
+      || !f.machine.unresolvedCalls[0]!.inFlight) return false
+    const revision = f.machine.revision
+    // Finish already admitted publication and settings writes before checking
+    // that subsequent workspace reads cause no new History transitions.
+    await f.clock.wait(25)
+    return f.machine.revision === revision
+  })
   const revision = f.machine.revision
   const history = await api.history(peer.id, signal)
   assert.equal(history.records.filter(record => record.direction === 'output').length, 12)

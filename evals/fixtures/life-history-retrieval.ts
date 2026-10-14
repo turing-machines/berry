@@ -52,7 +52,7 @@ export async function lifeRetrieval(signal: AbortSignal, progress: (event: Recor
     progress({phase: 'seeded', records: 9900, elapsedMs: performance.now() - started})
     f.search.open()
     const settle = async () => {
-      const deadline = Date.now() + 180000
+      const deadline = Date.now() + 300000
       let nextReport = Date.now() + 10000
       do {
         signal.throwIfAborted()

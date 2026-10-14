@@ -32,6 +32,7 @@ class StorageWorker {
   #pending = 0
   #terminating: Promise<void> | undefined
   #closing: Promise<void> | undefined
+  #closed = false
 
   constructor(capacity: number, isolated: boolean) {
     this.#capacity = capacity
@@ -63,7 +64,8 @@ class StorageWorker {
     })
     this.#worker.on('error', error => this.#fail(error))
     this.#worker.on(this.#worker instanceof Worker ? 'exit' : 'close', code => {
-      this.#fail(new Error('Storage worker exited before acknowledgement (' + code + ')'))
+      this.#closed = true
+      if (!this.#closing || this.#pending) this.#fail(new Error('Storage worker exited before acknowledgement (' + code + ')'))
       this.#exited.resolve()
     })
   }
@@ -145,20 +147,23 @@ class StorageWorker {
     this.#queues.clear()
     this.#pending = 0
     for (const waiting of pending) {clearTimeout(waiting.timer); waiting.reject(error)}
-    this.#terminating ??= this.#worker instanceof Worker ? this.#worker.terminate().then(() => this.stopped)
+    if (!this.#closed) this.#terminating ??= this.#worker instanceof Worker ? this.#worker.terminate().then(() => this.stopped)
       : (this.#worker.kill(), this.stopped)
-    void this.#terminating.catch(() => {})
+    void this.#terminating?.catch(() => {})
   }
 
   close(): Promise<void> {
     return this.#closing ??= (async () => {
       try {
         await this.request(0, {operation: 'shutdown'})
-        // The owner has received the acknowledgement that every journal is
-        // closed. Inherited preload timers must not keep this worker alive.
-        this.#terminating ??= this.#worker instanceof Worker ? this.#worker.terminate().then(() => this.stopped)
+        // Let the worker unwind its SQLite/native stack after acknowledgement.
+        // Only inherited handles that outlive this bound require termination.
+        let timer: ReturnType<typeof setTimeout> | undefined
+        try {await Promise.race([this.stopped, new Promise<void>(resolve => {timer = setTimeout(resolve, 1000)})])}
+        finally {clearTimeout(timer)}
+        if (!this.#closed) this.#terminating ??= this.#worker instanceof Worker ? this.#worker.terminate().then(() => this.stopped)
           : (this.#worker.kill('SIGKILL'), this.stopped)
-        await this.#terminating
+        await this.stopped
       }
       catch (error) {
         this.#fail(error instanceof Error ? error : new Error('Storage shutdown failed'))

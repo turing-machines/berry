@@ -62,7 +62,8 @@ test('exec shares workspace, closes stdin, preserves UTF-8 fragments and reports
   const env = await f.run(`process.stdout.write(JSON.stringify({ cwd: process.cwd(), keys: Object.keys(process.env).sort() }))`)
   const parsed = JSON.parse((env.content as { stdout: string }).stdout)
   assert.equal(parsed.cwd, f.root)
-  assert.deepEqual(parsed.keys, ['LANG', 'PATH'])
+  // CoreFoundation may add its encoding selection after exec on macOS.
+  assert.deepEqual(parsed.keys.filter((key: string) => process.platform !== 'darwin' || key !== '__CF_USER_TEXT_ENCODING'), ['LANG', 'PATH'])
   const absent = await f.exec.execute({ command: '/nonexistent/berry-executable' }, { id: 'missing', signal })
   assert.equal(absent.isError, true)
 })

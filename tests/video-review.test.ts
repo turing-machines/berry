@@ -188,8 +188,15 @@ export default async function (input, tools) {
   assert.equal(owner.machine.installations.find(item => item.root === prepared)!.available, true)
   assert.deepEqual(owner.machine.installations.find(item => item.root === prepared)!.installation, accepted)
   await channel('services').open?.()
-  current = await services()
-  const restored = current.find(service => service.id === result.next.id)
+  const restoration = AbortSignal.timeout(20000)
+  let restored
+  do {
+    restoration.throwIfAborted()
+    current = await services()
+    restored = current.find(service => service.id === result.next.id)
+    if (restored.status !== 'stopped' && restored.status !== 'starting') break
+    await new Promise(resolve => setTimeout(resolve, 10))
+  } while (true)
   assert.equal(restored.status, 'running')
   assert.equal(await (await fetch(restored.observation.url + 'media/1.mp4')).text(), 'retained-controlled-mp4')
   assert.deepEqual(await owner.machine.outcome(owner.machine.inspect(id).outcome!), outcome)
