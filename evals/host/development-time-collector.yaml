@@ -1,0 +1,54 @@
+# Standard OTLP receiver and file exporter; no Berry protocol or remote backend.
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 127.0.0.1:4318
+extensions:
+  health_check:
+    endpoint: 127.0.0.1:13133
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 64
+    spike_limit_mib: 16
+  transform/timing:
+    error_mode: propagate
+    log_statements:
+      - keep_keys(resource.attributes, ["service.name", "service.version", "conversation.id", "thread.id", "session.id"])
+      - keep_keys(scope.attributes, [])
+      - keep_keys(log.attributes, ["event.name", "conversation.id", "thread.id", "session.id", "conversation_id", "thread_id", "session_id", "model", "call_id", "tool_name", "duration_ms", "duration", "duration.ms", "attempt", "status", "success", "kind"])
+      - set(log.body, "") where not IsMatch(log.body, "^codex[.][a-z_]+$")
+      - set(log.event_name, "") where not IsMatch(log.event_name, "^codex[.][a-z_]+$")
+    trace_statements:
+      - keep_keys(resource.attributes, ["service.name", "service.version", "conversation.id", "thread.id", "session.id"])
+      - keep_keys(scope.attributes, [])
+      - keep_keys(span.attributes, ["conversation.id", "thread.id", "session.id", "conversation_id", "thread_id", "session_id", "model", "call_id", "tool_name", "duration_ms", "attempt", "status", "success", "kind"])
+      - set(span.status.message, "")
+      - set(span.name, "native-operation") where not IsMatch(span.name, "^[a-zA-Z0-9_.:-]{1,100}$")
+      - set(span.events, nil)
+      - set(span.links, nil)
+  batch:
+    timeout: 1s
+    send_batch_size: 128
+exporters:
+  file/logs:
+    path: ${env:BERRY_DEVELOPMENT_TIME_DIRECTORY}/logs-${env:INVOCATION_ID}.jsonl
+    rotation: {max_megabytes: 10, max_days: 14, max_backups: 10}
+  file/traces:
+    path: ${env:BERRY_DEVELOPMENT_TIME_DIRECTORY}/traces-${env:INVOCATION_ID}.jsonl
+    rotation: {max_megabytes: 10, max_days: 14, max_backups: 10}
+service:
+  extensions: [health_check]
+  telemetry:
+    logs: {level: error}
+    metrics: {level: none}
+  pipelines:
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, transform/timing, batch]
+      exporters: [file/logs]
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, transform/timing, batch]
+      exporters: [file/traces]

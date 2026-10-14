@@ -17,7 +17,7 @@ import {discoverRuntimes, inspectRuntime} from '../../adapters/discovery/executa
 import {buildComposition} from '../../native/build.ts'
 import {packageBundle} from '../../machine/package.ts'
 
-export default scenario({id: 'acp-conversation', version: '15', boundary: 'desktop', modelMode: 'controlled', timeoutMs: 300000,
+export default scenario({id: 'acp-conversation', version: '16', boundary: 'desktop', modelMode: 'controlled', timeoutMs: 300000,
   evidenceBytes: 134217728,
   description: 'Packaged Conversation renders a real process ACP session, native once permission, retained draft and uncertain-turn refusal. Independent controlled peer; no external harness or inference quality claim.',
   async run(context) {
@@ -86,13 +86,13 @@ export default scenario({id: 'acp-conversation', version: '15', boundary: 'deskt
   },
   graders: [trajectoryGrader('desktop/history.bundle'), {id: 'native-continuity', version: '7', required: true, async assess(evidence) {
     const feed=await evidence.json<{answers:unknown[];scrolls:number}>('desktop/conversation-feed')
-    const result = await evidence.json<{sameInstance: boolean; restoredDraft: boolean; blocked: boolean; form: boolean; catalogUI: boolean; a2ui: boolean; largePermission: boolean; activity: boolean}>('desktop/result')
+    const result = await evidence.json<{sameInstance: boolean; restoredDraft: boolean; blocked: boolean; form: boolean; catalogUI: boolean; a2ui: boolean; largePermission: boolean; activity: boolean; liveMedia: boolean}>('desktop/result')
     const trace = await evidence.json<{type: string; text?: string; native?: string; result?: unknown; outcome?: {outcome: string; optionId: string}}[]>('native-trace')
     const prompts = trace.filter(event => event.type === 'prompt'), decisions = trace.filter(event => event.type === 'permission')
     const recovery = await evidence.json<{explicitFreshSession: boolean; restoredDraft: boolean; retained: string; instances: string[]}>('desktop/recovery')
-    return {status: feed.answers.length>=5 && feed.scrolls>0 && result.sameInstance && result.restoredDraft && result.blocked && result.form && result.catalogUI && result.a2ui && result.largePermission && result.activity
+    return {status: feed.answers.length>=5 && feed.scrolls>0 && result.sameInstance && result.restoredDraft && result.blocked && result.form && result.catalogUI && result.a2ui && result.largePermission && result.activity && result.liveMedia
       && recovery.explicitFreshSession && recovery.restoredDraft && isDeepStrictEqual(recovery.instances, [recovery.retained])
-      && JSON.stringify(prompts.map(event => event.text)) === JSON.stringify(['First', 'rich', 'permission', 'Third', 'form', 'file-edit', 'terminal-tail', 'berry-tool', 'berry-ui', 'Submitted in desktop', 'berry-a2ui', 'Submitted by A2UI', 'permission-large', 'loss', 'Fresh task'])
+      && JSON.stringify(prompts.map(event => event.text)) === JSON.stringify(['First', 'rich', 'media', 'permission', 'Third', 'form', 'file-edit', 'terminal-tail', 'berry-tool', 'berry-ui', 'Submitted in desktop', 'berry-a2ui', 'Submitted by A2UI', 'permission-large', 'loss', 'Fresh task'])
       && trace.some(event=>event.type==='mcp-result' && (event.result as {isError?:boolean})?.isError===false)
       && trace.some(event=>event.type==='file-write' && isDeepStrictEqual(event.result,{}))
       && trace.some(event=>event.type==='terminal-output' && isDeepStrictEqual(event.result,{output:'🍓Z',truncated:true,exitStatus:{exitCode:0}}))

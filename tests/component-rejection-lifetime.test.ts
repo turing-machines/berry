@@ -5,6 +5,22 @@ import {TestComponent} from './fixtures/component.ts'
 
 const turn = () => new Promise<void>(resolve => setImmediate(resolve))
 
+test('a failed optional activation retains its original refusal for later admission without restarting', async t => {
+  const reason = new Error('Sign in before activating the account resource')
+  let starts = 0
+  const failed = new TestComponent('account-resource', [], () => {starts++; throw reason})
+  const peer = new TestComponent('peer', [], () => ({value: 7}))
+  const scope = new ComponentScope([failed, peer])
+  t.after(() => scope.close())
+  await assert.rejects(scope.activate(failed), error => error === reason)
+  assert.equal(scope.inspect().find(item => item.id === failed.id)!.status, 'failed')
+  await assert.rejects(scope.activate(failed), error => error === reason)
+  assert.equal(starts, 1)
+  assert.equal(await scope.activate(peer), 7)
+  await scope.reject(peer)
+  await assert.rejects(scope.activate(peer), /unavailable/)
+})
+
 test('rejecting a dependency cannot release a resource still borrowed by an admitted consumer', async t => {
   let closed = false
   const dependency = new TestComponent('dependency', [], () => ({value: 1, close: async () => {closed = true}}))

@@ -259,6 +259,15 @@ for await (const line of createInterface({input: process.stdin})) {
       update('Commands cleared'); result(prompt, {stopReason: 'end_turn'})
     }
     else if (text === 'hanging') update('Waiting for cancel')
+    else if (text === 'media') {
+      report({sessionUpdate:'agent_message_chunk',content:{type:'image',mimeType:'image/png',data:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg=='}})
+      const wav=Buffer.alloc(46);wav.write('RIFF');wav.writeUInt32LE(38,4);wav.write('WAVEfmt ',8);wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(8000,24);wav.writeUInt32LE(16000,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(2,40)
+      report({sessionUpdate:'agent_message_chunk',content:{type:'audio',mimeType:'audio/wav',data:wav.toString('base64')}})
+      report({sessionUpdate:'agent_message_chunk',content:{type:'resource',resource:{uri:'native://attachment',mimeType:'application/octet-stream',blob:Buffer.from('Exact native document bytes').toString('base64')}}})
+      report({sessionUpdate:'agent_message_chunk',content:{type:'resource',resource:{uri:'native://text',mimeType:'text/plain',text:'Native document text.'}}})
+      report({sessionUpdate:'agent_message_chunk',content:{type:'resource_link',uri:'native://not-obtained',name:'External native resource'}})
+      update('Native media attached.');result(prompt,{stopReason:'end_turn'})
+    }
     else if (text === 'rich') {
       update('Before work.');
       report({sessionUpdate: 'tool_call', toolCallId: 'write', title: 'Update example', status: 'pending',

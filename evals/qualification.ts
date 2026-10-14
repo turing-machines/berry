@@ -12,8 +12,10 @@ import {alive} from './nightly/process.ts'
 import {fingerprint, buildEnvironment, buildCacheDirectory} from '../scripts/build-cache.ts'
 import {lease} from './lease.ts'
 import {testFiles} from '../scripts/test-files.ts'
+import {beginTiming, timingContext} from './timing.ts'
 
 type Step = {name: string; started: string; elapsedMs?: number; status: 'running' | 'pass' | 'error';
+  timingId?: string;
   log?: string; pid?: number; code?: number | null; signal?: string | null; error?: string; reusedFrom?: string; tests?: readonly string[]}
 export type Qualification = {status: 'running' | 'pass' | 'fail' | 'error' | 'interrupted'; started: string; finished?: string;
   owner?: ProcessIdentity;
@@ -22,6 +24,7 @@ export type Qualification = {status: 'running' | 'pass' | 'fail' | 'error' | 'in
   source?: Pick<Snapshot, 'directory' | 'hash' | 'commit'>; suite: string; steps: Step[];
   caseSelection?: readonly string[];
   check?: {scope: 'suite' | 'full'; tests: readonly string[]};
+  timing?: ReturnType<typeof timingContext>;
   artifact?: {directory: string; identity: string; packagedFiles: number}; experiment?: string; error?: string}
 
 // This is a finite local build/check pipeline, not another trial executor.
@@ -34,24 +37,25 @@ export async function qualify(options: {root: string; suite: string; directory?:
   const root = resolve(options.root)
   const directory = options.directory ? resolve(options.directory) : await mkdtemp(join(tmpdir(), 'berry-qualification-'))
   if (options.directory) {await mkdir(dirname(directory), {recursive: true}); await mkdir(directory)}
-  const report: Qualification = {status: 'running', started: new Date().toISOString(), suite: sourcePath(root, options.suite), steps: []}
+  const report: Qualification = {status: 'running', started: new Date().toISOString(), suite: sourcePath(root, options.suite), steps: [], timing: timingContext()}
   const redactor = new Redactor(options.hostSecrets)
   const environment = {...process.env, BERRY_BUILD_CACHE: buildCacheDirectory(root), BERRY_TEST_LOG_ROOT: join(directory, 'tests')}
   let release: (() => Promise<void>) | undefined
   const save = async () => {await writeJson(join(directory, 'qualification.json'), report); options.onProgress?.(directory, report)}
   const step = async <T>(name: string, action: (entry: Step) => Promise<T>): Promise<T> => {
     options.signal.throwIfAborted()
-    const entry: Step = {name, started: new Date().toISOString(), status: 'running'}
+    const timing = beginTiming('qualification', name)
+    const entry: Step = {name, started: new Date().toISOString(), status: 'running', timingId: timing.id}
     report.steps.push(entry); await save()
     try {const result = await action(entry); entry.status = 'pass'; return result}
     catch (error) {entry.status = 'error'; entry.error = redactor.error(error); throw error}
-    finally {entry.elapsedMs = Date.now() - Date.parse(entry.started); await save()}
+    finally {entry.elapsedMs = Date.now() - Date.parse(entry.started); timing.finish(entry.status === 'pass' ? 'pass' : 'error'); await save()}
   }
   const command = async (entry: Step, cwd: string, args: string[], commandEnvironment = environment) => {
     const log = join(directory, entry.name + '.log'), file = await open(log, 'wx', 0o600)
     entry.log = log
     let error: Error | undefined
-    const child = spawn(process.execPath, args, {cwd, env: commandEnvironment, detached: true, stdio: ['ignore', file.fd, file.fd]})
+    const child = spawn(process.execPath, args, {cwd, env: {...commandEnvironment, BERRY_DEVELOPMENT_PARENT_ID: entry.timingId}, detached: true, stdio: ['ignore', file.fd, file.fd]})
     if (child.pid) entry.pid = child.pid
     child.once('error', value => {error = value})
     const done = new Promise<{code: number | null; signal: string | null}>(done => child.once('close', (code, signal) => done({code, signal})))

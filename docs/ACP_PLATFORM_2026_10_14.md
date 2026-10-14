@@ -5,6 +5,11 @@ deliver a task to an ordinary Berry conversation backed by ACP. That instance
 owns its native association, input, questions and continuation. Its output uses
 the same messages, Content, ActivityReport and reading state as other agents.
 The client has no Claude, Codex or ACP-specific conversation renderer.
+Live and imported image, audio, embedded file and resource text messages share
+`acpMessageContent`. Obtained bytes are validated and retained in ordinary
+Content, and use the existing media players, galleries and file viewer. Resource
+links remain observations; displaying output does not require an input attachment
+grant or attest that the harness understood an attachment.
 
 ## Ownership
 
@@ -77,14 +82,23 @@ Evidence and separate source, build, installation and running identities belong
 in `artifacts/acp-platform-2026-10-14/verified.json`. Original failed cohorts and
 their exact receipts remain alongside successful qualifications.
 
-Qualification 11 passes 212 selected checks. The final product capture passes
-both typechecks, the 593-file architecture check and 211 of 212 selected tests;
-the unchanged terminal-loss test passes separately on that exact capture. Its
-original aggregate failure remains evidence, without a clean aggregate claim.
-Packaged witnesses cover 1,203 native messages,
+The final product capture passes both typechecks and the 593-file architecture
+check. Its 214 distinct selected checks pass across retained exact-source cohorts.
+The aggregate retains a native SIGSEGV; the separate affected-file run retains
+one discovery failure, and that exact case passes independently. Neither failed
+receipt is replaced with a clean aggregate claim. All six final packaged cases
+pass in one cohort, covering 1,203 native messages,
 ordinary and native automatic paging and bookmarks, exact selected-session
 continuation, shared media and Activity, permissions, generated UI and restart.
 Real Codex and Claude inventory/load trials use native accounts without sending
 prompts. Controlled peers establish protocol and client behavior, not universal
 harness compatibility or model quality. Earlier native process crashes remain
 textual evidence; no native-stability or full-platform pass is claimed.
+
+The final rebuilt delivery subject is
+`sha256:4504492359491758dce0f73d8d331a24195ae66dd8674dbbd65e3a3e352742bf`,
+from capture `b360ad41668a3e8a0cab686be7a14a6fdbedb8a038fbf486d5d8a384ba012aa3`.
+It retains the preceding combined `8ee5e070` application; five manifest entries
+change and none are removed. The installation, running-process and original
+History/permission/native-association preservation receipts are recorded separately
+in the verification ledger.

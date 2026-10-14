@@ -1,6 +1,6 @@
 ---
 name: conversation
-description: A deterministic conversation using the explicitly selected acp.session binding. The native harness owns inference and session settings. This composition projects text, activity, declared settings and permission questions. It never retries an unknown operation.
+description: A deterministic conversation using the explicitly selected acp.session binding. The native harness owns inference and session settings. This composition projects common text, media, activity, declared settings and permission questions. It never retries an unknown operation.
 language: javascript
 catalog: true
 conversation: true
@@ -84,17 +84,24 @@ export default async function(input, tools, context) {
         await tools["machine.call.send"]({call: receipt.callId, content: {type: 'acp.tool_result', request: event.request, call: original.call, outcome}});
       })().catch(() => {callbackFailure = true;}).finally(() => {original.done = true;});
     };
-    let fragment = '', streamed = '', segment = 0;
+    let fragment = '', streamed = '', segment = 0, presented = false;
     const hostReports = new Map();
     const flush = () => {
       if (!fragment) return;
       context.emit({type: 'response.completed', response: {id: message.id + ':segment:' + segment++, content: fragment}});
       fragment = '';
     };
-    const project = (update, report) => {
-      if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') {
-        fragment += update.content.text; streamed += update.content.text;
-        context.emit(update.content.text);
+    const project = (update, report, content) => {
+      if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') content = update.content.text;
+      if (update.sessionUpdate === 'agent_message_chunk' && content !== undefined) {
+        if (typeof content === 'string') {
+          fragment += content; streamed += content;
+          context.emit(content);
+        } else {
+          flush();
+          context.emit({type: 'response.completed', response: {id: message.id + ':segment:' + segment++, content}});
+        }
+        presented ||= typeof content !== 'string' || content.length > 0;
         return;
       }
       if (report) {flush(); context.emit(report);}
@@ -130,7 +137,7 @@ export default async function(input, tools, context) {
           }
           // Loaded native history is already represented by Berry History.
           // Replaying it here would duplicate answers and reactivate old work.
-          if (event.type === 'acp.update' && event.phase === 'turn') project(event.native.update, event.presentation);
+          if (event.type === 'acp.update' && event.phase === 'turn') project(event.native.update, event.presentation, event.content);
           if (event.type === 'acp.file_requested' || event.type === 'acp.terminal_requested') {
             const terminal = event.type === 'acp.terminal_requested';
             const key = terminal ? 'terminal:' + event.terminalId : 'file:' + event.request;
@@ -213,7 +220,7 @@ export default async function(input, tools, context) {
       flush();
       if (change) continue;
       if (result.status === 'refused') reply(message, result.message);
-      else if (!initial && !streamed) reply(message, result.text || (result.result?.stopReason === 'cancelled' ? 'The native turn was cancelled.' : 'The native turn finished without a text reply. See Activity.'));
+      else if (!initial && !streamed && !presented) reply(message, result.text || (result.result?.stopReason === 'cancelled' ? 'The native turn was cancelled.' : 'The native turn finished without a text reply. See Activity.'));
       else if (result.result?.stopReason === 'cancelled') reply(message, 'The native turn was cancelled. Partial output is retained above.');
     } catch (error) {
       flush();
