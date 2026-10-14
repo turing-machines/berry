@@ -112,7 +112,13 @@ export async function buildAssembly(path: string, platform: string = process.pla
 
 function readAssembly(bytes: Uint8Array) {
   const { memory, root } = importBundle(bytes)
-  const data = memory.get(root) as AssemblyDefinition
+  const data = readAssemblyDefinition(memory.get(root))
+  const modelPolicy = data.models ? readModelPolicy(memory.get(data.models.$ref), true) : {preference: []}
+  return { memory, root, data, modelPolicy }
+}
+
+function readAssemblyDefinition(value: Json): AssemblyDefinition {
+  const data = value as AssemblyDefinition
   if (!isObject(data) || data.implementation !== 'assembly-v1'
     || Object.keys(data).some(key => !['implementation', 'models', 'capabilities', 'packages', 'entry', 'startup', 'permissions', 'limits'].includes(key))
     || !Array.isArray(data.capabilities) || !Array.isArray(data.packages)
@@ -121,8 +127,7 @@ function readAssembly(bytes: Uint8Array) {
     || data.models !== undefined && !isReference(data.models)) throw new Error('Bundle root is not an assembly')
   readPackageRequests(data.packages.map(({content: _content, component: _component, ...request}) => request))
   validateMachineConfiguration(data)
-  const modelPolicy = data.models ? readModelPolicy(memory.get(data.models.$ref), true) : {preference: []}
-  return { memory, root, data, modelPolicy }
+  return data
 }
 
 function readModelPolicy(value: unknown, retained = false): NonNullable<MachineConfig['models']> {
@@ -138,7 +143,16 @@ export function assemblyConfiguration(bytes: Uint8Array): HostConfiguration {
   return configurationOf(readAssembly(bytes))
 }
 
-function configurationOf({data, modelPolicy}: ReturnType<typeof readAssembly>): HostConfiguration {
+// Retained values already crossed History's content validation boundary. A
+// settings projection reads its declaration and model policy, never serializes
+// or imports the referenced applications and their implementation closures.
+export async function readAssemblyConfiguration(declaration: Json, read: (ref: string) => Promise<Json>): Promise<HostConfiguration> {
+  const data = readAssemblyDefinition(declaration)
+  const modelPolicy = data.models ? readModelPolicy(await read(data.models.$ref), true) : {preference: []}
+  return configurationOf({data, modelPolicy})
+}
+
+function configurationOf({data, modelPolicy}: Pick<ReturnType<typeof readAssembly>, 'data' | 'modelPolicy'>): HostConfiguration {
   return {capabilities: data.capabilities, packages: data.packages, limits: data.limits, models: modelPolicy}
 }
 

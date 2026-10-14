@@ -119,7 +119,15 @@ export async function conversationFeedJourney(page: Page, expect: typeof Expect,
         })])
       } finally {clearTimeout(deadline)}
       await page.waitForTimeout(35)
-      const after = await feed.locator(`[data-message-id="${marker.id}"]`).evaluate(row => row.getBoundingClientRect().top)
+      // A visible center row cannot be evicted by a twelve-pixel gesture. Read
+      // the current tree directly: a locator would wait for a vanished row until
+      // the trial deadline and conceal the geometry that caused its eviction.
+      const after = await feed.evaluate((node, id) => {
+        const row = [...node.querySelectorAll<HTMLElement>('[data-message-id]')].find(row => row.dataset.messageId === id)
+        if (!row) throw new Error('Wheel evicted its visible marker: ' + JSON.stringify({id, top: node.scrollTop,
+          height: node.scrollHeight, viewport: node.clientHeight, focused: document.hasFocus(), visibility: document.visibilityState}))
+        return row.getBoundingClientRect().top
+      }, marker.id)
       wheelSamples.push({direction, before: marker.top, after, requested})
     }
   }
@@ -247,6 +255,7 @@ export async function conversationFeedJourney(page: Page, expect: typeof Expect,
   await feed.hover({position: {x: 10, y: 100}}); await page.mouse.wheel(0, -100000)
   try {await expect.poll(async () => Number(await feed.locator('[data-message-id]:visible').first().getAttribute('data-position'))).toBeLessThan(previousFirst)}
   catch (error) {
+    await stop('pagination-failure-frames')
     await save('paging-failure', {previousFirst, pages: pagingReads, geometry: await feed.evaluate(node => ({
       top: node.scrollTop, height: node.scrollHeight, viewport: node.clientHeight, focused: document.hasFocus(),
       rows: [...node.querySelectorAll<HTMLElement>('[data-message-id]')].map(row => ({id: row.dataset.messageId, position: row.dataset.position,

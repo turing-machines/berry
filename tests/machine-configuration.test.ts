@@ -17,10 +17,41 @@ import type {Machine} from '../machine/machine.ts'
 import {credentialEnvironment} from '../composition/credential-environment.ts'
 import {buildComposition} from '../native/build.ts'
 import {packageBundle} from '../machine/package.ts'
+import {MachineConfiguration} from '../composition/configuration.ts'
+import {reference} from '../machine/memory/reference.ts'
+import {SystemClock} from '../adapters/clock/system.ts'
 
 const limits = {calls: 4, steps: 12, concurrency: 1, timeout: 10000}
 const noNetwork: typeof fetch = async () => {throw new Error('Configuration tests never dispatch external requests')}
 const signal = () => AbortSignal.timeout(10000)
+
+test('configuration reads and reviews metadata without exporting referenced application content', async t => {
+  const machine = await compose(new MemoryStore(), [], 1)
+  t.after(() => machine.close())
+  const content = await machine.retain('Unselected implementation content. '.repeat(64000))
+  const models = await machine.retain({preference: []})
+  const declaration = {implementation: 'assembly-v1', models: reference(models),
+    capabilities: [], packages: [{id: 'large', package: 'local/large@1', content: reference(content)}],
+    entry: null, permissions: [], limits}
+  const root = await machine.retain(declaration)
+  const selected = await machine.state!.set('machine.configuration', 'source', 0, reference(root))
+  const configuration = new MachineConfiguration(machine, new ComponentManager(machine.state!, []),
+    new SystemClock(), limits, {preference: []}, [])
+  // Full archive production remains available elsewhere. Neither reading nor
+  // reviewing metadata has authority to invoke it on the application closure.
+  machine.export = async () => assert.fail('Configuration must not export application content')
+  const current = await configuration.read(signal()) as any
+  assert.deepEqual(current.configuration.packages, [{id: 'large', package: 'local/large@1'}])
+  assert.deepEqual(current.models, {version: selected.version, selected: {preference: []}, applied: {preference: []}, reopenRequired: false})
+  assert.deepEqual(current.limits.selected, limits)
+  const reviewed = {preference: ['openrouter-grok-4.7-stream']}
+  const result = await configuration.send({action: 'models', version: selected.version, models: reviewed}, signal()) as any
+  assert.deepEqual(result.models.selected, reviewed)
+  assert.equal(result.models.reopenRequired, true)
+  assert.deepEqual(await machine.value(root), declaration, 'The original source remains exact')
+  const source = await machine.state!.get('machine.configuration', 'source')
+  assert.deepEqual((await machine.value((source.value as {$ref: string}).$ref) as any).packages, declaration.packages)
+})
 
 test('the optional Gemini call assembly prepares its published agent through ordinary custody without opening media or inference', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-gemini-assembly-')), workspace = join(directory, 'workspace')

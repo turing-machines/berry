@@ -68,7 +68,6 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
   const pagingDirection = useRef<'older' | 'newer' | undefined>(undefined)
   const resumeOnScroll = useRef(false)
   const scrollPosition = useRef(0)
-  const [follow, setFollow] = useState(following.current)
   const mounted = useRef(false), submitted = useRef(state.followRequest)
   const committed = useRef({messages: state.messages, first: 1000000000})
   const overlap = state.messages.findIndex(message => committed.current.messages.some(old => old.id === message.id))
@@ -79,9 +78,16 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
     if (overlap >= 0 || !state.messages.length) return
     const index = state.anchor ? state.messages.findIndex(message => message.id === state.anchor!.id) : -1
     if (index >= 0) virtuoso.current?.scrollToIndex({index, align: 'start', offset: state.anchor!.offset, behavior: 'auto'})
-    else if (following.current) virtuoso.current?.scrollToIndex({index: 'LAST', align: 'end', behavior: 'auto'})
+    else if (following.current) scheduleFollow()
   }, [state.messages])
   const bookmarkFrame = useRef<number | undefined>(undefined), followFrame = useRef<number | undefined>(undefined)
+  const scheduleFollow = () => {
+    if (!following.current || followFrame.current !== undefined) return
+    followFrame.current = requestAnimationFrame(() => {
+      followFrame.current = undefined
+      if (following.current && node) virtuoso.current?.scrollTo({top: node.scrollHeight, behavior: 'auto'})
+    })
+  }
   const remember = () => {
     if (following.current || !mounted.current || state.loadingHistory) return
     const anchor = readingAnchor(node)
@@ -96,7 +102,10 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
     bookmarkFrame.current = requestAnimationFrame(() => {bookmarkFrame.current = undefined; remember(); pageAtEdge()})
   }
   const intent = (value: boolean) => {
-    following.current = value; setFollow(value); onAtBottom(value)
+    following.current = value; onAtBottom(value)
+    if (!value && followFrame.current !== undefined) {
+      cancelAnimationFrame(followFrame.current); followFrame.current = undefined
+    }
     if (value) {readingMode.current = undefined; conversation.remember(null)}
   }
   useReadingGesture(node, (down, disclosure) => {
@@ -119,7 +128,7 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
   const latest = async () => {
     intent(true)
     if (conversation.hasNewer) await conversation.history('latest')
-    virtuoso.current?.scrollToIndex({index: 'LAST', align: 'end', behavior: 'auto'})
+    scheduleFollow()
   }
   useImperativeHandle(ref, () => ({remember, latest}))
   useLayoutEffect(() => {
@@ -136,12 +145,12 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
     submitted.current = state.followRequest
     void latest()
   }, [state.followRequest])
-  // Streaming text, media and composer growth are measured by the virtualizer.
-  // Its own follow policy owns the correction; there is no scrollToEnd loop or
-  // competing browser scroll anchoring. Passing false also disables resize follow.
+  // One cancellable frame owns following for insertions, measured content and
+  // composer growth. The virtualizer's delayed follow subscriptions can outlive
+  // the gesture that disabled them, so its independent follow policy stays off.
   useLayoutEffect(() => {
-    if (following.current) virtuoso.current?.autoscrollToBottom()
-  }, [state.messages, state.preview, inset, footer])
+    scheduleFollow()
+  }, [state.messages, state.preview, inset, footer, node])
   const scroller = useCallback((value: HTMLElement | Window | null) => {
     setNode(value instanceof HTMLElement ? value : null)
   }, [])
@@ -174,7 +183,7 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
     context={{header, footer, inset, empty: state.messages.length ? null : empty, onLayout: preserveReading}}
     aria-label="Conversation history" data-testid="conversation-history" tabIndex={0}
     style={{flex: 1, minHeight: 0, background: color.ground, overflowAnchor: 'none', overscrollBehavior: 'contain', scrollbarGutter: 'stable'}}
-    defaultItemHeight={120} initialTopMostItemIndex={initial} followOutput={follow ? 'auto' : false}
+    defaultItemHeight={120} initialTopMostItemIndex={initial} followOutput={false}
     skipAnimationFrameInResizeObserver
     atBottomThreshold={3} increaseViewportBy={{top: 1000, bottom: 1000}}
     isScrolling={value => {scrolling.current = value; if (!value && readingMode.current === 'gesture') captureReading()}}
@@ -183,15 +192,7 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
       // Measurements can move rows after scrolling has settled without another
       // scroll event. Persist the geometry from the committed padding next frame.
       if (!following.current && readingMode.current === 'gesture') {captureReading(); return}
-      if (following.current) {
-        // ResizeObserver can precede the DOM padding commit. Read its actual end
-        // next frame, and recheck intent so a new gesture cancels this correction.
-        if (followFrame.current===undefined)followFrame.current=requestAnimationFrame(()=>{
-          followFrame.current=undefined
-          if (following.current && node)virtuoso.current?.scrollTo({top:node.scrollHeight,behavior:'auto'})
-        })
-        return
-      }
+      scheduleFollow()
     }}
     computeItemKey={(_index, message) => message.id}
     onScroll={() => {

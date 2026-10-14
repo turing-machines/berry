@@ -8,7 +8,7 @@ import {address, immutable, type Json} from '../machine/memory/value.ts'
 import {validateLimits, type ChildLimits} from '../machine/control/limits.ts'
 import {distribution} from './distribution.ts'
 import {readPackageRequests, readModelPreference, type MachineConfig} from './machine-config.ts'
-import {assemblyConfiguration} from './assembly.ts'
+import {readAssemblyConfiguration} from './assembly.ts'
 import {buildFile} from './build.ts'
 import {readInstallationConnections} from '../machine/installations.ts'
 import {validateDefinition} from '../machine/control/tool-definition.ts'
@@ -33,7 +33,8 @@ export class MachineConfiguration implements HostChannel {
   async read(signal: AbortSignal): Promise<Json> {
     signal.throwIfAborted()
     const source = await this.#machine.state!.get('machine.configuration', 'source')
-    const retained = isReference(source.value) ? assemblyConfiguration(await this.#machine.export(source.value.$ref)) : undefined
+    const declaration = isReference(source.value) ? await this.#machine.value(source.value.$ref) : undefined
+    const retained = declaration === undefined ? undefined : await readAssemblyConfiguration(declaration, ref => this.#machine.value(ref))
     const initial = retained?.packages ?? []
     const packages: Json[] = [], versions: Record<string, number> = Object.create(null)
     for (const record of await this.#components.list()) {
@@ -63,7 +64,6 @@ export class MachineConfiguration implements HostChannel {
       const {content: _content, ...configured} = request
       if (!this.#machine.selections.some(item => item.id === id)) packages.push({...configured, id})
     }
-    const declaration = isReference(source.value) ? await this.#machine.value(source.value.$ref) : undefined
     return {configuration: {packages, ...(isObject(declaration) && declaration.entry !== null ? {entry: declaration.entry!} : {})}, versions,
       application: 'next-host-open', bundles: distribution.bundles,
       models: retained?.models && this.#appliedModels ? {version: source.version, selected: retained.models, applied: this.#appliedModels,
@@ -98,8 +98,8 @@ export class MachineConfiguration implements HostChannel {
       if (source.version !== input.version) throw new Error('Machine configuration version conflict')
       if (!(field === 'limits' ? this.#appliedLimits : field === 'models' ? this.#appliedModels : this.#appliedCapabilities) || !isReference(source.value))
         throw new Error('Machine selection requires a retained assembly configuration')
-      assemblyConfiguration(await this.#machine.export(source.value.$ref))
       const declaration = await this.#machine.value(source.value.$ref)
+      await readAssemblyConfiguration(declaration, ref => this.#machine.value(ref))
       if (!isObject(declaration)) throw new Error('Invalid retained machine configuration source')
       signal.throwIfAborted()
       // Retain one explicit selection; accepted work and permissions stay exact.

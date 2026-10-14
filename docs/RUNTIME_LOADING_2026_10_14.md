@@ -703,3 +703,84 @@ affected assembly, acquisition, component and pooled-host checks pass in
 `component-construction-merged-check-1.log`. This is a scoped passing cohort;
 the earlier aggregate's two native SIGSEGVs remain recorded failures. No desktop
 distribution is built or installed by this construction stage.
+
+## Canonical preparation shared by packing and bounded caches
+
+Owned source `a7c147f0` replaces repeated logical-value encoding across preparation,
+document packing and cache admission with one transient EncodedValue at the
+existing value owner. It captures deeply immutable JSON, the unchanged SHA-256
+address and canonical UTF-8 size. It retains no encoded payload string or global
+encoding cache. The old unused preparation encoding array and separate size
+array are removed. Existing ValueCache derives its key from the preparation and
+keeps the same byte/entry limits; it cannot accept raw caller size claims.
+Foreign pages still require canonical parsing and address verification. History
+still checks original logical addresses and sizes; append still precedes
+publication. No storage format, schema, preparation ID or durable acknowledgment
+law changes. The portable guest JSON factory remains independent of host hashing.
+
+Check 3 passes 28 codec, cache and bundle witnesses, both typechecks and the
+614-file architecture check. Checks 1/2 retain unused-import and stale incremental
+TypeScript diagnostics. A full compiler run passes without changing the unrelated
+fixture; removing only the failed task-local build-info file lets the canonical
+incremental command pass too. No diagnostic waiver or fixture annotation hides
+that difference. Check 4 passes 29 storage/document/Reset/repack/cancellation
+witnesses with one platform skip. Check 5 passes 66 checks but retains two native
+Node SIGSEGVs; that aggregate remains failed. The unchanged affected files pass
+all thirteen checks separately in check 6. No native-stability claim is added.
+
+The independent preserved-source witness runs public Memory/History/archive
+operations against archived `2649e3aa` and the candidate. Nine logical inputs
+cover Unicode, lone surrogates, escaped text, numeric keys, business prototype
+names, a large key, a long sequence and exact content references. All logical
+IDs, physical descriptors, journal rows, content bundle and exported History are
+byte exact, including 6,328 physical pages and eleven unique values. The original
+observer attempt used the wrong Store.read record shape and remains a failure;
+the corrected comparison and candidate input hashes are recorded in
+`encoded-value-preservation/verified.json`. No production profile is used.
+
+The repeated private Linux profile preserves machine identity, selections and
+preparations across 0/100-message Reset without inference. It observes initial
+open 3,557 ms, reopen 1,227/1,184 ms and summed Reset stages 1,753/1,633 ms.
+The maximum event-loop delay is 782 ms. This does not establish a total launch
+or responsiveness improvement over the preceding observation. Canonical work
+reuse is proven mechanically, while the dominant remaining loading/CPU paths
+still require refactoring. The original negative timing remains evidence.
+The current development-time report was inspected before this profiling run.
+
+The maintained runtime-readiness-delivery suite qualifies the combined sources
+and actual Windows restart/Reset/feed/Gen UI journeys. Qualification 4 captures
+`031d39bb` at `0b8cb8ba`, passes its source checks and builds actual desktop
+`78187b2a` in 39.8 seconds. Packaged readiness and Reset journeys pass. The feed
+journey fails when an upward paging gesture returns to the tail despite receiving
+older History pages; Gen UI was not attempted after that failure. An unchanged
+artifact diagnostic attempt then times out during precision-wheel traversal;
+its original deadline and finalization errors remain recorded. No installation,
+running-artifact readiness or complete foundation claim follows yet. The complete
+loading objective, Services/Tool-catalog dependencies, in-process module
+cancellation, remaining CPU work and final delivery remain open.
+
+## Metadata-only configuration projection and cancellable feed following
+
+The configuration resource previously exported and imported the complete retained
+assembly closure to read metadata. It now reads the captured declaration and
+its referenced model policy directly through Machine.value. The existing assembly
+definition validator and model-policy reader remain shared with bundle admission;
+no second configuration store, cache or permissive parsing path is introduced.
+Configuration review validates that same metadata and retains a new source while
+preserving the original declaration and application references. A real Machine
+witness includes a multi-megabyte unselected implementation and refuses any call
+to export while both reading and reviewing models. The four configuration/Reset
+files plus conversation state pass all 28 checks, both typechecks and architecture.
+The original test fixture's incomplete Clock annotation is retained as a failed
+check; it is replaced with the real SystemClock.
+
+The feed previously combined followOutput, autoscrollToBottom and its own queued
+height correction. Inspection of the installed Virtuoso follow implementation
+shows delayed subscriptions capturing earlier follow intent. The candidate disables
+that independent follow policy and schedules insertion, size and composer follow
+through one cancellable animation frame that checks current intent before moving.
+An upward gesture cancels that frame; a late Latest response rechecks intent too.
+This is a candidate correction until the rebuilt packaged journey passes.
+The precision-wheel witness reads its visible marker from the current tree so a
+lost marker fails immediately instead of waiting indefinitely for it to reappear;
+paging failures now retain the already captured painted frames.

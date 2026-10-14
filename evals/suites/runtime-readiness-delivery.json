@@ -1,6 +1,10 @@
 {
   "description": "Staged runtime loading and canonical value reuse through actual packaged restart, Reset, retained feed and generated input. Controlled private profiles; no production data or inference. The complete foundation refactor remains a separate completion obligation.",
   "tests": [
+    "tests/machine-configuration.test.ts",
+    "tests/machine-limits-configuration.test.ts",
+    "tests/machine-capabilities-configuration.test.ts",
+    "tests/reset-configuration.test.ts",
     "machine/memory/value.test.ts",
     "machine/memory/json.test.ts",
     "machine/memory/bundle.test.ts",
