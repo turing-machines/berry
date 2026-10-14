@@ -50,6 +50,9 @@ jobs:
           npm --prefix clients/ui-kit ci --ignore-scripts --no-audit --no-fund
           npm --prefix components/acp/bridges ci --ignore-scripts --no-audit --no-fund
           npm --prefix clients/desktop ci --no-audit --no-fund
+          if [ "${{ inputs.verification }}" = full ]; then
+            node node_modules/playwright-core/cli.js install chromium
+          fi
       - name: Check platform owners on the actual native filesystem
         if: inputs.verification != 'full'
         run: |

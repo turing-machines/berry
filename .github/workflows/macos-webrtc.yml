@@ -48,6 +48,10 @@ jobs:
       - name: Check the recipe and actual native GN parser
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
+          npm --prefix clients/app ci --ignore-scripts --no-audit --no-fund
+          npm --prefix clients/ui-kit ci --ignore-scripts --no-audit --no-fund
+          npm --prefix components/acp/bridges ci --ignore-scripts --no-audit --no-fund
+          npm --prefix clients/desktop ci --no-audit --no-fund
           BERRY_WEBRTC_GN="$BERRY_NATIVE_PREPARED/webrtc/src/buildtools/mac/gn" \
             npm run check -- tests/webrtc-macos-build.test.ts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

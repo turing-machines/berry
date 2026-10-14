@@ -8,7 +8,7 @@ import {qualify} from '../evals/qualification.ts'
 import {snapshot} from '../evals/snapshot.ts'
 import {testFiles} from '../scripts/test-files.ts'
 
-test('qualification retains an original check failure and never proceeds to a build or scenario', async t => {
+test('qualification retains an original check failure and never proceeds to a build or scenario', {skip: process.platform !== 'linux' ? 'Requires Linux evaluation isolation' : false}, async t => {
   const root = await mkdtemp(join(tmpdir(), 'berry-qualification-test-'))
   t.after(() => rm(root, {recursive: true, force: true}))
   await mkdir(join(root, 'evals/scenarios'), {recursive: true})
@@ -67,7 +67,7 @@ test('qualification retains an original check failure and never proceeds to a bu
   }
 })
 
-test('continuation reuses an exact successful check and preserves failed build attempts', async t => {
+test('continuation reuses an exact successful check and preserves failed build attempts', {skip: process.platform !== 'linux' ? 'Requires Linux evaluation isolation' : false}, async t => {
   const root = await mkdtemp(join(tmpdir(), 'berry-qualification-resume-'))
   t.after(() => rm(root, {recursive: true, force: true}))
   await mkdir(join(root, 'evals/scenarios'), {recursive: true})
@@ -105,7 +105,7 @@ test('continuation reuses an exact successful check and preserves failed build a
   assert.equal(await readFile(counter, 'utf8'), 'check\n', 'Changed captures cannot reuse or restart qualification')
 })
 
-test('full qualification checks each file once, after passing journeys, and resumes without replay', async t => {
+test('full qualification checks each file once, after passing journeys, and resumes without replay', {skip: process.platform !== 'linux' ? 'Requires Linux evaluation isolation' : false}, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-qualification-order-'))
   let passed = false
   t.after(() => passed ? rm(directory, {recursive: true, force: true}) : console.error('Qualification fixture evidence: ' + directory))

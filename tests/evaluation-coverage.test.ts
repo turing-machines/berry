@@ -34,7 +34,7 @@ test('the entire executable catalog maps to reviewed obligations without turning
   assert.ok(coverageSummary([...graded, failedRound]).passedMachineObligations < 35, 'A later failed variant stays in the family result')
 })
 
-test('host Docker resources are refused for live subjects and changed or absent socket identities', async t => {
+test('host Docker resources are refused for live subjects and changed or absent socket identities', {skip: process.platform !== 'linux' ? 'Requires Linux evaluation isolation' : false}, async t => {
   assert.throws(() => scenario({...infrastructure, modelMode: 'live'}), /Invalid evaluation scenario/)
   assert.throws(() => scenario({...infrastructure, boundary: 'api'}), /Invalid evaluation scenario/)
   const root = await mkdtemp(join(tmpdir(), 'berry-resource-admission-'))

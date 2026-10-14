@@ -179,7 +179,7 @@ test('the actual worker keeps budget-only grading independent of an explicitly s
   }
 })
 
-test('nightly queue retains failures, cleanup errors and child crashes and reaches the last independent case', async () => {
+test('nightly queue retains failures, cleanup errors and child crashes and reaches the last independent case', {skip: process.platform !== 'linux' ? 'Requires Linux evaluation isolation' : false}, async () => {
   const directory = join(root, 'fault-night')
   const result = await runNight(plan(), directory, {})
   assert.equal(result.status, 'completed', result.reason)
@@ -189,7 +189,7 @@ test('nightly queue retains failures, cleanup errors and child crashes and reach
   assert.match(await readFile(join(directory, 'report.md'), 'utf8'), /witness-7-pass/)
 })
 
-test('the shared monetary threshold stops the next trial and dispatch refusal stays with Usage', async () => {
+test('the shared monetary threshold stops the next trial and dispatch refusal stays with Usage', {skip: process.platform !== 'linux' ? 'Requires Linux evaluation isolation' : false}, async () => {
   const cases = [{id: 'charge', scenario: 'evals/fixtures/nightly-usage.ts'}, faultCases[0]!]
   const result = await runNight({...plan(cases), budgetUSD: '0.75'}, join(root, 'budget-night'), {}, undefined, '0.25')
   assert.equal(result.status, 'stopped')
@@ -207,7 +207,7 @@ test('the shared monetary threshold stops the next trial and dispatch refusal st
   assert.match(result.reason!, /budget reached/)
 })
 
-test('a serial unknown charge retains the entire allocation and prevents unfunded admission', async () => {
+test('a serial unknown charge retains the entire allocation and prevents unfunded admission', {skip: process.platform !== 'linux' ? 'Requires Linux evaluation isolation' : false}, async () => {
   const cases = [{id: 'unknown', scenario: 'evals/fixtures/nightly-usage.ts', input: {unknown: true}}, faultCases[0]!]
   const result = await runNight(plan(cases), join(root, 'unknown-night'), {})
   assert.equal(result.status, 'stopped')
@@ -227,7 +227,7 @@ test('a stop request and insufficient disk space prevent new admissions and leav
   assert.match(disk.reason!, /disk space/)
 })
 
-test('prepared source mutation is refused and PID reuse cannot impersonate a supervisor', async () => {
+test('prepared source mutation is refused and PID reuse cannot impersonate a supervisor', {skip: process.platform !== 'linux' ? 'Requires Linux evaluation isolation' : false}, async () => {
   await verifySource(source)
   const owner = await identity()
   assert.equal(await alive(owner), true)
@@ -237,7 +237,7 @@ test('prepared source mutation is refused and PID reuse cannot impersonate a sup
   assert.equal(remainingUSD('300', '299.99999999999999'), '0.00000000000001')
 })
 
-test('the detached CLI supervisor finishes after its launching process exits and refuses duplicate launch', async () => {
+test('the detached CLI supervisor finishes after its launching process exits and refuses duplicate launch', {skip: process.platform !== 'linux' ? 'Requires Linux evaluation isolation' : false}, async () => {
   const directory = join(root, 'detached-night'); await mkdir(directory)
   const configuration = {...plan(), parallelism: 4, desktopParallelism: 2}
   await writeJson(join(directory, 'plan.json'), configuration)
@@ -266,7 +266,7 @@ test('the detached CLI supervisor finishes after its launching process exits and
   assert.notEqual(owner.pid, process.pid)
 })
 
-test('four concurrent trials retain independent evidence and failures while reaching the end of the queue', async () => {
+test('four concurrent trials retain independent evidence and failures while reaching the end of the queue', {skip: process.platform !== 'linux' ? 'Requires Linux evaluation isolation' : false}, async () => {
   const cases = faultCases.map(item => ({...item, input: {...item.input, delayMs: 500}}))
   const report = await runNight({...plan(cases), parallelism: 4, desktopParallelism: 2}, join(root, 'parallel-faults'), {})
   assert.equal(report.status, 'completed', report.reason)
@@ -279,7 +279,7 @@ test('four concurrent trials retain independent evidence and failures while reac
   for (const trial of report.trials) assert.equal(await readFile(join(trial.directory, 'workspace/owned.txt'), 'utf8'), trial.directory)
 })
 
-test('concurrent machines receive disjoint thresholds and completed spending is never counted twice', async () => {
+test('concurrent machines receive disjoint thresholds and completed spending is never counted twice', {skip: process.platform !== 'linux' ? 'Requires Linux evaluation isolation' : false}, async () => {
   // Keep both charged workers live across the supervisor's accounting pulse.
   // A 500 ms hold raced collection against that pulse: either completion or
   // budget cancellation was valid, independently of threshold allocation.
@@ -298,7 +298,7 @@ test('concurrent machines receive disjoint thresholds and completed spending is 
   }
 })
 
-test('unknown live accounting quarantines its trial, holds its allocation and lets independent cases finish', async () => {
+test('unknown live accounting quarantines its trial, holds its allocation and lets independent cases finish', {skip: process.platform !== 'linux' ? 'Requires Linux evaluation isolation' : false}, async () => {
   const cases = [{id: 'unknown', scenario: 'evals/fixtures/nightly-usage.ts', input: {unknown: true, holdMs: 9000}},
     // The peer must outlive the accounting observation, but its own ten-second
     // scenario allowance also includes isolated worker startup and collection.
@@ -315,7 +315,7 @@ test('unknown live accounting quarantines its trial, holds its allocation and le
   assert.equal(report.trials[0]!.usage?.usage.completed, 0, 'The uncertain dispatch is never replayed')
 })
 
-test('cancelling a concurrent night terminates every admitted trial and leaves later cases unstarted', async () => {
+test('cancelling a concurrent night terminates every admitted trial and leaves later cases unstarted', {skip: process.platform !== 'linux' ? 'Requires Linux evaluation isolation' : false}, async () => {
   const cases = Array.from({length: 6}, (_, index) => ({id: 'waiting-' + index, scenario: 'evals/fixtures/lifecycle.ts', input: {delayMs: 9000}}))
   const directory = join(root, 'parallel-cancel'), controller = new AbortController()
   const pending = runNight({...plan(cases), parallelism: 4}, directory, {}, controller.signal)
@@ -342,7 +342,7 @@ test('cancelling a concurrent night terminates every admitted trial and leaves l
   }
 })
 
-test('an exclusive timing witness overlaps no other trial while ordinary cases remain concurrent', async () => {
+test('an exclusive timing witness overlaps no other trial while ordinary cases remain concurrent', {skip: process.platform !== 'linux' ? 'Requires Linux evaluation isolation' : false}, async () => {
   const base = {scenario: 'evals/fixtures/lifecycle.ts', input: {delayMs: 500}}
   const cases = [{...base, id: 'ordinary-a'}, {...base, id: 'benchmark', exclusive: true}, {...base, id: 'ordinary-b'}]
   const report = await runNight({...plan(cases), parallelism: 2}, join(root, 'exclusive'), {})
@@ -382,7 +382,7 @@ test('a worker without a PID namespace exits when its exact fork supervisor disa
   await assert.rejects(readFile(join(directory, 'report.json')), /ENOENT/, 'Lost supervision cannot become successful finalization')
 })
 
-test('cancellation during an uncooperative trial bounds termination and preserves an interrupted result', async () => {
+test('cancellation during an uncooperative trial bounds termination and preserves an interrupted result', {skip: process.platform !== 'linux' ? 'Requires Linux evaluation isolation' : false}, async () => {
   const directory = join(root, 'cancelled-night'), controller = new AbortController()
   const cases = [{id: 'hang', scenario: 'evals/fixtures/lifecycle.ts', input: {mode: 'hang'}}, faultCases[0]!]
   const pending = runNight(plan(cases), directory, {}, controller.signal)
@@ -397,7 +397,7 @@ test('cancellation during an uncooperative trial bounds termination and preserve
   assert.ok(report.finished)
 })
 
-test('abrupt supervisor loss kills its Linux trial namespace without adopting or replaying work', async () => {
+test('abrupt supervisor loss kills its Linux trial namespace without adopting or replaying work', {skip: process.platform !== 'linux' ? 'Requires Linux evaluation isolation' : false}, async () => {
   const directory = join(root, 'lost-supervisor'); await mkdir(directory)
   const cases = Array.from({length: 4}, (_, index) => ({id: 'hang-' + index, scenario: 'evals/fixtures/lifecycle.ts', input: {mode: 'hang'}}))
   const configuration = {...plan(cases), parallelism: 4}
@@ -422,7 +422,7 @@ test('abrupt supervisor loss kills its Linux trial namespace without adopting or
   assert.equal(report.active.length, 4)
 })
 
-test('a campaign assigns new datasets in fresh trials while retaining failed attempts', async () => {
+test('a campaign assigns new datasets in fresh trials while retaining failed attempts', {skip: process.platform !== 'linux' ? 'Requires Linux evaluation isolation' : false}, async () => {
   const directory = join(root, 'campaign'), controller = new AbortController()
   const cases = [{id: 'varied', scenario: 'evals/fixtures/lifecycle.ts', input: {mode: 'fail', delayMs: 100}, repeat: true},
     {id: 'ordinary', scenario: 'evals/fixtures/lifecycle.ts'}]

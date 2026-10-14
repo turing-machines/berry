@@ -219,13 +219,27 @@ export class Process {
           })
         }
       } else if (child.pid) {
-        const signal = (name: NodeJS.Signals) => {
-          try { process.kill(-child.pid!, name) }
-          catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error }
+        const signal = async (name: NodeJS.Signals): Promise<boolean> => {
+          try { process.kill(-child.pid!, name); return true }
+          catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false
+            if (process.platform !== 'darwin' || (error as NodeJS.ErrnoException).code !== 'EPERM') throw error
+            // XNU excludes zombies from killpg's eligible members and can
+            // report EPERM while our exiting child has not yet been reaped.
+            // Join that exact child, then require the group to be absent.
+            const lifetime = new AbortController()
+            try {
+              await Promise.race([this.#closure, this.#clock.wait(1000, lifetime.signal).then(() => {throw error})])
+            } finally {lifetime.abort()}
+            try {process.kill(-child.pid!, 0)}
+            catch (observed) {if ((observed as NodeJS.ErrnoException).code === 'ESRCH') return false}
+            throw error
+          }
         }
-        signal('SIGTERM')
-        await this.#clock.wait(100)
-        signal('SIGKILL')
+        if (await signal('SIGTERM')) {
+          await this.#clock.wait(100)
+          await signal('SIGKILL')
+        }
       }
       if (!this.#closed) {
         const lifetime = new AbortController()

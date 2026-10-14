@@ -8,7 +8,7 @@ import {snapshot} from '../evals/snapshot.ts'
 import {scenario} from '../evals/scenario.ts'
 import fixture from '../evals/fixtures/ssh-resource.ts'
 
-test('SSH infrastructure admits exact synthetic files without host directories or provider credentials', async t => {
+test('SSH infrastructure admits exact synthetic files without host directories or provider credentials', {skip: process.platform !== 'linux' ? 'Requires Linux evaluation isolation' : false}, async t => {
   for (const modelMode of ['live', 'controlled', 'recorded'] as const) assert.throws(() => scenario({...fixture, modelMode}), /Invalid evaluation scenario/)
   const directory = await mkdtemp(join(tmpdir(), 'berry-ssh-resource-'))
   t.after(() => rm(directory, {recursive: true, force: true}))

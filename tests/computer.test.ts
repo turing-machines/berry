@@ -26,6 +26,21 @@ type Observation = { session_id: string; stdout: string; stderr: string; cursor:
 const clock = new SystemClock(), signal = new AbortController().signal
 const environment = { PATH: process.env.PATH ?? '', ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) }
 
+test('a self-exiting process with excessive output joins its original child without a cleanup refusal', {timeout: 10000}, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-exiting-output-'))
+  t.after(() => rm(root, {recursive: true, force: true}))
+  const child = new Process({command: process.execPath,
+    args: ['-e', "process.stdout.write('x'.repeat(1048576), () => process.exit(0))"],
+    cwd: root, timeout: 5000, bytes: 4096}, environment, clock)
+  t.after(async () => {await child.stop(); await child.done})
+  await child.ready
+  await child.done
+  assert.equal(child.cleanupFailure, undefined)
+  assert.equal(child.finished, true)
+  assert.equal(child.read().stdout, 'x'.repeat(4096))
+  assert.equal(child.read().truncated, true)
+})
+
 test('Windows refuses a process without cleanup authority before creating its side effect', {skip:process.platform!=='win32'}, async t=>{
   const root=await mkdtemp(join(tmpdir(),'berry-cleanup-admission-')), marker=join(root,'unexpected.txt')
   t.after(()=>rm(root,{recursive:true,force:true}))

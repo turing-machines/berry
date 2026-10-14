@@ -90,7 +90,7 @@ test('ACP captures the activated process resource, retained Targets and session 
   const expected = new ACPResource('acp', supplied, configuration, f.root, f.binding.state, undefined, clock, f.host.workspace)
   const bound = await f.scope.get(component).bind!(f.binding)
   t.after(async () => {await bound.close?.(); await expected.close()})
-  assert.deepEqual(bound.value.bindings.map(targetOf), [expected.binding, expected.sessionBinding, expected.sessionsBinding].map(targetOf))
+  assert.deepEqual(bound.value.bindings.map(targetOf), [expected.binding, expected.sessionBinding, expected.sessionsBinding, expected.historyBinding].map(targetOf))
   assert.deepEqual(f.events, ['supplier.start'])
 })
 

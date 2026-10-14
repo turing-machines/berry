@@ -2,6 +2,7 @@ import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { request as httpRequest } from 'node:http'
 import { connect } from 'node:net'
+import {networkInterfaces} from 'node:os'
 import { once } from 'node:events'
 import { Host } from '../composition/host.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
@@ -105,7 +106,9 @@ test('explicit private-host IPv4 binding preserves the canonical Host, Origin an
   })
   assert.equal(hostStatus, 403)
   const external = new URL(w.url)
-  external.hostname = '127.0.0.2'
+  const address = Object.values(networkInterfaces()).flat().find(value => value?.family === 'IPv4' && !value.internal)?.address
+  assert.ok(address, 'The explicit IPv4 listener witness requires a native host interface')
+  external.hostname = address
   const connected = await new Promise<number>((resolve, reject) => {
     httpRequest(new URL('/machine', external), {headers: {host: new URL(w.url).host, authorization: `Bearer ${token}`},
       signal: AbortSignal.timeout(5000)}, response => {response.resume(); resolve(response.statusCode!)}).on('error', reject).end()
