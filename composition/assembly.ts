@@ -434,39 +434,37 @@ function bindAssembly(bytes: Uint8Array, { data }: ReturnType<typeof readAssembl
 }
 
 async function initializeAssembly(machine: Machine, assembly: Assembly, {memory, data}: ReturnType<typeof readAssembly>, managed = false): Promise<Assembly> {
-  try {
-    for (const item of data.packages) {
-      // A selection (including a removal tombstone) is user-owned. Defaults only
-      // initialize absent selections; opening a host never overwrites that choice.
-      if (!item.content || machine.selections.some(selection => selection.id === item.id)) continue
-      const bundle = exportBundle(memory, item.content.$ref)
-      try {
-        const root = await machine.prepare(bundle, assembly.grants)
-        await machine.selectInstallation(item.id, 0, root)
-      } catch (error) {
-        // A missing optional resource must not hide machine administration.
-        // Retain explicit selection intent at the same owner as other bundles.
-        // Existing selections, including removal tombstones, stay exact.
-        if (!managed || !(error instanceof UnavailableResource)) throw error
-        const root = await machine.admit(bundle)
-        await machine.selectInstallation(item.id, 0, root, assembly.grants)
-      }
+  for (const item of data.packages) {
+    // A selection (including a removal tombstone) is user-owned. Defaults only
+    // initialize absent selections; opening a host never overwrites that choice.
+    if (!item.content || machine.selections.some(selection => selection.id === item.id)) continue
+    const bundle = exportBundle(memory, item.content.$ref)
+    try {
+      const root = await machine.prepare(bundle, assembly.grants)
+      await machine.selectInstallation(item.id, 0, root)
+    } catch (error) {
+      // A missing optional resource must not hide machine administration.
+      // Retain explicit selection intent at the same owner as other bundles.
+      // Existing selections, including removal tombstones, stay exact.
+      if (!managed || !(error instanceof UnavailableResource)) throw error
+      const root = await machine.admit(bundle)
+      await machine.selectInstallation(item.id, 0, root, assembly.grants)
     }
-    await machine.prepareRequestedInstallations()
-    const selected = assembly.entrySelection === undefined ? undefined
-      : machine.selections.find(item => item.id === assembly.entrySelection!.id)
-    const prepared = selected?.preparation ? machine.installations.find(item => item.root === selected.preparation) : undefined
-    const names = Object.keys(prepared?.agents ?? {})
-    const name = assembly.entrySelection?.agent ?? (names.length === 1 ? names[0] : undefined)
-    if (prepared?.available && !name && names.length > 1) throw new Error('Assembly entry must choose installation#agent for a package with multiple agents')
-    const agent = name !== undefined && prepared && Object.hasOwn(prepared.agents, name) ? prepared.agents[name] : undefined
-    const callable = agent && prepared!.installation.exports.find(entry => entry.name === agent.entry)
-    const entry = assembly.entrySelection === undefined ? assembly.entry
-      : prepared?.available && callable ? {...callable, origin: {preparation: reference(prepared.root), agent: name!, selection: selected!.id}} : undefined
-    if (prepared?.available && !entry) throw new Error('Assembly entry installation has no launcher')
-    if (assembly.startup && entry) validateInput(machine.targets.find(target => target.id === entry.target)!.definition, undefined)
-    return Object.freeze({...assembly, entry})
-  } catch (error) { await machine.close(); throw error }
+  }
+  await machine.prepareRequestedInstallations()
+  const selected = assembly.entrySelection === undefined ? undefined
+    : machine.selections.find(item => item.id === assembly.entrySelection!.id)
+  const prepared = selected?.preparation ? machine.installations.find(item => item.root === selected.preparation) : undefined
+  const names = Object.keys(prepared?.agents ?? {})
+  const name = assembly.entrySelection?.agent ?? (names.length === 1 ? names[0] : undefined)
+  if (prepared?.available && !name && names.length > 1) throw new Error('Assembly entry must choose installation#agent for a package with multiple agents')
+  const agent = name !== undefined && prepared && Object.hasOwn(prepared.agents, name) ? prepared.agents[name] : undefined
+  const callable = agent && prepared!.installation.exports.find(entry => entry.name === agent.entry)
+  const entry = assembly.entrySelection === undefined ? assembly.entry
+    : prepared?.available && callable ? {...callable, origin: {preparation: reference(prepared.root), agent: name!, selection: selected!.id}} : undefined
+  if (prepared?.available && !entry) throw new Error('Assembly entry installation has no launcher')
+  if (assembly.startup && entry) validateInput(machine.targets.find(target => target.id === entry.target)!.definition, undefined)
+  return Object.freeze({...assembly, entry})
 }
 
 // Startup is host composition policy; its identity and continuation stay in History.

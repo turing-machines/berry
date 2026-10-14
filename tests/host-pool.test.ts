@@ -226,3 +226,44 @@ test('loss of the shared Node process restores both original machines and accept
   restored.child.kill('SIGTERM')
   assert.equal((await restored.exited)[0], 0)
 })
+
+for (const mode of ['opening', 'running']) test('storage loss while ' + mode + ' joins every resident machine without a shutdown cycle', async t => {
+  const f = await fixture(t), a = await f.configuration('first')
+  await f.configuration('second')
+  await f.pool.close()
+  const bundlePath = join(f.root, 'machine.bundle')
+  await writeFile(bundlePath, a.bundle)
+  const child = spawn(process.execPath, [fileURLToPath(new URL('./fixtures/host-pool-loss.ts', import.meta.url)), f.root, bundlePath, mode],
+    {stdio: ['ignore', 'pipe', 'pipe']})
+  const closed = once(child, 'close')
+  f.own(async () => {if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); await closed})
+  let output = '', diagnostic = ''
+  child.stdout.on('data', data => {output += data})
+  child.stderr.on('data', data => {diagnostic += data})
+  const timeout = setTimeout(() => {child.kill('SIGKILL')}, 8000)
+  const [code, signal] = await closed.finally(() => clearTimeout(timeout))
+  assert.equal(signal, null, output + diagnostic)
+  assert.equal(code, 0, output + diagnostic)
+  assert.ok(output.includes('"stage":"storage-loss"'), output)
+  assert.ok(output.includes('"stage":"released"'), output)
+  const identities = output.split('\n').filter(Boolean).map(line => JSON.parse(line)).find(line => line.stage === 'identities').machines
+  const histories = async () => {
+    const storage = new FileStorePool(1, f.root)
+    try {return await Promise.all(['first', 'second'].map(async name => {
+      const store = new FileStore(join(f.root, name + '.sqlite'), {}, storage)
+      try {return await Array.fromAsync(store.read())} finally {await store.close()}
+    }))} finally {await storage.close()}
+  }
+  const retained = await histories()
+  const restored = new HostPool(f.root, 1, 32)
+  f.own(() => restored.close())
+  for (const [i, name] of ['first', 'second'].entries()) {
+    const use = restored.open(name, {...a, token: name.padEnd(48, '-'),
+      components: {...a.components, workspace: join(f.root, name), state: join(f.root, name + '.sqlite')}})
+    const endpoint = await use.ready
+    assert.equal(endpoint.machineId, identities[i], 'Recovery must retain the same logical machine after failed initialization')
+  }
+  await restored.close()
+  const reopened = await histories()
+  for (let i = 0; i < retained.length; i++) assert.deepEqual(reopened[i]!.slice(0, retained[i]!.length), retained[i])
+})
