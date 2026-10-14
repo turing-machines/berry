@@ -50,7 +50,7 @@ try {
         environment: {PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: process.platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8',
           LC_ALL: process.platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8',
           ...Object.fromEntries(['SystemRoot', 'TEMP', 'TMP', 'TMPDIR', 'PATHEXT'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))}}},
-      cancellation.signal, value => console.log(JSON.stringify(value)), log)
+      cancellation.signal, value => console.log(JSON.stringify(value)), log).closed
   } finally {
     process.removeListener('SIGINT', stop); process.removeListener('SIGTERM', stop)
   }

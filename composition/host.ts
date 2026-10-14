@@ -153,7 +153,7 @@ export class Host {
     if (!this.#ready || this.#stopping) throw new Error('Host is not available for shutdown admission')
     if (!await this.#machine.quiesce(generation)) return false
     // The API may acknowledge admission first. Lost transport cannot reopen it
-    // or cancel cleanup. Host.closed, then the outer process/storage owner,
+    // or cancel cleanup. Host.close(), then the outer process/storage owner,
     // establish completion; this boolean never certifies a released writer.
     setImmediate(() => {void this.close()})
     return true
@@ -162,34 +162,43 @@ export class Host {
   close(): Promise<void> {
     if (this.#closing) return this.#closing
     this.#stopping = true
-    this.#unwatch()
-    this.#closing = (async () => {
+    // Operation failure remains on closed. Only joined original cleanup can
+    // resolve close(); a failed activation need not retain a released writer.
+    const failures: unknown[] = []
+    const failed = (error: unknown) => {failures.push(error); this.#fault ??= error}
+    this.#closing = Promise.resolve().then(async () => {
       const started = this.#log.time()
-      await this.#opening?.catch(() => {})
-      const stopped = await Promise.allSettled([...this.#listeners.values()].map(close => close()))
-      for (const result of stopped) if (result.status === 'rejected') this.#fault ??= result.reason
+      try {this.#unwatch()} catch (error) {failed(error)}
+      await this.#opening?.catch(error => {this.#fault ??= error})
+      const stopped = await Promise.allSettled([...this.#listeners.values()].map(close => Promise.resolve().then(close)))
+      for (const result of stopped) if (result.status === 'rejected') failed(result.reason)
       await this.#configuring
       // Current discovery may omit previously opened channels. It cannot replace
       // their original cleanup authority; newly supplied channels are owned too.
-      try {this.#resources()} catch (error) {this.#fault ??= error}
+      try {this.#resources()} catch (error) {failed(error)}
       try { await this.#machine.close(this.#finalize, async () => {
         // Control has closed admission, while History can still retain exact
         // termination receipts. Resource owners cancel and join acquisition.
-        try {await this.#release?.()} catch (error) {this.#fault ??= error}
+        try {await this.#release?.()} catch (error) {failed(error)}
         // Releasing the attachment cancels and joins its acquisition before
         // History closes. Initialization outside that attachment must settle
         // against the same closed Control admission too.
         await this.#initialization?.catch(() => {})
         for (const {close} of [...this.#channels.values()].reverse()) {
-          try {await close?.()} catch (error) {this.#fault ??= error}
+          try {await close?.()} catch (error) {failed(error)}
         }
-      }) } catch (error) {this.#fault ??= error}
+      }) } catch (error) {failed(error)}
       await this.#running
       await this.#activating
       this.#log.emit(this.#fault === undefined ? 'info' : 'error', 'host.closed', {durationMs: this.#log.elapsed(started),
         outcome: this.#fault === undefined ? 'completed' : 'failed'})
-      this.#settle(this.#fault)
-    })()
+      if (failures.length === 1) throw failures[0]
+      if (failures.length) throw new AggregateError(failures, 'Host cleanup is unconfirmed')
+    }).then(() => this.#settle(this.#fault), error => {
+      this.#settle(this.#fault ?? error)
+      throw error
+    })
+    void this.#closing.catch(() => {})
     return this.#closing
   }
 }

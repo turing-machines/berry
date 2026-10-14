@@ -10,6 +10,7 @@ import {FileStore} from '../adapters/stores/file.ts'
 import {spawn} from 'node:child_process'
 import {once} from 'node:events'
 import {fileURLToPath} from 'node:url'
+import {createServer} from 'node:net'
 import type {HostAnnouncement} from '../composition/run-host.ts'
 
 async function fixture(t: TestContext) {
@@ -131,6 +132,34 @@ test('one malformed assembly fails its own activation while another original mac
   assert.equal((await c.request('/machine')).machineId, c.machineId)
   await peer.close()
   await assert.rejects(f.pool.close(), /cleanup is unconfirmed/)
+})
+
+test('a failed activation with confirmed cleanup can reopen without stopping its neighbor', async t => {
+  const f = await fixture(t), bad = await f.configuration('occupied'), good = await f.configuration('neighbor')
+  const listener = createServer().listen(0, '127.0.0.1')
+  f.own(() => new Promise<void>((resolve, reject) => listener.close(error => error ? reject(error) : resolve())))
+  await once(listener, 'listening')
+  const address = listener.address()
+  assert.ok(address && typeof address !== 'string')
+  const peer = f.pool.open('neighbor', good), failed = f.pool.open('occupied', {...bad, port: address.port})
+  await assert.rejects(failed.ready, /EADDRINUSE/)
+  await assert.rejects(failed.closed, /EADDRINUSE/)
+  await failed.close()
+  await failed.released
+  assert.equal(f.pool.get('occupied'), undefined)
+  // Real SQLite reacquisition proves that the failed listener left no writer.
+  const store = new FileStore(bad.components.state)
+  try {assert.ok((await Array.fromAsync(store.read())).length > 0)} finally {await store.close()}
+  const restored = f.pool.open('occupied', bad), connection = await client(restored, bad.token)
+  const neighbor = await client(peer, good.token)
+  for (const c of [connection, neighbor]) {
+    const receipt = await c.request('/executions', {requestId: 'after-port-failure', input: 'available'})
+    assert.equal((await completed(t, c, receipt.executionId)).outcome.content, 'available')
+  }
+  // Repeated cleanup of the old use cannot remove the replacement activation.
+  await failed.close()
+  assert.equal(f.pool.get('occupied'), restored)
+  await f.pool.close()
 })
 
 test('closing a readable machine before initialization joins cleanup and permits recovery of its original identity', async t => {

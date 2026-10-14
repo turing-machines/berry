@@ -94,18 +94,23 @@ The ordinary CLI delegates its complete machine lifetime to
 `composition/run-host.ts`. `runHost` takes an explicit assembly, captured host
 configuration and cancellation signal. It reads no process environment and
 installs no process signal handlers. It publishes the existing readable and
-running announcements, preserves account initialization and joins the original
-Host, component attachments and SQLite writer before returning. Reopening an
+running announcements and preserves account initialization. Its `closed` promise
+retains the activation outcome; `released` confirms joined original Host,
+component attachments and SQLite writer cleanup. An operational failure can have
+confirmed release; failed cleanup never becomes positive evidence. Reopening an
 unstarted account configuration retains its selected listener port.
 
 `composition/host-pool.ts` supplies `HostPool` for a trusted physical host owner.
 The constructor takes explicit evaluator and queue capacities. `open(id, start)`
-returns one independently closeable use with `readable`, `ready` and `closed`
+returns one independently closeable use with `readable`, `ready`, `closed` and `released`
 promises. Each machine still has its own ordinary HTTP server, bearer, History,
 workspace, grants, account binding and credential custody. The code evaluator
 pool alone is shared. A duplicate activation ID refuses before dispatch; `get`
-observes the original use. A failed activation remains associated with that use
-and cannot silently be replaced under the same ID. Closing the pool joins all
+observes the original use. `close()` joins its original release, independently of
+the activation result. A failed activation can leave the pool only after confirmed
+release; uncertain cleanup retains the original use and refuses replacement.
+Pre-handoff assembly failures remain conservative: a generic rejection is no
+storage-release receipt. Closing the pool joins all
 uses before releasing compute; one machine's ordinary close never stops peers.
 
 This is an in-process lifetime boundary, not an additional machine inventory,
@@ -128,6 +133,11 @@ execution ordering; the host pool adds no second step scheduler.
 executions, graceful close/reopen, startup cancellation, a colliding SQLite
 writer, a failed neighbor and SIGKILL/restart of the shared process. Existing
 server-process and Cloud account tests cover the unchanged standalone entrypoint.
+Additional witnesses cover a real occupied listener, subsequent SQLite writer
+reacquisition and same-ID activation replacement while a peer continues. A Host
+accepts the machine before starting fallible listener IO; assembly initialization
+cannot reclaim that writer after an HTTP failure. Synchronous listener errors,
+failed channel cleanup and pending releases keep their original evidence.
 These controlled cases do not qualify arbitrary tenant native code, OS/filesystem
 isolation, multi-host failover or performance at scale. In particular, unrestricted
 Computer/stdio/browser implementations cannot enter a shared tenant process

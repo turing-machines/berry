@@ -1,11 +1,10 @@
 import {JavaScriptPool} from '../adapters/code/pool.ts'
 import {Logger} from '../utils/log.ts'
-import {runHost, type HostAnnouncement, type HostStart} from './run-host.ts'
+import {runHost, type HostAnnouncement, type HostStart, type HostRun} from './run-host.ts'
 
-export type HostUse = Readonly<{
+export type HostUse = HostRun & Readonly<{
   readable: Promise<HostAnnouncement>
   ready: Promise<HostAnnouncement>
-  closed: Promise<void>
   close(): Promise<void>
 }>
 type PooledStart = Omit<HostStart, 'components'> & Readonly<{components: Omit<HostStart['components'], 'codePool'>}>
@@ -33,25 +32,26 @@ export class HostPool {
     void readable.promise.catch(() => {}); void ready.promise.catch(() => {})
     // Publish ownership before dispatch. Duplicate openings cannot race past a
     // slow disk or component activation and create a second owner for this ID.
-    const execution = Promise.withResolvers<void>()
+    const execution = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
     const closed = execution.promise.then(() => {
         readable.reject(new Error('Host activation closed before becoming readable'))
         ready.reject(new Error('Host activation closed before initialization completed'))
-        this.#hosts.delete(id)
       }, error => {
         readable.reject(error); ready.reject(error)
-        // A failed cleanup is not release evidence. Retain the original use;
-        // callers cannot silently replace it under the same activation identity.
         throw error
       })
+    const released = release.promise.then(() => {this.#hosts.delete(id)})
+    void released.catch(() => {})
     void closed.catch(() => {})
-    const use: HostUse = Object.freeze({readable: readable.promise, ready: ready.promise, closed,
-      close: () => {cancellation.abort(); return closed}})
+    const use: HostUse = Object.freeze({readable: readable.promise, ready: ready.promise, closed, released,
+      close: () => {cancellation.abort(); return released}})
     this.#hosts.set(id, use)
-    void runHost({...start, components: {...start.components, codePool: this.#code}}, cancellation.signal, value => {
+    const run = runHost({...start, components: {...start.components, codePool: this.#code}}, cancellation.signal, value => {
       readable.resolve(value)
       if (value.phase === 'running') ready.resolve(value)
-    }, this.#log).then(execution.resolve, execution.reject)
+    }, this.#log)
+    void run.closed.then(execution.resolve, execution.reject)
+    void run.released.then(release.resolve, release.reject)
     return use
   }
 
