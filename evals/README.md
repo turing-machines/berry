@@ -132,6 +132,13 @@ for an intentional detailed investigation. This changes presentation only:
 test selection, execution, failure status and bounded evidence retention remain
 owned by the same invocation. `run.json.console` records displayed byte counts.
 
+The compact preview also ranks at most five slow test locations using Node's
+original `test:pass`/`test:fail` durations. It omits suite totals, skipped/TODO
+work and test names. Nested and parallel durations can overlap: the ranking is
+for locating work, not a summed timeline or an inferred start timestamp. Full TAP
+and original outcome remain with the same invocation; no new clock or test-result
+cache is introduced.
+
 `resume` creates a new attempt and retains the original report. It verifies the
 frozen source, toolchain/dependency locks, packaged artifact and completed trial
 receipts. Successful checks, builds and passing controlled cases are reused;
