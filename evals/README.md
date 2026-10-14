@@ -94,6 +94,17 @@ and is removed on exit; an explicit `NODE_COMPILE_CACHE` remains caller-owned.
 caching automatically, preserving coverage precision. Worker and host resource
 limits are unchanged.
 
+Tests print a compact failure/summary preview by default. Node's native TAP
+reporter still supplies failure details, worker exit codes, signals, diagnostics
+and coverage. The original unfiltered TAP is retained as `tests.tap` beside
+`run.json` and the diagnostic logs, under the directory printed by the command.
+The preview drains continuously and displays at most 32 KiB; truncation is explicit
+and the actual final exit status and retained TAP path are always printed.
+`BERRY_TEST_OUTPUT=tap npm test -- <files>` streams the full TAP to the console
+for an intentional detailed investigation. This changes presentation only:
+test selection, execution, failure status and bounded evidence retention remain
+owned by the same invocation. `run.json.console` records displayed byte counts.
+
 `resume` creates a new attempt and retains the original report. It verifies the
 frozen source, toolchain/dependency locks, packaged artifact and completed trial
 receipts. Successful checks, builds and passing controlled cases are reused;
