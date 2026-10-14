@@ -105,7 +105,7 @@ export class HarnessComponent extends Component<ComponentContribution> {
 }
 
 export class HarnessV9 extends HarnessComponent {
-  static override readonly package: ComponentPackage = {...HarnessComponent.package, revision: '9', capabilities: ['{id}.prompt', '{id}.session', '{id}.sessions']}
+  static override readonly package: ComponentPackage = componentDescriptor(new URL('./harness/v2/package.yaml', import.meta.url))
 }
 
 export class HarnessV8 extends HarnessComponent {

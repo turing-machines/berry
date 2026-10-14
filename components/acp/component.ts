@@ -36,7 +36,7 @@ export class ACPComponent extends Component<ComponentContribution> {
 }
 
 export class ACPV9 extends ACPComponent {
-  static override readonly package: ComponentPackage = {...ACPComponent.package, revision: '9', capabilities: ['{id}.prompt', '{id}.session', '{id}.sessions']}
+  static override readonly package: ComponentPackage = componentDescriptor(new URL('./releases/v2/package.yaml', import.meta.url))
 }
 
 export class ACPV8 extends ACPComponent {
