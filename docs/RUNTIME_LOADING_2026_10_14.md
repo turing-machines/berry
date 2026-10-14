@@ -675,3 +675,24 @@ The same Services/Hosting aggregate, Tool-catalog dependencies, older undeclared
 extension path, CPU/event-loop profiling and actual final Windows build/delivery
 gates remain open. This stage is source progress; no installed app or final
 latency claim follows from controlled Linux checks.
+
+The private Linux profile at `739950ef` completes initial opening and full
+0/100-message Reset with the same machine identity, advanced generation and exact
+preparations/selections. No inference runs. The recorded operation boundaries
+are initial open 3,248 ms, 0-message reopen 1,252 ms, 100-message reopen 1,184 ms,
+with summed Reset stages 1,711/1,628 ms. Profiler output/serialization overhead
+is recorded separately; these are single instrumented Linux observations, not
+Windows latency, percentiles or a comparative causal improvement claim.
+
+The longest sampled event-loop delay is 646 ms, so independent dependencies do
+not finish the responsiveness objective. Canonical JSON validation/ownership
+(`machine/memory/json.ts`) accounts for about 795 ms of initial-open self samples
+and 368/365 ms of the two reopen profiles. UTF-8 counting samples add 404/100/97 ms.
+Addressing, document packing, page validation and reconstruction are the main
+JSON callers. The new contribution callback is not established as the dominant
+cost. Continue at those measured owners, avoiding another unbounded content cache
+or weakening canonical validation. CPU samples include profiler/native overhead
+and do not sum to an independently measured user-visible critical path.
+`construction-profile/verified.json`, its report and analysis retain the original
+profile evidence. The required development-time report was inspected before
+profiling; its unattributed time is not relabeled as model or application latency.
