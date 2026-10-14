@@ -212,6 +212,13 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
         await machine.state!.set('machine.configuration', 'source', 0, reference(root))
       }
     } else await machine.admit(bytes)
+    if (expose) {
+      // Once admitted, History owns the source. Keep only its declaration and
+      // export individual missing packages through that same owner on demand.
+      content = {...content, export: root => machine.export(root)}
+      defaults = undefined
+      bytes = new Uint8Array()
+    }
     if ('bind' in installed) installed.validate?.(data.capabilities,
       data.entry === null || applicationEntry(data) ? undefined : data.entry)
     // Only host Steps need a configured entry. Prepared applications are
