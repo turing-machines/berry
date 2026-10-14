@@ -1,0 +1,5 @@
+{
+  "description": "Compact qualification feedback with exact retained outcomes, source/artifact identity and bounded failure previews. Harness-only; no desktop build or model requests.",
+  "tests": ["tests/evaluation-reporter.test.ts"],
+  "cases": [{"scenario": "evals/fixtures/lifecycle.ts"}]
+}
