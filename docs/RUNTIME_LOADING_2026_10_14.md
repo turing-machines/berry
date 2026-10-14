@@ -192,6 +192,11 @@ captured before History closes. Earlier parallel qualification retained two Node
 SIGSEGVs; the unchanged affected files passed 29 checks sequentially. This is
 neither a native-stability repair nor a clean aggregate/full-platform claim.
 
+After incorporating main `1a779e17`, `merged-stage-check-1.log` passes both
+typechecks, architecture and 72 selected checks with one test worker. It retains
+the newer configured-capability repair and main's explicit storage-directory
+test owner; no peer source or user installation is replaced during integration.
+
 This stage still gates execution/software requests on overall initialization.
 Secret-store setup and host-module acquisition also remain before read publication.
 Per-dependency readiness, early fresh-Home presentation, CPU/interaction profiling,
