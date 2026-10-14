@@ -175,11 +175,31 @@ test('desktop update executes the staged reader, refuses a live or incompatible 
   // never rolled back to satisfy a candidate's predecessor assertion.
   writeFileSync(join(target, '.berry-desktop-files.json'), previous)
   assert.equal(run(undefined, target, state, identity).status, 0)
+  const crashWriter = join(root, 'crash-writer.mjs')
+  writeFileSync(crashWriter, `
+    import {compose} from ${JSON.stringify(pathToFileURL(resolve('composition/compose.ts')).href)};
+    const machine = await compose(process.argv[2], [], 1);
+    await machine.state.set('user', 'after-forced-exit', 0, {text:'Committed before forced exit'});
+    console.log(JSON.stringify({machineId:machine.id,generation:machine.generation,revision:machine.revision}));
+    process.exit(0);`)
+  const crashed = spawnSync(process.execPath, [crashWriter, state], {encoding:'utf8', timeout:20000})
+  assert.equal(crashed.status, 0, crashed.stderr)
+  assert.equal(readFileSync(state)[18], 2, 'The real child exits without closing its WAL writer')
+  const recovered = run(undefined, target, state, identity)
+  assert.equal(recovered.status, 0, recovered.stderr)
+  const crashReceipt = JSON.parse(crashed.stdout), recoveryReceipt = JSON.parse(recovered.stdout)
+  assert.equal(recoveryReceipt.compatibility.update.machineId, crashReceipt.machineId)
+  assert.equal(recoveryReceipt.compatibility.update.generation, crashReceipt.generation)
+  assert.equal(recoveryReceipt.compatibility.revision, crashReceipt.revision)
+  const reopened = await compose(state, [], 1)
+  assert.deepEqual((await reopened.state!.get('user','after-forced-exit')).value, {text:'Committed before forced exit'})
+  await reopened.close()
+  const recoveredBytes = readFileSync(state)
   writeFileSync(join(host, 'composition/runtime-compatibility.ts'), 'throw new Error("This staged reader refuses the retained representation")\n')
   writeDesktopManifest(source)
   const refused = run()
   assert.notEqual(refused.status, 0)
   assert.match(refused.stderr, /This staged reader refuses/)
   assert.deepEqual(readFileSync(join(target, '.berry-desktop-files.json')), previous)
-  assert.deepEqual(readFileSync(state), before)
+  assert.deepEqual(readFileSync(state), recoveredBytes)
 })
