@@ -24,6 +24,14 @@ def output(command, cwd=None, env=None):
     return subprocess.check_output(command, cwd=cwd, env=env, text=True, timeout=120).strip()
 
 
+def gn_string(value):
+    # GN is not JSON: '$' expands variables and its byte escapes preserve UTF-8
+    # without depending on the host command-line locale accepting non-ASCII.
+    return '"' + ''.join('\\' + chr(byte) if chr(byte) in ['\\', '"', '$'] else
+                         f'$0x{byte:02X}' if byte < 32 or byte > 126 else chr(byte)
+                         for byte in value.encode('utf-8')) + '"'
+
+
 def run_owned(command, cwd, env, file, timeout):
     child = subprocess.Popen(command, cwd=cwd, env=env, stdout=file, stderr=subprocess.STDOUT, start_new_session=True)
     try:
@@ -158,7 +166,7 @@ def main():
         raise RuntimeError("Native inputs changed after capture; retain the failed attempt and make a new capture")
     src = root / "webrtc/src"
     tools = inputs["tools"]
-    gn_args = 'is_debug=false target_os="mac" target_cpu=' + json.dumps(arch) + ' rtc_build_examples=false rtc_include_tests=false rtc_build_tools=false rtc_enable_protobuf=false use_custom_libcxx=false use_lld=false use_system_xcode=true clang_use_chrome_plugins=false mac_deployment_target="13.5" mac_min_system_version="13.5" mac_sdk_path=' + json.dumps(inputs["sdk"]["path"])
+    gn_args = 'is_debug=false target_os="mac" target_cpu=' + gn_string(arch) + ' rtc_build_examples=false rtc_include_tests=false rtc_build_tools=false rtc_enable_protobuf=false use_custom_libcxx=false use_lld=false use_system_xcode=true clang_use_chrome_plugins=false mac_deployment_target="13.5" mac_min_system_version="13.5" mac_sdk_path=' + gn_string(inputs["sdk"]["path"])
     logs = root / "macos-build-logs"
     logs.mkdir(exist_ok=True)
     def cancel(signum, frame):

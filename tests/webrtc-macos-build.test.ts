@@ -8,6 +8,7 @@ import {fileURLToPath} from 'node:url'
 
 const recipe = fileURLToPath(new URL('../components/webrtc/native-build/build-macos.py', import.meta.url))
 const python = spawnSync('python3', ['--version'], {encoding: 'utf8', timeout: 10000}).status === 0
+const gn = process.env.BERRY_WEBRTC_GN
 const prelude = `import importlib.util, pathlib, sys
 sys.dont_write_bytecode = True
 path = pathlib.Path(sys.argv[1])
@@ -16,6 +17,32 @@ spec = importlib.util.spec_from_file_location('macos_candidate', path)
 recipe = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(recipe)
 `
+
+test('an explicit native GN preserves SDK path bytes and rejects JSON escaping as an exact-path control',
+  {skip: !python || gn === undefined ? 'Supply BERRY_WEBRTC_GN for the actual GN parser witness' : false}, async t => {
+    assert.ok(gn)
+    const root = await mkdtemp(join(tmpdir(), 'berry-macos-gn-'))
+    t.after(() => rm(root, {recursive: true, force: true}))
+    const result = spawnSync('python3', ['-c', prelude + `
+import json, subprocess
+root = pathlib.Path(sys.argv[2])
+gn = pathlib.Path(sys.argv[3]).resolve(strict=True)
+(root / '.gn').write_text('buildconfig = "//BUILDCONFIG.gn"\\n')
+(root / 'BUILDCONFIG.gn').write_text('set_default_toolchain("//:default")\\ndeclare_args() { sdk_path = "" }\\n')
+(root / 'BUILD.gn').write_text('if (current_toolchain == default_toolchain) { write_file("$root_build_dir/sdk.txt", sdk_path) }\\ngroup("witness") {}\\ntoolchain("default") { tool("stamp") { command = "true {{output}}" } }\\n')
+values = ['/Applications/SDK', '/Applications/Résumé 🍓/$Xcode "beta"', 'literal$0x41', chr(92) + '$Xcode', 'one' + chr(10) + 'two' + chr(9) + chr(127)]
+for index, value in enumerate(values):
+    literal = recipe.gn_string(value)
+    assert literal.isascii(), 'Command-line locale must not change SDK bytes'
+    out = 'out-' + str(index)
+    result = subprocess.run([gn, 'gen', out, '--args=sdk_path=' + literal, '--fail-on-unused-args'], cwd=root, capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (root / out / 'sdk.txt').read_bytes() == value.encode('utf-8')
+control = subprocess.run([gn, 'gen', 'out-json', '--args=sdk_path=' + json.dumps(values[1]), '--fail-on-unused-args'], cwd=root, capture_output=True, text=True, timeout=10)
+assert control.returncode != 0 or (root / 'out-json/sdk.txt').read_bytes() != values[1].encode('utf-8')
+`, recipe, root, gn], {encoding: 'utf8', timeout: 20000, maxBuffer: 65536})
+    assert.equal(result.status, 0, result.stderr)
+  })
 
 test('native input capture distinguishes SDK content, executable modes and links, refusing external source links',
   {skip: !python || process.platform === 'win32'}, async t => {
