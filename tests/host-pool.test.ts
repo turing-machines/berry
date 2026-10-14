@@ -100,6 +100,7 @@ test('ordinary machine hosts share a process and evaluator while retaining indep
   assert.ok(f.pool instanceof HostPool)
   const groups = (await f.pool.statistics()).groups.filter(group => group !== undefined)
   assert.equal(groups.length, 1)
+  assert.deepEqual(groups[0]!.sources, {count: 1, bytes: a.bundle.byteLength}, 'Both activations borrow one validated source')
   assert.notEqual(groups[0]!.pid, process.pid, 'The shared group owns a separate reclaimable address space')
   assert.notEqual(ca.machineId, cb.machineId)
   assert.notEqual(ca.url, cb.url)
@@ -176,10 +177,12 @@ test('one malformed assembly fails its own activation while another original mac
   const peer = f.pool.open('good', good), failed = f.pool.open('bad', {...bad, bundle: new Uint8Array([1, 2, 3])})
   await assert.rejects(failed.ready)
   await assert.rejects(failed.closed)
+  await failed.released
+  assert.equal(f.pool.get('bad'), undefined, 'Malformed input is refused before a machine or storage writer is acquired')
   const c = await client(peer, good.token)
   assert.equal((await c.request('/machine')).machineId, c.machineId)
   await peer.close()
-  await assert.rejects(f.pool.close(), /cleanup is unconfirmed/)
+  await f.pool.close()
 })
 
 test('a failed handler attachment with confirmed cleanup can reopen without stopping its neighbor', async t => {

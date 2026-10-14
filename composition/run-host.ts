@@ -1,4 +1,4 @@
-import {openAssembly, startAssembly} from './assembly.ts'
+import {AssemblySource, openAssembly, startAssembly} from './assembly.ts'
 import {HostComponents, type HostOptions} from './components.ts'
 import {Host} from './host.ts'
 import {usageResource} from './usage.ts'
@@ -8,7 +8,7 @@ import {Logger, logError} from '../utils/log.ts'
 import type {Store} from '../machine/history/store.ts'
 
 export type HostStart = Readonly<{
-  bundle: Uint8Array
+  bundle: Uint8Array | AssemblySource
   components: Omit<HostOptions, 'accountModelsAvailable'>
   token: string
   port?: number
@@ -41,7 +41,7 @@ export function runHost(start: HostStart, signal: AbortSignal,
   return Object.freeze({closed, released: release.promise})
 
   async function activate(): Promise<void> {
-    const bytes = new Uint8Array(start.bundle)
+    const source = start.bundle instanceof AssemblySource ? start.bundle : new AssemblySource(start.bundle)
     const {codePool, keyProtection, ...settings} = start.components
     const components = Object.freeze({...immutable(settings), ...(codePool ? {codePool} : {}), ...(keyProtection ? {keyProtection} : {})})
     const server = immutable({token: start.token, ...(start.bind ? {bind: start.bind} : {}),
@@ -96,7 +96,7 @@ export function runHost(start: HostStart, signal: AbortSignal,
         let usage: ReturnType<typeof usageResource> | undefined, url: string | undefined, listening: Promise<void> | undefined
         try {
           storage = openStore?.()
-          current = await openAssembly(storage ?? components.state, bytes, installed, {}, fetch, installed.code, undefined, installed.files,
+          current = await openAssembly(storage ?? components.state, source, installed, {}, fetch, installed.code, undefined, installed.files,
             budgetUSD, log, (machine, configuration) => {
               const original = installed!
               host = new Host(machine, {...configuration, ...server}, new SystemClock(),

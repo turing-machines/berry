@@ -11,7 +11,7 @@ export type HostUse = HostRun & Readonly<{
   ready: Promise<HostAnnouncement>
   close(): Promise<void>
 }>
-export type PooledStart = Omit<HostStart, 'components' | 'port'> & Readonly<{components: Omit<HostStart['components'], 'codePool'>}>
+export type PooledStart = Omit<HostStart, 'components' | 'port' | 'bundle'> & Readonly<{bundle: Uint8Array; components: Omit<HostStart['components'], 'codePool'>}>
 type Entry = {use: HostUse; host?: Host; ready: boolean; requests: number}
 
 // A worker contains only live kernels and their original resource owners.
@@ -38,7 +38,7 @@ export class ResidentHosts {
     return {machines: this.#hosts.size, code, storage}
   }
 
-  open(id: string, start: PooledStart): HostUse {
+  open(id: string, start: Omit<PooledStart, 'bundle'> & Pick<HostStart, 'bundle'>): HostUse {
     if (this.#closing) throw new Error('Host pool is closing')
     if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new Error('Host activation requires a bounded identity')
     if (this.#hosts.has(id)) throw new Error('Host activation is already owned; inspect its original use')
