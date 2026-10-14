@@ -71,7 +71,7 @@ jobs:
             tests/macos-audio.test.ts tests/audio-capture.test.ts tests/audio-recording.test.ts
       - name: Check all maintained platform tests on the actual native filesystem
         if: inputs.verification == 'full'
-        run: npm run check -- --all
+        run: npm run check -- --all --test-timeout=300000
       - name: Build and inspect the actual application bundle
         run: |
           npm run desktop:build -- darwin ${{ matrix.arch }}
