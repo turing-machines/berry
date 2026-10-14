@@ -38,6 +38,13 @@ def run_owned(command, cwd, env, file, timeout):
         status = child.wait(timeout=timeout)
         if status:
             raise subprocess.CalledProcessError(status, command)
+    except BaseException:
+        file.flush()
+        with Path(file.name).open("rb") as log:
+            log.seek(0, 2)
+            log.seek(max(0, log.tell() - 8192))
+            sys.stderr.write(log.read().decode("utf-8", errors="replace"))
+        raise
     finally:
         # Compilation owns its whole process group, including any descendants
         # left by a failed Ninja task. Never address unrelated host processes.

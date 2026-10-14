@@ -38,7 +38,7 @@ jobs:
         run: |
           npm run workload -- python3 components/webrtc/native-build/build-macos.py "$BERRY_NATIVE_PREPARED" \
             --cmake "$BERRY_NATIVE_PREPARED/tools/cmake/data/bin/cmake" \
-            --ninja "$BERRY_NATIVE_PREPARED/tools/ninja/data/bin/ninja" \
+            --ninja "$BERRY_NATIVE_PREPARED/tools/bin/ninja" \
             --inputs "$BERRY_NATIVE_PREPARED/macos-inputs.json" --jobs 2
       - name: Load the exact candidate with the pinned SDK
         run: |

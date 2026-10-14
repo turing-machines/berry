@@ -133,7 +133,7 @@ def main():
     run([sys.executable, "tools/clang/scripts/update.py"], "clang.log", src)
     run([sys.executable, "lastchange.py", "-o", "LASTCHANGE"], "lastchange.log", src / "build/util")
     cmake = root / "tools/cmake/data/bin/cmake"
-    ninja = root / "tools/ninja/data/bin/ninja"
+    ninja = root / "tools/bin/ninja"
     run([sys.executable, HERE / "build-macos.py", root, "--cmake", cmake, "--ninja", ninja,
          "--capture-inputs", root / "macos-inputs.json"], "capture.log", timeout=600)
     print(json.dumps({"prepared": str(root), "inputs": str(root / "macos-inputs.json"), "cmake": str(cmake), "ninja": str(ninja)}))
