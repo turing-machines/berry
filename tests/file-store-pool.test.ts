@@ -158,3 +158,59 @@ test('telemetry tolerates an actual worker exit between its liveness check and h
   const [statistics] = await pool.statistics()
   assert.equal(statistics!.worker, undefined)
 })
+
+test('queued storage time does not consume the acknowledgement deadline or invalidate neighboring stores', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-store-queue-time-')), pool = new FileStorePool(1)
+  const a = new FileStore(join(root, 'a.sqlite'), {}, pool), b = new FileStore(join(root, 'b.sqlite'), {}, pool)
+  const post = Worker.prototype.postMessage
+  const held: {worker: Worker; args: Parameters<Worker['postMessage']>}[] = []
+  const posted = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+  t.after(async () => {
+    t.mock.timers.reset()
+    for (const item of held) if (item.worker.threadId >= 0) post.apply(item.worker, item.args)
+    await Promise.allSettled([a.close(), b.close()]); await pool.close(); await rm(root, {recursive: true, force: true})
+  })
+  await Promise.all([Array.fromAsync(a.read()), Array.fromAsync(b.read())])
+  let count = 0
+  t.mock.method(Worker.prototype, 'postMessage', function(this: Worker, ...args: Parameters<Worker['postMessage']>) {
+    if (args[0]?.operation === 'get' && count < 2) {
+      held.push({worker: this, args}); posted[count++]!.resolve(); return
+    }
+    post.apply(this, args)
+  })
+  t.mock.timers.enable({apis: ['setTimeout']})
+  const missing = [{sequence: 0, ref: address('missing')}]
+  const first = a.get(missing), second = b.get(missing)
+  await posted[0]!.promise
+  t.mock.timers.tick(29000)
+  const one = held.shift()!; post.apply(one.worker, one.args)
+  await posted[1]!.promise
+  t.mock.timers.tick(2000)
+  const stats = await pool.statistics()
+  assert.equal(stats[0]!.worker!.pending, 1)
+  const two = held.shift()!; post.apply(two.worker, two.args)
+  assert.deepEqual(await Promise.all([first, second]), [[undefined], [undefined]])
+  assert.deepEqual(await a.get(missing), [undefined])
+  assert.deepEqual(await b.get(missing), [undefined])
+})
+
+test('a dispatched storage operation still expires and preserves uncertainty for all borrowed stores', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-store-dispatch-time-')), pool = new FileStorePool(1)
+  const a = new FileStore(join(root, 'a.sqlite'), {}, pool), b = new FileStore(join(root, 'b.sqlite'), {}, pool)
+  t.after(async () => {
+    t.mock.timers.reset(); await Promise.allSettled([a.close(), b.close()]); await pool.close(); await rm(root, {recursive: true, force: true})
+  })
+  await Promise.all([Array.fromAsync(a.read()), Array.fromAsync(b.read())])
+  const post = Worker.prototype.postMessage, entered = Promise.withResolvers<void>()
+  t.mock.method(Worker.prototype, 'postMessage', function(this: Worker, ...args: Parameters<Worker['postMessage']>) {
+    if (args[0]?.operation === 'get') {entered.resolve(); return}
+    post.apply(this, args)
+  })
+  t.mock.timers.enable({apis: ['setTimeout']})
+  const missing = [{sequence: 0, ref: address('missing')}]
+  const first = assert.rejects(a.get(missing), /acknowledgement deadline/)
+  const second = assert.rejects(b.get(missing), /acknowledgement deadline/)
+  await entered.promise
+  t.mock.timers.tick(30000)
+  await Promise.all([first, second])
+})

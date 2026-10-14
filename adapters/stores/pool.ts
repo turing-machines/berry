@@ -6,7 +6,7 @@ type Waiting = {
   request: Request
   resolve(reply: Reply): void
   reject(error: Error): void
-  timer: ReturnType<typeof setTimeout>
+  timer: ReturnType<typeof setTimeout> | undefined
 }
 export type StoreOptions = Readonly<{readOnly?: boolean; erasing?: boolean}>
 export type StoreConnection = Readonly<{
@@ -57,7 +57,8 @@ class StorageWorker {
     if (this.#worker.threadId < 0) return undefined
     try {
       const [heap, cpu] = await Promise.all([this.#worker.getHeapStatistics(), this.#worker.cpuUsage()])
-      return {threadId: this.#worker.threadId, heap, cpu, loop: this.#worker.performance.eventLoopUtilization(), pending: this.#pending}
+      return {threadId: this.#worker.threadId, heap, cpu, loop: this.#worker.performance.eventLoopUtilization(), pending: this.#pending,
+        dispatched: this.#active?.length ?? 0, queued: this.#pending - (this.#active?.length ?? 0)}
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ERR_WORKER_NOT_RUNNING') throw error
       return undefined
@@ -71,8 +72,7 @@ class StorageWorker {
     const request = {...operation, store, id: ++this.#sequence} as Request
     this.#pending++
     const result = new Promise<Reply>((resolve, reject) => {
-      const waiting: Waiting = {request, resolve, reject,
-        timer: setTimeout(() => this.#fail(new Error('Storage acknowledgement deadline exceeded; reopen to reconcile')), 30_000)}
+      const waiting: Waiting = {request, resolve, reject, timer: undefined}
       const queue = this.#queues.get(store)
       if (queue) queue.push(waiting)
       else this.#queues.set(store, [waiting])
@@ -102,6 +102,11 @@ class StorageWorker {
       batch.push(take()!)
     }
     this.#active = batch
+    // A bounded queue is not an unacknowledged disk effect. Start the physical
+    // acknowledgement deadline only when these operations leave this owner;
+    // a slow predecessor must not poison every store while its peers wait.
+    for (const waiting of batch) waiting.timer = setTimeout(() =>
+      this.#fail(new Error('Storage acknowledgement deadline exceeded; reopen to reconcile')), 30_000)
     try {this.#worker.postMessage(batch.length === 1 ? first.request : {operation: 'batch', requests: batch.map(item => item.request)})}
     catch (error) {this.#fail(error instanceof Error ? error : new Error('Storage dispatch failed'))}
   }
