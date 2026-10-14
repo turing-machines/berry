@@ -11,6 +11,8 @@ import {HostPool} from '../../composition/host-pool.ts'
 import {buildAssembly} from '../../composition/assembly.ts'
 import {guardWorkload} from '../../scripts/workload.ts'
 import {Logger} from '../../utils/log.ts'
+import {availableParallelism, totalmem} from 'node:os'
+import {Api} from '../../clients/shared/api.ts'
 
 type Connection = {url: string; token: string; machineId: string}
 const quantiles = (values: number[]) => {
@@ -26,28 +28,25 @@ if (process.argv[2] === '--load') {
   const perMachine = Number(process.argv[4] ?? 1)
   assert.ok(Number.isSafeInteger(perMachine) && perMachine > 0 && perMachine <= 1000)
   const failures: Record<string, number> = {}, durations: number[] = []
+  let requests = 0
+  const clients = connections.map(connection => new Api({url: new URL(connection.url).origin, token: connection.token},
+    (input, init) => {
+      requests++
+      const url = new URL(String(input))
+      return fetch(connection.url + url.pathname + url.search, init)
+    }, 'poll'))
   const started = performance.now()
   await Promise.all(Array.from({length: connections.length * perMachine}, async (_, index) => {
-    const connection = connections[index % connections.length]!
+    const client = clients[index % clients.length]!
     const began = performance.now(), expected = 'density-' + index
     try {
-      const request = async (path: string, body?: unknown) => {
-        const response = await fetch(connection.url + path, {method: body === undefined ? 'GET' : 'POST',
-          headers: {authorization: 'Bearer ' + connection.token, 'content-type': 'application/json'},
-          ...(body === undefined ? {} : {body: JSON.stringify(body)}), signal: AbortSignal.timeout(60_000)})
-        if (!response.ok) throw new Error('HTTP ' + response.status + ': ' + (await response.text()).slice(0, 256))
-        return await response.json() as any
+      const signal = AbortSignal.timeout(60_000), execution = await client.start(randomUUID(), signal, expected)
+      let outcome = false
+      for await (const page of client.subscribe(execution, 0, signal)) if (page.outcome) {
+        assert.equal(page.outcome.content, expected)
+        outcome = true
       }
-      const receipt = await request('/executions', {requestId: randomUUID(), input: expected})
-      for (;;) {
-        const value = await request('/executions/' + encodeURIComponent(receipt.executionId))
-        if (value.outcome) {
-          assert.equal(value.outcome.content, expected)
-          break
-        }
-        if (performance.now() - began > 60_000) throw new Error('Execution deadline')
-        await delay(20)
-      }
+      assert.ok(outcome, 'Client must observe the accepted execution outcome')
       durations.push(performance.now() - began)
     } catch (error) {
       const reason = error instanceof Error ? error.message.slice(0, 120) : 'Unknown load failure'
@@ -55,7 +54,7 @@ if (process.argv[2] === '--load') {
     }
   }))
   console.log(JSON.stringify({machines: connections.length, simultaneousSubmissions: connections.length * perMachine,
-    elapsedMs: performance.now() - started, latencyMs: quantiles(durations), failures}))
+    client: 'shared-application-poll', requests, elapsedMs: performance.now() - started, latencyMs: quantiles(durations), failures}))
   if (Object.keys(failures).length) process.exitCode = 1
 } else {
   const [selected, root, workers = '4', burst = '1', idle = '0'] = process.argv.slice(2)
@@ -70,11 +69,15 @@ if (process.argv[2] === '--load') {
   assert.ok(Number.isSafeInteger(idleMs) && idleMs >= 0)
   await guardWorkload()
   await mkdir(root, {mode: 0o700})
+  await writeFile(join(root, 'configuration.json'), JSON.stringify({node: process.version, v8: process.versions.v8,
+    platform: process.platform, architecture: process.arch, processors: availableParallelism(), memoryBytes: totalmem(),
+    execArgv: process.execArgv, machines: targets, workers: physicalWorkers, perMachine, idleMs,
+    client: 'shared-application-poll'}), {flag: 'wx'})
   const profiler = process.env.BERRY_DENSITY_PROFILE === '1' ? new Session() : undefined
   if (profiler) {profiler.connect(); await profiler.post('HeapProfiler.startSampling', {samplingInterval: 65536})}
   await mkdir(join(root, 'agent'))
   await writeFile(join(root, 'agent/package.yaml'), 'kind: agent\nname: density/echo\nversion: "1"\ntitle: Echo\ndescription: Return the exact input.\nentry: echo\n')
-  await writeFile(join(root, 'agent/echo.md'), '---\nname: echo\ndescription: Return the exact input.\nlanguage: javascript\ninput: {type: string}\noutput: {type: string}\n---\nexport default input => input\n')
+  await writeFile(join(root, 'agent/echo.md'), '---\nname: echo\ndescription: Return the exact input.\nlanguage: javascript\ninput: {type: string}\noutput: {type: string}\nport: {input: true, output: true, limits: {messages: 16, bytes: 8192, pending: 4}}\n---\nexport default input => input\n')
   const declaration = join(root, 'assembly.yaml')
   await writeFile(declaration, 'capabilities: []\npackages: {density/echo: {version: "1", source: ./agent/package.yaml}}\nentry: density/echo\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 2, timeout: 60000}\n')
   const bundle = await buildAssembly(declaration), connections: Connection[] = []
@@ -95,11 +98,13 @@ if (process.argv[2] === '--load') {
     // A busy engine must not prevent recording the process's peak RSS or CPU.
     // At most one worker observation runs, with explicit snapshot age/errors.
     void observeWorkers()
-    const status = await readFile('/proc/self/status', 'utf8'), pss = await readFile('/proc/self/smaps_rollup', 'utf8')
+    const [status, pss, cpu, pressure] = await Promise.all([readFile('/proc/self/status', 'utf8'), readFile('/proc/self/smaps_rollup', 'utf8'),
+      readFile('/proc/stat', 'utf8'), readFile('/proc/pressure/cpu', 'utf8')])
     const metric = {phase, machines: connections.length, at: Date.now(), sampling: !!profiler, memory: process.memoryUsage(), cpu: process.cpuUsage(),
       workers: workerSnapshot, workerSnapshotAt, ...(workerSnapshotError ? {workerSnapshotError} : {}),
       threads: Number(/^Threads:\s+(\d+)/m.exec(status)![1]), openFiles: (await readdir('/proc/self/fd')).length,
       pssBytes: Number(/^Pss:\s+(\d+)/m.exec(pss)![1]) * 1024,
+      host: {cpuTicks: cpu.split('\n')[0]!.trim().split(/\s+/).slice(1).map(Number), cpuPressure: pressure.trim()},
       eventLoopMs: {p99: eventLoop.percentile(99) / 1e6, maximum: eventLoop.max / 1e6}}
     await appendFile(join(root, 'metrics.jsonl'), JSON.stringify(metric) + '\n')
   }
