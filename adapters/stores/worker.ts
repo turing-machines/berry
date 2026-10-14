@@ -148,8 +148,9 @@ const server = !parentPort ? createServer((request, response) => {
   }
   if (active + control >= capacity) {response.writeHead(503, {'connection': 'close'}).end(); return}
   active++
-  let ended = false
-  const release = () => {if (!ended) {ended = true; active--}}
+  let ended = false, completed = false
+  // Disconnecting cannot free admission while an accepted write is queued.
+  const release = () => {if (completed && !ended) {ended = true; active--}}
   response.once('close', release); response.once('finish', release)
   void (async () => {
     if (request.headers['content-type'] !== 'application/json' || request.headers['content-encoding']) throw new Error('Invalid journal representation')
@@ -158,9 +159,15 @@ const server = !parentPort ? createServer((request, response) => {
       throw new Error('Invalid journal operation')
     if (stores.get(id!) !== held || held.revoked) throw new Error('Journal connection was released')
     enqueue({request: {...value, store: id!, id: --sequence}, deliver: result => {
+      completed = true
       if (!response.destroyed && !response.headersSent) response.writeHead(200, {'content-type': 'application/json', 'cache-control': 'no-store'}).end(JSON.stringify(result))
+      else release()
     }})
-  })().catch(() => {if (!response.destroyed && !response.headersSent) response.writeHead(400, {'connection': 'close'}).end()})
+  })().catch(() => {
+    completed = true
+    if (!response.destroyed && !response.headersSent) response.writeHead(400, {'connection': 'close'}).end()
+    else release()
+  })
 }) : undefined
 const listening = server ? new Promise<void>((resolve, reject) => {
   server.once('error', reject)

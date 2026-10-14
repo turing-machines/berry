@@ -7,7 +7,7 @@ import {FileStorePool, type StoreConnection} from '../adapters/stores/pool.ts'
 import {FileStore} from '../adapters/stores/file.ts'
 import {History} from '../machine/history/history.ts'
 import {address} from '../machine/memory/value.ts'
-import {createServer} from 'node:http'
+import {createServer, request as httpRequest} from 'node:http'
 import {readStoreJSON, type StoreEndpoint} from '../adapters/stores/transport.ts'
 import {HostStorage, HostStorageClient, type StorageRequest} from '../composition/host-storage.ts'
 
@@ -154,6 +154,30 @@ test('direct storage preserves one connection order while independent machines c
   assert.deepEqual(seen, ['/a:1', '/b:3'])
   release.resolve(); await Promise.all([first, second])
   assert.deepEqual(seen, ['/a:1', '/b:3', '/a:2'])
+})
+
+test('a disconnected partial request releases direct admission without closing the journal', {timeout: 5000}, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-direct-admission-')), pool = new FileStorePool(1, root, 1, true)
+  const store = pool.open(join(root, 'machine.sqlite')), endpoint = await store.endpoint!()
+  const headers = {'content-type': 'application/json', authorization: 'Bearer ' + endpoint.token}
+  const partial = httpRequest(endpoint.url, {method: 'POST', headers: {...headers, 'content-length': '1000'}})
+  partial.on('error', () => {})
+  const closed = new Promise<void>(resolve => partial.once('close', resolve))
+  t.after(async () => {partial.destroy(); await store.close(); await pool.close(); await rm(root, {recursive: true, force: true})})
+  partial.write('{"operation":')
+  const deadline = Date.now() + 2000
+  const probe = () => fetch(endpoint.url, {method: 'POST', headers, body: '{"operation":"read","after":-1}'})
+  for (;;) {
+    const response = await probe(); await response.arrayBuffer()
+    if (response.status === 503) break
+    assert.equal(response.status, 200); assert.ok(Date.now() < deadline)
+  }
+  partial.destroy(); await closed
+  for (;;) {
+    const response = await probe()
+    if (response.status === 200) {assert.deepEqual((await response.json()).records, []); break}
+    await response.arrayBuffer(); assert.equal(response.status, 503); assert.ok(Date.now() < deadline)
+  }
 })
 
 test('a lost direct response preserves the committed write and cannot replay it on the failed connection', async t => {
