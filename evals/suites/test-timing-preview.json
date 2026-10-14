@@ -1,0 +1,5 @@
+{
+  "description": "Native test-duration ranking, bounded compact output, unchanged TAP/failure evidence and compilation-cache ownership. Harness-only; no desktop build or live inference.",
+  "tests": ["tests/test-diagnostics.test.ts", "tests/test-runner.test.ts"],
+  "cases": [{"scenario": "evals/fixtures/lifecycle.ts"}]
+}

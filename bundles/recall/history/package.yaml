@@ -1,0 +1,15 @@
+kind: library
+name: berry/history-recall
+version: "1"
+description: Search automatically maintained original history, read verified source spans and open the original conversation. Platform-owned indexing requires no publication or agent inference.
+exports:
+  - read_history
+  - search_history
+  - open_history
+imports:
+  - name: open_session
+    manifest: ../../harness-sessions/package.yaml
+    export: open_session
+  - name: read_session
+    manifest: ../../harness-sessions/package.yaml
+    export: read_session

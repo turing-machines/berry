@@ -24,6 +24,7 @@ for await (const line of createInterface({input: process.stdin})) {
       sessionCapabilities: {...(!existsSync(join(home, 'no-list')) ? {list: {}} : {}), ...(!existsSync(join(home, 'load-only')) ? {resume: {}} : {})},
     }})
   } else if (request.method === 'session/list') {
+    while (existsSync(join(home, 'hold-inventory'))) await new Promise(resolve => setTimeout(resolve, 20))
     if (params.cursor !== undefined && !params.cursor.startsWith(scan + ':')) {failure(request.id, -32602); continue}
     const rows = read().filter(item => params.cwd === undefined || item.cwd === params.cwd), offset = Number(params.cursor?.slice(scan.length + 1) ?? 0)
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > rows.length) {failure(request.id, -32602); continue}

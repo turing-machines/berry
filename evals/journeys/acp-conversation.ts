@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import type {DesktopSession} from '../windows/session.ts'
 import {allAgents} from '../../tests/fixtures/client-navigation.ts'
 import {inspectConversationFeed} from './conversation-feed.ts'
+import {inspectCodeExpansion} from './code-expansion.ts'
+import {presentationCode, presentationAfter} from '../../tests/fixtures/consumer-presentation.ts'
 
 export default async function run(session: DesktopSession) {
   const {page, expect} = session
@@ -107,6 +109,45 @@ export default async function run(session: DesktopSession) {
   }
   await send('First', 'Reply 1: First')
   await send('rich', 'Live final answer.')
+  const code = page.locator('[data-code-block]').filter({hasText: 'typescript'}).first()
+  await expect(code.getByRole('button', {name: 'Show all 48 lines', exact: true})).toBeVisible()
+  assert.equal(await code.locator('pre').innerText(), presentationCode.split('\n').slice(0, 12).join('\n'))
+  await code.getByRole('button', {name: 'Copy code', exact: true}).click()
+  await expect.poll(async () => (await session.app.evaluate(({clipboard}) => clipboard.readText())).replace(/\r\n/g, '\n')).toBe(presentationCode)
+  await inspectCodeExpansion(session)
+  await expect(page.getByText('Final retained paragraph.', {exact: true})).toHaveCount(0)
+  await page.getByRole('button', {name: 'Show full answer', exact: true}).click()
+  await expect(page.getByText('Final retained paragraph.', {exact: true})).toBeVisible()
+  await page.getByRole('button', {name: 'Collapse answer', exact: true}).click()
+  await code.scrollIntoViewIfNeeded()
+  await expect(code).toBeInViewport()
+  await session.evidence.save('consumer-code.png', await page.screenshot(), 'image/png')
+  const change = page.getByRole('button', {name: 'Change preview: Completed', exact: true}).first()
+  await change.click()
+  const diff = page.getByTestId('file-diff').filter({hasText: '/src/example.ts'}).first()
+  await expect(diff.getByText('updated line 30', {exact: true})).toBeVisible()
+  await expect(diff.getByLabel('2 added lines', {exact: true})).toBeVisible()
+  await expect(diff.getByLabel('1 removed lines', {exact: true})).toBeVisible()
+  await expect(diff.getByText('line 1', {exact: true})).toHaveCount(0)
+  await diff.getByRole('button', {name: 'Copy updated /src/example.ts', exact: true}).click()
+  await expect.poll(async () => (await session.app.evaluate(({clipboard}) => clipboard.readText())).replace(/\r\n/g, '\n')).toBe(presentationAfter)
+  await diff.getByRole('button', {name: 'Show full diff · 62 lines', exact: true}).click()
+  await expect(diff.getByText('line 1', {exact: true})).toBeVisible()
+  await diff.getByRole('button', {name: 'Collapse diff', exact: true}).click()
+  await page.getByTestId('conversation-history').dispatchEvent('wheel', {deltaY: -1})
+  await diff.scrollIntoViewIfNeeded()
+  await expect(diff).toBeInViewport()
+  await session.evidence.save('consumer-diff.png', await page.screenshot(), 'image/png')
+  await page.emulateMedia({colorScheme: 'dark'})
+  await session.evidence.save('consumer-dark.png', await page.screenshot(), 'image/png')
+  await page.setViewportSize({width: 390, height: 844})
+  await page.getByTestId('conversation-history').dispatchEvent('wheel', {deltaY: -1})
+  await diff.scrollIntoViewIfNeeded()
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, 'Code and diff scroll inside their blocks')
+  await session.evidence.save('consumer-narrow.png', await page.screenshot(), 'image/png')
+  await page.emulateMedia({colorScheme: 'light'}); await page.setViewportSize(viewport)
+  await change.click()
+  await session.evidence.json('consumer-presentation', {foldedAnswer: true, foldedCode: true, exactCodeCopy: true, exactUpdatedCopy: true, unifiedDiff: true, narrowOverflow: false})
   await expect(page.getByRole('button', {name: 'Update example: Completed', exact: true})).toBeVisible()
   let activityCapture = 0
   const inspectActivity = async () => {
@@ -161,6 +202,16 @@ export default async function run(session: DesktopSession) {
   await send('terminal-tail','Terminal released')
   await send('berry-tool')
   await expect(page.getByText('Berry tool:',{exact:false})).toBeVisible({timeout:30000})
+  await page.getByRole('button', {name: 'Agent menu', exact: true}).click()
+  await page.getByRole('menuitemcheckbox', {name: 'Activity', exact: true}).click()
+  const calls = page.getByLabel('Activity history', {exact: true})
+  const callDetails = calls.getByRole('button', {name: 'Call details', exact: true}).first()
+  await expect(callDetails).toHaveAttribute('aria-expanded', 'false')
+  await callDetails.click()
+  await expect(calls.getByTestId('details-content').first()).toBeVisible()
+  await expect(calls.locator('[data-code-block]').first()).toBeVisible()
+  await session.evidence.save('consumer-call.png', await page.screenshot(), 'image/png')
+  await page.getByRole('button', {name: 'Close activity', exact: true}).click()
   await session.evidence.save('host-operations.png',await page.screenshot(),'image/png')
   await send('berry-ui','The native form is ready.')
   const catalog=page.frameLocator('iframe[title="Native catalog form"]')
@@ -195,6 +246,10 @@ export default async function run(session: DesktopSession) {
   await expect(permission.getByRole('radio',{name:'Reject once: Do not write',exact:true})).toBeChecked()
   await expect(permission.getByText('Draft saved',{exact:true})).toBeVisible()
   await permission.getByRole('button',{name:'Send answers',exact:true}).click()
+  // Opening operation details explicitly enters reading mode. Follow the new
+  // reply with the ordinary Latest action rather than discarding that intent.
+  const permissionLatest = page.getByRole('button', {name: 'Latest messages', exact: true})
+  if (await permissionLatest.isVisible()) await permissionLatest.click()
   // The feed mounts a window of messages. The native-continuity grader checks
   // both retained decisions; here wait for the latest visible response.
   await expect(page.getByText('Permission: no',{exact:true}).last()).toBeVisible({timeout:30000})

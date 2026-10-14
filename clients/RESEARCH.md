@@ -505,3 +505,14 @@ last observed controls with writes disabled; the next confirmed revision replace
 them. A transient empty invalidation cannot collapse the open settings dialog.
 `evals/suites/session-settings.json` checks real ACP configuration, every painted
 dialog frame, responsive layouts and the unsent conversation draft.
+
+# Consumer presentation (2026-10-14)
+
+Code, reported diffs and long answers share consumers across ordinary native and
+ACP conversations. Parsed-tree previews preserve whole fenced sources for copying;
+the diff algorithm reconstructs both exact sources with bounded comparison work.
+Activity call details stay passive. The maintained consumer-presentation suite
+checks both producers in actual Windows packages, including light/dark and narrow
+layouts, default folding, complete copying and retained permission/UI journeys.
+This establishes presentation and lifecycle mechanics, not external harness or
+model output quality. See docs/CLIENTS.md and the task's qualification receipts.

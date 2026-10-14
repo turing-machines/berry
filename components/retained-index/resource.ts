@@ -1,3 +1,4 @@
+import {lexicalScores} from '../../machine/retrieval.ts'
 import {utf8Length as bytes} from '../../utils/utf8.ts'
 import {RetrievalResource, RetrievalRefusal, validateCorpusUpdate, validatePassage, validateRetrievalSpace, validateRetrievalVector, retrievalLimits,
   type CorpusUpdate, type CorpusView, type CorpusPage, type CorpusPageRequest, type Passage, type RetrievalQuery, type RetrievalResult, type RetrievalSpace} from '../../machine/retrieval.ts'
@@ -226,19 +227,7 @@ export class RetainedIndexResource extends RetrievalResource implements HostChan
       }); algorithm = 'exact-cosine'
     } else if (held.mode === 'lexical') {
       if (held.vector !== undefined || held.space !== undefined) throw new RetrievalRefusal('Lexical queries must not contain a semantic vector or space')
-      const tokens = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []
-      const documents = loaded.rows.map(({passage}) => {
-        const words = tokens(passage.text), counts = new Map<string, number>()
-        for (const word of words) counts.set(word, (counts.get(word) ?? 0) + 1)
-        return {length: words.length, counts}
-      }), terms = [...new Set(tokens(held.query))]
-      const average = documents.reduce((n, document) => n + document.length, 0) / (documents.length || 1)
-      const frequency = new Map(terms.map(term => [term, documents.filter(document => document.counts.has(term)).length]))
-      scores = documents.map(document => terms.reduce((score, term) => {
-        const count = document.counts.get(term) ?? 0
-        return score + (count ? Math.log(1 + (documents.length - frequency.get(term)! + 0.5) / (frequency.get(term)! + 0.5))
-          * count * 2.2 / (count + 1.2 * (0.25 + 0.75 * document.length / average)) : 0)
-      }, 0)); algorithm = 'bm25-unicode-v1'
+      scores = lexicalScores(held.query, loaded.rows.map(row => row.passage.text)); algorithm = 'bm25-unicode-v1'
     } else throw new RetrievalRefusal('An explicit supported ranking mode is required')
     const ranked = scores.map((score, index) => ({score, index})).filter(row => held.mode === 'semantic' || row.score > 0)
       .sort((a, b) => b.score - a.score || a.index - b.index)

@@ -45,7 +45,7 @@ function allowed(from: string, to: string): boolean {
   if (from.startsWith('clients/app/') && to === 'machine/secret-names.ts') return true
   if (from === 'clients/app/src/browser-account.ts' && to === '@berry/cloud-client/machines') return true
   if (['composition/cloud-account.ts', 'composition/hosted-assembly.ts', 'adapters/models/cloud.ts', 'adapters/models/cloud-classification.ts', 'adapters/models/cloud-operation.ts', 'components/mail/cloud.ts', 'components/mail/cloud-component.ts', 'components/gemini-live/cloud.ts'].includes(from) && to === '@berry/cloud-client/gateway') return true
-  if (['composition/cloud-account.ts', 'composition/serve.ts', 'composition/components.ts'].includes(from) && to === '@berry/cloud-client/machines') return true
+  if (['composition/cloud-account.ts', 'composition/serve.ts', 'composition/components.ts', 'composition/host-pool-server.ts'].includes(from) && to === '@berry/cloud-client/machines') return true
   if (from === 'composition/cloud-account.ts' && to === '@berry/cloud-client') return true
   if (from === 'components/gemini-live/cloud.ts' && to === '@berry/cloud-client/live') return true
   if (from === 'components/webrtc/component.ts' && to === '@berry/cloud-client/turn') return true
@@ -80,7 +80,7 @@ function allowed(from: string, to: string): boolean {
     if (['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/schedules.ts', 'machine/components.ts', 'machine/component-capabilities.ts', 'machine/secrets.ts', 'machine/control/tool-definition.ts', 'machine/memory/value.ts', 'machine/memory/json.ts', 'machine/ports/content.ts', 'machine/ui/content.ts', 'machine/ui/input.ts', 'machine/ui/interaction.ts', 'machine/ui/components.ts'].includes(to)) return true
     if (from === 'clients/app/src/platform/mcp-app.ts') return ['@modelcontextprotocol/ext-apps/app-bridge', '@modelcontextprotocol/client'].includes(to)
     if (from === 'clients/app/src/markdown.ts') return to === 'markdown-it' || to.startsWith('markdown-it/')
-    if (from === 'clients/app/src/platform/prose.tsx' && to === 'highlight.js/lib/common') return true
+    if (from === 'clients/app/src/platform/code.tsx' && to === 'highlight.js/lib/common') return true
     if (from === 'clients/app/src/platform/conversation-list.tsx' && to === 'react-virtuoso') return true
     if (from.startsWith('clients/app/src/platform/') && (to.startsWith('expo/') || to.startsWith('expo-') || to === '@react-native-async-storage/async-storage' || to === 'react-native-webview')) return true
     return ['react', 'react-native', 'react-native-safe-area-context', '@expo/vector-icons'].includes(to) || from === 'clients/app/index.ts' && to === 'expo'

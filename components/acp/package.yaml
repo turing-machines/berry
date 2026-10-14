@@ -1,18 +1,19 @@
 kind: component
 name: berry/acp
-version: "2"
+version: "3"
 component:
   contributes: {"channels":["terminal-*"]}
   module: ./component.ts#ACPComponent
   descriptor:
     id: acp
-    revision: "9"
+    revision: "10"
     dependencies:
       - computer
     capabilities:
       - "{id}.prompt"
       - "{id}.session"
       - "{id}.sessions"
+      - "{id}.history"
     presentation:
       name: ACP harness
       description: Use an explicitly reviewed local harness and its native profile through Berry conversations.

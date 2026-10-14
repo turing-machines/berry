@@ -39,13 +39,14 @@ function prefix(text: string, end: number): string {
   return text.slice(0, last >= 0xd800 && last <= 0xdbff ? end - 1 : end)
 }
 
-export function contextPage(value: Json, offset: number, limit: number) {
-  const bytes = new TextEncoder().encode(encode(value))
+export function contextPage(value: Json, offset: number, limit: number, options: Readonly<{text?: boolean; maximum?: number}> = {}) {
+  const plain = options.text === true && typeof value === 'string'
+  const bytes = new TextEncoder().encode(plain ? value : encode(value))
   if (!Number.isSafeInteger(offset) || offset < 0 || offset > bytes.length
     || offset < bytes.length && (bytes[offset]! & 0xc0) === 0x80
-    || !Number.isSafeInteger(limit) || limit < 4 || limit > 4096) throw new Error('Invalid context page bounds')
+    || !Number.isSafeInteger(limit) || limit < 4 || limit > (options.maximum ?? 4096)) throw new Error('Invalid context page bounds')
   let end = Math.min(bytes.length, offset + limit)
   while (end < bytes.length && (bytes[end]! & 0xc0) === 0x80) end--
-  return {digest: address(value), encoding: 'json-utf8', bytes: bytes.length, offset,
+  return {digest: address(value), encoding: plain ? 'utf8' : 'json-utf8', bytes: bytes.length, offset,
     next: end === bytes.length ? null : end, text: decodeUtf8(bytes.subarray(offset, end))}
 }

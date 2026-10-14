@@ -206,6 +206,14 @@ export async function conversationFeedJourney(page: Page, expect: typeof Expect,
   await save('follow', {explicitSend: true, copy: true, horizontalWheel: true, endWheel: true, resizing: true})
   for (let i = 1; i <= 6; i++) {
     await api.sendInput(fixture.long, {id: `feed-fragment-${i}`, content: `Feed fragment ${i}`}, AbortSignal.timeout(15000))
+    const preview = feed.locator('.berry-prose:visible').last()
+    const reveal = preview.getByRole('button', {name: 'Show full answer', exact: true})
+    // The consumer now bounds long previews. Explicitly reveal this one to
+    // keep testing live growth, then resume following with the ordinary action.
+    if (await reveal.count()) {
+      await reveal.click()
+      if (i <= 3 && await latest.isVisible()) await latest.click()
+    }
     await expect(feed.locator('.berry-prose:visible').last()).toContainText(`Feed fragment ${i}`)
     if (i <= 3) await bottom()
     if (i === 3) {
@@ -281,6 +289,14 @@ export async function conversationFeedJourney(page: Page, expect: typeof Expect,
   // Check asynchronous diagram sizing separately: its late measurements may
   // legitimately restore a reading bookmark after a synthetic scrollTo.
   await composer.fill('Show diagrams'); await composer.press('Enter')
+  const revealDiagrams = async () => {
+    const answer = feed.locator('.berry-prose:visible').filter({hasText: 'Diagrams in a conversation'}).last()
+    await expect(answer).toBeVisible()
+    const reveal = answer.getByRole('button', {name: 'Show full answer', exact: true})
+    if (await reveal.count()) await reveal.click()
+    if (await latest.isVisible()) await latest.click()
+  }
+  await revealDiagrams()
   await expect(page.getByRole('figure', {name: 'Mermaid diagram', exact: true})).toHaveCount(5)
   await bottom()
   await page.waitForTimeout(700); await bottom()
@@ -293,6 +309,7 @@ export async function conversationFeedJourney(page: Page, expect: typeof Expect,
   await page.getByRole('button', {name: 'Home', exact: true}).click()
   await expect(page.getByRole('heading', {name: 'A readable answer'})).toBeVisible()
   await openLong()
+  await revealDiagrams()
   await expect(page.getByRole('figure', {name: 'Mermaid diagram', exact: true})).toHaveCount(5)
   await expect(page.getByText('The diagram will appear when its code block is complete.')).toBeVisible()
   await expect.poll(() => feed.locator('iframe').evaluateAll(nodes => nodes.length > 0

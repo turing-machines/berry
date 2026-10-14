@@ -46,11 +46,13 @@ export class HarnessComponent extends Component<ComponentContribution> {
   static readonly package: ComponentPackage = componentDescriptor(new URL("./harness/package.yaml", import.meta.url))
   readonly #host: ComponentHost
   readonly #sessions: boolean
+  readonly #history: boolean
   readonly #computer: Component<ComponentContribution>
   readonly #configuration: HarnessConfiguration
   constructor(host: ComponentHost, installation: ComponentRecord, dependencies: ReadonlyMap<string, Component<ComponentContribution>>) {
     super(installation.id, [...dependencies.values()])
     this.#sessions = !!installation.selection?.package.capabilities.includes('{id}.sessions')
+    this.#history = !!installation.selection?.package.capabilities.includes('{id}.history')
     const computer = dependencies.get('computer')
     if (!computer || !host.workspace || !host.state) throw new Error('Harness access requires a configured Computer, workspace and durable state')
     this.#host = host; this.#computer = computer
@@ -96,10 +98,14 @@ export class HarnessComponent extends Component<ComponentContribution> {
         const {location: _location, bridge: _bridge, ...acp} = config
         const scope = address({location: config.location, principal: config.location.kind === 'local' ? process.getuid?.().toString() ?? host.environment.USERNAME ?? '' : config.location.principal, home: config.home, family: profile.id})
         const resource = new ACPResource(this.id, computer, acp, config.cwd, state, execution, host.clock, host.workspace, content.retain?.bind(content), {scope, sessions: this.#sessions, ...(origin ? {origin} : {})})
-        return {value: {resources: [resource], bindings: [resource.binding, resource.sessionBinding, ...(this.#sessions ? [resource.sessionsBinding] : [])], channels: [resource.terminalChannel]}, close: () => resource.close()}
+        return {value: {resources: [resource], ...(this.#history ? {history: resource.historySource({get: ref => content.value(ref)})} : {}), bindings: [resource.binding, resource.sessionBinding, ...(this.#sessions ? [resource.sessionsBinding] : []), ...(this.#history ? [resource.historyBinding] : [])], channels: [resource.terminalChannel]}, close: () => resource.close()}
       }
     }}
   }
+}
+
+export class HarnessV9 extends HarnessComponent {
+  static override readonly package: ComponentPackage = componentDescriptor(new URL('./harness/v2/package.yaml', import.meta.url))
 }
 
 export class HarnessV8 extends HarnessComponent {

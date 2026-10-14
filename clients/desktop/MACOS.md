@@ -1,10 +1,14 @@
 # macOS development and platform qualification
 
-Research and source preparation: 2026-10-14. Native macOS compilation, packaged
-startup and physical-device acceptance have **not** been observed in the current
-Linux/WSL environment. The macOS workflow is a prepared verification path, not a
-record of a successful run. The support work includes backend owners and native
-devices as well as the desktop shell.
+Research and source preparation: 2026-10-14. Local work runs in Linux/WSL.
+Native GitHub jobs have now been observed on both Mac architectures: the
+AVFoundation helper compiled before the process-observation helper failed on a
+C macro that Swift cannot import. The source now evaluates that SDK macro through
+an inline C bridge; verification of the fix remains pending. Packaged startup and
+physical-device acceptance have **not** been observed. The support work includes
+backend owners and native devices as well as the desktop shell. Original native
+failure: [run 38520930117](https://github.com/turing-machines/berry/actions/runs/38520930117),
+source `c78534e07e79b5cd52444f245d874d7946ce76cc`, Xcode 16.4 / macOS SDK 15.5.
 
 ## Start on a Mac
 
@@ -127,7 +131,7 @@ them. Swift compiler and selected macOS SDK identity participate in build reuse.
 | Host process environment | The existing explicit environment boundaries now carry macOS `TMPDIR` and `LC_CTYPE` through the shell/backend, Computer owners, ACP and native WebRTC helper. A new GUI launch uses a native UTF-8 locale; the standalone host uses `en_US.UTF-8` on Darwin instead of assuming glibc's `C.UTF-8`. Retained host configuration is not rewritten implicitly. | Actual locale availability, per-user temporary files, Finder versus terminal launch and native harness subprocesses. |
 | Executable discovery and ACP | The shared source already scans explicit PATH, Homebrew and bounded version-manager locations without executing candidates. macOS uses POSIX path rules and exact metadata/byte review. Local launch and ACP file/terminal operations use the existing Computer owner. | Finder's sparse PATH, Homebrew symlinks, native installed harnesses, interactive authentication, file callbacks, attachments, terminal output and restart. Custom installation roots must be explicit. |
 | Secrets | Desktop `safeStorage` uses the existing key-protection IPC owner; vault files and directories retain POSIX private-mode checks. No provider key is added to general process environments. | Keychain first access, refusal/locked Keychain, application updates, native-account login and encrypted retained secrets. Stable Developer ID signing is a separate release requirement. |
-| Native audio | New `berry/avfoundation-audio@1` supplies ordinary discovery, finite capture and task-scoped segmented recording. It chooses one `AVCaptureDevice.uniqueID`, validates every delivered PCM buffer and bounds acquisition/output. It never silently selects the default device or reopens a failed use. | Swift compilation, synthetic native framing, actual input capture, permission denial/revocation, unplug, rate changes, producer pressure, stop/drain, shutdown and physical acoustics. |
+| Native audio | New `berry/avfoundation-audio@1` supplies ordinary discovery, finite capture and task-scoped segmented recording. It chooses one `AVCaptureDevice.uniqueID`, validates every delivered PCM buffer and bounds acquisition/output. It never silently selects the default device or reopens a failed use. The helper compiled in both native CI jobs, but no accepted audio artifact or capture follows from that step. | Retained artifact identity, synthetic native framing, actual input capture, permission denial/revocation, unplug, rate changes, producer pressure, stop/drain, shutdown and physical acoustics. |
 | Browser and WebRTC | The isolated Electron guest browser and locked macOS wrtc prebuild stay behind existing Browser/Resource boundaries. The package inspector requires the actual target addon. Darwin's implementation identity includes the exact signed addon digest; host/worker disagreement refuses before native loading. A separate native source/CA candidate recipe is prepared below. Renderer microphone permission still requires a trusted top-level application request and OS consent. | Guest screenshots/downloads, file upload, native candidate compilation/ABI, WebRTC negotiation, real capture/render, TLS/TURN, WAN and browser/device loss. Native-addon availability or byte identity alone proves none of these. |
 | Shared client and shell | macOS uses native application/edit/window menu roles, traffic-light placement, Dock activation, `open-url`, `.webloc` shortcuts and a menu-bar resident lifetime. Per-window menu removal is limited to its Windows/Linux API. Microphone usage text and minimal JIT/audio entitlements are declared. | Cmd shortcuts, system dialogs, clipboard, drag/drop, Retina/multiple displays, notifications, URL activation, close/reopen, sleep/wake and Quit on a real desktop. |
 | Models, routines, server, State, Schedules, MCP and HTTP services | Their common machine contracts remain shared; no macOS-specific core or provider loop is introduced. Native source checks exercise the relevant file/process/storage dependencies. | Account/provider calls and end-to-end agent tasks on the Mac, including restart and timer behavior after sleep. Linux evidence is scoped to Linux. |

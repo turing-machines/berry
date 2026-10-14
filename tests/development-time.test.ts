@@ -168,3 +168,29 @@ test('standard OTLP timestamps add transport intervals, while native containers 
   assert.ok(traceEvents(native.segments).traceEvents.some(item => (item as {ph: string}).ph === 'i'),
     'An observed terminal event without duration remains visible without inventing an interval')
 })
+
+test('OTLP parent context joins model spans and logs without assigning sibling conversations or cyclic evidence', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-timing-parents-'))
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const attribute = (key: string, value: string) => ({key, value: {stringValue: value}})
+  const span = (id: string, parent: string | undefined, attrs: object[] = []) => ({traceId: 'trace', spanId: id,
+    ...(parent ? {parentSpanId: parent} : {}), name: 'provider', startTimeUnixNano: '20000000', endTimeUnixNano: '100000000', attributes: attrs})
+  await writeFile(join(directory, 'traces-fixture.jsonl'), JSON.stringify({resourceSpans: [{scopeSpans: [{spans: [
+    span('model', 'root', [attribute('gen_ai.operation.name', 'chat'), attribute('thread.id', '16')]),
+    span('foreign-child', 'foreign', [attribute('gen_ai.operation.name', 'chat')]),
+    span('unrelated', undefined), span('cycle-a', 'cycle-b'), span('cycle-b', 'cycle-a'),
+    span('foreign', 'root', [attribute('gen_ai.conversation.id', 'other-session')]),
+    span('root', undefined, [attribute('gen_ai.conversation.id', 'session'), attribute('gen_ai.operation.name', 'invoke_agent')]),
+  ]}]}]}) + '\n')
+  await writeFile(join(directory, 'logs-fixture.jsonl'), JSON.stringify({resourceLogs: [{scopeLogs: [{logRecords: [{
+    traceId: 'trace', spanId: 'model', observedTimeUnixNano: '80000000', body: {stringValue: 'codex.sse_event'},
+    attributes: [attribute('duration_ms', '10')],
+  }]}]}]}) + '\n')
+  const native = await otelTiming(directory, 'session', 0, 100)
+  assert.equal(native.segments.length, 3)
+  assert.equal(native.unassociated, 5)
+  assert.equal(native.segments.find(item => item.id === 'trace:model')?.category, 'model-transport')
+  assert.equal(native.segments.find(item => item.id === 'trace:root')?.category, 'native-scope')
+  assert.ok(native.segments.some(item => item.name === 'codex.sse_event'))
+  assert.equal(summarize([segment('turn', 'turn', 0, 100), ...native.segments]).measuredMs, 80)
+})

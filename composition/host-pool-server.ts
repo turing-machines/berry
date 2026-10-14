@@ -1,0 +1,203 @@
+import {createServer, type Server, type IncomingMessage, type ServerResponse} from 'node:http'
+import {randomUUID} from 'node:crypto'
+import {chmod, lstat, realpath} from 'node:fs/promises'
+import {dirname, isAbsolute, join} from 'node:path'
+import {HostPool, type HostUse} from './host-pool.ts'
+import type {HostStart, HostAnnouncement} from './run-host.ts'
+import {readHostedAccount} from '@berry/cloud-client/machines'
+import {address, immutable} from '../machine/memory/value.ts'
+import {bodyBytes, HTTPError} from '../server/request.ts'
+import {hasKeys, isObject} from '../utils/object.ts'
+import {Logger} from '../utils/log.ts'
+
+type PoolOptions = Readonly<{
+  bundle: Uint8Array
+  root: string
+  capacity: number
+  codeWorkers: number
+  codeQueue: number
+  components: Omit<HostStart['components'], 'state' | 'workspace' | 'workspaceIdentity' | 'hostedAccount' | 'codePool'>
+  bind?: HostStart['bind']
+  clientOrigin?: string
+}>
+type Activation = {
+  readonly id: string
+  readonly digest: string
+  readonly start: HostStart
+  use?: HostUse
+  endpoint?: HostAnnouncement
+  phase: 'prepared' | 'starting' | 'readable' | 'running' | 'closed' | 'failed'
+  stopping: boolean
+  release: 'pending' | 'confirmed' | 'unconfirmed'
+}
+const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
+
+// Private process control only. Fleet owns durable intent, placement and expiry.
+// These bounded receipts survive connection loss, not loss of this process.
+export class HostPoolServer {
+  readonly incarnation = randomUUID()
+  readonly #pool: HostPool
+  readonly #options: PoolOptions
+  readonly #http: Server
+  readonly #activations = new Map<number, Activation>()
+  #through = 0
+  #listening = false
+  #closing: Promise<void> | undefined
+
+  constructor(options: PoolOptions, log = Logger.silent()) {
+    if (!isAbsolute(options.root) || !Number.isSafeInteger(options.capacity) || options.capacity < 1)
+      throw new Error('Host pool requires an absolute volume root and positive receipt capacity')
+    const {keyProtection, ...components} = options.components
+    this.#options = {...options, bundle: new Uint8Array(options.bundle),
+      components: {...immutable(components), ...(keyProtection ? {keyProtection} : {})}}
+    this.#pool = new HostPool(options.codeWorkers, options.codeQueue, log)
+    this.#http = createServer({maxHeaderSize: 2048, headersTimeout: 5000, requestTimeout: 5000,
+      connectionsCheckingInterval: 1000}, (request, response) => {
+      void this.#request(request, response)
+    })
+    this.#http.maxConnections = 32
+    this.#http.setTimeout(5000, socket => socket.destroy())
+  }
+
+  async listen(path: string): Promise<void> {
+    if (this.#listening || this.#closing) throw new Error('Pool control listener already used')
+    this.#listening = true
+    if (!isAbsolute(path) || Buffer.byteLength(path) > 100 || process.platform === 'win32')
+      throw new Error('Pool control requires a bounded Unix socket path')
+    const parent = dirname(path), info = await lstat(parent)
+    if (!info.isDirectory() || await realpath(parent) !== parent || info.uid !== process.getuid?.() || (info.mode & 0o077))
+      throw new Error('Pool control requires a private owned directory')
+    if (this.#closing) throw new Error('Pool control is closing')
+    // Never unlink an existing socket: another incarnation may still own it.
+    await new Promise<void>((resolve, reject) => {
+      const failed = (error: Error) => {this.#http.off('listening', opened); reject(error)}
+      const opened = () => {this.#http.off('error', failed); resolve()}
+      this.#http.once('error', failed)
+      this.#http.once('listening', opened)
+      this.#http.listen(path)
+    })
+    await chmod(path, 0o600)
+  }
+
+  close(): Promise<void> {
+    return this.#closing ??= Promise.resolve().then(async () => {
+      // No command waits for machine IO, so transport shutdown never owns or
+      // cancels an accepted activation. Join the original pool separately.
+      const listener = new Promise<void>((resolve, reject) => {
+        if (!this.#http.listening) {resolve(); return}
+        this.#http.close(error => error ? reject(error) : resolve())
+        this.#http.closeAllConnections()
+      })
+      const results = await Promise.allSettled([listener, this.#pool.close()])
+      const errors = results.flatMap(result => result.status === 'rejected' ? [result.reason] : [])
+      if (errors.length) throw new AggregateError(errors, 'Pool shutdown is unconfirmed')
+    })
+  }
+
+  async #request(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    response.setHeader('content-type', 'application/json')
+    response.setHeader('cache-control', 'no-store')
+    response.setHeader('connection', 'close')
+    try {
+      if (this.#closing) throw new HTTPError(503, 'Pool is closing')
+      if (request.method === 'GET' && request.url === '/') {
+        response.end(JSON.stringify({contract: 'berry-host-pool-v1', incarnation: this.incarnation,
+          through: this.#through, retained: this.#activations.size}))
+        return
+      }
+      if (request.method !== 'POST' || !['/prepare', '/start', '/observe', '/close', '/acknowledge'].includes(request.url ?? ''))
+        throw new HTTPError(404, 'Unknown pool operation')
+      let value: unknown
+      try {value = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(await bodyBytes(request, 16_384)))}
+      catch (error) {throw error instanceof HTTPError ? error : new HTTPError(400, 'Invalid UTF-8 JSON')}
+      if (!isObject(value) || value.incarnation !== this.incarnation) throw new HTTPError(409, 'Pool incarnation differs')
+      const sequence = value.sequence
+      if (typeof sequence !== 'number' || !Number.isSafeInteger(sequence) || sequence < 1) throw new HTTPError(400, 'Invalid pool sequence')
+      if (request.url === '/prepare') await this.#prepare(sequence, value)
+      else if (!hasKeys(value, ['incarnation', 'sequence', 'id']) || typeof value.id !== 'string' || !uuid.test(value.id))
+        throw new HTTPError(400, 'Expected exact activation identity')
+      if (this.#closing) throw new HTTPError(503, 'Pool is closing')
+      const record = this.#activations.get(sequence)
+      if (!record) throw new HTTPError(sequence <= this.#through ? 410 : 404, 'Activation is not retained; no release is certified')
+      if (request.url !== '/prepare' && value.id !== record.id) throw new HTTPError(409, 'Activation identity differs')
+      if (request.url === '/start' && !record.use) {
+        if (record.stopping || record.phase !== 'prepared') throw new HTTPError(409, 'Activation cannot start again')
+        record.phase = 'starting'
+        try {record.use = this.#pool.open(record.id, record.start)}
+        catch (error) {record.phase = 'failed'; record.release = 'unconfirmed'; throw error}
+        void record.use.readable.then(endpoint => {
+          record.endpoint = endpoint
+          if (!record.stopping) record.phase = 'readable'
+        }, () => {})
+        void record.use.ready.then(endpoint => {
+          record.endpoint = endpoint
+          if (!record.stopping) record.phase = 'running'
+        }, () => {})
+        void record.use.closed.then(() => {record.phase = 'closed'}, () => {record.phase = 'failed'})
+        void record.use.released.then(() => {record.release = 'confirmed'}, () => {record.release = 'unconfirmed'})
+      }
+      if (request.url === '/close') {
+        record.stopping = true
+        if (record.use) void record.use.close().catch(() => {})
+        else {record.phase = 'closed'; record.release = 'confirmed'}
+      }
+      if (request.url === '/acknowledge') {
+        if (record.release !== 'confirmed') throw new HTTPError(409, 'Original activation release is unconfirmed')
+        // The supervisor first persists release. This monotone cursor refuses
+        // every delayed prepare after receipt collection, without tombstones.
+        this.#activations.delete(sequence)
+      }
+      response.end(JSON.stringify({incarnation: this.incarnation, sequence, id: record.id, phase: record.phase,
+        stopping: record.stopping, release: record.release,
+        ...(record.endpoint && !record.stopping && ['readable', 'running'].includes(record.phase) ? {endpoint: record.endpoint} : {})}))
+    } catch (error) {
+      response.statusCode = error instanceof HTTPError ? error.status : 500
+      // Runtime/configuration errors can contain supplier or filesystem data.
+      response.end(JSON.stringify({error: error instanceof HTTPError ? error.message : 'Pool operation failed'}))
+    }
+  }
+
+  async #prepare(sequence: number, value: Record<string, unknown>): Promise<void> {
+    if (!hasKeys(value, ['incarnation', 'sequence', 'volumeId', 'token'], ['account', 'workspaceIdentity'])
+      || typeof value.volumeId !== 'string' || !uuid.test(value.volumeId)
+      || typeof value.token !== 'string' || !/^[\x21-\x7e]{32,256}$/.test(value.token)
+      || value.workspaceIdentity !== undefined && (typeof value.workspaceIdentity !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(value.workspaceIdentity)))
+      throw new HTTPError(400, 'Invalid activation preparation')
+    const digest = address(value)
+    const existing = this.#activations.get(sequence)
+    if (existing) {
+      if (existing.digest !== digest) throw new HTTPError(409, 'Original activation preparation differs')
+      return
+    }
+    if (sequence <= this.#through) throw new HTTPError(410, 'Pool sequence is retired')
+    if (this.#activations.size >= this.#options.capacity) throw new HTTPError(503, 'Pool receipt capacity exhausted')
+    let account: HostStart['components']['hostedAccount']
+    try {account = value.account === undefined ? undefined : readHostedAccount(value.account)}
+    catch {throw new HTTPError(400, 'Invalid hosted account projection')}
+    const root = join(this.#options.root, value.volumeId)
+    for (const path of [root, join(root, 'state'), join(root, 'workspace'), join(root, 'home')]) {
+      const info = await lstat(path)
+      if (!info.isDirectory() || await realpath(path) !== path || info.uid !== process.getuid?.())
+        throw new HTTPError(409, 'Activation paths require original owned directories')
+    }
+    // All admission checks repeat after filesystem IO. There is no await from
+    // this point through receipt publication; concurrent commands cannot race.
+    if (this.#closing) throw new HTTPError(503, 'Pool is closing')
+    const raced = this.#activations.get(sequence)
+    if (raced) {
+      if (raced.digest !== digest) throw new HTTPError(409, 'Original activation preparation differs')
+      return
+    }
+    if (sequence <= this.#through) throw new HTTPError(410, 'Pool sequence is retired')
+    if (this.#activations.size >= this.#options.capacity) throw new HTTPError(503, 'Pool receipt capacity exhausted')
+    this.#through = sequence
+    this.#activations.set(sequence, {id: randomUUID(), digest, phase: 'prepared', stopping: false, release: 'pending',
+      start: {bundle: this.#options.bundle, token: value.token,
+        ...(this.#options.bind ? {bind: this.#options.bind} : {}),
+        ...(this.#options.clientOrigin ? {clientOrigin: this.#options.clientOrigin} : {}),
+        components: {...this.#options.components, state: join(root, 'state', 'machine.sqlite'), workspace: join(root, 'workspace'),
+          environment: {...this.#options.components.environment, HOME: join(root, 'home')},
+          ...(value.workspaceIdentity === undefined ? {} : {workspaceIdentity: value.workspaceIdentity as string}),
+          ...(account ? {hostedAccount: account} : {})}}})
+  }
+}

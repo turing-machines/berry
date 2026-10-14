@@ -16,8 +16,9 @@ import {SystemClock} from '../../adapters/clock/system.ts'
 import {discoverRuntimes, inspectRuntime} from '../../adapters/discovery/executables.ts'
 import {buildComposition} from '../../native/build.ts'
 import {packageBundle} from '../../machine/package.ts'
+import {presentationAnswer, presentationBefore, presentationAfter, presentationTerminal} from '../../tests/fixtures/consumer-presentation.ts'
 
-export default scenario({id: 'acp-conversation', version: '17', boundary: 'desktop', modelMode: 'controlled', timeoutMs: 300000,
+export default scenario({id: 'acp-conversation', version: '18', boundary: 'desktop', modelMode: 'controlled', timeoutMs: 300000,
   evidenceBytes: 134217728,
   description: 'Packaged Conversation renders a real process ACP session, native once permission, retained draft and uncertain-turn refusal. Independent controlled peer; no external harness or inference quality claim.',
   async run(context) {
@@ -28,6 +29,7 @@ export default scenario({id: 'acp-conversation', version: '17', boundary: 'deskt
     const home = join(context.directory, 'native-profile'), script = join(context.directory, 'controlled-acp.mjs')
     await mkdir(home)
     await writeFile(join(home, 'settings-layout'), '')
+    await writeFile(join(home, 'rendering.json'), JSON.stringify({answer: presentationAnswer, before: presentationBefore, after: presentationAfter, terminal: presentationTerminal}))
     await writeFile(join(context.workspace,'acp-note.txt'),'First\r\nSecond 🍓\r\nThird\r\n')
     await writeFile(join(home,'require-login'),'true');await writeFile(join(home,'terminal-login'),'true')
     await writeFile(script, await readFile('tests/fixtures/acp-peer.mjs', 'utf8'))

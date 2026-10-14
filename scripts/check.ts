@@ -4,7 +4,7 @@ import {join, resolve} from 'node:path'
 import {cachedBuild, fingerprint, buildEnvironment} from './build-cache.ts'
 import {selectTests} from './test-selection.ts'
 import {guardWorkload} from './workload.ts'
-import {projectFingerprint} from './check-inputs.ts'
+import {projectFingerprint, typecheckCommand} from './check-inputs.ts'
 import {desktopSources} from '../clients/desktop/sources.ts'
 import {architectureConfigurations, architectureSources} from './architecture-sources.ts'
 
@@ -35,9 +35,9 @@ const toolchain = ['package.json', 'package-lock.json', 'tsconfig.json', 'script
   'vendor/berry-cloud-client-0.1.0.tgz']
 for (const step of [
   {name: 'types', configurations: ['tsconfig.json'], inputs: [], files: undefined,
-    command: ['node_modules/typescript/bin/tsc', '--noEmit']},
+    command: typecheckCommand('tsconfig.json', '.build-cache/checks/types.tsbuildinfo')},
   {name: 'client-types', configurations: ['clients/app/tsconfig.json'], inputs: [], files: undefined,
-    command: ['node_modules/typescript/bin/tsc', '--project', 'clients/app/tsconfig.json', '--noEmit']},
+    command: typecheckCommand('clients/app/tsconfig.json', '.build-cache/checks/client-types.tsbuildinfo')},
   {name: 'architecture', configurations: architectureConfigurations, files: () => architectureSources(root).files,
     inputs: ['scripts/arch-check.ts', 'scripts/architecture-sources.ts', 'clients/app/assets', ...Object.values(desktopSources)],
     command: ['scripts/arch-check.ts']},
@@ -45,7 +45,7 @@ for (const step of [
   const output = '.build-cache/checks/' + step.name + '.log'
   await cachedBuild({name: 'check-' + step.name,
     inputs: () => projectFingerprint(root, step.configurations, step.files?.()) + fingerprint(root, [...toolchain, ...step.inputs]) + buildEnvironment(),
-    outputs: () => [output],
+    outputs: () => step.name === 'architecture' ? [output] : [output, '.build-cache/checks/' + step.name + '.tsbuildinfo'],
     build() {
       const result = spawnSync(process.execPath, step.command, {encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 600000})
       process.stdout.write(result.stdout ?? ''); process.stderr.write(result.stderr ?? '')

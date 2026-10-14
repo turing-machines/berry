@@ -228,6 +228,11 @@ test('native components retain exact published predecessor releases alongside ex
   assert.equal(distribution.component('berry/host-computer@2')!.package.revision, '2')
   for (const name of ['berry/acp', 'berry/harness']) {
     assert.equal(distribution.component(name + '@1')!.package.capabilities.includes('{id}.sessions'), false)
-    assert.equal(distribution.component(name + '@2')!.package.capabilities.includes('{id}.sessions'), true)
+    const previous = distribution.component(name + '@2')!.package, current = distribution.component(name + '@3')!.package
+    assert.equal(previous.capabilities.includes('{id}.sessions'), true)
+    assert.equal(previous.capabilities.includes('{id}.history'), false, 'Retained releases never gain automatic history access')
+    assert.equal(current.capabilities.includes('{id}.history'), true)
+    assert.equal(componentMeaning({...current, revision: previous.revision, capabilities: previous.capabilities}), componentMeaning(previous),
+      'The explicit history revision preserves the original configuration and dependency contract')
   }
 })

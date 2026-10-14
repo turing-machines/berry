@@ -299,6 +299,20 @@ rechecks those inputs before generation. External SDK/tool links refuse rather
 than admitting uncaptured source. Logs use exclusive creation; preserve an
 original failure and start a new prepared attempt instead of overwriting it.
 Compilation has bounded waits and owns/cancels its original process group.
+SDK paths use [GN's own string rules](https://gn.googlesource.com/gn/+/main/docs/language.md#strings),
+preserving Unicode, literal dollar signs, quotes and backslashes instead of
+passing JSON escapes or admitting variable expansion.
+After preparing native GN, its parser witness can run without compiling WebRTC:
+
+```sh
+BERRY_WEBRTC_GN=/absolute/prepared/webrtc/src/buildtools/mac/gn \
+  npm run check -- tests/webrtc-macos-build.test.ts
+```
+
+That witness generates a private GN project and checks exact file bytes for
+Unicode and special characters, with JSON escaping retained as a negative
+control. It is skipped when no explicit GN executable is supplied, and does not
+qualify the Mac compiler, SDK or addon.
 
 The output and license receipt stay in the prepared directory and say
 `acceptedForRuntime: false`. Neither capture nor compilation publishes a reviewed
