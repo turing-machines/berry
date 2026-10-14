@@ -175,6 +175,41 @@ export default async function(input, tools) { return 'Words: ' + await tools['wo
   assert.equal((await host.exited)[0], 0)
 })
 
+test('a built server bundle binds the explicit workspace after its sources are removed', async t => {
+  const w = workspace(t), selected = join(w.directory, 'selected'), source = join(w.directory, 'reader')
+  mkdirSync(selected); mkdirSync(source)
+  writeFileSync(join(selected, 'fixture.txt'), 'The explicitly selected workspace')
+  writeFileSync(join(source, 'package.yaml'), 'kind: agent\nname: test/reader\nversion: "1"\ntitle: Workspace reader\ndescription: Read the selected workspace.\nentry: read_selected\n')
+  writeFileSync(join(source, 'read_selected.md'), `---
+name: read_selected
+description: Read one file from the configured workspace.
+language: javascript
+input: {type: string}
+output: {type: string}
+tools: [computer.read_text]
+---
+export default async function(input, tools) { return (await tools['computer.read_text']({path: input})).content }`)
+  const assembly = join(w.directory, 'assembly.yaml'), bundle = join(w.directory, 'startup.bundle')
+  writeFileSync(assembly, 'capabilities: [computer.read_text]\npackages:\n  berry/local-computer: {version: "3"}\n  test/reader: {version: "1", source: ./reader/package.yaml}\nentry: test/reader\npermissions: [computer.read_text]\nlimits: {calls: 4, steps: 8, concurrency: 2, timeout: 10000}\n')
+  writeFileSync(bundle, await buildAssembly(assembly))
+  unlinkSync(assembly); rmSync(source, {recursive: true})
+  const host = await launch(t, [resolve('composition/serve.ts'), w.state, '--bundle', bundle, selected], {
+    BERRY_SERVER_TOKEN: token, BERRY_SERVER_PORT: '0', OPENROUTER_API_KEY: '', ANTHROPIC_API_KEY: '',
+  })
+  const started = await host.request('/executions', {requestId: 'selected-workspace', input: 'fixture.txt'})
+  let view: any
+  const until = Date.now() + 5000
+  do {
+    view = await host.request('/executions/' + encodeURIComponent(started.executionId))
+    if (view.outcome) break
+    await new Promise(resolve => setTimeout(resolve, 20))
+  } while (Date.now() < until)
+  assert.equal(view.outcome?.status, 'completed')
+  assert.equal(view.outcome.content, 'The explicitly selected workspace')
+  host.child.kill('SIGTERM')
+  assert.equal((await host.exited)[0], 0)
+})
+
 test('server startup refuses an explicit ceiling change incompatible with an active host Step before listening or advancing the journal', async t => {
   const w = workspace(t)
   const installed = await new HostComponents().open()
