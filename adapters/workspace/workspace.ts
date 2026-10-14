@@ -17,6 +17,7 @@ export class Refusal extends Error {}
 export class Workspace {
   readonly root: string
   readonly version: string
+  readonly scope: string | undefined
   readonly maxBytes = 1_048_576
   readonly maxTextBytes = 32768
   readonly #identity: string
@@ -31,11 +32,19 @@ export class Workspace {
     const stat = statSync(this.root)
     if (!stat.isDirectory()) throw new Error('Workspace must be an existing directory')
     this.#identity = `${stat.dev}:${stat.ino}`
+    this.scope = identity
     this.#disk = capacityMB === undefined ? undefined : new WorkspaceDisk(this.root, capacityMB)
-    // Virtual filesystem inode numbers can change across sandbox openings. A
-    // storage owner may supply a stable scope; live path checks still use stat.
-    this.version = digest(encode({ implementation: 1, root: this.root, identity: identity ?? this.#identity, maxBytes: this.maxBytes,
+    // A supplied volume scope owns capability identity. Its current mount and
+    // inode only fence local access; moving that volume does not change grants.
+    this.version = digest(encode({ implementation: identity === undefined ? 1 : 2,
+      ...(identity === undefined ? {root: this.root, identity: this.#identity} : {scope: identity}), maxBytes: this.maxBytes,
       maxTextBytes: this.maxTextBytes, paths: ['relative', 'absolute'], ...(this.#disk ? {capacityBytes: this.#disk.bytes} : {}) }))
+  }
+
+  get pathDescription(): string {
+    return this.scope === undefined
+      ? `Workspace root: ${JSON.stringify(this.root)}. Paths may be relative to this root or absolute within it.`
+      : 'Use paths relative to the selected workspace and "." for its root. Absolute paths are accepted only within its current host mount.'
   }
 
   #resolve(path: string): string {

@@ -11,7 +11,7 @@ const version: Schema = { type: 'string', description: 'Complete version returne
 export function fileTools(installation: string, workspace: Workspace): readonly Tool[] {
   function tool(name: string, description: string, properties: Readonly<Record<string, Schema>>, required: readonly string[],
     perform: (args: Record<string, Json>, signal: AbortSignal) => Promise<Json>, repeatable = false, oneOf?: readonly Schema[]): Tool {
-    const definition = { name: `${installation}.${name}`, title: name.replaceAll('_', ' '), description: `${description} Workspace root: ${JSON.stringify(workspace.root)}. Paths may be relative to this root or absolute within it.`,
+    const definition = { name: `${installation}.${name}`, title: name.replaceAll('_', ' '), description: `${description} ${workspace.pathDescription}`,
       input: { type: 'object' as const, properties, required, additionalProperties: false, ...(oneOf ? {oneOf} : {}) }, output: { type: 'object' as const } }
     const execute: Tool['execute'] = async (args, call) => {
       validateInput(definition, args)
