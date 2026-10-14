@@ -61,6 +61,7 @@ jobs:
             tests/acp.test.ts tests/host-computer.test.ts tests/host-options-ownership.test.ts \
             tests/server-process.test.ts tests/webrtc-native-selection.test.ts tests/webrtc-gathering.test.ts \
             tests/webrtc-macos-identity.test.ts tests/webrtc-macos-build.test.ts \
+            tests/macos-smoke-program.test.ts \
             tests/macos-audio.test.ts tests/audio-capture.test.ts tests/audio-recording.test.ts
       - name: Build and inspect the actual application bundle
         run: |
@@ -80,8 +81,14 @@ jobs:
         if: always()
         with:
           name: macos-${{ matrix.arch }}-${{ github.sha }}
+          path: artifacts/macos/
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: macos-${{ matrix.arch }}-${{ github.sha }}-diagnostics
           path: |
-            artifacts/macos/
             artifacts/tests/*/run.json
             artifacts/tests/*/tests.tap
             artifacts/tests/*/stderr.log

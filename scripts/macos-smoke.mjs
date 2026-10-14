@@ -81,7 +81,7 @@ try {
       timeout: 10000, bytes: 65536, terminal: {cols: 80, rows: 24}}, {PATH: process.env.PATH ?? ''}, new SystemClock())
     await terminal.done
     assert.equal((await terminal.read()).exitCode, 0)
-    assert.match((await terminal.read()).screen.lines.join('\n'), /macOS PTY/)
+    assert.match((await terminal.read()).screen.lines.join('\\n'), /macOS PTY/)
     await workspace.close()
   `
   const backend = spawnSync(join(runtime, 'node/bin/node'), ['--input-type=module', '-e', program], {
