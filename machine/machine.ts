@@ -165,7 +165,7 @@ export class Machine {
       if (failures.length) throw new AggregateError(failures, 'Machine resources did not close')
     })
   }
-  quiesce(generation: number): Promise<boolean> {return this.#control.quiesce(generation)}
+  quiesce(generation: number, releasable?: () => boolean): Promise<boolean> {return this.#control.quiesce(generation, releasable)}
   #installed(): Installations {
     if (!this.available || !this.#installations) throw new Error('Machine installation is unavailable')
     return this.#installations

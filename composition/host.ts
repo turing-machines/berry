@@ -23,6 +23,8 @@ export class Host {
   readonly #finalize: (() => Promise<void>) | undefined
   readonly #release: (() => Promise<void>) | undefined
   readonly #initialization: Promise<void> | undefined
+  readonly #residency: (() => Readonly<{busy: boolean; wakeAt?: number}>) | undefined
+  #initialized = false
   #activating: Promise<void> | undefined
   #opening: Promise<string> | undefined
   #running: Promise<void> | undefined
@@ -33,12 +35,13 @@ export class Host {
   #stopping = false
   #fault: unknown
 
-  constructor(machine: Machine, configuration: AgentConfiguration & ServerConfiguration, clock: Clock, resources: readonly HostChannel[] | (() => readonly HostChannel[]) = [], reset?: () => void, finalize?: () => Promise<void>, log = Logger.silent(), release?: () => Promise<void>, initialization?: Promise<void>) {
+  constructor(machine: Machine, configuration: AgentConfiguration & ServerConfiguration, clock: Clock, resources: readonly HostChannel[] | (() => readonly HostChannel[]) = [], reset?: () => void, finalize?: () => Promise<void>, log = Logger.silent(), release?: () => Promise<void>, initialization?: Promise<void>, residency?: () => Readonly<{busy: boolean; wakeAt?: number}>) {
     this.#log = log.scope('host').with({machineId: machine.id})
     this.#machine = machine
     this.#finalize = finalize
     this.#release = release
     this.#initialization = initialization
+    this.#residency = residency
     const agents = new Agents(machine, { ...(configuration.entry ? {entry: configuration.entry} : {}), limits: configuration.limits,
       ...(configuration.entrySelection ? {entrySelection: configuration.entrySelection} : {}),
       ...(configuration.startup ? {startup: configuration.startup} : {}),
@@ -98,6 +101,7 @@ export class Host {
         await this.#openChannels()
         if (this.#stopping) return
         this.#ready = true
+        this.#initialized = true
         this.#configure(); this.#drive()
         this.#log.emit('info', 'host.ready', {durationMs: this.#log.elapsed(started), count: this.#channels.size})
       }
@@ -163,6 +167,19 @@ export class Host {
     // establish completion; this boolean never certifies a released writer.
     setImmediate(() => {void this.close()})
     return true
+  }
+
+  async hibernate(): Promise<Readonly<{wakeAt?: number}> | undefined> {
+    if (!this.#initialized || this.#stopping || !this.#residency) return undefined
+    let wakeAt: number | undefined
+    const accepted = await this.#machine.quiesce(this.#machine.generation, () => {
+      const snapshot = this.#residency!()
+      wakeAt = snapshot.wakeAt
+      return !snapshot.busy && (wakeAt === undefined || wakeAt > Date.now())
+    })
+    if (!accepted) return undefined
+    await this.close()
+    return wakeAt === undefined ? {} : {wakeAt}
   }
 
   close(): Promise<void> {

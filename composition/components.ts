@@ -43,6 +43,7 @@ import {ComponentModule, type ComponentConstructor} from '../components/module.t
 import {PackageComponent, readComponentPackage} from '../components/package.ts'
 import type {ComponentProfile} from '../components/profile.ts'
 import type {Services} from '../machine/services.ts'
+import type {Schedules} from '../machine/schedules.ts'
 import type {ComponentHost, ComponentSource, ComponentType} from '../components/host.ts'
 import {readContributions, contributionNames, matchesContribution, overlappingContribution} from '../components/descriptor.ts'
 import {openCloudAccount, initializeAccountModels} from './cloud-account.ts'
@@ -136,6 +137,7 @@ type Attachment = {
   administration?: readonly HostChannel[]
   models(): readonly ModelOperationResource[]
   services?: Services
+  schedules?: Schedules
   scope: ComponentScope
   views: InstalledComponentView[]
 }
@@ -899,6 +901,7 @@ export class HostComponents implements MachineComponents {
           owner => available(owner.id) && plan.get(owner.id)?.record.version === owner.version, this.#log)
         attachment.own(hosting)
         held.services = hosting.services
+        held.schedules = hosting.schedules
         // The installed owner publishes its current catalog. A retained initial
         // capability list must not hide new operations from explicit permission
         // selection; the saved permission ceiling still controls their use.
@@ -1013,6 +1016,13 @@ export class HostComponents implements MachineComponents {
     if (!held) return
     await held.close()
     if (this.#attachments.get(machine) === held) this.#attachments.delete(machine)
+  }
+  residency(machine: Machine): Readonly<{busy: boolean; wakeAt?: number}> {
+    const attachment = this.#attachments.get(machine), held = attachment?.current
+    if (attachment?.status !== 'ready' || !held) return {busy: true}
+    const schedules = held.schedules?.residency
+    return {busy: !!held.services?.resident || !!schedules?.busy,
+      ...(schedules?.wakeAt === undefined ? {} : {wakeAt: schedules.wakeAt})}
   }
   channels(machine: Machine): readonly HostChannel[] {
     const held = this.#attached(machine)

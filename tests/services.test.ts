@@ -60,7 +60,9 @@ test('exact replacement joins the old owner, leaves copies alone and refuses com
   }, start: async id => {events.push('start:' + id); return {read: () => null, close: async () => {events.push('stop:' + id)}}}}
   const services = new Services(new State(history), [driver])
   try {
+    assert.equal(services.resident, false)
     const old = await services.start('Same program', 'http', {}, true, 'old')
+    assert.equal(services.resident, true)
     const copy = await services.start('Same program', 'http', {}, true, 'copy')
     await assert.rejects(services.start('New', 'http', 'invalid', true, 'bad', undefined, undefined, undefined, old.id), /Invalid configuration/)
     assert.equal((services.observe('old') as any).status, 'running')
@@ -73,6 +75,10 @@ test('exact replacement joins the old owner, leaves copies alone and refuses com
     assert.deepEqual(await services.start('New', 'http', {}, true, 'next', undefined, undefined, undefined, old.id), next)
     await assert.rejects(services.start('New', 'http', {}, true, 'next', undefined, undefined, undefined, copy.id), /another definition/)
     assert.equal(events.length, 4, 'Lost-acknowledgement retries never restart or stop another copy')
+    await services.stop(copy.id)
+    assert.equal(services.resident, true)
+    await services.stop(next.id)
+    assert.equal(services.resident, false)
   } finally {await services.close(); await history.close()}
 })
 

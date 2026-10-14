@@ -18,6 +18,7 @@ type PoolOptions = Readonly<{
   codeQueue: number
   storageWorkers?: number
   leaseMs?: number
+  idleMs?: number
   components: Omit<HostStart['components'], 'state' | 'workspace' | 'workspaceIdentity' | 'hostedAccount' | 'codePool'>
   bind?: HostStart['bind']
   clientOrigin?: string
@@ -58,7 +59,7 @@ export class HostPoolServer {
     const {keyProtection, ...components} = options.components
     this.#options = {...options, bundle: new Uint8Array(options.bundle),
       components: {...immutable(components), ...(keyProtection ? {keyProtection} : {})}}
-    this.#pool = new HostPool(options.root, options.codeWorkers, options.codeQueue, log, options.storageWorkers)
+    this.#pool = new HostPool(options.root, options.codeWorkers, options.codeQueue, log, options.storageWorkers, options.idleMs ?? 30_000)
     this.#http = createServer({maxHeaderSize: 2048, headersTimeout: 5000, requestTimeout: 5000,
       connectionsCheckingInterval: 1000}, (request, response) => {
       void this.#request(request, response)
@@ -112,6 +113,11 @@ export class HostPoolServer {
       if (request.method === 'GET' && request.url === '/') {
         response.end(JSON.stringify({contract: 'berry-host-pool-v2', incarnation: this.incarnation, startedAt: this.startedAt,
           through: this.#through, retained: this.#activations.size}))
+        return
+      }
+      if (request.method === 'GET' && request.url === '/residency') {
+        const {machines, resident, sleeping} = await this.#pool.statistics()
+        response.end(JSON.stringify({machines, resident, sleeping}))
         return
       }
       if (request.method !== 'POST' || !['/prepare', '/start', '/observe', '/renew', '/close', '/acknowledge'].includes(request.url ?? ''))

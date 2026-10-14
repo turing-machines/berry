@@ -101,7 +101,7 @@ export function runHost(start: HostStart, signal: AbortSignal,
               const original = installed!
               host = new Host(machine, {...configuration, ...server}, new SystemClock(),
                 () => [...original.channels(machine), ...(usage ? [usage] : [])],
-                undefined, undefined, log, () => original.release(machine), initialized.promise)
+                undefined, undefined, log, () => original.release(machine), initialized.promise, () => original.residency(machine))
               if (stopping) {void host.close(); return}
               phase = 'http'
               // Handoff ends when Host accepts the machine, before fallible IO.

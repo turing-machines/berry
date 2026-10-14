@@ -620,7 +620,7 @@ export class Control {
   // Inspection and admission exclusion share History's ordered transaction.
   // An idle port is retained unchanged; pending input, computation, descendants
   // or uncertain effects refuse. Only reopening the host reopens admission.
-  quiesce(generation: number): Promise<boolean> {
+  quiesce(generation: number, releasable: () => boolean = () => true): Promise<boolean> {
     return this.#history.transaction(async () => {
       if (!Number.isSafeInteger(generation) || generation !== this.generation)
         throw new Error('Machine generation changed before shutdown admission')
@@ -628,6 +628,7 @@ export class Control {
       this.#available()
       if (this.#inFlight.size || this.#computing.size || this.#unresolved.size) return false
       for (const id of this.#active) if (executionStatus(this.view(id)) !== 'idle') return false
+      if (!releasable()) return false
       this.#quiescing = true
       return true
     })
