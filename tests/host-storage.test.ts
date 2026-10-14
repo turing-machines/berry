@@ -7,15 +7,21 @@ import {FileStorePool, type StoreConnection} from '../adapters/stores/pool.ts'
 import {FileStore} from '../adapters/stores/file.ts'
 import {History} from '../machine/history/history.ts'
 import {address} from '../machine/memory/value.ts'
+import {createServer} from 'node:http'
+import {readStoreJSON, type StoreEndpoint} from '../adapters/stores/transport.ts'
 import {HostStorage, HostStorageClient, type StorageRequest} from '../composition/host-storage.ts'
 
 test('compute groups share a physical journal owner while retaining exact namespace authority', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'berry-host-journals-')), pool = new FileStorePool(1, root)
+  const root = await mkdtemp(join(tmpdir(), 'berry-host-journals-')), pool = new FileStorePool(1, root, 256, true)
   const a = join(root, 'a.sqlite'), b = join(root, 'b.sqlite')
   const servers: HostStorage[] = [], clients: HostStorageClient[] = [], histories: History[] = []
+  const commands: string[] = [], endpoints: StoreEndpoint[] = []
   const group = (path: string) => {
     const server = new HostStorage(pool, candidate => candidate === path)
-    const client = new HostStorageClient(message => {void server.receive(message).then(reply => client.receive(reply))})
+    const client = new HostStorageClient(message => {
+      commands.push(message.operation)
+      void server.receive(message).then(reply => {if (reply.endpoint) endpoints.push(reply.endpoint); client.receive(reply)})
+    })
     servers.push(server); clients.push(client)
     return client
   }
@@ -34,6 +40,13 @@ test('compute groups share a physical journal owner while retaining exact namesp
   await Promise.all([ha.commit(1, [{type: 'first'}], ['first-private']), hb.commit(1, [{type: 'second'}], ['second-private'])])
   assert.equal(await ha.value(address('first-private')), 'first-private')
   await assert.rejects(ha.value(address('second-private')), /Unknown/)
+  assert.deepEqual(commands, ['open', 'open'], 'Data operations never cross the coordinator')
+  assert.equal((await fetch(endpoints[1]!.url, {method: 'POST', headers: {authorization: 'Bearer ' + endpoints[0]!.token}})).status, 404)
+  const headers = {'content-type': 'application/json', authorization: 'Bearer ' + endpoints[0]!.token}
+  assert.equal((await fetch(endpoints[0]!.url, {method: 'POST', headers, body: '{"operation":"close"}'})).status, 400)
+  const own = await (await fetch(endpoints[0]!.url, {method: 'POST', headers,
+    body: JSON.stringify({operation: 'read', after: -1, store: Number(endpoints[1]!.url.split('/').at(-1))})})).json()
+  assert.equal(JSON.parse(own.records[0].record).commit.machineId, 'first')
   const foreign = new FileStore(b, {}, first)
   await assert.rejects(Array.fromAsync(foreign.read()), /does not belong/)
   await foreign.close()
@@ -49,34 +62,39 @@ test('compute groups share a physical journal owner while retaining exact namesp
   assert.equal(await reopened.value(address('first-private')), 'first-private')
 })
 
-test('group loss joins an accepted write before releasing its namespace and never repeats the write', async () => {
+test('group loss during endpoint acquisition joins the original namespace owner', async () => {
   const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>()
-  let writes = 0, releases = 0
+  let acquisitions = 0, releases = 0
   const connection: StoreConnection = {
-    async request(operation) {
-      assert.equal(operation.operation, 'append'); writes++; entered.resolve(); await finish.promise
-      return {id: 1, store: 1}
-    },
+    async request() {throw new Error('Data cannot traverse the coordinator')},
+    async endpoint() {acquisitions++; entered.resolve(); await finish.promise; return {url: 'http://127.0.0.1:9/stores/1', token: 'private'}},
     async close() {releases++},
   }
   const server = new HostStorage({open: () => connection}, path => path === '/original')
-  await server.receive({kind: 'storage', request: 1, store: 1, operation: 'open', path: '/original', options: {}})
-  const write = server.receive({kind: 'storage', request: 2, store: 1, operation: 'request', value: {operation: 'append', sequence: 0, record: 'accepted'}})
+  const opening = server.receive({kind: 'storage', request: 1, store: 1, operation: 'open', path: '/original', options: {}})
   await entered.promise
   const closed = server.close()
   assert.equal(releases, 0)
   const late = await server.receive({kind: 'storage', request: 3, store: 2, operation: 'open', path: '/original', options: {}})
   assert.match(late.error!, /closing/)
-  finish.resolve(); await write; await closed
-  assert.equal(releases, 1); assert.equal(writes, 1)
+  finish.resolve(); await opening; await closed
+  assert.equal(releases, 1); assert.equal(acquisitions, 1)
 })
 
-test('storage close retains commands admitted before open acknowledgement and rejects later commands', async () => {
+test('storage close joins direct requests admitted before endpoint acknowledgement and rejects later commands', async t => {
   const opening = Promise.withResolvers<void>(), requests: StorageRequest[] = []
+  let reads = 0
+  const server = createServer((request, response) => {
+    request.resume(); reads++
+    response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({id: 1, store: 1, records: []}))
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const url = 'http://127.0.0.1:' + (server.address() as {port: number}).port
+  t.after(() => {server.closeAllConnections(); server.close()})
   const client = new HostStorageClient(message => {
     requests.push(message)
     const respond = () => client.receive({kind: 'storage-result', request: message.request,
-      ...(message.operation === 'request' ? {reply: {id: 1, store: 1, records: []}} : {})})
+      ...(message.operation === 'open' ? {endpoint: {url, token: 'private'}} : {})})
     if (message.operation === 'open') void opening.promise.then(respond)
     else queueMicrotask(respond)
   })
@@ -84,16 +102,99 @@ test('storage close retains commands admitted before open acknowledgement and re
   await assert.rejects(store.request({operation: 'read', after: -1}), /closing/)
   assert.deepEqual(requests.map(request => request.operation), ['open'])
   opening.resolve(); await reading; await closing; await client.close()
-  assert.deepEqual(requests.map(request => request.operation), ['open', 'request', 'close'])
+  assert.deepEqual(requests.map(request => request.operation), ['open', 'close'])
+  assert.equal(reads, 1)
 })
 
 test('loss of the storage owner cannot fabricate a successful release acknowledgement', async () => {
   let original: StorageRequest | undefined
   const client = new HostStorageClient(message => {original = message})
   const store = client.open('/original')
-  client.receive({kind: 'storage-result', request: original!.request})
+  client.receive({kind: 'storage-result', request: original!.request, endpoint: {url: 'http://127.0.0.1:9/stores/1', token: 'private'}})
   const read = store.request({operation: 'read', after: -1})
   client.disconnect()
-  await assert.rejects(read, /disconnected/)
+  await assert.rejects(read)
   await assert.rejects(store.close(), /disconnected/)
+})
+
+test('an empty journal error remains a failed operation', async t => {
+  const server = createServer((request, response) => {
+    request.resume(); response.writeHead(200, {'content-type': 'application/json'}).end('{"id":1,"store":1,"error":""}')
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const url = 'http://127.0.0.1:' + (server.address() as {port: number}).port
+  const client = new HostStorageClient(message => queueMicrotask(() => client.receive({kind: 'storage-result', request: message.request,
+    ...(message.operation === 'open' ? {endpoint: {url, token: 'private'}} : {})})))
+  t.after(async () => {await client.close(); server.closeAllConnections(); server.close()})
+  const store = client.open('/original')
+  await assert.rejects(store.request({operation: 'read', after: -1}), error => error instanceof Error && error.message === '')
+})
+
+test('direct storage preserves one connection order while independent machines continue', {timeout: 5000}, async t => {
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  const seen: string[] = []
+  const server = createServer((request, response) => {
+    void (async () => {
+      const value = await readStoreJSON(request) as {after: number}
+      const key = request.url + ':' + value.after
+      seen.push(key)
+      if (key === '/a:1') {entered.resolve(); await release.promise}
+      response.writeHead(200, {'content-type': 'application/json'}).end('{"id":1,"store":1,"records":[]}')
+    })().catch(() => response.destroy())
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const origin = 'http://127.0.0.1:' + (server.address() as {port: number}).port
+  const client = new HostStorageClient(message => queueMicrotask(() => client.receive({kind: 'storage-result', request: message.request,
+    ...(message.operation === 'open' ? {endpoint: {url: origin + message.path, token: 'private'}} : {})})))
+  t.after(async () => {release.resolve(); await client.close(); server.closeAllConnections(); server.close()})
+  const a = client.open('/a'), b = client.open('/b')
+  const first = a.request({operation: 'read', after: 1}), second = a.request({operation: 'read', after: 2})
+  await entered.promise
+  await b.request({operation: 'read', after: 3})
+  assert.deepEqual(seen, ['/a:1', '/b:3'])
+  release.resolve(); await Promise.all([first, second])
+  assert.deepEqual(seen, ['/a:1', '/b:3', '/a:2'])
+})
+
+test('a lost direct response preserves the committed write and cannot replay it on the failed connection', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-direct-journal-')), pool = new FileStorePool(1, root, 256, true)
+  const path = join(root, 'machine.sqlite')
+  let endpoint: StoreEndpoint, armed = false, writes = 0
+  const proxy = createServer((request, response) => {
+    void (async () => {
+      const value = await readStoreJSON(request)
+      const upstream = await fetch(endpoint.url, {method: 'POST', headers: {'content-type': 'application/json', authorization: 'Bearer ' + endpoint.token}, body: JSON.stringify(value)})
+      const text = await upstream.text()
+      if (armed && (value as {operation: string}).operation === 'append') {
+        assert.equal(upstream.status, 200); assert.equal(JSON.parse(text).error, undefined)
+        writes++; response.destroy(); return
+      }
+      response.writeHead(upstream.status, {'content-type': 'application/json'}).end(text)
+    })().catch(() => response.destroy())
+  })
+  await new Promise<void>(resolve => proxy.listen(0, '127.0.0.1', resolve))
+  const server = new HostStorage({open(path, options) {
+    const connection = pool.open(path, options)
+    return {...connection, endpoint: async () => {
+      endpoint = await connection.endpoint!()
+      return {...endpoint, url: 'http://127.0.0.1:' + (proxy.address() as {port: number}).port}
+    }}
+  }}, candidate => candidate === path)
+  const client = new HostStorageClient(message => {void server.receive(message).then(reply => client.receive(reply))})
+  let restored: History | undefined
+  const history = await History.open(new FileStore(path, {}, client), () => 'original')
+  t.after(async () => {
+    await history.close().catch(() => {}); await client.close(); await server.close()
+    await restored?.close(); await pool.close(); proxy.closeAllConnections(); proxy.close()
+    await rm(root, {recursive: true, force: true})
+  })
+  armed = true
+  await assert.rejects(history.commit(1, [{type: 'original'}], ['saved once']))
+  await assert.rejects(history.commit(1, [{type: 'repeated'}], ['saved twice']))
+  await history.close().catch(() => {}); await client.close(); await server.close()
+  restored = await History.open(new FileStore(path, {}, pool), () => assert.fail('Committed identity must survive'))
+  assert.equal(restored.revision, 2)
+  assert.equal(await restored.value(address('saved once')), 'saved once')
+  await assert.rejects(restored.value(address('saved twice')), /Unknown/)
+  assert.equal(writes, 1)
 })

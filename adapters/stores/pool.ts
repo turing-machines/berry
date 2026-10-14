@@ -1,7 +1,8 @@
 import {Worker} from 'node:worker_threads'
 import {fork, type ChildProcess} from 'node:child_process'
-import type {Request, Reply, Operation, Open} from './worker.ts'
+import type {Request, Reply, Operation, Open} from './protocol.ts'
 import {journalLayout} from './layout.ts'
+import type {StoreEndpoint} from './transport.ts'
 
 type Waiting = {
   request: Request
@@ -13,6 +14,7 @@ export type StoreOptions = Readonly<{readOnly?: boolean; erasing?: boolean; chec
 export type StoreConnection = Readonly<{
   request(operation: Operation): Promise<Reply>
   close(): Promise<void>
+  endpoint?(): Promise<StoreEndpoint>
 }>
 export type StorePool = Pick<FileStorePool, 'open'>
 
@@ -33,7 +35,7 @@ class StorageWorker {
 
   constructor(capacity: number, isolated: boolean) {
     this.#capacity = capacity
-    this.#worker = isolated ? fork(new URL('./worker.ts', import.meta.url), [], {
+    this.#worker = isolated ? fork(new URL('./worker.ts', import.meta.url), [String(capacity)], {
       // Journal frames contain JSON and encoded record strings only. V8's
       // advanced serializer retains large native buffers in the coordinator.
       serialization: 'json', stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
@@ -216,7 +218,7 @@ export class FileStorePool {
       erasing: options.erasing === true, checkpointOnly: options.checkpointOnly === true,
       ...(shared ? {shared: {path: shared.path, namespace: shared.namespace}} : {})})
     }
-    const ready = (lane.retiring ? lane.retiring.then(acquire) : acquire()).then(() => {opened = true})
+    const ready = (lane.retiring ? lane.retiring.then(acquire) : acquire()).then(reply => {opened = true; return reply})
     void ready.catch(() => {})
     const connection: StoreConnection = Object.freeze({
       request(operation: Operation) {
@@ -234,6 +236,11 @@ export class FileStorePool {
         try {await worker?.release(id, opened)}
         finally {lane.stores.delete(connection)}
       })(),
+      ...(this.#isolated ? {endpoint: async () => {
+        const endpoint = (await ready).endpoint
+        if (!endpoint) throw new Error('Isolated journal did not provide its endpoint')
+        return endpoint
+      }} : {}),
     })
     lane.stores.add(connection)
     return connection

@@ -42,10 +42,7 @@ if (!process.send) throw new Error('Machine groups require their owning process 
 const port = {postMessage(message: GroupMessage, delivered?: () => void) {
   if (process.connected) process.send!(message, error => {if (!error) delivered?.()})
 }}
-const storage = new HostStorageClient(message => {
-  if (!process.connected) throw new Error('Journal owner disconnected')
-  process.send!(message, error => {if (error) storage.disconnect(error)})
-})
+let storage: HostStorageClient | undefined
 let hosts: ResidentHosts | undefined
 let log = Logger.silent(), closing = false
 const uses = new Map<number, {id: string; use: HostUse}>(), protection = new Map<number, ReturnType<typeof Promise.withResolvers<Uint8Array>>>()
@@ -67,19 +64,23 @@ const shutdown = async () => {
   void stopping?.catch(() => {})
   await Promise.allSettled([...uses.values()].map(({use}) => use.closed))
   await stopping
-  await storage.close()
+  await storage?.close()
 }
 process.once('disconnect', () => {
-  storage.disconnect()
+  storage?.disconnect()
   for (const pending of protection.values()) pending.reject(new Error('Key protection owner disconnected'))
   protection.clear()
   void shutdown().catch(() => {process.exitCode = 1})
 })
 process.on('message', (message: GroupRequest) => {
-  if (message.kind === 'storage-result') {storage.receive(message); return}
+  if (message.kind === 'storage-result') {storage?.receive(message); return}
   if (message.kind === 'configure') {
     if (hosts) throw new Error('Machine group is already configured')
     const configuration = message.configuration
+    storage = new HostStorageClient(message => {
+      if (!process.connected) throw new Error('Journal owner disconnected')
+      process.send!(message, error => {if (error) storage?.disconnect(error)})
+    }, Math.max(256, configuration.codeQueue))
     log = new Logger({sink: {write: record => port.postMessage({kind: 'log', record})},
       level: configuration.logging, timestamp: () => new Date().toISOString(), monotonic: () => performance.now()})
     hosts = new ResidentHosts(configuration.root, configuration.codeWorkers, configuration.codeQueue, log, 1, storage)
