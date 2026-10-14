@@ -117,9 +117,7 @@ export class LocalComputerResource extends ProcessResource implements ProcessExe
     for (const allowed of [this.#workspace, ...this.#projects]) {
       if (!allowed) continue
       try {
-        const directory = await allowed.directory(path), candidate = new Workspace(directory)
-        if (candidate.root !== directory || await allowed.directory(path) !== directory) throw new Refusal('Project directory changed during selection')
-        selected = candidate; break
+        selected = await allowed.select(path); break
       } catch (error) {if (!(error instanceof Refusal)) throw error}
     }
     if (!selected) throw new Refusal('Project directory is outside the reviewed Computer roots. Add this root in component settings before opening the session.')

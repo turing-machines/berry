@@ -22,6 +22,8 @@ export class Workspace {
   readonly maxTextBytes = 32768
   readonly #identity: string
   readonly #location: string
+  #scopeRoot: string | undefined
+  #scopePath = ''
   readonly #disk: WorkspaceDisk | undefined
   #writes: Promise<unknown> = Promise.resolve()
 
@@ -33,6 +35,7 @@ export class Workspace {
     if (!stat.isDirectory()) throw new Error('Workspace must be an existing directory')
     this.#identity = `${stat.dev}:${stat.ino}`
     this.scope = identity
+    this.#scopeRoot = identity
     this.#disk = capacityMB === undefined ? undefined : new WorkspaceDisk(this.root, capacityMB)
     // A supplied volume scope owns capability identity. Its current mount and
     // inode only fence local access; moving that volume does not change grants.
@@ -85,6 +88,18 @@ export class Workspace {
     const target = await this.path(path === '' ? '.' : path)
     if (!(await lstat(target)).isDirectory()) throw new Refusal('Expected a directory')
     return target
+  }
+
+  async select(path: string): Promise<Workspace> {
+    const directory = await this.directory(path)
+    const child = relative(this.root, directory).split(sep).join('/')
+    if (!child) return this
+    const pathInScope = this.#scopePath ? this.#scopePath + '/' + child : child
+    const scope = this.#scopeRoot === undefined ? undefined : digest(encode({workspace: this.#scopeRoot, directory: pathInScope}))
+    const selected = new Workspace(directory, undefined, scope)
+    selected.#scopeRoot = this.#scopeRoot; selected.#scopePath = pathInScope
+    if (selected.root !== directory || await this.directory(path) !== directory) throw new Refusal('Project directory changed during selection')
+    return selected
   }
 
   async list(path: string, limit: number, signal: AbortSignal) {

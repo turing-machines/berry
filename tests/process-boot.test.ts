@@ -8,6 +8,7 @@ import {processBoot, readProcessBoot, macProcessBoot} from '../components/comput
 import {ProcessOwners, ownerIdentity} from '../components/computer/owner.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {address} from '../machine/memory/value.ts'
+import {createServer} from 'node:http'
 
 const environment = Object.fromEntries(['SystemRoot', 'TEMP', 'TMP'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))
 
@@ -66,4 +67,55 @@ test('only a different boot of the same local host proves termination; retained 
   await writeFile(join(directory, 'owner.json'), original)
   const foreign = new ProcessOwners(root, {version: 'another-driver', component: 'computer', directory: root, environment}, new SystemClock())
   await assert.rejects(foreign.termination('website'), /binding changed/)
+})
+
+test('copied process journals cannot send owner credentials or commands to a different boot localhost', async t => {
+  const current = await processBoot(environment)
+  assert.ok(current)
+  const root = await mkdtemp(join(tmpdir(), 'berry-process-placement-'))
+  let requests = 0, response: unknown
+  const server = createServer((request, reply) => {
+    requests++
+    request.resume()
+    reply.setHeader('x-berry-owner', 'a'.repeat(64))
+    reply.setHeader('content-type', 'application/json')
+    reply.end(JSON.stringify({value: response}))
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(async () => {server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); await rm(root, {recursive: true, force: true})})
+  const owners = new ProcessOwners(root, {version: 'driver', component: 'computer', directory: root, environment}, new SystemClock())
+  for (const [name, boot, finished] of [
+    ['current', current, true],
+    ['foreign', {...current, host: address('foreign host')}, false],
+    ['previous', {...current, boot: randomUUID()}, false],
+    ['completed-copy', {...current, host: address('foreign host')}, true],
+  ] as const) {
+    const directory = join(root, address(name).slice(7))
+    await mkdir(directory, {mode: 0o700})
+    const identity = {token: 'a'.repeat(64), version: 'driver', port: (server.address() as {port: number}).port,
+      context: {cwd: root, deadline: null}, boot}
+    const observation = {stdout: 'retained output', stderr: '', cursor: 1, more: false,
+      state: finished ? 'exited' : 'running', exitCode: finished ? 0 : null, signal: null, timedOut: false, truncated: false}
+    const journal = {...identity, finished, offset: 0, observation, pages: [{after: 0, value: observation}]}
+    const text = JSON.stringify(journal)
+    response = journal
+    await writeFile(join(directory, 'owner.json'), JSON.stringify(identity))
+    await writeFile(join(directory, 'journal.json'), text)
+    const before = requests, handle = await owners.attach(name)
+    if (finished) {
+      await handle.done
+      assert.equal((await handle.read()).stdout, 'retained output')
+      assert.equal(handle.cleanupFailure, undefined)
+    } else {
+      assert.equal((await handle.read()).state, 'unknown')
+      await assert.rejects(handle.done, /unavailable/)
+      await assert.rejects(handle.write('must not dispatch', false, AbortSignal.timeout(1000)), /no longer writable/)
+      await assert.rejects(handle.stop(), /unavailable/)
+    }
+    assert.equal(requests - before, name === 'current' ? 1 : 0)
+    assert.equal(await readFile(join(directory, 'journal.json'), 'utf8'), text)
+  }
+  const before = requests
+  await assert.rejects(ProcessOwners.erase(root), /unconfirmed process owner/)
+  assert.equal(requests, before, 'Reset must not contact copied localhost credentials either')
 })

@@ -168,12 +168,13 @@ export class ProcessOwners {
       const {identity, journal} = await ownerRecords(path)
       records.push({directory: path, identity, finished: ownerFinished(journal)})
     }
+    const boot = processBoot(Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)))
     // Bounded parallel cleanup avoids paying one complete stop deadline for
     // every independent owner. Join all accepted stops even when one refuses.
     for (let offset = 0; offset < records.length; offset += 8) {
       const results = await Promise.allSettled(records.slice(offset, offset + 8).map(async record => {
         if (!record.finished) {
-          const process = new OwnedProcess(record.directory, record.identity, new SystemClock())
+          const process = new OwnedProcess(record.directory, record.identity, new SystemClock(), boot)
           const deadline = setTimeout(() => {void process.release()}, 35000)
           try {await process.ready; await process.stop(); await process.done}
           catch (cause) {throw new OwnerUnavailable('Reset cannot erase an unconfirmed process owner; original termination could not be confirmed', {cause})}
@@ -243,7 +244,7 @@ export class ProcessOwners {
     try {identity = ownerIdentity(await ownerRead(join(directory, 'owner.json')))}
     catch {throw new OwnerUnavailable('No retained process owner identity; the command was not relaunched')}
     if (identity.version !== this.#configuration.version || !/^[a-f0-9]{64}$/.test(identity.token)) throw new OwnerUnavailable('Retained process owner binding changed')
-    const handle = new OwnedProcess(directory, identity, this.#clock)
+    const handle = new OwnedProcess(directory, identity, this.#clock, this.#currentBoot())
     await handle.ready
     return handle
   }
@@ -305,6 +306,7 @@ class OwnedProcess implements ProcessHandle {
   readonly done: Promise<void>
   readonly #directory: string
   readonly #identity: OwnerIdentity
+  readonly #boot: Promise<ProcessBoot | undefined>
   readonly #observing = new AbortController()
   #observation: ProcessObservation = {stdout: '', stderr: '', cursor: 0, more: false, state: 'unknown', exitCode: null, signal: null, timedOut: false, truncated: false}
   #finished = false
@@ -313,8 +315,9 @@ class OwnedProcess implements ProcessHandle {
   #pages: OwnerJournal['pages'] = []
   #unavailable: string | undefined
   #stopping: Promise<void> | undefined
-  constructor(directory: string, identity: OwnerIdentity, clock: Clock) {
+  constructor(directory: string, identity: OwnerIdentity, clock: Clock, boot: Promise<ProcessBoot | undefined>) {
     this.#directory = directory; this.#identity = identity
+    this.#boot = boot
     this.ready = this.#refresh()
     this.done = this.ready.then(async () => {
       while (!this.#finished) {await clock.wait(250, this.#observing.signal); await this.#refresh()}
@@ -352,6 +355,11 @@ class OwnedProcess implements ProcessHandle {
     if (value.cleanupFailure) this.#cleanupFailure = new Error(value.cleanupFailure)
   }
   async #request(value: unknown, signal?: AbortSignal): Promise<unknown> {
+    if (this.#identity.boot) {
+      const current = await this.#boot
+      if (!current || current.host !== this.#identity.boot.host || current.boot !== this.#identity.boot.boot)
+        throw new OwnerUnavailable('Original process endpoint belongs to another or unverified operating system boot')
+    }
     if (!Number.isInteger(this.#identity.port) || this.#identity.port! < 1 || this.#identity.port! > 65535) throw new OwnerUnavailable('Owner endpoint was never acknowledged')
     const response = await fetch(`http://127.0.0.1:${this.#identity.port}/`, {method: 'POST', headers: {'Content-Type': 'application/json', Authorization: `Bearer ${this.#identity.token}`},
       body: JSON.stringify(value), redirect: 'error', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(35000)]) : AbortSignal.timeout(3000)})
