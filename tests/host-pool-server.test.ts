@@ -57,17 +57,23 @@ async function fixture(t: TestContext, bundleOverride?: Uint8Array, leaseMs?: nu
   const pool = new HostPoolServer(options), socket = join(root, 'control.sock')
   owned.push(() => pool.close().catch(() => {}))
   await pool.listen(socket)
-  const call = (path: string, body?: unknown, lost = false) => request(socket, path, body, lost)
+  let supervisor: string
+  const call = (path: string, body?: unknown, lost = false) => request(socket, path,
+    body === undefined || path === '/attach' ? body : {supervisor, ...body as object}, lost)
+  supervisor = (await call('/attach', {incarnation: pool.incarnation, previous: null})).body.supervisor
+  const contact = (generation = '1', selected = supervisor, after = 0) => call('/contact', {incarnation: pool.incarnation, supervisor: selected,
+    generation, validForMs: leaseMs ?? 30000, after})
+  assert.equal((await contact()).status, 200)
   const prepare = async (sequence: number) => {
     const volumeId = randomUUID()
     for (const part of ['', 'workspace', 'state', 'home']) await mkdir(join(root, volumeId, part), {recursive: true})
-    const input = {incarnation: pool.incarnation, artifact, sequence, volumeId, token: randomUUID()}
+    const input = {incarnation: pool.incarnation, owner: randomUUID(), artifact, sequence, volumeId, token: randomUUID()}
     const result = await call('/prepare', input)
     assert.equal(result.status, 200, JSON.stringify(result.body))
     const identity = {incarnation: pool.incarnation, sequence, id: result.body.id}
     return {input, identity, result: result.body, path: join(root, volumeId, 'state', 'machine.sqlite')}
   }
-  return {root, socket, pool, options, artifact, bundle, directory, call, prepare, own: (close: () => Promise<void>) => owned.push(close)}
+  return {root, socket, pool, supervisor, options, artifact, bundle, directory, call, contact, prepare, own: (close: () => Promise<void>) => owned.push(close)}
 }
 
 async function observed(t: TestContext, call: Awaited<ReturnType<typeof fixture>>['call'], identity: unknown, until: (value: any) => boolean) {
@@ -88,14 +94,15 @@ async function machine(url: string, token: string, path = '/machine', body?: unk
   return {status: result.status, body: await result.json() as any}
 }
 
-test('pool owns new data directories and expiry cannot be revived by a late renewal', async t => {
+test('an expired preparation cannot be revived by later pool contact', async t => {
   const f = await fixture(t, undefined, 150), volumeId = randomUUID()
-  const prepared = await f.call('/prepare', {incarnation: f.pool.incarnation, artifact: f.artifact, sequence: 1, volumeId, token: randomUUID()})
+  const prepared = await f.call('/prepare', {incarnation: f.pool.incarnation, owner: randomUUID(), artifact: f.artifact, sequence: 1, volumeId, token: randomUUID()})
   assert.equal(prepared.status, 200)
   assert.equal((await lstat(join(f.root, volumeId, 'workspace'))).isDirectory(), true)
   const identity = {incarnation: f.pool.incarnation, sequence: 1, id: prepared.body.id}
   await delay(200)
-  const late = await f.call('/renew', identity)
+  await f.contact()
+  const late = await f.call('/observe', identity)
   assert.equal(late.body.release, 'confirmed')
   assert.equal(late.body.stopping, true)
   assert.equal(late.body.remainingMs, 0)
@@ -103,21 +110,30 @@ test('pool owns new data directories and expiry cannot be revived by a late rene
   await assert.rejects(readFile(join(f.root, volumeId, 'state', 'machine.sqlite')), {code: 'ENOENT'})
 })
 
-test('one shared expiry timer closes only the unrenewed machine and joins its writer', async t => {
+test('one shared contact keeps both machines alive and expiry joins both original writers', async t => {
   const f = await fixture(t, undefined, 2500), first = await f.prepare(1), second = await f.prepare(2)
   await Promise.all([f.call('/start', first.identity), f.call('/start', second.identity)])
-  const renewal = setInterval(() => {void f.call('/renew', second.identity)}, 100)
+  const renewal = setInterval(() => {void f.contact()}, 100)
   t.after(() => clearInterval(renewal))
   const b = await observed(t, f.call, second.identity, value => value.phase === 'running')
-  const closed = await observed(t, f.call, first.identity, value => value.release === 'confirmed')
-  assert.equal(closed.stopping, true)
+  await delay(2600)
+  assert.equal((await f.call('/observe', first.identity)).body.stopping, false)
   assert.equal((await machine(b.endpoint.url, second.input.token)).status, 200)
   clearInterval(renewal)
+  const closed = await observed(t, f.call, first.identity, value => value.release === 'confirmed')
+  assert.equal(closed.stopping, true)
+  await observed(t, f.call, second.identity, value => value.release === 'confirmed')
+  await f.contact('2')
+  const repeated = await f.call('/start', first.identity)
+  assert.equal(repeated.body.stopping, true)
+  assert.equal(repeated.body.release, 'confirmed')
+  assert.equal(repeated.body.endpoint, undefined)
+  assert.equal((await f.call('/residency')).body.machines, 0)
   await f.pool.close()
   await retained(f.root, first.path)
 })
 
-test('lease expiry follows renewed deadlines without scanning the retained receipt inventory', async t => {
+test('unstarted reservations expire independently while normal pool contact avoids inventory scans', async t => {
   const f = await fixture(t, undefined, 1000)
   let inventory: Map<unknown, {stopping: boolean}> | undefined
   const set = Map.prototype.set
@@ -125,16 +141,17 @@ test('lease expiry follows renewed deadlines without scanning the retained recei
     if (value && typeof value === 'object' && 'deadline' in value && 'digest' in value && 'start' in value) inventory = this
     return set.call(this, key, value)
   })
-  const first = await f.prepare(1), second = await f.prepare(2)
+  const first = await f.prepare(1)
   capture.mock.restore()
   assert.ok(inventory)
   const scan = t.mock.method(inventory, 'values', () => {throw new Error('Expiry performed a full inventory scan')})
   try {
     await delay(600)
-    assert.equal((await f.call('/renew', second.identity)).body.stopping, false)
+    assert.equal((await f.contact()).status, 200)
+    const second = await f.prepare(2)
     await delay(600)
     assert.equal(inventory.get(first.identity.sequence)!.stopping, true, 'Expiry must happen without an incoming request')
-    assert.equal(inventory.get(second.identity.sequence)!.stopping, false, 'The original deadline must not expire a renewed lease')
+    assert.equal(inventory.get(second.identity.sequence)!.stopping, false, 'The later reservation retains its own original deadline')
   } finally {scan.mock.restore()}
 })
 
@@ -170,6 +187,44 @@ test('private pool control prepares without execution and starts two real machin
   assert.equal((await f.call('/observe', first.identity)).status, 410)
   await f.pool.close()
   await retained(f.root, first.path)
+})
+
+test('pool contact retains paged change hints after reply loss and fences every predecessor command', async t => {
+  const f = await fixture(t), owners: string[] = []
+  let first: Awaited<ReturnType<typeof f.prepare>> | undefined
+  for (let sequence = 1; sequence <= 250; sequence++) {
+    const prepared = await f.prepare(sequence)
+    first ??= prepared; owners.push(prepared.input.owner)
+  }
+  const attachments = await Promise.all([1,2].map(() => f.call('/attach', {incarnation: f.pool.incarnation, previous: f.supervisor})))
+  assert.equal(attachments.filter(value => value.status === 200).length, 1)
+  assert.equal(attachments.filter(value => value.status === 409).length, 1)
+  const supervisor = attachments.find(value => value.status === 200)!.body.supervisor
+  assert.notEqual(supervisor, f.supervisor)
+  const input = {incarnation: f.pool.incarnation, supervisor, generation: '1', validForMs: 30000, after: 0}
+  await f.call('/contact', input, true)
+  let page = await f.call('/contact', input)
+  assert.equal(page.status, 200)
+  assert.equal(page.body.changed.length, 100)
+  assert.equal(page.body.more, true)
+  const received: string[] = []
+  for (;;) {
+    received.push(...page.body.changed)
+    if (!page.body.more) break
+    page = await f.call('/contact', {...input, after: page.body.after})
+    assert.equal(page.status, 200)
+  }
+  assert.deepEqual(received, owners)
+  const quiet = await f.call('/contact', {...input, after: page.body.after})
+  assert.deepEqual(quiet.body.changed, [])
+  assert.equal((await f.call('/start', first!.identity)).status, 409)
+  const retained = await f.call('/prepare', {...first!.input, supervisor})
+  assert.equal(retained.status, 200)
+  assert.equal(retained.body.id, first!.identity.id)
+  assert.equal((await f.call('/contact', {...input, generation: '2', after: quiet.body.after})).status, 200)
+  assert.equal((await f.call('/contact', {...input, after: quiet.body.after})).status, 409)
+  assert.equal((await f.call('/start', {...first!.identity, supervisor})).status, 409)
+  assert.equal((await f.call('/observe', {...first!.identity, supervisor})).body.release, 'confirmed')
 })
 
 test('a candidate runs its own worker against the shared journal while the predecessor keeps serving its neighbor', {timeout: 30000}, async t => {
@@ -356,7 +411,11 @@ test('the published pool process rejects the previous incarnation after SIGKILL 
     f.own(async () => {if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); await closed})
     const timer = setTimeout(() => ready.reject(new Error('Pool startup timed out: ' + errors)), 20_000)
     const description = await ready.promise.finally(() => clearTimeout(timer))
-    const call = (path: string, body?: unknown, lost = false) => request(socket, path, body, lost)
+    let supervisor: string
+    const call = (path: string, body?: unknown, lost = false) => request(socket, path,
+      body === undefined || path === '/attach' ? body : {supervisor, ...body as object}, lost)
+    supervisor = (await call('/attach', {incarnation: description.incarnation, previous: null})).body.supervisor
+    assert.equal((await call('/contact', {incarnation: description.incarnation, supervisor, generation: '1', validForMs: 30000, after: 0})).status, 200)
     const input = {...first.input, incarnation: description.incarnation}
     const prepared = await call('/prepare', input)
     assert.equal(prepared.status, 200, JSON.stringify(prepared.body))

@@ -66,7 +66,7 @@ try {
   if (process.connected) process.once('disconnect', stop)
   try {
     await pool.listen(config.socket)
-    console.log(JSON.stringify({contract: 'berry-host-pool-v3', incarnation: pool.incarnation}))
+    console.log(JSON.stringify({contract: 'berry-host-pool-v4', incarnation: pool.incarnation}))
     await stopped.promise
   } finally {
     process.removeListener('SIGTERM', stop)

@@ -29,6 +29,7 @@ export type PoolOptions = Readonly<{
 }>
 type Activation = {
   readonly id: string
+  readonly owner: string
   readonly artifact: string
   readonly digest: string
   readonly start: PooledStart
@@ -54,6 +55,11 @@ export class HostPoolServer {
   readonly #http: Server
   readonly #activations = new Map<number, Activation>()
   readonly #deadlines = new Deadlines<Activation>()
+  readonly #changes = new Map<string, number>()
+  #revision = 0
+  #supervisor: string | undefined
+  #generation = 0n
+  #contactDeadline = 0
   #through = 0
   #listening = false
   #closing: Promise<void> | undefined
@@ -138,8 +144,8 @@ export class HostPoolServer {
     try {
       if (this.#closing) throw new HTTPError(503, 'Pool is closing')
       if (request.method === 'GET' && request.url === '/') {
-        response.end(JSON.stringify({contract: 'berry-host-pool-v3', incarnation: this.incarnation, startedAt: this.startedAt,
-          artifacts: [...this.#artifacts.keys()], through: this.#through, retained: this.#activations.size}))
+        response.end(JSON.stringify({contract: 'berry-host-pool-v4', incarnation: this.incarnation, startedAt: this.startedAt,
+          artifacts: [...this.#artifacts.keys()], supervisor: this.#supervisor ?? null, through: this.#through, retained: this.#activations.size}))
         return
       }
       if (request.method === 'GET' && request.url === '/residency') {
@@ -147,29 +153,40 @@ export class HostPoolServer {
         response.end(JSON.stringify({machines, resident, sleeping}))
         return
       }
-      if (request.method !== 'POST' || !['/prepare', '/start', '/observe', '/renew', '/close', '/acknowledge', '/inspect'].includes(request.url ?? ''))
+      if (request.method !== 'POST' || !['/attach', '/contact', '/prepare', '/start', '/observe', '/close', '/acknowledge', '/inspect'].includes(request.url ?? ''))
         throw new HTTPError(404, 'Unknown pool operation')
       let value: unknown
       try {value = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(await bodyBytes(request, 16_384)))}
       catch (error) {throw error instanceof HTTPError ? error : new HTTPError(400, 'Invalid UTF-8 JSON')}
       if (!isObject(value) || value.incarnation !== this.incarnation) throw new HTTPError(409, 'Pool incarnation differs')
+      this.#expire(performance.now())
+      if (request.url === '/attach') {
+        if (!hasKeys(value, ['incarnation', 'previous']) || value.previous !== (this.#supervisor ?? null))
+          throw new HTTPError(409, 'Pool supervisor changed before attachment')
+        this.#supervisor = randomUUID()
+        this.#changes.clear()
+        for (const record of this.#activations.values()) this.#changed(record)
+        response.end(JSON.stringify({incarnation: this.incarnation, supervisor: this.#supervisor}))
+        return
+      }
+      if (!this.#supervisor || value.supervisor !== this.#supervisor) throw new HTTPError(409, 'Pool supervisor differs')
+      if (request.url === '/contact') {
+        response.end(JSON.stringify(this.#contact(value)))
+        return
+      }
       const sequence = value.sequence
       if (typeof sequence !== 'number' || !Number.isSafeInteger(sequence) || sequence < 1) throw new HTTPError(400, 'Invalid pool sequence')
       if (request.url === '/prepare') await this.#prepare(sequence, value)
-      else if (!hasKeys(value, ['incarnation', 'sequence', 'id', ...(request.url === '/inspect' ? ['updateId', 'candidate'] : [])], request.url === '/inspect' ? ['cancelled'] : [])
+      else if (!hasKeys(value, ['incarnation', 'supervisor', 'sequence', 'id', ...(request.url === '/inspect' ? ['updateId', 'candidate'] : [])], request.url === '/inspect' ? ['cancelled'] : [])
         || typeof value.id !== 'string' || !uuid.test(value.id))
         throw new HTTPError(400, 'Expected exact activation identity')
       if (this.#closing) throw new HTTPError(503, 'Pool is closing')
       const record = this.#activations.get(sequence)
       if (!record) throw new HTTPError(sequence <= this.#through ? 410 : 404, 'Activation is not retained; no release is certified')
       if (request.url !== '/prepare' && value.id !== record.id) throw new HTTPError(409, 'Activation identity differs')
-      if (record.deadline <= performance.now()) this.#stop(record)
-      if (request.url === '/renew' && !record.stopping) {
-        record.deadline = performance.now() + (this.#options.leaseMs ?? 30_000)
-        this.#arm(record)
-      }
       if (request.url === '/start' && !record.use) {
-        if (record.stopping || record.phase !== 'prepared') throw new HTTPError(409, 'Activation cannot start again')
+        if (record.stopping || record.phase !== 'prepared' || this.#contactDeadline <= performance.now()) throw new HTTPError(409, 'Activation cannot start again')
+        this.#deadlines.delete(record)
         record.phase = 'starting'
         try {record.use = this.#pool.open(record.id, record.start)}
         catch (error) {record.phase = 'failed'; record.release = 'unconfirmed'; throw error}
@@ -181,8 +198,8 @@ export class HostPoolServer {
           record.endpoint = endpoint
           if (!record.stopping) record.phase = 'running'
         }, () => {})
-        void record.use.closed.then(() => {record.phase = 'closed'}, () => {record.phase = 'failed'})
-        void record.use.released.then(() => {record.release = 'confirmed'}, () => {record.release = 'unconfirmed'})
+        void record.use.closed.then(() => {record.phase = 'closed'; this.#changed(record)}, () => {record.phase = 'failed'; this.#changed(record)})
+        void record.use.released.then(() => {record.release = 'confirmed'; this.#changed(record)}, () => {record.release = 'unconfirmed'; this.#changed(record)})
       }
       if (request.url === '/close') {
         this.#stop(record)
@@ -213,6 +230,7 @@ export class HostPoolServer {
         // The supervisor first persists release. This monotone cursor refuses
         // every delayed prepare after receipt collection, without tombstones.
         this.#activations.delete(sequence)
+        this.#changes.delete(record.owner)
         this.#deadlines.delete(record)
         this.#arm()
       }
@@ -220,7 +238,7 @@ export class HostPoolServer {
         stopping: record.stopping, release: record.release,
         ...(record.inspection ? {inspection: {updateId: record.inspection.updateId, candidate: record.inspection.candidate,
           phase: record.inspection.phase, ...(record.inspection.result ? {result: record.inspection.result} : {})}} : {}),
-        remainingMs: record.stopping ? 0 : Math.max(0, Math.floor(record.deadline - performance.now())),
+        remainingMs: record.stopping ? 0 : Math.max(0, Math.floor((record.use ? this.#contactDeadline : record.deadline) - performance.now())),
         ...(record.phase === 'running' && record.endpoint && !record.stopping ? {ready: {
           contract: 'berry-host-pool-ready-v1', machineId: record.endpoint.machineId,
           ...(record.endpoint.account ? {account: record.endpoint.account} : {})}} : {}),
@@ -239,14 +257,62 @@ export class HostPoolServer {
     this.#arm()
     if (record.use) void record.use.close().catch(() => {})
     else {record.phase = 'closed'; record.release = 'confirmed'}
+    this.#changed(record)
   }
 
-  // One process timer owns expiry. Renewals cannot resurrect an expired use,
+  #changed(record: Activation): void {
+    this.#changes.delete(record.owner)
+    this.#changes.set(record.owner, ++this.#revision)
+  }
+
+  #contact(value: Record<string, unknown>) {
+    if (!hasKeys(value, ['incarnation', 'supervisor', 'generation', 'validForMs', 'after'])
+      || typeof value.supervisor !== 'string' || !uuid.test(value.supervisor)
+      || typeof value.generation !== 'string' || !/^[1-9][0-9]{0,18}$/.test(value.generation)
+      || typeof value.validForMs !== 'number' || !Number.isSafeInteger(value.validForMs) || value.validForMs < 1 || value.validForMs > 300000
+      || typeof value.after !== 'number' || !Number.isSafeInteger(value.after) || value.after < 0 || value.after > this.#revision)
+      throw new HTTPError(400, 'Invalid original pool contact')
+    const generation = BigInt(value.generation)
+    if (generation < this.#generation) throw new HTTPError(409, 'Original pool contact was superseded')
+    if (generation > this.#generation) {
+      this.#generation = generation
+      for (const record of this.#activations.values()) this.#stop(record)
+    }
+    this.#contactDeadline = performance.now() + Math.min(value.validForMs, this.#options.leaseMs ?? 30000)
+    this.#arm()
+    // Acknowledged hints are derived, never release receipts. A new supervisor
+    // receives the retained inventory once; normal contact visits changes only.
+    for (const [owner, revision] of this.#changes) {
+      if (revision > value.after) break
+      this.#changes.delete(owner)
+    }
+    const changed: string[] = []
+    let after = value.after
+    for (const [owner, revision] of this.#changes) {
+      changed.push(owner); after = revision
+      if (changed.length === 100) break
+    }
+    const more = this.#changes.size > changed.length
+    return {incarnation: this.incarnation, supervisor: this.#supervisor, generation: value.generation,
+      remainingMs: Math.max(0, Math.floor(this.#contactDeadline - performance.now())), changed, more,
+      after: more ? after : this.#revision}
+  }
+
+  #expire(now: number): void {
+    if (this.#contactDeadline && this.#contactDeadline <= now) {
+      this.#contactDeadline = 0
+      for (const record of this.#activations.values()) this.#stop(record)
+    }
+    let record: Activation | undefined
+    while ((record = this.#deadlines.take(now)) !== undefined) this.#stop(record)
+  }
+
+  // One process timer owns expiry. Contact cannot resurrect an expired use,
   // even if a busy event loop has not yet delivered the timer callback.
   #arm(changed?: Activation): void {
     if (this.#closing) return
     if (changed && !changed.stopping) this.#deadlines.set(changed, changed.deadline)
-    const deadline = this.#deadlines.next
+    const deadline = Math.min(this.#deadlines.next, this.#contactDeadline || Infinity)
     if (!Number.isFinite(deadline)) {
       clearTimeout(this.#expiry); this.#expiry = undefined; this.#nextExpiry = Infinity
       return
@@ -256,28 +322,29 @@ export class HostPoolServer {
     this.#nextExpiry = deadline
     this.#expiry = setTimeout(() => {
       this.#nextExpiry = Infinity
-      const now = performance.now()
-      let record: Activation | undefined
-      while ((record = this.#deadlines.take(now)) !== undefined) this.#stop(record)
+      this.#expire(performance.now())
       this.#arm()
     }, Math.max(1, deadline - performance.now()))
     this.#expiry.unref()
   }
 
   async #prepare(sequence: number, value: Record<string, unknown>): Promise<void> {
-    if (!hasKeys(value, ['incarnation', 'sequence', 'artifact', 'volumeId', 'token'], ['account', 'workspaceIdentity'])
+    if (!hasKeys(value, ['incarnation', 'supervisor', 'sequence', 'owner', 'artifact', 'volumeId', 'token'], ['account', 'workspaceIdentity'])
+      || typeof value.owner !== 'string' || !uuid.test(value.owner)
       || typeof value.artifact !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(value.artifact)
       || typeof value.volumeId !== 'string' || !uuid.test(value.volumeId)
       || typeof value.token !== 'string' || !/^[\x21-\x7e]{32,256}$/.test(value.token)
       || value.workspaceIdentity !== undefined && (typeof value.workspaceIdentity !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(value.workspaceIdentity)))
       throw new HTTPError(400, 'Invalid activation preparation')
-    const digest = address(value)
+    const {supervisor: _supervisor, ...preparation} = value
+    const digest = address(preparation)
     const existing = this.#activations.get(sequence)
     if (existing) {
       if (existing.digest !== digest) throw new HTTPError(409, 'Original activation preparation differs')
       return
     }
     if (sequence <= this.#through) throw new HTTPError(410, 'Pool sequence is retired')
+    if (this.#contactDeadline <= performance.now()) throw new HTTPError(409, 'Original pool contact is unavailable')
     const artifact = this.#artifacts.get(value.artifact)
     if (!artifact) throw new HTTPError(409, 'Runtime artifact is not admitted')
     let account: HostStart['components']['hostedAccount']
@@ -293,6 +360,7 @@ export class HostPoolServer {
     // All admission checks repeat after filesystem IO. There is no await from
     // this point through receipt publication; concurrent commands cannot race.
     if (this.#closing) throw new HTTPError(503, 'Pool is closing')
+    if (value.supervisor !== this.#supervisor || this.#contactDeadline <= performance.now()) throw new HTTPError(409, 'Pool contact changed during preparation')
     const raced = this.#activations.get(sequence)
     if (raced) {
       if (raced.digest !== digest) throw new HTTPError(409, 'Original activation preparation differs')
@@ -302,7 +370,7 @@ export class HostPoolServer {
     if (this.#artifacts.get(value.artifact) !== artifact) throw new HTTPError(409, 'Artifact admission changed during preparation')
     this.#through = sequence
     const deadline = performance.now() + (this.#options.leaseMs ?? 30_000)
-    const record: Activation = {id: randomUUID(), artifact: value.artifact, digest, phase: 'prepared', stopping: false, release: 'pending', deadline,
+    const record: Activation = {id: randomUUID(), owner: value.owner, artifact: value.artifact, digest, phase: 'prepared', stopping: false, release: 'pending', deadline,
       start: {bundle: artifact.bundle, runtime: artifact.runtime, token: value.token,
         ...(this.#options.bind ? {bind: this.#options.bind} : {}),
         ...(this.#options.clientOrigin ? {clientOrigin: this.#options.clientOrigin} : {}),
