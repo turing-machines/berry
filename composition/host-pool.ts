@@ -289,7 +289,7 @@ export class HostPool {
       throw new Error('Machine pool requires positive worker and queue counts')
     if (!Number.isSafeInteger(idleMs) || idleMs < 0) throw new Error('Idle residence must be a nonnegative millisecond duration')
     this.#idleMs = idleMs
-    this.#root = root; this.#storage = new FileStorePool(storageWorkers, root, Math.max(256, codeQueue)); this.#queue = codeQueue; this.#log = log
+    this.#root = root; this.#storage = new FileStorePool(storageWorkers, root, Math.max(256, codeQueue), true); this.#queue = codeQueue; this.#log = log
     this.#layout = journalLayout(root, storageWorkers)
     this.#groups = Array(codeWorkers).fill(undefined)
     this.#retiring = Array(this.#groups.length).fill(undefined)
@@ -365,7 +365,9 @@ export class HostPool {
   #retire(index: number, group: Group): void {
     if (this.#closing || this.#groups[index] !== group || !group.empty) return
     this.#groups[index] = undefined
-    const stopped = group.close()
+    const stopped = group.close().then(async () => {
+      if (!this.#groups.some(Boolean)) await this.#storage.retireIdle()
+    })
     this.#retiring[index] = stopped
     void stopped.then(() => {
       if (this.#retiring[index] === stopped) this.#retiring[index] = undefined

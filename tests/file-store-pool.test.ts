@@ -9,6 +9,28 @@ import {FileStorePool} from '../adapters/stores/pool.ts'
 import {History} from '../machine/history/history.ts'
 import {address} from '../machine/memory/value.ts'
 
+test('isolated journal retirement returns its address space and a later open keeps the exact History', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-isolated-store-')), pool = new FileStorePool(1, root, 256, true)
+  const path = join(root, 'machine.sqlite'), histories: History[] = []
+  t.after(async () => {await Promise.allSettled(histories.map(history => history.close())); await pool.close(); await rm(root, {recursive: true, force: true})})
+  const history = await History.open(new FileStore(path, {}, pool), () => 'original')
+  histories.push(history)
+  await history.commit(1, [{type: 'original'}], ['retained'])
+  const owner = (await pool.statistics())[0]!.worker!.processId
+  assert.notEqual(owner, process.pid)
+  await pool.retireIdle()
+  assert.equal((await pool.statistics())[0]!.worker!.processId, owner, 'A live namespace keeps its original writer')
+  await history.close()
+  await pool.retireIdle()
+  assert.equal((await pool.statistics())[0]!.worker, undefined)
+  assert.throws(() => process.kill(owner, 0), {code: 'ESRCH'}, 'Retirement joins the actual process exit')
+  const restored = await History.open(new FileStore(path, {}, pool), () => assert.fail('Must retain the machine identity'))
+  histories.push(restored)
+  assert.equal(restored.machineId, 'original')
+  assert.equal(await restored.value(address('retained')), 'retained')
+  assert.notEqual((await pool.statistics())[0]!.worker!.processId, owner)
+})
+
 test('shared storage keeps four independent writers on one worker and closes only the selected file', async t => {
   const root = await mkdtemp(join(tmpdir(), 'berry-store-pool-')), pool = new FileStorePool(1)
   const histories: History[] = [], workers = new Set<Worker>(), post = Worker.prototype.postMessage

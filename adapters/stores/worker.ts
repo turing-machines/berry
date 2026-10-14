@@ -1,4 +1,6 @@
-import { parentPort } from 'node:worker_threads'
+import { parentPort, threadId } from 'node:worker_threads'
+import {getHeapStatistics} from 'node:v8'
+import {performance} from 'node:perf_hooks'
 import { SqliteStore } from './sqlite.ts'
 import {SqliteShard} from './sqlite-shard.ts'
 import {existsSync} from 'node:fs'
@@ -17,11 +19,20 @@ export type Operation = Readonly<
 >
 export type Open = Readonly<{operation: 'open'; path: string; readOnly?: boolean; erasing?: boolean; checkpointOnly?: boolean;
   shared?: Readonly<{path: string; namespace: string}>}>
-export type Request = Readonly<{id: number; store: number} & (Operation | Open | {operation: 'shutdown'})>
-export type Reply = Readonly<{ id: number; store: number; records?: readonly Readonly<{sequence: number; record: string}>[]; values?: readonly (string | undefined)[]; error?: string; boundaries?: readonly StoreBoundary[]; checkpoint?: Readonly<{head: string; machineId: string; value: Json}> }>
+export type Request = Readonly<{id: number; store: number} & (Operation | Open | {operation: 'shutdown'} | {operation: 'statistics'})>
+export type NativeStatistics = {threadId: number; processId: number; heap: ReturnType<typeof getHeapStatistics>; cpu: NodeJS.CpuUsage; loop: ReturnType<typeof performance.eventLoopUtilization>}
+export type Reply = Readonly<{ id: number; store: number; records?: readonly Readonly<{sequence: number; record: string}>[]; values?: readonly (string | undefined)[]; error?: string; boundaries?: readonly StoreBoundary[]; statistics?: NativeStatistics; checkpoint?: Readonly<{head: string; machineId: string; value: Json}> }>
 
-if (!parentPort) throw new Error('Storage requires a worker port')
-const port = parentPort
+if (!parentPort && !process.send) throw new Error('Storage requires its owner channel')
+let stopping = false
+if (!parentPort) process.once('disconnect', () => {if (!stopping) process.exit(1)})
+function reply(value: Reply, close = false) {
+  if (parentPort) {parentPort.postMessage(value); if (close) parentPort.close()}
+  else process.send!(value, error => {
+    if (error) process.exit(1)
+    if (close) {stopping = true; process.disconnect()}
+  })
+}
 type OpenedStore = Pick<SqliteStore, 'get' | 'page' | 'append' | 'initialize' | 'reset' | 'boundaries' | 'close'>
   & Partial<Pick<ReturnType<SqliteShard['open']>, 'checkpoint' | 'invalidateCheckpoints'>>
 const stores = new Map<number, {store: OpenedStore; erasing: boolean; checkpointOnly: boolean; shard?: SqliteShard}>()
@@ -29,6 +40,8 @@ const shards = new Map<string, SqliteShard>()
 function execute(request: Request): Reply {
   const identity = {id: request.id, store: request.store}
   try {
+    if (request.operation === 'statistics') return {...identity, statistics: {threadId, processId: process.pid,
+      heap: getHeapStatistics(), cpu: process.cpuUsage(), loop: performance.eventLoopUtilization()}}
     if (request.operation === 'shutdown') {
       if (stores.size) throw new Error('Storage shutdown requires all uses to be released')
       for (const shard of shards.values()) shard.close()
@@ -85,12 +98,11 @@ function execute(request: Request): Reply {
   }
 }
 
-port.on('message', (message: Request | Readonly<{operation: 'batch'; requests: readonly Request[]}>) => {
+const receive = (message: Request | Readonly<{operation: 'batch'; requests: readonly Request[]}>) => {
   if (message.operation !== 'batch') {
-    const reply = execute(message)
+    const result = execute(message)
     // Shutdown closes the port only after delivering its final acknowledgement.
-    port.postMessage(reply)
-    if (message.operation === 'shutdown' && !reply.error) port.close()
+    reply(result, message.operation === 'shutdown' && !result.error)
     return
   }
   const replies = new Map<number, Reply>(), groups = new Map<SqliteShard, Request[]>()
@@ -111,5 +123,7 @@ port.on('message', (message: Request | Readonly<{operation: 'batch'; requests: r
     }
   }
   // No successful write receipt escapes before its physical COMMIT returns.
-  for (const request of message.requests) port.postMessage(replies.get(request.id)!)
-})
+  for (const request of message.requests) reply(replies.get(request.id)!)
+}
+if (parentPort) parentPort.on('message', receive)
+else process.on('message', receive)

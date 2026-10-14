@@ -408,7 +408,7 @@ test('a sleeping kernel changes compute groups without transferring its journal 
   const moving = clients[0]!, original = await moving.request('/machine')
   const receipt = await moving.request('/executions', {requestId: 'before-move', input: 'retained through placement change'})
   const outcome = await completed(t, moving, receipt.executionId)
-  const oldGroup = memberships.get('moving')!, storage = (await f.pool.statistics()).storage[0]!.worker!.threadId
+  const oldGroup = memberships.get('moving')!, storage = (await f.pool.statistics()).storage[0]!.worker!.processId
   assert.strictEqual(memberships.get('resident'), oldGroup)
   assert.notStrictEqual(memberships.get('retiring'), oldGroup)
   assert.equal(await f.pool.reclaim('moving'), true)
@@ -417,7 +417,7 @@ test('a sleeping kernel changes compute groups without transferring its journal 
   assert.notStrictEqual(memberships.get('moving'), oldGroup, 'Wake selects the now-empty independent compute slot')
   assert.equal(reopened.machineId, original.machineId)
   assert.equal(reopened.generation, original.generation)
-  assert.equal((await f.pool.statistics()).storage[0]!.worker!.threadId, storage, 'Journal ownership never follows the kernel')
+  assert.equal((await f.pool.statistics()).storage[0]!.worker!.processId, storage, 'Journal ownership never follows the kernel')
   assert.deepEqual(await moving.request('/executions', {requestId: 'before-move', input: 'retained through placement change'}), receipt)
   assert.deepEqual(await moving.request('/executions/' + encodeURIComponent(receipt.executionId)), outcome)
   assert.equal((await clients[2]!.request('/machine')).machineId, (await f.pool.get('resident')!.ready).machineId)
