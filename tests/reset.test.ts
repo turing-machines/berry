@@ -33,7 +33,8 @@ import {seedResetConversation} from '../evals/fixtures/reset-workload.ts'
 
 test('live Reset of 100 conversation messages retains shared setup without a copied program snapshot or rereading discarded History', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-reset-live-')), file = join(directory, 'machine.sqlite')
-  t.after(() => rmSync(directory, {recursive: true, force: true}))
+  let fresh: History | undefined
+  t.after(async () => {await fresh?.close(); rmSync(directory, {recursive: true, force: true})})
   mkdirSync(join(directory, 'workspace'))
   const history = await History.open(new FileStore(file), () => 'live-reset'), state = new State(history)
   const configured = {text: 'Original shared program content\n'.repeat(10000)}
@@ -51,8 +52,7 @@ test('live Reset of 100 conversation messages retains shared setup without a cop
   const read = t.mock.method(FileStore.prototype, 'read', () => {throw new Error('Live Reset cannot decode discarded History')})
   await reset.complete()
   read.mock.restore()
-  const fresh = await History.open(new FileStore(file), () => assert.fail('Identity must survive'))
-  t.after(() => fresh.close())
+  fresh = await History.open(new FileStore(file), () => assert.fail('Identity must survive'))
   assert.equal(fresh.machineId, machine.id)
   assert.deepEqual(await fresh.value(root), source)
   assert.equal(readFileSync(file).includes(Buffer.from('Original user message')), false)
