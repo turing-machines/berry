@@ -189,11 +189,12 @@ test('native startup runs from built definitions after source removal, using rec
   assert.equal(new TextDecoder().decode(snapshot).includes('receiver-only-key'), false)
   await machine.close()
   const restored = await compose(join(dir, 'restored.sqlite'), assembly.bindings, 2, { bundle: snapshot, load: assembly.load })
-  t.after(async () => await restored.close())
-  assert.deepEqual(restored.inspect(id), view)
-  checkAssembly(restored, assembly)
-  assert.deepEqual(await restored.run(id), await restored.outcome(view.outcome!))
-  assert.equal(calls, 1)
+  try {
+    assert.deepEqual(restored.inspect(id), view)
+    checkAssembly(restored, assembly)
+    assert.deepEqual(await restored.run(id), await restored.outcome(view.outcome!))
+    assert.equal(calls, 1)
+  } finally {await restored.close()}
 })
 
 test('two bundle roots select different startup entries on the same machine implementation', async t => {

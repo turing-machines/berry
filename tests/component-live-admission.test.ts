@@ -44,8 +44,8 @@ async function fixture(t: TestContext, mode: 'environment' | 'channel' | 'waitin
     inspect: () => host.channels(machine).find(channel => channel.name === 'components')!.read(signal) as Promise<ComponentSnapshot>}
 }
 
-for (const mode of ['environment', 'channel'] as const) test(`rejected live ${mode} admission releases its owners and capability names`, async t => {
-  const f = await fixture(t, mode)
+test('rejected live environment admission releases its owners and capability names', async t => {
+  const f = await fixture(t, 'environment')
   await f.select('first')
   await assert.rejects(f.host.activate(f.machine, ['first'], f.signal), /reopening|Channel admission refused/)
   assert.deepEqual(f.closed, ['first:attachment', 'first:component'])
@@ -53,7 +53,7 @@ for (const mode of ['environment', 'channel'] as const) test(`rejected live ${mo
   assert.equal(f.host.channels(f.machine).some(channel => channel.name === 'fixture-feed'), false)
   const observation = (await f.inspect()).activation.bindings.find(item => item.id === 'first')!
   assert.equal(observation.status, 'failed')
-  if (mode === 'environment') assert.deepEqual(f.opened, [], 'Rejected roles cannot open public channels')
+  assert.deepEqual(f.opened, [], 'Rejected roles cannot open public channels')
   await f.select('second')
   await f.host.activate(f.machine, ['second'], f.signal)
   assert.equal(f.machine.targets.find(target => target.id === 'probe')!.version, 'second')
@@ -62,19 +62,34 @@ for (const mode of ['environment', 'channel'] as const) test(`rejected live ${mo
   assert.deepEqual(f.closed, ['first:attachment', 'first:component', 'second:attachment', 'second:component'])
 })
 
-test('host release joins an admitted opening and prevents publication after its lifetime ends', async t => {
+test('failed background channel acquisition does not revoke admitted Tools and remains owned through release', async t => {
+  const f = await fixture(t, 'channel')
+  await f.select('first')
+  await f.host.activate(f.machine, ['first'], f.signal)
+  assert.deepEqual(f.opened, ['first'])
+  assert.deepEqual(f.closed, [], 'Acquisition failure cannot discard an admitted supplier')
+  assert.equal(f.machine.targets.find(target => target.id === 'probe')!.version, 'first')
+  assert.equal((await f.inspect()).activation.bindings.find(item => item.id === 'first')!.status, 'ready',
+    'Binding admission and external connection are distinct readiness facts')
+  await f.host.release(f.machine)
+  assert.deepEqual(f.closed, ['first:attachment', 'first:component'])
+  assert.deepEqual(f.opened, ['first'], 'Release never retries acquisition')
+})
+
+test('host release joins background resource acquisition before disposing its admitted owner', async t => {
   const f = await fixture(t, 'waiting')
   await f.select('first')
   const activation = f.host.activate(f.machine, ['first'], f.signal)
-  const refused = assert.rejects(activation, /closing|unavailable/)
   await f.entering.promise
+  await activation
+  assert.equal(f.machine.targets.find(target => target.id === 'probe')!.version, 'first')
   let released = false
   const release = f.host.release(f.machine).then(() => {released = true})
   await Promise.resolve()
   assert.equal(released, false)
   assert.deepEqual(f.closed, [])
   f.opening.resolve()
-  await Promise.all([refused, release])
-  assert.equal(f.machine.targets.some(target => target.id === 'probe'), false)
+  await release
+  assert.equal(released, true)
   assert.deepEqual(f.closed, ['first:attachment', 'first:component'])
 })
