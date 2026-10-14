@@ -50,7 +50,7 @@ export class UIResponses {
       const response=readGeneration((await this.machine.outcome(call.outcome)).content)
       if(!['completed','tool_calls'].includes(response.status) || response.error || response.text!==text)throw new UIRefusal('UI response differs from its accepted generation')
     }
-    return {text,complete,available,capability,owner:this.machine.queries.first(caller.rootId),id:`response:${callId}`,permissions,
+    return {text,complete,available,capability,owner:this.machine.queries.first(caller.rootId),inputExecutionId:caller.rootId,id:`response:${callId}`,permissions,
       targets:generation.tools,presentation:undefined}
   }
 
@@ -69,7 +69,7 @@ export class UIResponses {
     if(!isObject(publication) || !hasKeys(publication,['format','document','title','fallback']) || typeof publication.format!=='string'
       || typeof publication.title!=='string' || typeof publication.fallback!=='string')throw new UIRefusal('Invalid declared publication')
     return {text:'',complete:true,available:this.capabilities.some(item=>address(item)===address(capability)),capability,
-      owner:this.machine.queries.first(accepted.rootId),id:`presentation:${callId}`,permissions,targets:[] as Target[],
+      owner:this.machine.queries.first(accepted.rootId),inputExecutionId:accepted.rootId,id:`presentation:${callId}`,permissions,targets:[] as Target[],
       presentation:publication as {format:string;document:Json;title:string;fallback:string}}
   }
 

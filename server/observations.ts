@@ -9,6 +9,7 @@ import type {InputRequest, InputAnswer} from '../machine/ui/input.ts'
 import {readInteractionRequest, readInteractionAnswer, type InteractionRequest, type InteractionAnswer} from '../machine/ui/interaction.ts'
 import type {CorpusView, CorpusPage, RetrievalResult} from '../machine/retrieval.ts'
 import type {ChildLimits} from '../machine/control/limits.ts'
+import type {ScheduleConfiguration} from '../machine/schedules.ts'
 
 export type {CorpusView, CorpusPage, RetrievalResult}
 
@@ -17,7 +18,8 @@ export type UIObservation = {items: SurfaceView[]; offers?: readonly InterfaceOf
 export type ResolvedSurface = SurfaceView & {current: boolean; content?:Content; passive?: boolean; url?: string; initial?: Json; snapshot?: {spec: Json; renderer: string}; inputRequest?: InputRequest;
   inputResponse?: {answer: InputAnswer; outcome: null | {status: string; content: Json}};
   interactionRequest?: InteractionRequest; interactionResponse?: {answer: InteractionAnswer; outcome: null | {status: string; content: Json}}}
-export type ScheduleView = {id: string; configuration: {name: string}; status: string; runs: number; reason?: string}
+export type ScheduleView = {id: string; version: string; configuration: Omit<ScheduleConfiguration, 'root'> & {root: {$ref: string}};
+  status: 'active' | 'paused' | 'completed' | 'failed'; next: number; runs: number; skipped: number; executionId?: string; reason?: string}
 export type Notice = {id: string; title: string; text: string; createdAt: number; dismissed: boolean; presentation: 'pending' | 'claimed'}
 
 const text = (value: unknown): value is string => typeof value === 'string'
@@ -120,8 +122,16 @@ export function readResolvedSurface(value: unknown, source: SurfaceReference): R
 export function readSchedules(value: unknown): {items: ScheduleView[]; error?: string} {
   const item = record(value, 'schedules')
   for (const schedule of list(item.items, 'schedules')) {
-    ensure(fields(schedule, ['id', 'status']) && integer(schedule.runs) && text(record(schedule.configuration, 'schedule configuration').name)
-      && (schedule.reason === undefined || text(schedule.reason)), 'schedule')
+    const configuration = record(schedule.configuration, 'schedule configuration'), root = record(configuration.root, 'schedule preparation')
+    const limits = record(configuration.limits, 'schedule limits')
+    ensure(fields(schedule, ['id', 'version']) && ['active', 'paused', 'completed', 'failed'].includes(String(schedule.status))
+      && ['next', 'runs', 'skipped'].every(key => integer(schedule[key]))
+      && (schedule.reason === undefined || text(schedule.reason)) && (schedule.executionId === undefined || text(schedule.executionId)), 'schedule')
+    ensure(fields(configuration, ['name', 'entry']) && text(root.$ref) && /^sha256:[a-f0-9]{64}$/.test(root.$ref)
+      && integer(configuration.start) && ['skip', 'latest'].includes(String(configuration.missed))
+      && ['interval', 'until', 'maxRuns'].every(key => configuration[key] === undefined || integer(configuration[key]) && Number(configuration[key]) > 0)
+      && ['agent', 'instance'].every(key => configuration[key] === undefined || text(configuration[key]))
+      && ['calls', 'steps', 'concurrency', 'timeout'].every(key => integer(limits[key])), 'schedule configuration')
   }
   ensure(item.error === undefined || text(item.error), 'schedule error')
   return immutable(item) as {items: ScheduleView[]; error?: string}

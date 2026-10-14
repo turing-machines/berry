@@ -27,7 +27,7 @@ export async function videoStudioFixture(directory: string, media: {film: string
   const grants = ["machine.catalog.read", "machine.instance.state.read", "machine.instance.state.write", "machine.context.read", 'files.read',
     ...Object.values(videoStudioConnections), 'openrouter-jev', 'openrouter-gpt-6-luna', 'openrouter-gpt-6-luna-stream']
   await writeFile(declaration, stringify({entry: null, capabilities: ["machine.instance.state.read", "machine.instance.state.write", "machine.context.read"],
-    packages: {'berry/vault': {version: '1'}, 'berry/local-computer': {version: '2'}, 'berry/retained-files': {version: '2'}, 'berry/openrouter': {version: '2'},
+    packages: {'berry/vault': {version: '1'}, 'berry/local-computer': {version: '3'}, 'berry/retained-files': {version: '2'}, 'berry/openrouter': {version: '2'},
       [ffmpegPackage.slice(0, ffmpegPackage.lastIndexOf('@'))]: {version: ffmpegPackage.slice(ffmpegPackage.lastIndexOf('@') + 1), dependencies: {computer: 'computer'}, config: {ffmpeg: process.execPath, ffprobe: process.execPath}}},
     permissions: [], models: {preference: ['openrouter-gpt-6-luna-stream', 'openrouter-gpt-6-luna']},
     limits: {calls: 160, steps: 640, concurrency: 4, timeout: 300000}}))

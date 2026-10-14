@@ -18,6 +18,7 @@ import {State} from '../../machine/history/state.ts'
 import {FileStore} from '../../adapters/stores/file.ts'
 import {Diagnostics} from '../diagnostics.ts'
 import type {Logger} from '../../utils/log.ts'
+import {cleanTrialCaches} from '../host/storage-files.ts'
 
 export async function desktopScreenshot(page: Pick<Page, 'screenshot' | 'isClosed'>, signal: AbortSignal, deadline: number,
   retry: (error: Error) => void): Promise<Buffer> {
@@ -150,7 +151,7 @@ export class DesktopSession {
       if (prior) await writeJson(join(this.#config.directory, 'usage.json'), {...prior, at: new Date().toISOString(), finalized: false})
     }
     const explicit = this.#config.assembly
-    if (explicit && (evaluation || !/^(?:assemblies|examples\/machines)\/[a-z0-9-]+\.yaml$/.test(explicit.path) || !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(explicit.budgetUSD)))
+    if (explicit && (evaluation || !/^(?:assemblies|examples\/machines)\/(?:[a-z0-9-]+\/)*[a-z0-9-]+\.yaml$/.test(explicit.path) || !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(explicit.budgetUSD)))
       throw new Error('An isolated desktop requires one captured packaged assembly and an explicit estimated budget')
     let assembly = evaluation ? await profileAssembly(join(this.#config.source, 'assemblies/assistant/machine.yaml'), this.profile, evaluation) : undefined
     if (explicit) {
@@ -327,16 +328,21 @@ export class DesktopSession {
     if (this.#overflow) await this.evidence.gap('Desktop diagnostic allowance exceeded')
   }
   async finish(error?: unknown) {
+    let closed = false
     try {
       if (error !== undefined) await this.evidence.json('failure', {message: this.#redactor.error(error)})
       await this.capture()
     } finally {
-      try {await this.close()}
+      try {await this.close(); closed = true}
       finally {
         try {await this.#account?.close()}
         finally {
           if (!await this.#logging.close()) await this.evidence.gap('Desktop observer diagnostic output was incomplete')
-          await this.evidence.seal(); await writeFile(join(this.#config.directory, 'finished'), 'closed', {mode: 0o600})
+          await this.evidence.seal(); await writeFile(join(this.#config.directory, 'finished'), closed ? 'closed' : 'close-failed', {mode: 0o600})
+          // The isolated application is closed. Shader/HTTP caches are derived;
+          // History and all original evidence remain available for regrading.
+          try {await writeJson(join(this.#config.directory, 'cache-cleanup.json'), {removed: await cleanTrialCaches(this.#config.directory)})}
+          catch (error) {await writeJson(join(this.#config.directory, 'cache-cleanup.json'), {error: this.#redactor.error(error)})}
         }
       }
     }

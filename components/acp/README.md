@@ -1,13 +1,14 @@
 # ACP native sessions
 
-`berry/acp@1` configures a reviewed native ACP runtime. `berry/harness@1` adds
-passive discovery and explicit adoption through Agents. Both supply exactly two
+`berry/acp@2` configures a reviewed native ACP runtime. `berry/harness@2` adds
+passive discovery and explicit adoption through Agents. Both supply the following
 Tools under the installation name:
 
 | Tool | Contract |
 | --- | --- |
 | `<installation>.prompt` | One finite text turn; its owned process closes after the use. |
 | `<installation>.session` | Inspect, configure or prompt the selected session with the installation's explicit capabilities. |
+| `<installation>.sessions` | Page native session discovery or resolve an exact listed reference without inference or added authority. |
 
 The ordinary deterministic `berry/acp-conversation@1` package captures its
 abstract `acp.session` connection at preparation. It uses the common call,
@@ -130,3 +131,18 @@ witnesses. Current results belong to the task's dated qualification receipt.
 Controlled peer success does not qualify a native account, WAN, paid model
 quality, packaged client or installed application. Earlier failed trials remain
 in their original artifacts; removing obsolete facades does not erase them.
+
+## Native session discovery and continuation
+
+The [session continuation contract](../../docs/HARNESS_SESSION_CONTINUATION.md)
+retains the original profile, native project directory and imported transcript.
+The separately granted session catalog never creates a native session, prompts
+a model or grants access. Opening a listed reference uses the same session owner,
+reviewed project roots and durable native-session claim. A known native session
+resolves to its original Berry instance; discovery cannot create another writer.
+Origin-bound transcript import preserves original messages as historical evidence.
+
+The current discovery packages expose this catalog in addition to the explicit
+session capability profile. Retained predecessor package descriptors remain exact;
+changing a component selection is an explicit reviewed operation. No alias or
+automatic grant expansion converts an older captured execution.

@@ -31,7 +31,7 @@ async function fixture(t: TestContext, initial: Store = new MemoryStore(), omitt
   await writeFile(command, '#!' + process.execPath + '\n' + await readFile(new URL('./fixtures/acp-peer.mjs', import.meta.url), 'utf8'), {mode: 0o700})
   const declaration = join(root, 'assembly.yaml')
   const desktop = parse(await readFile(new URL('../assemblies/assistant/machine.yaml', import.meta.url), 'utf8')) as {capabilities: string[]}
-  await writeFile(declaration, 'packages: {berry/local-computer: {version: "2"}}\ncapabilities: ' + JSON.stringify(desktop.capabilities.filter(id => !omittedCapabilities.includes(id))) + '\nentry: null\npermissions: []\nlimits: {calls: 256, steps: 2048, concurrency: 4, timeout: 60000}\n')
+  await writeFile(declaration, 'packages: {berry/local-computer: {version: "3"}}\ncapabilities: ' + JSON.stringify(desktop.capabilities.filter(id => !omittedCapabilities.includes(id))) + '\nentry: null\npermissions: []\nlimits: {calls: 256, steps: 2048, concurrency: 4, timeout: 60000}\n')
   const bytes = await buildAssembly(declaration), configuration = assemblyConfiguration(bytes)
   let store = initial
   const open = async () => {

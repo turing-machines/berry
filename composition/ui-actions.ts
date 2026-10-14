@@ -5,7 +5,10 @@ import {targetOf, type Binding} from '../machine/control/step.ts'
 import type {Target} from '../machine/control/call.ts'
 import {address, type Json} from '../machine/memory/value.ts'
 import {Memory, reference} from '../machine/memory/memory.ts'
-import {UIRefusal, type UIAction, type Interaction} from '../machine/ui/surfaces.ts'
+import {UIRefusal, type UIAction, type Interaction, type Publication} from '../machine/ui/surfaces.ts'
+import {InstanceInputRefusal} from '../machine/control/control.ts'
+import type {Message} from '../machine/ports/port.ts'
+import type {Limits} from '../machine/control/limits.ts'
 import {InvocationAccess} from '../machine/invocation-authority.ts'
 
 export type ToolAction = Readonly<{name: string; tool: string; uses: number; limits: UIAction['limits']; access?: UIAction['access']}>
@@ -44,6 +47,23 @@ export class UIActions {
     return {name:action.name,root:reference(memory.put(target as Json)),target:this.binding.id,
       permissions:[target.id],definition:target.definition,uses:action.uses,limits:action.limits,
       ...(action.access ? {access:action.access} : {})}
+  }
+
+  // The publication points into accepted History, which owns the ceiling.
+  // A stable conversation ID or the currently selected agent is not authority.
+  async sendInput(publication: Pick<Publication, 'instanceId' | 'inputExecutionId'>, message: Message, limits: Limits, signal?: AbortSignal) {
+    const {instanceId} = publication
+    if (!instanceId) throw new UIRefusal('This UI action has no attached instance')
+    const executionId = publication.inputExecutionId ?? instanceId
+    if (this.#machine.queries.first(executionId) !== instanceId) throw new UIRefusal('UI input authority belongs to another instance')
+    const captured = this.#machine.inspect(executionId)
+    if (captured.parentCallId !== null || !captured.target.port?.input) throw new UIRefusal('UI input authority requires its publishing root')
+    try {
+      return await this.#machine.sendInstance(instanceId, message, limits, signal, {permissions: captured.permissions, conditions: []})
+    } catch (error) {
+      if (error instanceof InstanceInputRefusal) throw new UIRefusal(error.message)
+      throw error
+    }
   }
 
   async start(interaction: Interaction, action: UIAction): Promise<string> {

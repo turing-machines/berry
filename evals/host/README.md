@@ -31,10 +31,63 @@ noninteractive jobs; child stdin is closed.
 
 Guarded nightly `start` remains attached until its supervisor finishes; its
 detached worker cannot escape the parent cgroup's lifetime. `status` and `stop`
-remain available without acquiring a workload slot. Existing Windows UI/device
-leases still apply independently.
+remain available without acquiring a workload slot. Windows UI/device scheduling
+leases apply while Guarded is selected.
 
 ## Capacity and thermal policy
+
+The temperature widget selects **Guarded** or **Unrestricted** for all agent
+sessions using this host. The initial selection is Guarded; the user-owned
+`workloads/mode` file persists the choice across host and widget restarts. This
+selection is separate from the administrator-owned numeric limits document.
+
+Unrestricted admits every queued invocation, removes Linux CPU, memory, swap and
+task ceilings (including existing invocation groups), permits all Windows CPU
+capacity, and ignores sensor availability and resource pressure for admission and
+lifetime. Explicit evaluator resource scheduling also stops waiting, and the
+Docker workload wrapper allows commands without its capacity restrictions.
+Cancellation, command deadlines, exact process ownership, artifact writer locks
+and cache-use leases retain their ordinary meaning. Other applications and
+product permissions are unaffected.
+
+The widget publishes each selection atomically when clicked. Linux observes it
+every 100 ms and wakes admission independently of the sensor loop; Windows jobs
+read it on their existing 100 ms lifetime check. Waiting evaluator resource
+requests observe it within their 250 ms fallback interval. These are observation
+intervals, not hard real-time latency guarantees under OS contention. Existing
+jobs are neither relaunched nor replayed. Returning to Guarded reapplies limits
+to running jobs. The same 100 ms loop reasserts the accepted cgroup limits when
+systemd rewrites the parent during Docker scope creation. Guarded
+leaves excess admitted jobs running and restores sensor checks
+with the normal recovery allowance. As with any lowered memory ceiling, work
+exceeding the restored limit is subject to the OS memory policy. Invalid mode
+updates retain the last accepted selection and are visible in host/widget status.
+An incompatible executable host owner must drain before replacement. A qualified
+compatible delivery records the exact installed and accepted running identities
+in the root-owned `compatibility.json`; it admits new work immediately through
+the installed client while existing work continues. The client supplies the
+Windows dispatch binding before submission, so an older compatible owner need
+not reload Python code. A later different code update cannot reuse that receipt.
+Policy changes require no service restart. Windows
+helper selection belongs to this installed host, including for frozen evaluations.
+The widget installer publishes a verified immutable helper and an atomic
+`workloads/windows-job.json` receipt. New preparation uses it directly. The Linux
+host also supplies its small Node preload to descendants: calls to the known
+evaluation-cache `job-<hash>.exe` paths resolve to that same installed helper.
+This preserves old source captures and images, arguments, deadlines and lifetime
+pipes. It reports the selected helper hash in diagnostics. Other executable paths
+are untouched. The preload checks the installed image against its receipt on each
+dispatch; it contains no second capacity or sensor policy. Filtered Node worker
+forks retain only this binding, without restoring filtered credentials or other
+parent Node options. Nightly `spawn` workers, including their explicit `taskset`
+launch, preserve the same binding. Custom filesystem-isolated executable paths
+remain separate. The scheduling reader also retains its last valid mode on a
+malformed update, matching the Windows and Linux owners.
+
+This host does not rewrite a frozen scenario's own application-level locks or
+explicit old scheduling implementation. Use the current evaluator for its live
+resource scheduling switch. Remote services and commands launched outside the
+configured workload entrypoints do not acquire this local policy implicitly.
 
 All numeric policy parameters live in **[limits.json](limits.json)**. Python,
 the Windows job helper, the sensor collector and the widget read its installed
@@ -60,15 +113,17 @@ The publisher writes the systemd slice's memory/task settings for its next
 activation; per-invocation limits apply when the next invocation is admitted.
 Sensor scheduling, journal retention and widget timing reload through their
 own observation loops; service construction settings apply on the next start. A code update
-uses `--install-code`; an older host without parameter reload drains its accepted
-work normally before new code starts. No active service is restarted. New submissions compare the installed executable
-host identity, not just the numeric policy revision, and wait for an older owner's
-accepted queue to drain. At the next ordinary host start, before admitting any
+uses `--install-code`; an older incompatible host drains its accepted work normally
+before new code starts. No active service is restarted. New submissions compare
+the installed executable identity and any exact qualified compatibility receipt.
+Use `--compatible-running-host <implementation>` only after validating that
+owner's request and execution contract with the delivered code. Compatible
+submissions do not wait for its active work. At the next ordinary host start, before admitting any
 work, that sole owner rotates an outdated collector kept alive by the widget.
 The collector reports its captured source identity in each observation. No
 external idle-window watcher can race admission.
 
-Revision 11 starts with two logical CPUs of aggregate WSL execution time and
+The following numeric rules apply in Guarded mode. Revision 11 starts with two logical CPUs of aggregate WSL execution time and
 permits growth by 0.5 CPU every ten seconds, up to eight CPUs/eight invocation
 slots. Every valid, fresh CPU reading up to and including **105 C** has identical
 admission, capacity and growth behavior. There are no hidden 80/95/98/100 C
@@ -136,12 +191,22 @@ Low utilization alone never authorizes growth.
 
 ## Containers and Windows
 
-The guarded PATH provides a Docker CLI that admits new `run`/`create` containers
+In Guarded mode, the workload PATH provides a Docker CLI that admits new `run`/`create` containers
 only on the configured local systemd/cgroup-v2 daemon. It adds the common slice,
 an exact invocation label and `--pull=never`. `start` and `computer.exec` require that exact
 owned container. The wrapper derives identity from its actual cgroup even when a
 component strips environment variables. Completion stops only labelled containers
 owned by that invocation.
+
+Unrestricted local `run`/`create` still attach to that shared parent and retain
+their exact invocation label, while omitting device/download restrictions. The
+parent has no workload capacity ceiling in Unrestricted; switching back to
+Guarded reaches the same running containers, and cancellation still stops only
+the owned containers. Explicit remote Docker endpoints, contexts or custom
+cgroup parents are respected in Unrestricted and are outside this local policy.
+Docker builds/Compose and pre-existing external services are admitted without
+these wrapper restrictions in Unrestricted; they are not retroactively adopted
+into the local parent's resource limits when Guarded is selected.
 
 GPU/device/privileged containers, unowned-container starts, Docker builds,
 Compose, image downloads/imports and alternate endpoints are refused before
@@ -154,13 +219,18 @@ calling it; such a server requires its own qualified resource limit.
 `evals/windows/job.cs` retains each evaluation's original unnamed lifetime job and
 adds a common named CPU-budget parent when telemetry arguments are supplied. Both
 jobs are assigned atomically at process creation. Closing one evaluation does not
-kill its peers. Missing/invalid/stale telemetry refuses initial creation. During accepted work,
+kill its peers. In Guarded mode, missing/invalid/stale telemetry refuses initial creation. During accepted work,
 a short observation gap reduces the private CPU rate; expiry of the original
 recovery deadline closes that evaluation's job,
 including detached descendants. High
 CPU temperature lowers the private job's CPU rate and continues execution.
-This is CPU rate containment,
-not a GPU power limit.
+Unrestricted skips these sensor checks before creation and throughout execution,
+and permits 100% of system CPU capacity. The helper is compiled from the harness
+sources independently of the Berry desktop package: an existing package and frozen
+harness can run through the installed host. Direct launches outside that host are
+outside its admission boundary. Existing old OS processes cannot acquire new code;
+delivery verifies their retirement before claiming adoption by all active work.
+CPU rate containment is not a GPU power limit.
 
 ## Evidence and retention
 
@@ -168,7 +238,8 @@ The optional [Windows temperature widget](widget/README.md) shows current CPU/GP
 readings and the last 30 minutes in a compact native window. Its process-bound
 heartbeat can keep the sensor task alive while the window/tray app is open,
 including when no workload host is running. Closing it ends that extra lifetime.
-The widget does not acquire work or change CPU limits.
+The widget does not acquire work. Its policy switch publishes the shared mode;
+the workload owners apply the corresponding limits.
 
 The Windows collector uses the existing Lenovo
 `LENOVO_OTHER_METHOD.GetFeatureValue` CPU/GPU temperature and fan sensors. It runs
@@ -284,7 +355,7 @@ An existing revision-8 owner finishes its accepted work before normal retirement
 new clients wait for that retirement. Do not restart it to activate this schema.
 
 `python3 evals/host/apply-policy.py --install-code` installs the maintenance code
-and enables `berry-storage.timer`. The timer runs hourly while Ubuntu is running,
+and enables `berry-storage.timer`. The timer runs every five minutes while Ubuntu is running,
 with a 25% CPU cap inside the workload slice, idle IO priority, 512 MiB memory
 and a 30-minute run bound.
 It does not keep the temperature collector alive. Reapply the installer after
@@ -295,15 +366,18 @@ them. The installed maintenance service has already been exercised on this host.
 Its reports under `~/.local/state/berry-workloads/storage` retain seven days,
 at most 8 MiB total and 1 MiB per report. Preview performs no cache deletion.
 
-- Windows preparation and maintenance share a kernel file lock. Existing
-  evaluation leases and running cached processes prevent background eviction.
+- Windows preparation and maintenance share a kernel file lock. Experiments,
+  nightly runs and predecessor trials pin exact artifact identities through
+  `retainDesktop`; active cached processes protect their own artifacts too.
+  Unrelated old builds remain eligible. Unknown/older leases conservatively
+  protect the whole cache until their original owner releases them.
   The cache keeps eight recent generations, never evicts a selection used within
   six hours (longer than the four-hour queue allowance), and expires unused
   generations after three days. Active protection takes priority over retention.
   Reuse refreshes the timestamp. Valid manifest identities and non-linked cache
   directories are required. Retired caches leave the lookup namespace atomically;
   unfinished deletion is retried only in the dedicated `desktop-trash` directory.
-  Each pass starts at most two cache evictions and stops starting deletions after
+  Each pass starts at most eight cache evictions and stops starting deletions after
   30 seconds; an already-started filesystem deletion is allowed to finish.
 - Docker prunes unused build cache older than 24 hours toward a 4 GiB budget.
   Old immutable Berry image tags expire after seven days while the newest two
@@ -313,6 +387,20 @@ at most 8 MiB total and 1 MiB per report. Preview performs no cache deletion.
   images; automatic maintenance does not evict that broader image collection.
 - When installed, uv prunes its own unused download cache using `cache prune --ci`
   and its own in-use checks, without `--force`.
+- A closed isolated desktop session immediately removes its derived HTTP/shader
+  caches. A native Windows sweep retries old completed trials, excluding paths
+  referenced by live processes. Machine data, credentials, logs and workspace
+  files are never part of this cache selection.
+- Once every native evidence object has been verified and durably collected,
+  the collecting Evidence owner retires the duplicate native objects. It keeps
+  the original index and a receipt pointing to the retained destination. Failed,
+  partial and unsealed transfers preserve their original objects.
+- Windows WSL crash dumps older than five minutes are deleted, including old
+  compressed copies and archival temporary files. The user explicitly chose
+  deletion on 2026-10-12: do not recreate compression or retention of crash bytes.
+  `storage-files.ts` limits the sweep to recognized regular files in `wsl-crashes`,
+  with a 30-second pass budget. Recent files and links are excluded. Textual crash
+  analysis and test failure reports remain; crash deletion is not a crash repair.
 
 Registered projects also expire generated desktop packages, staged runtimes,
 renderer exports and downloaded Node/browser archives inside old source captures.
@@ -325,7 +413,7 @@ current Berry project, and `--project <path>` adds an explicit project when run
 elsewhere. Reports list every retired output. Missing builds must be rebuilt;
 their old passing receipts do not certify an artifact that was removed.
 
-Captured inputs, original test reports, native core dumps, machine History,
+Captured inputs, original test reports, machine History,
 profiles, model stores, installed dependencies, `C:\Berry` and Docker volumes
 remain outside automatic cleanup. Output retention is not deletion of an entire
 source capture or an age-based sweep of the `artifacts/` tree.

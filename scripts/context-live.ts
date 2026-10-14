@@ -66,7 +66,7 @@ if (mode === 'worker') {
   writeFileSync(join(directory, 'package.yaml'), stringify({kind: 'agent', name: 'test/workspace-context', version: '1', title: 'Workspace task', description: 'Exercise workspace work and retained context.', entry: 'workspace-task', imports: [{name: 'compaction', manifest: resolve('bundles/compaction/package.yaml'), export: 'compaction'}]}))
   writeFileSync(join(directory, 'assembly.yaml'), stringify({ models: { preference: [modelDefaults.generation.request] },
     capabilities: ["computer.create_directory", "computer.list_directory", "computer.read_text", "computer.read_media", "computer.write_text", "computer.edit_text", "computer.exec", "computer.write_stdin"],
-    packages: {"berry/local-computer": {version: "2"}, "berry/openrouter": {version: "2"}, "test/workspace-context": {version: "1", source: './package.yaml'}}, entry: "test/workspace-context",
+    packages: {"berry/local-computer": {version: "3"}, "berry/openrouter": {version: "2"}, "test/workspace-context": {version: "1", source: './package.yaml'}}, entry: "test/workspace-context",
     permissions: [modelDefaults.generation.request, "computer.create_directory", "computer.list_directory", "computer.read_text", "computer.read_media", "computer.write_text", "computer.edit_text", "computer.exec", "computer.write_stdin"],
     limits: { calls: 48, steps: 72, concurrency: 2, timeout } }))
   const run = (name: string, id?: string) => {

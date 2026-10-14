@@ -106,6 +106,29 @@ test('assembly reopen retains bound content and resource readers without grantin
   assert.deepEqual(await second.run(id),{status:'completed',content:'Retained work'})
 })
 
+test('assembly restart preserves accepted dynamic grants without requiring captured Tool dependencies', async t => {
+  const f = fixture(t)
+  writeFileSync(join(f.directory, 'main.md'), '---\nname: main\ndescription: Return supplied input.\nlanguage: javascript\n---\nexport default function(input) { return input }')
+  writeFileSync(join(f.directory, 'package.yaml'), stringify({kind: 'agent', name: 'test/dynamic', version: '1',
+    title: 'Dynamic grants', description: 'Retained grants remain independent of dependencies.', entry: 'main'}))
+  f.write({capabilities: ['word-count'], packages: {'test/dynamic': {version: '1', source: './package.yaml'}},
+    entry: 'test/dynamic', permissions: ['word-count'], limits: base.limits})
+  const {machine: first, assembly} = await f.open(installedBase.bindings, {}, f.state)
+  const prepared = first.installations.find(item => item.root === first.selections[0]!.preparation)!
+  assert.ok(prepared.installation.permissions.includes('word-count'))
+  assert.ok(!prepared.installation.bindings.some(target => target.id === 'word-count'))
+  assert.ok(assembly.entry!.permissions.includes('word-count'))
+  const id = await first.start(assembly.entry!.target, 'Retained dynamic authority', assembly.entry!.permissions,
+    {calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 30000}, undefined, assembly.entry!.origin)
+  await first.close()
+  const {machine: second, assembly: restored} = await f.open(installedBase.bindings, {}, f.state)
+  const revision = second.revision
+  checkAssembly(second, restored)
+  assert.equal(second.revision, revision, 'Startup validation does not rewrite accepted authority')
+  assert.deepEqual(second.inspect(id).permissions, assembly.entry!.permissions)
+  assert.deepEqual(await second.run(id), {status: 'completed', content: 'Retained dynamic authority'})
+})
+
 test('invalid assembly declarations fail before creating a history file', async t => {
   const f = fixture(t)
   const cases = [

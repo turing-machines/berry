@@ -98,6 +98,9 @@ namespace BerryTemperature {
     readonly long started=Data.Now, processStarted;
     readonly int pid=Process.GetCurrentProcess().Id;
     readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer();
+    readonly WorkloadMode workloadMode;
+    readonly RadioButton guardedMode=new RadioButton(), unrestrictedMode=new RadioButton();
+    readonly System.Windows.Forms.Label modeStatus=new System.Windows.Forms.Label();
     readonly NotifyIcon tray=new NotifyIcon();
     readonly ToolTip tooltip=new ToolTip();
     readonly EventWaitHandle showEvent;
@@ -120,7 +123,7 @@ namespace BerryTemperature {
       processStarted=new DateTimeOffset(Process.GetCurrentProcess().StartTime.ToUniversalTime()).ToUnixTimeMilliseconds();
       Directory.CreateDirectory(state);
       Text="Температура · Berry"; BackColor=Color.FromArgb(20,27,39); ForeColor=Color.White;
-      ClientSize=new Size(384,246); FormBorderStyle=FormBorderStyle.FixedSingle;
+      ClientSize=new Size(384,324); FormBorderStyle=FormBorderStyle.FixedSingle;
       MaximizeBox=false; MinimizeBox=true; ShowInTaskbar=false; TopMost=true;
       StartPosition=FormStartPosition.Manual; AutoScaleMode=AutoScaleMode.Dpi; DoubleBuffered=true;
       var area=Screen.PrimaryScreen.WorkingArea;
@@ -134,6 +137,11 @@ namespace BerryTemperature {
       menu.Items.Add(pinned); menu.Items.Add("Свернуть в трей",null,delegate { Hide(); });
       menu.Items.Add(new ToolStripSeparator()); menu.Items.Add("Закрыть",null,delegate { Close(); });
       tray.ContextMenuStrip=menu; tray.DoubleClick+=delegate { Restore(); }; ContextMenuStrip=menu;
+      workloadMode=new WorkloadMode(directory);
+      ConfigureMode(guardedMode,"Guarded","guarded",20);
+      ConfigureMode(unrestrictedMode,"Unrestricted","unrestricted",196);
+      modeStatus.SetBounds(20,292,344,24);modeStatus.ForeColor=dim;modeStatus.Font=new Font("Segoe UI",8);
+      Controls.Add(modeStatus);RefreshMode();
       timer.Interval=(int)(Data.Limits.N("widget.refreshSeconds")*1000); timer.Tick+=delegate { Tick(); }; timer.Start();
       Shown+=delegate { int dark=1; try {DwmSetWindowAttribute(Handle,20,ref dark,4);} catch(DllNotFoundException){} Tick(); };
       Resize+=delegate { if(WindowState==FormWindowState.Minimized) Hide(); };
@@ -142,6 +150,29 @@ namespace BerryTemperature {
           try { if(IsHandleCreated && !IsDisposed) BeginInvoke((Action)Restore); } catch(InvalidOperationException){}
         }
       }); listener.IsBackground=true; listener.Start();
+    }
+    void ConfigureMode(RadioButton button,string label,string value,int left) {
+      button.Name=value;button.Text=label;button.AccessibleName="Workload policy: "+label;
+      button.Appearance=Appearance.Button;button.TextAlign=ContentAlignment.MiddleCenter;
+      button.FlatStyle=FlatStyle.Flat;button.SetBounds(left,250,168,32);
+      button.Click+=delegate {
+        try {workloadMode.Select(value);}
+        catch(Exception error) {
+          if(!(error is IOException || error is UnauthorizedAccessException))throw;
+          modeStatus.Text="Could not apply policy: "+error.Message;
+          return;
+        }
+        RefreshMode();
+      };
+      Controls.Add(button);
+    }
+    void RefreshMode() {
+      string mode=workloadMode.Read();
+      guardedMode.Checked=mode=="guarded";unrestrictedMode.Checked=mode=="unrestricted";
+      guardedMode.BackColor=guardedMode.Checked?Color.FromArgb(43,56,75):BackColor;
+      unrestrictedMode.BackColor=unrestrictedMode.Checked?Color.FromArgb(43,56,75):BackColor;
+      modeStatus.Text=workloadMode.Error!=null?"Policy unavailable: "+workloadMode.Error:
+        mode=="unrestricted"?"No workload queue or capacity limits":"Shared CPU, memory and sensor limits";
     }
     static Icon MakeIcon() {
       using(var bmp=new Bitmap(32,32)) {
@@ -171,6 +202,7 @@ namespace BerryTemperature {
     void Tick() {
       if(ending)return;
       Data.Limits=HostPolicy.Current;
+      RefreshMode();
       timer.Interval=(int)(Data.Limits.N("widget.refreshSeconds")*1000);
       long now=Data.Now;
       Invalidate();
@@ -179,7 +211,8 @@ namespace BerryTemperature {
         using(var bitmap=new Bitmap(Width,Height)) { DrawToBitmap(bitmap,new Rectangle(0,0,Width,Height)); bitmap.Save(capture); }
         Data.Atomic(capture+".json",new {pid=pid,executable=Application.ExecutablePath,cpuC=Data.Fresh(latest,now)?latest.cpuC:null,
           gpuC=Data.Fresh(latest,now)?latest.gpuC:null,samples=readings.Count,topMost=TopMost,width=ClientSize.Width,height=ClientSize.Height,
-          observedUnixMs=now,sensorUnixMs=latest==null?(long?)null:latest.unixMs,source=fixture==null?"live":"fixture",policySha256=Data.Limits.Sha256});
+          observedUnixMs=now,sensorUnixMs=latest==null?(long?)null:latest.unixMs,source=fixture==null?"live":"fixture",policySha256=Data.Limits.Sha256,
+          workloadMode=workloadMode.Value,modeError=workloadMode.Error});
       }
       if(exitAfter>0 && now-started>=exitAfter) { Close(); return; }
       if(busy)return;

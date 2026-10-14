@@ -1,7 +1,7 @@
 import {realpath} from 'node:fs/promises'
 import {dirname} from 'node:path'
 import {Component, type ComponentContext} from '../../machine/component.ts'
-import type {ComponentRecord} from '../../machine/components.ts'
+import type {ComponentRecord, ComponentPackage} from '../../machine/components.ts'
 import type {ComponentContribution} from '../contracts.ts'
 import type {ComponentHost} from '../host.ts'
 import {computerResource, hostComputerAccess} from '../computer/contract.ts'
@@ -42,14 +42,16 @@ function configuration(input: Json): HarnessConfiguration {
 }
 
 export class HarnessComponent extends Component<ComponentContribution> {
-  static readonly package = {id: 'harness', revision: '9', dependencies: ['computer'], capabilities: ['{id}.prompt', '{id}.session'],
+  static readonly package: ComponentPackage = {id: 'harness', revision: '9', dependencies: ['computer'], capabilities: ['{id}.prompt', '{id}.session', '{id}.sessions'],
     presentation: {name: 'Installed harness', description: 'Use an existing agent in its original host environment and native account.',
       publisher: 'Berry', version: '1', family: 'harness'}, configuration: harnessConfiguration}
   readonly #host: ComponentHost
+  readonly #sessions: boolean
   readonly #computer: Component<ComponentContribution>
   readonly #configuration: HarnessConfiguration
   constructor(host: ComponentHost, installation: ComponentRecord, dependencies: ReadonlyMap<string, Component<ComponentContribution>>) {
     super(installation.id, [...dependencies.values()])
+    this.#sessions = !!installation.selection?.package.capabilities.includes('{id}.sessions')
     const computer = dependencies.get('computer')
     if (!computer || !host.workspace || !host.state) throw new Error('Harness access requires a configured Computer, workspace and durable state')
     this.#host = host; this.#computer = computer
@@ -57,7 +59,7 @@ export class HarnessComponent extends Component<ComponentContribution> {
   }
   start(context: ComponentContext): ComponentContribution {
     const computer = computerResource(context, this.#computer)
-    return {bind: async ({state, content}) => {
+    return {bind: async ({state, content, origin}) => {
       const config = this.#configuration, host = this.#host, signal = AbortSignal.timeout(20000)
       const profile = harnessProfiles.find(profile => profile.id === config.runtime.candidate.profile)!
       {
@@ -93,9 +95,18 @@ export class HarnessComponent extends Component<ComponentContribution> {
           ]}),
         }
         const {location: _location, bridge: _bridge, ...acp} = config
-        const resource = new ACPResource(this.id, computer, acp, config.cwd, state, execution, host.clock, host.workspace, content.retain?.bind(content))
-        return {value: {resources: [resource], bindings: [resource.binding, resource.sessionBinding], channels: [resource.terminalChannel]}, close: () => resource.close()}
+        const scope = address({location: config.location, principal: config.location.kind === 'local' ? process.getuid?.().toString() ?? host.environment.USERNAME ?? '' : config.location.principal, home: config.home, family: profile.id})
+        const resource = new ACPResource(this.id, computer, acp, config.cwd, state, execution, host.clock, host.workspace, content.retain?.bind(content), {scope, sessions: this.#sessions, ...(origin ? {origin} : {})})
+        return {value: {resources: [resource], bindings: [resource.binding, resource.sessionBinding, ...(this.#sessions ? [resource.sessionsBinding] : [])], channels: [resource.terminalChannel]}, close: () => resource.close()}
       }
     }}
   }
+}
+
+export class HarnessV8 extends HarnessComponent {
+  static override readonly package: ComponentPackage = {...HarnessComponent.package, revision: '8',
+    capabilities: ['{id}.prompt', '{id}.session', '{id}.interact', '{id}.connect', '{id}.operate', '{id}.delegate', '{id}.converse'],
+    configuration: {type: harnessConfiguration.type!, oneOf: harnessConfiguration.oneOf!,
+      properties: Object.fromEntries(Object.entries(harnessConfiguration.properties!).filter(([name]) => name !== 'session')),
+      required: harnessConfiguration.required!.filter(name => name !== 'session')}}
 }

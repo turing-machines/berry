@@ -33,7 +33,7 @@ const command = promisify(execFile)
 const docker = async (args: string[], operationSignal = signal) => (await command('docker', ['--host', endpoint, ...args],
   {encoding: 'utf8', maxBuffer: 2097152, timeout: 120000, signal: operationSignal})).stdout.trim()
 console.log(JSON.stringify({directory, status: 'waiting-for-eval-laptop'}))
-const release = await lease('eval-laptop', directory, common, signal)
+const release = await lease('eval-laptop', directory, common, signal, true)
 let container: string | undefined
 try {
   await docker(['volume', 'inspect', volume, '--format', '{{.Name}}'])

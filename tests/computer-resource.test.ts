@@ -105,7 +105,7 @@ test('computer resources pin the supplying installation, execution environment, 
   assert.equal(resource.component, 'local'); assert.equal(resource.id, 'computer')
   assert.equal(await resource.directory('.'), workspace.root)
   await assert.rejects(resource.directory('..'), /workspace|outside/i)
-  assert.deepEqual(resource.interfaces.map(item => item.name), ['berry.process', 'berry.process.environment', 'berry.process.ordered-output', 'berry.durable-local-process', 'berry.workspace', 'berry.workspace.text'])
+  assert.deepEqual(resource.interfaces.map(item => item.name), ['berry.process', 'berry.process.environment', 'berry.process.ordered-output', 'berry.durable-local-process', 'berry.workspace', 'berry.workspace.text', 'berry.workspace.select'])
   assert.ok(Object.isFrozen(resource.interfaces) && resource.interfaces.every(Object.isFrozen))
   source.CHANGED_AFTER_CONSTRUCTION = 'ignored'
   const same = new LocalComputerResource('local', environment, clock, undefined, undefined, owner, workspace)

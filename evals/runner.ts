@@ -11,7 +11,7 @@ import {createRequire} from 'node:module'
 import {summary, type Assessment} from './report.ts'
 import {lease} from './lease.ts'
 import {isolation} from './isolation.ts'
-import {prepareDesktop, hostPath, windowsPath, type DesktopRuntime} from './windows/platform.ts'
+import {prepareDesktop, hostPath, windowsPath, retainDesktop, type DesktopRuntime} from './windows/platform.ts'
 import {immutable} from '../machine/memory/value.ts'
 import {isObject} from '../utils/object.ts'
 import type {EvaluationProfile} from './profile.ts'
@@ -330,7 +330,7 @@ export async function runExperiment(options: ExperimentOptions) {
     const common = resolve(options.root, execFileSync('git', ['rev-parse', '--git-common-dir'], {cwd: options.root, encoding: 'utf8'}).trim(), 'berry-eval-leases')
     if (options.resource) {
       await writeJson(join(directory, 'experiment.json'), {status: 'waiting-for-resource', requested, source: source.hash, resource: options.resource, owner})
-      releases.push(await lease(options.resource, directory, common, wait))
+      releases.push(await lease(options.resource, directory, common, wait, true))
     }
     if (options.desktop) {
       await writeJson(join(directory, 'experiment.json'), {status: 'preparing-desktop', requested, source: source.hash, owner})
@@ -346,7 +346,7 @@ export async function runExperiment(options: ExperimentOptions) {
     // Each trial owns its profile, ports, browser connection and Windows Job.
     // Retain cached artifacts across restarts without serializing independent
     // applications or waiting for an unrelated installation's delivery.
-    if (options.runtime) releases.push(await lease('desktop-cache-use:' + randomUUID(), directory, hostPath(options.runtime.root)))
+    if (options.runtime) releases.push(await retainDesktop(options.runtime, directory))
     const trials: (TrialReport & {directory: string; scenario: string})[] = []
     const configuration = {requested, scenario: options.scenario, source: source.hash, resource: options.resource ?? null, desktop: options.runtime ?? null,
       started: new Date(started).toISOString(), preparationMs: Date.now() - started, owner,

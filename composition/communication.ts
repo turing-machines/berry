@@ -8,14 +8,15 @@ import {address, immutable, type Json} from '../machine/memory/value.ts'
 import {Observations} from '../machine/observations.ts'
 import type {HostChannel} from '../server/channel.ts'
 import type {Entry} from '../machine/installations.ts'
-import {agentId, describeExecution, describeWork, executionEvidence, executionAccess} from '../machine/agents.ts'
+import {agentId, describeExecution, describeWork, executionEvidence, executionAccess, openConversation} from '../machine/agents.ts'
 import {reference} from '../machine/memory/memory.ts'
 import type {DelegatedBindings} from './delegated-bindings.ts'
+import type {Navigation} from '../machine/ui/navigation.ts'
 
 export type ConfiguredExecutions = Readonly<{version: string; entries(): readonly Entry[]}>
 type DelegatedEntry = Entry & Readonly<{configured: boolean; agents: readonly string[]; origin?: Json}>
 
-export const communicationNames = ["machine.execution.list", "machine.execution.inspect", "machine.execution.start", "machine.execution.send", "machine.execution.subscribe", "machine.execution.unsubscribe", "machine.call.read", "machine.call.send", "machine.call.cancel"] as const
+export const communicationNames = ['machine.execution.list', 'machine.execution.inspect', 'machine.execution.start', 'machine.agent.open', 'machine.instance.present', 'machine.execution.send', 'machine.execution.subscribe', 'machine.execution.unsubscribe', 'machine.call.read', 'machine.call.send', 'machine.call.cancel'] as const
 
 // A host capability façade over existing executions, ports and State. The
 // accepted Tool binding captures its ceiling; guest IDs never confer access.
@@ -61,10 +62,35 @@ export class Communication {
         }
       }
       return {id: name, version,
+        ...(name === 'machine.instance.present' ? {port: {input: false, output: true, limits: {messages: 1, bytes: 8192, pending: 1}}} : {}),
         tool: {definition, ...(independent ? {delegation: immutable({permissions: configuration.grants, defaults: []})} : {}), execute, recover: execute}}
     }
     const bindings = [
-      binding("machine.call.cancel", 'Cancel your own admitted child call through Control. Supply its exact callId receipt. Cancellation closes local admission and signals running work; it neither undoes external effects nor proves that a provider stopped. Late observations remain in History. Repeating cancellation preserves the existing outcome. Parents, siblings and unrelated calls are excluded.', {
+      binding('machine.instance.present', 'Publish a request to show existing permitted work in the workspace that sent the triggering user message. No new work or grant is created. Returns publication acceptance, not proof that a screen changed; other views and historical readers retain a link.', {
+        reference: {...string, description: 'Exact original instance ID from an opening receipt or permitted work discovery.'},
+        trigger: {...string, description: 'Exact accepted user input message ID from the current conversation context. Inter-agent inputs cannot request automatic navigation.'},
+      }, ['reference', 'trigger'], async (args, caller, call) => {
+        const target = this.#recipient(String(args.reference), true, caller, grants), owner = this.#root(caller)
+        const accepted = machine.queries.inputReceipt(owner, String(args.trigger))
+        const record = accepted && machine.inspect(accepted.executionId).ports[accepted.executionId]?.records[accepted.sequence - 1]
+        if (!record || record.direction !== 'input' || record.source || !call.port) throw new Error('Presentation requires an original user input and connected output')
+        const work = await describeExecution(machine, target)
+        const publication: Navigation = {type: 'ui.navigation', call: call.id, execution: caller.id,
+          trigger: {instance: owner, message: record.id}, destination: {machineId: machine.id, generation: machine.generation, kind: 'instance', id: machine.queries.first(target.id)},
+          title: (work.agent?.title ?? target.target.definition.name).slice(0, 512)}
+        await call.port.emit({id: call.id, kind: 'message', content: publication})
+        return {published: true, destination: publication.destination}
+      }, true),
+      binding('machine.agent.open', 'Open a public conversation with its exact structured initial input, reusing the original instance for the same agent and input. Omitted input opens the default conversation. Returns admission, not native readiness or screen presentation. Use machine.execution.start for independent new work.', {
+        agent: {...string, description: 'Exact public agent ID from discovery.'}, input: {},
+      }, ['agent'], async (args, caller) => {
+        const entries = this.#entries(grants).filter(entry => entry.agents.includes(String(args.agent)))
+        if (entries.length !== 1 || !entries[0]!.conversation) throw new Error('Choose one permitted public conversation agent')
+        const id = await openConversation(machine, String(args.agent), entries[0]!, args.input, caller.limits)
+        this.#recipient(id, false, caller, grants)
+        return {...await this.#openingReceipt(id), instance: machine.queries.first(id)}
+      }, true),
+      binding('machine.call.cancel', 'Cancel your own admitted child call through Control. Supply its exact callId receipt. Cancellation closes local admission and signals running work; it neither undoes external effects nor proves that a provider stopped. Late observations remain in History. Repeating cancellation preserves the existing outcome. Parents, siblings and unrelated calls are excluded.', {
         call: {...string, description: 'Exact callId admitted by this invocation. A Port is not required.'},
       }, ['call'], async (args, caller) => {
         const child = caller.calls.find(child => child.id === args.call && child.target && !child.rejected)

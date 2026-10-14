@@ -43,7 +43,7 @@ const grants = mode === 'collect' ? ['gemini-media.collect'] : mode === 'render'
 await writeFile(join(directory, 'assembly.yaml'), stringify({entry: null,
   capabilities: ["machine.instance.state.read", "machine.instance.state.write", "machine.context.read"], permissions: [],
   packages: {'berry/vault': {version: '1'}, 'berry/retained-files': {version: '2'},
-    ...(mode === 'collect' ? {} : {'berry/local-computer': {version: '2'}, [ffmpegPackage.slice(0, ffmpegPackage.lastIndexOf('@'))]: {version: ffmpegPackage.slice(ffmpegPackage.lastIndexOf('@') + 1), dependencies: {computer: 'computer'}, config: {ffmpeg, ffprobe}}}),
+    ...(mode === 'collect' ? {} : {'berry/local-computer': {version: '3'}, [ffmpegPackage.slice(0, ffmpegPackage.lastIndexOf('@'))]: {version: ffmpegPackage.slice(ffmpegPackage.lastIndexOf('@') + 1), dependencies: {computer: 'computer'}, config: {ffmpeg, ffprobe}}}),
     ...(live ? {'berry/openrouter': {version: '2'}} : {})}, models: {preference: live ? [modelDefaults.generation.request] : []},
   limits: {calls: 160, steps: 640, concurrency: 2, timeout: 3600000}}))
 const declaration = await buildAssembly(join(directory, 'assembly.yaml'))

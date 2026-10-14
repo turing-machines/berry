@@ -97,6 +97,20 @@ test('queued proposals receive their own compute allowance after worker initiali
   } finally {await runtime.close()}
 })
 
+test('a burst exceeding transport capacity waits without failing valid proposals and close releases all waiters', async () => {
+  const runtime = new JavaScript()
+  try {
+    const step = runtime.compile('export default input => input * 2')
+    const results = await Promise.all(Array.from({length: 96}, (_, index) => step({...input, input: index})))
+    assert.deepEqual(results.map(result => result.result?.content), Array.from({length: 96}, (_, index) => index * 2))
+    const blocked = runtime.compile('export default function () {while (true) {}}')
+    const pending = Array.from({length: 64}, () => assert.rejects(blocked(input), /closed/))
+    await runtime.close()
+    await Promise.all(pending)
+    await assert.rejects(step(input), /closed/)
+  } finally {await runtime.close()}
+})
+
 test('closing a runtime during startup joins its worker without aborting the host process', async () => {
   const source = `
     import assert from 'node:assert/strict';

@@ -1,5 +1,4 @@
 import {execFileSync} from 'node:child_process'
-import {randomUUID} from 'node:crypto'
 import {mkdir, readFile, realpath, statfs, writeFile} from 'node:fs/promises'
 import {join, resolve} from 'node:path'
 import {pathToFileURL} from 'node:url'
@@ -10,7 +9,7 @@ import {nightlyConnections} from '../profile.ts'
 import {runTrial, type TrialReport, type RunOptions} from '../runner.ts'
 import {scenario} from '../scenario.ts'
 import {verifySource, type Snapshot} from '../snapshot.ts'
-import {prepareDesktop, hostPath, windowsPath, type DesktopRuntime} from '../windows/platform.ts'
+import {prepareDesktop, hostPath, windowsPath, retainDesktop, type DesktopRuntime} from '../windows/platform.ts'
 import type {NightCase} from './catalog.ts'
 import {keepAwake} from './power.ts'
 import {coverage, coverageSummary} from './coverage.ts'
@@ -200,7 +199,7 @@ export async function runNight(plan: NightPlan, directory: string, environment: 
       releases.push(() => power!.close())
       await writeJson(join(directory, 'power.json'), {pid: power.pid, at: new Date().toISOString(), scope: 'Prevent Windows automatic idle sleep until supervisor close or deadline; no display or persistent power setting changes'})
     }
-    releases.push(await lease(plan.resource, directory, plan.resourceDirectory, AbortSignal.any([controller.signal, AbortSignal.timeout(Math.max(1, Math.min(3600000, deadline - Date.now())))])))
+    releases.push(await lease(plan.resource, directory, plan.resourceDirectory, AbortSignal.any([controller.signal, AbortSignal.timeout(Math.max(1, Math.min(3600000, deadline - Date.now())))]), true))
     let runtime: DesktopRuntime & {dependencies: string} | undefined
     if (report.trials.some(item => item.boundary === 'desktop')) {
       if (!plan.desktop) throw new Error('Desktop cases require a pinned Windows distribution')
@@ -210,7 +209,7 @@ export async function runNight(plan: NightPlan, directory: string, environment: 
       const lock = JSON.parse(await readFile(join(source, 'clients/app/package-lock.json'), 'utf8'))
       if (lock.packages?.['node_modules/@playwright/test']?.version !== desktop.playwrightVersion) throw new Error('Desktop Playwright differs from the source lockfile')
       runtime = {...desktop, dependencies: windowsPath(join(await realpath(join(source, 'node_modules')), 'berry-evaluation-anchor.cjs'))}
-      releases.push(await lease('desktop-cache-use:' + randomUUID(), directory, hostPath(desktop.root)))
+      releases.push(await retainDesktop(desktop, directory))
       await writeJson(join(directory, 'desktop.json'), runtime)
     }
     while (report.trials.some(item => item.status === 'not-run') || active.size || plan.campaign && !controller.signal.aborted) {

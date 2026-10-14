@@ -19,7 +19,7 @@ export class ACPTransport {
   begin(): void {this.#bytes = 0; this.#frames = 0}
   pendingRequest(id: string | number | null): string | undefined { return this.#requests.get(id) }
   notificationHandled(): void { this.#notification?.() }
-  constructor(process: ProcessHandle, signal: AbortSignal, limits = {frameBytes: 262144, outputBytes: 262145, totalBytes: 4 * 1048576}, correlate = false) {
+  constructor(process: ProcessHandle, signal: AbortSignal, limits: {frameBytes: number; outputBytes: number; totalBytes: number; frames?: number} = {frameBytes: 262144, outputBytes: 262145, totalBytes: 4 * 1048576}, correlate = false) {
     this.#process = process
     this.#signal = AbortSignal.any([signal, this.#lifetime.signal])
     const encoder = new TextEncoder(), decoder = new TextDecoder('utf-8', {fatal: true})
@@ -34,7 +34,7 @@ export class ACPTransport {
           // Framing pressure is bounded before the SDK allocates parsed requests
           // or starts handlers. JSON strings cannot contain literal newlines.
           for (const character of page.stdout) if (character === '\n') this.#frames++
-          if (this.#bytes > limits.totalBytes || this.#frames > 1024) throw new Error('ACP process output exceeds the turn allowance')
+          if (this.#bytes > limits.totalBytes || this.#frames > (limits.frames ?? 1024)) throw new Error('ACP process output exceeds the turn allowance')
           this.#cursor = page.cursor
           await process.discard(this.#cursor)
           if (page.stdout) controller.enqueue(encoder.encode(page.stdout))

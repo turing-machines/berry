@@ -6,7 +6,7 @@ using BerryTemperature;
 public static class Checks {
   static int checks;
   static void Yes(bool value,string name){if(!value)throw new Exception(name);checks++;}
-  public static int Main(string[] args){
+  [STAThread] public static int Main(string[] args){
     HostPolicy.SourcePath=args[0];
     long now=Data.Now;
     Yes(Data.Temperature(0)==null && Data.Temperature(Double.NaN)==null && Data.Temperature(Double.PositiveInfinity)==null,"unknown and invalid sensors stay missing");
@@ -30,6 +30,22 @@ public static class Checks {
       Yes(Data.LoadHistory(root,path,now).Single().cpuC==80,"atomic history replacement");
       string settings=Path.Combine(root,"settings.json");Data.Atomic(settings,new{x=12});Data.Atomic(settings,new{x=13});
       Yes(Data.ReadShared(settings).Contains("13"),"atomic settings replacement");
+      var mode=new WorkloadMode(root);
+      Yes(mode.Read()=="guarded","new user starts guarded");
+      mode.Select("unrestricted");
+      Yes(new WorkloadMode(root).Read()=="unrestricted","mode is shared and survives reopening");
+      File.WriteAllText(Path.Combine(root,"mode"),"invalid");
+      Yes(mode.Read()=="unrestricted" && mode.Error!=null,"invalid mode retains last accepted choice");
+      mode.Select("guarded");
+      using(var show=new System.Threading.EventWaitHandle(false,System.Threading.EventResetMode.AutoReset))
+      using(var widget=new Widget(root,Path.Combine(root,"state"),null,path,0,show)) {
+        widget.Show();System.Windows.Forms.Application.DoEvents();
+        ((System.Windows.Forms.RadioButton)widget.Controls["unrestricted"]).PerformClick();
+        Yes(mode.Read()=="unrestricted","widget click immediately publishes unrestricted policy");
+        ((System.Windows.Forms.RadioButton)widget.Controls["guarded"]).PerformClick();
+        Yes(mode.Read()=="guarded","widget click immediately restores guarded policy");
+        widget.Close();
+      }
       string policy=Path.Combine(root,"limits.json");
       string original=File.ReadAllText(args[0]);File.WriteAllText(policy,original);
       HostPolicy.SourcePath=policy;

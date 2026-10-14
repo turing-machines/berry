@@ -68,7 +68,7 @@ export type ComponentRegistration = Readonly<{targets: readonly string[]; compon
 
 const uiNames = ["machine.ui.publish", "machine.ui.inspect", "machine.ui.unpublish", "machine.ui.update", "machine.instance.send", "machine.ui.call", "machine.user.request", "machine.user.respond", "machine.user.terminal"]
 const instanceNames = ["machine.instance.read", "machine.instance.state.read", "machine.instance.state.write"]
-const hostingNames = ["machine.service.serve", "machine.service.start", "machine.service.replace", "machine.service.connect", "machine.service.write", "machine.service.inspect", "machine.service.stop", "machine.schedule.create", "machine.schedule.inspect", "machine.schedule.pause", "machine.schedule.authorize"]
+const hostingNames = ["machine.service.serve", "machine.service.start", "machine.service.replace", "machine.service.connect", "machine.service.write", "machine.service.inspect", "machine.service.stop", "machine.schedule.create", "machine.schedule.inspect", "machine.schedule.pause", "machine.schedule.resume", "machine.schedule.update", "machine.schedule.next", "machine.schedule.authorize"]
 const internalNames = [...uiNames, ...instanceNames, ...hostingNames, ...communicationNames, "machine.notification.publish", "machine.state.read", "machine.state.write", "machine.context.read", "machine.catalog.read", "machine.secret.list"]
 const suppliedObservation: ResourceObservation = Object.freeze({at: null, complete: true, scope: 'supplied objects only; external inventory is not observed', status: 'observed'})
 

@@ -20,7 +20,7 @@ import {readInterfaceOffers, readBrowserEvent} from '../../../../server/presenta
 import {record} from '../../../../server/protocol.ts'
 import {AttachmentViewer, type MediaPart} from './attachments.tsx'
 import {ServiceContent, type ServiceView} from './service.tsx'
-import {AgentIcon, displayName} from '../ui/collection.tsx'
+import {AgentIcon, Details, displayName} from '../ui/collection.tsx'
 import {useWindowTitle} from './window-frame.tsx'
 import {FocusRegion} from '../platform/focus-region'
 import {Dialog} from '../platform/dialog'
@@ -53,7 +53,8 @@ export function OfferView({api, offer, identity}: {api:Api; offer:InterfaceOffer
   },[api,offer?.root,offer?.name,offer?.instanceId,offer?.format,offer?.target,unavailable,attempt])
   if(unavailable)return <View style={{padding:20,gap:12}}>
     {!!offer?.fallback && <Text selectable style={{color:color.secondary}}>{offer.fallback}</Text>}
-    <Text accessibilityRole="alert" style={{color:color.secondary}}>{unavailable}</Text></View>
+    <Text accessibilityRole="alert" style={{color:color.secondary}}>This interface is unavailable with the current setup.</Text>
+    <Details><Text selectable style={{color:color.secondary}}>{unavailable}</Text></Details></View>
   if(error)return <View style={{padding:20,gap:12}}><Notice>{error}</Notice>
     <Button label="Retry interface launch" onPress={()=>setAttempt(value=>value+1)} /></View>
   return source?<Surface key={`${source.surface}/${source.revision}`} api={api} source={source} identity={identity} autoOpen={open} viewport />

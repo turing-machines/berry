@@ -9,7 +9,7 @@ const generation = new Set(['generate_video', 'generate_video_batch', 'generate_
 const pending = new Set(['pending', 'queued', 'in_progress', 'processing'])
 const terminal = new Set(['completed', 'failed', 'cancelled'])
 const completion = 'Berry waits for these original Higgsfield jobs and returns their terminal results and attachments in this call. No follow-up polling or display call is required. Cancellation stops local observation; it does not confirm provider cancellation. '
-type Job = {index: number; job_id: string}
+type Job = {index: number; job_id: string; model?: string}
 
 function data(result: ToolResult): Record<string, Json> | undefined {
   if (!isObject(result.content) || !Array.isArray(result.content.parts)) return undefined
@@ -47,13 +47,17 @@ export function higgsfieldJobs(binding: Binding, clock: Clock): Binding {
         const submitted = await original.execute(args, internal)
         if (submitted.isError || submitted.retry) return submitted
         const receipt = data(submitted)
-        if (!Array.isArray(receipt?.results) || !receipt.results.length) return submitted
-        if (receipt.results.length > 12) throw new Error('Higgsfield returned too many jobs; original receipt is retained')
-        const submittedJobs = receipt.results
+        const batch = definition.name.endsWith('_batch')
+        const submittedJobs = batch ? receipt?.jobs : receipt?.results
+        if (!Array.isArray(submittedJobs) || !submittedJobs.length) return submitted
+        if (submittedJobs.length > 12) throw new Error('Higgsfield returned too many jobs; original receipt is retained')
         const jobs: Job[] = submittedJobs.map((item, index) => {
-          if (!isObject(item) || typeof item.id !== 'string' || !item.id || typeof item.model !== 'string' || !item.model || typeof item.status !== 'string'
+          const id = isObject(item) ? item[batch ? 'job_id' : 'id'] : undefined
+          if (!isObject(item) || typeof id !== 'string' || !id || (!batch && (typeof item.model !== 'string' || !item.model)) || typeof item.status !== 'string'
+            || batch && (!Number.isSafeInteger(item.index) || Number(item.index) < 0)
             || !pending.has(item.status) && !terminal.has(item.status)) throw new Error('Higgsfield job receipt is unrecognized; do not repeat the submission')
-          return {index: typeof item.index === 'number' && Number.isSafeInteger(item.index) && item.index >= 0 ? item.index : index, job_id: item.id}
+          return {index: typeof item.index === 'number' && Number.isSafeInteger(item.index) && item.index >= 0 ? item.index : index, job_id: id,
+            ...(typeof item.model === 'string' ? {model: item.model} : {})}
         })
         if (new Set(jobs.map(job => job.index)).size !== jobs.length || new Set(jobs.map(job => job.job_id)).size !== jobs.length)
           throw new Error('Higgsfield returned duplicate job identities; original receipt is retained')
@@ -62,17 +66,16 @@ export function higgsfieldJobs(binding: Binding, clock: Clock): Binding {
           const wait = observer()
           if (!wait) throw new Error('Higgsfield job observation is unavailable; original submission is retained')
           const before = clock.now()
-          const result = await wait.execute({jobs, timeout_seconds: 15}, {...internal, id: call.id + '/jobs/' + index})
+          const result = await wait.execute({jobs: jobs.map(({index, job_id}) => ({index, job_id})), timeout_seconds: 15}, {...internal, id: call.id + '/jobs/' + index})
           if (result.isError || result.retry) return result
           const observed = data(result)
           if (!Array.isArray(observed?.jobs) || observed.jobs.length !== jobs.length) throw new Error('Higgsfield job observation is incomplete; original jobs remain retained')
           const rows = observed.jobs
           const records = jobs.map(job => {
             const row = rows.find(item => isObject(item) && item.job_id === job.job_id && item.index === job.index)
-            const original = submittedJobs.find(item => isObject(item) && item.id === job.job_id) as {model: string}
             if (!isObject(row) || typeof row.status !== 'string' || !pending.has(row.status) && !terminal.has(row.status))
               throw new Error('Higgsfield job observation does not match its original receipt')
-            if (row.model !== original.model) throw new Error('Higgsfield changed the original job model; do not regenerate')
+            if (job.model !== undefined && row.model !== job.model) throw new Error('Higgsfield changed the original job model; do not regenerate')
             return row
           })
           if (records.every(row => terminal.has(String(row.status)))) {
@@ -89,8 +92,9 @@ export function higgsfieldJobs(binding: Binding, clock: Clock): Binding {
               readContent({parts: [part]}); parts.push(part)
             }
             if (port && parts.length) await port.emit({id: call.id + '/attachments', kind: 'message', content: {parts}})
-            return {isError: records.some(row => row.status !== 'completed'),
-              content: {parts: [{text: encode({jobs: records, all_terminal: true})}, ...parts,
+            const partial = typeof receipt?.failed_count === 'number' && receipt.failed_count > 0
+            return {isError: partial || records.some(row => row.status !== 'completed'),
+              content: {parts: [{text: encode({jobs: records, all_terminal: true, ...(partial ? {submission: receipt} : {})})}, ...parts,
                 ...(call.output && parts.length ? [{text: 'These attachments are already delivered to the conversation. Do not attach them again.'}] : [])]}}
           }
           // Long polling normally supplies the pacing. Bound an immediately

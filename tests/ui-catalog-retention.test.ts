@@ -31,6 +31,7 @@ for (const source of ['catalog', 'preview'] as const) test(`${source} byte consu
 function changed() {
   const {version:_,...descriptor}=JSON.parse(artifacts.descriptor)
   delete descriptor.components.Card
+  descriptor.components.AgentPermissions.description = "Earlier conversation-only access description"
   const client=Buffer.concat([Buffer.from(artifacts.client),Buffer.from('\n/* catalog update */')])
   const version=createHash('sha256').update(JSON.stringify(descriptor)).update(client).update(artifacts.style).update(artifacts.stream).digest('hex')
   return {...artifacts,client,descriptor:JSON.stringify({...descriptor,version})}
@@ -185,7 +186,7 @@ tools: [load]
 export default (input,tools)=>tools.load({from:input})`}],'read',[],["machine.ui.publish"])
   const readRoot=await machine.prepare(readBytes,["machine.ui.publish"])
   const previousReader=machine.installations.find(item=>item.root===readRoot)!.installation
-  assert.ok(previousReader.exports.every(entry=>entry.permissions.includes('machine.ui.publish')), 'Nested work retains its admitted workflow authority')
+  assert.ok(previousReader.exports.every(entry=>entry.permissions.includes("machine.ui.publish")), 'Nested work retains its admitted workflow authority')
   const input={format:'json-render',title:'Original',fallback:'Original',document:{catalogId:catalog.descriptor.id,catalogVersion:catalog.descriptor.version,
     spec:{root:'root',state:{},elements:{root:{type:'Card',props:{title:'Original catalog'}}}}}}
   const limits=()=>({calls:12,steps:40,concurrency:2,deadline:Date.now()+30000})

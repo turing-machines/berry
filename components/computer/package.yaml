@@ -1,5 +1,5 @@
 kind: component
 name: berry/local-computer
-version: "2"
+version: "3"
 component:
   module: ./component.ts#LocalComputerComponent

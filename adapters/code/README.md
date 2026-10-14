@@ -69,7 +69,12 @@ subsequent executions usable. Worker/compute deadlines remain enforced by the ad
 Worker initialization and queued proposals have a separate 30-second transport
 deadline. The original two-second compute deadline starts when that proposal
 actually enters the evaluator, rather than including startup and earlier work.
-The queue remains capped at 32 and Control still owns execution allowances.
+The worker transport remains capped at 32 posted proposals. Additional callers
+wait for space before posting, within the same original 30-second transport
+deadline; a burst does not make valid code an invalid transition. These are
+unaccepted pure proposals held by their executions, not another effect queue.
+Closing the runtime rejects admission waiters and joins its owned worker.
+Control still owns execution allowances, cancellation and acceptance of results.
 No timed-out proposal or Tool effect is retried by this transport correction.
 
 One lazily opened evaluator worker lives until its owning CodeRuntime closes or

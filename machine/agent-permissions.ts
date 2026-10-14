@@ -39,4 +39,22 @@ export class AgentPermissions {
     return {conditions: [{namespace: AgentPermissions.namespace, key: selection.id, version: selection.version}],
       ...(pending ? {refusal: 'Agent access is pending; wait for the current response before sending another message'} : {})}
   }
+
+  async opening(origin: Json | undefined, permissions: readonly string[]): Promise<{conditions: readonly StateCondition[]; refusal?: string}> {
+    if (!isObject(origin) || typeof origin.selection !== 'string' || typeof origin.agent !== 'string') return {conditions: []}
+    const {state} = this.#context
+    if (!state || !isReference(origin.preparation as Json)) throw new Error('Agent opening requires its retained preparation and selection')
+    const installations = this.#context.installations()
+    const prepared = installations.find(item => item.root === (origin.preparation as {$ref: string}).$ref)
+    const selected = await state.get(AgentPermissions.namespace, origin.selection)
+    const reference = isObject(selected.value) ? selected.value.preparation : undefined
+    const desired = isReference(reference as Json) ? installations.find(item => item.root === (reference as {$ref: string}).$ref) : undefined
+    const conditions = [{namespace: AgentPermissions.namespace, key: origin.selection, version: selected.version}]
+    if (!prepared || !desired || !Object.hasOwn(desired.agents, origin.agent))
+      return {conditions, refusal: 'Selected agent preparation is unavailable'}
+    // The exact accepted source stays pinned. Current installed-agent grants
+    // may stop future openings, but never lend new authority to an older one.
+    const denied = prepared.installation.permissions.find(id => permissions.includes(id) && !desired.installation.permissions.includes(id))
+    return {conditions, ...(denied === undefined ? {} : {refusal: 'Agent access no longer permits: ' + denied})}
+  }
 }

@@ -132,6 +132,15 @@ export class HarnessDiscovery implements HostChannel {
     const conditions = ['machine.components', 'machine.component-packages', 'machine.permissions', 'selected.installations']
       .map(namespace => ({namespace, version: machine.state!.version(namespace)}))
     const endpoint = immutable(source.endpoint)
+    if (operation === 'add') {
+      const aliases = (await this.#components.list()).filter(record => record.id !== component && record.selection?.enabled
+        && ['harness', 'acp'].includes(record.selection.package.id))
+      if (aliases.some(record => {
+        const value = record.selection!.configuration as HarnessConfiguration
+        return value.runtime?.candidate.profile === profile.id && value.home === source.location.home
+          && address(value.location ?? {kind: 'local'}) === address(endpoint)
+      })) throw new Error('This native account already has a writable harness source. Open or update that source instead of adding an alias.')
+    }
     const runtimeReview = await source.review(runtime, [profile.discovery], signal)
     const previous = await this.#components.read(component), ceiling = await this.#authority.read()
     const selected = machine.selections.find(item => item.id === installation)
@@ -177,7 +186,7 @@ export class HarnessDiscovery implements HostChannel {
       const config = {...saved, ...(upgrade ? {session: sessionCapabilities} : {}), runtime: runtimeReview, bridge: bridgeIdentity(profile)}
       const related = [await this.#components.selectionWrite(component, previous.version, {...previous.selection,
         revision: HarnessComponent.package.revision, package: HarnessComponent.package.id, configuration: config})]
-      if (upgrade) related.push(this.#authority.selectionWrite(ceiling.version, [...new Set([...ceiling.permissions, ...permissions])]))
+      if (upgrade) related.push(this.#authority.selectionWrite(ceiling.version, [...new Set([...ceiling.permissions, ...permissions, component + '.sessions'])]))
       const request = {id: installation, version: selected.version, root: content,
         permissions, connections: upgrade ? {...connections, 'acp.session': connection} : connections}
       if (conditions.some(condition => machine.state!.version(condition.namespace) !== condition.version))
@@ -214,7 +223,7 @@ export class HarnessDiscovery implements HostChannel {
       revision: HarnessComponent.package.revision, enabled: true, configuration: config, dependencies: {computer}})
     const access = requestedAccess ?? []
     const permissions = [component + '.session', ...capabilities, ...access]
-    const permissionWrite = this.#authority.selectionWrite(ceiling.version, [...new Set([...ceiling.permissions, ...permissions])])
+    const permissionWrite = this.#authority.selectionWrite(ceiling.version, [...new Set([...ceiling.permissions, ...permissions, component + '.sessions'])])
     const request = {id: installation, version: selected?.version ?? 0, root: content, permissions,
       connections: {'acp.session': component + '.session'}}
     related.push(componentWrite, permissionWrite)

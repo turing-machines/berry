@@ -17,6 +17,25 @@ import type {Message} from './ports/port.ts'
 import {AgentPermissions} from './agent-permissions.ts'
 
 type PublicEntry = Readonly<{ target: string; permissions: readonly string[]; conversation?: true; origin?: Json }>
+export const conversationRequest = (agent: string, input?: Json) => `conversation:${address(input === undefined ? agent : [agent, input]).slice(7)}`
+
+// Control's atomic request index owns keyed openings, including an acknowledgement
+// lost across a later source selection. It never substitutes the original input.
+export async function openConversation(machine: Machine, agent: string, entry: PublicEntry, input: Json | undefined, limits: Limits): Promise<string> {
+  const request = conversationRequest(agent, input)
+  const existing = () => {
+    const prior = machine.queries.request(request)
+    if (prior === undefined) return undefined
+    const root = machine.inspect(machine.queries.first(prior))
+    if (root.input !== (input === undefined ? null : address(input))) throw new Error('Conversation opening input differs from its original receipt')
+    return root.id
+  }
+  const prior = existing()
+  if (prior !== undefined) return prior
+  if (!entry.conversation) throw new Error('Agent does not expose a conversation')
+  try {return await machine.start(entry.target, input, entry.permissions, limits, request, entry.origin)}
+  catch (error) {const accepted = existing(); if (accepted !== undefined) return accepted; throw error}
+}
 const settingsNamespace = AgentPermissions.namespace
 export type ConversationSettings = Readonly<{instanceId: string; title: string; version: number; preparation: string; appliedPreparation: string;
   permissions: readonly string[]; appliedPermissions: readonly string[]; status: 'applied' | 'pending' | 'unavailable'; reason?: string;
@@ -277,6 +296,8 @@ export class Agents {
       // The current host pointer is not the owner of retained work membership.
       || /^startup:\d+$/.test(execution.requestId ?? '')
       || /^(conversation|instance|message):[a-f0-9]{64}$/.test(execution.requestId ?? '')
+      || /^schedule:[a-f0-9]{64}$/.test(execution.requestId ?? '')
+        && retainedExports(this.#machine.installations, execution).some(item => item.agent !== undefined)
   }
 
   #retained(initial: ExecutionView) {
@@ -394,10 +415,11 @@ export class Agents {
 
   // The default conversation-opening policy reuses one chain. Explicit instance
   // creation below is independent of this UI policy and of interface support.
-  async open(target: string): Promise<string> {
+  async open(target: string, input?: Json): Promise<string> {
     const entry = this.#accepted(target)
     if (!entry.conversation) throw new Error('Agent does not expose a conversation')
-    return this.current(target) ?? this.#machine.start(entry.target, undefined, entry.permissions, this.#limits(), `conversation:${address(target).slice(7)}`, entry.origin)
+    if (input === undefined) {const current = this.current(target); if (current) return current}
+    return this.#machine.queries.latest(await openConversation(this.#machine, target, entry, input, this.#limits()))
   }
   async start(target: string, input: Json | undefined, requestId: string): Promise<string> {
     if (!/^[a-zA-Z0-9._:-]{1,128}$/.test(requestId)) throw new Error('Invalid instance request ID')

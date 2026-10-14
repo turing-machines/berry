@@ -40,9 +40,9 @@ export function sessionOperation(resource: SessionResource, accounting?: ModelAc
       const receive = async (cancel = signal) => {
         const message = await interrupted(wait(call.port!.receive()), cancel)
         const command = readSessionCommand(message.content)
-        if (!message.source || sources.has(message.source.call)) throw new Error('Each session command requires a distinct admitted sender call')
+        if (!message.source || !('call' in message.source) || sources.has(message.source.call)) throw new Error('Each session command requires a distinct admitted sender call')
         sources.add(message.source.call)
-        return {message, command}
+        return {message: {...message, source: message.source}, command}
       }
       const emit = async (message: Awaited<ReturnType<typeof receive>>['message'], result: ToolResult, final = false) => {
         const audio = session!.takeAudio?.()

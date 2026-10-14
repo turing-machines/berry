@@ -38,6 +38,15 @@ def wait_for_policy(config):
             return
         if host.get('stopped') or host.get('implementation') == expected:
             return
+        # A delivery may explicitly qualify the existing owner's request
+        # protocol for this exact installed implementation. This receipt never
+        # authorizes a later or different code update.
+        try:
+            compatible = json.loads((Path(config['bin'])/'compatibility.json').read_text())
+        except (OSError, ValueError):
+            compatible = {}
+        if compatible.get('installed') == expected and host.get('implementation') in compatible.get('accepted', []):
+            return
         # A stale receipt cannot keep a dead service from starting anew.
         if subprocess.run(['/usr/bin/systemctl', 'is-active', '--quiet', 'berry-workloads.service']).returncode != 0:
             return
@@ -53,8 +62,14 @@ def run(argv):
     config = configured()
     if not argv:
         raise ValueError('Expected a command')
+    environment = dict(os.environ)
+    if config and (Path(config['windowsDirectory'])/'windows-job.json').exists():
+        environment['BERRY_WORKLOAD_WINDOWS_JOB'] = str(Path(config['windowsDirectory'])/'windows-job.json')
+        option = '--require=' + json.dumps(str(Path(config['bin'])/'windows-job.cjs'))
+        if option not in environment.get('NODE_OPTIONS', ''):
+            environment['NODE_OPTIONS'] = (environment.get('NODE_OPTIONS', '') + ' ' + option).strip()
     if inside() or config is None:
-        os.execvpe(argv[0], argv, os.environ)
+        os.execvpe(argv[0], argv, environment)
     if config.get('version') != 1:
         raise ValueError('Unknown workload host configuration')
     wait_for_policy(config)
@@ -79,7 +94,7 @@ def run(argv):
                 if time.monotonic() >= deadline:
                     raise RuntimeError('Workload host did not start; refusing an unguarded run')
                 time.sleep(.1)
-    request = {'command': argv, 'cwd': os.getcwd(), 'environment': dict(os.environ),
+    request = {'command': argv, 'cwd': os.getcwd(), 'environment': environment,
                'label': os.environ.get('npm_lifecycle_event', Path(argv[0]).name)}
     s.sendall(json.dumps(request).encode() + b'\n')
     def cancel(signum, frame):

@@ -35,7 +35,13 @@ export function webTools(installation: string, http: WebReader): readonly Bindin
       if (method === 'HEAD' && input.format !== undefined) throw new WebError('invalid_arguments', 'HEAD accepts only url and method')
       let response
       try { response = await http.read(input.url as string, webLimits.maxBytes, signal, {method}) }
-      catch (error) { return {isError: true, content: webFailure(error, signal)} }
+      catch (error) {
+        const failure = webFailure(error, signal)
+        return {isError: true, content: failure.error.type === 'response_too_large'
+          ? {...failure, error: {...failure.error, message: failure.error.message
+            + '. Use the separately granted file-download Tool for complete media, then the retained-file exporter when workspace bytes are needed. Request missing access through the shared Tool chooser; do not regenerate the media.'}}
+          : failure}
+      }
       const mime = mediaType(response), html = isHTML(mime.essence)
       const metadata = {url: response.url, status: response.status, mediaType: response.headers['content-type'] ?? 'application/octet-stream', bytes: response.bytes.length,
         ...(response.headers['content-length'] ? {declaredBytes: response.headers['content-length']} : {}),

@@ -81,7 +81,13 @@ export default async function run(session: DesktopSession) {
       } else if (views.x + views.width > utilities.x + 1) return false
       return true
     }).toBe(true)
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false)
+    const layout = await page.evaluate(() => ({width: window.innerWidth, scroll: document.documentElement.scrollWidth,
+      overflow: [...document.querySelectorAll('*')].flatMap(node => {
+        const bounds = node.getBoundingClientRect()
+        return bounds.width && bounds.right > window.innerWidth + 0.5 ? [{tag: node.tagName, testId: node.getAttribute('data-testid'),
+          width: bounds.width, right: bounds.right, text: node.textContent?.slice(0, 80)}] : []
+      }).slice(0, 16)}))
+    assert.ok(layout.scroll <= layout.width, JSON.stringify({position, ...layout}))
   }
   const moveTaskbar = async (position: typeof positions[number]) => {
     await settings(page)
@@ -143,6 +149,23 @@ export default async function run(session: DesktopSession) {
   await page.getByRole('button', {name: 'Tools', exact: true}).click()
   await expect(page.getByRole('button', {name: 'Open Browser', exact: true})).toBeVisible()
   await expect(page.getByRole('button', {name: /^Open instance of/})).toHaveCount(0)
+  await page.evaluate(() => {
+    const Original = window.ResizeObserver, pending: (() => void)[] = []
+    window.ResizeObserver = class extends Original {
+      readonly callback: ResizeObserverCallback
+      constructor(callback: ResizeObserverCallback) {super(callback); this.callback = callback}
+      override observe(target: Element, options?: ResizeObserverOptions) {
+        if (target.matches('[data-testid="embedded-browser"]')) pending.push(() => this.callback([], this))
+        super.observe(target, options)
+      }
+    }
+    Object.assign(window, {flushRetiredBrowserResize() {
+      window.ResizeObserver = Original
+      const errors: string[] = []
+      for (const callback of pending) try {callback()} catch (error) {errors.push(String(error))}
+      return {callbacks: pending.length, errors}
+    }})
+  })
   await page.getByRole('button', {name: 'Open Browser', exact: true}).click()
   await page.getByRole('button', {name: 'New browser tab', exact: true}).click()
   const browserVisible = () => session.app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows().some((window: {
@@ -155,6 +178,11 @@ export default async function run(session: DesktopSession) {
   await page.keyboard.press('Escape')
   await expect.poll(browserVisible).toBe(true)
   await page.getByRole('button', {name: 'Close browser dock', exact: true}).click()
+  await expect(page.getByTestId('embedded-browser')).toHaveCount(0)
+  const lateLayout = await page.evaluate(() => (window as unknown as {flushRetiredBrowserResize(): {callbacks: number; errors: string[]}}).flushRetiredBrowserResize())
+  assert.ok(lateLayout.callbacks > 0)
+  assert.deepEqual(lateLayout.errors, [], 'A queued native-browser callback cannot read an unmounted ref')
+  await session.evidence.json('retired-browser-layout', lateLayout)
   await page.getByRole('button', {name: 'Scheduled', exact: true}).click()
   await expect(page.getByText('Nothing scheduled', {exact: true})).toBeVisible()
   await settings(page)
@@ -234,6 +262,12 @@ export default async function run(session: DesktopSession) {
   await expect(session.page.getByRole('textbox', {name: 'Message', exact: true})).toBeVisible()
   await expect(session.page.getByRole('button', {name: 'Send', exact: true})).toBeDisabled()
   await expect(session.page.getByText(unavailable.reason!, {exact: true})).toHaveCount(0)
+  const interfaceNotice = session.page.getByText('This interface is unavailable with the current setup.', {exact: true})
+  await expect(interfaceNotice).toBeVisible()
+  const interfaceDetails = interfaceNotice.locator('..').getByRole('button', {name: 'Technical details', exact: true})
+  await interfaceDetails.click()
+  await expect(session.page.getByText(unavailable.reason!, {exact: true})).toBeVisible()
+  await interfaceDetails.click()
   await allAgents(session.page)
   await session.page.getByRole('button', {name: 'Manage Agent Builder', exact: true}).click()
   await session.page.getByRole('button', {name: 'Remove Agent Builder', exact: true}).click()

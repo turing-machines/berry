@@ -17,9 +17,10 @@ import json,sys,subprocess,shlex
 from pathlib import Path
 source=Path(sys.argv[1]);user=sys.argv[2];target=Path('/usr/local/lib/berry-workloads')
 policy=json.loads((source/'limits.json').read_text());limits=policy['storage']
-for name in ['settings.py','storage.py','snapshot_cache.py','windows-cache.ps1','limits.json']:
+for name in ['settings.py','storage.py','snapshot_cache.py','storage-files.ts','windows-cache.ps1','limits.json']:
     temporary=target/(name+'.storage-new')
     temporary.write_bytes((source/name).read_bytes());temporary.chmod(0o644);temporary.replace(target/name)
+Path(target/'package.json').write_text('{"type":"module"}\n')
 Path('/etc/systemd/system/berry-storage.service').write_text(f'''[Unit]
 Description=Bounded Berry development cache maintenance
 After=network.target
@@ -46,6 +47,7 @@ WantedBy=timers.target
 ''')
 subprocess.run(['systemctl','daemon-reload'],check=True)
 subprocess.run(['systemctl','enable','--now','berry-storage.timer'],check=True)
+subprocess.run(['systemctl','restart','berry-storage.timer'],check=True)
 """
     subprocess.run([config['wsl'], '-d', config['distribution'], '-u', 'root', '--', '/usr/bin/python3', '-c',
                     root_code, str(source), username], check=True)

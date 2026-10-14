@@ -1,4 +1,4 @@
-import {Logger, logError} from '../../utils/log.ts'
+import {Logger, logError, type LogFields} from '../../utils/log.ts'
 import {LogQueue} from '../../adapters/log/queue.ts'
 
 // One document owns its diagnostic output. Transport is supplied by the host;
@@ -17,17 +17,24 @@ export class ClientLogging {
     this.log.scope('client').emit('info', 'client.started')
   }
 
-  failure(error: unknown, operation: 'uncaught' | 'unhandled' | 'render'): void {
-    this.log.scope('client').emit('error', 'client.failure', {...logError(error), operation, outcome: 'failed'})
+  failure(error: unknown, operation: 'uncaught' | 'unhandled' | 'render', location: LogFields = {}): void {
+    this.log.scope('client').emit('error', 'client.failure', {...logError(error), ...location, operation, outcome: 'failed'})
   }
 
-  browserFailure(event: {error?: unknown; message: string}): void {
+  browserFailure(event: {error?: unknown; message: string; filename?: string; lineno?: number; colno?: number}): void {
     // Browser layout notifications have no Error object. Keep them observable
     // under their known category instead of reporting an opaque JS exception.
     // Never retain arbitrary event text, URLs or authored content in diagnostics.
     if (event.error == null && ['ResizeObserver loop completed with undelivered notifications.', 'ResizeObserver loop limit exceeded'].includes(event.message)) {
       this.log.scope('client').emit('warn', 'client.layout', {operation: 'resize', outcome: 'deferred', reason: 'resize-observer-loop'})
-    } else this.failure(event.error, 'uncaught')
+    } else {
+      // Only the content-addressed renderer asset and numeric position cross
+      // this boundary, never its origin, query, arbitrary path or error text.
+      const asset = event.filename?.match(/\/_expo\/static\/js\/web\/index-([a-f0-9]{32})\.js$/)
+      this.failure(event.error, 'uncaught', asset ? {sourceId: 'renderer:' + asset[1],
+        ...(Number.isSafeInteger(event.lineno) && event.lineno! > 0 ? {sourceLine: event.lineno} : {}),
+        ...(Number.isSafeInteger(event.colno) && event.colno! > 0 ? {sourceColumn: event.colno} : {})} : {})
+    }
   }
 
   sample(): void {

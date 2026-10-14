@@ -329,8 +329,8 @@ export class Api {
   async info(signal: AbortSignal): Promise<MachineInfo> {
     return readMachineInfo(await this.#json('/machine', signal))
   }
-  async openAgent(id: string, signal: AbortSignal): Promise<string> {
-    const value = await this.#json(`/agents/${encodeURIComponent(id)}/open`, signal, {}) as { executionId?: unknown }
+  async openAgent(id: string, signal: AbortSignal, input?: Json): Promise<string> {
+    const value = await this.#json(`/agents/${encodeURIComponent(id)}/open`, signal, input === undefined ? {} : {input}) as { executionId?: unknown }
     if (typeof value.executionId !== 'string') throw new Error('Invalid conversation receipt')
     return value.executionId
   }

@@ -37,7 +37,7 @@ export class UIInputs {
           if(!call.port || !receipt.output)throw new UIRefusal('Input controls require an explicitly connected output port')
           const question=definition.name===request.name && isObject(input) && 'question' in input ? readInputRequest(input) : readInteractionRequest(input,definition.name===terminal.name), memory=new Memory()
           if(definition.name===terminal.name && (!('kind' in question) || question.kind!=='terminal'))throw new UIRefusal('Terminal publication requires an existing terminal reference')
-          const {deadline,...budget}=root.limits
+          const {deadline,...budget}=machine.inspect(caller.rootId).limits
           const limits={...budget,timeout:Math.max(1,deadline-clock.now())}
           // This capability delegates only one answer to the requesting instance.
           // Granting the request authorizes this narrow host-owned action;
@@ -47,7 +47,7 @@ export class UIInputs {
           await machine.admit(exportBundle(memory,memory.put([action.root])))
           const title='question' in question ? question.question.slice(0,200) : question.title
           const publication=await surfaces.publish(owner,call.id,{title,fallback:'question' in question ? question.question : question.message,
-            document:{format:'input',content:{version:'question' in question ? 'input-v1' : definition.name===terminal.name ? 'terminal-v1' : 'interaction-v1',request:question}},actions:[action],active:true,instanceId:owner},undefined,call.signal)
+            document:{format:'input',content:{version:'question' in question ? 'input-v1' : definition.name===terminal.name ? 'terminal-v1' : 'interaction-v1',request:question}},actions:[action],active:true,instanceId:owner,inputExecutionId:caller.rootId},undefined,call.signal)
           const source={surface:publication.surface,revision:publication.revision}
           await call.port.emit({id:call.id,kind:'message',content:{presentation:[source]}})
           return {isError:false,content:source}
@@ -65,7 +65,7 @@ export class UIInputs {
           content={inputResponse:{source,question:question.question,...value,
             labels:value.selected.map(id=>question.options.find(option=>option.id===id)!.label)}}
         }
-        const delivered=await machine.sendInstance(context.publication.instanceId,{id:context.interaction.id,content,
+        const delivered=await actions.sendInput(context.publication,{id:context.interaction.id,content,
           source:{execution:caller.id,instance:owner,call:call.id},correlation:context.interaction.id},context.interaction.limits,call.signal)
         return {isError:false,content:delivered}
       } catch(error) {

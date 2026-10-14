@@ -55,14 +55,14 @@ export function Navigation({position, place, items, navigate, settingsInAccount 
     <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{selected}}
       aria-current={selected ? 'page' : undefined} onPress={press}
       style={({pressed}) => ({flexShrink: 0, width: 56, minHeight: short ? 44 : 56,
-        paddingHorizontal: 4, paddingVertical: short ? 2 : 6,
+        paddingHorizontal: 4, paddingVertical: short ? 0 : 6,
         flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 3, borderRadius: 14,
         backgroundColor: selected ? color.accentSoft : pressed ? color.fill : 'transparent'})}>
       <Ionicons name={icon} size={21} color={selected ? color.accent : color.secondary} />
       <Text numberOfLines={1} style={{fontSize: 12, color: selected ? color.accent : color.secondary, fontWeight: '500'}}>{label}</Text>
     </Pressable>
   return <View testID="taskbar" style={{flex: 1, minWidth: 0, minHeight: 0, flexDirection: vertical ? 'column' : 'row',
-    alignItems: 'center', width: vertical ? 76 : undefined, gap: short ? 4 : 6, padding: short ? 4 : 8}}>
+    alignItems: 'center', width: vertical ? 76 : undefined, gap: short ? 2 : 6, padding: short ? 2 : 8}}>
     {utility('Home', 'home-outline', place === 'home', () => navigate('home'))}
     <ScrollView ref={scroll} testID="taskbar-open-views" horizontal={!vertical}
       style={{flex: 1, minWidth: 0, minHeight: 0, width: vertical ? '100%' : undefined}} contentContainerStyle={{gap: 6}}
@@ -81,9 +81,9 @@ export function Navigation({position, place, items, navigate, settingsInAccount 
           {item.attention && <View style={{position: 'absolute', top: 0, right: -2, width: 7, height: 7, borderRadius: 4, backgroundColor: color.danger}} />}</View>
       </Pressable>)}
     </ScrollView>
-    <View testID="taskbar-utilities" style={{flexDirection: vertical ? 'column' : 'row', flexShrink: 0, gap: short ? 4 : 6,
+    <View testID="taskbar-utilities" style={{flexDirection: vertical ? 'column' : 'row', flexShrink: 0, gap: short ? 2 : 6,
       borderColor: color.border, borderTopWidth: vertical ? 1 : 0, borderLeftWidth: vertical ? 0 : 1,
-      paddingTop: vertical ? short ? 2 : 6 : 0, paddingLeft: vertical ? 0 : 6}}>
+      paddingTop: vertical ? short ? 0 : 6 : 0, paddingLeft: vertical ? 0 : 6}}>
       {utility('Agents', 'grid-outline', place === 'agents', () => navigate('agents'))}
       {utility('History', 'time-outline', place === 'resources', () => navigate('resources'))}
       {!settingsInAccount && utility('Settings', 'settings-outline', place === 'settings', () => navigate('settings'))}

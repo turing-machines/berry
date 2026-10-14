@@ -161,7 +161,9 @@ function readRecords(value: unknown): readonly MessageRecord[] {
     if (!optional(item.correlation, id)) throw new Error('Invalid message correlation')
     if (item.source !== undefined) {
       const source = record(item.source, 'message source')
-      if (!id(source.execution) || !id(source.instance) || !id(source.call)) throw new Error('Invalid message source')
+      if ('schedule' in source
+        ? Object.keys(source).length !== 2 || typeof source.schedule !== 'string' || !/^schedule:[a-f0-9]{64}$/.test(source.schedule) || !integer(source.at)
+        : Object.keys(source).length !== 3 || !id(source.execution) || !id(source.instance) || !id(source.call)) throw new Error('Invalid message source')
     }
   }
   return value

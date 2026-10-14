@@ -77,7 +77,7 @@ test('MCP borrows its declared process service without requiring supplier inheri
   assert.deepEqual(f.events, ['supplier.start', 'supplier.close'])
 })
 
-test('ACP captures the activated process resource and its explicitly configured session profile', async t => {
+test('ACP captures the activated process resource, retained Targets and session discovery', async t => {
   const f = await fixture(t)
   const configuration = readACPConfiguration({runtime: {integrity: 'sha256:' + 'a'.repeat(64), candidate: {
     id: 'controlled', profile: 'controlled', title: 'Controlled peer', platform: process.platform,
@@ -90,7 +90,7 @@ test('ACP captures the activated process resource and its explicitly configured 
   const expected = new ACPResource('acp', supplied, configuration, f.root, f.binding.state, undefined, clock, f.host.workspace)
   const bound = await f.scope.get(component).bind!(f.binding)
   t.after(async () => {await bound.close?.(); await expected.close()})
-  assert.deepEqual(bound.value.bindings.map(targetOf), [expected.binding, expected.sessionBinding].map(targetOf))
+  assert.deepEqual(bound.value.bindings.map(targetOf), [expected.binding, expected.sessionBinding, expected.sessionsBinding].map(targetOf))
   assert.deepEqual(f.events, ['supplier.start'])
 })
 

@@ -1,3 +1,42 @@
+Completed work integration (2026-10-14): main b0350734 records 236 existing
+completed source/evaluation/documentation files plus one integration suite that
+previously remained in the shared working tree. Its tree exactly matches qualified
+d03917d0 / capture ee0f8a3b: both typechecks, 592-file architecture, 15 selected
+checks and four actual packaged Windows journeys pass. The preceding integration
+cohort retains 73 passes and one Node SIGSEGV; its unchanged affected file passes
+in the final qualification. No native-stability or full-platform pass is claimed.
+Actual rebuilt main artifact 7d31dc2a is qualified in a private profile, not installed:
+pre-existing canonical main Tool contracts differ from retained delivery identities.
+The compatible f9e86ff2 desktop described below remains installed and running.
+All 244 observed concurrent working files were preserved during index-only source
+integration; newer client transcript/feed work, active performance/History worktrees
+and the ongoing live website journey remain separate. No Cloud rollout or new
+model request. Evidence: artifacts/completed-work-integration-2026-10-14/verified.json;
+docs/COMPLETED_WORK_INTEGRATION_2026_10_14.md.
+
+Completion discipline: integrate owned qualified changes into main while retaining
+concurrent edits. A private qualification capture is not main integration. For an
+authorized installation, complete canonical delivery and verify its running artifact.
+Report source, built, installed and running identities separately; an isolated
+Windows experiment does not mean the user's application was updated. Preserve
+unfinished work rather than staging the entire shared working directory.
+
+Tool category delivery (2026-10-14): actual rebuilt desktop
+f9e86ff2ac8ff135d036ad6f78bd6e8ded76df54ca53713e52ad6fba193af59c is
+installed and verified running in C:\Berry (main 3928). Final source dead65ce /
+capture c1368787 passes both typechecks, architecture, selected checks and two
+actual packaged Windows journeys. The former category task qualified f73ad440
+but explicitly never installed it; later release lineages omitted its chooser
+and catalog projection. Shared categories now reach existing conversations.
+Only six manifest entries change from d3d4ff2f, none are removed; all sixteen
+intervening startup/runtime repairs are retained byte-for-byte. Exact History
+29503 and generation 28999 at installer writer exclusion remain after launch.
+The earlier snapshot preceded another session's update and generation change,
+so it is not a same-generation preservation baseline. No Reset, source selection,
+grant mutation or model request by this task. Original fixture, native observation
+and stale-predecessor refusals remain in
+artifacts/tool-category-delivery-2026-10-14/verified.json. Preserve this delivery.
+
 Hosting recovery delivery (2026-10-14): Services owns restore intent and fresh
 incarnations; drivers return acquired resources or positive termination evidence.
 The recoverable boolean is removed. Computer captures local host/kernel boot

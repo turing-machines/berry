@@ -45,6 +45,7 @@ public static class EvaluationJob {
   // malformed receipts cannot move the original monotonic recovery deadline.
   public sealed class SensorAvailability {
     double? stamp, deadline;
+    public void Resume(double now) {stamp=null;deadline=now+HostPolicy.Current.N("temperature.recoverySeconds");}
     public string Observe(double now, double sampleStamp, double age, bool valid) {
       var policy=HostPolicy.Current;
       if(policy.N("temperature.recoverySeconds")<=policy.N("temperature.freshSeconds"))throw new InvalidDataException("Sensor recovery must exceed the freshness interval");
@@ -80,13 +81,24 @@ public static class EvaluationJob {
       throw new InvalidOperationException("temperature-unavailable: no fresh measurement within the recovery deadline; CPU="+cpu+", ageSeconds="+age+"; no automatic retry");
     return reason ?? thermal.Observe(stamp/1000,cpu);
   }
-  static void ThermalRate(IntPtr job, string reason) {
+  static void ThermalRate(IntPtr job, string reason, bool unrestricted) {
     // This private job's rate is relative to the shared one-CPU parent.
     // Changing only our child avoids peers racing to reset a shared quota.
-    CpuRate rate = new CpuRate(); rate.flags = 0x1 | 0x4; rate.rate = reason != null ? (uint)(HostPolicy.Current.N("windows.criticalShare")*10000) : 10000u;
+    // A full 100% allowance imposes no capacity restriction. Keep the existing
+    // job hierarchy: Windows refuses disabling an unconfigured child rate.
+    CpuRate rate = new CpuRate(); rate.flags = 0x1u | 0x4u; rate.rate = unrestricted ? 10000u : reason != null ? (uint)(HostPolicy.Current.N("windows.criticalShare")*10000) : 10000u;
     Check(SetInformationJobObject(job, 15, ref rate, Marshal.SizeOf(typeof(CpuRate))));
-    Console.Error.WriteLine(reason != null ? "[host] " + reason + "; continuing with " + (HostPolicy.Current.N("windows.criticalShare")*100).ToString(CultureInfo.InvariantCulture) + "% of the shared Windows CPU budget"
+    Console.Error.WriteLine(unrestricted ? "[host] unrestricted; Windows CPU limits removed" : reason != null ? "[host] " + reason + "; continuing with " + (HostPolicy.Current.N("windows.criticalShare")*100).ToString(CultureInfo.InvariantCulture) + "% of the shared Windows CPU budget"
       : "[host] observation-recovered; continuing with the shared Windows CPU budget");
+  }
+  static void SharedRate(IntPtr budget, bool unrestricted) {
+    CpuRate rate=new CpuRate();rate.flags=0x1u|0x4u;
+    rate.rate=unrestricted ? 10000u : (uint)Math.Max(1,10000*HostPolicy.Current.N("windows.maximumCpus")/Environment.ProcessorCount);
+    Check(SetInformationJobObject(budget,15,ref rate,Marshal.SizeOf(typeof(CpuRate))));
+  }
+  static string BudgetName(string directory) {
+    using(var sha=System.Security.Cryptography.SHA256.Create())
+      return "Local\\BerryEvaluationCpuBudget-"+BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(directory).TrimEnd('\\').ToUpperInvariant()))).Replace("-","");
   }
   public static int Main(string[] args) {
     IntPtr job = IntPtr.Zero, budget = IntPtr.Zero, list = IntPtr.Zero, handles = IntPtr.Zero;
@@ -94,6 +106,8 @@ public static class EvaluationJob {
     try {
       if (args.Length != 3 && args.Length != 5) throw new ArgumentException("Expected timeout, working directory, command line and optional telemetry directory/session");
       bool guarded = args.Length == 5;
+      var selection = guarded ? new WorkloadMode(args[3]) : null;
+      bool unrestricted = guarded && selection.Read()=="unrestricted";
       string backoff = null;
       string policyIdentity = null;
       var thermal = new CpuTemperature();
@@ -101,13 +115,12 @@ public static class EvaluationJob {
       var clock = System.Diagnostics.Stopwatch.StartNew();
       int timeout = int.Parse(args[0]); if (timeout <= 0) throw new ArgumentException("Invalid deadline");
       if (guarded) {
-        backoff = Temperature(args[3], args[4], thermal, sensor, clock.Elapsed.TotalSeconds);
+        backoff = unrestricted ? null : Temperature(args[3], args[4], thermal, sensor, clock.Elapsed.TotalSeconds);
         policyIdentity = HostPolicy.Current.Sha256;
         // All overlapping guarded evaluations share this named parent. Linux
         // reserves one logical CPU for it outside the WSL slice's ceiling.
-        budget = CreateJobObject(IntPtr.Zero, "Local\\BerryEvaluationCpuBudget-v1"); Check(budget != IntPtr.Zero);
-        CpuRate rate = new CpuRate(); rate.flags = 0x1 | 0x4; rate.rate = (uint)Math.Max(1, 10000 * HostPolicy.Current.N("windows.maximumCpus") / Environment.ProcessorCount);
-        Check(SetInformationJobObject(budget, 15, ref rate, Marshal.SizeOf(typeof(CpuRate))));
+        budget = CreateJobObject(IntPtr.Zero, BudgetName(args[3])); Check(budget != IntPtr.Zero);
+        SharedRate(budget, unrestricted);
       }
       job = CreateJobObject(IntPtr.Zero, null); Check(job != IntPtr.Zero);
       Limits limits = new Limits(); limits.basic.flags = 0x2000; // KILL_ON_JOB_CLOSE
@@ -125,19 +138,19 @@ public static class EvaluationJob {
       Check(SetHandleInformation(start.startup.output, 1, 1)); Check(SetHandleInformation(start.startup.error, 1, 1));
       Check(CreateProcess(null, new System.Text.StringBuilder(args[2]), IntPtr.Zero, IntPtr.Zero, true, 0x80000 | 0x8000000,
         IntPtr.Zero, args[1], ref start, out child));
-      if (guarded && backoff != null) ThermalRate(job, backoff);
+      if (guarded && (backoff != null || unrestricted)) ThermalRate(job, backoff, unrestricted);
       var lost = new ManualResetEvent(false);
       var reader = new Thread(() => { try { while (Console.Read() != -1) {} } catch {} finally { lost.Set(); } });
       reader.IsBackground = true; reader.Start();
       while (WaitForSingleObject(child.process, 100) == 258) {
         if (guarded) {
-          string next = Temperature(args[3], args[4], thermal, sensor, clock.Elapsed.TotalSeconds);
+          bool free = selection.Read()=="unrestricted";
+          if(unrestricted && !free)sensor.Resume(clock.Elapsed.TotalSeconds);
+          string next = free ? null : Temperature(args[3], args[4], thermal, sensor, clock.Elapsed.TotalSeconds);
           string identity = HostPolicy.Current.Sha256;
-          if(identity != policyIdentity) {
-            CpuRate shared = new CpuRate();shared.flags=0x1|0x4;shared.rate=(uint)Math.Max(1,10000*HostPolicy.Current.N("windows.maximumCpus")/Environment.ProcessorCount);
-            Check(SetInformationJobObject(budget,15,ref shared,Marshal.SizeOf(typeof(CpuRate))));
-          }
-          if (next != backoff || identity != policyIdentity) { ThermalRate(job, next); backoff = next; }
+          if(identity != policyIdentity || free != unrestricted) SharedRate(budget,free);
+          if (next != backoff || identity != policyIdentity || free != unrestricted) { ThermalRate(job, next, free); backoff = next; }
+          unrestricted=free;
           policyIdentity = identity;
         }
         if (lost.WaitOne(0)) return 125;

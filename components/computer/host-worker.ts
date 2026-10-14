@@ -9,11 +9,11 @@ import type {RuntimeCandidate, RuntimeProfile} from '../../adapters/discovery/ex
 import {Workspace, Refusal} from '../../adapters/workspace/workspace.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
 import {isObject} from '../../utils/object.ts'
-import {LocalComputerResource} from './resource.ts'
-import {ProcessOwners} from './owner.ts'
+import type {LocalComputerResource} from './resource.ts'
 import type {Launch, ProcessHandle} from '../../machine/computer.ts'
 import type {Environment} from '../../machine/secrets.ts'
 import type {Json} from '../../machine/memory/value.ts'
+import type {ComputerWorkspace} from './contract.ts'
 
 // This shipped helper runs in the selected OS/principal. Discovery is read-only;
 // after explicit configuration, actual work uses the ordinary durable Computer.
@@ -21,20 +21,26 @@ const environment = Object.fromEntries(Object.entries(process.env).filter(([key,
   && ['PATH', 'LANG', 'LC_ALL', 'SYSTEMROOT', 'TEMP', 'TMP', 'PATHEXT', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'PROGRAMFILES'].includes(key.toUpperCase()))) as Record<string, string>
 // WSL interoperability inherits a Linux PATH. Read only the native account's
 // registered search path through a fixed system command, without startup files.
-if (process.platform === 'win32') {
-  const root = process.env.SystemRoot ?? 'C:\\Windows'
-  const {stdout} = await promisify(execFile)(win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-    ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
-      "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); [Environment]::ExpandEnvironmentVariables([Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User'))"],
-    {timeout: 5000, maxBuffer: 65536, windowsHide: true})
-  for (const name of Object.keys(environment)) if (name.toUpperCase() === 'PATH') delete environment[name]
-  environment.PATH = stdout.trim()
-}
-environment.PATH = dirname(process.execPath) + delimiter + (environment.PATH ?? environment.Path ?? '')
-  + delimiter + join(homedir(), '.local', 'bin')
 const lifetime = new AbortController(), handles = new Map<string, ProcessHandle>()
+let readyEnvironment: Promise<void> | undefined
+function prepareEnvironment(): Promise<void> {
+  return readyEnvironment ??= (async () => {
+    if (process.platform === 'win32') {
+      const root = process.env.SystemRoot ?? 'C:\\Windows'
+      const {stdout} = await promisify(execFile)(win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+        ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
+          "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); [Environment]::ExpandEnvironmentVariables([Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User'))"],
+        {timeout: 5000, maxBuffer: 65536, windowsHide: true, signal: lifetime.signal})
+      for (const name of Object.keys(environment)) if (name.toUpperCase() === 'PATH') delete environment[name]
+      environment.PATH = stdout.trim()
+    }
+    environment.PATH = dirname(process.execPath) + delimiter + (environment.PATH ?? environment.Path ?? '')
+      + delimiter + join(homedir(), '.local', 'bin')
+  })()
+}
 let computer: LocalComputerResource | undefined, configured: string | undefined
 const requests = new Set<Promise<void>>()
+const workspaces = new Map<string, ComputerWorkspace>()
 async function ownerDirectory(scope: Json | undefined): Promise<string> {
   if (typeof scope !== 'string' || !/^[a-f0-9]{64}$/.test(scope)) throw new Error('An exact machine process scope is required')
   const home = await realpath(homedir())
@@ -48,6 +54,8 @@ async function execute(input: Json): Promise<unknown> {
     principal: process.getuid?.().toString() ?? process.env.USERNAME ?? '', node: process.execPath}
   if (input.action === 'scan' || input.action === 'review') {
     if (typeof input.workspace !== 'string' || !Array.isArray(input.profiles)) throw new Error('Discovery requires an explicit workspace and profiles')
+    await prepareEnvironment()
+    signal.throwIfAborted()
     const source = new LocalExecutableSource(input.workspace, environment)
     return input.action === 'scan' ? source.scan(input.profiles as unknown as RuntimeProfile[], signal)
       : source.review(input.candidate as RuntimeCandidate, input.profiles as unknown as RuntimeProfile[], signal)
@@ -59,29 +67,53 @@ async function execute(input: Json): Promise<unknown> {
   if (input.action === 'configure') {
     const directory = input.scope === undefined ? input.directory : await ownerDirectory(input.scope)
     if (typeof input.component !== 'string' || typeof directory !== 'string' || typeof input.workspace !== 'string') throw new Error('Invalid host process scope')
-    const identity = JSON.stringify([input.component, directory, input.workspace])
+    const projects = input.projectRoots ?? []
+    if (!Array.isArray(projects) || projects.length > 32 || projects.some(path => typeof path !== 'string')) throw new Error('Invalid project roots')
+    const identity = JSON.stringify([input.component, directory, input.workspace, projects])
+    // Observation helpers do not load the execution/sandbox graph. Its owner
+    // acquires it only when this connection receives an explicit process scope.
+    const [{LocalComputerResource}] = await Promise.all([import('./resource.ts'), prepareEnvironment()])
+    signal.throwIfAborted()
     if (configured !== undefined && configured !== identity) throw new Error('A host connection cannot change its process scope')
-    computer ??= new LocalComputerResource(input.component, environment, new SystemClock(), undefined, undefined, directory, new Workspace(input.workspace))
+    computer ??= new LocalComputerResource(input.component, environment, new SystemClock(), undefined, undefined, directory, new Workspace(input.workspace), projects as string[])
     configured = identity
     return {version: computer.version, platform: computer.platform, directory}
   }
   if (input.action === 'erase') {
     const directory = await ownerDirectory(input.scope)
     if (input.directory !== directory) throw new Error('The original native process owner location changed')
+    const {ProcessOwners} = await import('./owner.ts')
+    signal.throwIfAborted()
     await ProcessOwners.erase(directory)
     return null
   }
   if (!computer) throw new Error('Process access is not configured')
+  if (input.action === 'workspace') {
+    if (typeof input.path !== 'string') throw new Error('Project directory is required')
+    const workspace = await computer.workspace(input.path, signal)
+    if (workspaces.size >= 64 && !workspaces.has(workspace.root)) throw new Error('Project workspace capacity reached')
+    const prior = workspaces.get(workspace.root)
+    if (prior && prior.version !== workspace.version) throw new Error('Selected project directory changed')
+    workspaces.set(workspace.root, workspace)
+    return {root: workspace.root, version: workspace.version}
+  }
+  const access = typeof input.workspace === 'string' ? workspaces.get(input.workspace) : computer
+  if (!access || 'version' in access && input.workspace !== undefined && access.version !== input.workspaceVersion) throw new Error('Original project workspace is unavailable')
+  if (input.action === 'import-file') {
+    if (!('importFile' in access) || typeof input.source !== 'string' || typeof input.path !== 'string' || !isObject(input.expected)
+      || !Number.isSafeInteger(input.expected.bytes) || typeof input.expected.sha256 !== 'string') throw new Error('Invalid workspace file transfer')
+    return access.importFile(input.source, input.path, input.expected as {bytes: number; sha256: string}, signal)
+  }
   if (input.action === 'directory') {
     if (typeof input.path !== 'string') throw new Error('Directory is required')
-    return computer.directory(input.path)
+    return access.directory(input.path)
   }
   if(input.action==='read-text' || input.action==='write-text') {
     if(typeof input.path!=='string')throw new Error('Workspace path is required')
     try {
-      if(input.action==='read-text')return await computer.readText(input.path,Number(input.line),input.limit===undefined ? undefined : Number(input.limit),signal)
+      if(input.action==='read-text')return await access.readText(input.path,Number(input.line),input.limit===undefined ? undefined : Number(input.limit),signal)
       if(typeof input.content!=='string' || input.version!==undefined && typeof input.version!=='string')throw new Error('Invalid workspace write')
-      return await computer.writeText(input.path,input.content,input.version as string|undefined,signal)
+      return await access.writeText(input.path,input.content,input.version as string|undefined,signal)
     } catch(error){if(error instanceof Refusal)return {refused:true};throw error}
   }
   if (typeof input.call !== 'string' || !input.call || input.call.length > 512) throw new Error('Original call identity is required')

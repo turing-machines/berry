@@ -15,6 +15,33 @@ import {TestClock} from './helpers.ts'
 import {RecipientAccess} from '../composition/recipient.ts'
 import {InvocationAccess} from '../machine/invocation-authority.ts'
 import type {Recipient} from '../machine/endpoint.ts'
+import {readSchedules} from '../server/observations.ts'
+
+test('schedule Tool recovery observes its durable command result after another user command', async t => {
+  const f = await fixture(t)
+  const permissions = ['audit_effect', 'machine.schedule.create', 'machine.schedule.resume']
+  const created = await f.call('machine.schedule.create', {...f.configuration, start: 2000}, permissions)
+  const item = created.outcome.content as {id: string}
+  const createCall = f.machine.inspect(created.id).calls[0]!.id
+  await f.hosting.schedules.pause(item.id)
+  const resumed = await f.call('machine.schedule.resume', {id: item.id}, permissions)
+  const resumeCall = f.machine.inspect(resumed.id).calls[0]!.id
+  await f.hosting.schedules.pause(item.id)
+  await f.reopen()
+  const revision = f.machine.revision
+  for (const [name, call, expected] of [
+    ['machine.schedule.create', createCall, created.outcome.content],
+    ['machine.schedule.resume', resumeCall, resumed.outcome.content],
+  ] as const) {
+    const binding = f.hosting.bindings.find(item => item.id === name)!
+    assert.ok('tool' in binding && binding.tool.recover)
+    assert.deepEqual(await binding.tool.recover({}, {id: call, signal: AbortSignal.timeout(1000)}), {isError: false, content: expected})
+    assert.equal(await binding.tool.recover({}, {id: 'missing', signal: AbortSignal.timeout(1000)}), undefined)
+  }
+  assert.equal(f.machine.revision, revision)
+  assert.equal(readSchedules(await f.hosting.schedules.read()).items[0]!.status, 'paused')
+  assert.equal(f.effects, 0)
+})
 
 async function fixture(t: TestContext) {
   const clock = new TestClock(), code = new JavaScript()
@@ -55,7 +82,7 @@ async function fixture(t: TestContext) {
       ...hosting.bindings, {id: 'audit_effect', version: '1', tool: {
       definition: {name: 'audit_effect', description: 'Count an observable effect'}, execute: async () => ({isError: false, content: ++effects}),
     }}]
-  }, 2, {clock, load: compositionLoader(new ModelCatalog([]), ['audit_effect'], code)})
+  }, 2, {clock, load: compositionLoader(new ModelCatalog([]), ['audit_effect', 'machine.schedule.next'], code)})
   let machine = await open()
   const close = async () => {await hosting.schedules.close(); await hosting.resource.close?.(); await machine.close()}
   t.after(async () => {await close(); await code.close()})
@@ -181,4 +208,97 @@ test('legacy authority gaps preserve accepted receipts and require explicit auth
   await f.machine.run(occurrences[1]!.id)
   assert.equal(f.effects, 2)
   assert.equal(f.machine.inspect(work.id).outcome?.status, 'completed')
+})
+
+test('resume and update require the actual caller grants, including after a transfer or host restart', async t => {
+  const f = await fixture(t)
+  const accepted = await f.call('machine.schedule.create', f.configuration, ['machine.schedule.create', 'audit_effect'])
+  const id = (accepted.outcome.content as {id: string}).id
+  await f.hosting.schedules.pause(id)
+  await f.reopen()
+  const paused = await f.machine.state!.get('machine.schedules', 'entries')
+  const resume = await f.call('machine.schedule.resume', {id}, ['machine.schedule.resume', 'audit_effect'], ['machine.schedule.resume'])
+  assert.match(JSON.stringify(resume.outcome), /Recipient exceeds caller resource grants: audit_effect/)
+  assert.deepEqual(await f.machine.state!.get('machine.schedules', 'entries'), paused)
+  const item = (await f.hosting.schedules.read() as {items: {version: string}[]}).items[0]!
+  const configuration = {...f.configuration, start: 2000}
+  const update = await f.call('machine.schedule.update', {id, version: item.version, configuration}, ['machine.schedule.update'])
+  assert.match(JSON.stringify(update.outcome), /Recipient exceeds caller resource grants: audit_effect/)
+  assert.deepEqual(await f.machine.state!.get('machine.schedules', 'entries'), paused)
+  assert.equal(f.effects, 0)
+  const changed = await f.call('machine.schedule.update', {id, version: item.version, configuration}, ['machine.schedule.update', 'audit_effect'])
+  assert.equal(changed.outcome.status, 'completed')
+  assert.equal((changed.outcome.content as {status: string}).status, 'paused')
+  assert.equal((await f.call('machine.schedule.resume', {id}, ['machine.schedule.resume', 'audit_effect'])).outcome.status, 'completed')
+  f.clock.time = 2000
+  await f.hosting.schedules.tick()
+  const work = f.machine.executions.find(item => item.requestId?.startsWith('schedule:'))!
+  await f.machine.run(work.id)
+  assert.equal(f.effects, 1)
+})
+
+test('an authored agent chooses its own next wake without administrative update permission or growing its bounds', async t => {
+  const f = await fixture(t)
+  const root = await f.machine.prepare(buildComposition([{path: 'wake.md', content: `---
+name: wake
+description: Choose the next check using the owned schedule.
+language: javascript
+tools: [machine.schedule.next]
+---
+export default async (input, tools) => {
+  const schedule = await tools['machine.schedule.next']({});
+  return tools['machine.schedule.next']({id: schedule.id, version: schedule.version, start: input});
+}`}], 'wake', [], ['machine.schedule.next']), ['machine.schedule.next'])
+  const configuration = {name: 'Self-directed check', root, entry: 'wake', input: 3000, start: 1000, until: 10000, maxRuns: 2, missed: 'latest' as const,
+    limits: {calls: 4, steps: 12, concurrency: 1, timeout: 5000}}
+  const created = await f.hosting.schedules.create(configuration, 'choose-wake', {kind: 'host', permissions: ['machine.schedule.next']}) as any
+  await f.hosting.schedules.tick()
+  const work = f.machine.executions.find(item => item.requestId?.startsWith('schedule:'))!
+  assert.equal((await f.machine.run(work.id)).status, 'completed')
+  const updated = (await f.hosting.schedules.read() as any).items[0]
+  assert.deepEqual(updated.configuration, {...created.configuration, start: 3000})
+  assert.equal(updated.runs, 1)
+  assert.equal(updated.next, 3000)
+  assert.equal(updated.status, 'active')
+  assert.equal(work.permissions.includes('machine.schedule.update'), false)
+  const intruder = await f.call('machine.schedule.next', {id: created.id, version: updated.version, start: 4000}, ['machine.schedule.next'])
+  assert.match(JSON.stringify(intruder.outcome), /owned by this calling instance/)
+  assert.deepEqual((await f.hosting.schedules.read() as any).items[0], updated)
+  await f.reopen()
+  f.clock.time = 3000
+  await f.hosting.schedules.tick()
+  const next = f.machine.executions.filter(item => item.requestId?.startsWith('schedule:')).at(-1)!
+  await f.hosting.schedules.pause(created.id)
+  const paused = (await f.hosting.schedules.read() as any).items[0]
+  assert.equal(paused.status, 'paused')
+  assert.equal((await f.machine.run(next.id)).status, 'failed', 'The agent cannot undo an explicit pause of consumed one-shot intent')
+  assert.deepEqual((await f.hosting.schedules.read() as any).items[0], paused)
+})
+
+test('authenticated schedule commands share the core receipts, versions and explicit host grant ceiling', async t => {
+  const f = await fixture(t), channel = f.hosting.scheduleResource, signal = new AbortController().signal
+  const configuration = {...f.configuration, start: 2000}
+  const created = await channel.send!({action: 'create', requestId: 'ui-create', configuration}, signal) as {id: string}
+  const first = readSchedules(await channel.read(signal)).items[0]!
+  assert.equal(first.id, created.id)
+  assert.equal(first.next, 2000)
+  assert.equal(first.skipped, 0)
+  const revision = f.machine.revision
+  await channel.send!({action: 'create', requestId: 'ui-create', configuration}, signal)
+  assert.equal(f.machine.revision, revision)
+  await assert.rejects(channel.send!({id: created.id}, signal), /Choose a schedule action/)
+  await channel.send!({action: 'pause', id: created.id}, signal)
+  const paused = readSchedules(await channel.read(signal)).items[0]!
+  await channel.send!({action: 'update', requestId: 'ui-update', id: created.id, version: paused.version, configuration: {...configuration, start: 3000}}, signal)
+  assert.equal(readSchedules(await channel.read(signal)).items[0]!.status, 'paused')
+  await channel.send!({action: 'resume', id: created.id}, signal)
+  f.clock.time = 3000
+  await f.hosting.schedules.tick()
+  assert.equal(readSchedules(await channel.read(signal)).items[0]!.runs, 1)
+  const denied = new Hosting(f.machine, f.clock, [], [])
+  try {
+    const before = await f.machine.state!.get('machine.schedules', 'entries')
+    await assert.rejects(denied.scheduleResource.send!({action: 'create', requestId: 'ungranted-host', configuration}, signal), /Recipient exceeds caller resource grants/)
+    assert.deepEqual(await f.machine.state!.get('machine.schedules', 'entries'), before)
+  } finally {await denied.close()}
 })

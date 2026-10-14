@@ -1,5 +1,5 @@
-import {realpathSync} from 'node:fs'
-import {delimiter, join, resolve} from 'node:path'
+import {realpathSync, createReadStream} from 'node:fs'
+import {delimiter, dirname, join, resolve} from 'node:path'
 import type {Clock} from '../../machine/control/clock.ts'
 import {address, immutable} from '../../machine/memory/value.ts'
 import {Process} from './process.ts'
@@ -15,7 +15,8 @@ import {Processes} from './processes.ts'
 import {processTools, commandPort} from './tools.ts'
 import {fileTools} from '../../adapters/workspace/files.ts'
 import {directoryTools} from '../../adapters/workspace/directories.ts'
-import type {Workspace} from '../../adapters/workspace/workspace.ts'
+import {Workspace} from '../../adapters/workspace/workspace.ts'
+import type {ComputerWorkspace} from './contract.ts'
 import type {ComponentContent, BoundComponent} from '../contracts.ts'
 import type {Binding} from '../../machine/control/step.ts'
 import type {ResourceInterface} from '../../machine/resource.ts'
@@ -23,6 +24,7 @@ import type {ResourceInterface} from '../../machine/resource.ts'
 function resourceIdentity(component: string, environment: Readonly<Record<string, string>>, secrets?: string, sandbox?: string, directory?: string, workspace?: string): string {
   return address({component, environment, secrets: secrets ?? null, sandbox: sandbox ?? null, owners: directory ? resolve(directory) : null, workspace: workspace ?? null})
 }
+const workspacePolicy = (workspace: string | undefined, projects: readonly string[]) => projects.length ? address({workspace: workspace ?? null, projects}) : workspace
 
 // The name a launched command uses for this host's Node executable. `node` is
 // that name whenever the configured PATH resolves it to this very executable,
@@ -56,6 +58,7 @@ function environmentLaunch(launch: Launch): Launch {
 export class LocalComputerResource extends ProcessResource implements ProcessExecutor {
   readonly commands: Processes | undefined
   readonly #workspace: Workspace | undefined
+  readonly #projects: readonly Workspace[]
   readonly #interfaces: readonly ResourceInterface[]
   #closed = false
   readonly #environment: Readonly<Record<string, string>>
@@ -66,20 +69,22 @@ export class LocalComputerResource extends ProcessResource implements ProcessExe
   readonly #owned = new Map<string, Promise<ProcessHandle>>()
   readonly #reservations = new Map<string, () => void>()
   readonly #runtime: string
-  constructor(component: string, environment: Readonly<Record<string, string>>, clock: Clock, secrets?: SecretResolver, sandbox?: DockerSandboxResource, directory?: string, workspace?: Workspace) {
-    super(component, 'computer', resourceIdentity(component, environment, secrets?.version, sandbox?.version, directory, workspace?.version),
-      LocalComputerResource.bindingVersion(component, environment, secrets?.version, sandbox?.version, directory, workspace?.version))
+  constructor(component: string, environment: Readonly<Record<string, string>>, clock: Clock, secrets?: SecretResolver, sandbox?: DockerSandboxResource, directory?: string, workspace?: Workspace, projects: readonly string[] = []) {
+    super(component, 'computer', resourceIdentity(component, environment, secrets?.version, sandbox?.version, directory, workspacePolicy(workspace?.version, projects)),
+      LocalComputerResource.bindingVersion(component, environment, secrets?.version, sandbox?.version, directory, workspacePolicy(workspace?.version, projects)))
     this.#environment = Object.freeze({...environment})
     this.#clock = clock
     this.#secrets = secrets
     this.#sandbox = sandbox
     this.#runtime = sandbox ? 'node' : runtimeName(environment)
     /* binding identity is shared with the authenticated durable owner */
-    if (directory) this.#owners = new ProcessOwners(directory, {version: this.version, component, directory: resolve(directory), environment: this.#environment, ...(workspace ? {workspace: workspace.version} : {}),
+    if (directory) this.#owners = new ProcessOwners(directory, {version: this.version, component, directory: resolve(directory), environment: this.#environment, ...(workspace ? {workspace: workspacePolicy(workspace.version, projects)!} : {}),
       ...(secrets ? {secretNamespace: secrets.version} : {})}, clock)
     this.#workspace = workspace
+    if (projects.length > 32 || projects.some(path => typeof path !== 'string' || !path) || sandbox && projects.length) throw new Refusal('Additional project roots require a reviewed native Computer')
+    this.#projects = projects.map(root => new Workspace(root))
     this.#interfaces = Object.freeze([Object.freeze({name: 'berry.process', version: 1}), Object.freeze({name: 'berry.process.environment', version: 1}),Object.freeze({name:'berry.process.ordered-output',version:1}), ...(directory ? [Object.freeze({name: 'berry.durable-local-process', version: 1})] : []),
-      ...(workspace ? [Object.freeze({name: 'berry.workspace', version: 1}),Object.freeze({name:'berry.workspace.text',version:1})] : [])])
+      ...(workspace ? [Object.freeze({name: 'berry.workspace', version: 1}),Object.freeze({name:'berry.workspace.text',version:1}),Object.freeze({name:'berry.workspace.select',version:1})] : [])])
     this.commands = workspace ? new Processes(workspace, clock, this) : undefined
   }
   static bindingVersion(component: string, environment: Readonly<Record<string, string>>, secrets?: string, sandbox?: string, directory?: string, workspace?: string): string {
@@ -104,6 +109,47 @@ export class LocalComputerResource extends ProcessResource implements ProcessExe
     const directory = await this.#workspace.directory(path)
     this.#available()
     return directory
+  }
+
+  async workspace(path: string, signal: AbortSignal): Promise<ComputerWorkspace> {
+    this.#available(); signal.throwIfAborted()
+    let selected: Workspace | undefined
+    for (const allowed of [this.#workspace, ...this.#projects]) {
+      if (!allowed) continue
+      try {
+        const directory = await allowed.directory(path), candidate = new Workspace(directory)
+        if (candidate.root !== directory || await allowed.directory(path) !== directory) throw new Refusal('Project directory changed during selection')
+        selected = candidate; break
+      } catch (error) {if (!(error instanceof Refusal)) throw error}
+    }
+    if (!selected) throw new Refusal('Project directory is outside the reviewed Computer roots. Add this root in component settings before opening the session.')
+    const workspace = selected
+    await workspace.directory('.')
+    signal.throwIfAborted()
+    return Object.freeze({root: workspace.root, version: workspace.version,
+      directory: async (path: string) => {this.#available(); return workspace.directory(path)},
+      importFile: async (source: string, path: string, expected: Readonly<{bytes: number; sha256: string}>, signal: AbortSignal) => {
+        this.#available(); signal.throwIfAborted()
+        if (!this.#workspace) throw new Refusal('File transfer requires the supplied source workspace')
+        const file = await this.#workspace.path(source)
+        await workspace.createDirectory(dirname(path), signal)
+        await workspace.restoreFile(path, createReadStream(file, {highWaterMark: 65536, signal}), expected, signal)
+        return workspace.path(path)
+      },
+      readText: async (path: string, line: number, limit: number | undefined, signal: AbortSignal) => {
+        this.#available()
+        if (!Number.isSafeInteger(line) || line < 1 || limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) throw new Refusal('Invalid workspace text read')
+        const file = await workspace.read(path, signal), lines = file.content.match(/[^\n]*\n|[^\n]+$/g) ?? []
+        const content = lines.slice(line - 1, limit === undefined ? undefined : line - 1 + limit).join('')
+        if (Buffer.byteLength(content) > 131072) throw new Refusal('Requested text exceeds 128 KiB')
+        signal.throwIfAborted(); this.#available(); return {content, version: file.version}
+      },
+      writeText: async (path: string, content: string, version: string | undefined, signal: AbortSignal) => {
+        this.#available()
+        if (typeof content !== 'string' || Buffer.byteLength(content) > 131072) throw new Refusal('Workspace text writes require at most 128 KiB')
+        return workspace.write(path, content, version, signal)
+      },
+    })
   }
 
   async readText(path:string, line:number, limit:number|undefined, signal:AbortSignal) {
