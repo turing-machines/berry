@@ -14,12 +14,13 @@ import {Logger, logError} from '../utils/log.ts'
 import {Deadlines} from '../utils/deadlines.ts'
 import {AssemblySource} from './assembly.ts'
 import type {HostAnnouncement} from './run-host.ts'
-import type {HostUse, PooledStart} from './resident-hosts.ts'
+import type {HostUse, PooledStart, HostResumePoint} from './resident-hosts.ts'
 import type {GroupConfiguration, GroupMessage, GroupRequest, GroupStart, GroupReply} from './host-pool-worker.ts'
 export type {HostUse} from './resident-hosts.ts'
 
 type GroupUse = Readonly<{
   announce(value: HostAnnouncement): void
+  restored(point: HostResumePoint): void
   closed(error?: Error): void
   released(error?: Error): void
   protection?: SecretKeyProtection
@@ -66,6 +67,11 @@ class Group {
       if (!held) {this.#fail(new Error('Unexpected machine group handle')); return}
       const {use} = held
       if (message.kind === 'announcement') use.announce(message.value)
+      else if (message.kind === 'restored') {
+        use.restored(message.point)
+        held.closed = true; held.released = true
+        use.closed(); use.released(); this.#release(message.handle)
+      }
       else if (message.kind === 'closed') {
         held.closed = true
         use.closed(message.error ? new Error(message.error) : undefined)
@@ -119,13 +125,13 @@ class Group {
     this.#worker.send(message, error => {if (error) this.#fail(error)})
   }
 
-  open(handle: number, id: string, artifact: string, start: GroupStart, use: GroupUse): void {
+  open(handle: number, id: string, artifact: string, start: GroupStart, restore: boolean, use: GroupUse): void {
     if (this.#closing) throw new Error('Machine group is closing')
     const {bundle, ...settings} = start
     const uses = this.#artifacts.get(artifact) ?? 0
     this.#artifacts.set(artifact, uses + 1)
     this.#uses.set(handle, {use, artifact, closed: false, released: false})
-    try {this.#send({kind: 'open', handle, id, start: {...settings, artifact, ...(uses ? {} : {bundle: new Uint8Array(bundle)})}})}
+    try {this.#send({kind: 'open', handle, id, restore, start: {...settings, artifact, ...(uses ? {} : {bundle: new Uint8Array(bundle)})}})}
     catch (error) {this.#release(handle); throw error}
   }
   #release(handle: number): void {
@@ -134,7 +140,13 @@ class Group {
     this.#uses.delete(handle)
     const remaining = this.#artifacts.get(held.artifact)! - 1
     if (remaining) this.#artifacts.set(held.artifact, remaining)
-    else this.#artifacts.delete(held.artifact)
+    else {
+      this.#artifacts.delete(held.artifact)
+      if (!this.#failure && this.#worker.connected) {
+        try {this.#send({kind: 'release-source', artifact: held.artifact})}
+        catch (error) {this.#fail(error instanceof Error ? error : new Error('Source release failed'))}
+      }
+    }
     this.#unused()
   }
   stop(handle: number): void {this.#send({kind: 'stop', handle})}
@@ -301,7 +313,7 @@ export class HostPool {
       record.index = location.shard % this.#groups.length
       record.protection = keyProtection && {id: keyProtection.id, seal: keyProtection.seal.bind(keyProtection), open: keyProtection.open.bind(keyProtection)}
       record.start = {...settings, bundle: artifact.bytes, ...(keyProtection ? {protection: keyProtection.id} : {})}
-      void this.#wake(record).catch(() => {})
+      void this.#wake(record, true).catch(() => {})
     } catch (error) {this.#finish(record, [{status: 'rejected', reason: error}, {status: 'fulfilled', value: undefined}])}
     return record.use
   }
@@ -331,20 +343,24 @@ export class HostPool {
     })
   }
 
-  async #wake(record: Record): Promise<Activation> {
+  async #wake(record: Record, restore = false): Promise<Activation> {
     await record.transition
     if (record.stopping || this.#closing) throw new Error('Host use is closing')
     if (record.active) {const active = record.active; await active.readable.promise; return active}
-    if (record.opening) return record.opening
-    record.opening = this.#activate(record).catch(error => {
+    if (record.opening) {
+      const active = await record.opening
+      return !restore && !record.active ? this.#wake(record) : active
+    }
+    record.opening = this.#activate(record, restore).catch(error => {
       if (!record.active) this.#finish(record, [{status: 'rejected', reason: error}, {status: 'fulfilled', value: undefined}])
       throw error
     }).finally(() => {record.opening = undefined; this.#arm(record)})
     this.#arm(record)
-    return record.opening
+    const active = await record.opening
+    return !restore && !record.active ? this.#wake(record) : active
   }
 
-  async #activate(record: Record): Promise<Activation> {
+  async #activate(record: Record, restore: boolean): Promise<Activation> {
     const origin = await this.#listen(record.start!.bind)
     await this.#retiring[record.index]
     if (record.stopping || this.#closing) throw new Error('Host use is closing')
@@ -363,7 +379,21 @@ export class HostPool {
       this.#finish(record, results)
     })
     try {
-      group.open(active.handle, record.id, record.artifact!, {...record.start!, bind: 'loopback', clientOrigin: record.start!.clientOrigin ?? origin}, {
+      group.open(active.handle, record.id, record.artifact!, {...record.start!, bind: 'loopback', clientOrigin: record.start!.clientOrigin ?? origin}, restore, {
+        restored: point => {
+          if (record.stopping || this.#closing) return
+          if (record.identity !== undefined && record.identity !== point.machineId) {
+            closed.reject(new Error('Retained machine identity changed while restoring'))
+            return
+          }
+          record.identity = point.machineId
+          active.hibernating = true; record.active = undefined; record.wakeAt = point.wakeAt
+          const published: HostAnnouncement = {machineId: point.machineId, url: origin + '/activations/' + record.id, phase: 'running',
+            ...(point.account ? {account: point.account} : {})}
+          readable.resolve(published); record.readable.resolve(published); record.ready.resolve(published)
+          for (const observer of this.#observers.get(record) ?? []) observer.wake()
+          this.#arm(record)
+        },
         announce: value => {
           if (record.identity !== undefined && record.identity !== value.machineId) {
             closed.reject(new Error('Retained machine identity changed while waking'))

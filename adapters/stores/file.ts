@@ -1,5 +1,6 @@
 import type {Store, StoreBoundary, ContentLocation, StoreRecord} from '../../machine/history/store.ts'
 import {FileStorePool, type StoreConnection, type StoreOptions} from './pool.ts'
+import type {Json} from '../../machine/memory/value.ts'
 
 // The deployment pool resolves this machine's durable storage placement.
 // Standalone callers own a private pool through the same storage protocol.
@@ -45,6 +46,10 @@ export class FileStore implements Store {
     const reply = await this.#connection.request({operation: 'boundaries'})
     if (!reply.boundaries) throw new Error('Invalid journal boundaries')
     return reply.boundaries
+  }
+  async checkpoint(key: string, value?: Json): Promise<Readonly<{head: string; machineId: string; value: Json}> | undefined> {
+    const reply = await this.#connection.request({operation: 'checkpoint', key, ...(value === undefined ? {} : {value})})
+    return reply.checkpoint
   }
   async initialize(records: readonly StoreRecord[]): Promise<void> {
     await this.#connection.request({operation: 'initialize', records: records.map(({sequence, record}) => ({sequence, record}))})

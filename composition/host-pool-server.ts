@@ -175,6 +175,9 @@ export class HostPoolServer {
       response.end(JSON.stringify({incarnation: this.incarnation, sequence, id: record.id, phase: record.phase,
         stopping: record.stopping, release: record.release,
         remainingMs: record.stopping ? 0 : Math.max(0, Math.floor(record.deadline - performance.now())),
+        ...(record.phase === 'running' && record.endpoint && !record.stopping ? {ready: {
+          contract: 'berry-host-pool-ready-v1', machineId: record.endpoint.machineId,
+          ...(record.endpoint.account ? {account: record.endpoint.account} : {})}} : {}),
         ...(record.endpoint && !record.stopping && ['readable', 'running'].includes(record.phase) ? {endpoint: record.endpoint} : {})}))
     } catch (error) {
       response.statusCode = error instanceof HTTPError ? error.status : 500

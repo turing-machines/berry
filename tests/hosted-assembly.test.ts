@@ -37,6 +37,7 @@ test('the hosted base supplies ordinary persistent custody without starting work
     try {
       const opened = await openAssembly(state, bytes, host, {}, async () => {throw new Error('Fresh hosted base must not dispatch')}, host.code, undefined, host.files)
       const channels = host.channels(opened.machine), secrets = channels.find(channel => channel.name === 'secrets')
+      assert.deepEqual(host.hostedAccount(opened.machine), hostedAccount)
       assert.ok(secrets instanceof SecretAdministration)
       assert.equal(await startAssembly(opened.machine, opened.assembly, Date.now()), undefined)
       const account = await channels.find(channel => channel.name === 'account')!.read(signal) as {phase: string; accountId: string; access: unknown}
@@ -64,4 +65,11 @@ test('the hosted base supplies ordinary persistent custody without starting work
     await assert.rejects(reopened.secrets.custody.scoped([]).use('WITNESS', destination))
     assert.equal((await reopened.secrets.custody.snapshot()).stores[0]!.identity, store.identity)
   } finally {await reopened.close()}
+  const foreign = await new HostComponents({workspace, state, hostedAccount: {...hostedAccount, accountId: randomUUID()},
+    environment: {PATH: process.env.PATH ?? '/usr/bin:/bin'}}, undefined, assemblyConfiguration(bytes)).open()
+  const mismatched = await openAssembly(state, bytes, foreign, {}, async () => {throw new Error('No model request expected')}, foreign.code, undefined, foreign.files)
+  try {
+    assert.equal(foreign.hostedAccount(mismatched.machine), undefined, 'A configured projection is not a confirmed account binding')
+    assert.equal((await foreign.channels(mismatched.machine).find(channel => channel.name === 'account')!.read(signal) as {phase: string}).phase, 'unavailable')
+  } finally {await mismatched.machine.close(); await foreign.close()}
 })

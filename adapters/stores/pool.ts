@@ -8,7 +8,7 @@ type Waiting = {
   reject(error: Error): void
   timer: ReturnType<typeof setTimeout> | undefined
 }
-export type StoreOptions = Readonly<{readOnly?: boolean; erasing?: boolean}>
+export type StoreOptions = Readonly<{readOnly?: boolean; erasing?: boolean; checkpointOnly?: boolean}>
 export type StoreConnection = Readonly<{
   request(operation: Operation): Promise<Reply>
   close(): Promise<void>
@@ -183,7 +183,8 @@ export class FileStorePool {
     let opened = false, closing: Promise<void> | undefined
     const pending = new Set<Promise<Reply>>()
     const ready = worker.request(id, {operation: 'open', path, readOnly: options.readOnly === true,
-      erasing: options.erasing === true, ...(shared ? {shared: {path: shared.path, namespace: shared.namespace}} : {})}).then(() => {opened = true})
+      erasing: options.erasing === true, checkpointOnly: options.checkpointOnly === true,
+      ...(shared ? {shared: {path: shared.path, namespace: shared.namespace}} : {})}).then(() => {opened = true})
     void ready.catch(() => {})
     const connection: StoreConnection = Object.freeze({
       request(operation: Operation) {

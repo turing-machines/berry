@@ -242,6 +242,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
     this.#host = host; this.#origin = config.origin; this.#secret = config.secret; this.#destination = `cloud:${this.id}`
   }
   get name() {return 'account'}
+  get hostedAccount(): HostedAccount | undefined {return this.#hosted}
   async start(): Promise<void> {
     this.#scope = (await this.#identity()).value
     this.#models = (await this.#readModels(this.#scope)).value

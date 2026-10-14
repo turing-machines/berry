@@ -21,6 +21,7 @@ export type HostAnnouncement = Readonly<{
   machineId: string
   phase: 'readable' | 'running'
   executionId?: string
+  account?: NonNullable<HostOptions['hostedAccount']>
 }>
 export type HostRun = Readonly<{closed: Promise<void>; released: Promise<void>}>
 
@@ -121,8 +122,11 @@ export function runHost(start: HostStart, signal: AbortSignal,
           usage = usageResource(assembly.usage)
           initialized.resolve()
           phase = 'running'
-          if (!stopping) report({url: url!, machineId: machine.id, phase: 'running',
-            ...(executionId === undefined ? {} : {executionId})})
+          if (!stopping) {
+            const account = installed.hostedAccount(machine)
+            report({url: url!, machineId: machine.id, phase: 'running', ...(account ? {account} : {}),
+              ...(executionId === undefined ? {} : {executionId})})
+          }
           if (stopping) await host!.close()
           await host!.closed
         } catch (error) {

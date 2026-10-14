@@ -4,6 +4,9 @@ import {FileStorePool} from '../adapters/stores/pool.ts'
 import {Logger, logError} from '../utils/log.ts'
 import {Listener} from '../server/listener.ts'
 import {observationBridge} from '../server/channel.ts'
+import {address} from '../machine/memory/value.ts'
+import {hasKeys, isObject} from '../utils/object.ts'
+import {AssemblySource} from './assembly.ts'
 import type {Host} from './host.ts'
 import {runHost, type HostAnnouncement, type HostStart, type HostRun} from './run-host.ts'
 
@@ -13,7 +16,14 @@ export type HostUse = HostRun & Readonly<{
   close(): Promise<void>
 }>
 export type PooledStart = Omit<HostStart, 'components' | 'port'> & Readonly<{components: Omit<HostStart['components'], 'codePool'>}>
-type Entry = {use: HostUse; host?: Host; ready: boolean; requests: number}
+type Entry = {use: HostUse; host?: Host; ready: boolean; requests: number; state: string; fingerprint: string; identity?: string; account: HostAnnouncement['account']}
+export type HostResumePoint = Readonly<{machineId: string; wakeAt?: number; account?: NonNullable<HostAnnouncement['account']>}>
+const resumeKey = 'host-resume'
+function resumeFingerprint(start: PooledStart): string {
+  const {bundle, token: _token, bind: _bind, clientOrigin: _origin, components: {keyProtection, ...components}, ...settings} = start
+  const source = bundle instanceof AssemblySource ? bundle : new AssemblySource(bundle)
+  return address({source: source.root, components, settings, protection: keyProtection?.id ?? null})
+}
 
 // A worker contains only live kernels and their original resource owners.
 // The coordinator retains dormant identities and decides when to activate them.
@@ -39,6 +49,24 @@ export class ResidentHosts {
     return {machines: this.#hosts.size, code, storage}
   }
 
+  // A disposable scheduling hint, valid only at its exact durable History head.
+  // Reading it cannot hydrate, run or grant anything to the machine.
+  async resumePoint(start: PooledStart): Promise<HostResumePoint | undefined> {
+    if (this.#closing) throw new Error('Host pool is closing')
+    const fingerprint = resumeFingerprint(start)
+    const store = new FileStore(start.components.state, {checkpointOnly: true}, this.#storage)
+    try {
+      const saved = await store.checkpoint(resumeKey), point = saved?.value
+      if (!isObject(point) || !hasKeys(point, ['version', 'fingerprint', 'machineId'], ['wakeAt', 'account'])
+        || point.version !== 1 || point.fingerprint !== fingerprint
+        || typeof point.machineId !== 'string' || point.machineId !== saved!.machineId || !/^[a-zA-Z0-9-]{1,128}$/.test(point.machineId)
+        || point.wakeAt !== undefined && (typeof point.wakeAt !== 'number' || !Number.isSafeInteger(point.wakeAt) || point.wakeAt < 0)) return
+      const account = start.components.hostedAccount
+      if (account ? point.account === undefined || address(point.account) !== address(account) : point.account !== undefined) return
+      return {machineId: point.machineId, ...(point.wakeAt === undefined ? {} : {wakeAt: point.wakeAt}), ...(account ? {account} : {})}
+    } finally {await store.close()}
+  }
+
   open(id: string, start: Omit<PooledStart, 'bundle'> & Pick<HostStart, 'bundle'>): HostUse {
     if (this.#closing) throw new Error('Host pool is closing')
     if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new Error('Host activation requires a bounded identity')
@@ -52,12 +80,13 @@ export class ResidentHosts {
     }, error => {readable.reject(error); ready.reject(error); throw error})
     const released = release.promise.then(() => {if (this.#hosts.get(id) === entry) this.#hosts.delete(id)})
     void closed.catch(() => {}); void released.catch(() => {})
-    const entry: Entry = {ready: false, requests: 0, use: Object.freeze({readable: readable.promise, ready: ready.promise, closed, released,
+    const entry: Entry = {ready: false, requests: 0, account: undefined, state: start.components.state, fingerprint: resumeFingerprint(start), use: Object.freeze({readable: readable.promise, ready: ready.promise, closed, released,
       close: () => {cancellation.abort(); return released}})}
     this.#hosts.set(id, entry)
     const run = runHost({...start, components: {...start.components, codePool: this.#code}}, cancellation.signal, value => {
+      entry.identity = value.machineId
       readable.resolve(value)
-      if (value.phase === 'running') {entry.ready = true; ready.resolve(value)}
+      if (value.phase === 'running') {entry.ready = true; entry.account = value.account; ready.resolve(value)}
     }, this.#log, () => new FileStore(start.components.state, {}, this.#storage), host => {
       entry.host = host
       return this.#serve(id, host, start.bind)
@@ -74,6 +103,15 @@ export class ResidentHosts {
     if (!accepted) return undefined
     await entry.use.released
     await entry.use.closed
+    const store = new FileStore(entry.state, {}, this.#storage)
+    try {
+      await store.checkpoint(resumeKey, {version: 1, fingerprint: entry.fingerprint, machineId: entry.identity!, ...accepted,
+        ...(entry.account ? {account: entry.account} : {})})
+    } catch (error) {
+      // A missing hint forces ordinary recovery. It cannot erase accepted work
+      // or turn an uncertain external operation into a replayable one.
+      this.#log.emit('warn', 'host.resume-checkpoint-failed', logError(error))
+    } finally {await store.close()}
     return accepted
   }
 

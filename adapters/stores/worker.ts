@@ -3,6 +3,7 @@ import { SqliteStore } from './sqlite.ts'
 import {SqliteShard} from './sqlite-shard.ts'
 import {existsSync} from 'node:fs'
 import type {StoreBoundary, ContentLocation, StoreRecord} from '../../machine/history/store.ts'
+import type {Json} from '../../machine/memory/value.ts'
 
 export type Operation = Readonly<
   | { operation: 'read'; after: number }
@@ -12,16 +13,18 @@ export type Operation = Readonly<
   | { operation: 'initialize'; records: readonly Readonly<{ sequence: number; record: string }>[] }
   | { operation: 'close' }
   | { operation: 'boundaries' }
+  | { operation: 'checkpoint'; key: string; value?: Json }
 >
-export type Open = Readonly<{operation: 'open'; path: string; readOnly?: boolean; erasing?: boolean;
+export type Open = Readonly<{operation: 'open'; path: string; readOnly?: boolean; erasing?: boolean; checkpointOnly?: boolean;
   shared?: Readonly<{path: string; namespace: string}>}>
 export type Request = Readonly<{id: number; store: number} & (Operation | Open | {operation: 'shutdown'})>
-export type Reply = Readonly<{ id: number; store: number; records?: readonly Readonly<{sequence: number; record: string}>[]; values?: readonly (string | undefined)[]; error?: string; boundaries?: readonly StoreBoundary[] }>
+export type Reply = Readonly<{ id: number; store: number; records?: readonly Readonly<{sequence: number; record: string}>[]; values?: readonly (string | undefined)[]; error?: string; boundaries?: readonly StoreBoundary[]; checkpoint?: Readonly<{head: string; machineId: string; value: Json}> }>
 
 if (!parentPort) throw new Error('Storage requires a worker port')
 const port = parentPort
-const stores = new Map<number, {store: Pick<SqliteStore, 'get' | 'page' | 'append' | 'initialize' | 'reset' | 'boundaries' | 'close'>;
-  erasing: boolean; shard?: SqliteShard}>()
+type OpenedStore = Pick<SqliteStore, 'get' | 'page' | 'append' | 'initialize' | 'reset' | 'boundaries' | 'close'>
+  & Partial<Pick<ReturnType<SqliteShard['open']>, 'checkpoint' | 'invalidateCheckpoints'>>
+const stores = new Map<number, {store: OpenedStore; erasing: boolean; checkpointOnly: boolean; shard?: SqliteShard}>()
 const shards = new Map<string, SqliteShard>()
 function execute(request: Request): Reply {
   const identity = {id: request.id, store: request.store}
@@ -34,7 +37,7 @@ function execute(request: Request): Reply {
     }
     if (request.operation === 'open') {
       if (stores.has(request.store)) throw new Error('Storage connection is already open')
-      let store: Pick<SqliteStore, 'get' | 'page' | 'append' | 'initialize' | 'reset' | 'boundaries' | 'close'>
+      let store: OpenedStore
       let shard: SqliteShard | undefined
       if (request.shared) {
         if (request.readOnly) throw new Error('Shared journal inspection requires its owning process; no read-only file snapshot was opened')
@@ -42,17 +45,29 @@ function execute(request: Request): Reply {
         shard = shards.get(request.shared.path)
         if (!shard) {shard = new SqliteShard(request.shared.path); shards.set(request.shared.path, shard)}
         store = shard.open(request.shared.namespace)
-      } else store = new SqliteStore(request.path, {readOnly: request.readOnly === true, erasing: request.erasing === true})
-      stores.set(request.store, {store, erasing: request.erasing === true, ...(shard ? {shard} : {})})
+        try {if (!request.checkpointOnly) store.invalidateCheckpoints!()}
+        catch (error) {store.close(); throw error}
+      } else {
+        if (request.checkpointOnly) throw new Error('Checkpoint inspection requires a shared journal')
+        store = new SqliteStore(request.path, {readOnly: request.readOnly === true, erasing: request.erasing === true})
+      }
+      stores.set(request.store, {store, erasing: request.erasing === true, checkpointOnly: request.checkpointOnly === true, ...(shard ? {shard} : {})})
       return identity
     }
     const held = stores.get(request.store)
     if (!held) throw new Error('Storage connection is unavailable')
     const {store} = held
+    if (held.checkpointOnly && (request.operation !== 'close' && (request.operation !== 'checkpoint' || request.value !== undefined)))
+      throw new Error('Checkpoint inspection cannot read history or mutate storage')
     if (held.erasing && !['boundaries', 'reset', 'close'].includes(request.operation))
       throw new Error('Erasure storage cannot restore or append history')
     if (request.operation === 'boundaries') {
       return {...identity, boundaries: store.boundaries()}
+    }
+    if (request.operation === 'checkpoint') {
+      if (!store.checkpoint) throw new Error('Checkpoint requires a shared journal')
+      const checkpoint = store.checkpoint(request.key, request.value)
+      return {...identity, ...(checkpoint === undefined ? {} : {checkpoint})}
     }
     if (request.operation === 'get') {
       return {...identity, values: store.get(request.locations)}

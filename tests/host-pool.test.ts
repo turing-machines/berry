@@ -595,6 +595,103 @@ test('shared ingress wakes one idle activation for concurrent requests and keeps
   assert.equal((await b.request('/machine')).machineId, b.machineId)
 })
 
+test('a sleeping schedule can be inspected after restart without recreating its kernel', async t => {
+  const f = await fixture(t, {resident: true, schedules: true})
+  assert.ok(f.pool instanceof ResidentHosts)
+  const start = await f.configuration('sleeping'), connection = await client(f.pool.open('sleeping', start), start.token)
+  const prepared = (await connection.request('/preparations')).items.find((item: any) => item.installation.exports.some((entry: any) => entry.name === 'echo'))
+  const at = Date.now() + 120000
+  await connection.request('/resources/schedules', {action: 'create', requestId: 'durable-wake', configuration: {
+    name: 'Wake later', root: prepared.root, entry: 'echo', input: 'later', start: at,
+    missed: 'latest', maxRuns: 1, limits: {calls: 0, steps: 8, concurrency: 1, timeout: 10000}}})
+  assert.deepEqual(await f.pool.reclaim('sleeping'), {wakeAt: at})
+  await f.pool.close()
+  const restored = new ResidentHosts(f.root, 1, 32); f.own(() => restored.close())
+  assert.deepEqual(await restored.resumePoint(start), {machineId: connection.machineId, wakeAt: at})
+  assert.equal((await restored.statistics()).machines, 0)
+  assert.equal((await restored.statistics()).code.uses, 0)
+  assert.deepEqual(await restored.resumePoint({...start, token: start.token + '-changed'}), {machineId: connection.machineId, wakeAt: at})
+  assert.equal(await restored.resumePoint({...start, components: {...start.components, environment: {CHANGED: '1'}}}), undefined)
+  const active = restored.open('same-machine', start)
+  assert.equal((await active.ready).machineId, connection.machineId)
+  await active.close()
+  assert.equal(await restored.resumePoint(start), undefined, 'An activation which did not hibernate cannot leave a valid sleep hint')
+})
+
+test('restarting the pool restores a sleeping machine and its due timer without booting a kernel', async t => {
+  const f = await fixture(t, {schedules: true})
+  assert.ok(f.pool instanceof HostPool)
+  const start = await f.configuration('restart-scheduled'), connection = await client(f.pool.open('original', start), start.token)
+  const prepared = (await connection.request('/preparations')).items.find((item: any) => item.installation.exports.some((entry: any) => entry.name === 'echo'))
+  const at = Date.now() + 3500
+  const schedule = await connection.request('/resources/schedules', {action: 'create', requestId: 'restart-timer', configuration: {
+    name: 'Wake after restart', root: prepared.root, entry: 'echo', input: 'exactly once after restart', start: at,
+    missed: 'latest', maxRuns: 1, limits: {calls: 0, steps: 8, concurrency: 1, timeout: 10000}}})
+  assert.equal(await f.pool.reclaim('original'), true)
+  await f.pool.close()
+  const restored = new HostPool(f.root, 1, 32)
+  f.own(() => restored.close())
+  const token = start.token + '-new'
+  const endpoint = await restored.open('restored', {...start, token}).ready
+  assert.equal(endpoint.machineId, connection.machineId)
+  assert.equal((await restored.statistics()).resident, 0, 'Idle collection is disabled; restored readiness must not boot a kernel')
+  assert.equal((await fetch(endpoint.url + '/machine', {headers: {authorization: 'Bearer ' + start.token}})).status, 401)
+  assert.equal((await restored.statistics()).resident, 0, 'A previous ingress token cannot wake the restored machine')
+  const deadline = at + 10000
+  while (!(await restored.statistics()).resident) {
+    assert.ok(Date.now() < deadline, 'The retained deadline must wake the machine without a client request')
+    await delay(20)
+  }
+  const resumed = await client({ready: Promise.resolve(endpoint)}, token)
+  let occurrence
+  for (;;) {
+    occurrence = (await resumed.request('/resources/schedules')).items.find((item: any) => item.id === schedule.id)
+    if (occurrence.runs === 1) break
+    assert.ok(Date.now() < deadline); await delay(20)
+  }
+  assert.equal((await completed(t, resumed, occurrence.executionId)).outcome.content, 'exactly once after restart')
+  assert.equal(await restored.reclaim('restored'), true)
+})
+
+test('a restored machine cannot retire a source still in flight to its peer', async t => {
+  const f = await fixture(t)
+  assert.ok(f.pool instanceof HostPool)
+  const a = await f.configuration('restore-first'), b = await f.configuration('restore-second')
+  const left = await client(f.pool.open('first', a), a.token), right = await client(f.pool.open('second', b), b.token)
+  assert.deepEqual(await Promise.all([f.pool.reclaim('first'), f.pool.reclaim('second')]), [true, true])
+  await f.pool.close()
+  const prototype = ChildProcess.prototype as ChildProcess & {spawn(options: unknown): unknown}
+  const spawn = prototype.spawn, arrived = Promise.withResolvers<void>()
+  let deliver: (() => void) | undefined, deferred = false
+  t.mock.method(prototype, 'spawn', function(this: ChildProcess, options: unknown) {
+    const result = spawn.call(this, options)
+    if (this.send) {
+      const send = this.send
+      t.mock.method(this, 'send', function(this: ChildProcess, ...args: Parameters<ChildProcess['send']>) {
+        const message = args[0] as {kind?: string; id?: string}
+        if (!deferred && message.kind === 'open' && message.id === 'delayed') {
+          deferred = true
+          deliver = () => {deliver = undefined; send.apply(this, args)}
+          arrived.resolve()
+          return true
+        }
+        return send.apply(this, args)
+      })
+    }
+    return result
+  })
+  const pool = new HostPool(f.root, 1, 32); f.own(() => pool.close())
+  const first = pool.open('first', a), second = pool.open('delayed', b)
+  const timeout = setTimeout(() => arrived.reject(new Error('Peer source transfer was not observed')), 10000)
+  try {
+    await arrived.promise
+    assert.equal((await first.ready).machineId, left.machineId)
+    deliver!()
+    assert.equal((await second.ready).machineId, right.machineId)
+    assert.equal((await pool.statistics()).resident, 0)
+  } finally {clearTimeout(timeout); deliver?.()}
+})
+
 test('a retained schedule wakes its sleeping kernel without an incoming request and keeps the original occurrence receipt', async t => {
   const f = await fixture(t, {schedules: true})
   assert.ok(f.pool instanceof HostPool)

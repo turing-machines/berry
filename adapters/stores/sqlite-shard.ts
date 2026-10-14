@@ -31,7 +31,10 @@ export class SqliteShard {
           PRIMARY KEY(namespace, ref), FOREIGN KEY(namespace, sequence) REFERENCES commits(namespace, sequence)) STRICT, WITHOUT ROWID;
           CREATE INDEX blocks_sequence ON blocks(namespace, sequence);
           PRAGMA application_id=${applicationId}; PRAGMA user_version=1`)
-      } else if (id !== applicationId || version !== 1) throw new Error('Not a supported shared Berry journal')
+      } else if (id !== applicationId || ![1, 2].includes(Number(version))) throw new Error('Not a supported shared Berry journal')
+      if (Number(version) !== 2) db.exec(`CREATE TABLE checkpoints (namespace TEXT NOT NULL, key TEXT NOT NULL,
+        head TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(namespace, key)) STRICT, WITHOUT ROWID;
+        PRAGMA user_version=2`)
       db.exec('COMMIT')
       const check = db.prepare('PRAGMA quick_check').all()
       if (check.length !== 1 || check[0]!.quick_check !== 'ok') throw new Error('Corrupt shared Berry journal')
@@ -59,6 +62,11 @@ export class SqliteShard {
       page: (after: number) => {check(); return records.page(namespace, after)},
       get: (locations: readonly ContentLocation[]) => {check(); return records.get(namespace, locations)},
       boundaries: () => {check(); return records.boundaries(namespace)},
+      checkpoint: (key: string, value?: import('../../machine/memory/value.ts').Json) => {
+        check(value !== undefined)
+        return records.checkpoint(namespace, key, value)
+      },
+      invalidateCheckpoints: () => {check(true); records.invalidateCheckpoints(namespace)},
       append: (sequence: number, record: string) => {check(true); records.append(namespace, sequence, record)},
       initialize: (items: readonly StoreRecord[]) => {check(true); records.initialize(namespace, items)},
       reset: (sequence: number, record: string, retained: readonly StoreRecord[] = []) => {

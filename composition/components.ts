@@ -46,7 +46,7 @@ import type {Services} from '../machine/services.ts'
 import type {Schedules} from '../machine/schedules.ts'
 import type {ComponentHost, ComponentSource, ComponentType} from '../components/host.ts'
 import {readContributions, contributionNames, matchesContribution, overlappingContribution} from '../components/descriptor.ts'
-import {openCloudAccount, initializeAccountModels} from './cloud-account.ts'
+import {CloudAccount, openCloudAccount, initializeAccountModels} from './cloud-account.ts'
 import type {HostedAccount} from '@berry/cloud-client/machines'
 import type {InstalledComponentView} from '../machine/ui/components.ts'
 import {readModelInventory, type ModelProvider} from '../machine/models/provider.ts'
@@ -1023,6 +1023,9 @@ export class HostComponents implements MachineComponents {
     const schedules = held.schedules?.residency
     return {busy: !!held.services?.resident || !!schedules?.busy,
       ...(schedules?.wakeAt === undefined ? {} : {wakeAt: schedules.wakeAt})}
+  }
+  hostedAccount(machine: Machine): HostedAccount | undefined {
+    return this.#attached(machine).channels.find((channel): channel is CloudAccount => channel instanceof CloudAccount)?.hostedAccount
   }
   channels(machine: Machine): readonly HostChannel[] {
     const held = this.#attached(machine)

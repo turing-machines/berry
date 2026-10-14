@@ -141,6 +141,7 @@ test('private pool control prepares without execution and starts two real machin
   const f = await fixture(t), first = await f.prepare(1), second = await f.prepare(2)
   assert.equal((await lstat(f.socket)).mode & 0o777, 0o600)
   assert.equal(first.result.phase, 'prepared')
+  assert.equal(first.result.ready, undefined)
   await assert.rejects(readFile(first.path), {code: 'ENOENT'})
   const {remainingMs, ...repeated} = (await f.call('/prepare', first.input)).body
   const {remainingMs: originalRemaining, ...originalPreparation} = first.result
@@ -150,6 +151,8 @@ test('private pool control prepares without execution and starts two real machin
   await Promise.all([f.call('/start', first.identity), f.call('/start', second.identity)])
   const [a, b] = await Promise.all([first, second].map(item => observed(t, f.call, item.identity, value => value.phase === 'running')))
   assert.notEqual(a.endpoint.machineId, b.endpoint.machineId)
+  assert.deepEqual(a.ready, {contract: 'berry-host-pool-ready-v1', machineId: a.endpoint.machineId})
+  assert.deepEqual(b.ready, {contract: 'berry-host-pool-ready-v1', machineId: b.endpoint.machineId})
   assert.equal((await machine(b.endpoint.url, first.input.token)).status, 401)
   const receipt = await machine(a.endpoint.url, first.input.token, '/executions', {requestId: 'accepted', input: 'private result'})
   assert.equal(receipt.status, 202)
@@ -157,6 +160,7 @@ test('private pool control prepares without execution and starts two real machin
   assert.equal((await f.call('/close', first.identity)).status, 200)
   const closed = await observed(t, f.call, first.identity, value => value.release === 'confirmed')
   assert.equal(closed.endpoint, undefined)
+  assert.equal(closed.ready, undefined)
   assert.equal((await machine(b.endpoint.url, second.input.token)).body.machineId, b.endpoint.machineId)
   assert.equal((await f.call('/start', first.identity)).body.release, 'confirmed')
   assert.equal((await fetch(a.endpoint.url + '/machine', {signal: AbortSignal.timeout(2000)})).status, 404)
