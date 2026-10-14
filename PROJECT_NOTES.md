@@ -1,3 +1,24 @@
+Canonical main desktop delivery (2026-10-14): the installation gap below is closed.
+Actual rebuilt artifact 58f28ab602d5f42331e7cfd403585bc07137b0b5e25a7b9c314de073f863e618
+is installed in C:\Berry and verified after restart (shell 31472/runtime 14660).
+Final rebuild source e6243a3c has the same product bytes as qualified e49764d2 /
+capture 4975c4e8. Both typechecks, 592-file architecture, 34 scoped tests, 58 ACP
+tests, three installer tests and four packaged Windows cases pass. Two real Grok
+cases pass, USD 0.109806 estimated total; no production prompt or Cloud rollout.
+Public reviewed component, catalog, grant and source selections retain all 1,027
+original values, History prefix 29656, generation 28999 and three public instances.
+Final revision 29723 has available idle continuations 29720/29721/29722; models,
+limits, native associations, credential custody and exact Usage remain unchanged.
+Preparations must follow host permission-ceiling activation; premature failures
+remain evidence. The installer recovers committed WAL through the candidate's
+ordinary storage owner before its read-only fenced inspection. Preserve this
+canonical delivery, its fresh-input continuation contract and concurrent source
+changes; do not restore the older retained Tool spellings. Unfinished ACP/feed
+and website work is outside this desktop. Cache preparation still costs 205 s in
+this cohort; no full-platform or universal native/model-quality pass is claimed.
+Evidence: artifacts/complete-main-delivery-2026-10-14/verified.json and
+preservation.json; docs/MAIN_DESKTOP_DELIVERY_2026_10_14.md.
+
 Completed work integration (2026-10-14): main b0350734 records 236 existing
 completed source/evaluation/documentation files plus one integration suite that
 previously remained in the shared working tree. Its tree exactly matches qualified
