@@ -43,9 +43,10 @@ for (const permitted of [false, true]) test(`HTTP publication binds every export
   assert.equal(result.status, 'completed', JSON.stringify(result))
   const original = machine.inspect(id)
   const request = async () => {
-    const services = await hosting.services.list() as {id: string; observation: {url: string}}[]
+    const services = await hosting.services.list() as {id: string}[]
     assert.equal(services.length, 1)
-    const response = await fetch(services[0]!.observation.url + 'api/calls/work', {method: 'POST',
+    const observation = await hosting.services.read(services[0]!.id) as {url: string}
+    const response = await fetch(observation.url + 'api/calls/work', {method: 'POST',
       headers: {'content-type': 'application/json'}, body: JSON.stringify({requestId: 'one', input: {value: 1}})})
     assert.equal(response.status, 202, JSON.stringify(await response.clone().json()))
     const receipt = await response.json() as {executionId: string}

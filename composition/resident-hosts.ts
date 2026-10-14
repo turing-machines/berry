@@ -3,6 +3,7 @@ import {FileStore} from '../adapters/stores/file.ts'
 import {FileStorePool} from '../adapters/stores/pool.ts'
 import {Logger, logError} from '../utils/log.ts'
 import {Listener} from '../server/listener.ts'
+import {observationBridge} from '../server/channel.ts'
 import type {Host} from './host.ts'
 import {runHost, type HostAnnouncement, type HostStart, type HostRun} from './run-host.ts'
 
@@ -97,7 +98,8 @@ export class ResidentHosts {
           response.off('finish', done); response.off('close', done)
         }
         response.once('finish', done); response.once('close', done)
-        await entry.host.server.handle(request, response, {port, path: match![2]!})
+        await entry.host.server.handle(request, response, {port, path: match![2]!,
+          ...(request.headers[observationBridge] === '1' ? {observed: done} : {})})
       }, bind, 0)
       this.#listening = this.#listener.listen()
       void this.#listening.catch(error => {this.#failure = error; this.#log.emit('error', 'host.listener-failed', logError(error))})

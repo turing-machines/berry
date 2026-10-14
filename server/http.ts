@@ -6,6 +6,7 @@ import type { Agents } from '../machine/agents.ts'
 import { address, immutable, type Json } from '../machine/memory/value.ts'
 import type { Message } from '../machine/ports/port.ts'
 import type { HostChannel } from './channel.ts'
+import {observationReady} from './channel.ts'
 import { HTTPError, object, body, bodyBytes } from './request.ts'
 import { bundleLimits, validateBundleLimits } from '../machine/memory/bundle.ts'
 import { validateLimits, type Limits } from '../machine/control/limits.ts'
@@ -17,7 +18,7 @@ import {serviceRoute, serveService} from './service-proxy.ts'
 import {Listener} from './listener.ts'
 import {checkBearer, checkOrigin, authorizationCallback} from './admission.ts'
 
-export type RequestContext = Readonly<{port: number; path: string}>
+export type RequestContext = Readonly<{port: number; path: string; observed?: () => void}>
 
 export type Configuration = Readonly<{
   token: string
@@ -166,6 +167,13 @@ export class Server {
     response.setHeader('x-content-type-options', 'nosniff')
     response.setHeader('x-berry-request-id', requestId)
     response.setHeader('access-control-expose-headers', 'X-Berry-Request-Id')
+    let observed = false
+    const observation = () => {
+      if (observed || !context.observed) return
+      observed = true
+      context.observed()
+      response.write(': ' + observationReady + '\n\n')
+    }
     const json = (value: unknown, status = 200) => {
       if (response.destroyed || response.writableEnded) return
       response.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
@@ -423,6 +431,7 @@ export class Server {
               const data = `data: ${JSON.stringify(item.value)}\n\n`
               if (Buffer.byteLength(data) > 2_097_152) throw new Error('Resource observation exceeds 2 MiB')
               if (!response.write(data)) await once(response, 'drain', { signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(10000)]) })
+              if (request.method === 'GET') observation()
               item = await iterator.next()
             }
             response.end()
@@ -499,6 +508,7 @@ export class Server {
             if (!response.write(data)) {
               await once(response, 'drain', { signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(10000)]) })
             }
+            if (!page.more) observation()
           }
           response.end()
         }

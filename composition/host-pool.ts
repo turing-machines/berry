@@ -1,6 +1,9 @@
 import {fork, type ChildProcess} from 'node:child_process'
+import {once} from 'node:events'
+import {readEvents, eventText} from '../adapters/http/events.ts'
+import {observationReady, observationBridge} from '../server/channel.ts'
 import {createHash} from 'node:crypto'
-import {Agent, request as httpRequest, type IncomingMessage, type ServerResponse} from 'node:http'
+import {Agent, request as httpRequest, type IncomingMessage, type ServerResponse, type OutgoingHttpHeaders} from 'node:http'
 import {Listener} from '../server/listener.ts'
 import {authorizationCallback, checkBearer, checkOrigin, checkHost} from '../server/admission.ts'
 import {HTTPError} from '../server/request.ts'
@@ -171,6 +174,7 @@ type Activation = {
   endpoint: HostAnnouncement | undefined
   ready: boolean
   hibernating: boolean
+  retirement: Promise<boolean> | undefined
   readable: ReturnType<typeof Promise.withResolvers<HostAnnouncement>>
   closed: ReturnType<typeof Promise.withResolvers<void>>
   released: ReturnType<typeof Promise.withResolvers<void>>
@@ -199,6 +203,7 @@ type Record = {
   finished: boolean
 }
 type Artifact = {bytes: Uint8Array<SharedArrayBuffer>; uses: number}
+type Observer = Readonly<{response: ServerResponse; wake(): void; close(): void}>
 
 // The coordinator retains logical uses, immutable source and wake intent. Only
 // active kernels enter V8 groups; an empty group releases its complete heap.
@@ -225,6 +230,8 @@ export class HostPool {
   #timer: ReturnType<typeof setTimeout> | undefined
   #deadline = Infinity
   readonly #maintenance = new Map<number, Promise<void>>()
+  readonly #observers = new Map<Record, Set<Observer>>()
+  #heartbeat: ReturnType<typeof setInterval> | undefined
 
   constructor(root: string, codeWorkers: number, codeQueue: number, log = Logger.silent(), storageWorkers = 1, idleMs = 0) {
     if (![codeWorkers, storageWorkers, codeQueue].every(value => Number.isSafeInteger(value) && value > 0))
@@ -243,6 +250,7 @@ export class HostPool {
     const resident = [...this.#records.values()].filter(record => record.active || record.opening).length
     return {machines: this.#records.size, resident, sleeping: this.#records.size - resident,
       retiring: this.#retiring.filter(Boolean).length, groups,
+      observations: [...this.#observers.values()].reduce((sum, values) => sum + values.size, 0),
       artifacts: {count: this.#artifacts.size, bytes: [...this.#artifacts.values()].reduce((sum, artifact) => sum + artifact.bytes.byteLength, 0)},
       code: {uses: groups.reduce((sum, group) => sum + (group?.resident?.code.uses ?? 0), 0),
         queued: groups.reduce((sum, group) => sum + (group?.resident?.code.queued ?? 0), 0),
@@ -330,7 +338,7 @@ export class HostPool {
     const readable = Promise.withResolvers<HostAnnouncement>(), closed = Promise.withResolvers<void>(), released = Promise.withResolvers<void>()
     void readable.promise.catch(() => {})
     const settled = Promise.allSettled([closed.promise, released.promise])
-    const active: Activation = {handle: ++this.#sequence, group, endpoint: undefined, ready: false, hibernating: false, readable, closed, released, settled}
+    const active: Activation = {handle: ++this.#sequence, group, endpoint: undefined, ready: false, hibernating: false, retirement: undefined, readable, closed, released, settled}
     record.active = active; record.wakeAt = undefined
     void settled.then(async results => {
       readable.reject(new Error('Host activation closed before becoming readable'))
@@ -349,6 +357,7 @@ export class HostPool {
           record.identity = value.machineId; active.endpoint = value
           const published = {...value, url: origin + '/activations/' + record.id}
           readable.resolve(published); record.readable.resolve(published)
+          for (const observer of this.#observers.get(record) ?? []) observer.wake()
           if (value.phase === 'running') {
             active.ready = true; record.lastUsed = performance.now(); record.ready.resolve(published); this.#arm(record)
           }
@@ -365,6 +374,7 @@ export class HostPool {
   #finish(record: Record, results: Completion): void {
     if (record.finished) return
     record.finished = true; record.stopping = true
+    for (const observer of this.#observers.get(record) ?? []) observer.close()
     const failure = results[0].status === 'rejected' ? results[0].reason : undefined
     const release = results[1].status === 'rejected' ? results[1].reason : undefined
     record.readable.reject(failure ?? new Error('Host use closed before becoming readable'))
@@ -409,7 +419,7 @@ export class HostPool {
       record.active = undefined; record.wakeAt = accepted.wakeAt
       return true
     }).finally(() => {record.transition = undefined; this.#arm(record)})
-    record.transition = transition
+    record.transition = transition; active.retirement = transition
     return transition
   }
 
@@ -490,22 +500,26 @@ export class HostPool {
             .end(JSON.stringify({error: error.message}))
           return
         }
-        record.requests++
-        let finished = false
-        const finish = () => {
-          if (finished) return
-          finished = true; record.requests--; record.lastUsed = performance.now(); this.#arm(record)
-          response.off('close', finish); response.off('finish', finish)
-        }
+        const finish = this.#hold(record)
         response.once('close', finish); response.once('finish', finish)
         try {
           const active = await this.#wake(record)
-          if (!response.destroyed) await this.#forward(request, response, active.endpoint!.url)
+          if (!response.destroyed) {
+            const path = new URL(match![2]!, active.endpoint!.url).pathname
+            if (request.method === 'GET' && !request.headers['transfer-encoding']
+              && (!request.headers['content-length'] || request.headers['content-length'] === '0')
+              && /^\/(?:resources|ports)\/[^/]+\/events$/.test(path))
+              await this.#observe(record, request, response, active, finish, path.startsWith('/ports/'))
+            else await this.#forward(request, response, active.endpoint!.url)
+          }
         } catch (error) {
           this.#log.emit('warn', 'host.wake-failed', {...logError(error), targetId: record.id})
           if (!response.headersSent) response.writeHead(503, {'content-type': 'application/json', 'cache-control': 'no-store'}).end('{"error":"Machine activation is unavailable"}')
           else response.destroy()
-        } finally {if (response.destroyed || response.writableFinished) finish()}
+        } finally {
+          response.off('close', finish); response.off('finish', finish)
+          finish()
+        }
       }, bind, 0)
       this.#listening = this.#listener.listen()
       void this.#listener.closed.catch(error => {this.#failure = error; void this.close().catch(() => {})})
@@ -514,10 +528,121 @@ export class HostPool {
     return this.#listening!
   }
 
+  #hold(record: Record): () => void {
+    record.requests++
+    let held = true
+    return () => {
+      if (!held) return
+      held = false; record.requests--; record.lastUsed = performance.now(); this.#arm(record)
+    }
+  }
+
+  // A logical subscription waits here while its execution kernel is absent.
+  // It resumes only after another admitted operation wakes that same machine.
+  async #observe(record: Record, request: IncomingMessage, response: ServerResponse, active: Activation,
+    initialRelease: () => void, port: boolean): Promise<void> {
+    const cancellation = new AbortController(), signal = cancellation.signal
+    let notification = Promise.withResolvers<void>(), cursor: string | undefined
+    const wake = () => {const previous = notification; notification = Promise.withResolvers<void>(); previous.resolve()}
+    const close = () => {cancellation.abort(); wake(); response.destroy()}
+    const observer: Observer = {response, wake, close}, observers = this.#observers.get(record) ?? new Set<Observer>()
+    observers.add(observer); this.#observers.set(record, observers)
+    response.once('close', close); request.once('aborted', close)
+    if (!this.#heartbeat) {
+      this.#heartbeat = setInterval(() => {
+        for (const observers of this.#observers.values()) for (const {response, close} of observers) {
+          if (response.headersSent && !response.destroyed && !response.writableEnded && !response.writableLength) {
+            try {response.write(': keep-alive\n\n')} catch {close()}
+          }
+        }
+      }, 5000)
+      this.#heartbeat.unref()
+    }
+    let first = true
+    try {
+      for (;;) {
+        signal.throwIfAborted()
+        const release = first ? initialRelease : this.#hold(record)
+        first = false
+        try {
+          await this.#eventForward(request, response, active.endpoint!.url, signal, port, cursor, value => {cursor = value}, release)
+          response.end()
+          return
+        } catch (error) {
+          if (signal.aborted) return
+          // Socket loss alone never means successful hibernation. Wait for
+          // the exact activation's positive release, including its writer.
+          if (!active.retirement || !await active.retirement) throw error
+        } finally {release()}
+        for (;;) {
+          signal.throwIfAborted()
+          const changed = notification.promise, next = record.active
+          if (next && next !== active && !next.hibernating) {
+            await next.readable.promise
+            active = next
+            break
+          }
+          await changed
+        }
+      }
+    } finally {
+      cancellation.abort(); wake()
+      response.off('close', close); request.off('aborted', close)
+      observers.delete(observer)
+      if (!observers.size) this.#observers.delete(record)
+      if (!this.#observers.size) {clearInterval(this.#heartbeat); this.#heartbeat = undefined}
+    }
+  }
+
+  async #eventForward(request: IncomingMessage, response: ServerResponse, endpoint: string, signal: AbortSignal,
+    port: boolean, cursor: string | undefined, advance: (cursor: string) => void, observed: () => void): Promise<void> {
+    const target = new URL(request.url!, endpoint)
+    const headers: OutgoingHttpHeaders = {...request.headers, host: target.host, connection: 'keep-alive', [observationBridge]: '1'}
+    if (port && cursor !== undefined) {
+      target.searchParams.set('after', cursor)
+      delete headers['last-event-id']
+    }
+    const upstream = httpRequest(target, {method: 'GET', headers, agent: this.#agent, signal})
+    // IncomingMessage carries stream failures after headers. Keep a request
+    // error listener too so cancellation never becomes an uncaught event.
+    upstream.on('error', () => {})
+    const opened = once(upstream, 'response', {signal}) as Promise<[IncomingMessage]>
+    upstream.end()
+    let incoming: IncomingMessage | undefined
+    const write = async (bytes: string | Uint8Array) => {
+      signal.throwIfAborted()
+      if (!response.write(bytes)) await once(response, 'drain', {signal: AbortSignal.any([signal, AbortSignal.timeout(10000)])})
+    }
+    try {
+      const [received] = await opened
+      incoming = received
+      const events = incoming.statusCode === 200 && /^text\/event-stream(?:;|$)/i.test(String(incoming.headers['content-type']))
+        && !incoming.headers['content-encoding']
+      if (!response.headersSent) response.writeHead(incoming.statusCode ?? 502, incoming.headers)
+      else if (!events) throw new Error('Machine observation could not resume')
+      if (!events) {
+        for await (const bytes of incoming) await write(bytes)
+        return
+      }
+      for await (const frame of readEvents(incoming, port ? 20_971_520 : 2_097_152)) {
+        if ('comment' in frame && frame.comment === observationReady) observed()
+        else {
+          if ('event' in frame && port && (frame.event.id === undefined || !/^\d+$/.test(frame.event.id)
+            || !Number.isSafeInteger(Number(frame.event.id)) || cursor !== undefined && Number(frame.event.id) < Number(cursor)))
+            throw new Error('Machine observation cursor is invalid')
+          await write(eventText(frame))
+          if ('event' in frame && port) {cursor = frame.event.id!; advance(cursor)}
+        }
+      }
+    } finally {incoming?.destroy(); upstream.destroy()}
+  }
+
   #forward(request: IncomingMessage, response: ServerResponse, endpoint: string): Promise<void> {
     return new Promise(resolve => {
       const target = new URL(request.url ?? '/', endpoint)
-      const upstream = httpRequest(target, {method: request.method, headers: {...request.headers, host: target.host, connection: 'keep-alive'}, agent: this.#agent})
+      const headers: OutgoingHttpHeaders = {...request.headers, host: target.host, connection: 'keep-alive'}
+      delete headers[observationBridge]
+      const upstream = httpRequest(target, {method: request.method, headers, agent: this.#agent})
       let ended = false, complete = false
       const finish = () => {if (!ended) {ended = true; if (!complete) upstream.destroy(); resolve()}}
       const failure = () => {
@@ -538,7 +663,8 @@ export class HostPool {
 
   close(): Promise<void> {
     return this.#closing ??= (async () => {
-      clearTimeout(this.#timer)
+      clearTimeout(this.#timer); clearInterval(this.#heartbeat)
+      for (const observers of this.#observers.values()) for (const observer of observers) observer.close()
       const results = await Promise.allSettled([...this.#records.values()].map(record => record.use.close()).concat([...this.#maintenance.values()]))
       const groups = await Promise.allSettled([...this.#retiring.filter((value): value is Promise<void> => !!value),
         ...this.#groups.flatMap(group => group ? [group.close()] : [])])

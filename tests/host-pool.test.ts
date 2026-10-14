@@ -17,6 +17,7 @@ import {ResidentHosts} from '../composition/resident-hosts.ts'
 import {journalLayout} from '../adapters/stores/layout.ts'
 import {request as rawRequest} from 'node:http'
 import {readFile} from 'node:fs/promises'
+import {readEvents} from '../adapters/http/events.ts'
 
 function groupProcesses(t: TestContext, observe?: (message: any, worker: ChildProcess) => void): ChildProcess[] {
   const groups: ChildProcess[] = []
@@ -39,7 +40,7 @@ function groupProcesses(t: TestContext, observe?: (message: any, worker: ChildPr
   return groups
 }
 
-async function fixture(t: TestContext, options: {resident?: boolean; workers?: number; vault?: boolean; idleMs?: number; schedules?: boolean} = {}) {
+async function fixture(t: TestContext, options: {resident?: boolean; workers?: number; vault?: boolean; idleMs?: number; schedules?: boolean; waiting?: boolean} = {}) {
   const root = await mkdtemp(join(tmpdir(), 'berry-host-pool-')), source = join(root, 'echo')
   let owned: HostPool | ResidentHosts | undefined
   const children: (() => Promise<void>)[] = []
@@ -49,7 +50,9 @@ async function fixture(t: TestContext, options: {resident?: boolean; workers?: n
   })
   await mkdir(source)
   await writeFile(join(source, 'package.yaml'), 'kind: agent\nname: test/echo\nversion: "1"\ntitle: Echo\ndescription: Retain the supplied input.\nentry: echo\n')
-  await writeFile(join(source, 'echo.md'), '---\nname: echo\ndescription: Return the supplied input.\nlanguage: javascript\ninput: {type: string}\noutput: {type: string}\n---\nexport default input => input\n')
+  await writeFile(join(source, 'echo.md'), '---\nname: echo\ndescription: Return the supplied input.\nlanguage: javascript\ninput: {type: string}\noutput: {type: string}\n'
+    + (options.waiting ? 'port: {input: true, output: true, limits: {messages: 64, bytes: 16384, pending: 8}}\n' : '')
+    + '---\n' + (options.waiting ? 'export default async (input, tools, context) => { await context.receive(); return (await context.receive()).content }\n' : 'export default input => input\n'))
   const declaration = join(root, 'assembly.yaml')
   await writeFile(declaration, 'capabilities: ' + (options.schedules ? '[machine.schedule.create]' : '[]') + '\npackages: {test/echo: {version: "1", source: ./echo/package.yaml}'
     + (options.vault ? ', berry/vault: {version: "1"}' : '') + '}\nentry: test/echo\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 2, timeout: 10000}\n')
@@ -87,6 +90,16 @@ async function completed(t: TestContext, connection: Awaited<ReturnType<typeof c
     if (value.outcome) return value
     await delay(10, undefined, {signal})
   }
+}
+
+async function* observation(response: Response) {
+  assert.equal(response.status, 200)
+  const reader = response.body!.getReader()
+  async function* chunks() {
+    try {for (;;) {const chunk = await reader.read(); if (chunk.done) return; yield chunk.value}}
+    finally {await reader.cancel().catch(() => {}); reader.releaseLock()}
+  }
+  for await (const frame of readEvents(chunks(), 20_971_520)) if ('event' in frame) yield frame.event
 }
 
 test('ordinary machine hosts share a process and evaluator while retaining independent HTTP authority and durable identity', async t => {
@@ -334,10 +347,17 @@ test('different journal partitions execute in different V8 groups behind one ing
   assert.equal(workers.length, 2, 'The ingress owns two shared processes, not one process per machine')
   assert.equal((await b.response('/machine', undefined, firstConfig.token)).status, 401)
   const lost = assert.rejects(first.released, /group (exited|disconnected)/i)
+  const abort = new AbortController()
+  t.after(() => abort.abort())
+  const stream = observation(await fetch(a.url + '/resources/secrets/events', {headers: {authorization: 'Bearer ' + firstConfig.token},
+    signal: AbortSignal.any([t.signal, abort.signal])}))
+  await stream.next()
+  const disconnected = assert.rejects(stream.next())
   const stopped = once(workers[0]!, 'close')
   workers[0]!.kill('SIGKILL')
   await stopped
   await lost
+  await disconnected
   const receipt = await b.request('/executions', {requestId: 'surviving-group', input: 'peer remains available'})
   assert.equal((await completed(t, b, receipt.executionId)).outcome.content, 'peer remains available')
   assert.equal((await a.response('/machine')).status, 404)
@@ -370,22 +390,72 @@ test('key protection stays with the original machine provider across worker exec
   }
 })
 
-test('one streamed machine response can close without interrupting its peer on the shared ingress', async t => {
-  const f = await fixture(t), a = await f.configuration('stream-first'), b = await f.configuration('stream-second')
-  const first = f.pool.open('first', a), second = f.pool.open('second', b)
-  const endpoints = await Promise.all([first.ready, second.ready]), aborts = [new AbortController(), new AbortController()]
-  t.after(() => {for (const abort of aborts) abort.abort()})
-  const responses = await Promise.all(endpoints.map((endpoint, i) => fetch(endpoint.url + '/resources/secrets/events', {
-    headers: {authorization: 'Bearer ' + [a.token, b.token][i]}, signal: AbortSignal.any([t.signal, aborts[i]!.signal, AbortSignal.timeout(5000)])})))
-  for (const response of responses) {assert.equal(response.status, 200); assert.match(response.headers.get('content-type')!, /text\/event-stream/)}
-  const readers = responses.map(response => response.body!.getReader())
-  await Promise.all(readers.map(async reader => assert.equal((await reader.read()).done, false)))
+test('resource observations survive hibernation and closing one machine preserves its peer stream', async t => {
+  const f = await fixture(t, {vault: true}), a = await f.configuration('stream-first'), b = await f.configuration('stream-second')
   assert.ok(f.pool instanceof HostPool)
-  assert.equal(await f.pool.reclaim('first'), false, 'A live response retains its original kernel')
+  const first = f.pool.open('first', a), second = f.pool.open('second', b)
+  const [ca, cb] = await Promise.all([client(first, a.token), client(second, b.token)])
+  const aborts = [new AbortController(), new AbortController()]
+  t.after(() => {for (const abort of aborts) abort.abort()})
+  const streams = await Promise.all([ca, cb].map(async (connection, i) => observation(await fetch(connection.url + '/resources/secrets/events', {
+    headers: {authorization: 'Bearer ' + [a.token, b.token][i]}, signal: AbortSignal.any([t.signal, aborts[i]!.signal, AbortSignal.timeout(15000)])}))))
+  const initial = await Promise.all(streams.map(stream => stream.next()))
+  const deadline = Date.now() + 5000
+  while (!await f.pool.reclaim('first')) {assert.ok(Date.now() < deadline); await delay(10)}
+  const asleep = await f.pool.statistics()
+  assert.equal(asleep.sleeping, 1); assert.equal(asleep.observations, 2)
+  let ended = false
+  const resumed = streams[0]!.next().then(value => {ended = true; return value})
+  await delay(30)
+  assert.equal(ended, false, 'An idle downstream does not reconnect or wake the kernel')
+  await ca.request('/machine')
+  assert.equal((await resumed).done, false)
   await first.close()
-  assert.equal((await readers[1]!.read()).done, false)
-  for (const abort of aborts) abort.abort()
+  await streams[0]!.next().catch(() => {})
+  const snapshot = JSON.parse(initial[1]!.value!.data), store = snapshot.stores.find((item: any) => item.available && item.writable)
+  assert.ok(store)
+  await cb.request('/resources/secrets', {action: 'create', name: 'peer-change', store: store.id, identity: store.identity,
+    revision: store.revision, value: 'isolated observation test', uses: ['fixture.destination'], hint: 'fixture'})
+  const changed = JSON.parse((await streams[1]!.next()).value!.data)
+  assert.ok(changed.entries.some((entry: any) => entry.name === 'peer-change'))
+  aborts[1]!.abort()
+  await streams[1]!.return(undefined).catch(() => {})
   await second.close()
+})
+
+test('port observations resume from their delivered cursor after the kernel sleeps', async t => {
+  const f = await fixture(t, {waiting: true}), start = await f.configuration('port-observer')
+  assert.ok(f.pool instanceof HostPool)
+  const use = f.pool.open('port-observer', start), c = await client(use, start.token)
+  const receipt = await c.request('/executions', {requestId: 'held-input', input: 'wait for the port'})
+  await c.request('/ports/' + encodeURIComponent(receipt.executionId) + '/messages', {messages: [{id: 'before-sleep', content: 'already observed'}]})
+  const abort = new AbortController()
+  t.after(() => abort.abort())
+  const stream = observation(await fetch(c.url + '/ports/' + encodeURIComponent(receipt.executionId) + '/events?after=0&limit=64', {
+    headers: {authorization: 'Bearer ' + start.token}, signal: AbortSignal.any([t.signal, abort.signal, AbortSignal.timeout(15000)])}))
+  const first = await stream.next()
+  assert.equal(first.value!.id, '1')
+  assert.equal(JSON.parse(first.value!.data).records[0].id, 'before-sleep')
+  const deadline = Date.now() + 5000
+  while (!await f.pool.reclaim('port-observer')) {assert.ok(Date.now() < deadline); await delay(10)}
+  assert.equal((await f.pool.statistics()).resident, 0)
+  const next = stream.next()
+  await c.request('/ports/' + encodeURIComponent(receipt.executionId) + '/messages', {messages: [{id: 'after-sleep', content: 'one accepted answer'}]})
+  const records: any[] = []
+  let current = await next, outcome
+  while (!current.done) {
+    const page = JSON.parse(current.value.data)
+    records.push(...page.records)
+    if (page.outcome) {outcome = page.outcome; break}
+    current = await stream.next()
+  }
+  assert.equal(outcome?.status, 'completed')
+  assert.equal(outcome.content, 'one accepted answer')
+  assert.equal(records.filter(record => record.id === 'after-sleep').length, 1)
+  assert.equal(records.filter(record => record.id === 'before-sleep').length, 0, 'The previous activation cursor must not replay delivered records')
+  assert.equal(new Set(records.map(record => record.sequence)).size, records.length)
+  await stream.return(undefined)
+  await use.close()
 })
 
 test('a wake waits for the empty group to release its original storage workers before creating a replacement', async t => {
