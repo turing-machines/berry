@@ -23,11 +23,17 @@ function metadata(record: string): string {
   return encode(value)
 }
 
-function insert(db: DatabaseSync, sequence: number, record: string): void {
+type Insertion = Readonly<{commit: StatementSync; block: StatementSync}>
+
+function insertion(db: DatabaseSync): Insertion {
+  return {commit: db.prepare('INSERT INTO commits(sequence, record) VALUES (?, ?)'),
+    block: db.prepare('INSERT INTO blocks(ref, sequence, value) VALUES (?, ?, ?)')}
+}
+
+function insert(statements: Insertion, sequence: number, record: string): void {
   const {blocks, ...value} = readRecord(record)
-  db.prepare('INSERT INTO commits(sequence, record) VALUES (?, ?)').run(sequence, encode(value))
-  const write = db.prepare('INSERT INTO blocks(ref, sequence, value) VALUES (?, ?, ?)')
-  for (const [ref, value] of Object.entries(blocks)) write.run(ref, sequence, encode(value))
+  statements.commit.run(sequence, encode(value))
+  for (const [ref, value] of Object.entries(blocks)) statements.block.run(ref, sequence, encode(value))
 }
 
 export class SqliteStore {
@@ -37,6 +43,10 @@ export class SqliteStore {
   readonly #readOnly: boolean
   #closed = false
   #readValue: StatementSync | undefined
+  #readPage: StatementSync | undefined
+  #readBlocks: StatementSync | undefined
+  #nextSequence: StatementSync | undefined
+  #insert: Insertion | undefined
 
   constructor(path: string, options: Readonly<{readOnly?: boolean; erasing?: boolean}> = {}) {
     if (path === '' || path === ':memory:') throw new Error('SqliteStore requires a persistent file path')
@@ -121,13 +131,15 @@ export class SqliteStore {
   page(after: number): readonly Readonly<{sequence: number; record: string}>[] {
     const records: {sequence: number; record: string}[] = []
     let bytes = 0
-    for (const row of this.#db.prepare("SELECT sequence, record, record ->> '$.commit.sequence' AS recorded_sequence FROM commits WHERE sequence > ? ORDER BY sequence LIMIT 128").iterate(after)) {
+    const read = this.#readPage ??= this.#db.prepare("SELECT sequence, record, record ->> '$.commit.sequence' AS recorded_sequence FROM commits WHERE sequence > ? ORDER BY sequence LIMIT 128")
+    const readBlocks = this.#readBlocks ??= this.#db.prepare('SELECT ref, value FROM blocks WHERE sequence = ? ORDER BY ref')
+    for (const row of read.iterate(after)) {
       if (typeof row['sequence'] !== 'number' || typeof row['record'] !== 'string'
         || row['recorded_sequence'] !== row['sequence']) throw new Error('Invalid journal sequence')
       const value = parse(row['record'])
       if (!value || typeof value !== 'object' || Array.isArray(value)
         || !hasKeys(value, ['checksum', 'commit', 'hash', 'values'])) throw new Error('Invalid journal record')
-      const blocks = Object.fromEntries(this.#db.prepare('SELECT ref, value FROM blocks WHERE sequence = ? ORDER BY ref').all(row['sequence']).map(block => {
+      const blocks = Object.fromEntries(readBlocks.all(row['sequence']).map(block => {
         if (typeof block['ref'] !== 'string' || typeof block['value'] !== 'string') throw new Error('Invalid stored content block')
         return [block['ref'], parse(block['value'])]
       }))
@@ -152,10 +164,11 @@ export class SqliteStore {
     const fresh = new DatabaseSync(staged, {allowExtension: false})
     try {
       fresh.exec(durableSync + 'BEGIN EXCLUSIVE; ' + schema)
-      insert(fresh, sequence, record)
+      const write = insertion(fresh)
+      insert(write, sequence, record)
       for (const [index, item] of retained.entries()) {
         if (item.sequence !== sequence + index + 1) throw new Error('Invalid replacement sequence')
-        insert(fresh, item.sequence, item.record)
+        insert(write, item.sequence, item.record)
       }
       fresh.exec('COMMIT')
     } finally {fresh.close()}
@@ -167,7 +180,7 @@ export class SqliteStore {
     writeFileSync(this.#path + '.reset', JSON.stringify({sequence, previous: head['hash'], record, last: last.sequence,
       head: address(metadata(last.record)), count: retained.length + 1, blocks: pages.size}), {flag: 'wx', mode: 0o600, flush: true})
     this.#syncDirectory()
-    this.#readValue = undefined
+    this.#clearStatements()
     this.#db.close()
     try {this.#replace()}
     catch (error) {this.#closed = true; this.#guard?.close(); throw error}
@@ -267,7 +280,8 @@ export class SqliteStore {
     this.#db.exec('BEGIN EXCLUSIVE')
     try {
       if (this.#db.prepare('SELECT COUNT(*) AS count FROM commits').get()!['count'] !== 0) throw new Error('History restoration requires empty storage')
-      for (const item of records) insert(this.#db, item.sequence, item.record)
+      const write = this.#insert ??= insertion(this.#db)
+      for (const item of records) insert(write, item.sequence, item.record)
       this.#db.exec('COMMIT')
     } catch (error) {
       if (this.#db.isTransaction) this.#db.exec('ROLLBACK')
@@ -279,9 +293,10 @@ export class SqliteStore {
     this.#writable()
     this.#db.exec('BEGIN EXCLUSIVE')
     try {
-      const next = this.#db.prepare('SELECT COALESCE(MAX(sequence) + 1, 0) AS next FROM commits').get()!['next']
+      const read = this.#nextSequence ??= this.#db.prepare('SELECT COALESCE(MAX(sequence) + 1, 0) AS next FROM commits')
+      const next = read.get()!['next']
       if (next !== sequence) throw new Error('Stale store sequence')
-      insert(this.#db, sequence, record)
+      insert(this.#insert ??= insertion(this.#db), sequence, record)
       this.#db.exec('COMMIT')
     } catch (error) {
       if (this.#db.isTransaction) this.#db.exec('ROLLBACK')
@@ -293,10 +308,15 @@ export class SqliteStore {
     if (this.#readOnly) throw new Error('Runtime compatibility inspection is read-only; no history write was accepted')
   }
 
+  #clearStatements(): void {
+    this.#readValue = this.#readPage = this.#readBlocks = this.#nextSequence = undefined
+    this.#insert = undefined
+  }
+
   close(): void {
     if (this.#closed) return
     this.#closed = true
-    this.#readValue = undefined
+    this.#clearStatements()
     try {if (!this.#readOnly) this.#journal('DELETE')}
     finally {
       try {this.#db.close()} finally {this.#guard?.close()}
