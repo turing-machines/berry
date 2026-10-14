@@ -106,6 +106,7 @@ export function Composer({ conversation, state, environment, onHeight, newConver
       {!!transfer && <Text accessibilityLiveRegion="polite" style={{color: color.muted, fontSize: 13, paddingHorizontal: 8}}>{transfer}</Text>}
       {!!state.draft.attachments.length && <Text style={{ color: color.muted, fontSize: 13, paddingHorizontal: 8 }}>Up to 100 MiB of attachments per message. Large files and videos are saved for agent tools.</Text>}
       {!!unsupported && <Text accessibilityRole="alert" style={{color: color.danger, fontSize: 13, paddingHorizontal: 8}}>This agent does not accept one of these attachment types. Remove it before sending.</Text>}
+      {agent?.preparing && <Text accessibilityLiveRegion="polite" style={{color: color.secondary, fontSize: 13, paddingHorizontal: 8}}>Starting this agent. You can keep reading and write your message.</Text>}
       {!!agent?.reason && <View style={{paddingHorizontal: 8, gap: 2}}>
         <Text style={{color: color.secondary, fontSize: 13}}>{!agent.available
           ? 'This conversation is saved, but its original setup is unavailable. You can still read your history.'

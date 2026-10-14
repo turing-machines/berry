@@ -193,7 +193,9 @@ SIGSEGVs; the unchanged affected files passed 29 checks sequentially. This is
 neither a native-stability repair nor a clean aggregate/full-platform claim.
 
 After incorporating main `1a779e17`, `merged-stage-check-1.log` passes both
-typechecks, architecture and 72 selected checks with one test worker. It retains
+typechecks, architecture and 72 selected checks. Its recorded runner used eight
+test workers: the workload owner cleared the requested worker environment limit
+in Unrestricted mode. It retains
 the newer configured-capability repair and main's explicit storage-directory
 test owner; no peer source or user installation is replaced during integration.
 
@@ -202,3 +204,49 @@ Secret-store setup and host-module acquisition also remain before read publicati
 Per-dependency readiness, early fresh-Home presentation, CPU/interaction profiling,
 actual packaged cold/warm/Reset journeys and final desktop delivery remain required.
 The running application has not been updated with either readiness stage.
+
+## Independent preparation restoration
+
+Installations owns one transient loading operation per accepted preparation.
+It loads immutable content and calls its composition loader outside the History
+writer transaction. Only validated captures and exact binding publication enter
+that transaction. Each result publishes independently and wakes the existing
+machine observers. Preparing is distinct from unavailable in the same domain
+projection; it is not another durable readiness record.
+
+Bindings can hold an exact retained Target pending while its original owner loads.
+Such a hold publishes no implementation, callable catalog entry or authority.
+One borrower's release cannot withdraw another hold. Matching implementations
+become usable immediately; same-name replacements cannot resolve old identities.
+Control postpones missing pending programs/calls, including an already dispatched
+effect's recovery, rather than recording a premature binding failure or unknown
+result. Withdrawal or actual incompatibility retains the existing refusal and
+uncertainty rules. Cancellation and original execution deadlines still apply.
+
+Prepared HTTP openings now join their own preparation. History/content IO does
+not join overall initialization. Agent admission rechecks the original selected
+preparation/version after its wait; a removed/replaced selection cannot be invoked
+by stale work. Host can drive independently restored roots before overall
+initialization completes. Machine shutdown cancels and joins preparation loading
+alongside owned resource release before final History capture.
+
+`preparation-serial-1.log` passes 62 scoped checks with an explicit Node
+`--test-concurrency=1` and compile cache enabled. The public-agent HTTP witness
+executes ready work and restores its original active root while another exact
+preparation remains blocked. Other witnesses cover a concurrent State write,
+caller cancellation without shared-owner cancellation, Reset, selected-agent
+removal, synchronous release failure, pending external receipt recovery and
+changed/withdrawn Target controls. Both typechecks and architecture pass in
+`preparation-check-6.log`; that parallel behavioral cohort retains 42 passes and
+two file-level Node SIGSEGVs. The same two files pass 22 checks separately with
+compile cache disabled (`preparation-affected-1.log`); neither observation proves
+the cause or a native-stability fix. The earlier expected-release fixture hook
+failure is retained in `preparation-check-5.log` and corrected at its cleanup owner.
+
+Component contribution collection is still global before preparation binding.
+Configuration changes and existing-instance input still join that remaining
+catalog initialization boundary. The next refactor must separate retained Target
+descriptions from implementation availability and publish component contributions
+through their existing owners. CPU/native-worker profiling, first fresh-Home
+presentation, packaged interaction qualification, final rebuild and installation
+remain required. No readiness-stage desktop artifact has been delivered.

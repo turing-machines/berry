@@ -245,11 +245,13 @@ export class Server {
         || !(isExport ? ['bytes', 'values'] : isHistoryRead ? ['before', 'after', 'around', 'limit', 'pending'] : ['after', 'limit']).includes(key) || url.searchParams.getAll(key).length !== 1)) {
         throw new HTTPError(400, 'Unexpected query parameters')
       }
-      // Restored History is immediately observable. New execution/software
-      // requests join initialization without blocking reads or cancellation.
-      // HostChannels retain their own action/readiness boundaries, including
-      // foundational account authentication and retained UI mounting.
-      if (request.method === 'POST' && !['resources', 'reset'].includes(resource!)
+      // Prepared openings wait for their own preparation through Machine/Agents.
+      // Content IO and cancellation need only restored History. Configuration
+      // changes and existing-instance input still join catalog initialization.
+      const opening = resource === 'executions' && path.length === 1
+        || resource === 'agents' && ['open', 'start'].includes(action ?? '')
+      if (request.method === 'POST' && !opening && !['resources', 'reset', 'files'].includes(resource!)
+        && !(resource === 'bundles' && path.length === 1)
         && !['cancel', 'interrupt'].includes(action ?? '') && !(resource === 'machine' && id === 'stop'))
         await this.#prepare(lifetime.signal)
       if (resource === 'machine' && path.length === 1 && request.method === 'GET') {
@@ -347,8 +349,8 @@ export class Server {
         if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
         const agent = this.#agents.list().find(agent => agent.id === id)
         if (!agent?.conversation) throw new HTTPError(403, 'Agent does not expose a conversation')
-        if (!agent.available) throw new HTTPError(409, agent.reason ?? 'Agent is unavailable')
-        const executionId = await this.#agents.open(id, data.input)
+        if (!agent.available && !agent.preparing) throw new HTTPError(409, agent.reason ?? 'Agent is unavailable')
+        const executionId = await this.#agents.open(id, data.input, lifetime.signal)
         json({ machineId: this.#machine.id, executionId }, 202)
       } else if (resource === 'instances' && path.length === 1 && request.method === 'GET') {
         json(await this.#agents.instances(integer(url.searchParams.get('after'), 0), integer(url.searchParams.get('limit'), 64)) satisfies {items: readonly Instance[]; cursor: number; more: boolean})
@@ -405,7 +407,7 @@ export class Server {
         if (typeof data.requestId !== 'string') throw new HTTPError(400, 'Instance creation requires requestId')
         lifetime.signal.throwIfAborted()
         if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
-        const instanceId = await this.#agents.start(id, data.input, data.requestId)
+        const instanceId = await this.#agents.start(id, data.input, data.requestId, lifetime.signal)
         json({ machineId: this.#machine.id, instanceId, executionId: this.#agents.instance(instanceId).executionId }, 202)
       } else if (resource === 'reset' && path.length === 1 && request.method === 'POST' && this.#reset) {
         const value = object(await body(request), ['generation'])
@@ -456,8 +458,8 @@ export class Server {
         const {timeout, ...limits} = this.#configuration.limits
         const executionId = await this.#operation(() => explicit
           ? this.#machine.invoke(value.root as string, value.entry as string, value.input, {...limits, deadline: this.#clock.now() + timeout},
-            `instance:${address(['invoke', value.root!, value.entry!, value.requestId!]).slice(7)}`)
-          : this.#agents.startEntry(value.input, value.requestId as string))
+            `instance:${address(['invoke', value.root!, value.entry!, value.requestId!]).slice(7)}`, undefined, lifetime.signal)
+          : this.#agents.startEntry(value.input, value.requestId as string, lifetime.signal))
         json({ machineId: this.#machine.id, executionId }, 202)
       } else if (resource === 'executions' && id && request.method === 'POST' && action === 'resume') {
         object(await body(request), [])

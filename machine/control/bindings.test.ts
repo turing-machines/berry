@@ -36,3 +36,32 @@ test('a delayed publication cannot replace an already configured implementation 
   assert.equal((await current.step({ state: null, input: undefined, calls: [], results: [], messages: [], budget: { calls: 20, steps: 20, time_ms: 9000 } })).state, 'first')
   assert.equal(bindings.get('main'), configured)
 })
+
+test('preparation holds only an exact pending identity and each borrower releases its own hold', () => {
+  const original = {id: 'operation', version: '1', tool: {definition: {name: 'operation', description: 'Original identity'},
+    execute: async () => ({isError: false, content: null})}}
+  const target = new Bindings([original]).targets[0]!, pending = new Bindings([])
+  const first = pending.defer([target, target]), second = pending.defer([target])
+  assert.equal(pending.preparing(target), true)
+  assert.equal(pending.get(target), undefined)
+  assert.deepEqual(pending.targets, [], 'Waiting publishes no callable or capability')
+  pending.prepare([{...original, version: '2'}])()
+  assert.equal(pending.get(target), undefined, 'A same-name replacement cannot resolve the original hold')
+  first(); first()
+  assert.equal(pending.preparing(target), true)
+  second()
+  assert.equal(pending.preparing(target), false)
+  assert.equal(pending.get(target), undefined)
+})
+
+test('an exact implementation is usable while another preparation still holds the same Target', () => {
+  const original = {id: 'operation', version: '1', tool: {definition: {name: 'operation', description: 'Original identity'},
+    execute: async () => ({isError: false, content: null})}}
+  const target = new Bindings([original]).targets[0]!, pending = new Bindings([])
+  const release = pending.defer([target])
+  pending.prepare([original])()
+  assert.equal(pending.preparing(target), false)
+  assert.ok(pending.get(target))
+  release()
+  assert.ok(pending.get(target))
+})

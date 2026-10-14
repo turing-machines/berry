@@ -135,6 +135,7 @@ export class Machine {
   export(root?: string, allowance?: BundleLimits): Promise<Uint8Array> { return this.#control.export(root, allowance) }
   exportStream(root?: string, allowance?: BundleLimits): AsyncIterableIterator<Uint8Array> { return this.#control.exportStream(root, allowance) }
   get installations() { return this.#installations?.entries ?? noInstallations }
+  readyPreparation(root: string, signal?: AbortSignal): Promise<void> {return this.#installed().ready(root, signal)}
   admit(bytes: Uint8Array): Promise<string> { return this.#control.admit(bytes) }
   retain(value: Json): Promise<string> {return this.#control.retain(value)}
   get selections() { return this.#installations?.selections ?? [] }
@@ -149,12 +150,21 @@ export class Machine {
   checkInstallation(id: string, version: number, root: string) { return this.#installed().check(id, version, root) }
   prepare(bytes: Uint8Array, permissions: readonly string[], connections?: InstallationConnections): Promise<string> { return this.#installed().prepare(bytes, permissions, connections) }
   inspectBundle(root: string, connections?: InstallationConnections) { return this.#installed().inspect(root, connections) }
-  invoke(root: string, entry: string, input: Json | undefined, limits: Limits, requestId?: string, origin?: Json, signal?: AbortSignal): Promise<string> {
+  async invoke(root: string, entry: string, input: Json | undefined, limits: Limits, requestId?: string, origin?: Json, signal?: AbortSignal): Promise<string> {
+    await this.#installed().ready(root, signal)
     const accepted = this.#installed().entry(root, entry)
     return this.start(accepted.target, input, accepted.permissions, limits, requestId, origin, signal)
   }
   retainedConfiguration() {return this.#installations?.retainConfiguration() ?? Promise.resolve({entries: [], values: []})}
-  close(finalize?: () => Promise<void>, release?: () => Promise<void>): Promise<void> { return this.#control.close(finalize, release) }
+  close(finalize?: () => Promise<void>, release?: () => Promise<void>): Promise<void> {
+    return this.#control.close(finalize, async () => {
+      const stopped = await Promise.allSettled([Promise.resolve().then(() => this.#installations?.close()),
+        Promise.resolve().then(() => release?.())])
+      const failures = stopped.flatMap(result => result.status === 'rejected' ? [result.reason] : [])
+      if (failures.length === 1) throw failures[0]
+      if (failures.length) throw new AggregateError(failures, 'Machine resources did not close')
+    })
+  }
   quiesce(generation: number): Promise<boolean> {return this.#control.quiesce(generation)}
   #installed(): Installations {
     if (!this.available || !this.#installations) throw new Error('Machine installation is unavailable')

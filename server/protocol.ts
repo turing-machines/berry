@@ -19,11 +19,11 @@ export type ExecutionStatus = Readonly<{id: string; instanceId: string; status: 
   calls: readonly Readonly<{id: string; target: Target | null}>[]; previousExecutionId?: string}>
 export type Agent = Readonly<{id: string; target: string; name: string; title?: string; description: string;
   welcome?: AgentWelcome;
-  conversation: boolean; acceptsEmptyInput?: boolean; available: boolean; reason?: string;
+  conversation: boolean; acceptsEmptyInput?: boolean; available: boolean; preparing?: true; reason?: string;
   executionId?: string; instanceId?: string; selection?: InstallationSelection}>
 export type Instance = Readonly<{id: string; target: string; name: string; title?: string; description: string;
   welcome?: AgentWelcome;
-  agentId?: string; executionId: string; conversation: boolean; available: boolean; reason?: string;
+  agentId?: string; executionId: string; conversation: boolean; available: boolean; preparing?: true; reason?: string;
   startedAt: number; updatedAt: number; revision: number; preview: string; acceptsInput: boolean;
   status: 'running' | 'idle' | 'terminated' | 'unknown'; outcome: Outcome | null; waitingInput: boolean}>
 export type Home = Readonly<{agentId?: string; installation?: string; instanceId?: string}>
@@ -47,7 +47,7 @@ export type Observation = Readonly<{executionId: string; entry: string; input?: 
     progress?: Readonly<{sequence: number; content: Json}>;
     usage?: Readonly<{input_tokens: number | null; output_tokens: number | null; reasoning_tokens: number | null}>}>[]}>
 export type Preparation = Readonly<{root: string; installation: Installation; description: CompositionDescription;
-  agents: AgentDeclarations; package?: PackageDefinition; available: boolean; reason?: string}>
+  agents: AgentDeclarations; package?: PackageDefinition; available: boolean; preparing?: true; reason?: string}>
 export type BundleInspection = Readonly<{root: string; package: PackageDefinition; permissions: CompositionRequirements['permissions']; problems: readonly string[];
   exports?: readonly string[]; requirements?: CompositionRequirements['requirements']}>
 export type UnresolvedCall = Readonly<{executionId: string; call: Call; inFlight: boolean}>
@@ -90,6 +90,7 @@ function agent(value: unknown): boolean {
   return id(item.id) && id(item.target) && id(item.name) && string(item.description) && optional(item.title, string)
     && optional(item.welcome, isAgentWelcome)
     && typeof item.conversation === 'boolean' && typeof item.available === 'boolean'
+    && optional(item.preparing, value => value === true) && !(item.preparing && item.available)
     && optional(item.acceptsEmptyInput, value => typeof value === 'boolean') && optional(item.reason, string)
     && optional(item.executionId, id) && optional(item.instanceId, id) && optional(item.selection, selection)
 }
