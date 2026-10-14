@@ -1,5 +1,9 @@
 # Automatic original history — 2026-10-14
 
+The earlier qualification below is retained as historical evidence. Main
+integration and the current automatic production delivery are recorded in
+[the production report](HISTORY_PRODUCTION_2026_10_14.md).
+
 This scoped change replaces the earlier explicit conversation publication flow.
 Users and Home do not maintain the index. The platform catches up at startup,
 observes new messages, scans supported connected native archives and resumes

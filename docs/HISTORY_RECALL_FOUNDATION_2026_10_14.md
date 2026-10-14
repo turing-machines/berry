@@ -2,6 +2,9 @@
 > Superseded by automatic history indexing; these original receipts remain evidence
 > for their own source and artifact, not the current automatic implementation.
 
+Current main integration and automatic installed delivery are recorded in
+[the production report](HISTORY_PRODUCTION_2026_10_14.md).
+
 # Original conversation recall foundation
 
 The foundation joins existing conversation owners to the existing Recall corpus.

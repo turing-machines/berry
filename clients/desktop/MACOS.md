@@ -1,19 +1,16 @@
 # macOS development and platform qualification
 
 Research and source preparation: 2026-10-14. Local work runs in Linux/WSL.
-Native GitHub jobs have now been observed on both Mac architectures. An inline C
-bridge fixed the process-observation helper's SDK macro import; both helpers and
-the selected native owner checks passed in
-[run 38522149231](https://github.com/turing-machines/berry/actions/runs/38522149231),
-source `abbfe3b705e6f72ef0c8e1916e86c4140a4e4ede`. Package construction then failed
-because the signer used project-relative entitlement paths from the repository
-root. The signing adapter now resolves those paths from the desktop project and
-the release worker supplies the SDK's explicit per-file policy; verification of
-those changes remains pending. Packaged startup and physical-device acceptance
-have **not** been observed. The support work includes backend owners and native
-devices as well as the desktop shell. Original native
-failure: [run 38520930117](https://github.com/turing-machines/berry/actions/runs/38520930117),
-source `c78534e07e79b5cd52444f245d874d7946ce76cc`, Xcode 16.4 / macOS SDK 15.5.
+Native macOS 15 jobs passed on both architectures in
+[run 38530210456](https://github.com/turing-machines/berry/actions/runs/38530210456),
+source `4305fc8c83baec22045db9b280e2444d25b51ac2`. Each job passed the selected
+owner checks (226 tests, 64 explicit skips), built and verified the signed `.app`,
+exercised its shipped runtime, and installed/replaced its own running private
+instance while preserving the original immutable History export and machine ID.
+This is a development starting point, not physical-device or production-release
+acceptance. The support work includes backend owners and native devices as well
+as the desktop shell. Original failed compiler/signing/smoke attempts remain in
+the workflow history and `artifacts/macos-ci-20261014/`.
 
 ## Start on a Mac
 
@@ -61,18 +58,29 @@ node scripts/macos-install-smoke.mjs clients/desktop/release/mac-arm64/Berry.app
 For Intel, use `darwin x64` and `clients/desktop/release/mac/Berry.app`. The smoke
 witness uses a private profile, Home, workspace, machine and ephemeral ports. It
 loads the shipped Node and native dependencies, checks file boundaries, PTY,
-boot evidence, backend startup, native menus, hide/reopen and Quit. It retains its
+boot evidence, backend startup, native menus, WebRTC peer creation/release,
+synthetic audio framing, hide/reopen and Quit. It retains its
 report, screenshot and native diagnostics in the printed `berry-macos-smoke-*`
 directory. It uses no provider credentials or inference. Microphone capture,
 Keychain access, Finder URL dispatch and sleep/wake require separate native trials.
 
 The installation witness uses a separate application copy and private profile.
 It runs the canonical installer twice, including replacement of its own running
-shell/backend, compares the retained History prefix and machine identity, and
+shell/backend, compares the exact export of the original History root and machine identity, and
 confirms the new shell's native signature identity. Its destination and profile
-contain Unicode, spaces and a literal escaped-looking name. These prepared trials have
-not run in the current Linux environment. They do not use `/Applications` or the
+contain Unicode, spaces and a literal escaped-looking name. Both native CI trials
+passed; they were not executed on this Linux host. They do not use `/Applications` or the
 ordinary user profile, and do not prove physical-device or Keychain behavior.
+
+History comparison uses the running owner's authenticated bounded `/bundles`
+export, then requests the same immutable root after replacement. It never opens
+a second SQLite reader while the live machine holds its exclusive writer.
+
+The CI archives the exact built development package before runtime trials and
+uploads it separately from diagnostics, so a failed trial retains its original
+package. Artifacts are named `macos-<arch>-<source-sha>` and
+`macos-<arch>-<source-sha>-diagnostics`, with a 14-day CI retention period. Retain
+release evidence elsewhere before that period expires.
 
 ## Install and update on a Mac
 

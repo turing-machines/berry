@@ -525,3 +525,7 @@ partial status patches, independently of their compact heading. The common repor
 consumer uses Code for these bytes, with default folding and complete copying.
 `evals/suites/activity-presentation.json` covers the reported saved-data shape,
 current protocol updates, narrow layout, reopening and unchanged History.
+
+Activity uses compact unboxed journal rows in both the conversation and Activity
+panel. Status remains accessible, completed actions use a quiet check, and only
+opened details get a single guide. Code and changes keep their existing consumers.
