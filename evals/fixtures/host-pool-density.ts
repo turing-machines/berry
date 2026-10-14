@@ -64,6 +64,7 @@ if (process.argv[2] === '--load') {
   const physicalWorkers = Number(workers)
   const perMachine = Number(burst)
   const idleMs = Number(idle)
+  const collectIdle = process.env.BERRY_DENSITY_GC === '1'
   assert.ok(Number.isSafeInteger(physicalWorkers) && physicalWorkers > 0 && physicalWorkers <= 32)
   assert.ok(Number.isSafeInteger(perMachine) && perMachine > 0 && perMachine <= 1000)
   assert.ok(Number.isSafeInteger(idleMs) && idleMs >= 0)
@@ -72,9 +73,14 @@ if (process.argv[2] === '--load') {
   await writeFile(join(root, 'configuration.json'), JSON.stringify({node: process.version, v8: process.versions.v8,
     platform: process.platform, architecture: process.arch, processors: availableParallelism(), memoryBytes: totalmem(),
     execArgv: process.execArgv, machines: targets, workers: physicalWorkers, perMachine, idleMs,
-    client: 'shared-application-poll'}), {flag: 'wx'})
+    client: 'shared-application-poll', collectIdle}), {flag: 'wx'})
   const profiler = process.env.BERRY_DENSITY_PROFILE === '1' ? new Session() : undefined
   if (profiler) {profiler.connect(); await profiler.post('HeapProfiler.startSampling', {samplingInterval: 65536})}
+  // Diagnostic only: keep the ordinary idle sample, then measure whether a
+  // parent GC can release memory retained after all worker groups have exited.
+  // Never substitute this observation for the uncollected production footprint.
+  const collector = collectIdle ? new Session() : undefined
+  collector?.connect()
   await mkdir(join(root, 'agent'))
   await writeFile(join(root, 'agent/package.yaml'), 'kind: agent\nname: density/echo\nversion: "1"\ntitle: Echo\ndescription: Return the exact input.\nentry: echo\n')
   await writeFile(join(root, 'agent/echo.md'), '---\nname: echo\ndescription: Return the exact input.\nlanguage: javascript\ninput: {type: string}\noutput: {type: string}\nport: {input: true, output: true, limits: {messages: 16, bytes: 8192, pending: 4}}\n---\nexport default input => input\n')
@@ -133,6 +139,11 @@ if (process.argv[2] === '--load') {
       phase = 'idle'
       await delay(3000)
       await sample()
+      if (collector) {
+        phase = 'idle-after-gc'
+        await collector.post('HeapProfiler.collectGarbage')
+        await sample()
+      }
       if (profiler) {
         const {profile} = await profiler.post('HeapProfiler.getSamplingProfile')
         await writeFile(join(root, `allocations-${target}.heapprofile`), JSON.stringify(profile))
@@ -173,6 +184,13 @@ if (process.argv[2] === '--load') {
     await observing
     await sample()
     await observing
+    if (collector) {
+      try {
+        phase = 'closed-after-gc'
+        await collector.post('HeapProfiler.collectGarbage')
+        await sample()
+      } finally {collector.disconnect()}
+    }
     eventLoop.disable()
     if (profilingFailure) throw profilingFailure
   }
