@@ -94,11 +94,12 @@ class StorageWorker {
     const first = take()
     if (!first) return
     const batch = [first]
-    // Group only writes already waiting. No timer delays an isolated request,
-    // and one bounded quantum retains rotation between ready machines.
-    if (first.request.operation === 'append') while (batch.length < 64) {
+    // Amortize the worker crossing for ready operations of the same kind,
+    // including cold opens and reads. Never wait to fill a batch or cross an
+    // operation boundary: per-store order and fair rotation remain unchanged.
+    if (first.request.operation !== 'shutdown') while (batch.length < 64) {
       const next = this.#queues.values().next().value?.[0]
-      if (!next || next.request.operation !== 'append') break
+      if (!next || next.request.operation !== first.request.operation) break
       batch.push(take()!)
     }
     this.#active = batch

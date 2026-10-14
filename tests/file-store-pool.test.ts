@@ -50,7 +50,8 @@ test('shared storage rotates ready files instead of draining one file burst firs
   await Promise.all([Array.fromAsync(first.read()), Array.fromAsync(second.read())])
   const order: number[] = [], post = Worker.prototype.postMessage
   t.mock.method(Worker.prototype, 'postMessage', function(this: Worker, ...args: Parameters<Worker['postMessage']>) {
-    if (args[0]?.operation === 'get') order.push(args[0].store)
+    for (const request of args[0]?.operation === 'batch' ? args[0].requests : [args[0]])
+      if (request?.operation === 'get') order.push(request.store)
     post.apply(this, args)
   })
   const missing = [{sequence: 0, ref: address('absent')}]
@@ -59,6 +60,26 @@ test('shared storage rotates ready files instead of draining one file burst firs
   assert.ok(order.indexOf(2) >= 0 && order.indexOf(2) <= 2, JSON.stringify(order))
   await Promise.all(burst)
   assert.equal(order.filter(id => id === 1).length, 12)
+})
+
+test('cold machine reads share bounded worker messages while failed opens remain local to their namespace', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-store-cold-batch-')), pool = new FileStorePool(1, root)
+  const stores: FileStore[] = [], batches: string[][] = [], post = Worker.prototype.postMessage
+  t.after(async () => {await Promise.allSettled(stores.map(store => store.close())); await pool.close(); await rm(root, {recursive: true, force: true})})
+  t.mock.method(Worker.prototype, 'postMessage', function(this: Worker, ...args: Parameters<Worker['postMessage']>) {
+    if (args[0]?.operation === 'batch') batches.push(args[0].requests.map((request: {operation: string}) => request.operation))
+    post.apply(this, args)
+  })
+  for (let index = 0; index < 130; index++) stores.push(new FileStore(join(root, index + '.sqlite'), {}, pool))
+  const duplicate = new FileStore(join(root, '0.sqlite'), {}, pool)
+  stores.push(duplicate)
+  const rejected = assert.rejects(Array.fromAsync(duplicate.read()), /already owned/)
+  assert.deepEqual(await Promise.all(stores.slice(0, -1).map(store => Array.fromAsync(store.read()))), Array.from({length: 130}, () => []))
+  await rejected
+  assert.ok(batches.some(batch => batch.length > 1 && batch[0] === 'open'))
+  assert.ok(batches.some(batch => batch.length > 1 && batch[0] === 'read'))
+  assert.ok(batches.every(batch => batch.length <= 64 && batch.every(operation => operation === batch[0])))
+  assert.deepEqual(await Array.fromAsync(stores[0]!.read()), [], 'A refused duplicate cannot release the original namespace')
 })
 
 test('close joins operations accepted before the open acknowledgement and refuses later calls', async t => {
