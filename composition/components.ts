@@ -71,6 +71,12 @@ export type ComponentRegistration = Readonly<{targets: readonly string[]; compon
 type ComponentAdmission = Readonly<{id: string; dependencies: readonly string[]; targets: readonly string[];
   contributes?: ComponentContributions; registration: Promise<ComponentRegistration | undefined>}>
 
+async function joinAdmissions(admissions: Iterable<Promise<void>>): Promise<void> {
+  const results = await Promise.allSettled(admissions)
+  const failed = results.find(result => result.status === 'rejected')
+  if (failed?.status === 'rejected') throw failed.reason
+}
+
 const uiNames = ["machine.ui.publish", "machine.ui.inspect", "machine.ui.unpublish", "machine.ui.update", "machine.instance.send", "machine.ui.call", "machine.user.request", "machine.user.respond", "machine.user.terminal"]
 const instanceNames = ["machine.instance.read", "machine.instance.state.read", "machine.instance.state.write"]
 const hostingNames = ["machine.service.serve", "machine.service.start", "machine.service.replace", "machine.service.connect", "machine.service.write", "machine.service.inspect", "machine.service.stop", "machine.schedule.create", "machine.schedule.inspect", "machine.schedule.pause", "machine.schedule.resume", "machine.schedule.update", "machine.schedule.next", "machine.schedule.authorize"]
@@ -604,7 +610,7 @@ export class HostComponents implements MachineComponents {
       const shared = (item: ComponentRegistration): ComponentAdmission => ({id: item.component.id,
         dependencies: item.component.dependencies.map(dependency => dependency.id), targets: item.targets,
         ...(item.contributes ? {contributes: item.contributes} : {}), registration: Promise.resolve(item)})
-      const activateAll = async (registrations: readonly ComponentAdmission[]) => {
+      const activateAll = (registrations: readonly ComponentAdmission[]) => {
         const pending = new Map(registrations.filter(item => !activated.has(item.id)).map(item => [item.id, item]))
         const ordered: ComponentAdmission[] = [], visited = new Set<string>()
         const visit = (id: string) => {
@@ -663,11 +669,9 @@ export class HostComponents implements MachineComponents {
             slots.set(pattern, opening); index.set(role, slots)
           }
         }
-        const results = await Promise.allSettled(admitted.values())
-        const failed = results.find(result => result.status === 'rejected')
-        if (failed?.status === 'rejected') throw failed.reason
+        return admitted
       }
-      await activateAll(selected(true))
+      await joinAdmissions(activateAll(selected(true)).values())
       await importCredentials(machine.state!, manager, secrets, [...this.#options?.credentials ?? [], ...await credentialCandidates(manager, this.#options?.credentialEnvironment ?? {})])
       plan = await manager.plan()
       for (const observation of observations) {
@@ -891,21 +895,31 @@ export class HostComponents implements MachineComponents {
       const registrations = [...selected(false), ...this.#registered.map(shared)]
       for (const [id, entry] of plan) if (entry.available && !entry.record.selection?.package.release && !registrations.some(item => item.id === id) && !activated.has(id))
         failed(id, new Error('No implementation is registered for this component installation'))
-      await activateAll(registrations)
-      const drivers = contributions.flatMap(({value}) => value.drivers ?? [])
-      if (wants(hostingNames) || drivers.length || [...plan.values()].some(item => item.record.selection?.package.release && !item.record.selection.package.execution)) {
-        hosting = new Hosting(machine, this.#clock,
+      const admissions = activateAll(registrations)
+      const openHosting = async () => {
+        // Driver sets are captured in accepted Tool identities. Wait for their
+        // declared suppliers, while unrelated components keep loading.
+        await joinAdmissions(registrations.filter(item => !item.contributes || item.contributes.drivers?.length)
+          .flatMap(item => admissions.get(item.id) ?? []))
+        attachment.signal.throwIfAborted()
+        const drivers = contributions.flatMap(({value}) => value.drivers ?? [])
+        if (!wants(hostingNames) && !drivers.length && ![...plan.values()].some(item => item.record.selection?.package.release && !item.record.selection.package.execution)) return
+        const opened = new Hosting(machine, this.#clock,
           [new HttpServiceDriver(machine, this.#clock), ...drivers], grants, ui?.instanceScope,
           owner => available(owner.id) && plan.get(owner.id)?.record.version === owner.version, this.#log)
-        attachment.own(hosting)
-        held.services = hosting.services
-        // The installed owner publishes its current catalog. A retained initial
-        // capability list must not hide new operations from explicit permission
-        // selection; the saved permission ceiling still controls their use.
-        bindings.push(...hosting.bindings)
-        for (const [key, binding] of await retainDelegatedBindings(machine, grants, hosting.delegated, value => hosting!.grantsOf(machine, value)))
+        hosting = opened
+        attachment.own(opened)
+        held.services = opened.services
+        for (const [key, binding] of await retainDelegatedBindings(machine, grants, opened.delegated, value => opened.grantsOf(machine, value)))
           held.retainedBindings.set(key, binding)
-        held.channels.push(hosting.resource, hosting.scheduleResource)
+        attachment.signal.throwIfAborted()
+        bindings.push(...opened.bindings)
+        held.channels.push(opened.resource, opened.scheduleResource)
+        supplied?.(Object.freeze([...bindings]))
+      }
+      await joinAdmissions([...admissions.values(), openHosting()])
+      const drivers = contributions.flatMap(({value}) => value.drivers ?? [])
+      if (hosting) {
         const audio = contributions.flatMap(({value}) => value.resources ?? []).filter((resource): resource is RealtimeAudioResource => resource instanceof RealtimeAudioResource)
         held.audio = audioAttachments(machine, audio)
         if (audio.length) held.channels.push(new RealtimeAudioChannel(hosting.services, audio, this.#clock, machine))
