@@ -113,6 +113,38 @@ fingerprinted once before it is retained; later guest mutation cannot change tha
 snapshot. This avoids repeated validation of historical payloads without changing
 the request fingerprints, replay order, runtime identity or existing limits.
 
+## Shared host computation
+
+An ordinary HostComponents owns its JavaScript evaluator. A process hosting
+several machines can explicitly provide one `JavaScriptPool` through
+`HostOptions.codePool`. Each host acquires a separate closeable `CodeUse`.
+The process composition closes the physical pool after its machine hosts; no
+ambient singleton, account state or provider credentials enter this owner.
+
+The pool has explicit worker and waiting-request capacities. It runs one
+proposal per evaluator and visits waiting uses in round-robin order. A full
+waiting queue refuses a new pure proposal before worker submission, preserving
+already queued work. These are host engineering settings, not token-plan or
+machine-count tariffs. Production values require measurements.
+
+Pool waiting and underlying transport share the original thirty-second
+admission deadline. A started proposal retains the existing compute and guest
+bounds. Closing one use rejects its queued proposals and joins its active
+computation without terminating a peer's evaluator. Worker loss fails the
+original proposal without automatic replay; another waiting use can acquire a
+replacement. Scheduling does not change the accepted guest implementation hash.
+
+This shares portable guest computation only. It does not isolate native host
+Components, shell commands, browser processes or workspaces between tenants.
+History writers, Machine state, grants and custody retain their existing owners.
+Production hosted placement, fenced activation, eviction and isolated OS
+execution remain separate qualification gates.
+
+Node's [worker guidance](https://nodejs.org/download/release/v24.21.0/docs/api/worker_threads.html)
+recommends pooling CPU work; [Piscina performance notes](https://piscinajs.dev/advanced-topics/Performance%20Notes/)
+explain queue/thread balance and repeated initialization costs. Berry retains
+its existing confined evaluator and Control protocol.
+
 ## Verification
 
 `tests/code-functions.test.ts` covers typed invocation, captured ESM (including
@@ -121,3 +153,9 @@ restart without duplicate effects, unknown outcomes and computation limits.
 `tests/code-routines.test.ts` and `tests/installations.test.ts` execute the shipped
 ordinary-function compositions and authoring examples. Workspace capture uses
 `tests/build-files.test.ts`.
+
+`tests/javascript-pool.test.ts` covers fresh heaps and captured grants, fair
+burst service, queue exhaustion, independent closure, physical evaluator loss,
+original deadlines and HostComponents borrowing. Synthetic server measurements
+separately establish density and latency; these tests do not certify production
+multi-tenant isolation.

@@ -6,7 +6,7 @@ import type { Step, StepInput } from '../../machine/control/step.ts'
 import type { CodeRuntime, CodeOptions } from '../../machine/code.ts'
 
 const capacity = 32, timeout = 2000
-const queueTimeout = 30000
+export const queueTimeout = 30000
 
 // The adapter owns bounded compute transport, not call scheduling. Control
 // accepts the resulting proposal; the worker cannot dispatch machine effects.
@@ -23,12 +23,12 @@ export class JavaScript implements CodeRuntime {
     if (this.#closed) throw new Error('JavaScript runtime is closed')
     options = immutable(options)
     validateSource(source,options)
-    return async (input: StepInput): Promise<Step> => {
+    return async (input: StepInput, deadline?: number): Promise<Step> => {
       if (this.#closed) throw new Error('JavaScript runtime is closed')
       const encoded = await encodeInput(input)
       if (this.#closed) throw new Error('JavaScript runtime is closed')
       if (Buffer.byteLength(encoded) > limits.bytes) throw new Error('JavaScript input limit exceeded')
-      return this.#submit(source, options, encoded, performance.now() + queueTimeout)
+      return this.#submit(source, options, encoded, deadline ?? performance.now() + queueTimeout)
     }
   }
 
