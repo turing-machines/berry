@@ -39,7 +39,7 @@ function request(socketPath: string, path: string, body?: unknown, lost = false)
   })
 }
 
-async function fixture(t: TestContext, capacity = 8, bundleOverride?: Uint8Array, leaseMs?: number) {
+async function fixture(t: TestContext, bundleOverride?: Uint8Array, leaseMs?: number) {
   const root = await mkdtemp(join(tmpdir(), 'berry-pool-control-')), source = join(root, 'echo')
   const owned: (() => Promise<void>)[] = []
   t.after(async () => {
@@ -52,7 +52,7 @@ async function fixture(t: TestContext, capacity = 8, bundleOverride?: Uint8Array
   const declaration = join(root, 'assembly.yaml')
   await writeFile(declaration, 'capabilities: []\npackages: {test/echo: {version: "1", source: ./echo/package.yaml}}\nentry: test/echo\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 2, timeout: 10000}\n')
   const bundle = bundleOverride ?? await buildAssembly(declaration)
-  const options = {root, bundle, capacity, codeWorkers: 1, codeQueue: 32, components: {environment: {}}, ...(leaseMs ? {leaseMs} : {})}
+  const options = {root, bundle, codeWorkers: 1, codeQueue: 32, components: {environment: {}}, ...(leaseMs ? {leaseMs} : {})}
   const pool = new HostPoolServer(options), socket = join(root, 'control.sock')
   owned.push(() => pool.close().catch(() => {}))
   await pool.listen(socket)
@@ -88,7 +88,7 @@ async function machine(url: string, token: string, path = '/machine', body?: unk
 }
 
 test('pool owns new data directories and expiry cannot be revived by a late renewal', async t => {
-  const f = await fixture(t, 8, undefined, 150), volumeId = randomUUID()
+  const f = await fixture(t, undefined, 150), volumeId = randomUUID()
   const prepared = await f.call('/prepare', {incarnation: f.pool.incarnation, sequence: 1, volumeId, token: randomUUID()})
   assert.equal(prepared.status, 200)
   assert.equal((await lstat(join(f.root, volumeId, 'workspace'))).isDirectory(), true)
@@ -103,7 +103,7 @@ test('pool owns new data directories and expiry cannot be revived by a late rene
 })
 
 test('one shared expiry timer closes only the unrenewed machine and joins its writer', async t => {
-  const f = await fixture(t, 8, undefined, 2500), first = await f.prepare(1), second = await f.prepare(2)
+  const f = await fixture(t, undefined, 2500), first = await f.prepare(1), second = await f.prepare(2)
   await Promise.all([f.call('/start', first.identity), f.call('/start', second.identity)])
   const renewal = setInterval(() => {void f.call('/renew', second.identity)}, 100)
   t.after(() => clearInterval(renewal))
@@ -117,7 +117,7 @@ test('one shared expiry timer closes only the unrenewed machine and joins its wr
 })
 
 test('lease expiry follows renewed deadlines without scanning the retained receipt inventory', async t => {
-  const f = await fixture(t, 8, undefined, 1000)
+  const f = await fixture(t, undefined, 1000)
   let inventory: Map<unknown, {stopping: boolean}> | undefined
   const set = Map.prototype.set
   const capture = t.mock.method(Map.prototype, 'set', function(this: Map<unknown, any>, key: unknown, value: unknown) {
@@ -190,9 +190,8 @@ test('lost replies, concurrent repeats and stale identities cannot dispatch a se
   assert.equal((await f.call('/observe', next.identity)).body.phase, 'prepared')
 })
 
-test('receipt collection bounds memory without allowing delayed starts or prepares to resurrect retired machines', async t => {
-  const f = await fixture(t, 1), first = await f.prepare(1)
-  assert.equal((await f.call('/prepare', {...first.input, sequence: 2})).status, 503)
+test('receipt collection prevents delayed starts or prepares from resurrecting retired machines', async t => {
+  const f = await fixture(t), first = await f.prepare(1)
   await f.call('/close', first.identity)
   assert.equal((await f.call('/start', first.identity)).status, 409)
   await f.call('/acknowledge', first.identity)
@@ -204,7 +203,7 @@ test('receipt collection bounds memory without allowing delayed starts or prepar
 })
 
 test('a malformed distribution is refused before the pool can acquire storage or accept preparations', async t => {
-  await assert.rejects(fixture(t, 1, new Uint8Array([1, 2, 3])), /Incomplete canonical bundle/)
+  await assert.rejects(fixture(t, new Uint8Array([1, 2, 3])), /Incomplete canonical bundle/)
 })
 
 test('an unconfirmed assembly failure retains its receipt and cannot certify storage release', async t => {
@@ -212,13 +211,16 @@ test('an unconfirmed assembly failure retains its receipt and cannot certify sto
   // activation starts opening the supplied storage and machine components.
   const memory = new Memory(), root = memory.put({implementation: 'assembly-v1', packages: [], capabilities: ['missing-entry'],
     entry: 'missing-entry', permissions: [], limits: {calls: 4, steps: 8, concurrency: 2, timeout: 10000}})
-  const f = await fixture(t, 1, exportBundle(memory, root)), first = await f.prepare(1)
+  const f = await fixture(t, exportBundle(memory, root)), first = await f.prepare(1)
   await f.call('/start', first.identity)
   const failed = await observed(t, f.call, first.identity, value => value.release === 'unconfirmed')
   assert.equal(failed.phase, 'failed')
   await f.call('/close', first.identity)
   assert.equal((await f.call('/acknowledge', first.identity)).status, 409)
-  assert.equal((await f.call('/prepare', {...first.input, sequence: 2})).status, 503)
+  const retained = await f.call('/observe', first.identity)
+  assert.equal(retained.body.release, 'unconfirmed')
+  const peer = await f.prepare(2)
+  assert.equal(peer.result.phase, 'prepared', 'An uncertain namespace does not reserve a process for unrelated machines')
   await assert.rejects(f.pool.close(), /shutdown is unconfirmed/)
 })
 
@@ -244,7 +246,7 @@ test('the published pool process rejects the previous incarnation after SIGKILL 
   await f.pool.close()
   const launch = async () => {
     const socket = join(f.root, randomUUID() + '.sock'), config = join(f.root, randomUUID() + '.json')
-    await writeFile(config, JSON.stringify({root: f.root, bundle, socket, capacity: 8, codeWorkers: 1, codeQueue: 32}))
+    await writeFile(config, JSON.stringify({root: f.root, bundle, socket, codeWorkers: 1, codeQueue: 32}))
     const child = spawn(process.execPath, [fileURLToPath(new URL('../composition/serve-pool.ts', import.meta.url)), config],
       {stdio: ['ignore', 'pipe', 'pipe'], env: {PATH: process.env.PATH}})
     const closed = once(child, 'close'), ready = Promise.withResolvers<any>()

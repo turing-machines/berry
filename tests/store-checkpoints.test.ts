@@ -36,7 +36,7 @@ test('checkpoints require the current committed head and never authorize a histo
   finally {await writer.close()}
 })
 
-test('shared journal upgrade preserves History and checkpoint corruption cannot become wake authority', async t => {
+test('shared journal reopen preserves History and checkpoint corruption cannot become wake authority', async t => {
   const root = await mkdtemp(join(tmpdir(), 'berry-checkpoint-upgrade-')), path = join(root, 'state.sqlite')
   const pools: FileStorePool[] = []
   t.after(async () => {for (const pool of pools) await pool.close(); await rm(root, {recursive: true, force: true})})
@@ -46,8 +46,6 @@ test('shared journal upgrade preserves History and checkpoint corruption cannot 
   const original = await Array.fromAsync(store.read())
   await history.close(); await pool.close()
   const dbPath = journalLayout(root, 1)(path).path
-  let db = new DatabaseSync(dbPath)
-  db.exec('DROP TABLE checkpoints; PRAGMA user_version=1'); db.close()
   const upgraded = new FileStorePool(1, root); pools.push(upgraded)
   const fresh = new FileStore(path, {}, upgraded)
   assert.deepEqual(await Array.fromAsync(fresh.read()), original)
@@ -55,7 +53,7 @@ test('shared journal upgrade preserves History and checkpoint corruption cannot 
   await assert.rejects(fresh.checkpoint('host-resume', {text: 'x'.repeat(16384)}), /16 KiB/)
   assert.deepEqual((await fresh.checkpoint('host-resume'))?.value, {wakeAt: 1}, 'An oversized write rolls back atomically')
   await fresh.close(); await upgraded.close()
-  db = new DatabaseSync(dbPath)
+  const db = new DatabaseSync(dbPath)
   assert.equal(db.prepare('PRAGMA user_version').get()!.user_version, 2)
   db.prepare('UPDATE checkpoints SET value = ?').run('{"broken":"hint"}'); db.close()
   const readerPool = new FileStorePool(1, root); pools.push(readerPool)
@@ -63,4 +61,11 @@ test('shared journal upgrade preserves History and checkpoint corruption cannot 
   try {assert.equal(await reader.checkpoint('host-resume'), undefined)} finally {await reader.close()}
   const check = new FileStore(path, {}, readerPool)
   try {assert.deepEqual(await Array.fromAsync(check.read()), original)} finally {await check.close()}
+  await readerPool.close()
+  const unsupported = new DatabaseSync(dbPath)
+  unsupported.exec('PRAGMA user_version=1'); unsupported.close()
+  const deniedPool = new FileStorePool(1, root); pools.push(deniedPool)
+  const denied = new FileStore(path, {}, deniedPool)
+  try {await assert.rejects(Array.fromAsync(denied.read()), /Not a supported shared Berry journal/)}
+  finally {await denied.close()}
 })

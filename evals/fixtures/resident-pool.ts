@@ -13,7 +13,7 @@ await writeFile(join(root, 'agent/echo.md'), '---\nname: echo\ndescription: Retu
 const declaration = join(root, 'assembly.yaml')
 await writeFile(declaration, 'capabilities: []\npackages: {fixture/echo: {version: "1", source: ./agent/package.yaml}}\nentry: fixture/echo\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 2, timeout: 10000}\n')
 const bundle = await buildAssembly(declaration), leaseMs = 10000
-const pool = new HostPoolServer({root: join(root, 'volumes'), bundle, capacity: 16, codeWorkers: 2, codeQueue: 32,
+const pool = new HostPoolServer({root: join(root, 'volumes'), bundle, codeWorkers: 2, codeQueue: 32,
   storageWorkers: 2, leaseMs, components: {environment: {}}})
 const stopped = Promise.withResolvers<void>(), stop = () => stopped.resolve(), socket = join(root, 'pool.sock')
 process.once('SIGTERM', stop); process.once('SIGINT', stop)

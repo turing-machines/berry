@@ -1,5 +1,5 @@
-# The ordinary machine entry point is the process boundary. Cloud owns its
-# container, persistent mount and network admission; no Cloud server code enters it.
+# One pool hosts ordinary machine kernels. Cloud owns placement, persistent
+# mounts and network admission; no Cloud server code enters the machine image.
 FROM node:24.21.0-bookworm@sha256:3d27e5c11e5786e309ec3e03f93ae536eb36e6e5eb3714d5eb3300a36157add0 AS build
 WORKDIR /opt/berry
 COPY package.json package-lock.json ./
@@ -43,5 +43,5 @@ ENV NODE_ENV=production HOME=/data/home BERRY_SERVER_PORT=8080 \
     NODE_COMPILE_CACHE=/opt/berry/.node-compile-cache NODE_COMPILE_CACHE_PORTABLE=1
 USER 1000:1000
 STOPSIGNAL SIGTERM
-ENTRYPOINT ["node", "composition/serve.ts"]
-CMD ["/data/state/machine.sqlite", "--bundle", "assemblies/hosted/machine.bundle", "/data/workspace"]
+ENTRYPOINT ["node", "composition/serve-pool.ts"]
+CMD ["/data/pool.json"]

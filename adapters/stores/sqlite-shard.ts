@@ -30,11 +30,10 @@ export class SqliteShard {
           CREATE TABLE blocks (namespace TEXT NOT NULL, ref TEXT NOT NULL, sequence INTEGER NOT NULL, value TEXT NOT NULL,
           PRIMARY KEY(namespace, ref), FOREIGN KEY(namespace, sequence) REFERENCES commits(namespace, sequence)) STRICT, WITHOUT ROWID;
           CREATE INDEX blocks_sequence ON blocks(namespace, sequence);
-          PRAGMA application_id=${applicationId}; PRAGMA user_version=1`)
-      } else if (id !== applicationId || ![1, 2].includes(Number(version))) throw new Error('Not a supported shared Berry journal')
-      if (Number(version) !== 2) db.exec(`CREATE TABLE checkpoints (namespace TEXT NOT NULL, key TEXT NOT NULL,
+          CREATE TABLE checkpoints (namespace TEXT NOT NULL, key TEXT NOT NULL,
         head TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(namespace, key)) STRICT, WITHOUT ROWID;
-        PRAGMA user_version=2`)
+          PRAGMA application_id=${applicationId}; PRAGMA user_version=2`)
+      } else if (id !== applicationId || version !== 2) throw new Error('Not a supported shared Berry journal')
       db.exec('COMMIT')
       const check = db.prepare('PRAGMA quick_check').all()
       if (check.length !== 1 || check[0]!.quick_check !== 'ok') throw new Error('Corrupt shared Berry journal')

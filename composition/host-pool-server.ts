@@ -16,7 +16,6 @@ import {AssemblySource} from './assembly.ts'
 type PoolOptions = Readonly<{
   bundle: Uint8Array | AssemblySource
   root: string
-  capacity: number
   codeWorkers: number
   codeQueue: number
   storageWorkers?: number
@@ -56,8 +55,7 @@ export class HostPoolServer {
   #nextExpiry = Infinity
 
   constructor(options: PoolOptions, log = Logger.silent()) {
-    if (!isAbsolute(options.root) || !Number.isSafeInteger(options.capacity) || options.capacity < 1)
-      throw new Error('Host pool requires an absolute volume root and positive receipt capacity')
+    if (!isAbsolute(options.root)) throw new Error('Host pool requires an absolute volume root')
     if (!Number.isSafeInteger(options.leaseMs ?? 30_000) || (options.leaseMs ?? 30_000) < 100 || (options.leaseMs ?? 30_000) > 120_000)
       throw new Error('Host pool lease must be 100..120000 milliseconds')
     const {keyProtection, ...components} = options.components
@@ -231,7 +229,6 @@ export class HostPoolServer {
       return
     }
     if (sequence <= this.#through) throw new HTTPError(410, 'Pool sequence is retired')
-    if (this.#activations.size >= this.#options.capacity) throw new HTTPError(503, 'Pool receipt capacity exhausted')
     let account: HostStart['components']['hostedAccount']
     try {account = value.account === undefined ? undefined : readHostedAccount(value.account)}
     catch {throw new HTTPError(400, 'Invalid hosted account projection')}
@@ -251,7 +248,6 @@ export class HostPoolServer {
       return
     }
     if (sequence <= this.#through) throw new HTTPError(410, 'Pool sequence is retired')
-    if (this.#activations.size >= this.#options.capacity) throw new HTTPError(503, 'Pool receipt capacity exhausted')
     this.#through = sequence
     const deadline = performance.now() + (this.#options.leaseMs ?? 30_000)
     const record: Activation = {id: randomUUID(), digest, phase: 'prepared', stopping: false, release: 'pending', deadline,
