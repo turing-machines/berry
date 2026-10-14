@@ -21,8 +21,16 @@ const run = (args: string[]) => {
   const result = spawnSync(process.execPath, args, {stdio: 'inherit', timeout: 3600000})
   if (result.error || result.status !== 0) throw result.error ?? new Error('Check failed: ' + args.join(' '))
 }
-run([npm, 'run', 'acp:build'])
-run([npm, 'run', 'ui:build'])
+// Enter the existing guarded owners once. Nested npm processes add startup
+// work even when their verified outputs are already current.
+const preparationTimeout = setTimeout(() => {
+  process.stderr.write('Check preparation exceeded its one-hour deadline\n')
+  process.exit(124)
+}, 3600000)
+try {
+  await import('./acp-bridges.ts')
+  await import(new URL('../clients/ui-kit/build.mjs', import.meta.url).href)
+} finally {clearTimeout(preparationTimeout)}
 
 // These are compiler/architecture results, not cached test outcomes. Compiler
 // projects own their complete source and type dependency closures. Architecture
