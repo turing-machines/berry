@@ -22,6 +22,7 @@ import type {HostAnnouncement} from './run-host.ts'
 import type {HostUse, PooledStart, RuntimeSource} from './resident-hosts.ts'
 import {hostResumeKey, resumeFingerprint, resumePoint} from './host-resume.ts'
 import type {GroupConfiguration, GroupMessage, GroupRequest, GroupStart, GroupReply} from './host-pool-worker.ts'
+import {inspectRuntime, type CandidateInspection} from './runtime-inspection.ts'
 export type {HostUse} from './resident-hosts.ts'
 
 type GroupUse = Readonly<{
@@ -291,6 +292,7 @@ export class HostPool {
   #inspecting = 0
   #storageRetiring: Promise<void> | undefined
   readonly #bootstrap = new Map<Record, ReturnType<typeof Promise.withResolvers<void>>>()
+  #candidate: {stop: AbortController; task: Promise<CandidateInspection>} | undefined
 
   constructor(root: string, codeWorkers: number, codeQueue: number, log = Logger.silent(), storageWorkers = 1, idleMs = 0) {
     if (![codeWorkers, storageWorkers, codeQueue].every(value => Number.isSafeInteger(value) && value > 0))
@@ -305,6 +307,16 @@ export class HostPool {
     this.#runtimeSlots = Array(this.#groups.length).fill(undefined)
   }
   get(id: string): HostUse | undefined {return this.#records.get(id)?.use}
+
+  inspect(path: string, runtime: RuntimeSource, signal: AbortSignal): Promise<CandidateInspection> {
+    if (this.#closing || this.#candidate) throw new HTTPError(429, 'Pool candidate inspection is busy')
+    if (this.#namespaces.has(this.#layout(path).namespace)) throw new HTTPError(409, 'Original machine writer is still owned')
+    const stop = new AbortController()
+    const task = inspectRuntime(this.#storage, path, runtime, AbortSignal.any([signal, stop.signal]))
+      .finally(() => {if (this.#candidate?.task === task) this.#candidate = undefined; void this.#retireStorage().catch(() => {})})
+    this.#candidate = {stop, task}
+    return task
+  }
 
   async statistics() {
     const groups = await Promise.all(this.#groups.map(group => group?.statistics()))
@@ -393,7 +405,7 @@ export class HostPool {
   }
 
   #retireStorage(): Promise<void> {
-    if (this.#openingCount || this.#groups.some(Boolean) || this.#closing) return Promise.resolve()
+    if (this.#openingCount || this.#candidate || this.#groups.some(Boolean) || this.#closing) return Promise.resolve()
     if (this.#storageRetiring) return this.#storageRetiring
     const retiring = this.#storage.retireIdle().finally(() => {
       if (this.#storageRetiring === retiring) this.#storageRetiring = undefined
@@ -842,10 +854,12 @@ export class HostPool {
 
   close(): Promise<void> {
     return this.#closing ??= (async () => {
+      const candidate = this.#candidate
+      candidate?.stop.abort()
       clearTimeout(this.#timer); clearInterval(this.#heartbeat)
       this.#idle.clear(); this.#scheduled.clear()
       for (const observers of this.#observers.values()) for (const observer of observers) observer.close()
-      const results = await Promise.allSettled([...this.#records.values()].map(record => record.use.close()).concat([...this.#maintenance.values()].map(value => value.task)))
+      const results = await Promise.allSettled([...this.#records.values()].map(record => record.use.close()).concat([...this.#maintenance.values()].map(value => value.task), candidate ? [candidate.task.then(() => {})] : []))
       const groups = await Promise.allSettled([...this.#retiring.filter((value): value is Promise<void> => !!value),
         ...this.#groups.flatMap(group => group ? [group.close()] : [])])
       try {await this.#storage.close()} catch (reason) {results.push({status: 'rejected', reason})}

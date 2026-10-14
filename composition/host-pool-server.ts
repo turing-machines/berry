@@ -12,6 +12,7 @@ import {hasKeys, isObject} from '../utils/object.ts'
 import {Logger} from '../utils/log.ts'
 import {Deadlines} from '../utils/deadlines.ts'
 import {AssemblySource} from './assembly.ts'
+import type {CandidateInspection} from './runtime-inspection.ts'
 
 export type PoolArtifact = Readonly<{bundle: Uint8Array | AssemblySource; directory: string}>
 export type PoolOptions = Readonly<{
@@ -37,6 +38,8 @@ type Activation = {
   stopping: boolean
   release: 'pending' | 'confirmed' | 'unconfirmed'
   deadline: number
+  inspection?: {updateId: string; candidate: string; stop: AbortController;
+    phase: 'pending' | 'closed' | 'unconfirmed'; result?: CandidateInspection}
 }
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
 
@@ -113,6 +116,7 @@ export class HostPoolServer {
   close(): Promise<void> {
     return this.#closing ??= Promise.resolve().then(async () => {
       clearTimeout(this.#expiry)
+      for (const record of this.#activations.values()) record.inspection?.stop.abort()
       this.#deadlines.clear()
       // No command waits for machine IO, so transport shutdown never owns or
       // cancels an accepted activation. Join the original pool separately.
@@ -143,7 +147,7 @@ export class HostPoolServer {
         response.end(JSON.stringify({machines, resident, sleeping}))
         return
       }
-      if (request.method !== 'POST' || !['/prepare', '/start', '/observe', '/renew', '/close', '/acknowledge'].includes(request.url ?? ''))
+      if (request.method !== 'POST' || !['/prepare', '/start', '/observe', '/renew', '/close', '/acknowledge', '/inspect'].includes(request.url ?? ''))
         throw new HTTPError(404, 'Unknown pool operation')
       let value: unknown
       try {value = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(await bodyBytes(request, 16_384)))}
@@ -152,7 +156,8 @@ export class HostPoolServer {
       const sequence = value.sequence
       if (typeof sequence !== 'number' || !Number.isSafeInteger(sequence) || sequence < 1) throw new HTTPError(400, 'Invalid pool sequence')
       if (request.url === '/prepare') await this.#prepare(sequence, value)
-      else if (!hasKeys(value, ['incarnation', 'sequence', 'id']) || typeof value.id !== 'string' || !uuid.test(value.id))
+      else if (!hasKeys(value, ['incarnation', 'sequence', 'id', ...(request.url === '/inspect' ? ['updateId', 'candidate'] : [])], request.url === '/inspect' ? ['cancelled'] : [])
+        || typeof value.id !== 'string' || !uuid.test(value.id))
         throw new HTTPError(400, 'Expected exact activation identity')
       if (this.#closing) throw new HTTPError(503, 'Pool is closing')
       const record = this.#activations.get(sequence)
@@ -182,8 +187,29 @@ export class HostPoolServer {
       if (request.url === '/close') {
         this.#stop(record)
       }
+      if (request.url === '/inspect') {
+        if (typeof value.updateId !== 'string' || !uuid.test(value.updateId) || typeof value.candidate !== 'string'
+          || !/^sha256:[a-f0-9]{64}$/.test(value.candidate) || value.cancelled !== undefined && value.cancelled !== true)
+          throw new HTTPError(400, 'Expected the original update and candidate identities')
+        if (record.release !== 'confirmed' || !record.stopping) throw new HTTPError(409, 'Candidate inspection requires original writer release')
+        let job = record.inspection
+        if (job && (job.updateId !== value.updateId || job.candidate !== value.candidate)) throw new HTTPError(409, 'Original inspection intent differs')
+        if (!job) {
+          const candidate = this.#artifacts.get(value.candidate)
+          if (!candidate && !value.cancelled) throw new HTTPError(409, 'Candidate artifact is not admitted')
+          const stop = new AbortController()
+          const reading = value.cancelled ? Promise.resolve<CandidateInspection>({status: 'refused', reason: 'update_cancelled'})
+            : this.#pool.inspect(record.start.components.state, candidate!.runtime, stop.signal)
+          job = {updateId: value.updateId, candidate: value.candidate, stop, phase: 'pending'}
+          record.inspection = job
+          const original = job
+          void reading.then(result => {original.result = result; original.phase = 'closed'}, () => {original.phase = 'unconfirmed'})
+        }
+        if (value.cancelled && job.phase === 'pending') job.stop.abort()
+      }
       if (request.url === '/acknowledge') {
         if (record.release !== 'confirmed') throw new HTTPError(409, 'Original activation release is unconfirmed')
+        if (record.inspection && record.inspection.phase !== 'closed') throw new HTTPError(409, 'Candidate inspection release is unconfirmed')
         // The supervisor first persists release. This monotone cursor refuses
         // every delayed prepare after receipt collection, without tombstones.
         this.#activations.delete(sequence)
@@ -192,6 +218,8 @@ export class HostPoolServer {
       }
       response.end(JSON.stringify({incarnation: this.incarnation, sequence, id: record.id, artifact: record.artifact, phase: record.phase,
         stopping: record.stopping, release: record.release,
+        ...(record.inspection ? {inspection: {updateId: record.inspection.updateId, candidate: record.inspection.candidate,
+          phase: record.inspection.phase, ...(record.inspection.result ? {result: record.inspection.result} : {})}} : {}),
         remainingMs: record.stopping ? 0 : Math.max(0, Math.floor(record.deadline - performance.now())),
         ...(record.phase === 'running' && record.endpoint && !record.stopping ? {ready: {
           contract: 'berry-host-pool-ready-v1', machineId: record.endpoint.machineId,

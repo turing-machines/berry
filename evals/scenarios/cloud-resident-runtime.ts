@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {setTimeout as delay} from 'node:timers/promises'
 import {scenario} from '../scenario.ts'
 
-export default scenario({id: 'cloud-resident-runtime', version: '1', boundary: 'contract', modelMode: 'none', timeoutMs: 90000, evidenceBytes: 1048576,
+export default scenario({id: 'cloud-resident-runtime', version: '2', boundary: 'contract', modelMode: 'none', timeoutMs: 90000, evidenceBytes: 1048576,
   description: 'Two local Cloud accounts use the same ordinary machine pool, retain their History and release independently after contact expiry.',
   async run(context) {
     const {endpoint, run, source} = context.input
@@ -26,7 +26,7 @@ export default scenario({id: 'cloud-resident-runtime', version: '1', boundary: '
       await delay(100, undefined, {signal: context.signal})
     }
   },
-  graders: [{id: 'resident-ownership', version: '1', required: true, async assess(evidence) {
+  graders: [{id: 'resident-ownership', version: '2', required: true, async assess(evidence) {
     const r = await evidence.json<any>('result'), a = r.owners?.[0], b = r.owners?.[1]
     const pass = r.status === 'complete' && !r.errors.length && r.owners?.length === 2
       && a.account !== b.account && a.machine !== b.machine && a.identity !== b.identity && a.port === b.port
@@ -35,6 +35,10 @@ export default scenario({id: 'cloud-resident-runtime', version: '1', boundary: '
       && r.creation?.length === 2 && r.creation.every((v: any) => v.count === 1 && v.periods === 1)
       && r.crossAccount === 403 && r.peerAfterFirstStop === 200 && r.execution === 'original resident content'
       && r.restored.identity === a.identity && r.restored.volume === a.runtime.volumeId
+      && r.updated?.machineId === a.identity && r.updated.volumeId === a.runtime.volumeId && r.updated.peerStatus === 200
+      && r.updated.artifact !== a.runtime.artifact && r.updated.inspection?.candidate === r.updated.artifact
+      && r.updated.inspection?.status === 'records-compatible' && r.updated.inspection.storageReleased
+      && r.updated.receipt?.executionId === r.restored.receipt?.executionId
       && r.coordinatorRestored && r.expiryReleased && r.allocations === 0
       && r.releases?.length === 3 && new Set(r.releases.map((v: any) => v.id)).size === 3
       && r.releases.every((v: any) => v.activationStopped && !v.processStopped && v.storageReleased && v.runtime.pool.incarnation === a.runtime.pool.incarnation)

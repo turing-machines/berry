@@ -191,13 +191,31 @@ test('a candidate runs its own worker against the shared journal while the prede
   await writeFile(join(directory, 'composition/host-pool-worker.ts'),
     'import ' + JSON.stringify(new URL('../composition/host-pool-worker.ts', import.meta.url).href) + ';\n'
     + 'import {appendFileSync} from "node:fs"; appendFileSync(' + JSON.stringify(marker) + ', String(process.pid) + "\\n");\n')
+  const gate = join(f.root, 'allow-inspection'), inspected = join(f.root, 'inspected')
+  await writeFile(join(directory, 'composition/runtime-probe.ts'),
+    'import {existsSync,appendFileSync} from "node:fs";\n'
+    + 'while(!existsSync(' + JSON.stringify(gate) + ')) await new Promise(resolve=>setTimeout(resolve,10));\n'
+    + 'await import(' + JSON.stringify(new URL('../composition/runtime-probe.ts', import.meta.url).href) + ');\n'
+    + 'appendFileSync(' + JSON.stringify(inspected) + ', "one\\n");\n')
   const candidate = 'sha256:' + createHash('sha256').update('candidate-runtime-source').digest('hex')
   f.pool.configure(new Map([[candidate, {bundle: f.bundle, directory}]]))
   assert.equal((await f.call('/prepare', first.input)).status, 200, 'Withdrawal cannot replace an accepted preparation')
   assert.equal((await f.call('/prepare', {...first.input, sequence: 3})).status, 409, 'A withdrawn source admits no new machine')
   assert.throws(() => f.pool.configure(new Map([[candidate, {bundle: f.bundle, directory: f.directory}]])), /cannot change/)
+  const inspection = {...first.identity, updateId: randomUUID(), candidate}
+  assert.equal((await f.call('/inspect', inspection)).status, 409, 'A running writer cannot be inspected')
   await f.call('/close', first.identity)
   await observed(t, f.call, first.identity, value => value.release === 'confirmed')
+  await f.call('/inspect', inspection, true)
+  assert.equal((await f.call('/acknowledge', first.identity)).status, 409, 'A pending candidate retains its original release receipt')
+  assert.equal((await f.call('/inspect', {...inspection, updateId: randomUUID()})).status, 409)
+  assert.equal((await machine(neighbor.endpoint.url, peer.input.token)).status, 200)
+  await writeFile(gate, 'continue')
+  const checked = await observed(t, f.call, first.identity, value => value.inspection?.phase === 'closed')
+  assert.equal(checked.inspection.result.status, 'records-compatible')
+  assert.equal(checked.inspection.result.inspection.update.machineId, before.endpoint.machineId)
+  assert.deepEqual((await f.call('/inspect', inspection)).body.inspection, checked.inspection)
+  assert.equal((await readFile(inspected, 'utf8')).trim(), 'one', 'A lost reply and retry cannot run another candidate')
   await f.call('/acknowledge', first.identity)
   const next = await f.call('/prepare', {...first.input, artifact: candidate, sequence: 3})
   assert.equal(next.status, 200)
@@ -209,6 +227,41 @@ test('a candidate runs its own worker against the shared journal while the prede
   assert.deepEqual((await machine(after.endpoint.url, first.input.token, '/executions', input)).body, receipt.body)
   assert.equal((await machine(after.endpoint.url, first.input.token, outcome)).body.outcome.content, input.input)
   assert.equal((await machine(neighbor.endpoint.url, peer.input.token)).status, 200)
+})
+
+test('cancelling an accepted candidate joins its process and read-only grant before collecting release', {timeout: 15000}, async t => {
+  const f = await fixture(t), first = await f.prepare(1)
+  await f.call('/start', first.identity)
+  await observed(t, f.call, first.identity, value => value.phase === 'running')
+  const directory = join(f.root, 'waiting-candidate'), marker = join(f.root, 'candidate-started')
+  await mkdir(join(directory, 'composition'), {recursive: true})
+  await writeFile(join(directory, 'composition/runtime-probe.ts'),
+    'import {writeFileSync} from "node:fs";\n'
+    + 'import {HostStorageClient} from ' + JSON.stringify(new URL('../composition/host-storage.ts', import.meta.url).href) + ';\n'
+    + 'import {FileStore} from ' + JSON.stringify(new URL('../adapters/stores/file.ts', import.meta.url).href) + ';\n'
+    + 'const owner=new HostStorageClient(message=>process.send(message));process.on("message",message=>owner.receive(message));\n'
+    + 'const store=new FileStore(process.argv[3],{readOnly:true},owner);await Array.fromAsync(store.read());\n'
+    + 'let refused=false;try{await store.checkpoint("inspection-cancel-writer",{unexpected:true})}catch(error){refused=/read-only/.test(error.message)}\n'
+    + 'if(!refused)throw Error("Candidate acquired write access");writeFileSync(' + JSON.stringify(marker) + ', "started");\n'
+    + 'await new Promise(resolve=>setTimeout(resolve,60000));\n')
+  const candidate = 'sha256:' + 'e'.repeat(64)
+  f.pool.configure(new Map([...f.options.artifacts, [candidate, {bundle: f.bundle, directory}]]))
+  await f.call('/close', first.identity)
+  await observed(t, f.call, first.identity, value => value.release === 'confirmed')
+  const input = {...first.identity, updateId: randomUUID(), candidate}
+  await f.call('/inspect', input)
+  for (;;) {
+    if (await readFile(marker, 'utf8').catch(() => '') === 'started') break
+    t.signal.throwIfAborted(); await delay(10)
+  }
+  await f.call('/inspect', {...input, cancelled: true})
+  const closed = await observed(t, f.call, first.identity, value => value.inspection?.phase === 'closed')
+  assert.deepEqual(closed.inspection.result, {status: 'refused', reason: 'update_cancelled'})
+  assert.equal((await f.call('/acknowledge', first.identity)).status, 200)
+  const next = await f.call('/prepare', {...first.input, sequence: 2})
+  const identity = {incarnation: f.pool.incarnation, sequence: 2, id: next.body.id}
+  await f.call('/start', identity)
+  await observed(t, f.call, identity, value => value.phase === 'running')
 })
 
 test('lost replies, concurrent repeats and stale identities cannot dispatch a second activation', async t => {

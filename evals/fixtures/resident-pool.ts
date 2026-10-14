@@ -1,4 +1,4 @@
-import {mkdir, writeFile} from 'node:fs/promises'
+import {mkdir, readFile, writeFile} from 'node:fs/promises'
 import {isAbsolute, join} from 'node:path'
 import {createHash} from 'node:crypto'
 import {fileURLToPath} from 'node:url'
@@ -14,7 +14,10 @@ await writeFile(join(root, 'agent/echo.md'), '---\nname: echo\ndescription: Retu
 const declaration = join(root, 'assembly.yaml')
 await writeFile(declaration, 'capabilities: []\npackages: {fixture/echo: {version: "1", source: ./agent/package.yaml}}\nentry: fixture/echo\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 2, timeout: 10000}\n')
 const bundle = await buildAssembly(declaration), leaseMs = 10000, artifact = 'sha256:' + createHash('sha256').update(bundle).digest('hex')
-const pool = new HostPoolServer({root: join(root, 'volumes'), artifacts: new Map([[artifact, {bundle, directory: fileURLToPath(new URL('../../', import.meta.url))}]]), codeWorkers: 2, codeQueue: 32,
+await writeFile(declaration, (await readFile(declaration, 'utf8')).replace('timeout: 10000', 'timeout: 10001'))
+const candidateBundle = await buildAssembly(declaration), candidate = 'sha256:' + createHash('sha256').update(candidateBundle).digest('hex')
+const directory = fileURLToPath(new URL('../../', import.meta.url))
+const pool = new HostPoolServer({root: join(root, 'volumes'), artifacts: new Map([[artifact, {bundle, directory}], [candidate, {bundle: candidateBundle, directory}]]), codeWorkers: 2, codeQueue: 32,
   storageWorkers: 2, leaseMs, components: {environment: {}}})
 const stopped = Promise.withResolvers<void>(), stop = () => stopped.resolve(), socket = join(root, 'pool.sock')
 process.once('SIGTERM', stop); process.once('SIGINT', stop)
@@ -23,7 +26,7 @@ try {
   await pool.listen(socket)
   const config = join(root, 'cloud.json')
   await writeFile(config, JSON.stringify({socket, directory: join(root, 'journal'),
-    artifact, leaseMs}), {mode: 0o600})
+    artifact, candidate, leaseMs}), {mode: 0o600})
   console.log(JSON.stringify({config, pid: process.pid, incarnation: pool.incarnation}))
   await stopped.promise
 } finally {clearTimeout(deadline); await pool.close()}
