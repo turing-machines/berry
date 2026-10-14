@@ -57,14 +57,16 @@ if (process.argv[2] === '--load') {
     elapsedMs: performance.now() - started, latencyMs: quantiles(durations), failures}))
   if (Object.keys(failures).length) process.exitCode = 1
 } else {
-  const [selected, root, workers = '4', burst = '1'] = process.argv.slice(2)
+  const [selected, root, workers = '4', burst = '1', idle = '0'] = process.argv.slice(2)
   const targets = selected?.split(',').map(Number) ?? []
   assert.ok(targets.length && targets.every((count, i) => Number.isSafeInteger(count) && count > 0 && count <= 100_000 && (!i || count > targets[i - 1]!)))
   assert.ok(root && isAbsolute(root))
   const physicalWorkers = Number(workers)
   const perMachine = Number(burst)
+  const idleMs = Number(idle)
   assert.ok(Number.isSafeInteger(physicalWorkers) && physicalWorkers > 0 && physicalWorkers <= 32)
   assert.ok(Number.isSafeInteger(perMachine) && perMachine > 0 && perMachine <= 1000)
+  assert.ok(Number.isSafeInteger(idleMs) && idleMs >= 0)
   await guardWorkload()
   await mkdir(root, {mode: 0o700})
   const profiler = process.env.BERRY_DENSITY_PROFILE === '1' ? new Session() : undefined
@@ -75,7 +77,7 @@ if (process.argv[2] === '--load') {
   const declaration = join(root, 'assembly.yaml')
   await writeFile(declaration, 'capabilities: []\npackages: {density/echo: {version: "1", source: ./agent/package.yaml}}\nentry: density/echo\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 2, timeout: 60000}\n')
   const bundle = await buildAssembly(declaration), connections: Connection[] = []
-  const pool = new HostPool(root, physicalWorkers, targets.at(-1)! * perMachine, undefined, physicalWorkers)
+  const pool = new HostPool(root, physicalWorkers, targets.at(-1)! * perMachine, undefined, physicalWorkers, idleMs)
   const eventLoop = monitorEventLoopDelay({resolution: 20})
   eventLoop.enable()
   let phase = 'baseline', sampling = Promise.resolve(), timer: ReturnType<typeof setInterval> | undefined

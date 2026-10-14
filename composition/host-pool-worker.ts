@@ -21,13 +21,13 @@ export type GroupMessage = Readonly<
   | {kind: 'protection'; handle: number; request: number; operation: 'seal' | 'open'; bytes: Uint8Array}
   | {kind: 'log'; record: LogRecord}
 >
-export type GroupConfiguration = Readonly<{root: string; codeWorkers: number; codeQueue: number; storageWorkers: number; logging: string}>
+export type GroupConfiguration = Readonly<{root: string; codeWorkers: number; codeQueue: number; storageWorkers: number; logging: string; idleMs: number}>
 
 if (!parentPort) throw new Error('Machine groups require their owning worker port')
 const port = parentPort, configuration = workerData as GroupConfiguration
 const log = new Logger({sink: {write: record => port.postMessage({kind: 'log', record} satisfies GroupMessage)},
   level: configuration.logging, timestamp: () => new Date().toISOString(), monotonic: () => performance.now()})
-const hosts = new ResidentHosts(configuration.root, configuration.codeWorkers, configuration.codeQueue, log, configuration.storageWorkers)
+const hosts = new ResidentHosts(configuration.root, configuration.codeWorkers, configuration.codeQueue, log, configuration.storageWorkers, configuration.idleMs)
 const uses = new Map<number, HostUse>(), protection = new Map<number, ReturnType<typeof Promise.withResolvers<Uint8Array>>>()
 let sequence = 0
 const failure = (error: unknown) => error instanceof Error ? error.message : 'Machine group operation failed'

@@ -78,6 +78,13 @@ export class Schedules {
     this.#machine = machine; this.#clock = clock; this.#access = new InvocationAccess(machine)
   }
 
+  get residency(): Readonly<{busy: boolean; wakeAt?: number}> {
+    const now = this.#clock.now()
+    const next = Math.min(...this.#items.filter(item => item.status === 'active').map(item =>
+      item.pending !== undefined || expired(item, now) ? now : Math.min(item.next, item.configuration.until ?? Infinity)))
+    return {busy: !!this.#queued || !!this.#fault, ...(Number.isFinite(next) ? {wakeAt: next} : {})}
+  }
+
   open(): Promise<void> {
     return this.#opening ??= this.#serialize(async () => {
       const saved = await this.#machine.state!.get('machine.schedules', 'entries')
@@ -265,12 +272,10 @@ export class Schedules {
       while (!this.#lifetime.signal.aborted) {
         await this.tick()
         const wake = this.#wake = new AbortController(), now = this.#clock.now()
-        const active = this.#items.filter(item => item.status === 'active')
-        const next = Math.min(...active.map(item => item.pending !== undefined || expired(item, now)
-          ? now : Math.min(item.next, item.configuration.until ?? Infinity)))
+        const next = this.residency.wakeAt
         // Wake on management changes. A bounded wall-clock recheck also notices
         // suspend/clock correction; an empty scheduler owns no periodic poll.
-        const delay = active.length ? Math.max(0, Math.min(60000, next - now)) : 2147483647
+        const delay = next === undefined ? 2147483647 : Math.max(0, Math.min(60000, next - now))
         try {await this.#clock.wait(delay, AbortSignal.any([this.#lifetime.signal, wake.signal]))}
         catch (error) {if (!wake.signal.aborted) throw error}
         finally {if (this.#wake === wake) this.#wake = undefined}

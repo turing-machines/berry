@@ -19,7 +19,7 @@ import {Worker} from 'node:worker_threads'
 import {request as rawRequest} from 'node:http'
 import {readFile} from 'node:fs/promises'
 
-async function fixture(t: TestContext, options: {resident?: boolean; workers?: number; vault?: boolean} = {}) {
+async function fixture(t: TestContext, options: {resident?: boolean; workers?: number; vault?: boolean; idleMs?: number; schedules?: boolean} = {}) {
   const root = await mkdtemp(join(tmpdir(), 'berry-host-pool-')), source = join(root, 'echo')
   let owned: HostPool | ResidentHosts | undefined
   const children: (() => Promise<void>)[] = []
@@ -31,10 +31,10 @@ async function fixture(t: TestContext, options: {resident?: boolean; workers?: n
   await writeFile(join(source, 'package.yaml'), 'kind: agent\nname: test/echo\nversion: "1"\ntitle: Echo\ndescription: Retain the supplied input.\nentry: echo\n')
   await writeFile(join(source, 'echo.md'), '---\nname: echo\ndescription: Return the supplied input.\nlanguage: javascript\ninput: {type: string}\noutput: {type: string}\n---\nexport default input => input\n')
   const declaration = join(root, 'assembly.yaml')
-  await writeFile(declaration, 'capabilities: []\npackages: {test/echo: {version: "1", source: ./echo/package.yaml}'
+  await writeFile(declaration, 'capabilities: ' + (options.schedules ? '[machine.schedule.create]' : '[]') + '\npackages: {test/echo: {version: "1", source: ./echo/package.yaml}'
     + (options.vault ? ', berry/vault: {version: "1"}' : '') + '}\nentry: test/echo\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 2, timeout: 10000}\n')
   const Constructor = options.resident ? ResidentHosts : HostPool
-  const bundle = await buildAssembly(declaration), pool = new Constructor(root, options.workers ?? 1, 32, undefined, options.workers ?? 1)
+  const bundle = await buildAssembly(declaration), pool = new Constructor(root, options.workers ?? 1, 32, undefined, options.workers ?? 1, options.idleMs ?? 0)
   owned = pool
   const configuration = async (name: string) => {
     const workspace = join(root, name)
@@ -352,4 +352,87 @@ test('one streamed machine response can close without interrupting its peer on t
   assert.equal((await readers[1]!.read()).done, false)
   for (const abort of aborts) abort.abort()
   await second.close()
+})
+
+test('idle kernel reclamation releases its writer and evaluator without ending the logical machine or duplicating accepted input', async t => {
+  const f = await fixture(t, {resident: true})
+  assert.ok(f.pool instanceof ResidentHosts)
+  const start = await f.configuration('sleep'), bytes = new Uint8Array(start.bundle)
+  const use = f.pool.open('sleep', {...start, bundle: bytes})
+  bytes.fill(0)
+  const c = await client(use, start.token)
+  const peerConfig = await f.configuration('sleep-peer'), peer = f.pool.open('sleep-peer', peerConfig)
+  await peer.ready
+  assert.equal((await f.pool.statistics()).artifacts.count, 1, 'Identical retained source is owned once across machines')
+  assert.equal(await f.pool.reclaim('sleep-peer'), true)
+  let ended = false
+  void use.closed.finally(() => {ended = true}).catch(() => {})
+  const original = await c.request('/machine')
+  const receipt = await c.request('/executions', {requestId: 'original-input', input: 'retained content'})
+  const result = await completed(t, c, receipt.executionId)
+  for (let i = 0; i < 3; i++) {
+    assert.equal(await f.pool.reclaim('sleep'), true)
+    const idle = await f.pool.statistics()
+    assert.equal(idle.machines, 2); assert.equal(idle.resident, 0); assert.equal(idle.sleeping, 2)
+    assert.equal(idle.artifacts.count, 1)
+    assert.equal(idle.code.uses, 0)
+    assert.equal(idle.storage.reduce((sum, worker) => sum + worker.stores, 0), 0)
+    assert.equal(ended, false)
+    const replies = await Promise.all(Array.from({length: 8}, () => c.request('/executions', {requestId: 'original-input', input: 'retained content'})))
+    for (const reply of replies) assert.deepEqual(reply, receipt)
+    assert.deepEqual(await c.request('/executions/' + encodeURIComponent(receipt.executionId)), result)
+    const current = await c.request('/machine')
+    assert.equal(current.machineId, original.machineId); assert.equal(current.generation, original.generation)
+  }
+  await use.close()
+  assert.equal(ended, true)
+  await peer.close()
+  assert.equal((await f.pool.statistics()).artifacts.count, 0)
+})
+
+test('shared ingress wakes one idle activation for concurrent requests and keeps peer identities independent', async t => {
+  const f = await fixture(t, {workers: 2, idleMs: 100})
+  const first = await f.configuration('sleep-first'), second = await f.configuration('sleep-second')
+  const a = await client(f.pool.open('first', first), first.token), b = await client(f.pool.open('second', second), second.token)
+  assert.ok(f.pool instanceof HostPool)
+  const until = performance.now() + 10000
+  while ((await f.pool.statistics()).groups.some(group => group?.resident?.resident)) {
+    assert.ok(performance.now() < until, 'Both idle kernels must release their resident state')
+    await delay(20)
+  }
+  const responses = await Promise.all(Array.from({length: 8}, () => a.request('/executions', {requestId: 'after-idle', input: 'same input'})))
+  for (const response of responses) assert.deepEqual(response, responses[0])
+  assert.equal((await completed(t, a, responses[0].executionId)).outcome.content, 'same input')
+  assert.equal((await a.request('/machine')).machineId, a.machineId)
+  assert.equal((await b.request('/machine')).machineId, b.machineId)
+})
+
+test('a retained schedule wakes its sleeping kernel without an incoming request and keeps the original occurrence receipt', async t => {
+  const f = await fixture(t, {resident: true, schedules: true})
+  assert.ok(f.pool instanceof ResidentHosts)
+  const start = await f.configuration('scheduled'), c = await client(f.pool.open('scheduled', start), start.token)
+  const prepared = (await c.request('/preparations')).items.find((item: any) => item.installation.exports.some((entry: any) => entry.name === 'echo'))
+  assert.ok(prepared)
+  const at = Date.now() + 1500
+  const schedule = await c.request('/resources/schedules', {action: 'create', requestId: 'scheduled-wake', configuration: {
+    name: 'Wake once', root: prepared.root, entry: 'echo', input: 'scheduled content', start: at,
+    missed: 'latest', maxRuns: 1, limits: {calls: 0, steps: 8, concurrency: 1, timeout: 10000}}})
+  assert.equal(await f.pool.reclaim('scheduled'), true)
+  assert.equal((await f.pool.statistics()).resident, 0)
+  const deadline = at + 10000
+  while (!(await f.pool.statistics()).resident) {
+    assert.ok(Date.now() < deadline, 'The shared wake timer must restore the kernel without HTTP traffic')
+    await delay(20)
+  }
+  let occurrence
+  for (;;) {
+    occurrence = (await c.request('/resources/schedules')).items.find((item: any) => item.id === schedule.id)
+    if (occurrence.runs === 1) break
+    assert.ok(Date.now() < deadline)
+    await delay(20)
+  }
+  assert.equal((await completed(t, c, occurrence.executionId)).outcome.content, 'scheduled content')
+  assert.equal(await f.pool.reclaim('scheduled'), true)
+  const restored = (await c.request('/resources/schedules')).items.find((item: any) => item.id === schedule.id)
+  assert.equal(restored.runs, 1); assert.equal(restored.executionId, occurrence.executionId)
 })

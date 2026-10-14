@@ -108,6 +108,25 @@ test('shutdown refuses stale generation without closing ordinary admission', asy
   assert.equal(f.control.available, true)
 })
 
+test('resource eligibility is checked inside the original admission fence and a refusal keeps the machine usable', async t => {
+  const f = await setup([conversation]), id = await f.control.start('conversation', undefined, [], limits)
+  t.after(() => f.control.close())
+  await f.control.pump()
+  let resident = false
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  const writing = f.history.transaction(async () => {entered.resolve(); await release.promise})
+  await entered.promise
+  const stopped = f.control.quiesce(f.control.generation, () => !resident)
+  resident = true
+  release.resolve(); await writing
+  assert.equal(await stopped, false)
+  assert.equal(f.control.available, true)
+  await f.control.send(id, {id: 'after-refusal', content: 'still admitted'})
+  await f.control.pump()
+  resident = false
+  assert.equal(await f.control.quiesce(f.control.generation, () => !resident), true)
+})
+
 test('authenticated host stop acknowledges admission and joins ordinary channel cleanup', async t => {
   const f = await setup([conversation]), state = new State(f.history), machine = new Machine(f.control, undefined, state)
   const instance = await machine.start('conversation', undefined, [], limits)

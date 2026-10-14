@@ -144,6 +144,7 @@ export class HostPool {
   readonly #code: number
   readonly #storage: number
   readonly #queue: number
+  readonly #idleMs: number
   readonly #log: Logger
   readonly #layout: ReturnType<typeof journalLayout>
   readonly #groups: (Group | undefined)[]
@@ -157,9 +158,11 @@ export class HostPool {
   #failure: unknown
   #closing: Promise<void> | undefined
 
-  constructor(root: string, codeWorkers: number, codeQueue: number, log = Logger.silent(), storageWorkers = 1) {
+  constructor(root: string, codeWorkers: number, codeQueue: number, log = Logger.silent(), storageWorkers = 1, idleMs = 0) {
     if (![codeWorkers, storageWorkers, codeQueue].every(value => Number.isSafeInteger(value) && value > 0))
       throw new Error('Machine pool requires positive worker and queue counts')
+    if (!Number.isSafeInteger(idleMs) || idleMs < 0) throw new Error('Idle residence must be a nonnegative millisecond duration')
+    this.#idleMs = idleMs
     this.#root = root; this.#code = codeWorkers; this.#storage = storageWorkers; this.#queue = codeQueue; this.#log = log
     this.#layout = journalLayout(root, storageWorkers)
     this.#groups = Array(Math.min(codeWorkers, storageWorkers, this.#layout.shards)).fill(undefined)
@@ -168,7 +171,9 @@ export class HostPool {
 
   async statistics() {
     const groups = await Promise.all(this.#groups.map(group => group?.statistics()))
-    return {machines: this.#records.size, groups,
+    return {machines: this.#records.size,
+      resident: groups.reduce((sum, group) => sum + (group?.resident?.resident ?? 0), 0),
+      sleeping: groups.reduce((sum, group) => sum + (group?.resident?.sleeping ?? 0), 0), groups,
       code: {uses: groups.reduce((sum, group) => sum + (group?.resident?.code.uses ?? 0), 0),
         queued: groups.reduce((sum, group) => sum + (group?.resident?.code.queued ?? 0), 0),
         workers: groups.flatMap(group => group?.resident?.code.workers ?? [])},
@@ -218,7 +223,7 @@ export class HostPool {
         if (record.cancelled || this.#closing) {execution.resolve(); release.resolve(); return}
         const portion = (total: number) => Math.floor(total / this.#groups.length) + Number(index < total % this.#groups.length)
         const group = this.#groups[index] ??= new Group({root: this.#root, codeWorkers: portion(this.#code),
-          storageWorkers: portion(this.#storage), codeQueue: this.#queue, logging: this.#log.configuration}, this.#log)
+          storageWorkers: portion(this.#storage), codeQueue: this.#queue, logging: this.#log.configuration, idleMs: this.#idleMs}, this.#log)
         const wire: GroupStart = {...settings, bundle: held.bytes, bind: 'loopback', clientOrigin: settings.clientOrigin ?? origin,
           ...(keyProtection ? {protection: keyProtection.id} : {})}
         group.open(handle, id, wire, {

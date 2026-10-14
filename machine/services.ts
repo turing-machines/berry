@@ -174,6 +174,10 @@ export class Services {
 
   get error(): string | undefined { return this.#fault }
 
+  // A resident handle or acquisition belongs to this owner until its original
+  // release completes. An idle conversation alone cannot release that resource.
+  get resident(): boolean {return !!this.#fault || !!this.#live.size || !!this.#queued || !!this.#restarting.size}
+
   constructor(state: Store, drivers: readonly ServiceDriver[], selected: (owner: NonNullable<Service['component']>) => boolean = () => false, log = Logger.silent(), clock?: Clock,
     resolveDriver?: (name: string, version: string) => Promise<ServiceDriver | undefined>) {
     this.#clock = clock
