@@ -7,6 +7,7 @@ import {setTimeout as delay} from 'node:timers/promises'
 import {HostPool, type HostUse} from '../composition/host-pool.ts'
 import {buildAssembly} from '../composition/assembly.ts'
 import {FileStore} from '../adapters/stores/file.ts'
+import {FileStorePool} from '../adapters/stores/pool.ts'
 import {spawn} from 'node:child_process'
 import {once} from 'node:events'
 import {fileURLToPath} from 'node:url'
@@ -26,7 +27,7 @@ async function fixture(t: TestContext) {
   await writeFile(join(source, 'echo.md'), '---\nname: echo\ndescription: Return the supplied input.\nlanguage: javascript\ninput: {type: string}\noutput: {type: string}\n---\nexport default input => input\n')
   const declaration = join(root, 'assembly.yaml')
   await writeFile(declaration, 'capabilities: []\npackages: {test/echo: {version: "1", source: ./echo/package.yaml}}\nentry: test/echo\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 2, timeout: 10000}\n')
-  const bundle = await buildAssembly(declaration), pool = new HostPool(1, 32)
+  const bundle = await buildAssembly(declaration), pool = new HostPool(root, 1, 32)
   owned = pool
   const configuration = async (name: string) => {
     const workspace = join(root, name)
@@ -92,8 +93,8 @@ test('failed or duplicate activation cannot replace an owned machine or close it
   const [ca, cb] = await Promise.all([client(first, a.token), client(peer, b.token)])
   const before = await ca.request('/machine')
   const collision = f.pool.open('collision', {...b, components: {...b.components, state: a.components.state}})
-  await assert.rejects(collision.ready, /locked|busy/i)
-  await assert.rejects(collision.closed, /locked|busy/i)
+  await assert.rejects(collision.ready, /already owned/i)
+  await assert.rejects(collision.closed, /already owned/i)
   assert.equal(f.pool.get('collision'), collision)
   assert.throws(() => f.pool.open('collision', b), /already owned/)
   assert.deepEqual(await ca.request('/machine'), before)
@@ -101,12 +102,13 @@ test('failed or duplicate activation cannot replace an owned machine or close it
   assert.equal((await completed(t, cb, receipt.executionId)).outcome.content, 'still available')
   await Promise.all([first.close(), peer.close()])
   await assert.rejects(f.pool.close(), /cleanup is unconfirmed/)
-  // Both successful writers are actually released despite the retained failed
-  // activation: these are fresh real SQLite owners, not map-size assertions.
-  for (const start of [a, b]) {
-    const store = new FileStore(start.components.state)
+  // A fresh physical owner reads both namespaces after the failed activation's
+  // cleanup, independently of the original pool's in-memory accounting.
+  const storage = new FileStorePool(1, f.root)
+  try {for (const start of [a, b]) {
+    const store = new FileStore(start.components.state, {}, storage)
     try {assert.ok((await Array.fromAsync(store.read())).length > 0)} finally {await store.close()}
-  }
+  }} finally {await storage.close()}
 })
 
 test('early cancellation joins original activation and does not install process signal handlers', async t => {
@@ -147,9 +149,8 @@ test('a failed handler attachment with confirmed cleanup can reopen without stop
   await failed.released
   open.mock.restore()
   assert.equal(f.pool.get('occupied'), undefined)
-  // Real SQLite reacquisition proves that the failed attachment left no writer.
-  const store = new FileStore(bad.components.state)
-  try {assert.ok((await Array.fromAsync(store.read())).length > 0)} finally {await store.close()}
+  // Reacquire the released namespace through the same physical owner while its
+  // peer remains active; no independent connection may bypass shard ownership.
   const restored = f.pool.open('occupied', bad), connection = await client(restored, bad.token)
   const neighbor = await client(peer, good.token)
   for (const c of [connection, neighbor]) {

@@ -12,6 +12,13 @@ import {fileURLToPath} from 'node:url'
 import {HostPoolServer} from '../composition/host-pool-server.ts'
 import {buildAssembly} from '../composition/assembly.ts'
 import {FileStore} from '../adapters/stores/file.ts'
+import {FileStorePool} from '../adapters/stores/pool.ts'
+
+async function retained(root: string, path: string) {
+  const pool = new FileStorePool(1, root), store = new FileStore(path, {}, pool)
+  try {assert.ok((await Array.fromAsync(store.read())).length > 0)}
+  finally {await store.close(); await pool.close()}
+}
 
 function request(socketPath: string, path: string, body?: unknown, lost = false): Promise<{status: number; body: any}> {
   return new Promise((resolve, reject) => {
@@ -102,8 +109,9 @@ test('one shared expiry timer closes only the unrenewed machine and joins its wr
   const closed = await observed(t, f.call, first.identity, value => value.release === 'confirmed')
   assert.equal(closed.stopping, true)
   assert.equal((await machine(b.endpoint.url, second.input.token)).status, 200)
-  const store = new FileStore(first.path)
-  try {assert.ok((await Array.fromAsync(store.read())).length > 0)} finally {await store.close()}
+  clearInterval(renewal)
+  await f.pool.close()
+  await retained(f.root, first.path)
 })
 
 test('private pool control prepares without execution and starts two real machines with distinct authority', async t => {
@@ -126,14 +134,14 @@ test('private pool control prepares without execution and starts two real machin
   assert.equal((await f.call('/close', first.identity)).status, 200)
   const closed = await observed(t, f.call, first.identity, value => value.release === 'confirmed')
   assert.equal(closed.endpoint, undefined)
-  const store = new FileStore(first.path)
-  try {assert.ok((await Array.fromAsync(store.read())).length > 0)} finally {await store.close()}
   assert.equal((await machine(b.endpoint.url, second.input.token)).body.machineId, b.endpoint.machineId)
   assert.equal((await f.call('/start', first.identity)).body.release, 'confirmed')
   assert.equal((await fetch(a.endpoint.url + '/machine', {signal: AbortSignal.timeout(2000)})).status, 404)
   assert.equal((await f.call('/acknowledge', first.identity)).status, 200)
   assert.equal((await f.call('/prepare', first.input)).status, 410)
   assert.equal((await f.call('/observe', first.identity)).status, 410)
+  await f.pool.close()
+  await retained(f.root, first.path)
 })
 
 test('lost replies, concurrent repeats and stale identities cannot dispatch a second activation', async t => {
@@ -251,6 +259,5 @@ test('the published pool process rejects the previous incarnation after SIGKILL 
   replacement.child.kill('SIGTERM')
   assert.deepEqual(await replacement.closed, [0, null])
   await assert.rejects(lstat(replacement.socket), {code: 'ENOENT'})
-  const store = new FileStore(first.path)
-  try {assert.ok((await Array.fromAsync(store.read())).length > 0)} finally {await store.close()}
+  await retained(f.root, first.path)
 })

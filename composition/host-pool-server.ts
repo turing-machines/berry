@@ -58,7 +58,7 @@ export class HostPoolServer {
     const {keyProtection, ...components} = options.components
     this.#options = {...options, bundle: new Uint8Array(options.bundle),
       components: {...immutable(components), ...(keyProtection ? {keyProtection} : {})}}
-    this.#pool = new HostPool(options.codeWorkers, options.codeQueue, log, options.storageWorkers)
+    this.#pool = new HostPool(options.root, options.codeWorkers, options.codeQueue, log, options.storageWorkers)
     this.#http = createServer({maxHeaderSize: 2048, headersTimeout: 5000, requestTimeout: 5000,
       connectionsCheckingInterval: 1000}, (request, response) => {
       void this.#request(request, response)

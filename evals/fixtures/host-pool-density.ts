@@ -70,7 +70,7 @@ if (process.argv[2] === '--load') {
   const declaration = join(root, 'assembly.yaml')
   await writeFile(declaration, 'capabilities: []\npackages: {density/echo: {version: "1", source: ./agent/package.yaml}}\nentry: density/echo\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 2, timeout: 60000}\n')
   const bundle = await buildAssembly(declaration), connections: Connection[] = []
-  const pool = new HostPool(physicalWorkers, targets.at(-1)!, undefined, physicalWorkers)
+  const pool = new HostPool(root, physicalWorkers, targets.at(-1)!, undefined, physicalWorkers)
   const eventLoop = monitorEventLoopDelay({resolution: 20})
   eventLoop.enable()
   let phase = 'baseline', sampling = Promise.resolve(), timer: ReturnType<typeof setInterval> | undefined

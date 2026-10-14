@@ -1,9 +1,8 @@
 import type {Store, StoreBoundary, ContentLocation, StoreRecord} from '../../machine/history/store.ts'
 import {FileStorePool, type StoreConnection, type StoreOptions} from './pool.ts'
 
-// Each file retains an independent connection and exclusive SQLite writer.
-// An injected pool shares physical workers; standalone callers own a private
-// pool through the same protocol and release it when this store closes.
+// The deployment pool resolves this machine's durable storage placement.
+// Standalone callers own a private pool through the same storage protocol.
 export class FileStore implements Store {
   readonly #connection: StoreConnection
   readonly #owned: FileStorePool | undefined

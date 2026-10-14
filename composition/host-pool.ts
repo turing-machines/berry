@@ -28,9 +28,9 @@ export class HostPool {
   #failure: unknown
   #closing: Promise<void> | undefined
 
-  constructor(codeWorkers: number, codeQueue: number, log = Logger.silent(), storageWorkers = 1) {
+  constructor(storageRoot: string, codeWorkers: number, codeQueue: number, log = Logger.silent(), storageWorkers = 1) {
     this.#code = new JavaScriptPool(codeWorkers, codeQueue)
-    this.#storage = new FileStorePool(storageWorkers)
+    this.#storage = new FileStorePool(storageWorkers, storageRoot, Math.max(256, codeQueue))
     this.#log = log
   }
 

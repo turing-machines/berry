@@ -74,8 +74,8 @@ test('close joins operations accepted before the open acknowledgement and refuse
   finally {await replacement.close()}
 })
 
-test('a lost shared-worker acknowledgement preserves the committed file and invalidates every affected use', {timeout: 10000}, async t => {
-  const root = await mkdtemp(join(tmpdir(), 'berry-store-shared-loss-')), pool = new FileStorePool(1)
+for (const shared of [false, true]) test('a lost shared-worker acknowledgement preserves the committed ' + (shared ? 'namespace' : 'file') + ' and invalidates every affected use', {timeout: 10000}, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-store-shared-loss-')), pool = new FileStorePool(1, shared ? root : undefined)
   const aPath = join(root, 'a.sqlite'), bPath = join(root, 'b.sqlite')
   const a = await History.open(new FileStore(aPath, {}, pool), () => 'a')
   const b = await History.open(new FileStore(bPath, {}, pool), () => 'b')

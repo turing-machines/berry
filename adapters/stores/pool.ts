@@ -1,5 +1,6 @@
 import {Worker} from 'node:worker_threads'
-import type {Request, Reply, Operation} from './worker.ts'
+import type {Request, Reply, Operation, Open} from './worker.ts'
+import {journalLayout} from './layout.ts'
 
 type Waiting = {
   request: Request
@@ -20,21 +21,25 @@ class StorageWorker {
   readonly #queues = new Map<number, Waiting[]>()
   readonly stopped: Promise<void>
   readonly #exited = Promise.withResolvers<void>()
-  #active: Waiting | undefined
+  #active: Waiting[] | undefined
+  readonly #capacity: number
   #failure: Error | undefined
   #sequence = 0
   #pending = 0
   #terminating: Promise<void> | undefined
+  #closing: Promise<void> | undefined
 
-  constructor() {
+  constructor(capacity: number) {
+    this.#capacity = capacity
     this.stopped = this.#exited.promise
     this.#worker.on('message', (reply: Reply) => {
-      const active = this.#active
+      const active = this.#active?.[0]
       if (!active || reply.id !== active.request.id || reply.store !== active.request.store) {
         this.#fail(new Error('Unexpected storage acknowledgement'))
         return
       }
-      this.#active = undefined
+      this.#active!.shift()
+      if (!this.#active!.length) this.#active = undefined
       this.#pending--
       clearTimeout(active.timer)
       if (reply.error !== undefined) active.reject(new Error(reply.error))
@@ -54,9 +59,10 @@ class StorageWorker {
     return {threadId: this.#worker.threadId, heap, cpu, loop: this.#worker.performance.eventLoopUtilization(), pending: this.#pending}
   }
 
-  request(store: number, operation: Operation | Readonly<{operation: 'open'; path: string} & StoreOptions>): Promise<Reply> {
+  request(store: number, operation: Operation | Open | Readonly<{operation: 'shutdown'}>): Promise<Reply> {
     if (this.#failure) return Promise.reject(this.#failure)
-    if (this.#pending >= 256 && operation.operation !== 'close') return Promise.reject(new Error('Storage request capacity exceeded'))
+    if (this.#pending >= this.#capacity && operation.operation !== 'close' && operation.operation !== 'shutdown')
+      return Promise.reject(new Error('Storage request capacity exceeded'))
     const request = {...operation, store, id: ++this.#sequence} as Request
     this.#pending++
     const result = new Promise<Reply>((resolve, reject) => {
@@ -72,29 +78,50 @@ class StorageWorker {
 
   #dispatch(): void {
     if (this.#active || this.#failure) return
-    const entry = this.#queues.entries().next().value
-    if (!entry) return
-    const [store, queue] = entry, waiting = queue.shift()!
-    this.#queues.delete(store)
-    if (queue.length) this.#queues.set(store, queue)
-    this.#active = waiting
-    try {this.#worker.postMessage(waiting.request)}
+    const take = () => {
+      const entry = this.#queues.entries().next().value
+      if (!entry) return
+      const [store, queue] = entry, waiting = queue.shift()!
+      this.#queues.delete(store)
+      if (queue.length) this.#queues.set(store, queue)
+      return waiting
+    }
+    const first = take()
+    if (!first) return
+    const batch = [first]
+    // Group only writes already waiting. No timer delays an isolated request,
+    // and one bounded quantum retains rotation between ready machines.
+    if (first.request.operation === 'append') while (batch.length < 64) {
+      const next = this.#queues.values().next().value?.[0]
+      if (!next || next.request.operation !== 'append') break
+      batch.push(take()!)
+    }
+    this.#active = batch
+    try {this.#worker.postMessage(batch.length === 1 ? first.request : {operation: 'batch', requests: batch.map(item => item.request)})}
     catch (error) {this.#fail(error instanceof Error ? error : new Error('Storage dispatch failed'))}
   }
 
   #fail(error: Error): void {
     if (this.#failure) return
     this.#failure = error
-    const pending = [...(this.#active ? [this.#active] : []), ...[...this.#queues.values()].flat()]
+    const pending = [...(this.#active ?? []), ...[...this.#queues.values()].flat()]
     this.#active = undefined
     this.#queues.clear()
     this.#pending = 0
     for (const waiting of pending) {clearTimeout(waiting.timer); waiting.reject(error)}
-    void this.close().catch(() => {})
+    this.#terminating ??= this.#worker.terminate().then(() => this.stopped)
+    void this.#terminating.catch(() => {})
   }
 
   close(): Promise<void> {
-    return this.#terminating ??= this.#worker.terminate().then(() => this.stopped)
+    return this.#closing ??= (async () => {
+      try {await this.request(0, {operation: 'shutdown'}); await this.stopped}
+      catch (error) {
+        this.#fail(error instanceof Error ? error : new Error('Storage shutdown failed'))
+        await this.stopped
+        throw error
+      }
+    })()
   }
 
   async release(store: number, opened: boolean): Promise<void> {
@@ -112,16 +139,22 @@ class StorageWorker {
 
 type Lane = {worker: StorageWorker | undefined; stores: Set<StoreConnection>}
 
-// The host owns physical workers; each FileStore borrows one independent
-// connection. Lost acknowledgements poison that worker's uses without replay.
+// The host owns physical workers. Shared layout keeps machine records separate
+// inside stable physical shards; private deployment uses one file per store.
+// Lost acknowledgements poison that worker's uses without replay.
 export class FileStorePool {
   readonly #lanes: Lane[]
+  readonly #shared: ReturnType<typeof journalLayout> | undefined
+  readonly #capacity: number
   #sequence = 0
   #closing: Promise<void> | undefined
 
-  constructor(workers = 1) {
+  constructor(workers = 1, root?: string, capacity = 256) {
     if (!Number.isSafeInteger(workers) || workers < 1) throw new Error('Storage pool requires a positive worker count')
+    if (!Number.isSafeInteger(capacity) || capacity < 1) throw new Error('Storage pool requires a positive request capacity')
     this.#lanes = Array.from({length: workers}, () => ({worker: undefined, stores: new Set()}))
+    this.#shared = root === undefined ? undefined : journalLayout(root, workers)
+    this.#capacity = capacity
   }
 
   async statistics() {
@@ -131,13 +164,15 @@ export class FileStorePool {
   open(path: string, options: StoreOptions = {}): StoreConnection {
     if (this.#closing) throw new Error('Storage pool is closing')
     if (!path || path === ':memory:') throw new Error('FileStore requires a persistent file path')
-    const lane = this.#lanes.reduce((a, b) => a.stores.size <= b.stores.size ? a : b)
-    const worker = lane.worker ??= new StorageWorker(), id = ++this.#sequence
+    const shared = this.#shared?.(path)
+    const lane = shared ? this.#lanes[shared.shard % this.#lanes.length]!
+      : this.#lanes.reduce((a, b) => a.stores.size <= b.stores.size ? a : b)
+    const worker = lane.worker ??= new StorageWorker(this.#capacity), id = ++this.#sequence
     void worker.stopped.then(() => {if (lane.worker === worker) lane.worker = undefined})
     let opened = false, closing: Promise<void> | undefined
     const pending = new Set<Promise<Reply>>()
     const ready = worker.request(id, {operation: 'open', path, readOnly: options.readOnly === true,
-      erasing: options.erasing === true}).then(() => {opened = true})
+      erasing: options.erasing === true, ...(shared ? {shared: {path: shared.path, namespace: shared.namespace}} : {})}).then(() => {opened = true})
     void ready.catch(() => {})
     const connection: StoreConnection = Object.freeze({
       request(operation: Operation) {

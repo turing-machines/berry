@@ -1,5 +1,7 @@
 import { parentPort } from 'node:worker_threads'
 import { SqliteStore } from './sqlite.ts'
+import {SqliteShard} from './sqlite-shard.ts'
+import {existsSync} from 'node:fs'
 import type {StoreBoundary, ContentLocation, StoreRecord} from '../../machine/history/store.ts'
 
 export type Operation = Readonly<
@@ -11,21 +13,38 @@ export type Operation = Readonly<
   | { operation: 'close' }
   | { operation: 'boundaries' }
 >
-export type Request = Readonly<{id: number; store: number} & (Operation | {operation: 'open'; path: string; readOnly?: boolean; erasing?: boolean})>
+export type Open = Readonly<{operation: 'open'; path: string; readOnly?: boolean; erasing?: boolean;
+  shared?: Readonly<{path: string; namespace: string}>}>
+export type Request = Readonly<{id: number; store: number} & (Operation | Open | {operation: 'shutdown'})>
 export type Reply = Readonly<{ id: number; store: number; records?: readonly Readonly<{sequence: number; record: string}>[]; values?: readonly (string | undefined)[]; error?: string; boundaries?: readonly StoreBoundary[] }>
 
 if (!parentPort) throw new Error('Storage requires a worker port')
 const port = parentPort
-const stores = new Map<number, {store: SqliteStore; erasing: boolean}>()
-port.on('message', (request: Request) => {
+const stores = new Map<number, {store: Pick<SqliteStore, 'get' | 'page' | 'append' | 'initialize' | 'reset' | 'boundaries' | 'close'>;
+  erasing: boolean; shard?: SqliteShard}>()
+const shards = new Map<string, SqliteShard>()
+function execute(request: Request): Reply {
   const identity = {id: request.id, store: request.store}
   try {
+    if (request.operation === 'shutdown') {
+      if (stores.size) throw new Error('Storage shutdown requires all uses to be released')
+      for (const shard of shards.values()) shard.close()
+      shards.clear()
+      return identity
+    }
     if (request.operation === 'open') {
       if (stores.has(request.store)) throw new Error('Storage connection is already open')
-      const store = new SqliteStore(request.path, {readOnly: request.readOnly === true, erasing: request.erasing === true})
-      stores.set(request.store, {store, erasing: request.erasing === true})
-      port.postMessage(identity satisfies Reply)
-      return
+      let store: Pick<SqliteStore, 'get' | 'page' | 'append' | 'initialize' | 'reset' | 'boundaries' | 'close'>
+      let shard: SqliteShard | undefined
+      if (request.shared) {
+        if (request.readOnly) throw new Error('Shared journal inspection requires its owning process; no read-only file snapshot was opened')
+        if (existsSync(request.path)) throw new Error('Existing private history requires explicit migration before shared activation')
+        shard = shards.get(request.shared.path)
+        if (!shard) {shard = new SqliteShard(request.shared.path); shards.set(request.shared.path, shard)}
+        store = shard.open(request.shared.namespace)
+      } else store = new SqliteStore(request.path, {readOnly: request.readOnly === true, erasing: request.erasing === true})
+      stores.set(request.store, {store, erasing: request.erasing === true, ...(shard ? {shard} : {})})
+      return identity
     }
     const held = stores.get(request.store)
     if (!held) throw new Error('Storage connection is unavailable')
@@ -33,23 +52,49 @@ port.on('message', (request: Request) => {
     if (held.erasing && !['boundaries', 'reset', 'close'].includes(request.operation))
       throw new Error('Erasure storage cannot restore or append history')
     if (request.operation === 'boundaries') {
-      port.postMessage({...identity, boundaries: store.boundaries()} satisfies Reply)
-      return
+      return {...identity, boundaries: store.boundaries()}
     }
     if (request.operation === 'get') {
-      port.postMessage({...identity, values: store.get(request.locations)} satisfies Reply)
-      return
+      return {...identity, values: store.get(request.locations)}
     }
     if (request.operation === 'read') {
-      port.postMessage({...identity, records: store.page(request.after)} satisfies Reply)
-      return
+      return {...identity, records: store.page(request.after)}
     }
     if (request.operation === 'initialize') store.initialize(request.records)
     else if (request.operation === 'close') {store.close(); stores.delete(request.store)}
     else if (request.operation === 'reset') store.reset(request.sequence, request.record, request.retained)
     else store.append(request.sequence, request.record)
-    port.postMessage(identity satisfies Reply)
+    return identity
   } catch (error) {
-    port.postMessage({...identity, error: error instanceof Error ? error.message : 'Storage operation failed'} satisfies Reply)
+    return {...identity, error: error instanceof Error ? error.message : 'Storage operation failed'}
   }
+}
+
+port.on('message', (message: Request | Readonly<{operation: 'batch'; requests: readonly Request[]}>) => {
+  if (message.operation !== 'batch') {
+    const reply = execute(message)
+    // Shutdown closes the port only after delivering its final acknowledgement.
+    port.postMessage(reply)
+    if (message.operation === 'shutdown' && !reply.error) port.close()
+    return
+  }
+  const replies = new Map<number, Reply>(), groups = new Map<SqliteShard, Request[]>()
+  for (const request of message.requests) {
+    const shard = stores.get(request.store)?.shard
+    if (!shard || request.operation !== 'append') replies.set(request.id, execute(request))
+    else {
+      const group = groups.get(shard)
+      if (group) group.push(request)
+      else groups.set(shard, [request])
+    }
+  }
+  for (const [shard, group] of groups) {
+    try {shard.batch(() => {for (const request of group) replies.set(request.id, execute(request))})}
+    catch (error) {
+      for (const request of group) if (!replies.get(request.id)?.error) replies.set(request.id,
+        {id: request.id, store: request.store, error: error instanceof Error ? error.message : 'Shared commit failed'})
+    }
+  }
+  // No successful write receipt escapes before its physical COMMIT returns.
+  for (const request of message.requests) port.postMessage(replies.get(request.id)!)
 })

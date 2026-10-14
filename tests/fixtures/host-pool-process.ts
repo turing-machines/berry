@@ -4,7 +4,7 @@ import {HostPool} from '../../composition/host-pool.ts'
 
 const [root, bundlePath] = process.argv.slice(2)
 if (!root || !bundlePath) throw new Error('Expected isolated state root and assembly bundle')
-const bundle = await readFile(bundlePath), pool = new HostPool(1, 32)
+const bundle = await readFile(bundlePath), pool = new HostPool(root, 1, 32)
 const stop = () => {void pool.close().catch(() => {process.exitCode = 1})}
 process.once('SIGTERM', stop)
 try {

@@ -1,18 +1,19 @@
-import { DatabaseSync, type StatementSync } from 'node:sqlite'
+import { DatabaseSync } from 'node:sqlite'
 import {closeSync, openSync, readSync, existsSync, readFileSync, writeFileSync, renameSync, unlinkSync, fsyncSync, lstatSync} from 'node:fs'
 import {unlink} from 'node:fs/promises'
 import {dirname} from 'node:path'
 import { reference } from '../../machine/memory/memory.ts'
-import {address, encode, parse} from '../../machine/memory/value.ts'
-import {validateReadBatch, type StoreBoundary, type ContentLocation, type StoreRecord} from '../../machine/history/store.ts'
+import {address, encode} from '../../machine/memory/value.ts'
+import {type StoreBoundary, type ContentLocation, type StoreRecord} from '../../machine/history/store.ts'
 import {hasKeys} from '../../utils/object.ts'
 import {readRecord} from '../../machine/history/record.ts'
+import {SqliteRecords} from './sqlite-records.ts'
 
 const applicationId = 0x42455259
 // synchronous=EXTRA selects when to sync. On macOS, fullfsync separately asks
 // SQLite's Unix VFS to flush the device cache with F_FULLFSYNC, including WAL
 // checkpoints. Apply it to every writable history generation before admission.
-const durableSync = 'PRAGMA synchronous=EXTRA; ' + (process.platform === 'darwin' ? 'PRAGMA fullfsync=ON; ' : '')
+export const durableSync = 'PRAGMA synchronous=EXTRA; ' + (process.platform === 'darwin' ? 'PRAGMA fullfsync=ON; ' : '')
 const schema = `CREATE TABLE commits (sequence INTEGER PRIMARY KEY, record TEXT NOT NULL) STRICT;
   CREATE TABLE blocks (ref TEXT PRIMARY KEY, sequence INTEGER NOT NULL REFERENCES commits(sequence), value TEXT NOT NULL) STRICT;
   CREATE INDEX blocks_sequence ON blocks(sequence);
@@ -23,30 +24,13 @@ function metadata(record: string): string {
   return encode(value)
 }
 
-type Insertion = Readonly<{commit: StatementSync; block: StatementSync}>
-
-function insertion(db: DatabaseSync): Insertion {
-  return {commit: db.prepare('INSERT INTO commits(sequence, record) VALUES (?, ?)'),
-    block: db.prepare('INSERT INTO blocks(ref, sequence, value) VALUES (?, ?, ?)')}
-}
-
-function insert(statements: Insertion, sequence: number, record: string): void {
-  const {blocks, ...value} = readRecord(record)
-  statements.commit.run(sequence, encode(value))
-  for (const [ref, value] of Object.entries(blocks)) statements.block.run(ref, sequence, encode(value))
-}
-
 export class SqliteStore {
   #db!: DatabaseSync
   readonly #path: string
   readonly #guard: DatabaseSync | undefined
   readonly #readOnly: boolean
   #closed = false
-  #readValue: StatementSync | undefined
-  #readPage: StatementSync | undefined
-  #readBlocks: StatementSync | undefined
-  #nextSequence: StatementSync | undefined
-  #insert: Insertion | undefined
+  #records: SqliteRecords | undefined
 
   constructor(path: string, options: Readonly<{readOnly?: boolean; erasing?: boolean}> = {}) {
     if (path === '' || path === ':memory:') throw new Error('SqliteStore requires a persistent file path')
@@ -112,43 +96,16 @@ export class SqliteStore {
   }
 
   append(sequence: number, record: string): void {
-    this.#write(sequence, record)
+    this.#writable()
+    this.#queries().append('', sequence, record)
   }
 
   get(locations: readonly ContentLocation[]): readonly (string | undefined)[] {
-    validateReadBatch(locations)
-    // Physical pages have one indexed owner. Looking up a page never binds or
-    // scans the surrounding admission, even when it captured a large program.
-    const read = this.#readValue ??= this.#db.prepare('SELECT value FROM blocks WHERE ref = ? AND sequence = ?')
-    return locations.map(({ref, sequence}) => {
-      const row = read.get(ref, sequence)
-      if (!row) return undefined
-      if (typeof row['value'] !== 'string') throw new Error('Invalid stored value')
-      return row['value']
-    })
+    return this.#queries().get('', locations)
   }
 
   page(after: number): readonly Readonly<{sequence: number; record: string}>[] {
-    const records: {sequence: number; record: string}[] = []
-    let bytes = 0
-    const read = this.#readPage ??= this.#db.prepare("SELECT sequence, record, record ->> '$.commit.sequence' AS recorded_sequence FROM commits WHERE sequence > ? ORDER BY sequence LIMIT 128")
-    const readBlocks = this.#readBlocks ??= this.#db.prepare('SELECT ref, value FROM blocks WHERE sequence = ? ORDER BY ref')
-    for (const row of read.iterate(after)) {
-      if (typeof row['sequence'] !== 'number' || typeof row['record'] !== 'string'
-        || row['recorded_sequence'] !== row['sequence']) throw new Error('Invalid journal sequence')
-      const value = parse(row['record'])
-      if (!value || typeof value !== 'object' || Array.isArray(value)
-        || !hasKeys(value, ['checksum', 'commit', 'hash', 'values'])) throw new Error('Invalid journal record')
-      const blocks = Object.fromEntries(readBlocks.all(row['sequence']).map(block => {
-        if (typeof block['ref'] !== 'string' || typeof block['value'] !== 'string') throw new Error('Invalid stored content block')
-        return [block['ref'], parse(block['value'])]
-      }))
-      const record = encode({...value, blocks}), size = Buffer.byteLength(record)
-      if (records.length && bytes + size > 1_048_576) break
-      records.push({sequence: row['sequence'], record})
-      bytes += size
-    }
-    return records
+    return this.#queries().page('', after)
   }
 
   reset(sequence: number, record: string, retained: readonly StoreRecord[] = []): void {
@@ -164,11 +121,11 @@ export class SqliteStore {
     const fresh = new DatabaseSync(staged, {allowExtension: false})
     try {
       fresh.exec(durableSync + 'BEGIN EXCLUSIVE; ' + schema)
-      const write = insertion(fresh)
-      insert(write, sequence, record)
+      const write = new SqliteRecords(fresh)
+      write.insert('', sequence, record)
       for (const [index, item] of retained.entries()) {
         if (item.sequence !== sequence + index + 1) throw new Error('Invalid replacement sequence')
-        insert(write, item.sequence, item.record)
+        write.insert('', item.sequence, item.record)
       }
       fresh.exec('COMMIT')
     } finally {fresh.close()}
@@ -265,43 +222,12 @@ export class SqliteStore {
   }
 
   boundaries(): readonly StoreBoundary[] {
-    return this.#db.prepare(`SELECT sequence, record -> '$.commit' AS commit_json, record ->> '$.hash' AS hash FROM commits
-      WHERE sequence = (SELECT MIN(sequence) FROM commits) OR sequence = (SELECT MAX(sequence) FROM commits) ORDER BY sequence`).all().map(row => {
-      if (typeof row['sequence'] !== 'number' || typeof row['commit_json'] !== 'string' || typeof row['hash'] !== 'string')
-        throw new Error('Invalid journal boundary')
-      return {sequence: row['sequence'], commit: row['commit_json'], hash: row['hash']}
-    })
+    return this.#queries().boundaries('')
   }
 
   initialize(records: readonly Readonly<{ sequence: number; record: string }>[]): void {
     this.#writable()
-    if (!records.length || records.some((item, index) => !Number.isSafeInteger(item.sequence) || item.sequence < 0
-      || index > 0 && item.sequence !== records[index - 1]!.sequence + 1)) throw new Error('Invalid journal sequence')
-    this.#db.exec('BEGIN EXCLUSIVE')
-    try {
-      if (this.#db.prepare('SELECT COUNT(*) AS count FROM commits').get()!['count'] !== 0) throw new Error('History restoration requires empty storage')
-      const write = this.#insert ??= insertion(this.#db)
-      for (const item of records) insert(write, item.sequence, item.record)
-      this.#db.exec('COMMIT')
-    } catch (error) {
-      if (this.#db.isTransaction) this.#db.exec('ROLLBACK')
-      throw error
-    }
-  }
-
-  #write(sequence: number, record: string): void {
-    this.#writable()
-    this.#db.exec('BEGIN EXCLUSIVE')
-    try {
-      const read = this.#nextSequence ??= this.#db.prepare('SELECT COALESCE(MAX(sequence) + 1, 0) AS next FROM commits')
-      const next = read.get()!['next']
-      if (next !== sequence) throw new Error('Stale store sequence')
-      insert(this.#insert ??= insertion(this.#db), sequence, record)
-      this.#db.exec('COMMIT')
-    } catch (error) {
-      if (this.#db.isTransaction) this.#db.exec('ROLLBACK')
-      throw error
-    }
+    this.#queries().initialize('', records)
   }
 
   #writable(): void {
@@ -309,9 +235,10 @@ export class SqliteStore {
   }
 
   #clearStatements(): void {
-    this.#readValue = this.#readPage = this.#readBlocks = this.#nextSequence = undefined
-    this.#insert = undefined
+    this.#records = undefined
   }
+
+  #queries(): SqliteRecords {return this.#records ??= new SqliteRecords(this.#db)}
 
   close(): void {
     if (this.#closed) return
