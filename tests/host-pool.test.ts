@@ -395,6 +395,34 @@ test('one journal shard serves independent V8 groups and a lost group cannot clo
   await assert.rejects(f.pool.close(), /cleanup is unconfirmed/)
 })
 
+test('a sleeping kernel changes compute groups without transferring its journal or repeating accepted input', async t => {
+  const memberships = new Map<string, ChildProcess>()
+  groupProcesses(t, (message, worker) => {if (message.kind === 'open') memberships.set(message.id, worker)})
+  const f = await fixture(t, {workers: 2, storageWorkers: 1})
+  assert.ok(f.pool instanceof HostPool)
+  const configurations = await Promise.all(['moving', 'retiring', 'resident'].map(name => f.configuration(name)))
+  const clients = []
+  for (const [i, id] of ['moving', 'retiring', 'resident'].entries()) {
+    clients.push(await client(f.pool.open(id, configurations[i]!), configurations[i]!.token))
+  }
+  const moving = clients[0]!, original = await moving.request('/machine')
+  const receipt = await moving.request('/executions', {requestId: 'before-move', input: 'retained through placement change'})
+  const outcome = await completed(t, moving, receipt.executionId)
+  const oldGroup = memberships.get('moving')!, storage = (await f.pool.statistics()).storage[0]!.worker!.threadId
+  assert.strictEqual(memberships.get('resident'), oldGroup)
+  assert.notStrictEqual(memberships.get('retiring'), oldGroup)
+  assert.equal(await f.pool.reclaim('moving'), true)
+  assert.equal(await f.pool.reclaim('retiring'), true)
+  const reopened = await moving.request('/machine')
+  assert.notStrictEqual(memberships.get('moving'), oldGroup, 'Wake selects the now-empty independent compute slot')
+  assert.equal(reopened.machineId, original.machineId)
+  assert.equal(reopened.generation, original.generation)
+  assert.equal((await f.pool.statistics()).storage[0]!.worker!.threadId, storage, 'Journal ownership never follows the kernel')
+  assert.deepEqual(await moving.request('/executions', {requestId: 'before-move', input: 'retained through placement change'}), receipt)
+  assert.deepEqual(await moving.request('/executions/' + encodeURIComponent(receipt.executionId)), outcome)
+  assert.equal((await clients[2]!.request('/machine')).machineId, (await f.pool.get('resident')!.ready).machineId)
+})
+
 test('key protection stays with the original machine provider across worker execution and reopening', async t => {
   const f = await fixture(t, {vault: true})
   for (const name of ['first', 'second']) {
