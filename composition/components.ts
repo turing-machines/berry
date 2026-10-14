@@ -68,6 +68,8 @@ export type HostOptions = Readonly<{workspace: string; environment: Readonly<Rec
   access?: ConnectionAccess; credentialEnvironment?: Readonly<Record<string, string>>; credentials?: readonly CredentialImport[]; browserEndpoint?: string}>
 export type ComponentRegistration = Readonly<{targets: readonly string[]; component: Component<ComponentContribution>;
   revision?: string; steps?: readonly string[]; contributes?: ComponentContributions}>
+type ComponentAdmission = Readonly<{id: string; dependencies: readonly string[]; targets: readonly string[];
+  contributes?: ComponentContributions; registration: Promise<ComponentRegistration | undefined>}>
 
 const uiNames = ["machine.ui.publish", "machine.ui.inspect", "machine.ui.unpublish", "machine.ui.update", "machine.instance.send", "machine.ui.call", "machine.user.request", "machine.user.respond", "machine.user.terminal"]
 const instanceNames = ["machine.instance.read", "machine.instance.state.read", "machine.instance.state.write"]
@@ -313,7 +315,9 @@ export class HostComponents implements MachineComponents {
   get code(): CodeUse {if (!this.#code) throw new Error('Host bootstrap is not open'); return this.#code}
   get files() {return this.#workspace ? workspaceBuildInput(this.#workspace) : undefined}
 
-  async #construct(attachment: ComponentAttachment, id: string, plan: ReadonlyMap<string, ComponentPlan>, instances: Map<string, Component<ComponentContribution>>, machine: Machine, grants: readonly string[], implementations: Map<string, {module: ComponentModule; opening: Promise<ComponentConstructor>}>, secrets: Secrets, accountConnection?: ComponentHost['accountConnection'], services?: ComponentHost['services']): Promise<Component<ComponentContribution>> {
+  async #construct(attachment: ComponentAttachment, id: string, plan: ReadonlyMap<string, ComponentPlan>, instances: Map<string, Component<ComponentContribution>>, machine: Machine, grants: readonly string[], implementations: Map<string, {module: ComponentModule; opening: Promise<ComponentConstructor>}>, secrets: Secrets,
+    construct: (id: string) => Promise<Component<ComponentContribution>>, scope: ComponentScope,
+    accountConnection?: ComponentHost['accountConnection'], services?: ComponentHost['services']): Promise<Component<ComponentContribution>> {
     if (instances.has(id)) return instances.get(id)!
     const entry = plan.get(id)
     if (!entry?.available || !entry.record.selection) throw new Error('Component dependency is unavailable: ' + id)
@@ -327,8 +331,9 @@ export class HostComponents implements MachineComponents {
     const Type = await (implementations.get(id)?.opening ?? source?.load())
     attachment.signal.throwIfAborted()
     if (!Type) throw new Error('Shipped component implementation is unavailable: ' + selected.package.id)
-    const dependencies = new Map<string, Component<ComponentContribution>>()
-    for (const [role, dependency] of Object.entries(selected.dependencies)) dependencies.set(role, await this.#construct(attachment, dependency, plan, instances, machine, grants, implementations, secrets, accountConnection, services))
+    const dependencies = new Map(await Promise.all(Object.entries(selected.dependencies).map(async ([role, dependency]) =>
+      [role, await construct(dependency)] as const)))
+    attachment.signal.throwIfAborted()
     const component = new Type({...this.#context!, ...(selected.package.contracts?.includes('secret-store-v1') && this.#options?.keyProtection ? {keyProtection: this.#options.keyProtection} : {}), secrets: secrets.consumer(entry.record),
       ...(selected.package.credentials?.some(field => field.managed) ? {credentials: secrets.managed(entry.record)} : {}),
       ...(accountConnection ? {accountConnection} : {}), permissions: grants, ...(services ? {services} : {}), access: new ComponentAccess(machine, this.#clock, id, grants)}, entry.record, dependencies)
@@ -336,6 +341,12 @@ export class HostComponents implements MachineComponents {
     if (component.id !== id || component.dependencies.length !== expected.size || component.dependencies.some(dependency => !expected.has(dependency as Component<ComponentContribution>))) {
       await component.close()
       throw new Error('Component constructor changed its installation identity or declared dependencies')
+    }
+    try {scope.add([component])}
+    catch (error) {
+      try {await component.close()}
+      catch (cleanup) {throw new AggregateError([error, cleanup], 'Component construction and cleanup failed')}
+      throw error
     }
     instances.set(id, component)
     return component
@@ -430,13 +441,18 @@ export class HostComponents implements MachineComponents {
       }})
       attachment.own(scope)
       const storage = (id: string) => plan.get(id)?.record.selection?.package.contracts?.includes('secret-store-v1') === true
-      const construct = async (stores: boolean) => {
-        for (const [id, entry] of plan) if (entry.available && (entry.record.selection?.package.execution === 'host-module-v1' || this.#types.some(type => type.package.id === entry.record.selection?.package.id)) && storage(id) === stores) {
-          try {await this.#construct(attachment, id, plan, instances, machine, grants, implementations, secrets, account?.accountConnection.bind(account), services)} catch (error) {failed(id, error)}
+      const constructing = new Map<string, Promise<Component<ComponentContribution>>>()
+      const construct = (id: string): Promise<Component<ComponentContribution>> => {
+        const existing = instances.get(id)
+        if (existing) return Promise.resolve(existing)
+        let opening = constructing.get(id)
+        if (!opening) {
+          opening = this.#construct(attachment, id, plan, instances, machine, grants, implementations, secrets, construct, scope,
+            account?.accountConnection.bind(account), services)
+          constructing.set(id, opening)
         }
+        return opening
       }
-      await construct(true)
-      scope.add([...instances.values()])
       const contributions: AdmittedContribution[] = []
       let publishContribution: ((item: AdmittedContribution) => void) | undefined
       const channelNames = new Set(['account', 'configuration', 'components', 'secrets', 'ui', 'services', 'schedules', 'notifications', 'observations'])
@@ -567,36 +583,58 @@ export class HostComponents implements MachineComponents {
         return {component, targets: componentCapabilities(pkg, component.id),
           ...(source?.contributes ? {contributes: contributionNames(source.contributes, component.id)} : {})}
       }
-      const activateAll = async (registrations: readonly ComponentRegistration[]) => {
-        const pending = new Map(registrations.filter(item => !activated.has(item.component.id)).map(item => [item.component, item]))
-        const ordered: ComponentRegistration[] = [], visited = new Set<Component<ComponentContribution>>()
-        const visit = (component: Component<ComponentContribution>) => {
-          if (visited.has(component) || !pending.has(component)) return
-          visited.add(component)
-          for (const dependency of component.dependencies) visit(dependency as Component<ComponentContribution>)
-          ordered.push(pending.get(component)!)
+      const selected = (stores: boolean): readonly ComponentAdmission[] => {
+        const needed = new Set<string>()
+        const visit = (id: string) => {
+          if (needed.has(id)) return
+          needed.add(id)
+          for (const dependency of Object.values(plan.get(id)?.record.selection?.dependencies ?? {})) visit(dependency)
         }
-        for (const component of pending.keys()) visit(component)
-        const admitted = new Map<Component<unknown>, Promise<void>>()
+        for (const [id, entry] of plan) if (entry.available && storage(id) === stores
+          && (entry.record.selection?.package.execution === 'host-module-v1'
+            || this.#types.some(type => type.package.id === entry.record.selection?.package.id))) visit(id)
+        return [...plan].filter(([id]) => needed.has(id) && !activated.has(id)).map(([id, entry]) => {
+          const pkg = entry.record.selection!.package
+          const source = this.#types.find(type => type.package.id === pkg.id && type.package.revision === pkg.revision)
+          return {id, dependencies: Object.values(entry.record.selection!.dependencies), targets: componentCapabilities(pkg, id),
+            ...(source?.contributes ? {contributes: contributionNames(source.contributes, id)} : {}),
+            registration: construct(id).then(registration, error => {failed(id, error); return undefined})}
+        })
+      }
+      const shared = (item: ComponentRegistration): ComponentAdmission => ({id: item.component.id,
+        dependencies: item.component.dependencies.map(dependency => dependency.id), targets: item.targets,
+        ...(item.contributes ? {contributes: item.contributes} : {}), registration: Promise.resolve(item)})
+      const activateAll = async (registrations: readonly ComponentAdmission[]) => {
+        const pending = new Map(registrations.filter(item => !activated.has(item.id)).map(item => [item.id, item]))
+        const ordered: ComponentAdmission[] = [], visited = new Set<string>()
+        const visit = (id: string) => {
+          if (visited.has(id) || !pending.has(id)) return
+          visited.add(id)
+          for (const dependency of pending.get(id)!.dependencies) visit(dependency)
+          ordered.push(pending.get(id)!)
+        }
+        for (const id of pending.keys()) visit(id)
+        const admitted = new Map<string, Promise<void>>()
         const names = new Map<string, Map<string, Promise<void>>>(), prefixes = new Map<string, Map<string, Promise<void>>>()
         let undeclared: Promise<void> | undefined
-        const warm = (component: Component<ComponentContribution>) => {
+        const warm = (item: ComponentAdmission) => {
           // Shared host extensions may supply the same mutable factory inputs.
           // Keep their existing publication boundary; machine-owned instances
           // acquire independently after their dependencies are admitted.
-          if (!instances.has(component.id)) return
-          if (!available(component.id) || component.dependencies.some(dependency => !available(dependency.id))) return
           // The existing scope owns and joins acquisition. Admission waits only
           // for declared dependencies and possible name conflicts below.
-          void scope.activate(component).catch(() => {})
+          void item.registration.then(registration => {
+            if (!registration || !instances.has(item.id) || !available(item.id) || item.dependencies.some(id => !available(id))) return
+            return scope.activate(registration.component)
+          }).catch(() => {})
         }
-        for (const component of pending.keys()) if (!component.dependencies.some(dependency => pending.has(dependency as Component<ComponentContribution>))) warm(component)
+        for (const item of pending.values()) if (!item.dependencies.some(id => pending.has(id))) warm(item)
         for (const item of ordered) {
           const declaration = item.contributes
-          const roles = declaration ? {bindings: [...item.targets, ...connectionScopes(item.component.id).map(([id]) => id), ...declaration.models ?? []],
+          const roles = declaration ? {bindings: [...item.targets, ...connectionScopes(item.id).map(([id]) => id), ...declaration.models ?? []],
             channels: declaration.channels ?? [], drivers: declaration.drivers ?? [],
             providers: declaration.providers ?? [], environment: declaration.environment ?? []} : undefined
-          const dependencies = new Set(item.component.dependencies.map(dependency => admitted.get(dependency)))
+          const dependencies = new Set(item.dependencies.map(id => admitted.get(id)))
           if (undeclared) dependencies.add(undeclared)
           if (!roles) {
             for (const index of [names, prefixes]) for (const slots of index.values()) for (const previous of slots.values()) dependencies.add(previous)
@@ -612,10 +650,11 @@ export class HostComponents implements MachineComponents {
           }
           const opening = Promise.all(dependencies).then(async () => {
             attachment.signal.throwIfAborted()
-            warm(item.component)
-            await activate(item)
+            const registration = await item.registration
+            attachment.signal.throwIfAborted()
+            if (registration) {warm(item); await activate(registration)}
           })
-          admitted.set(item.component, opening)
+          admitted.set(item.id, opening)
           // Keep only the latest admission for each declared name. Dense name
           // conflicts form chains, without retaining every predecessor pair.
           if (!roles) {names.clear(); prefixes.clear(); undeclared = opening}
@@ -628,7 +667,7 @@ export class HostComponents implements MachineComponents {
         const failed = results.find(result => result.status === 'rejected')
         if (failed?.status === 'rejected') throw failed.reason
       }
-      await activateAll(scope.inspect().map(item => registration(instances.get(item.id)!)))
+      await activateAll(selected(true))
       await importCredentials(machine.state!, manager, secrets, [...this.#options?.credentials ?? [], ...await credentialCandidates(manager, this.#options?.credentialEnvironment ?? {})])
       plan = await manager.plan()
       for (const observation of observations) {
@@ -689,8 +728,9 @@ export class HostComponents implements MachineComponents {
           const before = contributions.length
           let published = false
           try {
-            for (const id of fresh) await this.#construct(attachment, id, plan, instances, machine, grants, implementations, secrets, account?.accountConnection.bind(account), services)
-            scope.add(fresh.map(id => instances.get(id)!))
+            const constructed = await Promise.allSettled(fresh.map(construct))
+            const refused = constructed.find(result => result.status === 'rejected')
+            if (refused?.status === 'rejected') throw refused.reason
             for (const item of scope.inspect().filter(item => fresh.includes(item.id))) await activate(registration(instances.get(item.id)!), true)
             signal.throwIfAborted()
             const added = contributions.slice(before)
@@ -848,10 +888,8 @@ export class HostComponents implements MachineComponents {
       // optional implementations or admit any execution against missing Tools.
       await restored?.()
       attachment.signal.throwIfAborted()
-      await construct(false)
-      scope.add([...instances.values()])
-      const registrations = [...scope.inspect().map(item => registration(instances.get(item.id)!)), ...this.#registered]
-      for (const [id, entry] of plan) if (entry.available && !entry.record.selection?.package.release && !registrations.some(item => item.component.id === id))
+      const registrations = [...selected(false), ...this.#registered.map(shared)]
+      for (const [id, entry] of plan) if (entry.available && !entry.record.selection?.package.release && !registrations.some(item => item.id === id) && !activated.has(id))
         failed(id, new Error('No implementation is registered for this component installation'))
       await activateAll(registrations)
       const drivers = contributions.flatMap(({value}) => value.drivers ?? [])

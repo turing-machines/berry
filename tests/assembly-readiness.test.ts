@@ -25,7 +25,8 @@ import {TestComponent} from './fixtures/component.ts'
 const token = 'readiness-test-original-owner-token'
 const noInference: typeof fetch = async () => {throw Error('Loading must not dispatch inference')}
 
-async function fixture(t: TestContext, resettable = false, working = false, entry?: Binding) {
+async function fixture(t: TestContext, {resettable = false, working = false, entry, loading = false}:
+  Readonly<{resettable?: boolean; working?: boolean; entry?: Binding; loading?: boolean}> = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'berry-assembly-readiness-'))
   let gate: ReturnType<typeof Promise.withResolvers<void>> | undefined
   const entered = Promise.withResolvers<void>(), cancelled = Promise.withResolvers<void>()
@@ -34,7 +35,7 @@ async function fixture(t: TestContext, resettable = false, working = false, entr
     static readonly contributes = {}
     constructor(_host: ComponentHost, record: ComponentRecord) {super(record.id)}
     async start(_context: ComponentContext, signal: AbortSignal) {
-      if (!gate) return {bindings: []}
+      if (!gate || loading) return {bindings: []}
       entered.resolve()
       const aborted = Promise.withResolvers<never>()
       const abort = () => {cancelled.resolve(); aborted.reject(signal.reason)}
@@ -56,7 +57,11 @@ async function fixture(t: TestContext, resettable = false, working = false, entr
     capabilities: entry ? [entry.id] : [], entry: entry?.id ?? null, permissions, limits: {calls: 4, steps: 256, concurrency: 1, timeout: 10000}}))
   const bytes = await buildAssembly(declaration)
   const components = () => new HostComponents(undefined, undefined, undefined, entry ? [{targets: [entry.id], steps: [entry.id], contributes: {},
-    component: new TestComponent<ComponentContribution, []>('host-entry', [], () => ({value: {bindings: [entry]}}))}] : [], [], [Slow])
+    component: new TestComponent<ComponentContribution, []>('host-entry', [], () => ({value: {bindings: [entry]}}))}] : [], [],
+    [loading ? {package: Slow.package, contributes: Slow.contributes, load: async () => {
+      if (gate) {entered.resolve(); await gate.promise}
+      return Slow
+    }} : Slow])
   const originalStore = new MemoryStore(), originalOwner = await components().open()
   const original = await openAssembly(originalStore, bytes, originalOwner, keys, send, originalOwner.code)
   const execution = await seedResetConversation(original.machine)
@@ -75,7 +80,7 @@ Reply to the user's message.`}], 'ready'), {name: 'test/ready', version: '1'},
     await original.machine.selectInstallation('ready', 0, preparation)
     instance = await new Agents(original.machine, {limits: {calls: 4, steps: 256, concurrency: 1, timeout: 10000}}, new SystemClock())
       .open(agentId('ready', 'ready'))
-    await original.machine.run(instance, t.signal)
+    assert.equal(original.machine.inspect(instance).outcome, null, 'Reopen the original live instance without waiting for its allowance to expire')
     assert.equal(requests.length, 0)
   }
   const source = (await original.machine.state!.get('machine.configuration', 'source')).value
@@ -130,8 +135,8 @@ test('restored chat and account/UI observations remain readable while a selected
   assert.deepEqual((await f.request('/executions/' + encodeURIComponent(f.execution) + '/history?after=0&limit=128')).records, history.records)
 })
 
-test('the actual assembly accepts and answers an original ready conversation while an unrelated selected component is blocked', {timeout: 20000}, async t => {
-  const f = await fixture(t, false, true)
+for (const boundary of ['activation', 'implementation'] as const) test(`the actual assembly accepts and answers an original ready conversation while unrelated ${boundary} is blocked`, {timeout: 20000}, async t => {
+  const f = await fixture(t, {working: true, loading: boundary === 'implementation'})
   await f.entered
   assert.equal(f.settled(), false)
   const info = await f.request('/machine')
@@ -169,7 +174,7 @@ test('closing a readable host cancels pending component acquisition before joini
 test('a configured host Step can remain pending without refusing the readable assembly', {timeout: 20000}, async t => {
   const entry: Binding = {id: 'restored-step', version: '1', definition: {name: 'restored-step', description: 'Return the original input'},
     step: ({input}) => ({state: null, consume: [], calls: [], result: {status: 'completed', content: input ?? null}})}
-  const f = await fixture(t, false, false, entry)
+  const f = await fixture(t, {entry})
   await f.entered
   assert.equal(f.settled(), false)
   assert.equal((await f.request('/machine')).initializing, true)
@@ -183,7 +188,7 @@ test('a configured host Step can remain pending without refusing the readable as
 })
 
 test('Reset during initialization cancels its supplier and captures setup before its sole History owner closes', {timeout: 20000}, async t => {
-  const f = await fixture(t, true)
+  const f = await fixture(t, {resettable: true})
   await f.entered
   const before = await f.request('/machine')
   assert.equal(before.initializing, true)

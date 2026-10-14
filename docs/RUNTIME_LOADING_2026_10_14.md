@@ -630,3 +630,48 @@ typechecks and the 614-file architecture check in
 the independent live History journey's Usage observation and is also retained;
 it does not change these checked implementation inputs. This qualification does
 not include that paid journey or repeat unchanged checks.
+
+## Dependency construction without a global implementation barrier
+
+HostComponents no longer constructs every optional selected implementation in a
+serial loop before admission. Its existing attachment derives dependency and
+name-conflict ordering from captured metadata while implementation promises run
+independently. One transient construction promise per installed identity joins
+all consumers and preserves the original refusal. Constructors receive actual
+supplier objects; they never receive a substitute or a promise-shaped Component.
+Each validated object enters the existing ComponentScope before publication.
+Secret-store bootstrap still precedes credential import, using its actual
+dependency closure. Live additions join all their construction results before
+batch withdrawal. No database, global supervisor or resource registry is added.
+
+The source witnesses block a real ComponentSource.load while peers and two
+consumers admit. They verify one shared supplier import/construction, original
+failure visibility, reverse dependency cleanup and deterministic first-owner
+name collisions across both delayed import and delayed start. The actual HTTP
+assembly witness now restores and answers through a ready model with an unrelated
+implementation import still blocked, as well as with an unrelated start blocked.
+Closing owns the original import until it settles and rejects late construction;
+an in-process import is not claimed to be forcibly cancellable.
+
+Check 1 passes 37 original affected checks and static checks. Check 2 passes 31
+acquisition, attachment, original module and assembly checks with both static
+typechecks and architecture. The live conversation fixture previously called
+run before reopening and consequently waited for its ten-second allowance to
+expire. It now preserves the newly opened live instance without running it to a
+terminal deadline; its original identity, input, answer and single model request
+remain checked. That correction is test setup, not a desktop performance result.
+
+Check 3 passes 24 checks but records native Node SIGSEGVs in two test files;
+the aggregate is failed. Unchanged affected files pass all nine checks separately
+in check 4. No native-stability repair is claimed. Check 5 refused a fixture's
+inferred void return during typechecking; its throwing start now explicitly
+returns never. Check 6 retains an overbroad fixture assertion delaying cleanup
+of an independent component. Only dependency borrowers impose cleanup ordering;
+the witness instead checks joined release, one cleanup and no late construction.
+Check 7 passes all 25 acquisition/attachment/rejection witnesses, both typechecks
+and the 614-file architecture check.
+
+The same Services/Hosting aggregate, Tool-catalog dependencies, older undeclared
+extension path, CPU/event-loop profiling and actual final Windows build/delivery
+gates remain open. This stage is source progress; no installed app or final
+latency claim follows from controlled Linux checks.
