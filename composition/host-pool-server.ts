@@ -16,6 +16,7 @@ type PoolOptions = Readonly<{
   capacity: number
   codeWorkers: number
   codeQueue: number
+  storageWorkers?: number
   components: Omit<HostStart['components'], 'state' | 'workspace' | 'workspaceIdentity' | 'hostedAccount' | 'codePool'>
   bind?: HostStart['bind']
   clientOrigin?: string
@@ -50,7 +51,7 @@ export class HostPoolServer {
     const {keyProtection, ...components} = options.components
     this.#options = {...options, bundle: new Uint8Array(options.bundle),
       components: {...immutable(components), ...(keyProtection ? {keyProtection} : {})}}
-    this.#pool = new HostPool(options.codeWorkers, options.codeQueue, log)
+    this.#pool = new HostPool(options.codeWorkers, options.codeQueue, log, options.storageWorkers)
     this.#http = createServer({maxHeaderSize: 2048, headersTimeout: 5000, requestTimeout: 5000,
       connectionsCheckingInterval: 1000}, (request, response) => {
       void this.#request(request, response)

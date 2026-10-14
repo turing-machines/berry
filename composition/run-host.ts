@@ -5,6 +5,7 @@ import {usageResource} from './usage.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {immutable} from '../machine/memory/value.ts'
 import {Logger, logError} from '../utils/log.ts'
+import type {Store} from '../machine/history/store.ts'
 
 export type HostStart = Readonly<{
   bundle: Uint8Array
@@ -27,7 +28,7 @@ export type HostRun = Readonly<{closed: Promise<void>; released: Promise<void>}>
 // closed retains the activation result; released joins its original cleanup.
 // Neither promise certifies an unobserved external effect or another process.
 export function runHost(start: HostStart, signal: AbortSignal,
-  report: (value: HostAnnouncement) => void = () => {}, log = Logger.silent()): HostRun {
+  report: (value: HostAnnouncement) => void = () => {}, log = Logger.silent(), openStore?: () => Store): HostRun {
   const release = Promise.withResolvers<void>(), failures: unknown[] = []
   const closed = activate().then(() => {
     if (failures.length) throw new AggregateError(failures, 'Host activation cleanup is unconfirmed')
@@ -45,13 +46,17 @@ export function runHost(start: HostStart, signal: AbortSignal,
     const server = immutable({token: start.token, ...(start.bind ? {bind: start.bind} : {}),
       ...(start.clientOrigin === undefined ? {} : {clientOrigin: start.clientOrigin})})
     const budgetUSD = start.budgetUSD
-    let port = start.port ?? 0, installed: HostComponents | undefined, host: Host | undefined
+    let port = start.port ?? 0, installed: HostComponents | undefined, host: Host | undefined, storage: Store | undefined
     let phase = 'components', stopping = signal.aborted
     const cleanup = async () => {
       const original = host, attached = installed, before = failures.length
       host = undefined; installed = undefined
       try {await original?.close()} catch (error) {failures.push(error)}
       try {await attached?.close()} catch (error) {failures.push(error)}
+      // Validation can reject before assembly accepts the injected Store.
+      // Once Host owns it, its ordinary shutdown joins the writer instead.
+      if (!original) try {await storage?.close()} catch (error) {failures.push(error)}
+      storage = undefined
       // Retain operational failure without mistaking it for unknown cleanup.
       await original?.closed
       // Account discovery cannot reopen over an uncertain component release.
@@ -87,7 +92,8 @@ export function runHost(start: HostStart, signal: AbortSignal,
         void initialized.promise.catch(() => {})
         let usage: ReturnType<typeof usageResource> | undefined, url: string | undefined, listening: Promise<void> | undefined
         try {
-          current = await openAssembly(components.state, bytes, installed, {}, fetch, installed.code, undefined, installed.files,
+          storage = openStore?.()
+          current = await openAssembly(storage ?? components.state, bytes, installed, {}, fetch, installed.code, undefined, installed.files,
             budgetUSD, log, (machine, configuration) => {
               const original = installed!
               host = new Host(machine, {...configuration, ...server}, new SystemClock(),

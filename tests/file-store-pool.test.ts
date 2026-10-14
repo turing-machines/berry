@@ -1,0 +1,141 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtemp, rm} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {Worker} from 'node:worker_threads'
+import {FileStore} from '../adapters/stores/file.ts'
+import {FileStorePool} from '../adapters/stores/pool.ts'
+import {History} from '../machine/history/history.ts'
+import {address} from '../machine/memory/value.ts'
+
+test('shared storage keeps four independent writers on one worker and closes only the selected file', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-store-pool-')), pool = new FileStorePool(1)
+  const histories: History[] = [], workers = new Set<Worker>(), post = Worker.prototype.postMessage
+  t.mock.method(Worker.prototype, 'postMessage', function(this: Worker, ...args: Parameters<Worker['postMessage']>) {
+    if (args[0]?.operation === 'open') workers.add(this)
+    post.apply(this, args)
+  })
+  t.after(async () => {await Promise.allSettled(histories.map(history => history.close())); await pool.close(); await rm(root, {recursive: true, force: true})})
+  histories.push(...await Promise.all(Array.from({length: 4}, (_, i) =>
+    History.open(new FileStore(join(root, i + '.sqlite'), {}, pool), () => 'machine-' + i))))
+  assert.equal(workers.size, 1)
+  await Promise.all(histories.map((history, i) => history.commit(1, [{type: 'original', machine: i}], ['private-' + i])))
+  await assert.rejects(History.open(new FileStore(join(root, '0.sqlite'), {}, pool), () => 'must-not-open'), /locked|busy/i)
+  for (const [i, history] of histories.entries()) {
+    assert.equal(await history.value(address('private-' + i)), 'private-' + i)
+    await assert.rejects(history.value(address('private-' + ((i + 1) % 4))), /Unknown/)
+  }
+  await histories[0]!.close()
+  const reopened = await History.open(new FileStore(join(root, '0.sqlite'), {}, pool), () => assert.fail('Must retain original identity'))
+  histories.push(reopened)
+  assert.equal(reopened.machineId, 'machine-0')
+  await histories[1]!.commit(2, [{type: 'neighbor-survived'}])
+  assert.equal(histories[1]!.revision, 3)
+  assert.equal(workers.size, 1)
+  await Promise.all(histories.map(history => history.close()))
+  await pool.close()
+  assert.ok([...workers].every(worker => worker.threadId === -1))
+})
+
+test('shared storage rotates ready files instead of draining one file burst first', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-store-fair-')), pool = new FileStorePool(1)
+  const first = new FileStore(join(root, 'first.sqlite'), {}, pool), second = new FileStore(join(root, 'second.sqlite'), {}, pool)
+  t.after(async () => {await first.close(); await second.close(); await pool.close(); await rm(root, {recursive: true, force: true})})
+  await Promise.all([Array.fromAsync(first.read()), Array.fromAsync(second.read())])
+  const order: number[] = [], post = Worker.prototype.postMessage
+  t.mock.method(Worker.prototype, 'postMessage', function(this: Worker, ...args: Parameters<Worker['postMessage']>) {
+    if (args[0]?.operation === 'get') order.push(args[0].store)
+    post.apply(this, args)
+  })
+  const missing = [{sequence: 0, ref: address('absent')}]
+  const burst = Array.from({length: 12}, () => first.get(missing)), neighbor = second.get(missing)
+  await neighbor
+  assert.ok(order.indexOf(2) >= 0 && order.indexOf(2) <= 2, JSON.stringify(order))
+  await Promise.all(burst)
+  assert.equal(order.filter(id => id === 1).length, 12)
+})
+
+test('close joins operations accepted before the open acknowledgement and refuses later calls', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-store-open-close-')), pool = new FileStorePool(1), path = join(root, 'original.sqlite')
+  const store = new FileStore(path, {}, pool)
+  t.after(async () => {await store.close(); await pool.close(); await rm(root, {recursive: true, force: true})})
+  const reading = Array.fromAsync(store.read()), closing = store.close()
+  await assert.rejects(store.get([{sequence: 0, ref: address('late')}]), /closing/)
+  assert.deepEqual(await reading, [])
+  await closing
+  const replacement = new FileStore(path, {}, pool)
+  try {assert.deepEqual(await Array.fromAsync(replacement.read()), [])}
+  finally {await replacement.close()}
+})
+
+test('a lost shared-worker acknowledgement preserves the committed file and invalidates every affected use', {timeout: 10000}, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-store-shared-loss-')), pool = new FileStorePool(1)
+  const aPath = join(root, 'a.sqlite'), bPath = join(root, 'b.sqlite')
+  const a = await History.open(new FileStore(aPath, {}, pool), () => 'a')
+  const b = await History.open(new FileStore(bPath, {}, pool), () => 'b')
+  t.after(async () => {await Promise.allSettled([a.close(), b.close()]); await pool.close(); await rm(root, {recursive: true, force: true})})
+  const post = Worker.prototype.postMessage
+  let armed = true
+  const mock = t.mock.method(Worker.prototype, 'postMessage', function(this: Worker, ...args: Parameters<Worker['postMessage']>) {
+    if (armed && args[0]?.operation === 'append') {
+      armed = false
+      this.removeAllListeners('message')
+      this.once('message', () => {void this.terminate()})
+    }
+    post.apply(this, args)
+  })
+  await assert.rejects(a.commit(1, [{type: 'original-commit'}]), /worker exited/i)
+  assert.equal(a.revision, 1, 'No lost acknowledgement may become published state')
+  await assert.rejects(b.commit(1, [{type: 'must-not-dispatch'}]), /worker exited/i)
+  await Promise.all([a.close(), b.close()])
+  mock.mock.restore()
+  const restoredA = await History.open(new FileStore(aPath, {}, pool), () => assert.fail())
+  const restoredB = await History.open(new FileStore(bPath, {}, pool), () => assert.fail())
+  try {
+    assert.equal(restoredA.revision, 2)
+    assert.deepEqual(restoredA.commits[1]!.events, [{type: 'original-commit'}])
+    assert.equal(restoredB.revision, 1)
+    await restoredB.commit(1, [{type: 'fresh-explicit-use'}])
+  } finally {await restoredA.close(); await restoredB.close()}
+})
+
+test('failure in one storage worker leaves another worker and its original machine usable', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-store-lanes-')), pool = new FileStorePool(2)
+  const a = await History.open(new FileStore(join(root, 'a.sqlite'), {}, pool), () => 'a')
+  const b = await History.open(new FileStore(join(root, 'b.sqlite'), {}, pool), () => 'b')
+  t.after(async () => {await Promise.allSettled([a.close(), b.close()]); await pool.close(); await rm(root, {recursive: true, force: true})})
+  const post = Worker.prototype.postMessage
+  let armed = true
+  t.mock.method(Worker.prototype, 'postMessage', function(this: Worker, ...args: Parameters<Worker['postMessage']>) {
+    if (armed && args[0]?.operation === 'append') {armed = false; void this.terminate(); return}
+    post.apply(this, args)
+  })
+  await assert.rejects(a.commit(1, [{type: 'not-dispatched'}]), /worker exited/i)
+  await b.commit(1, [{type: 'neighbor-progress'}])
+  assert.equal(b.revision, 2)
+  assert.deepEqual(b.commits[1]!.events, [{type: 'neighbor-progress'}])
+})
+
+test('lost opening acknowledgement cannot release the writer before its worker exits', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-store-open-loss-')), pool = new FileStorePool(1)
+  t.after(async () => {await pool.close(); await rm(root, {recursive: true, force: true})})
+  const post = Worker.prototype.postMessage
+  let worker: Worker | undefined, armed = true
+  const mock = t.mock.method(Worker.prototype, 'postMessage', function(this: Worker, ...args: Parameters<Worker['postMessage']>) {
+    if (armed && args[0]?.operation === 'open') {
+      armed = false; worker = this
+      this.removeAllListeners('message')
+      this.once('message', () => {void this.terminate()})
+    }
+    post.apply(this, args)
+  })
+  const path = join(root, 'original.sqlite'), store = new FileStore(path, {}, pool)
+  await assert.rejects(Array.fromAsync(store.read()), /worker exited/i)
+  await store.close()
+  assert.equal(worker?.threadId, -1)
+  mock.mock.restore()
+  const reopened = await History.open(new FileStore(path, {}, pool), () => 'fresh-after-confirmed-release')
+  try {assert.equal(reopened.machineId, 'fresh-after-confirmed-release')}
+  finally {await reopened.close()}
+})

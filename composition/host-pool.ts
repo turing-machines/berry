@@ -1,4 +1,6 @@
 import {JavaScriptPool} from '../adapters/code/pool.ts'
+import {FileStore} from '../adapters/stores/file.ts'
+import {FileStorePool} from '../adapters/stores/pool.ts'
 import {Logger} from '../utils/log.ts'
 import {runHost, type HostAnnouncement, type HostStart, type HostRun} from './run-host.ts'
 
@@ -13,12 +15,14 @@ type PooledStart = Omit<HostStart, 'components'> & Readonly<{components: Omit<Ho
 // boundary; it is neither an account API nor isolation for native tenant code.
 export class HostPool {
   readonly #code: JavaScriptPool
+  readonly #storage: FileStorePool
   readonly #hosts = new Map<string, HostUse>()
   readonly #log: Logger
   #closing: Promise<void> | undefined
 
-  constructor(codeWorkers: number, codeQueue: number, log = Logger.silent()) {
+  constructor(codeWorkers: number, codeQueue: number, log = Logger.silent(), storageWorkers = 1) {
     this.#code = new JavaScriptPool(codeWorkers, codeQueue)
+    this.#storage = new FileStorePool(storageWorkers)
     this.#log = log
   }
 
@@ -49,7 +53,7 @@ export class HostPool {
     const run = runHost({...start, components: {...start.components, codePool: this.#code}}, cancellation.signal, value => {
       readable.resolve(value)
       if (value.phase === 'running') ready.resolve(value)
-    }, this.#log)
+    }, this.#log, () => new FileStore(start.components.state, {}, this.#storage))
     void run.closed.then(execution.resolve, execution.reject)
     void run.released.then(release.resolve, release.reject)
     return use
@@ -59,6 +63,7 @@ export class HostPool {
     return this.#closing ??= Promise.resolve().then(async () => {
       const results = await Promise.allSettled([...this.#hosts.values()].map(host => host.close()))
       try {await this.#code.close()} catch (reason) {results.push({status: 'rejected', reason})}
+      try {await this.#storage.close()} catch (reason) {results.push({status: 'rejected', reason})}
       const failures = results.flatMap(result => result.status === 'rejected' ? [result.reason] : [])
       if (failures.length) throw new AggregateError(failures, 'Host pool cleanup is unconfirmed')
     })

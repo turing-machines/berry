@@ -1,8 +1,8 @@
-import { parentPort, workerData } from 'node:worker_threads'
+import { parentPort } from 'node:worker_threads'
 import { SqliteStore } from './sqlite.ts'
 import type {StoreBoundary, ContentLocation, StoreRecord} from '../../machine/history/store.ts'
 
-export type Request = Readonly<{ id: number } & (
+export type Operation = Readonly<
   | { operation: 'read'; after: number }
   | { operation: 'get'; locations: readonly ContentLocation[] }
   | { operation: 'append'; sequence: number; record: string }
@@ -10,36 +10,46 @@ export type Request = Readonly<{ id: number } & (
   | { operation: 'initialize'; records: readonly Readonly<{ sequence: number; record: string }>[] }
   | { operation: 'close' }
   | { operation: 'boundaries' }
-)>
-export type Reply = Readonly<{ id: number; records?: readonly Readonly<{sequence: number; record: string}>[]; values?: readonly (string | undefined)[]; error?: string; boundaries?: readonly StoreBoundary[] }>
+>
+export type Request = Readonly<{id: number; store: number} & (Operation | {operation: 'open'; path: string; readOnly?: boolean; erasing?: boolean})>
+export type Reply = Readonly<{ id: number; store: number; records?: readonly Readonly<{sequence: number; record: string}>[]; values?: readonly (string | undefined)[]; error?: string; boundaries?: readonly StoreBoundary[] }>
 
 if (!parentPort) throw new Error('Storage requires a worker port')
 const port = parentPort
-const store = new SqliteStore(workerData.path as string, {readOnly: workerData.readOnly === true, erasing: workerData.erasing === true})
-port.postMessage({ id: 0 } satisfies Reply)
+const stores = new Map<number, {store: SqliteStore; erasing: boolean}>()
 port.on('message', (request: Request) => {
+  const identity = {id: request.id, store: request.store}
   try {
-    if (workerData.erasing && !['boundaries', 'reset', 'close'].includes(request.operation))
+    if (request.operation === 'open') {
+      if (stores.has(request.store)) throw new Error('Storage connection is already open')
+      const store = new SqliteStore(request.path, {readOnly: request.readOnly === true, erasing: request.erasing === true})
+      stores.set(request.store, {store, erasing: request.erasing === true})
+      port.postMessage(identity satisfies Reply)
+      return
+    }
+    const held = stores.get(request.store)
+    if (!held) throw new Error('Storage connection is unavailable')
+    const {store} = held
+    if (held.erasing && !['boundaries', 'reset', 'close'].includes(request.operation))
       throw new Error('Erasure storage cannot restore or append history')
     if (request.operation === 'boundaries') {
-      port.postMessage({id: request.id, boundaries: store.boundaries()} satisfies Reply)
+      port.postMessage({...identity, boundaries: store.boundaries()} satisfies Reply)
       return
     }
     if (request.operation === 'get') {
-      port.postMessage({ id: request.id, values: store.get(request.locations) } satisfies Reply)
+      port.postMessage({...identity, values: store.get(request.locations)} satisfies Reply)
       return
     }
     if (request.operation === 'read') {
-      port.postMessage({ id: request.id, records: store.page(request.after) } satisfies Reply)
+      port.postMessage({...identity, records: store.page(request.after)} satisfies Reply)
       return
     }
     if (request.operation === 'initialize') store.initialize(request.records)
-    else if (request.operation === 'close') store.close()
+    else if (request.operation === 'close') {store.close(); stores.delete(request.store)}
     else if (request.operation === 'reset') store.reset(request.sequence, request.record, request.retained)
     else store.append(request.sequence, request.record)
-    port.postMessage({ id: request.id } satisfies Reply)
-    if (request.operation === 'close') port.close()
+    port.postMessage(identity satisfies Reply)
   } catch (error) {
-    port.postMessage({ id: request.id, error: error instanceof Error ? error.message : 'Storage operation failed' } satisfies Reply)
+    port.postMessage({...identity, error: error instanceof Error ? error.message : 'Storage operation failed'} satisfies Reply)
   }
 })

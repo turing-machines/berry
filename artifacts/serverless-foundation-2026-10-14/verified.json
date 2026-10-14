@@ -1,0 +1,168 @@
+{
+  "status": "shared-storage-slice-qualified; whole-platform-goal-incomplete",
+  "baseline": "8d18ca166a03729a6fc48ccc83bbc8a61ff86210",
+  "node": "v24.21.0",
+  "source": {
+    "adapters/stores/file.ts": "f03f8390b749d8bfd409b141859a9c0b235f6f03739869f107d9d2fb5ae12f4a",
+    "adapters/stores/pool.ts": "34112817ca31cd4106432ee34891c0451181455424bf8e63a4ec1b6a0ab52704",
+    "adapters/stores/worker.ts": "2a8da49103fb935632e54a26928dfcc5eb68ba49b30e485db764ebe28adef77d",
+    "composition/host-pool.ts": "86619b013bb8c4d1f4fdaecec99bc1b29025982b15e6d0892d2e81be64b98ecd",
+    "composition/host-pool-server.ts": "40e4ce55e3ba9a866907a7e58d3463f7db876ac75006d1c16fd69246810d0377",
+    "composition/run-host.ts": "1cf0e88bb64215073f09f17ba223290a10a8e517c2592c8ad774643a54d6ebbe",
+    "composition/serve-pool.ts": "44945d8c7cb0734c729d83dd47c3d8da8f7902e731de521d962411b2d704d7ad",
+    "tests/file-store-pool.test.ts": "9fd1cdaa552251a5faaa27c850a86dd7a7c1ad2190bdf8a1e40e54ae85f982c3"
+  },
+  "checks": {
+    "types": "pass after retiring failed incremental cache; nonincremental pass too",
+    "clientTypes": "pass",
+    "architecture": {
+      "status": "pass",
+      "sourceFiles": 616
+    },
+    "cohort": {
+      "checks": 69,
+      "failures": 0,
+      "tap": "/home/costa-al/berry-serverless-20261014/artifacts/tests/2026-10-14T08-17-50.559Z-63f2c5d0-958a-4bef-94be-af7b874eeca5/tests.tap"
+    },
+    "finalPool": {
+      "checks": 6,
+      "failures": 0,
+      "tap": "/home/costa-al/berry-serverless-20261014/artifacts/tests/2026-10-14T08-18-23.883Z-8d3eb52e-312d-42b9-8ec6-a368f7467973/tests.tap"
+    }
+  },
+  "measurementScope": "local Linux eight-file durable History microbenchmark, not production capacity or full task latency",
+  "runs": [
+    {
+      "profile": "private",
+      "trial": "trial-1",
+      "commits": 256,
+      "openedMs": 141.142384,
+      "writingMs": 139.527918,
+      "latency": {
+        "p50": 3.4508069999999975,
+        "p95": 5.886468000000008,
+        "p99": 7.1687510000000145
+      },
+      "threads": 19,
+      "closedThreads": 11,
+      "additionalPssKiB": 197455
+    },
+    {
+      "profile": "pool-1",
+      "trial": "trial-2",
+      "commits": 256,
+      "openedMs": 132.95523200000002,
+      "writingMs": 363.154711,
+      "latency": {
+        "p50": 6.768975000000012,
+        "p95": 11.816798000000006,
+        "p99": 13.141899999999964
+      },
+      "threads": 12,
+      "closedThreads": 11,
+      "additionalPssKiB": 29885
+    },
+    {
+      "profile": "pool-2",
+      "trial": "trial-3",
+      "commits": 256,
+      "openedMs": 115.49797199999999,
+      "writingMs": 260.34089,
+      "latency": {
+        "p50": 5.1853739999999675,
+        "p95": 8.818962999999997,
+        "p99": 9.822547000000014
+      },
+      "threads": 13,
+      "closedThreads": 11,
+      "additionalPssKiB": 52687
+    },
+    {
+      "profile": "pool-4",
+      "trial": "trial-4",
+      "commits": 256,
+      "openedMs": 129.464688,
+      "writingMs": 168.350028,
+      "latency": {
+        "p50": 3.5041239999999902,
+        "p95": 6.125076999999976,
+        "p99": 9.64921000000001
+      },
+      "threads": 15,
+      "closedThreads": 11,
+      "additionalPssKiB": 103151
+    },
+    {
+      "profile": "pool-4",
+      "trial": "trial-5",
+      "commits": 256,
+      "openedMs": 140.20126199999999,
+      "writingMs": 166.604928,
+      "latency": {
+        "p50": 3.703739999999982,
+        "p95": 6.038116000000002,
+        "p99": 7.671456000000006
+      },
+      "threads": 15,
+      "closedThreads": 11,
+      "additionalPssKiB": 103751
+    },
+    {
+      "profile": "pool-2",
+      "trial": "trial-6",
+      "commits": 256,
+      "openedMs": 138.028372,
+      "writingMs": 243.73764500000001,
+      "latency": {
+        "p50": 4.922820999999999,
+        "p95": 8.161020000000008,
+        "p99": 9.989627000000013
+      },
+      "threads": 13,
+      "closedThreads": 11,
+      "additionalPssKiB": 53365
+    },
+    {
+      "profile": "pool-1",
+      "trial": "trial-7",
+      "commits": 256,
+      "openedMs": 142.059681,
+      "writingMs": 353.09109299999994,
+      "latency": {
+        "p50": 6.720313000000033,
+        "p95": 11.357150999999988,
+        "p99": 12.527029000000027
+      },
+      "threads": 12,
+      "closedThreads": 11,
+      "additionalPssKiB": 29689
+    },
+    {
+      "profile": "private",
+      "trial": "trial-8",
+      "commits": 256,
+      "openedMs": 130.463432,
+      "writingMs": 167.76345799999999,
+      "latency": {
+        "p50": 3.711688000000038,
+        "p95": 7.684751000000006,
+        "p99": 10.775707000000011
+      },
+      "threads": 19,
+      "closedThreads": 11,
+      "additionalPssKiB": 198257
+    }
+  ],
+  "delivery": {
+    "desktop": false,
+    "cloud": false
+  },
+  "remaining": [
+    "shared ingress",
+    "idle activation and durable wake",
+    "demand History restore",
+    "native execution isolation and residency",
+    "whole-platform coverage",
+    "retained packaged and deployed acceptance"
+  ]
+}
