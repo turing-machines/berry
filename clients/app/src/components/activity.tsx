@@ -117,7 +117,7 @@ export function Activity({api, executionId, instanceId, output, close}: {api: Ap
         <Text style={{color: failed ? color.danger : color.muted, fontSize: 13}}>{outcome.status}</Text>
         {(failed || outcome.status === 'completed') && <Value value={outcome.content} />}
       </View>}
-      {reports.map(({id, report}) => <ActivityReport key={id} report={report} />)}
+      {!!reports.length && <View style={{gap: 2}}>{reports.map(({id, report}) => <ActivityReport key={id} report={report} />)}</View>}
       {rows.map(({call, depth}, index) => {
         const usage = activityUsage(call, Date.now()), wait = activityWait(call, Date.now())
         return <View key={call.id} accessibilityLabel={`${call.title ?? call.name ?? 'Call'}: ${call.status}`}

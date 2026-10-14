@@ -71,9 +71,9 @@ export function ConversationFeed({conversation, api, environment, onOpen, onInst
       header={state.loadingHistory ? <ActivityIndicator color={color.muted} /> : null}
       empty={<ConversationWelcome state={state} conversation={conversation} />}
       renderItem={(message, index) => <View testID="conversation-message" {...{dataSet: {messageId: message.id, position: String(message.position), imported: message.inert ? 'true' : undefined,
-        transcript: message.transcript?.reference, ordinal: message.transcript ? String(message.transcript.ordinal) : undefined}}} style={{marginBottom: 8, minWidth: 0}}>
+        transcript: message.transcript?.reference, ordinal: message.transcript ? String(message.transcript.ordinal) : undefined}}} style={{marginBottom: message.role === 'activity' ? 2 : 8, minWidth: 0}}>
         {!!message.at && (!index || day(messages[index - 1]!.at) !== day(message.at)) && <Text style={{textAlign: 'center', color: color.muted, fontSize: 12, marginVertical: 16}}>{day(message.at)}</Text>}
-        <FeedEntry mine={message.role === 'user'} at={message.provisional || !message.at ? undefined : message.at} status={message.id===pending?.id ? state.sending ? 'Sending…' : 'Delivery unconfirmed' : undefined} text={!message.provisional && (message.role === 'user' || message.role === 'assistant') ? message.inert && typeof message.content === 'string' ? message.content : messageContent(message.content, message.role === 'user').text : undefined}>
+        <FeedEntry mine={message.role === 'user'} at={message.role === 'activity' || message.provisional || !message.at ? undefined : message.at} status={message.id===pending?.id ? state.sending ? 'Sending…' : 'Delivery unconfirmed' : undefined} text={!message.provisional && (message.role === 'user' || message.role === 'assistant') ? message.inert && typeof message.content === 'string' ? message.content : messageContent(message.content, message.role === 'user').text : undefined}>
         {message.role === 'progress' ? <Progress lines={message.content} working={working && index === messages.length - 1 && !state.preview} />
           : message.role === 'activity' ? <ActivityReport report={message.content} />
           : message.role === 'history' ? <Text style={{color: color.secondary, fontSize: 12}}>{message.notice}</Text>
