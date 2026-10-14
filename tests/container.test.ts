@@ -93,6 +93,7 @@ test('container resources pin their supplying component and refuse changed or hi
   assert.equal(receipt.status, 'unknown')
   const replacement = new Services(machine.state!, [changed])
   await replacement.open()
+  await replacement.record(receipt.id)
   const replaced = (await replacement.list())[0] as {status: string; reason: string; binding: string}
   assert.equal(replaced.status, 'unknown')
   assert.equal(replaced.binding, resource.version)
@@ -105,6 +106,7 @@ test('container resources pin their supplying component and refuse changed or hi
   const prior = await legacy.start('historical', 'container', configuration, true, 'historical-start')
   const restored = new Services(machine.state!, [repeated])
   await restored.open()
+  await restored.record(prior.id)
   assert.equal(await restored.read(prior.id), undefined)
   const historical = (await restored.list()).find(entry => (entry as {id: string}).id === prior.id) as {binding: string; reason: string}
   assert.equal(historical.binding, unscopedVersion)
@@ -154,6 +156,7 @@ test('container recovery separates changed runtime access from an absent object 
   assert.notEqual(changed.identity, original.identity)
   const redirected = new Services(machine.state!, [changed])
   await redirected.open()
+  await redirected.record(receipt.id)
   assert.match(((await redirected.list())[0] as {reason: string}).reason, /unavailable or changed/)
   assert.equal(changedDocker.inspected, 0, 'Changed access is refused before contacting a replacement daemon')
   await redirected.close()
@@ -166,6 +169,7 @@ test('container recovery separates changed runtime access from an absent object 
   assert.equal(reused.identity, original.identity)
   const reopened = new Services(machine.state!, [reused])
   await reopened.open()
+  await reopened.record(receipt.id)
   const observed = (await reopened.list())[0] as {status: string; reason: string; binding: string}
   assert.equal(observed.status, 'unknown')
   assert.match(observed.reason, /Docker/)

@@ -112,7 +112,8 @@ test('a declarative stdio MCP capability borrows its one declared resident proce
   assert.equal(result.status, 'completed', JSON.stringify(result))
   assert.equal(await readFile(join(workspace, 'launches'), 'utf8'), 'once\n')
   await close(); owner = await open()
-  assert.equal((await invoke()).status, 'completed', 'The original preparation restores with its exact supplier')
+  const restored = await invoke()
+  assert.equal(restored.status, 'completed', JSON.stringify(restored))
   assert.equal(await readFile(join(workspace, 'launches'), 'utf8'), 'once\nonce\n', 'One declared process per host activation')
   const observed = await admin().read(signal()) as ComponentSnapshot
   assert.equal(observed.activation.services.length, 1)

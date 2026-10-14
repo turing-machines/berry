@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {createHash} from 'node:crypto'
 import {stringify} from 'yaml'
+import {setTimeout as delay} from 'node:timers/promises'
 import {HostComponents} from '../composition/components.ts'
 import {buildAssembly, openAssembly, assemblyConfiguration} from '../composition/assembly.ts'
 import {FileStore} from '../adapters/stores/file.ts'
@@ -100,7 +101,13 @@ test('independent media components reuse machine connections, Content, Services 
   await reopen()
   assert.deepEqual(owner.machine.targets.find(target => target.id === 'media.image'), mediaTarget)
   await channel('services').open?.()
-  service = (await services()).find(item => item.instanceId === id)
+  const restored = signal()
+  for (;;) {
+    restored.throwIfAborted()
+    service = (await services()).find(item => item.instanceId === id)
+    if (service?.status === 'running' && service.observation?.url) break
+    await delay(10, undefined, {signal: restored})
+  }
   assert.equal(service.status, 'running')
   assert.equal(await (await originalFetch(service.observation.url + 'media/0.mp4')).text(), 'retained-video')
   assert.deepEqual(await owner.machine.outcome(owner.machine.inspect(id).outcome!), outcome)
