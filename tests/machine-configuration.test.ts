@@ -112,8 +112,11 @@ export class Valid extends Component {
   start() {return {}}
 }`)
   const index = join(directory, 'packages.yaml')
-  await writeFile(join(directory, 'valid.yaml'), stringify({kind: 'component', name: 'example/valid', version: '1', component: {module: './valid.mjs#Valid'}}))
-  await writeFile(join(directory, 'broken.yaml'), stringify({kind: 'component', name: 'example/broken', version: '1', component: {module: './absent.mjs#Broken'}}))
+  await writeFile(join(directory, 'valid.yaml'), stringify({kind: 'component', name: 'example/valid', version: '1',
+    component: {module: './valid.mjs#Valid', descriptor: {id: 'valid', revision: '1', dependencies: [], capabilities: []}}}))
+  await writeFile(join(directory, 'broken.yaml'), stringify({kind: 'component', name: 'example/broken', version: '1',
+    component: {module: './absent.mjs#Broken', profiles: ['./absent.mjs#Missing'],
+      descriptor: {id: 'broken', revision: '1', dependencies: [], capabilities: []}}}))
   await writeFile(index, stringify(['./valid.yaml', './broken.yaml']))
   const distribution = new Distribution(index)
   const first = distribution.open(), second = distribution.open()
@@ -251,7 +254,8 @@ test('a distribution loads an independent component through its declaration with
     }}]}}
   }\n`)
   const index = join(directory, 'packages.yaml')
-  await writeFile(join(directory, 'package.yaml'), stringify({kind: 'component', name: 'example/independent', version: '1', component: {module: './component.mjs#Independent'}}))
+  await writeFile(join(directory, 'package.yaml'), stringify({kind: 'component', name: 'example/independent', version: '1',
+    component: {module: './component.mjs#Independent', descriptor: {id: 'example/independent', revision: '1', dependencies: [], capabilities: ['example_read']}}}))
   await writeFile(index, stringify(['./package.yaml']))
   const published = await new Distribution(index).open()
   assert.equal(published.component('example/independent@1')!.package.id, 'example/independent')

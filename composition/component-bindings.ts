@@ -11,7 +11,8 @@ import type {Target} from '../machine/control/call.ts'
 // A preflight and the real machine have different owners. Releasing one must
 // never close the shared host components or another machine's bound resources.
 export interface MachineComponents {
-  bind(machine: Machine, grants: readonly string[], configured: ConfiguredExecutions, configuration?: HostConfiguration): readonly Binding[] | Promise<readonly Binding[]>
+  bind(machine: Machine, grants: readonly string[], configured: ConfiguredExecutions, configuration?: HostConfiguration,
+    restored?: () => void | Promise<void>): readonly Binding[] | Promise<readonly Binding[]>
   // Stateful component selection must use the actual restored machine, never
   // an empty speculative owner whose defaults could activate removed resources.
   managed?: true

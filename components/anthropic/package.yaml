@@ -3,3 +3,29 @@ name: berry/anthropic
 version: "2"
 component:
   module: ./component.ts#AnthropicComponent
+  descriptor:
+    credentials:
+      - path:
+          - secret
+        destination: model:{id}
+        environment:
+          - ANTHROPIC_API_KEY
+    id: anthropic
+    revision: "2"
+    presentation:
+      name: Anthropic Models
+      description: Anthropic model connections with provider-specific request and stream support.
+      publisher: Berry
+      version: "2"
+      family: model-provider
+    dependencies: []
+    capabilities: []
+    configuration:
+      type: object
+      properties:
+        secret:
+          type: string
+          description: Stored credential name. Authorize the destination model:<instance ID>. A selected credential is
+            authoritative; missing access never switches to another account.
+      additionalProperties: false
+    defaults: {}

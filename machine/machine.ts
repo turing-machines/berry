@@ -30,6 +30,7 @@ export class Machine {
   get quiescing(): boolean {return this.#control.quiescing}
   get revision(): number { return this.#control.revision }
   get generation(): number { return this.#control.generation }
+  replacement(...args: Parameters<Control['replacement']>) {return this.#control.replacement(...args)}
   get executions() { return this.#control.executions }
   get queries() { return this.#control.queries }
   // Public observation adds model accounting without teaching Control model
@@ -59,7 +60,7 @@ export class Machine {
   get targets() { return this.#control.targets }
   supply(bindings: readonly Binding[]): void {this.#control.supply(bindings)}
   hasTarget(target: Target): boolean { return this.#control.hasTarget(target) }
-  supportsSourceUpdate(target: Target): boolean { return this.#control.supportsSourceUpdate(target) }
+  supportsSourceUpdate(target: Target, fresh = false): boolean { return this.#control.supportsSourceUpdate(target, fresh) }
   get unresolvedCalls() { return this.#control.unresolvedCalls }
   start(target: string, input: Json | undefined, permissions: readonly string[], limits: Limits, requestId?: string, origin?: Json, signal?: AbortSignal): Promise<string> {
     const held = immutable({permissions, ...(origin === undefined ? {} : {origin})})
@@ -76,11 +77,12 @@ export class Machine {
   canResume(id: string): boolean { return this.#control.canResume(id) }
   reconcile(callId: string, reason: string): Promise<void> { return this.#control.reconcile(callId, reason) }
   resume(id: string, limits: Limits, permissions?: readonly string[]): Promise<string> { return this.#control.resume(id, limits, permissions) }
-  updateContinuation(id: string, target: Target, permissions: readonly string[], origin: Json, limits: Limits, conditions: readonly StateCondition[], resetState = false) {
+  updateContinuation(id: string, target: Target, permissions: readonly string[], origin: Json, limits: Limits, conditions: readonly StateCondition[], resetState = false, input?: Json) {
     const state = this.state
     if (!state) throw new Error('Conversation updates require persistent State')
     const checked = immutable(conditions)
     return this.#control.resume(id, limits, permissions, {target, origin, expected: address(this.#control.view(id)), ...(resetState ? {resetState: true as const} : {}),
+      ...(input === undefined ? {} : {input}),
       check: transaction => state.assertConditions(transaction, checked)})
   }
   executionOrigin(id: string): Json | undefined {

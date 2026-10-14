@@ -25,8 +25,51 @@ type Options = Readonly<{
   log?: Logger
 }>
 
+type Capacity = number | ((history: History, state: State) => number | Promise<number>)
+type RestoredMachine = Readonly<{machine: Machine; bind(bindings: readonly Binding[], load?: CompositionLoader): Promise<void>}>
+
+async function restore(history: History, bindings: readonly Binding[], capacity: Capacity, options: Pick<Options, 'clock' | 'log'>): Promise<RestoredMachine> {
+  const resources = new Bindings(bindings), state = new State(history)
+  const installations = await Installations.open(history, resources, state)
+  const slots = typeof capacity === 'function' ? await capacity(history, state) : capacity
+  const machine = new Machine(await Control.open(history, resources, options.clock ?? new SystemClock(), slots, options.log), installations, state)
+  let binding: Promise<void> | undefined
+  return {machine, bind(supplied, load) {
+    if (binding) throw new Error('Restored machine capabilities are already binding')
+    return binding = (async () => {
+      resources.prepare(supplied)()
+      const lifecycle = (options.log ?? Logger.silent()).scope('assembly'), documentsStarted = lifecycle.time()
+      // Installed documentation is ordinary retained content. Admit its complete
+      // closure before load can record a value containing references to it.
+      for (const binding of resources.implementations) if ('tool' in binding && binding.tool.content) {
+        const content = binding.tool.content
+        const values = [...closure(content.root, id => references(content.get(id)), bundleLimits.values)].map(id => {
+          const value = content.get(id)
+          if (address(value) !== id) throw Error('Tool documentation does not match its address')
+          return value
+        })
+        await history.retain(content.get(content.root), values)
+      }
+      lifecycle.emit('info', 'assembly.documents', {machineId: machine.id, outcome: 'completed', durationMs: lifecycle.elapsed(documentsStarted)})
+      const installationsStarted = lifecycle.time()
+      if (load) await installations.bind(load)
+      lifecycle.emit('info', 'assembly.installations', {machineId: machine.id, outcome: 'completed', durationMs: lifecycle.elapsed(installationsStarted), count: machine.installations.length})
+    })()
+  }}
+}
+
+// Restoration reads accepted data and opens no installed implementation. The
+// returned Machine has one lifetime owner immediately; capability binding is
+// a subsequent operation and cannot silently close that owner's History.
+export async function restoreMachine(storage: string | Store, capacity: Capacity, options: Pick<Options, 'clock' | 'log'> = {}): Promise<RestoredMachine> {
+  const history = await History.open(typeof storage === 'string' ? new FileStore(storage) : storage, randomUUID,
+    options.log ? {log: options.log} : {})
+  try {return await restore(history, [], capacity, options)}
+  catch (error) {await history.close(); throw error}
+}
+
 export async function compose(storage: string | Store, bindings: readonly Binding[] | ((machine: Machine) => readonly Binding[] | Promise<readonly Binding[]>),
-  capacity: number | ((history: History, state: State) => number | Promise<number>), options: Options = {}): Promise<Machine> {
+  capacity: Capacity, options: Options = {}): Promise<Machine> {
   // Semantic validation and durable restoration must consume one captured input.
   // A Buffer's slice aliases its caller; copy into a private byte array instead.
   const supplied = options.bundle, allowance = {...options.bundleLimits ?? bundleLimits}
@@ -36,29 +79,12 @@ export async function compose(storage: string | Store, bindings: readonly Bindin
   }
   const bundle = supplied && new Uint8Array(supplied)
   const assemble = async (history: History, log = options.log): Promise<Machine> => {
-    const resources = new Bindings(typeof bindings === 'function' ? [] : bindings)
-    const state = new State(history)
-    const installations = await Installations.open(history, resources, state)
-    const slots = typeof capacity === 'function' ? await capacity(history, state) : capacity
-    const machine = new Machine(await Control.open(history, resources, options.clock ?? new SystemClock(), slots, log), installations, state)
-    if (typeof bindings === 'function') resources.prepare(await bindings(machine))()
-    const lifecycle = (log ?? Logger.silent()).scope('assembly'), documentsStarted = lifecycle.time()
-    // Installed documentation is ordinary retained content. Admit its complete
-    // closure before load can record a value containing references to it.
-    for(const binding of resources.implementations)if('tool' in binding && binding.tool.content){
-      const content=binding.tool.content
-      const values=[...closure(content.root,id=>references(content.get(id)),bundleLimits.values)].map(id=>{
-        const value=content.get(id)
-        if(address(value)!==id)throw Error('Tool documentation does not match its address')
-        return value
-      })
-      await history.retain(content.get(content.root),values)
-    }
-    lifecycle.emit('info', 'assembly.documents', {machineId: machine.id, outcome: 'completed', durationMs: lifecycle.elapsed(documentsStarted)})
-    const installationsStarted = lifecycle.time()
-    if (options.load) await installations.bind(options.load)
-    lifecycle.emit('info', 'assembly.installations', {machineId: machine.id, outcome: 'completed', durationMs: lifecycle.elapsed(installationsStarted), count: machine.installations.length})
-    return machine
+    const restored = await restore(history, typeof bindings === 'function' ? [] : bindings, capacity,
+      {...(options.clock ? {clock: options.clock} : {}), ...(log ? {log} : {})})
+    try {
+      await restored.bind(typeof bindings === 'function' ? await bindings(restored.machine) : [], options.load)
+      return restored.machine
+    } catch (error) {await restored.machine.close(); throw error}
   }
   // Validate recorded execution semantics before admitting a restoration to disk.
   if (bundle) {

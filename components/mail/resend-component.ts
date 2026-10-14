@@ -1,3 +1,4 @@
+import {componentDescriptor} from "../descriptor.ts"
 import {MailComponent} from './component.ts'
 import {ResendMailResource} from './resend.ts'
 import type {MailResource} from '../../machine/mail.ts'
@@ -9,12 +10,7 @@ import {SecretUnavailable, type SecretUse} from '../../machine/secrets.ts'
 export type ResendConfiguration = Readonly<{id: string; address: string; secret: string; webhook?: string}>
 
 export class ResendComponent extends MailComponent {
-  static readonly package = {credentials: [{path: ['*', 'secret'], destination: 'mail:https://api.resend.com'}], id: 'mail', revision: '4',
-    presentation: {name: 'Berry Resend Mail', description: 'Use your own Resend credential to send mail. Receive through an explicitly selected Resend webhook event source.', publisher: 'Berry', version: '4', family: 'mail'}, dependencies: [], capabilities: ['{id}.exchange'], defaults: [], configuration: {
-    type: 'array' as const, description: 'Configured mailboxes. Secret names refer to credential custody; never enter credential values here.', maxItems: 16,
-    items: {type: 'object' as const, properties: {id: {type: 'string' as const}, address: {type: 'string' as const},
-      secret: {type: 'string' as const, description: 'Credential custody name authorized for mail:https://api.resend.com.'},
-      webhook: {type: 'string' as const, description: 'Optional existing Resend webhook UUID subscribed to email.received. Receiving reads its authenticated event history and requires API access to those events. Omit for sending only. Berry does not create, replay or change the webhook.'}}, required: ['id', 'address', 'secret'], additionalProperties: false}}}
+  static readonly package = componentDescriptor(new URL("./package.yaml", import.meta.url))
   readonly #host: ComponentHost
   readonly #configuration: readonly ResendConfiguration[]
   readonly #resources: MailResource[] = []

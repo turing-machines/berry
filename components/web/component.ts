@@ -1,3 +1,4 @@
+import {componentDescriptor} from "../descriptor.ts"
 import {Component} from '../../machine/component.ts'
 import type {ComponentContribution} from '../contracts.ts'
 import {PublicHttp} from '../../adapters/http/client.ts'
@@ -9,8 +10,7 @@ import {downloadTool} from './download.ts'
 import {uploadTool} from './upload.ts'
 
 export class WebComponent extends Component<ComponentContribution> {
-  static readonly package = {id: 'web', revision: '5',
-    presentation: {name: 'Berry Web Access', description: 'Public HTTP documents, previews, retained downloads and explicit file uploads.', publisher: 'Berry', version: '5', family: 'web'}, dependencies: [], capabilities: ['{id}.fetch', '{id}.preview', '{id}.download', '{id}.upload']}
+  static readonly package = componentDescriptor(new URL("./package.yaml", import.meta.url))
   constructor(_host: ComponentHost, installation: ComponentRecord) {
     super(installation.id)
     const configuration = installation.selection?.configuration ?? {}

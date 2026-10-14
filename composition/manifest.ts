@@ -3,10 +3,11 @@ import {immutable} from '../machine/memory/value.ts'
 import {readPackageMetadata, readAgent, type AgentDeclaration, type PackageMetadata} from '../machine/package.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
 import type {ModuleDefinition, ComponentDefinition} from '../components/package.ts'
+import {readComponentDescriptor, type ComponentPackage} from '../machine/components.ts'
 
 // Shipped host code is linked only by the trusted distribution. It is never
 // imported by source capture or by accepting an acquired package.
-export type ShippedComponent = Readonly<{module: string; profiles?: readonly string[]}>
+export type ShippedComponent = Readonly<{module: string; descriptor: ComponentPackage; profiles?: readonly string[]}>
 export type ProgramComponent = Omit<ModuleDefinition, 'implementation' | 'program' | 'presentation'> &
   Readonly<{program: string; presentation: Omit<ModuleDefinition['presentation'], 'version'>}>
 export type ProfileComponent = Omit<ComponentDefinition, 'implementation' | 'presentation'> &
@@ -56,10 +57,11 @@ export function readManifest(value: unknown): Manifest {
     const component = value.component
     if (!isObject(component)) throw new Error('Invalid component source')
     if ('module' in component) {
-      if (!hasKeys(component, ['module'], ['profiles']) || !moduleLocation(component.module)
+      if (!hasKeys(component, ['module', 'descriptor'], ['profiles']) || !moduleLocation(component.module)
         || component.profiles !== undefined && (!Array.isArray(component.profiles)
           || component.profiles.some(path => !moduleLocation(path)) || new Set(component.profiles).size !== component.profiles.length))
-        throw new Error('A shipped component requires a relative module#export and optional distinct profile modules')
+        throw new Error('A shipped component requires its descriptor, a relative module#export and optional distinct profile modules')
+      readComponentDescriptor(component.descriptor)
     } else if ('program' in component) {
       if (!hasKeys(component, ['program', 'entry', 'dependencies', 'capabilities', 'presentation'],
       ['configuration', 'defaults', 'contracts', 'optionalDependencies', 'credentials', 'secretUses'])

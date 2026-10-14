@@ -33,7 +33,8 @@ export default async function(input, tools, context) {
     ? {...item, description: item.description + '\nDelivery in this conversation: use this Tool to display UI. Text from this external session is prose, not the installed inline-spec producer. Read the advertised catalog with load, then call machine.ui.publish with the structured document; do not print its JSON or spec patches in your reply. A completed publication is already displayed, so follow with a short explanation. Action tool names are the canonical names in this catalog, such as "machine.instance.send"; MCP client prefixes are invocation addresses, never action tool names. To submit a json-render form to this same conversation, bind an action to tool:"machine.instance.send" with access:{input:"instance"}, uses:1 and limits:{calls:1,steps:2,concurrency:1,timeout:30000}. Its input is {content:theUserResponse}. A2UI emits an action envelope instead: bind its button to the existing prepared handler with ' + JSON.stringify({root:instance.preparation,entry:'a2ui_input',access:{input:'instance'},uses:1,limits:{calls:1,steps:4,concurrency:1,timeout:30000}}) + ', adding your action name. ' + a2uiReply + ' Do not call machine.instance.send yourself to simulate a click; wait for the user. Use machine.instance.state.read/machine.instance.state.write for retained instance data. Reading the catalog grants no other tools.'}
     : item);
   const offered = new Set(catalog.map(item => item.name));
-  let session, configuration, blocked = false, pending, opening = true, reconnectable = false;
+  const resume = input && typeof input === 'object' && input.resume && typeof input.resume.session === 'string' ? input.resume : undefined;
+  let session = resume?.session, configuration = resume?.configuration, blocked = false, pending, opening = true, reconnectable = false;
   // Public invocation can carry its first request in the accepted arguments.
   // Ordinary chat opening has no input and waits for its first Port message.
   const imported = input && typeof input === 'object' && input.type === 'conversation.open'
@@ -56,7 +57,7 @@ export default async function(input, tools, context) {
     if (message.content && typeof message.content === 'object' && (message.content.inputResponse || message.content.interactionResponse)) continue;
     if (blocked) continue;
     const change = message.content && typeof message.content === 'object' && message.content.type === 'conversation.configure';
-    const request = initial ? imported ? {operation: 'open', native: input.session} : {operation: 'inspect'} : change ? {operation: 'configure', session,
+    const request = initial ? imported ? {operation: 'open', native: input.session} : {operation: 'inspect', ...(session ? {session} : {}), ...(configuration ? {configuration} : {})} : change ? {operation: 'configure', session,
       revision: message.content.revision, id: message.content.id, value: message.content.value, ...(configuration ? {configuration} : {})}
       : {operation: 'prompt', content: message.content, ...(session ? {session} : {}), ...(configuration ? {configuration} : {})};
     if (request.operation === 'prompt') context.emit({type: 'conversation.commands', commands: []});

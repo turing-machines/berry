@@ -3,3 +3,31 @@ name: berry/higgsfield-api
 version: "1"
 component:
   module: ../api-component.ts#HiggsfieldAPIComponent
+  descriptor:
+    id: higgsfield-api
+    revision: "1"
+    dependencies: []
+    capabilities: []
+    credentials:
+      - path:
+          - secret
+        destination: model:{id}
+        environment:
+          - HF_CREDENTIALS
+    configuration:
+      type: object
+      properties:
+        secret:
+          type: string
+          description: Stored credential name. Authorize the destination model:<instance ID>. A selected credential is
+            authoritative; missing access never switches to another account.
+      additionalProperties: false
+      required:
+        - secret
+    presentation:
+      name: Higgsfield API
+      description: Official SDK access to a separately funded Higgsfield developer account. API credits are admitted
+        by Higgsfield, independently of website credits and Berry quota.
+      publisher: Berry
+      version: "1"
+      family: model-provider

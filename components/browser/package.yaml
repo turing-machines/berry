@@ -3,3 +3,45 @@ name: berry/playwright-browser
 version: "1"
 component:
   module: ./component.ts#PlaywrightBrowserComponent
+  descriptor:
+    id: browser
+    revision: "2"
+    presentation:
+      name: Berry Playwright Browser
+      description: Chromium browser automation and observation through Playwright.
+      publisher: Berry
+      version: "2"
+      family: browser
+    dependencies: []
+    capabilities:
+      - "{id}.navigate"
+      - "{id}.navigate_back"
+      - "{id}.snapshot"
+      - "{id}.click"
+      - "{id}.type"
+      - "{id}.press_key"
+      - "{id}.select_option"
+      - "{id}.file_upload"
+      - "{id}.tabs"
+      - "{id}.close"
+      - "{id}.handle_dialog"
+      - "{id}.take_screenshot"
+      - "{id}.console_messages"
+      - "{id}.network_requests"
+      - "{id}.network_request"
+    defaults:
+      headless: true
+    configuration:
+      type: object
+      description: Browser connection settings. Changes apply when the machine is reopened.
+      properties:
+        headless:
+          type: boolean
+          description: Run a local browser without a separate window.
+        executablePath:
+          type: string
+          description: Optional path to an installed Chromium executable.
+        cdpEndpoint:
+          type: string
+          description: Optional connection to an existing browser. That browser retains its own lifetime.
+      additionalProperties: false

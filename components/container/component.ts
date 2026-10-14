@@ -1,3 +1,4 @@
+import {componentDescriptor} from "../descriptor.ts"
 import {Component} from '../../machine/component.ts'
 import type {ComponentRecord} from '../../machine/components.ts'
 import type {ComponentHost} from '../host.ts'
@@ -8,8 +9,7 @@ import {ContainerServiceDriver} from './driver.ts'
 import {isObject} from '../../utils/object.ts'
 
 export class DockerContainerComponent extends Component<ComponentContribution> {
-  static readonly package = {secretUses: ['container'], id: 'container', revision: '1',
-    presentation: {name: 'Berry Docker Containers', description: 'Managed containers through the configured Docker daemon.', publisher: 'Berry', version: '1', family: 'container'}, dependencies: [], capabilities: []}
+  static readonly package = componentDescriptor(new URL("./package.yaml", import.meta.url))
   readonly #docker: DockerClient
   readonly #access: BindingContext | undefined
   readonly #secrets: SecretResolver | undefined

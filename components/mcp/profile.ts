@@ -3,7 +3,6 @@ import type {Json} from '../../machine/memory/value.ts'
 import {hasKeys, isObject} from '../../utils/object.ts'
 import type {SecretResolver} from '../../machine/secrets.ts'
 import {mcpConfiguration} from './configuration.ts'
-import {MCPConnections} from './connections.ts'
 import type {BindingContext} from '../contracts.ts'
 import type {Services} from '../../machine/services.ts'
 
@@ -35,10 +34,11 @@ export class MCPProfile implements ComponentProfile {
     return selected.transport === 'http' ? (selected.headers ?? []).flatMap(header => header.secret
       ? [{name: header.secret, destination: 'mcp:' + new URL(selected.url).href}] : []) : []
   }
-  bind(owner: Readonly<{component: string; id: string}>, value: Json, connections: Readonly<Record<string, Json>>, secrets: SecretResolver,
+  async bind(owner: Readonly<{component: string; id: string}>, value: Json, connections: Readonly<Record<string, Json>>, secrets: SecretResolver,
     ready: () => Promise<void>, access: BindingContext, _configuration?: Json, service?: () => Promise<{services: Services; id: string}>) {
     const selected = configuration(value, connections)
     if (selected.transport === 'stdio' && !service) throw new Error('MCP stdio requires its declared component service')
+    const {MCPConnections} = await import('./connections.ts')
     const client = new MCPConnections({...owner, ready, ...(service ? {service} : {})}, {servers: [selected]}, undefined, secrets, fetch, access)
     const binding = client.scope(owner.component + '.' + owner.id, ['server'])
     if (!('tool' in binding)) throw new Error('MCP requires a Tool binding')

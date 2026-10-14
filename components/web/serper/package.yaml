@@ -3,3 +3,30 @@ name: berry/serper
 version: "1"
 component:
   module: ../search-component.ts#SerperComponent
+  descriptor:
+    credentials:
+      - path:
+          - secret
+        destination: search:{id}
+        environment:
+          - SERPER_API_KEY
+    id: serper
+    revision: "2"
+    dependencies: []
+    capabilities:
+      - "{id}.search"
+    presentation:
+      name: Serper Search
+      description: Google search results through the Serper API. Requires your Serper credential.
+      publisher: Berry
+      version: "1"
+      family: search
+    configuration:
+      type: object
+      properties:
+        secret:
+          type: string
+          description: Credential custody name. Authorize search:<instance ID>, for example search:serper. No other
+            search provider is selected when the credential is missing.
+      additionalProperties: false
+    defaults: {}

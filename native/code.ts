@@ -21,8 +21,11 @@ export class CodeRoutine {
     const conversation = source.conversation === true
     this.binding = Object.freeze({id, version, definition: source.definition,
       ...(source.port ? {port: source.port} : {}),
-      ...(conversation ? {resume: async (input: StepInput & {outcome: Outcome}): Promise<Json> => {
+      ...(conversation ? {sourceUpdates: 'fresh' as const, resume: async (input: StepInput & {outcome: Outcome}): Promise<Json> => {
         if (!input.memory) throw new Error('Code continuation requires retained Content')
+        // An explicitly reviewed fresh program receives no predecessor replay
+        // operands. Its previous calls and messages remain in Control/History.
+        if (input.state === null) return {implementation: 'code-conversation-v1', replay: null}
         const saved = this.#saved(input.state)
         // A missing result cannot be invented by continuation. Control owns
         // cancellation/reconciliation of the original calls before this point.

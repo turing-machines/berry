@@ -30,7 +30,7 @@ export type Home = Readonly<{agentId?: string; installation?: string; instanceId
 export type PendingInstallation = Readonly<{id: string; version: number; reason: string;
   agents: readonly Readonly<{id: string; name: string; title: string; description: string}>[]}>
 export type PendingAgent = PendingInstallation['agents'][number] & Readonly<{pending: true; available: false; installation: string; version: number; reason: string}>
-export type MachineInfo = Readonly<{machineId: string; generation: number; resettable: boolean;
+export type MachineInfo = Readonly<{machineId: string; generation: number; resettable: boolean; initializing?: true;
   revision?: number; entry?: string; home?: Home; agents: readonly Agent[]; pending?: readonly PendingInstallation[]; executionId?: string; resources?: readonly string[]}>
 export type MessageRecord = Omit<PortRecord, 'content'> & Readonly<{at: number; content: Json}>
 export type OutputSource = Readonly<{executionId: string; recordId: string}>
@@ -52,7 +52,7 @@ export type BundleInspection = Readonly<{root: string; package: PackageDefinitio
   exports?: readonly string[]; requirements?: CompositionRequirements['requirements']}>
 export type UnresolvedCall = Readonly<{executionId: string; call: Call; inFlight: boolean}>
 export type ConversationUpdate = UpdateReview & Readonly<{instanceId: string; executionId: string; preparation: string;
-  target: Target; permissions: readonly string[]; origin: Json}>
+  target: Target; permissions: readonly string[]; origin: Json; resetState?: true; input?: Json}>
 
 export const {immutable, parse} = jsonCodec()
 export type Reader<T> = (value: unknown) => T
@@ -97,7 +97,8 @@ function agent(value: unknown): boolean {
 export function readMachineInfo(value: unknown): MachineInfo {
   const item = record(value, 'machine observation')
   if (!id(item.machineId) || !integer(item.generation) || typeof item.resettable !== 'boolean'
-    || !optional(item.revision, integer) || !optional(item.entry, id) || !optional(item.executionId, id)) throw new Error('Invalid machine lifecycle')
+    || !optional(item.revision, integer) || !optional(item.entry, id) || !optional(item.executionId, id)
+    || !optional(item.initializing, value => value === true)) throw new Error('Invalid machine lifecycle')
   if (!Array.isArray(item.agents) || item.agents.length > 16384 || !item.agents.every(agent)
     || new Set(item.agents.map(value => value.id)).size !== item.agents.length) throw new Error('Invalid agent listing')
   if (item.pending !== undefined) {

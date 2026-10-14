@@ -3,3 +3,35 @@ name: berry/gemini-media
 version: "2"
 component:
   module: ./component.ts#GeminiMediaComponent
+  descriptor:
+    id: gemini-media
+    revision: "2"
+    dependencies: []
+    capabilities:
+      - "{id}.image"
+      - "{id}.clip"
+      - "{id}.music"
+      - "{id}.collect"
+    credentials:
+      - path:
+          - secret
+        destination: model:{id}
+        environment:
+          - GEMINI_API_KEY
+          - GOOGLE_API_KEY
+    configuration:
+      type: object
+      properties:
+        secret:
+          type: string
+          description: Stored credential name. Authorize the destination model:<instance ID>. A selected credential is
+            authoritative; missing access never switches to another account.
+      additionalProperties: false
+      required:
+        - secret
+    presentation:
+      name: Gemini Media
+      description: Finite image, video and music generation with original job recovery and shared Usage accounting.
+      publisher: Berry
+      version: "2"
+      family: model-provider

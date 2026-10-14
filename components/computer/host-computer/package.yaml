@@ -3,3 +3,46 @@ name: berry/host-computer
 version: "2"
 component:
   module: ../host-component.ts#HostComputerComponent
+  descriptor:
+    id: host-computer
+    revision: "2"
+    dependencies: []
+    contracts:
+      - computer
+    capabilities: []
+    configuration:
+      type: object
+      properties:
+        endpoint:
+          type: object
+          properties:
+            kind:
+              enum:
+                - wsl
+                - windows
+            distribution:
+              type: string
+            principal:
+              type: string
+          required:
+            - kind
+            - principal
+          additionalProperties: false
+        workspace:
+          type: string
+        projectRoots:
+          type: array
+          maxItems: 32
+          items:
+            type: string
+          description: Additional native project directories approved in this host environment.
+      required:
+        - endpoint
+        - workspace
+      additionalProperties: false
+    presentation:
+      name: Host environment
+      description: Durable process access in an explicitly selected Windows or WSL environment.
+      publisher: Berry
+      version: "1"
+      family: computer

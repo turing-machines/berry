@@ -19,6 +19,7 @@
 !evals/lease.ts
 !evals/evidence.ts
 !evals/host/mode.ts
+!deploy/machine/compile-cache.mjs
 !vendor/berry-cloud-client-0.1.0.tgz
 **/.git
 **/.env*

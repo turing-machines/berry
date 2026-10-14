@@ -1,3 +1,4 @@
+import {componentDescriptor} from "../descriptor.ts"
 import {Component} from '../../machine/component.ts'
 import type {ComponentRecord} from '../../machine/components.ts'
 import type {ComponentHost} from '../host.ts'
@@ -8,9 +9,7 @@ import {resolve, relative, sep} from 'node:path'
 
 // The managed installation owns local custody. No host-global vault exists.
 export class BerryVaultComponent extends Component<ComponentContribution> {
-  static readonly package = {id: 'vault', revision: '1', dependencies: [], capabilities: [], contracts: ['secret-store-v1'],
-    presentation: {name: 'Berry Vault', description: 'Encrypted credential storage on this machine.', publisher: 'Berry', version: '1', family: 'secret-store'},
-    configuration: {type: 'object' as const, properties: {}, additionalProperties: false}, defaults: {}}
+  static readonly package = componentDescriptor(new URL("./package.yaml", import.meta.url))
   readonly #protection: ComponentHost['keyProtection']
   readonly #directory: string
   #vault: SecretVault | undefined

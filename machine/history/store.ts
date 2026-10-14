@@ -12,6 +12,7 @@ export type Commit = Readonly<{
 
 export type StoreBoundary = Readonly<{sequence: number; commit: string; hash: string}>
 export type ContentLocation = Readonly<{sequence: number; ref: string}>
+export type StoreRecord = Readonly<{sequence: number; record: string}>
 export const readBatchLimit = 32
 export function validateReadBatch(locations: readonly ContentLocation[]): void {
   if (!Array.isArray(locations) || locations.length < 1 || locations.length > readBatchLimit) throw new Error('Invalid content read batch')
@@ -36,6 +37,6 @@ export interface Store {
   // The sequence check and durable append are one transaction. An error may
   // mean the acknowledgement was lost; the caller must reopen before publishing.
   append(sequence: number, record: string): Promise<void>
-  reset(sequence: number, record: string): Promise<void>
+  reset(sequence: number, record: string, retained?: readonly StoreRecord[]): Promise<void>
   close(): Promise<void>
 }

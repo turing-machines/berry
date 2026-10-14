@@ -12,14 +12,14 @@ import {MachinePermissions} from '../machine/permissions.ts'
 import type { Target } from '../machine/control/call.ts'
 import { validateInput, validateValue } from '../machine/control/tool-definition.ts'
 import type { Machine } from '../machine/machine.ts'
-import {startupExecution} from '../machine/agents.ts'
+import {startupExecution, type Configuration as AgentConfiguration} from '../machine/agents.ts'
 import type { ModelCatalog } from '../machine/models/catalog.ts'
 import { compositionLoader } from './native.ts'
 import type { CompositionLoader } from '../machine/installations.ts'
 import type { CodeRuntime } from '../machine/code.ts'
 import { buildFile } from './build.ts'
 import { models, type ModelKeys } from './models.ts'
-import { compose } from './compose.ts'
+import {restoreMachine} from './compose.ts'
 import { Development, developmentNames, type BuildFiles } from './development.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
@@ -150,8 +150,12 @@ function applicationEntry(data: AssemblyDefinition): Assembly['entrySelection'] 
 
 // Machine-bound capabilities receive the actual owner before native binding or
 // installation recovery. No placeholder Tool can enter an accepted composition.
+// A restored callback accepts ownership of that Machine before activation ends.
+// Its Host must close the Machine on later failure; initialization cannot reclaim
+// the published owner's History behind its shutdown/finalization boundary.
 export async function openAssembly(path: string | Store, bytes: Uint8Array, installed: readonly Binding[] | MachineComponents, keys: ModelKeys, send: typeof fetch, runtime?: CodeRuntime,
-  environment: ReadonlyMap<string, string> = new Map(), files?: BuildFiles, budgetUSD?: string, log = Logger.silent()) {
+  environment: ReadonlyMap<string, string> = new Map(), files?: BuildFiles, budgetUSD?: string, log = Logger.silent(),
+  restored?: (machine: Machine, configuration: AgentConfiguration) => void | Promise<void>) {
   bytes = new Uint8Array(bytes)
   const lifecycle = log.scope('assembly')
   let content = readAssembly(bytes), { data } = content
@@ -160,7 +164,7 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
   if ('bind' in installed) installed.validate?.(data.capabilities,
     data.entry === null || applicationEntry(data) ? undefined : data.entry)
   let assembly!: Assembly
-  const bind = async (machine: Machine) => {
+  const bind = async (machine: Machine, expose: boolean, handoff: () => void) => {
     const started = lifecycle.time()
     if (managed) {
       // Refuse a revoked host execution before component setup or credential
@@ -193,7 +197,20 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
     const configured: ConfiguredExecutions = {version: address({entry: data.entry, permissions: data.permissions}),
       entries: () => assembly?.entrySelection === undefined && assembly?.entry ? [{name: data.entry!, ...assembly.entry}] : []}
     const resourcesStarted = lifecycle.time()
-    const suppliedBindings = 'bind' in installed ? await installed.bind(machine, data.permissions, configured, configurationOf(content)) : installed
+    let published = false
+    const publish = async () => {
+      if (published) return
+      published = true
+      const selection = applicationEntry(data)
+      if (expose && restored) {
+        await restored(machine, {limits: data.limits, ...(data.startup ? {startup: true} : {}),
+          ...(selection ? {entrySelection: selection} : data.entry ? {entry: {target: data.entry, permissions: data.permissions}} : {})})
+        handoff()
+      }
+      lifecycle.emit('info', 'assembly.readable', {machineId: machine.id, outcome: 'completed', durationMs: lifecycle.elapsed(started)})
+    }
+    const suppliedBindings = 'bind' in installed ? await installed.bind(machine, data.permissions, configured, configurationOf(content), publish) : installed
+    await publish()
     lifecycle.emit('info', 'assembly.resources', {machineId: machine.id, outcome: 'completed', durationMs: lifecycle.elapsed(resourcesStarted), count: suppliedBindings.length})
     const ceiling = 'bind' in installed ? await installed.permissions?.(machine) ?? data.permissions : data.permissions
     const unavailable = 'bind' in installed ? installed.unavailable?.(machine) ?? [] : []
@@ -226,32 +243,40 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
     if (!assembly.load.inspect) throw new Error('Composition inspection is unavailable')
     return assembly.load.inspect(...args)
   }
-  const options = {load, log}
+  const options = {log}
   // Factories only assemble bindings. Validate their actual contracts using an
   // in-memory Machine before opening user storage; then bind the real owner.
   const release = (machine: Machine) => 'bind' in installed ? installed.release?.(machine) : undefined
-  const open = async (storage: string | Store) => {
+  let handedOff = false
+  const open = async (storage: string | Store, expose = false) => {
     let owner: Machine | undefined
-    try {return await compose(storage, machine => {owner = machine; return bind(machine)}, async (history, state) => {
-      const started = lifecycle.time()
-      // Select the retained declaration before constructing Control. Loading it
-      // only in bind would already have admitted a newer distribution's capacity.
-      if (managed) {
-        const source = await state.get('machine.configuration', 'source')
-        if (source.version) {
-          if (!isReference(source.value)) throw new Error('Invalid retained machine configuration source')
-          if (source.value.$ref !== content.root) {
-            bytes = await history.export(source.value.$ref)
-            content = readAssembly(bytes)
-            data = content.data
+    try {
+      const restored = await restoreMachine(storage, async (history, state) => {
+        const started = lifecycle.time()
+        // Select the retained declaration before constructing Control. Loading it
+        // only in bind would already have admitted a newer distribution's capacity.
+        if (managed) {
+          const source = await state.get('machine.configuration', 'source')
+          if (source.version) {
+            if (!isReference(source.value)) throw new Error('Invalid retained machine configuration source')
+            if (source.value.$ref !== content.root) {
+              bytes = await history.export(source.value.$ref)
+              content = readAssembly(bytes)
+              data = content.data
+            }
           }
         }
-      }
-      lifecycle.emit('info', 'assembly.source', {machineId: history.machineId, outcome: 'completed', durationMs: lifecycle.elapsed(started), bytes: bytes.byteLength})
-      return data.limits.concurrency
-    }, options)}
+        lifecycle.emit('info', 'assembly.source', {machineId: history.machineId, outcome: 'completed', durationMs: lifecycle.elapsed(started), bytes: bytes.byteLength})
+        return data.limits.concurrency
+      }, options)
+      owner = restored.machine
+      await restored.bind(await bind(owner, expose, () => {handedOff = true}), load)
+      return owner
+    }
     catch (error) {
-      if (owner) try {await release(owner)} catch (cleanup) {throw new AggregateError([error, cleanup], 'Assembly binding and cleanup failed')}
+      const failed = owner
+      if (failed && !handedOff) try {await failed.close(undefined, async () => {await release(failed)})}
+      catch (cleanup) {throw new AggregateError([error, cleanup], 'Assembly binding and cleanup failed')}
       throw error
     }
   }
@@ -259,7 +284,7 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
     const candidate = await open(new MemoryStore())
     try {await release(candidate)} finally {await candidate.close()}
   }
-  const machine = await open(path)
+  const machine = await open(path, true)
   try {
     const started = lifecycle.time()
     // A new account-backed installation waits for its initial model authority.
@@ -271,7 +296,8 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
     lifecycle.emit('info', 'assembly.initialized', {machineId: machine.id, outcome: 'completed', durationMs: lifecycle.elapsed(started), count: machine.selections.length})
     return { machine, assembly }
   } catch (error) {
-    try {await release(machine)} catch (cleanup) {throw new AggregateError([error, cleanup], 'Assembly initialization and cleanup failed')}
+    if (!handedOff) try {await machine.close(undefined, async () => {await release(machine)})}
+    catch (cleanup) {throw new AggregateError([error, cleanup], 'Assembly initialization and cleanup failed')}
     throw error
   }
 }

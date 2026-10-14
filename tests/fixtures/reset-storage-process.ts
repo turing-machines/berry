@@ -1,12 +1,12 @@
 import fs from 'node:fs'
 import {syncBuiltinESMExports} from 'node:module'
 import {SqliteStore} from '../../adapters/stores/sqlite.ts'
-import {encode} from '../../machine/memory/value.ts'
-import {createRecord} from '../../machine/history/record.ts'
+import {address,encode} from '../../machine/memory/value.ts'
+import {createRecord,packedRecord,readRecord} from '../../machine/history/record.ts'
 import {reference} from '../../machine/memory/reference.ts'
 import type {Commit} from '../../machine/history/store.ts'
 
-const [mode,path]=process.argv.slice(2)
+const [mode,path,prepared]=process.argv.slice(2)
 if(!path)throw Error('Missing isolated storage path')
 const store=new SqliteStore(path)
 const previous=store.boundaries().at(-1)!
@@ -33,5 +33,15 @@ fs.renameSync=(...args:Parameters<typeof fs.renameSync>)=>{
  if(mode==='after-publish'&&args[0]===path+'.reset-new')pause()
 }
 syncBuiltinESMExports()
-store.reset(sequence,encode(createRecord(commit,{},()=>false)))
+const records=prepared?JSON.parse(fs.readFileSync(prepared,'utf8')):undefined
+const origin=encode(createRecord(commit,{},()=>false))
+// The controller prepared retained State before this process's accepted WAL
+// write. Rebase only the fixture's fresh generation identities onto that head;
+// retain exactly its original State events, logical values and shared pages.
+const retained=records?.slice(1).map((item:{record:string},index:number)=>{
+ if(index)throw Error('Fixture expects one retained State admission')
+ const record=readRecord(item.record)
+ return {sequence:sequence+1,record:encode(packedRecord({...record.commit,sequence:sequence+1,previous:reference(address(commit))},record.values,record.blocks))}
+})
+store.reset(sequence,origin,retained)
 store.close()

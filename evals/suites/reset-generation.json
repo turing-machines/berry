@@ -1,0 +1,42 @@
+{
+  "description": "Atomic generation replacement retains selected shared pages and initial State together, with exact crash recovery, direct local preparation loading and a 100-message controlled conversation. Packaged Windows Reset and retained UI inputs use the same final artifact.",
+  "tests": [
+    "machine/history/history.test.ts",
+    "machine/memory/bundle.test.ts",
+    "machine/memory/document.test.ts",
+    "tests/storage.test.ts",
+    "tests/history-erasure-ownership.test.ts",
+    "tests/state.test.ts",
+    "tests/state-batch.test.ts",
+    "tests/state-ownership.test.ts",
+    "tests/control.test.ts",
+    "tests/control-dispatch-lifetime.test.ts",
+    "tests/installations.test.ts",
+    "tests/content-loading.test.ts",
+    "tests/content-document-retention.test.ts",
+    "tests/opening-ownership.test.ts",
+    "tests/assembly.test.ts",
+    "tests/component-acquisition.test.ts",
+    "tests/component-contracts.test.ts",
+    "tests/component-attachment-lifetime.test.ts",
+    "tests/component-rejection-lifetime.test.ts",
+    "tests/components.test.ts",
+    "tests/component-installations.test.ts",
+    "tests/component-process-dependencies.test.ts",
+    "tests/service-shutdown.test.ts",
+    "tests/reset.test.ts",
+    "tests/reset-storage.test.ts",
+    "tests/reset-configuration.test.ts",
+    "tests/retained-files.test.ts",
+    "tests/callable-presentation.test.ts",
+    "tests/conversation-access.test.ts",
+    "tests/ui-catalog-actions.test.ts",
+    "tests/ports.test.ts"
+  ],
+  "cases": [
+    {"scenario": "evals/scenarios/reset-lifecycle.ts"},
+    {"scenario": "evals/scenarios/reset-services.ts"},
+    {"scenario": "evals/scenarios/conversation-state-reset.ts"},
+    {"scenario": "evals/scenarios/gen-ui-actions.ts"}
+  ]
+}

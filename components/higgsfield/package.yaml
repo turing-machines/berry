@@ -3,3 +3,49 @@ name: berry/higgsfield
 version: "2"
 component:
   module: ./component.ts#HiggsfieldComponent
+  descriptor:
+    id: higgsfield
+    revision: "2"
+    dependencies: []
+    capabilities:
+      - "{id}.mcp"
+    credentials:
+      - path:
+          - authorization
+        destination: oauth:mcp:{id}
+        managed: true
+    configuration:
+      type: object
+      properties:
+        authentication:
+          type: string
+          enum:
+            - browser
+            - cli
+          description: "browser: sign in through Berry (default). cli: import official CLI credentials in Higgsfield
+            account. Use a distinct credential name when changing methods or accounts."
+        authorization:
+          type: string
+          description: Name for the managed OAuth credential in Berry Secrets. Connect your Higgsfield website account
+            in Resource connections.
+        tools:
+          type: array
+          maxItems: 128
+          items:
+            type: string
+          description: Provider tools eligible for an explicitly granted agent connection. [] permits discovery only;
+            ["*"] permits all provider tools. Login itself grants no agent access.
+      required:
+        - authorization
+        - tools
+      additionalProperties: false
+    defaults:
+      authorization: higgsfield-website
+      tools: []
+    presentation:
+      name: Higgsfield
+      description: Use your Higgsfield account through browser OAuth or imported CLI credentials, bounded Tool
+        discovery and existing account credits.
+      publisher: Berry
+      version: "2"
+      family: integration

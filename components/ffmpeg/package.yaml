@@ -3,3 +3,38 @@ name: berry/ffmpeg
 version: "1"
 component:
   module: ./component.ts#FFmpegComponent
+  descriptor:
+    id: ffmpeg
+    revision: "2"
+    dependencies:
+      - computer
+    capabilities:
+      - "{id}.probe"
+      - "{id}.render"
+      - "{id}.sample"
+    configuration:
+      type: object
+      properties:
+        ffmpeg:
+          type: string
+        ffprobe:
+          type: string
+        processTimeoutMs:
+          type: integer
+          minimum: 1000
+          maximum: 3600000
+        outputBytes:
+          type: integer
+          minimum: 1048576
+          maximum: 8589934592
+      required:
+        - ffmpeg
+        - ffprobe
+      additionalProperties: false
+    presentation:
+      name: FFmpeg
+      description: Inspect retained media, sample visual frames and render finite edits through Computer in the
+        local workspace. No cloud credentials.
+      publisher: Berry
+      version: "2"
+      family: tools

@@ -73,7 +73,7 @@ export async function permissionConversation(subject: PermissionSubject, credent
       contextTool({atCall: machine.queries.atCall.bind(machine.queries), value: machine.value.bind(machine), describeState: machine.describeState.bind(machine)}),
       machineTool(machine, {host: {platform: process.platform, architecture: process.arch, mode: 'local'}, environment: new Map(),
         components: async () => [{id: 'higgsfield', version: 1, selection: {package: HiggsfieldComponent.package,
-          enabled: true, dependencies: {}, configuration: HiggsfieldComponent.package.defaults}}],
+          enabled: true, dependencies: {}, configuration: HiggsfieldComponent.package.defaults ?? {}}}],
         harnesses: async () => undefined, now: () => clock.now(),
         observations: () => [{id: 'higgsfield', revision: HiggsfieldComponent.package.revision, appliedVersion: 1, status: 'ready', capabilities: ['higgsfield.mcp'],
           details: [{status: 'observed', value: {connections: [{id: 'higgsfield', authorization: {status: 'ready'}, transport: {status: 'configured', probed: false}}]}}]}]}),

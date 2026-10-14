@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import fs, { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, symlinkSync, rmSync, statSync, utimesSync } from 'node:fs'
+import fs, { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, symlinkSync, rmSync, statSync, utimesSync, linkSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -15,6 +15,26 @@ test('whole-artifact inspection refuses foreign filesystem traversal before read
   syncBuiltinESMExports()
   try {assert.throws(() => inspectDesktop('foreign'), /native filesystem/)}
   finally {t.mock.restoreAll(); syncBuiltinESMExports()}
+})
+
+test('linked isolated installations retain both immutable cache artifacts through replacement and tampering refusal', t => {
+  const root = mkdtempSync(join(tmpdir(), 'berry-linked-desktop-'))
+  t.after(() => rmSync(root, {recursive: true, force: true}))
+  const first = join(root, 'first'), second = join(root, 'second'), target = join(root, 'installation')
+  for (const [source, text] of [[first, 'original'], [second, 'candidate']]) {
+    mkdirSync(join(source!, 'resources'), {recursive: true})
+    writeFileSync(join(source!, 'Berry.exe'), text!); writeFileSync(join(source!, 'resources/app.asar'), text!)
+    writeDesktopManifest(source!)
+  }
+  deployDesktop(first, target, false, undefined, linkSync)
+  assert.equal(statSync(join(first, 'Berry.exe')).ino, statSync(join(target, 'Berry.exe')).ino)
+  deployDesktop(second, target, false, undefined, linkSync)
+  assert.equal(readFileSync(join(first, 'Berry.exe'), 'utf8'), 'original')
+  assert.equal(readFileSync(join(second, 'Berry.exe'), 'utf8'), 'candidate')
+  assert.equal(readFileSync(join(target, 'Berry.exe'), 'utf8'), 'candidate')
+  writeFileSync(join(first, 'Berry.exe'), 'damaged cache')
+  assert.throws(() => deployDesktop(first, target, false, undefined, linkSync), /hash mismatch/)
+  assert.equal(readFileSync(join(target, 'Berry.exe'), 'utf8'), 'candidate')
 })
 
 test('retained native inputs verify only requested bytes and reject tampering or substituted links', t => {
@@ -226,6 +246,33 @@ test('cancelling desktop startup while credentials load cannot spawn a later bac
   await machine.stop()
   release({ openrouter: 'unused' })
   await assert.rejects(start, /cancelled/)
+})
+
+test('background backend preparation preserves a readable desktop connection', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-desktop-readiness-'))
+  const runtime = join(directory, 'runtime'), profile = join(directory, 'profile')
+  const bin = join(runtime, 'node', ...(process.platform === 'win32' ? [] : ['bin']))
+  mkdirSync(join(runtime, 'host/composition'), {recursive: true})
+  mkdirSync(join(bin, '..'), {recursive: true})
+  symlinkSync(join(process.execPath, '..'), bin, process.platform === 'win32' ? 'junction' : 'dir')
+  writeFileSync(join(runtime, 'host/composition/desktop-host.ts'), `
+    process.on('message', message => {
+      if (message.type === 'stop') return process.disconnect()
+      if (message.type !== 'boot') return
+      process.send({type:'ready',connection:{url:'http://127.0.0.1:1',token:'x'.repeat(32),machineId:'fixture',pid:process.pid}})
+      setImmediate(() => process.send({type:'progress',phase:'services',background:true}))
+    })
+  `)
+  const {DesktopMachine} = await import(new URL('../clients/desktop/machine.mjs', import.meta.url).href)
+  const prepared = Promise.withResolvers<void>()
+  const machine = new DesktopMachine({directory: profile, runtime, origin: 'http://127.0.0.1:1', environment: {},
+    credentials: async () => ({}), changed: () => {if (machine.startup.phase === 'services') prepared.resolve()}})
+  t.after(async () => {await machine.stop(); rmSync(directory, {recursive: true, force: true})})
+  const connection = await machine.ensure()
+  await prepared.promise
+  assert.equal(machine.status, 'Running')
+  assert.equal(machine.owns(connection, 'fixture'), true)
+  assert.deepEqual(await machine.ensure(), connection)
 })
 
 test('a desktop backend failure retains bounded diagnostics with credentials redacted', async t => {

@@ -3,3 +3,29 @@ name: berry/openrouter
 version: "2"
 component:
   module: ./component.ts#OpenRouterComponent
+  descriptor:
+    credentials:
+      - path:
+          - secret
+        destination: model:{id}
+        environment:
+          - OPENROUTER_API_KEY
+    id: openrouter
+    revision: "2"
+    presentation:
+      name: OpenRouter Models
+      description: OpenRouter generation and classification connections across model vendors.
+      publisher: Berry
+      version: "2"
+      family: model-provider
+    dependencies: []
+    capabilities: []
+    configuration:
+      type: object
+      properties:
+        secret:
+          type: string
+          description: Stored credential name. Authorize the destination model:<instance ID>. A selected credential is
+            authoritative; missing access never switches to another account.
+      additionalProperties: false
+    defaults: {}

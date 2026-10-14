@@ -3,3 +3,46 @@ name: berry/resend
 version: "3"
 component:
   module: ./resend-component.ts#ResendComponent
+  descriptor:
+    credentials:
+      - path:
+          - "*"
+          - secret
+        destination: mail:https://api.resend.com
+    id: mail
+    revision: "4"
+    presentation:
+      name: Berry Resend Mail
+      description: Use your own Resend credential to send mail. Receive through an explicitly selected Resend
+        webhook event source.
+      publisher: Berry
+      version: "4"
+      family: mail
+    dependencies: []
+    capabilities:
+      - "{id}.exchange"
+    defaults: []
+    configuration:
+      type: array
+      description: Configured mailboxes. Secret names refer to credential custody; never enter credential values here.
+      maxItems: 16
+      items:
+        type: object
+        properties:
+          id:
+            type: string
+          address:
+            type: string
+          secret:
+            type: string
+            description: Credential custody name authorized for mail:https://api.resend.com.
+          webhook:
+            type: string
+            description: Optional existing Resend webhook UUID subscribed to email.received. Receiving reads its
+              authenticated event history and requires API access to those events. Omit for sending only.
+              Berry does not create, replay or change the webhook.
+        required:
+          - id
+          - address
+          - secret
+        additionalProperties: false

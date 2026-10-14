@@ -1,3 +1,4 @@
+import {componentDescriptor} from "../descriptor.ts"
 import {Component} from '../../machine/component.ts'
 import type {ComponentPackage, ComponentRecord} from '../../machine/components.ts'
 import {validateValue} from '../../machine/control/tool-definition.ts'
@@ -88,30 +89,7 @@ export class WebRTCAudioResource extends RealtimeAudioResource {
 }
 
 export class WebRTCAudioComponent extends Component<ComponentContribution> {
-  static readonly package: ComponentPackage = {id: 'webrtc-audio', revision: '10', dependencies: [], capabilities: ['{id}.open_audio'],
-    credentials: [{path: ['iceServers', '*', 'secret'], destination: 'webrtc:{id}'},
-      {path: ['iceServers', '*', 'issuer'], destination: 'webrtc-issuer:{id}'},
-      {path: ['client', 'iceServers', '*', 'secret'], destination: 'webrtc-client:{id}'}],
-    presentation: {name: 'Berry WebRTC Audio', description: 'Bounded duplex Opus transport with task-scoped audio attachments and machine-authorized signaling.',
-      publisher: 'Berry', version: '6', family: 'audio'},
-    defaults: {iceServers: [], relay: false, maxSeconds: 300, maxConnections: 4},
-    configuration: {type: 'object', properties: {
-      iceServers: {type: 'array', maxItems: 8, items: {type: 'object', properties: {
-        url: {type: 'string', description: 'Explicit stun:, turn: or turns: endpoint; no embedded credentials.'},
-        username: {type: 'string'}, secret: {type: 'string', description: 'Credential custody name for this installation\'s TURN password.'},
-        issuer: {type: 'string', description: 'TURN REST issuer custody reference, separately authorized for webrtc-issuer. Derives a new native credential for each bounded opening; excludes username and secret.'},
-      }, required: ['url'], additionalProperties: false}}, relay: {type: 'boolean'},
-      maxSeconds: {type: 'integer', minimum: 1, maximum: 3600}, maxConnections: {type: 'integer', minimum: 1, maximum: 8},
-      taskMaxSeconds: {type: 'integer', minimum: 1, maximum: 1860, description: 'Explicit task-scoped wall-time ceiling. Omission retains the original 300-second Tool contract.'},
-      managedRelay: {type: 'object', description: 'Use the signed-in Berry account\'s included relay. Empty revision selects its sole funded policy at component activation; that exact policy and account become part of the Resource identity.',
-        properties: {serviceRevision: {type: 'string'}}, required: ['serviceRevision'], additionalProperties: false},
-      client: {type: 'object', description: 'Optional browser ICE profile. TURN uses coturn TURN REST credentials derived after one admitted peer claim; the issuer secret stays in custody.',
-        properties: {iceServers: {type: 'array', minItems: 1, maxItems: 8, items: {type: 'object', properties: {
-          url: {type: 'string'}, secret: {type: 'string', description: 'TURN REST authorization secret custody reference; requires the separate webrtc-client destination grant.'},
-        }, required: ['url'], additionalProperties: false}}, relay: {type: 'boolean'},
-        ttlSeconds: {type: 'integer', minimum: 30, maximum: 1890, description: 'Maximum derived credential validity, including up to 30 seconds of clock-skew margin. No automatic renewal.'}},
-        required: ['iceServers', 'relay', 'ttlSeconds'], additionalProperties: false},
-    }, required: ['iceServers', 'relay', 'maxSeconds', 'maxConnections'], additionalProperties: false}}
+  static readonly package: ComponentPackage = componentDescriptor(new URL("./package.yaml", import.meta.url))
   readonly #host: ComponentHost
   readonly #settings: Configuration
   readonly #activationStop = new AbortController()

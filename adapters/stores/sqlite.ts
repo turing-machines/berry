@@ -4,7 +4,7 @@ import {unlink} from 'node:fs/promises'
 import {dirname} from 'node:path'
 import { reference } from '../../machine/memory/memory.ts'
 import {address, encode, parse} from '../../machine/memory/value.ts'
-import {validateReadBatch, type StoreBoundary, type ContentLocation} from '../../machine/history/store.ts'
+import {validateReadBatch, type StoreBoundary, type ContentLocation, type StoreRecord} from '../../machine/history/store.ts'
 import {hasKeys} from '../../utils/object.ts'
 import {readRecord} from '../../machine/history/record.ts'
 
@@ -135,26 +135,33 @@ export class SqliteStore {
     return records
   }
 
-  reset(sequence: number, record: string): void {
+  reset(sequence: number, record: string, retained: readonly StoreRecord[] = []): void {
     this.#writable()
     const head = this.#db.prepare("SELECT sequence, record ->> '$.hash' AS hash FROM commits ORDER BY sequence DESC LIMIT 1").get()
     if (!head || Number(head['sequence']) + 1 !== sequence || typeof head['hash'] !== 'string') throw new Error('Stale store sequence')
     reference(head['hash'])
     const staged = this.#path + '.reset-new'
-    // The replacement contains only its fresh origin. Restored configuration
-    // follows through ordinary History commits after publication.
+    // Publish the fresh origin and retained configuration as one replacement.
+    // A crash can expose either complete generation, never an empty intermediate.
     if (existsSync(staged)) unlinkSync(staged)
     closeSync(openSync(staged, 'wx', 0o600))
     const fresh = new DatabaseSync(staged, {allowExtension: false})
     try {
       fresh.exec('PRAGMA synchronous=EXTRA; BEGIN EXCLUSIVE; ' + schema)
       insert(fresh, sequence, record)
+      for (const [index, item] of retained.entries()) {
+        if (item.sequence !== sequence + index + 1) throw new Error('Invalid replacement sequence')
+        insert(fresh, item.sequence, item.record)
+      }
       fresh.exec('COMMIT')
     } finally {fresh.close()}
     // Generation publication moves one complete database, never a database
     // separated from accepted WAL frames. Keep the lifetime guard throughout.
     this.#journal('DELETE')
-    writeFileSync(this.#path + '.reset', JSON.stringify({sequence, previous: head['hash'], record}), {flag: 'wx', mode: 0o600, flush: true})
+    const last = retained.at(-1) ?? {sequence, record}
+    const pages = new Set([record, ...retained.map(item => item.record)].flatMap(text => Object.keys(readRecord(text).blocks)))
+    writeFileSync(this.#path + '.reset', JSON.stringify({sequence, previous: head['hash'], record, last: last.sequence,
+      head: address(metadata(last.record)), count: retained.length + 1, blocks: pages.size}), {flag: 'wx', mode: 0o600, flush: true})
     this.#syncDirectory()
     this.#readValue = undefined
     this.#db.close()
@@ -182,11 +189,14 @@ export class SqliteStore {
     const intent = this.#path + '.reset', staged = this.#path + '.reset-new'
     const info = lstatSync(intent)
     if (!info.isFile() || info.isSymbolicLink() || info.size > 65536) throw new Error('Invalid history replacement intent')
-    const value = JSON.parse(readFileSync(intent, 'utf8')) as {sequence: number; previous: string; record: string}
-    if (!value || !hasKeys(value, ['previous', 'record', 'sequence'])
-      || !Number.isSafeInteger(value.sequence) || value.sequence < 1 || typeof value.record !== 'string')
+    const value = JSON.parse(readFileSync(intent, 'utf8')) as {sequence: number; previous: string; record: string; last: number; head: string; count: number; blocks: number}
+    if (!value || !hasKeys(value, ['previous', 'record', 'sequence', 'last', 'head', 'count', 'blocks'])
+      || !Number.isSafeInteger(value.sequence) || value.sequence < 1 || typeof value.record !== 'string'
+      || !Number.isSafeInteger(value.last) || value.last < value.sequence || value.count !== value.last - value.sequence + 1
+      || !Number.isSafeInteger(value.blocks) || value.blocks < 0)
       throw new Error('Invalid history replacement intent')
     reference(value.previous)
+    reference(value.head)
     let origin: ReturnType<typeof readRecord>
     try {origin = readRecord(value.record)} catch {throw new Error('Invalid replacement origin')}
     if (!origin.commit
@@ -208,9 +218,11 @@ export class SqliteStore {
         if (db.prepare('PRAGMA application_id').get()!['application_id'] !== applicationId
           || db.prepare('PRAGMA user_version').get()!['user_version'] !== 2) throw new Error('Not a supported Berry history database')
         const row = db.prepare("SELECT sequence, record, record ->> '$.hash' AS hash, record ->> '$.commit.machineId' AS machine FROM commits ORDER BY sequence DESC LIMIT 1").get()
-        if (!row || (replacement ? row['sequence'] !== value.sequence || row['record'] !== metadata(value.record)
-          || db.prepare('SELECT COUNT(*) AS n FROM commits').get()!['n'] !== 1
-          || db.prepare('SELECT COUNT(*) AS n FROM blocks').get()!['n'] !== 0 : Number(row['sequence']) + 1 !== value.sequence
+        const first = replacement ? db.prepare('SELECT record FROM commits ORDER BY sequence LIMIT 1').get() : undefined
+        if (!row || (replacement ? row['sequence'] !== value.last || address(String(row['record'])) !== value.head
+          || first?.['record'] !== metadata(value.record)
+          || db.prepare('SELECT COUNT(*) AS n FROM commits').get()!['n'] !== value.count
+          || db.prepare('SELECT COUNT(*) AS n FROM blocks').get()!['n'] !== value.blocks : Number(row['sequence']) + 1 !== value.sequence
           || row['hash'] !== value.previous || row['machine'] !== origin.commit.machineId))
           throw new Error('History replacement boundary changed')
       } finally {db.close()}

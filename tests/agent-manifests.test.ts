@@ -240,7 +240,7 @@ test('receiving machines validate public entries before accepting a package prep
 
 test('machine startup selects one package without a separate agent ID', async t => {
   const root = mkdtempSync(join(tmpdir(), 'berry-agent-startup-')), runtime = new JavaScript()
-  t.after(async () => {await runtime.close(); rmSync(root, {recursive: true, force: true})})
+
   writeFileSync(join(root, 'package.yaml'), stringify({kind: 'agent', name: 'test/desk', version: '1', ...declarations.writer!}))
   writeFileSync(join(root, 'worker.md'), '---\nname: flow\ndescription: Return a startup result.\nlanguage: javascript\n---\nexport default () => "started"')
   const path = join(root, 'machine.yaml')
@@ -264,7 +264,7 @@ test('machine startup selects one package without a separate agent ID', async t 
 test('Home keeps its accepted startup across code updates, removal and reopening without borrowing a shared callable', async t => {
   const root = mkdtempSync(join(tmpdir(), 'berry-home-update-')), runtime = new JavaScript()
   const store = join(root, 'machine.sqlite')
-  t.after(async () => {await runtime.close(); rmSync(root, {recursive: true, force: true})})
+
   const manifest = join(root, 'package.yaml'), path = join(root, 'machine.yaml'), source = join(root, 'worker.md')
   writeFileSync(manifest, stringify({kind: 'agent', name: 'test/desk', version: '1', ...declarations.writer!}))
   writeFileSync(source, '---\nname: flow\ndescription: Return a retained result.\nlanguage: javascript\n---\nexport default () => "original"')
@@ -272,7 +272,7 @@ test('Home keeps its accepted startup across code updates, removal and reopening
   const network: typeof fetch = async () => {throw new Error('Home must not use the network')}
   const bytes = await buildAssembly(path)
   let opened = await openAssembly(store, bytes, [], {}, network, runtime)
-  t.after(() => opened.machine.close())
+  t.after(async () => {await opened.machine.close(); await runtime.close(); rmSync(root, {recursive: true, force: true})})
   const initial = (await startAssembly(opened.machine, opened.assembly, Date.now()))!
   assert.deepEqual(await opened.machine.run(initial), {status: 'completed', content: 'original'})
   const original = opened.machine.inspect(initial)

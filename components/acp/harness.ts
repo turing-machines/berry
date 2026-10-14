@@ -1,3 +1,4 @@
+import {componentDescriptor} from "../descriptor.ts"
 import {realpath} from 'node:fs/promises'
 import {dirname} from 'node:path'
 import {Component, type ComponentContext} from '../../machine/component.ts'
@@ -42,9 +43,7 @@ function configuration(input: Json): HarnessConfiguration {
 }
 
 export class HarnessComponent extends Component<ComponentContribution> {
-  static readonly package: ComponentPackage = {id: 'harness', revision: '10', dependencies: ['computer'], capabilities: ['{id}.prompt', '{id}.session', '{id}.sessions', '{id}.history'],
-    presentation: {name: 'Installed harness', description: 'Use an existing agent in its original host environment and native account.',
-      publisher: 'Berry', version: '1', family: 'harness'}, configuration: harnessConfiguration}
+  static readonly package: ComponentPackage = componentDescriptor(new URL("./harness/package.yaml", import.meta.url))
   readonly #host: ComponentHost
   readonly #sessions: boolean
   readonly #history: boolean
@@ -110,9 +109,5 @@ export class HarnessV9 extends HarnessComponent {
 }
 
 export class HarnessV8 extends HarnessComponent {
-  static override readonly package: ComponentPackage = {...HarnessComponent.package, revision: '8',
-    capabilities: ['{id}.prompt', '{id}.session', '{id}.interact', '{id}.connect', '{id}.operate', '{id}.delegate', '{id}.converse'],
-    configuration: {type: harnessConfiguration.type!, oneOf: harnessConfiguration.oneOf!,
-      properties: Object.fromEntries(Object.entries(harnessConfiguration.properties!).filter(([name]) => name !== 'session')),
-      required: harnessConfiguration.required!.filter(name => name !== 'session')}}
+  static override readonly package: ComponentPackage = componentDescriptor(new URL("./harness/v1/package.yaml", import.meta.url))
 }

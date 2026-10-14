@@ -81,8 +81,3 @@ export const mcpConfigurationSchema: Schema = {type: 'object', properties: {
 }, required: ['id', 'transport', 'tools'], additionalProperties: false,
 description: 'Exact MCP server configuration. Use secret handles for credentials, never literal values in command, args, URL, environment or headers. stdio environment secrets require the process destination; HTTP header secrets require mcp:<canonical URL>.'}
 
-// OAuth setup is host management. It is deliberately absent from the agent's
-// dynamic connect schema, so an MCP Tool grant cannot initiate provider login.
-export const mcpAuthorizedConfigurationSchema: Schema = {...mcpConfigurationSchema, properties: {...mcpConfigurationSchema.properties,
-  authorization: {type: 'object', properties: {secret: {type: 'string'}, issuer: {type: 'string'}, clientId: {type: 'string'},
-    scopes: {type: 'array', maxItems: 64, items: {type: 'string'}}}, required: ['secret', 'issuer', 'scopes'], additionalProperties: false}}}

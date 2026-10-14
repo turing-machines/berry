@@ -104,15 +104,19 @@ export class ComponentScope {
   readonly #log: Logger
   readonly #entries = new Map<Component<unknown>, ComponentActivation>()
   readonly #lifetime = new AbortController()
+  readonly #signal: AbortSignal
   #opening: Promise<void> | undefined
   #closing: Promise<void> | undefined
 
-  constructor(roots: readonly Component<unknown>[], log = Logger.silent()) {this.#log = log.scope('component'); this.add(roots)}
+  constructor(roots: readonly Component<unknown>[], log = Logger.silent(), parent?: AbortSignal) {
+    this.#signal = parent ? AbortSignal.any([parent, this.#lifetime.signal]) : this.#lifetime.signal
+    this.#log = log.scope('component'); this.add(roots)
+  }
 
   // Admit the complete extension atomically. Existing objects retain their
   // original identity, factory and dependency edges even if the source mutates.
   add(roots: readonly Component<unknown>[]): void {
-    if (this.#lifetime.signal.aborted) throw new Error('Component scope is closing')
+    if (this.#signal.aborted) throw new Error('Component scope is closing')
     const names = new Set([...this.#entries.values()].map(item => item.id))
     const visiting = new Set<Component<unknown>>(), entries = new Map<Component<unknown>, ComponentActivation>()
     const visit = (component: Component<unknown>) => {
@@ -136,10 +140,10 @@ export class ComponentScope {
     return this.#opening ??= (async () => {
       try {
         for (const component of this.#entries.keys()) {
-          this.#lifetime.signal.throwIfAborted()
+          this.#signal.throwIfAborted()
           await this.activate(component)
         }
-        this.#lifetime.signal.throwIfAborted()
+        this.#signal.throwIfAborted()
       } catch (error) {
         this.#lifetime.abort()
         await Promise.all([...this.#entries.values()].map(entry => entry.settle()))
@@ -153,7 +157,7 @@ export class ComponentScope {
   // Optional roots share their declared dependencies. A failed root stays
   // unavailable without withdrawing an independent peer's accepted use.
   activate<T>(component: Component<T>): Promise<T> {
-    if (this.#lifetime.signal.aborted) return Promise.reject(new Error('Component scope is closing'))
+    if (this.#signal.aborted) return Promise.reject(new Error('Component scope is closing'))
     const entry = this.#entries.get(component)
     if (!entry) return Promise.reject(new Error('Component is outside this scope: ' + component.id))
     return entry.activate(async () => {
@@ -162,12 +166,12 @@ export class ComponentScope {
         if (!entry.dependencies.includes(dependency)) throw new Error('Undeclared component dependency: ' + dependency.id)
         return this.get(dependency)
       }}
-    }, this.#lifetime.signal) as Promise<T>
+    }, this.#signal) as Promise<T>
   }
 
   get<T>(component: Component<T>): T {
     const entry = this.#entries.get(component)
-    if (this.#lifetime.signal.aborted || !entry) throw new Error('Component is unavailable: ' + component.id)
+    if (this.#signal.aborted || !entry) throw new Error('Component is unavailable: ' + component.id)
     return entry.value as T
   }
 

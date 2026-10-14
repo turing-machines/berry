@@ -3,3 +3,29 @@ name: berry/local-computer
 version: "2"
 component:
   module: ../../component.ts#LocalComputerV2
+  descriptor:
+    secretUses:
+      - process
+    id: computer
+    revision: "2"
+    optionalDependencies:
+      - docker-process-sandbox-v1
+    presentation:
+      name: Berry Local Computer
+      description: Local command execution, persistent terminals and workspace access.
+      publisher: Berry
+      version: "2"
+      family: computer
+    dependencies: []
+    capabilities:
+      - exec
+      - write_stdin
+      - create_directory
+      - delete_path
+      - list_directory
+      - read_text_file
+      - read_media_file
+      - write_file
+      - edit_file
+      - import_directory
+      - export_directory

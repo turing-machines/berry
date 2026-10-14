@@ -4,6 +4,7 @@ import {cp, mkdtemp, writeFile, mkdir, rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {projectFingerprint} from '../scripts/check-inputs.ts'
+import {architectureConfigurations, architectureRoots, architectureSources} from '../scripts/architecture-sources.ts'
 
 test('check identity follows compiler imports and configuration, not a manually maintained directory list', async t => {
   const root = await mkdtemp(join(tmpdir(), 'berry-check-inputs-'))
@@ -28,4 +29,33 @@ test('check identity follows compiler imports and configuration, not a manually 
   assert.notEqual(identity(), initial, 'Compiler options participate')
   await writeFile(join(root, 'tsconfig.json'), '{')
   assert.throws(identity, /Invalid compiler project/)
+})
+
+test('architecture identity follows its checked graph while typechecks retain test coverage', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-architecture-inputs-'))
+  t.after(() => rm(root, {recursive: true, force: true}))
+  for (const path of [...architectureRoots, 'clients/shared', 'clients/app/src', 'clients/desktop', 'clients/ui-kit', 'tests'])
+    await mkdir(join(root, path), {recursive: true})
+  await writeFile(join(root, 'tsconfig.json'), JSON.stringify({compilerOptions: {strict: true}, files: ['machine/value.ts', 'tests/value.test.ts']}))
+  await writeFile(join(root, 'clients/app/tsconfig.json'), JSON.stringify({extends: '../../tsconfig.json', files: ['index.ts', 'App.tsx']}))
+  await writeFile(join(root, 'clients/tsconfig.architecture.json'), JSON.stringify({extends: '../tsconfig.json', compilerOptions: {allowJs: true}, files: ['desktop/main.mjs']}))
+  for (const path of ['machine/value.ts', 'tests/value.test.ts', 'clients/app/index.ts', 'clients/app/App.tsx', 'clients/desktop/main.mjs'])
+    await writeFile(join(root, path), 'export {}\n')
+  const architecture = () => projectFingerprint(root, architectureConfigurations, architectureSources(root).files)
+  const initial = architecture(), types = projectFingerprint(root, ['tsconfig.json'])
+  await writeFile(join(root, 'tests/value.test.ts'), 'export const changedTest = true\n')
+  assert.equal(architecture(), initial, 'Test-only edits do not repeat an unchanged architecture check')
+  assert.notEqual(projectFingerprint(root, ['tsconfig.json']), types, 'The changed tests must still be typechecked')
+  await writeFile(join(root, 'machine/value.ts'), 'export const changedSource = true\n')
+  assert.notEqual(architecture(), initial, 'Edits inside the checked graph invalidate it')
+  await writeFile(join(root, 'machine/value.ts'), 'export {}\n')
+  assert.equal(architecture(), initial)
+  await writeFile(join(root, 'machine/added.ts'), 'export {}\n')
+  assert.notEqual(architecture(), initial, 'Added source paths participate even before compiler admission')
+  await rm(join(root, 'machine/added.ts'))
+  await writeFile(join(root, 'clients/desktop/main.mjs'), "import './generated/credentials.mjs'\n")
+  assert.notEqual(architecture(), initial, 'Desktop JavaScript remains part of the same checked graph')
+  await writeFile(join(root, 'clients/desktop/main.mjs'), 'export {}\n')
+  await writeFile(join(root, 'tsconfig.json'), JSON.stringify({compilerOptions: {strict: false}, files: ['machine/value.ts', 'tests/value.test.ts']}))
+  assert.notEqual(architecture(), initial, 'Compiler configuration still participates')
 })

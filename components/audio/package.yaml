@@ -3,3 +3,62 @@ name: berry/windows-audio
 version: "3"
 component:
   module: ./component.ts#WindowsAudioComponent
+  descriptor:
+    id: windows-audio
+    revision: "3"
+    dependencies: []
+    capabilities:
+      - "{id}.devices"
+      - "{id}.capture"
+      - "{id}.record"
+    presentation:
+      name: Berry Windows Audio
+      description: Discover Windows WASAPI inputs, capture finite audio or record segmented audio in one admitted
+        use. Discovery never records.
+      publisher: Berry
+      version: "3"
+      family: audio
+    defaults:
+      endpoints: []
+      maxSamples: 240000
+      recording:
+        maxSeconds: 300
+        segmentSamples: 48000
+    configuration:
+      additionalProperties: false
+      properties:
+        endpoints:
+          description: Allowed native input endpoint IDs. Empty allows discovery of current inputs. Discovery and
+            installation grant no capture.
+          items:
+            type: string
+          maxItems: 128
+          type: array
+        maxSamples:
+          description: Maximum retained samples per call at 16000 Hz; 240000 samples is 15 seconds.
+          maximum: 240000
+          minimum: 1
+          type: integer
+        recording:
+          additionalProperties: false
+          description: Task-scoped continuous recording. Capacity exhaustion stops the original use; no silent dropping
+            or reopening.
+          properties:
+            maxSeconds:
+              maximum: 3600
+              minimum: 1
+              type: integer
+            segmentSamples:
+              description: Publish after this many samples, finishing the native packet. A segment can contain up to one
+                additional native buffer (16000 samples).
+              maximum: 224000
+              minimum: 16000
+              type: integer
+          required:
+            - maxSeconds
+            - segmentSamples
+          type: object
+      required:
+        - endpoints
+        - maxSamples
+      type: object

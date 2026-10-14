@@ -1,6 +1,6 @@
 import {join, resolve, sep} from 'node:path'
 import {fileURLToPath, pathToFileURL} from 'node:url'
-import {lstatSync, existsSync, readFileSync, closeSync, openSync, linkSync, renameSync, rmSync} from 'node:fs'
+import {lstatSync, existsSync, readFileSync, readSync, closeSync, openSync, linkSync, renameSync, rmSync} from 'node:fs'
 import {createHash, randomUUID} from 'node:crypto'
 import {DatabaseSync} from 'node:sqlite'
 import {deployDesktop, inspectDesktop} from './desktop-deploy.ts'
@@ -40,6 +40,19 @@ export async function updateDesktop(source: string, destination: string, state: 
   let guard: DatabaseSync | undefined, reader: InstanceType<typeof RuntimeCompatibility> | undefined
   let packed: string | undefined, conversion: unknown, backup: string | undefined
   try {
+    if (present) {
+      const file = openSync(state, 'r'), header = Buffer.alloc(20)
+      try {readSync(file, header, 0, header.length, 0)} finally {closeSync(file)}
+      if (header[18] === 2 || header[19] === 2) {
+        // A forced exit can leave committed WAL pages. Only the verified
+        // candidate's ordinary storage owner recovers them under its writer
+        // exclusion; no History operation, component or Control is activated.
+        // The following read-only inspection acquires its own fence before
+        // replacement and observes every commit accepted before that fence.
+        const {FileStore} = await import(pathToFileURL(join(host, 'adapters/stores/file.ts')).href)
+        await new FileStore(state).close()
+      }
+    }
     if (present && repack) {
       // This stable sidecar excludes the runtime writer even while both reader
       // connections close for the atomic file replacement on Windows.

@@ -11,6 +11,7 @@ import {readPackageRequests, readModelPreference, type MachineConfig} from './ma
 import {assemblyConfiguration} from './assembly.ts'
 import {buildFile} from './build.ts'
 import {readInstallationConnections} from '../machine/installations.ts'
+import {validateDefinition} from '../machine/control/tool-definition.ts'
 
 // Configuration is a projection of the existing authoritative selections. It
 // never mirrors them into a second file or creates another installation journal.
@@ -22,10 +23,12 @@ export class MachineConfiguration implements HostChannel {
   readonly #clock: Clock
   readonly #appliedLimits: ChildLimits | undefined
   readonly #appliedModels: MachineConfig['models']
-  constructor(machine: Machine, components: ComponentManager, clock: Clock, appliedLimits?: ChildLimits, appliedModels?: MachineConfig['models']) {
+  readonly #appliedCapabilities: readonly string[] | undefined
+  constructor(machine: Machine, components: ComponentManager, clock: Clock, appliedLimits?: ChildLimits, appliedModels?: MachineConfig['models'], appliedCapabilities?: readonly string[]) {
     this.#machine = machine; this.#components = components; this.#clock = clock
     this.#appliedLimits = appliedLimits && immutable(appliedLimits)
     this.#appliedModels = appliedModels && immutable(appliedModels)
+    this.#appliedCapabilities = appliedCapabilities && immutable(appliedCapabilities)
   }
   async read(signal: AbortSignal): Promise<Json> {
     signal.throwIfAborted()
@@ -66,11 +69,13 @@ export class MachineConfiguration implements HostChannel {
       models: retained?.models && this.#appliedModels ? {version: source.version, selected: retained.models, applied: this.#appliedModels,
         reopenRequired: address(retained.models) !== address(this.#appliedModels)} : null,
       limits: retained?.limits && this.#appliedLimits ? {version: source.version, selected: retained.limits, applied: this.#appliedLimits,
-        reopenRequired: address(retained.limits) !== address(this.#appliedLimits)} : null}
+        reopenRequired: address(retained.limits) !== address(this.#appliedLimits)} : null,
+      capabilities: retained && this.#appliedCapabilities ? {version: source.version, selected: retained.capabilities ?? [], applied: this.#appliedCapabilities,
+        reopenRequired: address(retained.capabilities ?? []) !== address(this.#appliedCapabilities)} : null}
   }
   async send(input: Json, signal: AbortSignal): Promise<Json> {
     signal.throwIfAborted()
-    if (isObject(input) && (input.action === 'limits' || input.action === 'models')) {
+    if (isObject(input) && (input.action === 'limits' || input.action === 'models' || input.action === 'capabilities')) {
       const field = input.action
       if (!hasKeys(input, ['action', 'version', field]) || !Number.isSafeInteger(input.version) || Number(input.version) < 1)
         throw new Error('Review the current configuration version and complete machine selection')
@@ -81,10 +86,17 @@ export class MachineConfiguration implements HostChannel {
         const limits = immutable(input.limits) as ChildLimits
         validateLimits({calls: limits.calls, steps: limits.steps, concurrency: limits.concurrency, deadline: limits.timeout}, 0)
         selected = limits
-      } else selected = readModelPreference(input.models)
+      } else if (field === 'models') selected = readModelPreference(input.models)
+      else {
+        const names = input.capabilities
+        if (!Array.isArray(names) || names.length > 512 || names.some(name => typeof name !== 'string') || new Set(names).size !== names.length)
+          throw new Error('Host capabilities require distinct callable names')
+        for (const name of names) validateDefinition({name: name as string, description: ''})
+        selected = immutable(names)
+      }
       const source = await this.#machine.state!.get('machine.configuration', 'source')
       if (source.version !== input.version) throw new Error('Machine configuration version conflict')
-      if (!(field === 'limits' ? this.#appliedLimits : this.#appliedModels) || !isReference(source.value))
+      if (!(field === 'limits' ? this.#appliedLimits : field === 'models' ? this.#appliedModels : this.#appliedCapabilities) || !isReference(source.value))
         throw new Error('Machine selection requires a retained assembly configuration')
       assemblyConfiguration(await this.#machine.export(source.value.$ref))
       const declaration = await this.#machine.value(source.value.$ref)

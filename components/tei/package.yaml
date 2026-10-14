@@ -3,3 +3,89 @@ name: berry/tei
 version: "1"
 component:
   module: ./component.ts#TEIComponent
+  descriptor:
+    id: tei
+    revision: "1"
+    credentials:
+      - path:
+          - secret
+        destination: model:{id}
+    presentation:
+      name: Hugging Face TEI
+      description: Finite embeddings from an independently managed Text Embeddings Inference server, with an
+        explicit model and vector-space declaration.
+      publisher: Berry
+      version: "1"
+      family: model-provider
+    dependencies: []
+    capabilities: []
+    configuration:
+      type: object
+      properties:
+        url:
+          type: string
+          description: Base URL of an independently managed Hugging Face TEI server, including an optional gateway mount
+            path. HTTPS supports private networks and external providers; HTTP is restricted to loopback.
+            Removing this connection does not stop the server.
+        secret:
+          type: string
+          description: Optional custody reference authorized for model:<installation ID>. Omit only for an intentionally
+            unauthenticated endpoint.
+        model:
+          type: object
+          description: Explicit server/model declaration. Copy observed revisions from /info; never select latest
+            automatically.
+          properties:
+            id:
+              type: string
+            revision:
+              type: string
+              description: Exact hexadecimal model_sha from TEI /info. A branch or model name is insufficient.
+            runtime_version:
+              type: string
+            runtime_revision:
+              type: string
+              description: Exact hexadecimal TEI build sha from /info.
+            dtype:
+              type: string
+            pooling:
+              type: string
+            dimensions:
+              type: integer
+              minimum: 1
+              maximum: 32768
+            pipeline_revision:
+              type: string
+              description: Operator-owned immutable deployment/pipeline revision covering tokenizer, weights, default
+                prompt, dense projection and runtime settings. /info cannot attest all of these. Change it
+                whenever their meaning changes.
+            query_prefix:
+              type: string
+            document_prefix:
+              type: string
+            max_inputs:
+              type: integer
+              minimum: 1
+              maximum: 128
+            max_input_bytes:
+              type: integer
+              minimum: 1
+              maximum: 1048576
+          required:
+            - id
+            - revision
+            - runtime_version
+            - runtime_revision
+            - dtype
+            - pooling
+            - dimensions
+            - pipeline_revision
+            - query_prefix
+            - document_prefix
+            - max_inputs
+            - max_input_bytes
+          additionalProperties: false
+      required:
+        - url
+        - model
+      additionalProperties: false

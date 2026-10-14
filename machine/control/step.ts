@@ -57,7 +57,7 @@ export type Binding = Readonly<{ id: string; version: string; selection?: string
       // Explicit authored updates additionally require the implementation to
       // accept the predecessor's retained state through resume. Configuration
       // changes alone do not imply this capability.
-      sourceUpdates?: true;
+      sourceUpdates?: true | 'fresh';
       // Public projection may read the state's captured content closure. No
       // external IO, execution, private continuation or new authority is added.
       describeState?: (state: Json, memory: ContentReader) => Json | Promise<Json> }>

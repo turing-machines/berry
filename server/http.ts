@@ -41,16 +41,21 @@ export class Server {
   #resources: ReadonlyMap<string, HostChannel> = new Map()
   readonly #reset: (() => void) | undefined
   readonly #stopWhenIdle: ((generation: number) => Promise<boolean>) | undefined
+  readonly #initialization: Promise<void> | undefined
+  #initializing = false
   #resetting = false
   #port: number | undefined
   #closing: Promise<void> | undefined
   #stopping = false
   #fault: unknown
 
-  constructor(machine: Machine, agents: Agents, configuration: Configuration, clock: Clock, resources: readonly HostChannel[] | (() => readonly HostChannel[]) = [], reset?: () => void, log = Logger.silent(), stopWhenIdle?: (generation: number) => Promise<boolean>) {
+  constructor(machine: Machine, agents: Agents, configuration: Configuration, clock: Clock, resources: readonly HostChannel[] | (() => readonly HostChannel[]) = [], reset?: () => void, log = Logger.silent(), stopWhenIdle?: (generation: number) => Promise<boolean>, initialization?: Promise<void>) {
     this.#log = log.scope('http').with({machineId: machine.id})
     this.#reset = reset
     this.#stopWhenIdle = stopWhenIdle
+    this.#initialization = initialization
+    this.#initializing = initialization !== undefined
+    void initialization?.then(() => {this.#initializing = false}, () => {this.#initializing = false})
     this.#resourceSource = typeof resources === 'function' ? resources : () => resources
     this.#readResources()
     if (!/^[\x21-\x7e]{32,256}$/.test(configuration.token)) throw new Error('Server requires a 32–256 character bearer token')
@@ -152,6 +157,16 @@ export class Server {
     this.#resources = new Map(resources.map(resource => [resource.name, resource]))
   }
 
+  async #prepare(signal: AbortSignal): Promise<void> {
+    if (!this.#initialization) return
+    signal.throwIfAborted()
+    const cancelled = Promise.withResolvers<never>()
+    const abort = () => cancelled.reject(signal.reason)
+    signal.addEventListener('abort', abort, {once: true})
+    try {await Promise.race([this.#initialization, cancelled.promise]); signal.throwIfAborted()}
+    finally {signal.removeEventListener('abort', abort)}
+  }
+
   async #handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const started = this.#log.time(), requestId = randomUUID()
     let route = 'admission', reported = false
@@ -230,9 +245,17 @@ export class Server {
         || !(isExport ? ['bytes', 'values'] : isHistoryRead ? ['before', 'after', 'around', 'limit', 'pending'] : ['after', 'limit']).includes(key) || url.searchParams.getAll(key).length !== 1)) {
         throw new HTTPError(400, 'Unexpected query parameters')
       }
+      // Restored History is immediately observable. New execution/software
+      // requests join initialization without blocking reads or cancellation.
+      // HostChannels retain their own action/readiness boundaries, including
+      // foundational account authentication and retained UI mounting.
+      if (request.method === 'POST' && !['resources', 'reset'].includes(resource!)
+        && !['cancel', 'interrupt'].includes(action ?? '') && !(resource === 'machine' && id === 'stop'))
+        await this.#prepare(lifetime.signal)
       if (resource === 'machine' && path.length === 1 && request.method === 'GET') {
         const executionId = this.#agents.entry ? this.#agents.current(this.#agents.entry) : undefined
         json({ machineId: this.#machine.id, generation: this.#machine.generation, resettable: !!this.#reset,
+          ...(this.#initializing ? {initializing: true as const} : {}),
           revision: this.#machine.revision, resources: [...this.#resources.keys()],
           ...(this.#agents.entry ? {entry: this.#agents.entry} : {}), agents: this.#agents.list(), pending: this.#agents.pending(),
           ...(this.#agents.home ? {home: this.#agents.home} : {}),
@@ -344,13 +367,13 @@ export class Server {
           throw new HTTPError(409, 'Conversation settings belong to a different machine generation')
         json(await this.#operation(() => this.#agents.configure(id, Number(data.version), data.permissions as string[], lifetime.signal)))
       } else if (resource === 'instances' && id && action === 'update' && request.method === 'POST') {
-        const data = object(await body(request), ['executionId', 'preparation', 'dryRun', 'review', 'resetState'])
+        const data = object(await body(request), ['executionId', 'preparation', 'dryRun', 'review', 'resetState', 'input'])
         if (typeof data.executionId !== 'string' || typeof data.preparation !== 'string' || data.resetState !== undefined && data.resetState !== true
           || data.dryRun !== undefined && data.dryRun !== true || data.review !== undefined && typeof data.review !== 'string'
           || (data.dryRun === true) === (typeof data.review === 'string')) throw new HTTPError(400, 'Review the exact execution and selected preparation before updating the conversation')
         json(await this.#operation(async () => data.dryRun
-          ? this.#agents.reviewContinuation(id, data.executionId as string, data.preparation as string, data.resetState === true)
-          : {executionId: await this.#agents.updateContinuation(id, data.executionId as string, data.preparation as string, data.review as string, data.resetState === true)}))
+          ? this.#agents.reviewContinuation(id, data.executionId as string, data.preparation as string, data.resetState === true, data.input as Json | undefined)
+          : {executionId: await this.#agents.updateContinuation(id, data.executionId as string, data.preparation as string, data.review as string, data.resetState === true, data.input as Json | undefined)}))
       } else if (resource === 'executions' && id && action === 'messages' && request.method === 'POST') {
         const data = object(await body(request), ['messages'])
         if (!Array.isArray(data.messages) || data.messages.length !== 1) throw new HTTPError(400, 'Execution input requires one original message')

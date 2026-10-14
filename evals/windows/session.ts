@@ -12,6 +12,7 @@ import {setTimeout as delay} from 'node:timers/promises'
 import type {DesktopRuntime} from './platform.ts'
 import type {Json} from '../../machine/memory/value.ts'
 import {randomUUID} from 'node:crypto'
+import {linkSync} from 'node:fs'
 import {accountService} from '../fixtures/account-service.ts'
 import {History} from '../../machine/history/history.ts'
 import {State} from '../../machine/history/state.ts'
@@ -121,7 +122,12 @@ export class DesktopSession {
     let executable = this.#runtime.executable
     if (this.#config.previous) {
       const installation = join(this.#config.directory, 'installation')
-      deployDesktop(dirname(executable), installation)
+      const started = performance.now()
+      // The trial retains both verified immutable cache artifacts. Hard links
+      // avoid copying their payload; deployment still verifies each changed
+      // file and publishes a new inode by rename, preserving both cache inputs.
+      deployDesktop(dirname(executable), installation, false, 'sha256:' + this.#runtime.identity, linkSync)
+      this.log.emit('info', 'desktop.installation', {durationMs: performance.now() - started, artifact: this.#runtime.identity})
       executable = join(installation, 'Berry.exe')
     }
     await mkdir(this.workspace, {recursive: true})

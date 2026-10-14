@@ -10,14 +10,6 @@ import {NativeAudioDevice} from './device.ts'
 import {AudioHelper} from './helper.ts'
 
 export type AudioConfiguration = Readonly<{endpoints: readonly string[]; maxSamples: number; recording?: Readonly<{maxSeconds: number; segmentSamples: number}>}>
-export const audioConfigurationSchema = immutable({type: 'object' as const, properties: {
-  endpoints: {type: 'array' as const, description: 'Allowed native input endpoint IDs. Empty allows discovery of current inputs. Discovery and installation grant no capture.', items: {type: 'string' as const}, maxItems: 128},
-  maxSamples: {type: 'integer' as const, minimum: 1, maximum: 240000, description: 'Maximum retained samples per call at 16000 Hz; 240000 samples is 15 seconds.'},
-  recording: {type: 'object' as const, description: 'Task-scoped continuous recording. Capacity exhaustion stops the original use; no silent dropping or reopening.', properties: {
-    maxSeconds: {type: 'integer' as const, minimum: 1, maximum: 3600},
-    segmentSamples: {type: 'integer' as const, minimum: 16000, maximum: 224000, description: 'Publish after this many samples, finishing the native packet. A segment can contain up to one additional native buffer (16000 samples).'},
-  }, required: ['maxSeconds', 'segmentSamples'], additionalProperties: false},
-}, required: ['endpoints', 'maxSamples'], additionalProperties: false})
 
 // Shared implementation for packages choosing this bounded subprocess protocol.
 // It is not a superclass required by Device or by third-party device suppliers.

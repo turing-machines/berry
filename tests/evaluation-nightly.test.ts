@@ -300,7 +300,9 @@ test('concurrent machines receive disjoint thresholds and completed spending is 
 
 test('unknown live accounting quarantines its trial, holds its allocation and lets independent cases finish', async () => {
   const cases = [{id: 'unknown', scenario: 'evals/fixtures/nightly-usage.ts', input: {unknown: true, holdMs: 9000}},
-    {id: 'peer', scenario: 'evals/fixtures/lifecycle.ts', input: {delayMs: 9000}}, faultCases[0]!]
+    // The peer must outlive the accounting observation, but its own ten-second
+    // scenario allowance also includes isolated worker startup and collection.
+    {id: 'peer', scenario: 'evals/fixtures/lifecycle.ts', input: {delayMs: 3000}}, faultCases[0]!]
   const report = await runNight({...plan(cases), parallelism: 2}, join(root, 'parallel-unknown'), {})
   assert.equal(report.status, 'completed', report.reason)
   assert.equal(report.heldUSD, '150')

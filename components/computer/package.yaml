@@ -3,3 +3,41 @@ name: berry/local-computer
 version: "3"
 component:
   module: ./component.ts#LocalComputerComponent
+  descriptor:
+    secretUses:
+      - process
+    id: computer
+    revision: "3"
+    optionalDependencies:
+      - docker-process-sandbox-v1
+    defaults: {}
+    configuration:
+      type: object
+      properties:
+        projectRoots:
+          type: array
+          maxItems: 32
+          items:
+            type: string
+          description: Additional native project directories approved for per-session workspace access.
+      additionalProperties: false
+    presentation:
+      name: Berry Local Computer
+      description: Local command execution, persistent terminals and workspace access.
+      publisher: Berry
+      version: "2"
+      family: computer
+    dependencies: []
+    capabilities:
+      - "{id}.exec"
+      - "{id}.write_stdin"
+      - "{id}.create_directory"
+      - "{id}.delete"
+      - "{id}.list_directory"
+      - "{id}.read_text"
+      - "{id}.read_media"
+      - "{id}.write_text"
+      - "{id}.edit_text"
+      - "{id}.retain_directory"
+      - "{id}.export_directory"
+      - "{id}.inspect_directory"
