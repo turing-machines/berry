@@ -56,7 +56,8 @@ try {
     import {Pty} from ${JSON.stringify(pathToFileURL(join(host, 'components/computer/pty.ts')).href)}
     import {SystemClock} from ${JSON.stringify(pathToFileURL(join(host, 'adapters/clock/system.ts')).href)}
     import {processBoot} from ${JSON.stringify(pathToFileURL(join(host, 'components/computer/boot.ts')).href)}
-    import {verifyWebRTCNative} from ${JSON.stringify(pathToFileURL(join(host, 'components/webrtc/native.ts')).href)}
+    import {nativeImplementation, verifyWebRTCNative} from ${JSON.stringify(pathToFileURL(join(host, 'components/webrtc/native.ts')).href)}
+    import {WebRTCAudioConnection} from ${JSON.stringify(pathToFileURL(join(host, 'components/webrtc/connection.ts')).href)}
     import {observeMacProcesses} from ${JSON.stringify(pathToFileURL(join(host, 'components/computer/process-observation.ts')).href)}
     const root = ${JSON.stringify(join(directory, 'workspace'))}
     await mkdir(root)
@@ -67,6 +68,12 @@ try {
     await assert.rejects(workspace.write('../escape', 'Refuse', undefined, signal))
     assert.ok(await processBoot({}))
     verifyWebRTCNative()
+    const media = await WebRTCAudioConnection.open([], false, 5, signal)
+    try {assert.equal(media.read().native, nativeImplementation())}
+    finally {await media.close(); await media.done}
+    assert.equal(media.read().release, 'confirmed')
+    assert.equal(media.read().forced, false)
+    console.log(JSON.stringify({webrtc: media.read(), scope: 'Native synthetic source and peer construction/release; no physical input or network negotiation'}))
     const observed = await observeMacProcesses(${JSON.stringify(join(host, `components/computer/runtime/darwin-${artifact.arch}/process-observation`))})
     assert.equal(observed.get(process.pid), realpathSync(process.execPath))
     const terminal = new Pty({command: process.execPath, args: ['-e', "process.stdout.write('macOS PTY')"], cwd: workspace.root,

@@ -6,6 +6,7 @@ import {immutable, type Json} from '../../machine/memory/value.ts'
 import {AudioAttachment, type AudioAttachmentScope} from '../../machine/audio-attachment.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
 import {limits, monotonic, type IceServer, type Observation, type WorkerInput, type WorkerOutput} from './protocol.ts'
+import {nativeImplementation, verifyWebRTCNative} from './native.ts'
 
 type Reply = Extract<WorkerOutput, {op: 'reply'}>
 export class WebRTCAudioConnection implements RealtimeAudioConnection {
@@ -40,13 +41,16 @@ export class WebRTCAudioConnection implements RealtimeAudioConnection {
   #attached = false
   readonly #provision: (signal: AbortSignal) => Promise<PeerConfiguration>
   readonly #relay: Json | undefined
+  readonly #native: string
 
   private constructor(iceServers: readonly IceServer[], relay: boolean, seconds: number, signal: AbortSignal,
     provision: (signal: AbortSignal) => Promise<PeerConfiguration>, relayEvidence?: Json) {
     signal.throwIfAborted()
     this.#provision = provision
     this.#relay = relayEvidence
-    this.#child = fork(fileURLToPath(new URL('./worker.ts', import.meta.url)), [], {
+    verifyWebRTCNative()
+    this.#native = nativeImplementation()
+    this.#child = fork(fileURLToPath(new URL('./worker.ts', import.meta.url)), [this.#native], {
       execArgv: [], serialization: 'advanced', stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true,
       // Native media has no ambient provider credentials or authoring workspace.
       env: Object.fromEntries(['SystemRoot', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'TMPDIR'].flatMap(name => process.env[name] ? [[name, process.env[name]!]] : [])),
@@ -95,7 +99,7 @@ export class WebRTCAudioConnection implements RealtimeAudioConnection {
     }
   }
   read(): Json {
-    return immutable({profile: 'webrtc-audio-v1', backend: '@roamhq/wrtc@0.10.0', track: 'audio', state: this.#closed ? 'closed' : 'open',
+    return immutable({profile: 'webrtc-audio-v1', backend: '@roamhq/wrtc@0.10.0', native: this.#native, track: 'audio', state: this.#closed ? 'closed' : 'open',
       generation: this.#generation, queuedReceive: this.#queue.length, pendingOutput: this.#writes,
       ...(this.#relay ? {relay: this.#relay} : {}),
       local: {acceptedOutput: this.#accepted, refusedFull: this.#full, deliveredInput: this.#delivered, expiredInput: this.#expiredInput, discardedInputOnClose: this.#discardedOnClose},
