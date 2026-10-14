@@ -13,9 +13,11 @@ test('isolated journal retirement returns its address space and a later open kee
   const root = await mkdtemp(join(tmpdir(), 'berry-isolated-store-')), pool = new FileStorePool(1, root, 256, true)
   const path = join(root, 'machine.sqlite'), histories: History[] = []
   t.after(async () => {await Promise.allSettled(histories.map(history => history.close())); await pool.close(); await rm(root, {recursive: true, force: true})})
-  const history = await History.open(new FileStore(path, {}, pool), () => 'original')
+  const store = new FileStore(path, {}, pool)
+  const history = await History.open(store, () => 'original')
   histories.push(history)
-  await history.commit(1, [{type: 'original'}], ['retained'])
+  await history.commit(1, [{type: 'original'}], ['retained', null])
+  assert.deepEqual(await store.get([{sequence: 999, ref: address('missing')}]), [undefined])
   const owner = (await pool.statistics())[0]!.worker!.processId
   assert.notEqual(owner, process.pid)
   await pool.retireIdle()
@@ -28,6 +30,7 @@ test('isolated journal retirement returns its address space and a later open kee
   histories.push(restored)
   assert.equal(restored.machineId, 'original')
   assert.equal(await restored.value(address('retained')), 'retained')
+  assert.equal(await restored.value(address(null)), null)
   assert.notEqual((await pool.statistics())[0]!.worker!.processId, owner)
 })
 

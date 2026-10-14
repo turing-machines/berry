@@ -34,13 +34,18 @@ class StorageWorker {
   constructor(capacity: number, isolated: boolean) {
     this.#capacity = capacity
     this.#worker = isolated ? fork(new URL('./worker.ts', import.meta.url), [], {
-      serialization: 'advanced', stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+      // Journal frames contain JSON and encoded record strings only. V8's
+      // advanced serializer retains large native buffers in the coordinator.
+      serialization: 'json', stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
       execArgv: process.execArgv.flatMap((arg, index, args) =>
         arg === '--import' || arg === '--require' || arg === '--max-old-space-size' ? [arg, args[index + 1]!]
         : arg.startsWith('--import=') || arg.startsWith('--require=') || arg.startsWith('--max-old-space-size=') ? [arg] : []),
     }) : new Worker(new URL('./worker.ts', import.meta.url))
     this.stopped = this.#exited.promise
-    this.#worker.on('message', (reply: Reply) => {
+    this.#worker.on('message', (input: Reply) => {
+      // JSON represents absent array elements as null; a stored JSON null is
+      // the string "null". Restore the original missing-block distinction.
+      const reply = isolated && input.values ? {...input, values: input.values.map(value => value === null ? undefined : value)} : input
       const active = this.#active?.[0]
       if (!active || reply.id !== active.request.id || reply.store !== active.request.store) {
         this.#fail(new Error('Unexpected storage acknowledgement'))
