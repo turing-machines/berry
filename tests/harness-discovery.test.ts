@@ -21,6 +21,7 @@ import type {Store} from '../machine/history/store.ts'
 import {buildComposition} from '../native/build.ts'
 import {packageBundle} from '../machine/package.ts'
 import type {SurfaceReference} from '../machine/ui/content.ts'
+import type {HostChannel} from '../server/channel.ts'
 
 const linux = {skip: process.platform !== 'linux'}, clock = new SystemClock()
 const signal = () => AbortSignal.timeout(20000)
@@ -70,6 +71,28 @@ async function fixture(t: TestContext, initial: Store = new MemoryStore(), omitt
     },
   }
 }
+
+test('unobserved machines do not scan native executables or keep a discovery timer alive', linux, async t => {
+  const f = await fixture(t)
+  let scans = 0, now = 0
+  const observedClock = {now: () => now, wait: async () => {assert.fail('An unobserved discovery must not schedule a timer')}}
+  const discovery = new HarnessDiscovery(f.owner.machine, f.owner.manager, f.owner.authority, observedClock,
+    join(f.root, 'workspace'), {}, async () => {scans++; return {sources: [], unavailable: []}})
+  t.after(() => discovery.close())
+  const channel: HostChannel = discovery
+  await channel.open?.()
+  now += 120000
+  await Promise.resolve()
+  assert.equal(scans, 0)
+  await discovery.read(signal())
+  while ((await discovery.snapshot(signal())).scanning) await Promise.resolve()
+  assert.equal(scans, 1)
+  now += 120000
+  assert.equal(scans, 1, 'Elapsed time alone is not demand')
+  await discovery.read(signal())
+  while ((await discovery.snapshot(signal())).scanning) await Promise.resolve()
+  assert.equal(scans, 2, 'A new observer may refresh stale observations')
+})
 
 test('independent discovery source retains its declared host instead of being classified by constructor', linux, async t => {
   const f = await fixture(t, new MemoryStore(), [], false, true)
