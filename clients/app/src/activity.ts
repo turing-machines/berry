@@ -4,6 +4,7 @@ import {isReference} from '../../../machine/memory/reference.ts'
 import type {Json} from '../../../machine/memory/value.ts'
 import {readActivityReport, type ActivityReport} from '../../../machine/ports/report.ts'
 import {readTranscript, readTranscriptChunk} from '../../../machine/ports/transcript.ts'
+import {TranscriptActivities} from './transcript.ts'
 
 export const activityReportId = (execution: string, source: string, id: string) => JSON.stringify(['activity', execution, source, id])
 
@@ -38,10 +39,12 @@ export class ActivityReports {
       const reference = (record.content.transcript as {$ref: string}).$ref
       if (this.#transcripts.has(reference)) return
       const manifest = readTranscript(await api.value(reference, signal))
+      const activities = new TranscriptActivities()
       let ordinal = 0
       for (const chunk of manifest.chunks) for (const entry of readTranscriptChunk(await api.value(chunk.$ref, signal))) {
         if (entry.ordinal !== ordinal++) throw new Error('Activity transcript has a gap')
-        if (entry.report) this.#reports.set(activityReportId(reference, reference, entry.report.id), entry.report)
+        const report = activities.read(entry)
+        if (report) this.#reports.set(activityReportId(reference, reference, report.id), report)
       }
       if (ordinal !== manifest.entries) throw new Error('Activity transcript has a gap')
       this.#transcripts.add(reference)

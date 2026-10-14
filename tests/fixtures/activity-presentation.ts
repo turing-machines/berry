@@ -25,12 +25,20 @@ export async function activityPresentationFixture() {
       consumeMessages: messages.map(message => message.id), updates: state === null ? [
         {kind: 'message', content: {type: 'conversation.history', transcript: {$ref: transcript}}},
         {kind: 'message', content: report as Json},
+        {kind: 'message', content: {type: 'activity.report', id: 'short-command', title: 'Run command', status: 'completed', code: {text: 'git status --short'}}},
+        {kind: 'message', content: {type: 'activity.report', id: 'output', title: 'Read build output', status: 'completed', text: 'Build output\n\n' + Array.from({length: 40}, (_, i) => `Output line ${i + 1}`).join('\n\n') + '\n\n```css\n' + Array.from({length: 25}, (_, i) => `.output-${i} { color: cyan; }`).join('\n') + '\n```'}},
+        {kind: 'message', content: {type: 'activity.report', id: 'diff', title: 'Update stylesheet', status: 'completed', changes: [{path: '/src/style.css', before: Array.from({length: 36}, (_, i) => `.line-${i} { color: red; }`).join('\n'), after: Array.from({length: 36}, (_, i) => `.line-${i} { color: cyan; }`).join('\n')}]}},
       ] : []})}
   const clock = new SystemClock(), machine = await compose(new MemoryStore(), [binding], 1, {clock, load: hostAgentLoader})
   const chunk = await machine.retain([{ordinal: 0, role: 'activity', nativeId: 'original-tool', text: activityCommand},
-    {ordinal: 1, role: 'activity', nativeId: 'original-tool', text: 'completed'}])
+    {ordinal: 1, role: 'activity', nativeId: 'console', text: 'mcp__playwright__browser_console_messages — pending'},
+    {ordinal: 2, role: 'activity', nativeId: 'screenshot', text: 'mcp__playwright__browser_take_screenshot — pending'},
+    {ordinal: 3, role: 'assistant', nativeId: 'narration', text: 'Checking the console after reloading.'},
+    {ordinal: 4, role: 'activity', nativeId: 'original-tool', text: 'completed'},
+    {ordinal: 5, role: 'activity', nativeId: 'screenshot', text: 'completed'},
+    {ordinal: 6, role: 'activity', nativeId: 'console', text: 'completed'}])
   transcript = await machine.retain({type: 'conversation.transcript', version: 1, source: 'retained-observation',
-    capture: 'original-capture', coverage: 'complete', entries: 2, chunks: [{$ref: chunk}]})
+    capture: 'original-capture', coverage: 'complete', entries: 7, chunks: [{$ref: chunk}]})
   const entry = {target: 'activity_fixture', permissions: [], conversation: true as const}
   await installHostAgent(machine, entry)
   return {machine, clock, entry, chunk, transcript, report}

@@ -130,8 +130,10 @@ test('shared Activity joins imported reports and live patches across pages and i
   const clock = new TestClock(); clock.time = Date.now()
   const f = await setup([chat], undefined, clock), writer = new TranscriptWriter(f.history.retain.bind(f.history), {}, 'original-capture')
   await writer.append({role: 'activity', text: 'Imported operation', report: {type: 'activity.report', id: 'same-native-id', title: 'Imported operation', status: 'running'}})
+  await writer.append({role: 'activity', nativeId: 'retained-console', text: 'Read console — pending'})
   for (let index = 0; index < 70; index++) await writer.append({role: 'assistant', text: 'x'.repeat(16384)})
   await writer.append({role: 'activity', text: 'Imported operation', report: {type: 'activity.report', id: 'same-native-id', title: 'Imported operation', status: 'completed'}})
+  await writer.append({role: 'activity', nativeId: 'retained-console', text: 'completed'})
   transcript = (await writer.finish('complete')).$ref
   const entry = {target: 'chat', permissions: [], conversation: true as const}, machine = await hostAgentMachine(f, entry)
   const token = 'shared-activity-reports-token-at-least-32-characters'
@@ -145,14 +147,14 @@ test('shared Activity joins imported reports and live patches across pages and i
   const reports = new ActivityReports(), refresh = async () => {for await (const _ of reports.refresh(api, id, 'instances', signal)) {}}
   let revision = machine.revision
   await refresh()
-  assert.deepEqual(reports.items.map(({report}) => [report.title, report.status]), [['Imported operation', 'completed'], ['Live operation', 'running']])
+  assert.deepEqual(reports.items.map(({report}) => [report.title, report.status]), [['Imported operation', 'completed'], ['Read console', 'completed'], ['Live operation', 'running']])
   assert.equal(machine.revision, revision, 'Activity reads never dispatch work or change History')
   assert.ok(reads.filter(url => url.includes('/history')).length >= 2, 'Reports beyond the first page remain visible')
   const importedReads = reads.filter(url => url.includes('/values/')).length
   await machine.send(id, {id: 'finish-report', content: 'Finish'})
   while (machine.inspect(id).ports[id]!.records.at(-1)?.direction !== 'output') {signal.throwIfAborted(); await delay(5)}
   await refresh()
-  assert.deepEqual(reports.items.map(({report}) => report.status), ['completed', 'completed'])
+  assert.deepEqual(reports.items.map(({report}) => report.status), ['completed', 'completed', 'completed'])
   assert.equal(reads.filter(url => url.includes('/values/')).length, importedReads, 'Immutable imports are not reread on every live refresh')
   await machine.cancel(id)
   const next = await machine.resume(id, {calls: 8, steps: 16, concurrency: 1, deadline: clock.now() + 60000})
@@ -160,10 +162,10 @@ test('shared Activity joins imported reports and live patches across pages and i
   while (!machine.inspect(next).waitingInput || machine.inspect(next).ports[next]?.records.at(-1)?.direction !== 'output') {signal.throwIfAborted(); await delay(5)}
   revision = machine.revision
   await refresh()
-  assert.deepEqual(reports.items.map(({report}) => [report.title, report.status]), [['Imported operation', 'completed'], ['Live operation', 'completed'], ['Live operation', 'running']])
-  assert.equal(new Set(reports.items.map(item => item.id)).size, 3, 'Identical report IDs from different execution sources never collide')
+  assert.deepEqual(reports.items.map(({report}) => [report.title, report.status]), [['Imported operation', 'completed'], ['Read console', 'completed'], ['Live operation', 'completed'], ['Live operation', 'running']])
+  assert.equal(new Set(reports.items.map(item => item.id)).size, 4, 'Identical report IDs from different execution sources never collide')
   const exact = new ActivityReports()
   for await (const _ of exact.refresh(api, next, 'executions', signal)) {}
-  assert.deepEqual(exact.items.map(({report}) => [report.title, report.status]), [['Imported operation', 'completed'], ['Live operation', 'running']])
+  assert.deepEqual(exact.items.map(({report}) => [report.title, report.status]), [['Imported operation', 'completed'], ['Read console', 'completed'], ['Live operation', 'running']])
   assert.equal(machine.revision, revision)
 })

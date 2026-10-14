@@ -7,7 +7,7 @@ import {Code} from './code'
 import {prosePreview} from '../rendering.ts'
 import {openExternalLink} from './external-link'
 
-export const Prose = memo(function Prose({text}: {text: string}) {
+export const Prose = memo(function Prose({text, embedded = false}: {text: string; embedded?: boolean}) {
   const {color, scheme} = useTheme(), tree = useMemo(() => parseProse(text), [text])
   const [linkError, setLinkError] = useState(''), [expanded, setExpanded] = useState(false)
   const preview = useMemo(() => prosePreview(tree), [tree])
@@ -29,7 +29,7 @@ export const Prose = memo(function Prose({text}: {text: string}) {
       case 's': return <s key={key}>{children}</s>
       case 'code_inline': return <code key={key} style={{background: color.fill, padding: '2px 5px', borderRadius: 4, fontSize: '.9em'}}>{node.content}</code>
       case 'fence': case 'code_block': return node.type === 'fence' && node.info.trim().split(/\s/)[0]?.toLowerCase() === 'mermaid'
-        ? <Diagram key={key} source={node.content} complete={!!node.closed} /> : <Code key={key} text={node.content} language={node.info.trim().split(/\s/)[0] ?? ''} />
+        ? <Diagram key={key} source={node.content} complete={!!node.closed} /> : <Code key={key} text={node.content} language={node.info.trim().split(/\s/)[0] ?? ''} embedded={embedded} />
       case 'bullet_list': return <ul key={key}>{children}</ul>
       case 'ordered_list': return <ol key={key} start={Number(node.attrs.start ?? 1)}>{children}</ol>
       case 'list_item': return <li key={key}>{children}</li>
@@ -47,12 +47,12 @@ export const Prose = memo(function Prose({text}: {text: string}) {
     }
   })
   return <div className="berry-prose" data-prose-theme={scheme} style={{fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif', fontSize: metrics.textSize, lineHeight: `${metrics.textLine}px`, color: color.ink, minWidth: 0, overflowWrap: 'anywhere', userSelect: 'text'}}>
-    {preview.folded && <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 8, borderBottom: `1px solid ${color.border}`, color: color.muted, fontSize: 12}}>
+    {!embedded && preview.folded && <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 8, borderBottom: `1px solid ${color.border}`, color: color.muted, fontSize: 12}}>
       <span>Long answer</span><button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}
       style={{minHeight: 36, padding: '0 4px', color: color.accent, background: 'none', border: 0, cursor: 'pointer', font: 'inherit', fontSize: 12}}>
       {expanded ? 'Collapse answer' : 'Show full answer'}
     </button></div>}
-    {render(expanded ? tree : preview.nodes)}
+    {render(embedded || expanded ? tree : preview.nodes)}
     {!!linkError && <p role="alert" style={{color: color.danger}}>{linkError}</p>}
   </div>
 })

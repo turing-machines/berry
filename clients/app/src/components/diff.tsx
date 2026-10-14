@@ -4,13 +4,13 @@ import {diffLines, diffPreview} from '../rendering.ts'
 import {useTheme} from '../ui/theme.tsx'
 import {setStringAsync} from '../platform/clipboard.ts'
 
-export function Diff({path, before, after}: {path: string; before: string | null; after: string}) {
+export function Diff({path, before, after, embedded = false}: {path: string; before: string | null; after: string; embedded?: boolean}) {
   const {color} = useTheme(), [expanded, setExpanded] = useState(false), [copied, setCopied] = useState('')
   const rows = useMemo(() => diffLines(before, after), [before, after]), preview = useMemo(() => diffPreview(rows), [rows])
   const added = rows.filter(row => row.kind === 'added').length, removed = rows.filter(row => row.kind === 'removed').length
-  const folded = rows.length > 24 || preview.some(row => typeof row === 'number')
+  const folded = !embedded && (rows.length > 24 || preview.some(row => typeof row === 'number'))
   const shown = expanded || !folded ? rows : preview.slice(0, 20)
-  return <View testID="file-diff" style={{minWidth: 0, borderWidth: 1, borderColor: color.border, borderRadius: 12, overflow: 'hidden', backgroundColor: color.panel}}>
+  return <View testID="file-diff" style={{minWidth: 0, borderWidth: embedded ? 0 : 1, borderColor: color.border, borderRadius: embedded ? 0 : 12, overflow: 'hidden', backgroundColor: embedded ? undefined : color.panel}}>
     <View style={{paddingHorizontal: 12, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, borderBottomWidth: 1, borderColor: color.border}}>
       <Text selectable style={{flex: 1, minWidth: 80, color: color.ink, fontSize: 12, fontFamily: 'monospace'}}>{path}</Text>
       {before === null && <Text style={{color: color.muted, fontSize: 11}}>New file</Text>}

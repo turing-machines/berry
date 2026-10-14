@@ -114,7 +114,7 @@ export default async function run(session: DesktopSession) {
   await operation.click()
   const operationCard = page.getByTestId('activity-report').filter({has: operation}).first()
   const operationCode = operationCard.locator('[data-code-block]')
-  await expect(operationCode.getByRole('button', {name: 'Show all 73 lines', exact: true})).toBeVisible()
+  await expect(operationCode.getByRole('button', {name: /Show all|Collapse code/})).toHaveCount(0)
   await operationCode.getByRole('button', {name: 'Copy code', exact: true}).click()
   await expect.poll(async () => (await session.app.evaluate(({clipboard}) => clipboard.readText())).replace(/\r\n/g, '\n')).toBe(activityCommand)
   await session.evidence.save('native-command.png', await page.screenshot(), 'image/png')

@@ -131,6 +131,7 @@ export class Conversation extends ObservableState<Snapshot> {
         notice: page.manifest.reason ?? 'Some messages are unavailable from this connection.'})
       const grouped = new Map<string, number>()
       for (const entry of page.entries) {
+        if (entry.role === 'activity' && !entry.report) continue
         const key = entry.report ? JSON.stringify(['activity', entry.report.id]) : entry.nativeId && entry.role !== 'activity' ? JSON.stringify([entry.role, entry.nativeId]) : undefined
         const index = key === undefined ? undefined : grouped.get(key), previous = index === undefined ? undefined : messages[index]
         if (previous && index !== undefined && entry.report) messages[index] = {...previous, role: 'activity', content: entry.report}

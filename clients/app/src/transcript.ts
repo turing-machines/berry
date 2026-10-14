@@ -2,6 +2,32 @@ import type {Api} from '../../shared/api.ts'
 import {readTranscript, readTranscriptChunk, type Transcript, type TranscriptEntry} from '../../../machine/ports/transcript.ts'
 import {readContent, type Part} from '../../../machine/ports/content.ts'
 import type {Json} from '../../../machine/memory/value.ts'
+import type {ActivityReport, ReportStatus} from '../../../machine/ports/report.ts'
+
+// A retained text observation can name a call and later report only its status.
+// Join by the captured identity, never by adjacent text or a guessed Tool name.
+// These remain advisory reports; reading them grants no execution authority.
+export class TranscriptActivities {
+  readonly #reports = new Map<string, ActivityReport>()
+  read(entry: TranscriptEntry): ActivityReport | undefined {
+    if (entry.report) return entry.report
+    if (entry.role !== 'activity' || !entry.text.trim()) return
+    const key = JSON.stringify(entry.nativeId ? ['call', entry.nativeId] : ['entry', entry.ordinal])
+    const status = /^(pending|running|in_progress|completed|failed|unknown)$/.exec(entry.text.trim())
+    const previous = this.#reports.get(key), id = previous?.id ?? 'transcript-entry:' + entry.ordinal
+    if (status && !previous) return // An isolated status has no operation to describe.
+    const suffix = !entry.text.includes('\n') ? / — (pending|running|in_progress|completed|failed|unknown)$/.exec(entry.text) : null
+    const text = suffix ? entry.text.slice(0, suffix.index) : entry.text
+    const state = status?.[1] ?? suffix?.[1]
+    const report: ActivityReport = status ? {...previous!, status: (state === 'in_progress' ? 'running' : state) as ReportStatus}
+      : {type: 'activity.report', id, title: text.trimStart().split(/\r?\n/, 1)[0]!.slice(0, 160),
+        status: state === 'in_progress' ? 'running' : (state as ReportStatus | undefined) ?? 'unknown',
+        ...(text.includes('\n') || text.length > 160 ? {code: {text: text.slice(0, 65536)}} : {}),
+        ...(text.length > 65536 ? {abbreviated: true} : {})}
+    this.#reports.set(key, report)
+    return report
+  }
+}
 
 export type TranscriptPage = Readonly<{manifest: Transcript; start: number; end: number; entries: readonly TranscriptEntry[]}>
 export type TranscriptPosition = Readonly<{reference: string; ordinal: number}>
@@ -46,10 +72,14 @@ export async function transcriptPage(api: Api, reference: string, signal: AbortS
     else high = middle
   }
   const entries: TranscriptEntry[] = []
+  const activities = new TranscriptActivities()
   for (let index = low; entries.length < end - start; index++) {
-    for (const entry of await read(index)) if (entry.ordinal >= start && entry.ordinal < end) {
-      if (entry.ordinal !== start + entries.length) throw new Error('Conversation transcript has a gap')
-      entries.push(entry)
+    for (const entry of await read(index)) {
+      const report = activities.read(entry)
+      if (entry.ordinal >= start && entry.ordinal < end) {
+        if (entry.ordinal !== start + entries.length) throw new Error('Conversation transcript has a gap')
+        entries.push(report ? {...entry, report} : entry)
+      }
     }
   }
   return {manifest, start, end, entries}

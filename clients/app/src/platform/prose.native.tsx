@@ -9,7 +9,7 @@ import {Code} from './code'
 import {prosePreview} from '../rendering.ts'
 import {openExternalLink} from './external-link'
 
-export const Prose = memo(function Prose({text}: {text: string}) {
+export const Prose = memo(function Prose({text, embedded = false}: {text: string; embedded?: boolean}) {
   const {color} = useTheme(), tree = useMemo(() => parseProse(text), [text])
   const [linkError, setLinkError] = useState(''), [expanded, setExpanded] = useState(false)
   const preview = useMemo(() => prosePreview(tree), [tree])
@@ -25,7 +25,7 @@ export const Prose = memo(function Prose({text}: {text: string}) {
       case 'strong': case 'em': case 's': return <Text key={key} style={{fontWeight: node.type === 'strong' ? '700' : 'normal', fontStyle: node.type === 'em' ? 'italic' : 'normal', textDecorationLine: node.type === 's' ? 'line-through' : 'none'}}>{children}</Text>
       case 'code_inline': return <Text key={key} style={{fontFamily: 'monospace', backgroundColor: color.fill}}>{node.content}</Text>
       case 'fence': case 'code_block': return node.type === 'fence' && node.info.trim().split(/\s/)[0]?.toLowerCase() === 'mermaid'
-        ? <Diagram key={key} source={node.content} complete={!!node.closed} /> : <Code key={key} text={node.content} language={node.info.trim().split(/\s/)[0] ?? ''} />
+        ? <Diagram key={key} source={node.content} complete={!!node.closed} /> : <Code key={key} text={node.content} language={node.info.trim().split(/\s/)[0] ?? ''} embedded={embedded} />
       case 'bullet_list': case 'ordered_list': return <View key={key} style={{gap: 6, marginVertical: 6}}>{node.children.map((item, at) => <View key={at} style={{flexDirection: 'row', gap: 10, paddingLeft: 6}}>
         <Text style={style}>{node.type === 'bullet_list' ? '•' : `${Number(node.attrs.start ?? 1) + at}.`}</Text><View style={{flex: 1, minWidth: 0}}>{render(item.children)}</View>
       </View>)}</View>
@@ -40,5 +40,5 @@ export const Prose = memo(function Prose({text}: {text: string}) {
       default: return <Text key={key} selectable style={style}>{node.children.length ? children : node.content}</Text>
     }
   })
-  return <View style={{minWidth: 0}}>{preview.folded && <Button label={expanded ? 'Collapse answer' : 'Show full answer'} onPress={() => setExpanded(value => !value)} />}{render(expanded ? tree : preview.nodes)}{!!linkError && <Text accessibilityRole="alert" style={{color: color.danger}}>{linkError}</Text>}</View>
+  return <View style={{minWidth: 0}}>{!embedded && preview.folded && <Button label={expanded ? 'Collapse answer' : 'Show full answer'} onPress={() => setExpanded(value => !value)} />}{render(embedded || expanded ? tree : preview.nodes)}{!!linkError && <Text accessibilityRole="alert" style={{color: color.danger}}>{linkError}</Text>}</View>
 })

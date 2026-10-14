@@ -133,6 +133,9 @@ test('native message identity joins exact text and media chunks while missing id
   await writer.append({role: 'assistant', nativeId: 'original', text: '', content: {parts: [image]}})
   await writer.append({role: 'assistant', text: 'Repeated without an ID'})
   await writer.append({role: 'assistant', text: 'Repeated without an ID'})
+  await writer.append({role: 'activity', nativeId: 'console', text: 'mcp__playwright__browser_console_messages — pending'})
+  await writer.append({role: 'assistant', text: 'Checking console.'})
+  await writer.append({role: 'activity', nativeId: 'console', text: 'completed'})
   reference = (await writer.finish('complete')).$ref
   const entry = {target: 'chat', permissions: [], conversation: true as const}, machine = await hostAgentMachine(f, entry)
   const id = await new Agents(machine, {entry, limits}, clock).start(hostAgentId('chat'), undefined, 'native-chunks')
@@ -143,11 +146,15 @@ test('native message identity joins exact text and media chunks while missing id
   t.after(async () => {client.close(); await server.close()})
   await client.connect()
   const messages = client.conversation!.snapshot().messages
-  assert.equal(messages.length, 3)
+  assert.equal(messages.length, 5)
   assert.deepEqual(messages[0]!.content, {parts: [{text: 'first second'}, image]})
   assert.equal(messages[0]!.transcript!.ordinal, 0)
   assert.equal(messages[1]!.content, 'Repeated without an ID'); assert.equal(messages[2]!.content, 'Repeated without an ID')
   assert.notEqual(messages[1]!.id, messages[2]!.id)
+  assert.equal(messages[3]!.role, 'activity')
+  assert.deepEqual(messages[3]!.content, {type: 'activity.report', id: 'transcript-entry:5',
+    title: 'mcp__playwright__browser_console_messages', status: 'completed'})
+  assert.equal(messages[4]!.content, 'Checking console.', 'A later status updates the original row without moving it past narration')
 })
 
 test('history positions cross continuations and input receipt reconciliation ignores the visible window', async () => {
