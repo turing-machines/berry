@@ -74,10 +74,18 @@ if (process.argv[2] === '--load') {
   const eventLoop = monitorEventLoopDelay({resolution: 20})
   eventLoop.enable()
   let phase = 'baseline', sampling = Promise.resolve(), timer: ReturnType<typeof setInterval> | undefined
+  let workerSnapshot = await pool.statistics(), workerSnapshotAt = Date.now(), workerSnapshotError: string | undefined
+  let observing: Promise<void> | undefined
+  const observeWorkers = () => observing ??= pool.statistics().then(value => {
+    workerSnapshot = value; workerSnapshotAt = Date.now(); workerSnapshotError = undefined
+  }, error => {workerSnapshotError = error instanceof Error ? error.message : String(error)}).finally(() => {observing = undefined})
   const sample = async () => {
+    // A busy engine must not prevent recording the process's peak RSS or CPU.
+    // At most one worker observation runs, with explicit snapshot age/errors.
+    void observeWorkers()
     const status = await readFile('/proc/self/status', 'utf8'), pss = await readFile('/proc/self/smaps_rollup', 'utf8')
     const metric = {phase, machines: connections.length, at: Date.now(), sampling: !!profiler, memory: process.memoryUsage(), cpu: process.cpuUsage(),
-      workers: await pool.statistics(),
+      workers: workerSnapshot, workerSnapshotAt, ...(workerSnapshotError ? {workerSnapshotError} : {}),
       threads: Number(/^Threads:\s+(\d+)/m.exec(status)![1]), openFiles: (await readdir('/proc/self/fd')).length,
       pssBytes: Number(/^Pss:\s+(\d+)/m.exec(pss)![1]) * 1024,
       eventLoopMs: {p99: eventLoop.percentile(99) / 1e6, maximum: eventLoop.max / 1e6}}
@@ -138,7 +146,9 @@ if (process.argv[2] === '--load') {
     if (timer) clearInterval(timer)
     await pool.close()
     await sampling
+    await observing
     await sample()
+    await observing
     eventLoop.disable()
     if (profilingFailure) throw profilingFailure
   }
