@@ -1,0 +1,27 @@
+{
+  "description": "Reusable native evaluators and fully durable WAL: queue/close/guest isolation, exact History after interruption, reset publication, read-only update inspection, retained content and actual Windows reset/streaming. Controlled providers; hosted capacity is measured separately by Cloud's private load harness.",
+  "tests": [
+    "tests/javascript.test.ts",
+    "tests/code-functions.test.ts",
+    "tests/code-routines.test.ts",
+    "tests/code-flow.test.ts",
+    "tests/code-conversation.test.ts",
+    "adapters/stores/sqlite.test.ts",
+    "tests/storage.test.ts",
+    "tests/async-storage.test.ts",
+    "tests/reset-storage.test.ts",
+    "tests/reset.test.ts",
+    "tests/reset-capture.test.ts",
+    "tests/runtime-compatibility.test.ts",
+    "tests/opening-ownership.test.ts",
+    "tests/demand-storage.test.ts",
+    "tests/value-storage.test.ts",
+    "tests/control-recovery.test.ts",
+    "machine/history/history.test.ts"
+  ],
+  "cases": [
+    {"scenario": "evals/scenarios/conversation-state-reset.ts"},
+    {"scenario": "evals/scenarios/reset-lifecycle.ts"},
+    {"scenario": "evals/scenarios/streaming-ui.ts"}
+  ]
+}

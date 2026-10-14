@@ -77,6 +77,14 @@ Closing the runtime rejects admission waiters and joins its owned worker.
 Control still owns execution allowances, cancellation and acceptance of results.
 No timed-out proposal or Tool effect is retried by this transport correction.
 
+One lazily opened evaluator worker lives until its owning CodeRuntime closes or
+the worker fails. An idle worker is unreferenced so it cannot keep the process
+alive. Tool waits do not repeatedly initialize Node and QuickJS; each proposal
+still creates and disposes its own guest heap, modules and captured inputs.
+This trades bounded resident worker memory for lower continuation latency and
+startup CPU. Cloud density must include that memory; machine placement/suspension
+remains the host's responsibility, not a second timer in the code adapter.
+
 There is one authoring contract: a default function. The old named `step` entry
 is rejected, with no compatibility executor. Internal Step proposals remain an
 adapter detail; historical content is not rewritten.

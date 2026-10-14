@@ -1,5 +1,5 @@
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
-import {closeSync, openSync, existsSync, readFileSync, writeFileSync, renameSync, unlinkSync, fsyncSync, lstatSync} from 'node:fs'
+import {closeSync, openSync, readSync, existsSync, readFileSync, writeFileSync, renameSync, unlinkSync, fsyncSync, lstatSync} from 'node:fs'
 import {unlink} from 'node:fs/promises'
 import {dirname} from 'node:path'
 import { reference } from '../../machine/memory/memory.ts'
@@ -57,6 +57,15 @@ export class SqliteStore {
       } catch (error) {guard.close(); throw error}
     }
     try {
+      if (this.#readOnly) {
+        // SQLite's readOnly flag does not prevent creation of WAL sidecars.
+        // A clean writer closes into DELETE mode. Only a writable owner may
+        // recover an interrupted WAL before a strictly non-mutating probe.
+        const file = openSync(path, 'r'), header = Buffer.alloc(20)
+        try {readSync(file, header, 0, header.length, 0)} finally {closeSync(file)}
+        if (header[18] === 2 || header[19] === 2)
+          throw new Error('History requires writable recovery before read-only inspection')
+      }
       if (!this.#readOnly) {
         try { closeSync(openSync(path, 'wx', 0o600)) }
         catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
@@ -75,11 +84,12 @@ export class SqliteStore {
       }
       // The read transaction pins one database snapshot for the complete probe.
       // Its connection cannot create a database, repair it, or acquire a writer.
-      if (!this.#readOnly) this.#db.exec('COMMIT; PRAGMA journal_mode=DELETE; PRAGMA synchronous=EXTRA')
+      if (!this.#readOnly) this.#db.exec('COMMIT')
       if (!options.erasing) {
         const check = this.#db.prepare('PRAGMA quick_check').all()
         if (check.length !== 1 || check[0]!['quick_check'] !== 'ok') throw new Error('Corrupt history database')
       }
+      if (!this.#readOnly) this.#journal('WAL')
     } catch (error) {
       this.#db!?.close()
       this.#guard?.close()
@@ -145,6 +155,9 @@ export class SqliteStore {
       }
       fresh.exec('COMMIT')
     } finally {fresh.close()}
+    // Generation publication moves one complete database, never a database
+    // separated from accepted WAL frames. Keep the lifetime guard throughout.
+    this.#journal('DELETE')
     const last = retained.at(-1) ?? {sequence, record}
     const pages = new Set([record, ...retained.map(item => item.record)].flatMap(text => Object.keys(readRecord(text).blocks)))
     writeFileSync(this.#path + '.reset', JSON.stringify({sequence, previous: head['hash'], record, last: last.sequence,
@@ -156,6 +169,14 @@ export class SqliteStore {
     catch (error) {this.#closed = true; this.#guard?.close(); throw error}
     this.#db = new DatabaseSync(this.#path, {allowExtension: false})
     this.#db.exec('PRAGMA busy_timeout=0; PRAGMA locking_mode=EXCLUSIVE; PRAGMA synchronous=EXTRA; BEGIN EXCLUSIVE; COMMIT')
+    this.#journal('WAL')
+  }
+
+  #journal(mode: 'WAL' | 'DELETE'): void {
+    if (this.#db.prepare('PRAGMA journal_mode=' + mode).get()!['journal_mode'] !== mode.toLowerCase())
+      throw new Error('History journal mode could not be established')
+    // EXTRA retains FULL's per-commit WAL sync and DELETE's directory sync.
+    // The one connection also owns SQLite's default automatic checkpoints.
   }
 
   #syncDirectory(): void {
@@ -272,7 +293,9 @@ export class SqliteStore {
     if (this.#closed) return
     this.#closed = true
     this.#readValue = undefined
-    this.#db.close()
-    this.#guard?.close()
+    try {if (!this.#readOnly) this.#journal('DELETE')}
+    finally {
+      try {this.#db.close()} finally {this.#guard?.close()}
+    }
   }
 }

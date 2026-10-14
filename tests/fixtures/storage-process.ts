@@ -40,6 +40,8 @@ else {
     if (sql === 'BEGIN EXCLUSIVE') original.call(this, 'PRAGMA cache_size=-64')
     if (mode === 'after' && sql === 'COMMIT') pause()
   }
-  await history.commit(history.revision, [{ type: 'crash-test' }], ['owned payload'.repeat(100_000)])
+  // Distinct pages prevent content sharing from shrinking the disk-spill probe.
+  const payload = Array.from({length: 100_000}, (_, index) => String(index).padStart(6, '0') + ' payload').join('')
+  await history.commit(history.revision, [{ type: 'crash-test' }], [payload])
   await history.close()
 }

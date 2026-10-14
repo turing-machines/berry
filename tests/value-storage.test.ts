@@ -12,10 +12,11 @@ import { reference } from '../machine/memory/memory.ts'
 test('both stores return only selected canonical pages and preserve all logical JSON types', async t => {
   for (const kind of ['memory', 'sqlite']) await t.test(kind, async t => {
     const directory = await mkdtemp(join(tmpdir(), 'berry-value-read-'))
-    t.after(() => rm(directory, { recursive: true, force: true }))
+    const opened: History[] = []
+    t.after(async () => {for (const history of opened) await history.close(); await rm(directory, {recursive: true, force: true})})
     const store = kind === 'memory' ? new MemoryStore() : new FileStore(join(directory, 'history.sqlite'))
     const history = await History.open(store, () => 'value-read', { cacheBytes: 0 })
-    t.after(() => history.close())
+    opened.push(history)
     const values: Json[] = [null, true, false, 0, -1, 1.5, 1e21, 1e-7, Number.MIN_VALUE, Number.MAX_VALUE,
       -Number.MAX_VALUE, Number.MAX_SAFE_INTEGER, '', 'null', 'true', '0', '\u0000\b\n\t"\\\ufeff\ud800',
       [], {}, ['plain', false, null, 0], { z: ['text', null], a: { '"\\': 0, ['__proto__']: 'data' } }]
@@ -47,10 +48,11 @@ test('both stores return only selected canonical pages and preserve all logical 
 
 test('a packed content admission sends only selected payloads across the worker and preserves closure bytes after reopening', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-packed-read-'))
-  t.after(() => rm(directory, { recursive: true, force: true }))
+  const opened: History[] = []
+  t.after(async () => {for (const history of opened) await history.close(); await rm(directory, {recursive: true, force: true})})
   const path = join(directory, 'history.sqlite'), store = new FileStore(path)
   const first = await History.open(store, () => 'packed-read', { cacheBytes: 0 })
-  t.after(() => first.close())
+  opened.push(first)
   const values = Array.from({ length: 32 }, (_, i) => ({ raw: Buffer.alloc(8192, i).toString('base64'), mediaType: 'application/octet-stream' }))
   const root = { resources: values.map(value => reference(address(value))) }
   await first.commit(1, [{ type: 'packed' }], [...values, root])
@@ -69,7 +71,7 @@ test('a packed content admission sends only selected payloads across the worker 
   await first.close()
   const restoredStore = new FileStore(path)
   const next = await History.open(restoredStore, () => 'unused', { cacheBytes: 0 })
-  t.after(() => next.close())
+  opened.push(next)
   assert.deepEqual(await next.export(address(root)), bundle)
   assert.deepEqual(await next.value(address(root)), root)
   await next.reset(next.generation)

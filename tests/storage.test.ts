@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, statSync, readdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
@@ -34,7 +34,6 @@ test('SIGKILL before, during and after the actual FileStore transaction preserve
       const initial = await History.open(new FileStore(path), () => 'crash-test')
       await initial.commit(1, [{ type: 'baseline' }], ['retained'])
       await initial.close()
-      const beforeSize = statSync(path).size
       const worker = spawn(process.execPath, [fixture, mode, path], { stdio: ['ignore', 'pipe', 'pipe'] })
       t.after(() => { worker.kill('SIGKILL') })
       let stderr = ''
@@ -50,18 +49,29 @@ test('SIGKILL before, during and after the actual FileStore transaction preserve
         })
       })
       if (mode === 'during') {
-        assert.equal(existsSync(`${path}-journal`), true)
-        assert.ok(statSync(path).size > beforeSize, 'The uncommitted write must have spilled pages to the database')
+        assert.ok(statSync(`${path}-wal`).size > 1_000_000, 'Uncommitted pages must have spilled beyond the 64-KiB cache into WAL')
+        assert.equal(existsSync(`${path}-shm`), false, 'The exclusive owner requires no shared-memory index')
       }
       const exited = once(worker, 'exit')
       worker.kill('SIGKILL')
       await exited
+      const snapshot = () => Object.fromEntries(readdirSync(directory).sort().map(name => [name, readFileSync(join(directory, name))]))
+      const interrupted = snapshot()
+      await assert.rejects(History.open(new FileStore(path, {readOnly: true}), () => assert.fail()), /writable recovery/)
+      assert.deepEqual(snapshot(), interrupted, 'An update inspection must not create sidecars or recover the original database')
       const recovered = await History.open(new FileStore(path), () => 'must-not-replace')
       assert.equal(recovered.machineId, 'crash-test')
       assert.equal(recovered.revision, mode === 'after' ? 3 : 2)
-      if (mode === 'after') assert.equal((await recovered.value(recovered.commits[2]!.values[0]!.$ref)), 'owned payload'.repeat(100_000))
+      if (mode === 'after') assert.equal((await recovered.value(recovered.commits[2]!.values[0]!.$ref)),
+        Array.from({length: 100_000}, (_, index) => String(index).padStart(6, '0') + ' payload').join(''))
       await recovered.commit(recovered.revision, [{ type: 'continues-after-crash' }])
       await recovered.close()
+      assert.equal(existsSync(`${path}-wal`), false, 'Clean close checkpoints through SQLite before releasing writer ownership')
+      const settled = snapshot()
+      const reader = await History.open(new FileStore(path, {readOnly: true}), () => assert.fail())
+      assert.equal(reader.revision, mode === 'after' ? 4 : 3)
+      await reader.close()
+      assert.deepEqual(snapshot(), settled, 'Recovered closed databases remain inspectable without any file changes')
     })
   }
 })

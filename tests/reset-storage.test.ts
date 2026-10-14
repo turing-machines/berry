@@ -45,10 +45,11 @@ test('reset storage survives each publication boundary and excludes another writ
   const exited=once(child,'exit');child.kill('SIGKILL');await exited
   const reopened=await History.open(new FileStore(path),()=>assert.fail('Original identity must survive'))
   assert.equal(reopened.machineId,'reset-storage')
-  assert.equal(reopened.generation,mode==='before-intent'?0:generation)
+  assert.equal(reopened.generation,mode==='before-intent'?0:generation+1)
   const restored=new State(reopened)
   for(const item of setup)assert.deepEqual((await restored.get(item.namespace,item.key)).value,item.value,'Every published generation includes all retained State')
   assert.equal(reopened.has(address('discarded data')),mode==='before-intent')
+  if(mode==='before-intent')assert.deepEqual(reopened.commits.at(-1)!.events,[{type:'accepted-before-reset'}])
   await reopened.commit(reopened.revision,[{type:'after-recovery'}])
   await reopened.close()
  })
