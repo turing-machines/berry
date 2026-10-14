@@ -1,0 +1,67 @@
+name: Berry macOS native WebRTC
+on:
+  workflow_dispatch:
+    inputs:
+      architecture:
+        type: choice
+        options: [both, arm64, x64]
+        default: both
+permissions:
+  contents: read
+concurrency:
+  group: berry-macos-webrtc-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(inputs.architecture == 'both' && '["arm64","x64"]' || format('["{0}"]', inputs.architecture)) }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'macos-15' || 'macos-15-intel' }}
+    timeout-minutes: 150
+    env:
+      BERRY_NATIVE_PREPARED: ${{ runner.temp }}/berry-webrtc-native
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with: {node-version: 24.21.0}
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with: {python-version: '3.10'}
+      - name: Prepare the pinned sources and capture the native toolchain
+        run: |
+          node -e 'if (process.arch !== "${{ matrix.arch }}") throw Error("Wrong native runner architecture")'
+          npm run workload -- python3 components/webrtc/native-build/prepare-macos.py "$BERRY_NATIVE_PREPARED" --jobs 2
+      - name: Build from the exact captured inputs
+        run: |
+          npm run workload -- python3 components/webrtc/native-build/build-macos.py "$BERRY_NATIVE_PREPARED" \
+            --cmake "$BERRY_NATIVE_PREPARED/tools/cmake/data/bin/cmake" \
+            --ninja "$BERRY_NATIVE_PREPARED/tools/ninja/data/bin/ninja" \
+            --inputs "$BERRY_NATIVE_PREPARED/macos-inputs.json" --jobs 2
+      - name: Load the exact candidate with the pinned SDK
+        run: |
+          mkdir -p "$BERRY_NATIVE_PREPARED/addon/build-darwin-${{ matrix.arch }}"
+          cp "$BERRY_NATIVE_PREPARED/addon-out/wrtc.node" "$BERRY_NATIVE_PREPARED/addon/build-darwin-${{ matrix.arch }}/wrtc.node"
+          node components/webrtc/native-build/smoke-macos.mjs "$BERRY_NATIVE_PREPARED"
+      - name: Check the recipe and actual native GN parser
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          BERRY_WEBRTC_GN="$BERRY_NATIVE_PREPARED/webrtc/src/buildtools/mac/gn" \
+            npm run check -- tests/webrtc-macos-build.test.ts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: macos-webrtc-${{ matrix.arch }}-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/berry-webrtc-native/addon-out/wrtc.node
+            ${{ runner.temp }}/berry-webrtc-native/build-receipt.json
+            ${{ runner.temp }}/berry-webrtc-native/macos-inputs.json
+            ${{ runner.temp }}/berry-webrtc-native/THIRD-PARTY-LICENSES.txt
+            ${{ runner.temp }}/berry-webrtc-native/smoke.json
+            ${{ runner.temp }}/berry-webrtc-native/macos-preparation-logs/*.log
+            ${{ runner.temp }}/berry-webrtc-native/macos-build-logs/*.log
+            artifacts/tests/*/run.json
+            artifacts/tests/*/tests.tap
+            artifacts/tests/*/stderr.log
+          retention-days: 14

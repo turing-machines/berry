@@ -103,7 +103,7 @@ def capture(root, cmake, ninja, arch):
         if output(["git", "rev-parse", "HEAD"], cwd=path) != commit:
             raise RuntimeError("Source checkout does not match its pinned commit")
         clean_checkout(path, allow_roots=path == src)
-    developer = Path(output(["/usr/bin/xcode-select", "-print-path"])).resolve(strict=True)
+    developer = Path(os.environ.get("DEVELOPER_DIR") or output(["/usr/bin/xcode-select", "-print-path"])).resolve(strict=True)
     env = {name: os.environ[name] for name in ["HOME", "TMPDIR", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE"] if name in os.environ}
     env.update(DEVELOPER_DIR=str(developer), DEPOT_TOOLS_UPDATE="0",
                VPYTHON_BYPASS="manually managed python not supported by chrome operations",

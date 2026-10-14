@@ -7,6 +7,7 @@ import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 
 const recipe = fileURLToPath(new URL('../components/webrtc/native-build/build-macos.py', import.meta.url))
+const preparation = fileURLToPath(new URL('../components/webrtc/native-build/prepare-macos.py', import.meta.url))
 const python = spawnSync('python3', ['--version'], {encoding: 'utf8', timeout: 10000}).status === 0
 const gn = process.env.BERRY_WEBRTC_GN
 const prelude = `import importlib.util, pathlib, sys
@@ -111,4 +112,44 @@ test('a non-Mac host refuses the native candidate before touching prepared input
     {encoding: 'utf8', timeout: 10000, maxBuffer: 65536, env: {...process.env, PYTHONDONTWRITEBYTECODE: '1'}})
     assert.equal(result.status, 1)
     assert.match(result.stderr, /requires a native macOS arm64 or x64 host/)
+  })
+
+test('preparation refuses archive traversal, links and duplicate entries before creating a destination',
+  {skip: !python}, async t => {
+    const root = await mkdtemp(join(tmpdir(), 'berry-macos-archives-'))
+    t.after(() => rm(root, {recursive: true, force: true}))
+    const result = spawnSync('python3', ['-c', prelude + `
+import io, runpy, tarfile
+prepare = runpy.run_path(sys.argv[3])
+root = pathlib.Path(sys.argv[2])
+for index, entries in enumerate([
+    [('package/../outside', tarfile.REGTYPE)],
+    [('package/link', tarfile.SYMTYPE)],
+    [('package/file', tarfile.REGTYPE), ('package/file', tarfile.REGTYPE)],
+    [('one/file', tarfile.REGTYPE), ('two/file', tarfile.REGTYPE)],
+]):
+    archive = root / (str(index) + '.tgz')
+    with tarfile.open(archive, 'w:gz') as source:
+        for name, kind in entries:
+            item = tarfile.TarInfo(name)
+            item.type = kind
+            item.linkname = '../outside'
+            source.addfile(item, io.BytesIO())
+    destination = root / ('out-' + str(index))
+    try:
+        prepare['extract'](archive, destination)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError('Unbounded source extraction was accepted')
+    assert not destination.exists(), 'Invalid archive created a partial extracted source'
+archive = root / 'valid.tgz'
+with tarfile.open(archive, 'w:gz') as source:
+    item = tarfile.TarInfo('package/header.h')
+    item.size = 6
+    source.addfile(item, io.BytesIO(b'header'))
+prepare['extract'](archive, root / 'valid')
+assert (root / 'valid/header.h').read_bytes() == b'header'
+`, recipe, root, preparation], {encoding: 'utf8', timeout: 10000, maxBuffer: 65536})
+    assert.equal(result.status, 0, result.stderr)
   })
