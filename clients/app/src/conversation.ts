@@ -650,7 +650,10 @@ export class Conversation extends ObservableState<Snapshot> {
       } else if (offered) {
         commands = offered
       } else if (configured) {
-        settings = configured
+        // Invalidating authority does not erase the last observed controls.
+        // Keep their values visible and disabled until a new revision arrives.
+        settings = configured.revision === null && !configured.options.length && !configured.recovery && settings
+          ? {...configured, options: settings.options, attachments: settings.attachments} : configured
       } else if (intent) {
         activity = intent.state
       } else if (interrupted) {

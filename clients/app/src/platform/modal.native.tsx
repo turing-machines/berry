@@ -15,12 +15,12 @@ export function useDismiss(close: () => void, enabled: boolean) {
   return ref
 }
 
-export function Modal({close, children, edge, wide, fullscreen}: DialogProps & {fullscreen?: boolean}) {
+export function Modal({close, children, edge, wide, maxWidth, fullscreen}: DialogProps & {fullscreen?: boolean}) {
   const {color} = useTheme()
   return <NativeModal transparent visible onRequestClose={close} animationType="none">
     <SafeAreaView style={{flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: edge ? 'flex-end' : 'center', padding: 16}}>
       <Pressable accessible={false} onPress={close} style={{position: 'absolute', inset: 0}} />
-      <View accessibilityViewIsModal style={{...(fullscreen ? {flex: 1} : {maxHeight: '90%'}), width: '100%', maxWidth: fullscreen ? undefined : wide ? 1100 : 520,
+      <View accessibilityViewIsModal style={{...(fullscreen ? {flex: 1} : {maxHeight: '90%'}), width: '100%', maxWidth: fullscreen ? undefined : maxWidth ?? (wide ? 1100 : 520),
         alignSelf: 'center', backgroundColor: color.surface, borderRadius: fullscreen ? 12 : 20, overflow: 'hidden'}}>{children}</View>
     </SafeAreaView>
   </NativeModal>

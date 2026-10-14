@@ -87,3 +87,60 @@ execution results enter this cache. Node validates source bytes, options and
 version, and a miss falls back to normal compilation. `NODE_DISABLE_COMPILE_CACHE=1`
 retains Node's explicit disable control. The image remains usable without cache
 hits; compare actual cold-start latency on the destination CPU and pinned Node.
+
+## Shared process activation
+
+The ordinary CLI delegates its complete machine lifetime to
+`composition/run-host.ts`. `runHost` takes an explicit assembly, captured host
+configuration and cancellation signal. It reads no process environment and
+installs no process signal handlers. It publishes the existing readable and
+running announcements and preserves account initialization. Its `closed` promise
+retains the activation outcome; `released` confirms joined original Host,
+component attachments and SQLite writer cleanup. An operational failure can have
+confirmed release; failed cleanup never becomes positive evidence. Reopening an
+unstarted account configuration retains its selected listener port.
+
+`composition/host-pool.ts` supplies `HostPool` for a trusted physical host owner.
+The constructor takes explicit evaluator and queue capacities. `open(id, start)`
+returns one independently closeable use with `readable`, `ready`, `closed` and `released`
+promises. Each machine still has its own ordinary HTTP server, bearer, History,
+workspace, grants, account binding and credential custody. The code evaluator
+pool alone is shared. A duplicate activation ID refuses before dispatch; `get`
+observes the original use. `close()` joins its original release, independently of
+the activation result. A failed activation can leave the pool only after confirmed
+release; uncertain cleanup retains the original use and refuses replacement.
+Pre-handoff assembly failures remain conservative: a generic rejection is no
+storage-release receipt. Closing the pool joins all
+uses before releasing compute; one machine's ordinary close never stops peers.
+
+This is an in-process lifetime boundary, not an additional machine inventory,
+account identity or durable scheduler. Cloud Directory/Fleet remains responsible
+for placement and its original lease/start identity. Kernel storage exclusion
+remains with FileStore/SQLite. Losing a process or connection is not evidence
+that a remote writer has stopped; a new owner still needs positive fencing.
+Neither an observed lack of requests nor a quiet HTTP connection permits idle
+eviction of accepted work, resident Services or Schedules.
+
+The boundary follows the separation between logical identity and temporary
+activation described by [Orleans](https://learn.microsoft.com/en-us/dotnet/orleans/host/configuration-guide/activation-collection).
+[Cloudflare's lifecycle](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/)
+likewise distinguishes persistent state from an in-memory activation and accounts
+for pending IO before hibernation. These are design references, not Berry scale
+benchmarks or imported actor scheduling semantics. Machine Control retains
+execution ordering; the host pool adds no second step scheduler.
+
+`tests/host-pool.test.ts` exercises actual HTTP authority, separate native
+executions, graceful close/reopen, startup cancellation, a colliding SQLite
+writer, a failed neighbor and SIGKILL/restart of the shared process. Existing
+server-process and Cloud account tests cover the unchanged standalone entrypoint.
+Additional witnesses cover a real occupied listener, subsequent SQLite writer
+reacquisition and same-ID activation replacement while a peer continues. A Host
+accepts the machine before starting fallible listener IO; assembly initialization
+cannot reclaim that writer after an HTTP failure. Synchronous listener errors,
+failed channel cleanup and pending releases keep their original evidence.
+These controlled cases do not qualify arbitrary tenant native code, OS/filesystem
+isolation, multi-host failover or performance at scale. In particular, unrestricted
+Computer/stdio/browser implementations cannot enter a shared tenant process
+until their OS effects have an independently qualified isolation boundary.
+Production Fleet deployment remains per-machine until those gates and pooled
+activation transport, demand loading and recovery have passed.
