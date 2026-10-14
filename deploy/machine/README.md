@@ -144,3 +144,70 @@ Computer/stdio/browser implementations cannot enter a shared tenant process
 until their OS effects have an independently qualified isolation boundary.
 Production Fleet deployment remains per-machine until those gates and pooled
 activation transport, demand loading and recovery have passed.
+
+### Private pool process control
+
+The same artifact also publishes `node composition/serve-pool.ts <config.json>`
+for the supervised pooled placement driver. This entrypoint composes the same
+`HostPool`/`runHost`; it does not import private Cloud implementation or schedule
+agent steps. Configuration contains `socket`, `root`, `bundle`, `capacity`,
+`codeWorkers`, `codeQueue` and optional `bind`/`clientOrigin`. The immutable bundle
+is loaded once. The explicit capacity bounds retained control receipts, including
+failed releases; it is not an account's machine allowance or a measured sizing
+recommendation. Native capability constraints still use `BERRY_HOST_CONFIG`.
+Process-wide workspace identity is refused. No ambient provider credentials or
+host account session are imported into a machine.
+
+The Unix socket requires a canonical directory owned by the process UID with no
+group/other permissions; the socket is mode 0600. It never unlinks a pre-existing
+socket. The supervising operator supplies an exact new socket path for a fresh
+process and removes an old path only after positively fencing its old process.
+This is trusted operator IPC, never a tenant endpoint or a sandbox. The transport
+bounds headers, JSON bodies (16 KiB), connections and incomplete-request time.
+
+`GET /` reports `berry-host-pool-v1`, a randomly generated process `incarnation`,
+the admitted sequence high-water mark `through`, and the retained receipt count.
+Every POST captures that exact incarnation and a positive safe integer `sequence`:
+
+| Path | Input beyond incarnation/sequence | Meaning |
+| --- | --- | --- |
+| `/prepare` | `volumeId`, machine `token`, optional public `account` projection and `workspaceIdentity` | Reserve one activation with a generated UUID; validate existing owned directories. No machine is opened. |
+| `/start` | original activation `id` | Dispatch its original `HostPool.open` once. Repeats observe that use, including a failed or closed use. |
+| `/observe` | original activation `id` | Read phase, stopping intent, original release observation and available endpoint. |
+| `/close` | original activation `id` | Request original cleanup. The response does not wait for it or claim completion. |
+| `/acknowledge` | original activation `id` | Forget only positively confirmed release, after the supervisor has retained the receipt durably. |
+
+The supervisor journals and orders preparation sequences per process before
+dispatch. Exact repeated preparation returns its original UUID; changed intent
+refuses. New sequences must exceed the high-water mark, so delayed requests
+cannot recreate a collected activation, even with gaps. A 404/410, disconnected
+socket or new incarnation is never positive release evidence. This bounded
+receipt protocol avoids a permanent tombstone inventory. Preparation sequences
+belong to this process control exchange; Fleet's admitted allocation/start and
+the Machine's accepted operation IDs retain their existing meanings.
+
+Volumes already exist under `<root>/<volumeId>/{state,workspace,home}`; preparation
+refuses symlinked or differently owned directories. History remains
+`state/machine.sqlite`, and each machine receives its own workspace and HOME.
+Cloud's volume owner must retain and fence the original filesystem. A confirmed
+activation release joins Host/components/SQLite cleanup; it does not detach a
+mount or certify termination of unknown external effects. Full Fleet stop
+evidence additionally requires the original outer storage release.
+
+Control responses return immediately after admission; observing a slow machine
+does not join its IO or block a peer. Losing the connection does not cancel an
+accepted operation. Process shutdown stops accepting commands and joins the
+original HostPool. SIGKILL cannot emit a graceful-release receipt. The private
+process tests exercise two actual machines, separate credentials, lost responses,
+repeated commands, receipt collection, socket collisions, malformed assembly,
+and original accepted History through SIGKILL/restart. The first fixture expected
+HTTP 201 instead of the machine API's actual 202; that failed attempt is retained.
+
+This contract follows [AWS's idempotent request guidance](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/)
+on caller intent and late arrivals, [Orleans lifecycle](https://learn.microsoft.com/en-us/dotnet/orleans/grains/grain-lifecycle)
+on activation and crash boundaries, and [Kubernetes fencing guidance](https://kubernetes.io/docs/tasks/run-application/force-delete-stateful-set-pod/).
+It uses Node's ordinary HTTP server over Unix IPC, not a new wire framing library.
+None of those references establishes Berry's capacity or latency. The physical
+Cloud pool driver, its independent expiry, complete native-effect isolation and
+matched deployed measurements remain unqualified; this process is not enabled
+on staging by merely publishing its entrypoint.
