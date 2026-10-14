@@ -15,7 +15,8 @@ export default async function run(session: DesktopSession, input: {cases?: strin
   const {api, signal, page} = session, records = lifeHistory(), cases = input.implicit ? selectImplicitLifeCases(input.cases) : selectLifeCases(input.cases), started = Date.now()
   // Readable History precedes channel activation during normal startup. Join
   // the machine's declared readiness before requesting its Usage channel.
-  await session.wait(() => api.info(signal), info => !info.initializing && info.resources?.includes('usage') === true && !!info.home?.instanceId)
+  await session.wait(() => api.info(signal), info => !(info as {initializing?: boolean}).initializing
+    && info.resources?.includes('usage') === true && !!info.home?.instanceId)
   const byId = new Map(records.map(record => [record.id, record])), byText = new Map(records.map(record => [record.text, record]))
   const instances: Record<string, string> = {}, originalPositions = new Map<string, string>()
   await session.evidence.json('dataset', {version: lifeHistoryVersion, asOf: lifeHistoryAsOf, sources: lifeSources, records})
