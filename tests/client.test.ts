@@ -19,6 +19,7 @@ import {hostAgentId, hostAgentMachine} from './fixtures/host-agent.ts'
 import type {Navigation} from '../machine/ui/navigation.ts'
 
 const token = 'client-test-token-at-least-32-characters'
+const portEvents = (url: unknown) => /\/ports\/[^/]+\/events$/.test(new URL(String(url)).pathname)
 
 test('safe JSON observation retries transport and interrupted bodies under one allowance', async () => {
   const signals: AbortSignal[] = []
@@ -351,7 +352,7 @@ test('lost input acknowledgement keeps one identity across retry and authoritati
   let streams = false, lose = true
   const sent: string[] = []
   const request: typeof fetch = async (url, init) => {
-    if (String(url).includes('/events') && !streams) return new Response(new ReadableStream({
+    if (portEvents(url) && !streams) return new Response(new ReadableStream({
       start(controller) { init!.signal!.addEventListener('abort', () => controller.close(), { once: true }) },
     }), { headers: { 'content-type': 'text/event-stream' } })
     const response = await fetch(url, init)
@@ -378,7 +379,7 @@ test('lost input acknowledgement keeps one identity across retry and authoritati
 test('retrying a lost input receipt after completion does not resume or repeat the accepted message', async t => {
   let lose = true
   const request: typeof fetch = async (url, init) => {
-    if (String(url).includes('/events')) return new Response(new ReadableStream({
+    if (portEvents(url)) return new Response(new ReadableStream({
       start(controller) {init!.signal!.addEventListener('abort', () => controller.close(), {once: true})},
     }), {headers: {'content-type': 'text/event-stream'}})
     const response = await fetch(url, init)
@@ -605,7 +606,7 @@ test('observation recovers after more than three failures without clearing the c
   let remaining = 0, attempts = 0, stream: AbortController | undefined
   const cursors: number[] = []
   const request: typeof fetch = async (url, init) => {
-    if (!String(url).includes('/events')) return fetch(url, init)
+    if (!portEvents(url)) return fetch(url, init)
     attempts++
     cursors.push(Number(new URL(String(url)).searchParams.get('after')))
     if (remaining-- > 0) throw new TypeError('Failed to fetch')
@@ -646,7 +647,7 @@ test('wake-up replaces a stalled stream without cancelling a pending send or los
   let stalled = true, release!: () => void, sending = false
   const sent: string[] = []
   const request: typeof fetch = async (url, init) => {
-    if (String(url).includes('/events')) {
+    if (portEvents(url)) {
       signals.push(init!.signal!)
       if (stalled) return new Response(new ReadableStream({ start(controller) {
         init!.signal!.addEventListener('abort', () => controller.close(), { once: true })
@@ -717,7 +718,7 @@ test('authentication and malformed streams require attention instead of endless 
   for (const status of [401, 200]) {
     let attempts = 0
     const request: typeof fetch = async (url, init) => {
-      if (!String(url).includes('/events')) return fetch(url, init)
+      if (!portEvents(url)) return fetch(url, init)
       attempts++
       return status === 401 ? Response.json({ error: 'Access denied' }, { status }) : new Response(
         'id: 2\ndata: {"records":[],"cursor":2,"more":false,"outcome":null}\n\n', { headers: { 'content-type': 'text/event-stream' } })

@@ -18,6 +18,9 @@ import {journalLayout} from '../adapters/stores/layout.ts'
 import {request as rawRequest} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {readEvents} from '../adapters/http/events.ts'
+import {Api} from '../clients/shared/api.ts'
+import {Client} from '../clients/app/src/client.ts'
+import {randomUUID} from 'node:crypto'
 
 function groupProcesses(t: TestContext, observe?: (message: any, worker: ChildProcess) => void): ChildProcess[] {
   const groups: ChildProcess[] = []
@@ -640,4 +643,29 @@ test('a blocked automatic transition cannot hold the due work of an independent 
     assert.equal(workers.length, 2, 'Maintenance reuses the existing process groups')
   } finally {release.resolve()}
   await Promise.race([next.promise, deadline])
+})
+
+test('an idle application client observes its machine without periodic inventory reads or a resident kernel', async t => {
+  const f = await fixture(t, {idleMs: 200}), start = await f.configuration('idle-client')
+  assert.ok(f.pool instanceof HostPool)
+  const use = f.pool.open('idle-client', start), endpoint = await use.ready
+  const paths: string[] = []
+  const api = new Api({url: new URL(endpoint.url).origin, token: start.token}, (url, init) => {
+    const value = new URL(String(url))
+    paths.push(value.pathname)
+    return fetch(endpoint.url + value.pathname + value.search, init)
+  })
+  const client = new Client(api, {read: async () => null, write: async () => {}}, randomUUID)
+  t.after(() => client.close())
+  await client.connect()
+  assert.equal(client.snapshot().status, 'connected')
+  const deadline = Date.now() + 10000
+  while ((await f.pool.statistics()).resident) {assert.ok(Date.now() < deadline); await delay(20)}
+  const before = paths.length
+  await delay(1600)
+  assert.equal(paths.length, before, 'The idle client must not poll machine, instance or resource inventories')
+  assert.ok(paths.includes('/machine/events'))
+  assert.equal((await f.pool.statistics()).resident, 0)
+  assert.equal(client.snapshot().status, 'connected')
+  assert.equal(client.snapshot().machineId, endpoint.machineId)
 })
