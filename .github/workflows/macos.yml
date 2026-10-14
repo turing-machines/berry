@@ -83,7 +83,14 @@ jobs:
             artifacts/tests/*/run.json
             artifacts/tests/*/tests.tap
             artifacts/tests/*/stderr.log
-            ${{ runner.temp }}/berry-macos-smoke-*/
-            ${{ runner.temp }}/berry-macos-install-*/
+            ${{ runner.temp }}/berry-macos-smoke-*/report.json
+            ${{ runner.temp }}/berry-macos-smoke-*/window.png
+            ${{ runner.temp }}/berry-macos-smoke-*/*.log
+            ${{ runner.temp }}/berry-macos-smoke-*/profile/logs/*.jsonl
+            ${{ runner.temp }}/berry-macos-smoke-*/profile/machine/logs/*.jsonl
+            ${{ runner.temp }}/berry-macos-install-*/report.json
+            ${{ runner.temp }}/berry-macos-install-*/*.log
+            ${{ runner.temp }}/berry-macos-install-*/profile/logs/*.jsonl
+            ${{ runner.temp }}/berry-macos-install-*/profile/machine/logs/*.jsonl
           if-no-files-found: warn
           retention-days: 14
