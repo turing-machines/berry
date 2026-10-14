@@ -38,6 +38,8 @@
     "desktop": "node scripts/desktop.ts",
     "desktop:build": "node scripts/desktop-build.ts",
     "desktop:runtime": "node scripts/desktop-runtime.ts",
+    "desktop:release:macos": "node scripts/macos-release.ts",
+    "native:prepare": "node scripts/native-dependencies.ts",
     "acp:build": "node scripts/acp-bridges.ts",
     "browser:install": "playwright-core install chromium --no-shell",
     "test:browser": "node --env-file-if-exists=.env scripts/browser-live.ts",

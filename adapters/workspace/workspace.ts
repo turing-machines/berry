@@ -20,11 +20,13 @@ export class Workspace {
   readonly maxBytes = 1_048_576
   readonly maxTextBytes = 32768
   readonly #identity: string
+  readonly #location: string
   readonly #disk: WorkspaceDisk | undefined
   #writes: Promise<unknown> = Promise.resolve()
 
   constructor(root: string, capacityMB?: number, identity?: string) {
     if (identity !== undefined && (identity.length !== 71 || !/^sha256:[a-f0-9]{64}$/.test(identity))) throw new Error('Workspace identity must be an explicit host scope digest')
+    this.#location = resolve(root)
     this.root = realpathSync(root)
     const stat = statSync(this.root)
     if (!stat.isDirectory()) throw new Error('Workspace must be an existing directory')
@@ -39,7 +41,12 @@ export class Workspace {
   #resolve(path: string): string {
     if (typeof path !== 'string' || !path) throw new Refusal('Expected a nonempty workspace path; use "." for the workspace root')
     if (path.includes('\0')) throw new Refusal('Workspace path must not contain NUL bytes')
-    const target = resolve(this.root, path), rel = relative(this.root, target)
+    // macOS exposes /var and /tmp through system links. Accept absolute paths
+    // under the configured root spelling while retaining the physical boundary.
+    // Links inside the workspace still go through the ordinary lstat refusal.
+    const supplied = isAbsolute(path) ? relative(this.#location, path) : undefined
+    const within = supplied !== undefined && supplied !== '..' && !supplied.startsWith(`..${sep}`) && !isAbsolute(supplied)
+    const target = resolve(this.root, within ? supplied! : path), rel = relative(this.root, target)
     if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new Refusal(`Path leaves the workspace: ${this.root}`)
     return target
   }

@@ -215,7 +215,7 @@ export class ProcessOwners {
       await ownerWrite(join(directory, 'owner.json'), identity)
       // Launch inputs and admitted credentials cross the private IPC channel. The
       // subject environment is never placed in argv or a persistent journal.
-      const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'LANG'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))
+      const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))
       const child = fork(fileURLToPath(new URL('./owner-worker.ts', import.meta.url)), [directory],
         {env: environment, execArgv: [], detached: true, windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc']})
       const startup = new Promise<void>((resolve, reject) => {

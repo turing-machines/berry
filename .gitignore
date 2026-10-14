@@ -1,5 +1,6 @@
 node_modules/
 components/computer/runtime/
+components/audio/runtime/
 __pycache__/
 .berry/
 workspace/

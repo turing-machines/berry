@@ -33,8 +33,26 @@ export async function processBoot(environment: Readonly<Record<string, string>>)
       const value = JSON.parse(stdout)
       if (!isObject(value) || typeof value.host !== 'string' || typeof value.boot !== 'string') return
       host = value.host.replaceAll('-', '').toLowerCase(); boot = value.boot.toLowerCase()
+    } else if (process.platform === 'darwin') {
+      // XNU's boot session UUID changes on reboot, unlike the boot volume UUID
+      // or a wall-clock estimate. Missing evidence must never imply termination.
+      const observe = promisify(execFile)
+      const options = {timeout: 10000, maxBuffer: 65536, env: {PATH: '/usr/bin:/bin:/usr/sbin:/sbin'}}
+      const [machine, session] = await Promise.all([
+        observe('/usr/sbin/ioreg', ['-rd1', '-c', 'IOPlatformExpertDevice'], options),
+        observe('/usr/sbin/sysctl', ['-n', 'kern.bootsessionuuid'], options),
+      ])
+      return macProcessBoot(machine.stdout, session.stdout)
     } else return
     if (!/^[a-f0-9]{32}$/.test(host) || /^0+$/.test(host)) return
     return readProcessBoot({host: address([process.platform, host]), boot})
   } catch {return undefined}
+}
+
+export function macProcessBoot(registry: string, session: string): ProcessBoot {
+  const identities = [...registry.matchAll(/"IOPlatformUUID"\s*=\s*"([a-f0-9-]+)"/gi)]
+  if (identities.length !== 1) throw new Error('macOS host identity is unavailable or ambiguous')
+  const host = identities[0]![1]!.toLowerCase()
+  readProcessBoot({host: address(['darwin', host.replaceAll('-', '')]), boot: host})
+  return readProcessBoot({host: address(['darwin', host.replaceAll('-', '')]), boot: session.trim().toLowerCase()})
 }

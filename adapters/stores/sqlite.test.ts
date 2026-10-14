@@ -10,6 +10,23 @@ import {address, encode} from '../../machine/memory/value.ts'
 import type {Commit} from '../../machine/history/store.ts'
 import {reference} from '../../machine/memory/reference.ts'
 
+test('macOS enables full device-cache sync before writing each History generation', {skip: process.platform !== 'darwin'}, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-fullfsync-')), path = join(directory, 'history.sqlite')
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const original = DatabaseSync.prototype.exec, flags: unknown[] = []
+  t.mock.method(DatabaseSync.prototype, 'exec', function(this: DatabaseSync, sql: string) {
+    original.call(this, sql)
+    if (sql.includes('PRAGMA synchronous=EXTRA')) flags.push(this.prepare('PRAGMA fullfsync').get()!.fullfsync)
+  })
+  const store = new SqliteStore(path)
+  try {
+    const commit: Commit = {version: 1, machineId: 'fullfsync', sequence: 0, previous: null, values: [], events: []}
+    store.initialize([{sequence: 0, record: encode(createRecord(commit, {}, () => false))}])
+    store.reset(1, encode(createRecord({...commit, sequence: 1}, {}, () => false)))
+    assert.deepEqual(flags, [1, 1, 1], 'Initial writer, staged Reset generation and reopened writer must all request F_FULLFSYNC')
+  } finally {store.close()}
+})
+
 test('SQLite has one indexed payload owner and rolls back metadata with rejected pages', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-indexed-pages-')), path = join(directory, 'history.sqlite')
   t.after(() => rm(directory, {recursive: true, force: true}))

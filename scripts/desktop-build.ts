@@ -1,10 +1,11 @@
 import {guardWorkload} from './workload.ts'
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs'
-import {cachedBuild, fingerprint} from './build-cache.ts'
+import {cachedBuild, fingerprint, sourceOnly} from './build-cache.ts'
 import {createRequire, stripTypeScriptTypes} from 'node:module'
 import {desktopSources} from '../clients/desktop/sources.ts'
 import {dirname, relative, resolve} from 'node:path'
+import {writeMacPackageReceipt} from './macos-package.ts'
 import {assembleDesktop, desktopShellFingerprint} from './desktop-assemble.ts'
 
 await guardWorkload()
@@ -12,6 +13,9 @@ await guardWorkload()
 const [platform = process.platform, arch = process.arch] = process.argv.slice(2)
 const target = { win32: 'win', darwin: 'mac', linux: 'linux' }[platform]
 if (!target || !['x64', 'arm64'].includes(arch)) throw new Error('Usage: npm run desktop:build -- <win32|darwin|linux> <x64|arm64>')
+if (platform === 'darwin' && (process.platform !== 'darwin' || process.arch !== arch))
+  throw new Error('Build macOS on a native Mac of the target architecture so signing and native dependencies can be verified')
+const directory = `clients/desktop/release/${target}${arch === 'x64' ? '' : '-' + arch}${platform === 'darwin' ? '' : '-unpacked'}`
 const npm = process.env.npm_execpath
 if (!npm) throw new Error('Use npm run desktop:build')
 function run(args: string[]) {
@@ -51,14 +55,21 @@ if (platform === 'win32') await cachedBuild({name: `shell-${platform}-${arch}`, 
   }})
 await cachedBuild({name: `package-${platform}-${arch}`,
   inputs: () => (platform === 'win32' ? fingerprint(process.cwd(), [shell + '/' + application, 'scripts/desktop-assemble.ts']) : shellInputs())
-    + fingerprint(process.cwd(), ['clients/desktop/runtime', 'scripts/desktop-build.ts', 'scripts/desktop-deploy.ts']),
-  outputs: () => [platform === 'win32' ? `clients/desktop/release/win${arch === 'x64' ? '' : '-' + arch}-unpacked` : 'clients/desktop/release'],
+    + fingerprint(process.cwd(), ['clients/desktop/runtime', 'scripts/desktop-build.ts', 'scripts/desktop-deploy.ts', 'scripts/macos-package.ts']),
+  outputs: () => [directory],
   async build() {
     if (platform === 'win32') {
-      await assembleDesktop(shell + '/' + application, 'clients/desktop/runtime', 'clients/desktop/release/' + application)
+      await assembleDesktop(shell + '/' + application, 'clients/desktop/runtime', directory)
     } else {
       generate()
       run(['clients/desktop/node_modules/electron-builder/cli.js', '--projectDir', 'clients/desktop', `--${target}`, `--${arch}`, '--dir'])
+      if (platform === 'darwin') {
+        const revision = execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim()
+        console.log(JSON.stringify(writeMacPackageReceipt(directory + '/Berry.app', {revision,
+          input: fingerprint(process.cwd(), ['clients/desktop', 'clients/shared', 'clients/app', 'scripts/desktop-build.ts',
+            'scripts/desktop-runtime.ts', 'scripts/macos-package.ts'], sourceOnly)
+            + fingerprint(process.cwd(), ['clients/desktop/runtime', 'clients/app/dist'])})))
+      }
     }
 
   }})
