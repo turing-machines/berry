@@ -24,7 +24,11 @@ test('admitted delegation opens the original public workspace; settled output wa
   assert.equal(peer.preview, 'Create the cinematic website')
   assert.equal(peer.status, 'running')
   assert.equal(f.counts().notices, 0, 'Twelve intermediate responses do not cause twelve assistant model turns')
-  await until(() => f.machine.inspect(f.home).status === 'idle')
+  await f.agents.applySelectedSettings()
+  await until(() => f.machine.inspect(f.machine.queries.latest(f.home)).status === 'idle'
+    && f.machine.unresolvedCalls.length === 1
+    && f.machine.unresolvedCalls[0]!.call.target?.id === 'hold'
+    && f.machine.unresolvedCalls[0]!.inFlight)
   const revision = f.machine.revision
   const history = await api.history(peer.id, signal)
   assert.equal(history.records.filter(record => record.direction === 'output').length, 12)
