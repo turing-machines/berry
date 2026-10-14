@@ -567,5 +567,6 @@ expired native cursor after restart.
 
 Both typechecks, the 604-source architecture check and 95 selected ACP/history
 tests pass (`main-merge-check-3.log`); an incomplete diagnostic receipt remains.
-Source integration into the shared main checkout, the final exact desktop build,
-full live Home cohort and installation are still pending.
+At that qualification, source integration, final build and installation were
+still pending. They are now completed; the combined installed lineage and later
+live assessment are recorded in [the production report](HISTORY_PRODUCTION_2026_10_14.md).

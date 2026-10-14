@@ -1,5 +1,9 @@
 # Automatic recall over one person's life
 
+This is the retained 1,000-record baseline. The later 10,000-record qualification,
+main integration and installed delivery are recorded in
+[the production report](HISTORY_PRODUCTION_2026_10_14.md).
+
 This evaluation exercises the ordinary platform and shipped Home against 1,000
 fictional notes. It adds no domain rules to the product. Projects, people, dates,
 budgets and expected answers exist only in the evaluation fixtures. The platform
