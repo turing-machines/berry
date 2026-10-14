@@ -10,15 +10,18 @@ OS device. There is no device manager, second inventory or recording journal.
 | --- | --- |
 | `berry/windows-audio@3` | WindowsAudioComponent and the package-owned WASAPI helper. A Windows desktop build compiles `wasapi.cs`; runtime never compiles or downloads code. |
 | `berry/alsa-audio@2` | AlsaAudioComponent and `alsa.py`, using `/usr/bin/python3` and `libasound.so.2` on Linux. Capture selects an explicit ALSA PCM endpoint; no default fallback or XRUN reopening. |
+| `berry/avfoundation-audio@1` | AVFoundationAudioComponent and the build-time Swift helper on macOS. Explicit capture-device UID, validated decoded PCM, finite/segmented use, bounded output and OS consent. Native compilation/hardware acceptance remain unverified in the Linux preparation environment. |
 
 Both packages reuse NativeAudioComponent, NativeAudioDevice and AudioHelper for
 the bounded native-helper protocol. That is optional implementation reuse, not
 a superclass that third-party devices must inherit. A vendor can implement
 Component, Device and its narrow interfaces directly through `components/sdk.ts`.
-macOS capture is not implemented or implied by the common contract.
+The macOS supplier is a separate native implementation. Its source is prepared;
+the common contract and passing Linux tests do not prove it compiles or captures
+on a Mac. See the [macOS ledger](../../clients/desktop/MACOS.md) for exact native gates.
 
 The machine selects packages from configuration. The default assembly uses
-`platforms: [win32]` and `platforms: [linux]` to choose initial packages; resolved
+`platforms: [win32]`, `platforms: [linux]` and `platforms: [darwin]` to choose initial packages; resolved
 selections persist in the existing State owner. Existing selections and removal
 tombstones survive changed defaults. There is no runtime OS-to-provider switch.
 Explicitly selecting an unsupported package reports its activation as unavailable.

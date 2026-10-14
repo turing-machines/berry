@@ -46,7 +46,7 @@ try {
   })
   if (stopping) throw new Error('Desktop startup was cancelled')
   const workspace = join(directory, 'workspace'), state = join(directory, 'machine.sqlite')
-  const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT', 'LANG', 'LC_ALL'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))
+  const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'TMPDIR', 'PATHEXT', 'LANG', 'LC_ALL', 'LC_CTYPE'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))
   environment.PATH = dirname(process.execPath) + delimiter + (environment.PATH ?? '')
   const token = randomBytes(32).toString('hex')
   const reset = new Reset(directory, retainMachineSetup, progress, log)

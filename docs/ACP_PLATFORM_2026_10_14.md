@@ -43,7 +43,8 @@ native bookmark retains its capture and ordinal independently of the Port cursor
 Initial hydration precedes list mounting, and scroll direction prevents prepend
 corrections from immediately paging in the opposite direction. Late measured
 movement during a reading gesture refreshes its actual bookmark; the final
-scroll-settled observation retains the displayed offset.
+scroll-settled observation retains the displayed offset. A later size measurement
+also captures committed row geometry, even without another scroll event.
 
 The Activity tab observes common reports from the complete original instance
 chain and imported transcript chunks. It replaces only each source's own latest
@@ -82,22 +83,29 @@ Evidence and separate source, build, installation and running identities belong
 in `artifacts/acp-platform-2026-10-14/verified.json`. Original failed cohorts and
 their exact receipts remain alongside successful qualifications.
 
-The final product capture passes both typechecks and the 593-file architecture
-check. Its 214 distinct selected checks pass across retained exact-source cohorts.
-The aggregate retains a native SIGSEGV; the separate affected-file run retains
-one discovery failure, and that exact case passes independently. Neither failed
-receipt is replaced with a clean aggregate claim. All six final packaged cases
-pass in one cohort, covering 1,203 native messages,
-ordinary and native automatic paging and bookmarks, exact selected-session
-continuation, shared media and Activity, permissions, generated UI and restart.
+The final product capture passes both typechecks, the 593-file architecture check
+and all 214 selected checks in one cohort. The rebuilt final desktop is qualified
+with the common conversation-feed, client-ux and desktop-smoke Windows cases.
+The immediately preceding capture passes the native transcript, session selection,
+ACP conversation and common feed cases; its bookmark check exposed a late size
+measurement without a scroll event. The final change repairs that capture path.
+The retained media cohort passes all six Windows cases in one run, covering
+1,203 native messages, ordinary and native automatic paging and bookmarks, exact
+selected-session continuation, shared media and Activity, permissions, generated
+UI and restart. Earlier aggregate native SIGSEGVs, discovery failures, observer
+and fixture failures remain recorded; their receipts are not replaced.
 Real Codex and Claude inventory/load trials use native accounts without sending
 prompts. Controlled peers establish protocol and client behavior, not universal
 harness compatibility or model quality. Earlier native process crashes remain
 textual evidence; no native-stability or full-platform pass is claimed.
 
 The final rebuilt delivery subject is
-`sha256:4504492359491758dce0f73d8d331a24195ae66dd8674dbbd65e3a3e352742bf`,
-from capture `b360ad41668a3e8a0cab686be7a14a6fdbedb8a038fbf486d5d8a384ba012aa3`.
+`sha256:fcbe7eeeb8ee7d3aa4fb797829e20e15f9e45cc306498cc726ed68d5c3d48e80`,
+from capture `0e1ba9a2cdf17a5ba30e9ac07151cd045edee56585cf5b5d49a7fb8b89d95e7b`.
+The original public conversation description is retained so reviewed updates of
+existing instances preserve their callable contract. The intermediate refusal
+caused by changing that description remains evidence. Final installation,
+running-process and preservation receipts are recorded separately in `verified.json`.
 It retains the preceding combined `8ee5e070` application; five manifest entries
 change and none are removed. The installation, running-process and original
 History/permission/native-association preservation receipts are recorded separately

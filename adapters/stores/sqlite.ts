@@ -9,6 +9,10 @@ import {hasKeys} from '../../utils/object.ts'
 import {readRecord} from '../../machine/history/record.ts'
 
 const applicationId = 0x42455259
+// synchronous=EXTRA selects when to sync. On macOS, fullfsync separately asks
+// SQLite's Unix VFS to flush the device cache with F_FULLFSYNC, including WAL
+// checkpoints. Apply it to every writable history generation before admission.
+const durableSync = 'PRAGMA synchronous=EXTRA; ' + (process.platform === 'darwin' ? 'PRAGMA fullfsync=ON; ' : '')
 const schema = `CREATE TABLE commits (sequence INTEGER PRIMARY KEY, record TEXT NOT NULL) STRICT;
   CREATE TABLE blocks (ref TEXT PRIMARY KEY, sequence INTEGER NOT NULL REFERENCES commits(sequence), value TEXT NOT NULL) STRICT;
   CREATE INDEX blocks_sequence ON blocks(sequence);
@@ -73,7 +77,7 @@ export class SqliteStore {
       this.#db = new DatabaseSync(path, { enableForeignKeyConstraints: true, allowExtension: false, readOnly: this.#readOnly })
       this.#db.exec('PRAGMA busy_timeout=0; PRAGMA trusted_schema=OFF')
       if (this.#readOnly) this.#db.exec('PRAGMA query_only=ON; BEGIN')
-      else this.#db.exec('PRAGMA locking_mode=EXCLUSIVE; PRAGMA synchronous=EXTRA; BEGIN EXCLUSIVE')
+      else this.#db.exec('PRAGMA locking_mode=EXCLUSIVE; ' + durableSync + 'BEGIN EXCLUSIVE')
       const id = this.#db.prepare('PRAGMA application_id').get()!['application_id']
       const version = this.#db.prepare('PRAGMA user_version').get()!['user_version']
       const tables = this.#db.prepare('SELECT name FROM sqlite_schema').all()
@@ -147,7 +151,7 @@ export class SqliteStore {
     closeSync(openSync(staged, 'wx', 0o600))
     const fresh = new DatabaseSync(staged, {allowExtension: false})
     try {
-      fresh.exec('PRAGMA synchronous=EXTRA; BEGIN EXCLUSIVE; ' + schema)
+      fresh.exec(durableSync + 'BEGIN EXCLUSIVE; ' + schema)
       insert(fresh, sequence, record)
       for (const [index, item] of retained.entries()) {
         if (item.sequence !== sequence + index + 1) throw new Error('Invalid replacement sequence')
@@ -168,7 +172,7 @@ export class SqliteStore {
     try {this.#replace()}
     catch (error) {this.#closed = true; this.#guard?.close(); throw error}
     this.#db = new DatabaseSync(this.#path, {allowExtension: false})
-    this.#db.exec('PRAGMA busy_timeout=0; PRAGMA locking_mode=EXCLUSIVE; PRAGMA synchronous=EXTRA; BEGIN EXCLUSIVE; COMMIT')
+    this.#db.exec('PRAGMA busy_timeout=0; PRAGMA locking_mode=EXCLUSIVE; ' + durableSync + 'BEGIN EXCLUSIVE; COMMIT')
     this.#journal('WAL')
   }
 

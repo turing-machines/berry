@@ -10,6 +10,12 @@ import {lease} from '../evals/lease.ts'
 
 await guardWorkload()
 
+if (process.platform === 'darwin') {
+  const {macDesktop} = await import('./desktop-macos.ts')
+  await macDesktop(process.argv.slice(2))
+  process.exit(0)
+}
+
 function run(command: string, args: string[], timeout = 600_000, environment: NodeJS.ProcessEnv = {}): void {
   const result = spawnSync(command, args, { stdio: 'inherit', timeout, windowsHide: true, env: { ...process.env, ...environment, CSC_IDENTITY_AUTO_DISCOVERY: 'false' } })
   if (result.status !== 0) throw new Error(`${command} failed: ${result.error?.message ?? result.status}`)

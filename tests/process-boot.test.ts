@@ -4,7 +4,7 @@ import {randomUUID} from 'node:crypto'
 import {mkdtemp, mkdir, readFile, writeFile, rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {processBoot, readProcessBoot} from '../components/computer/boot.ts'
+import {processBoot, readProcessBoot, macProcessBoot} from '../components/computer/boot.ts'
 import {ProcessOwners, ownerIdentity} from '../components/computer/owner.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {address} from '../machine/memory/value.ts'
@@ -13,13 +13,26 @@ const environment = Object.fromEntries(['SystemRoot', 'TEMP', 'TMP'].flatMap(key
 
 test('local boot evidence is stable, bounded and does not expose the host machine identifier', async () => {
   const first = await processBoot(environment)
-  assert.ok(first, 'A supported Linux or Windows host must supply actual boot evidence')
+  assert.ok(first, 'A supported Linux, Windows or macOS host must supply actual boot evidence')
   assert.deepEqual(await processBoot(environment), first)
   assert.match(first.host, /^sha256:[a-f0-9]{64}$/)
   assert.deepEqual(readProcessBoot(first), first)
   assert.throws(() => readProcessBoot({...first, boot: '00000000-0000-0000-0000-000000000000'}))
   assert.throws(() => readProcessBoot({...first, host: 'another-host'}))
   assert.throws(() => ownerIdentity({token: 'a'.repeat(64), version: 'driver', context: {cwd: '.', deadline: null}, boot: {}}))
+})
+
+test('macOS boot evidence uses one platform UUID and the actual boot session, with no timestamp fallback', () => {
+  const host = '6C07CFF9-8496-4B14-B663-4568989FD65F', boot = randomUUID()
+  const registry = `+-o IOPlatformExpertDevice\n    "IOPlatformUUID" = "${host}"\n`
+  const first = macProcessBoot(registry, boot.toUpperCase() + '\n')
+  assert.equal(first.host, address(['darwin', host.replaceAll('-', '').toLowerCase()]))
+  assert.equal(first.boot, boot)
+  assert.deepEqual(macProcessBoot(registry, boot), first)
+  assert.notEqual(macProcessBoot(registry, randomUUID()).boot, first.boot)
+  for (const value of ['', 'volume-uuid', '00000000-0000-0000-0000-000000000000']) assert.throws(() => macProcessBoot(registry, value))
+  for (const value of ['', registry + registry, registry.replace(host, 'abcd'), registry.replace(host, '00000000-0000-0000-0000-000000000000')])
+    assert.throws(() => macProcessBoot(value, boot))
 })
 
 test('only a different boot of the same local host proves termination; retained bytes stay unchanged', async t => {

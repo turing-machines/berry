@@ -1,0 +1,96 @@
+name: Berry macOS
+on:
+  push:
+    branches: [main]
+    paths-ignore: [berry/**, docs/**]
+  pull_request:
+    paths-ignore: [berry/**, docs/**]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: berry-macos-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: macos-15, arch: arm64, output: mac-arm64}
+          - {runner: macos-15-intel, arch: x64, output: mac}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - name: Retain native witness output in the uploaded runner temporary directory
+        run: printf 'TMPDIR=%s\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24.21.0
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            clients/app/package-lock.json
+            clients/ui-kit/package-lock.json
+            clients/desktop/package-lock.json
+            components/acp/bridges/package-lock.json
+      - name: Install the pinned source and native inputs
+        run: |
+          node -e 'if (process.arch !== "${{ matrix.arch }}") throw Error("Wrong native runner architecture")'
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run native:prepare
+          npm --prefix clients/app ci --ignore-scripts --no-audit --no-fund
+          npm --prefix clients/ui-kit ci --ignore-scripts --no-audit --no-fund
+          npm --prefix components/acp/bridges ci --ignore-scripts --no-audit --no-fund
+          npm --prefix clients/desktop ci --no-audit --no-fund
+      - name: Check platform owners on the actual native filesystem
+        run: |
+          npm run check -- \
+            adapters/stores/sqlite.test.ts tests/storage.test.ts tests/crash-recovery.test.ts \
+            tests/reset-storage.test.ts tests/workspace-files.test.ts tests/workspace-directory.test.ts \
+            tests/retained-files.test.ts tests/computer.test.ts tests/computer-resource.test.ts \
+            tests/computer-terminal.test.ts tests/computer-journey.test.ts tests/process-ownership.test.ts \
+            tests/process-boot.test.ts tests/process-evidence.test.ts tests/runtime-discovery.test.ts \
+            tests/secrets.test.ts tests/acp-mcp.test.ts tests/desktop.test.ts \
+            tests/presentation-owner.test.ts tests/native-dependencies.test.ts tests/macos-package.test.ts \
+            tests/macos-sign.test.ts tests/desktop-lifetime.test.ts tests/desktop-macos-update.test.ts \
+            tests/desktop-update.test.ts tests/ui-catalog-retention.test.ts \
+            tests/acp.test.ts tests/host-computer.test.ts tests/host-options-ownership.test.ts \
+            tests/server-process.test.ts tests/webrtc-native-selection.test.ts tests/webrtc-gathering.test.ts \
+            tests/macos-audio.test.ts tests/audio-capture.test.ts tests/audio-recording.test.ts
+      - name: Build and inspect the actual application bundle
+        run: |
+          npm run desktop:build -- darwin ${{ matrix.arch }}
+          node scripts/macos-package.ts clients/desktop/release/${{ matrix.output }}/Berry.app
+      - name: Exercise the packaged shell, runtime, files, PTY and window lifetime
+        run: node scripts/macos-smoke.mjs clients/desktop/release/${{ matrix.output }}/Berry.app
+      - name: Install, replace a running private instance and verify retained History
+        run: node scripts/macos-install-smoke.mjs clients/desktop/release/${{ matrix.output }}/Berry.app
+      - name: Archive the exact development application
+        run: |
+          mkdir -p artifacts/macos
+          ditto -c -k --sequesterRsrc --keepParent clients/desktop/release/${{ matrix.output }}/Berry.app artifacts/macos/berry-macos-${{ matrix.arch }}.zip
+          cp clients/desktop/release/${{ matrix.output }}/berry-package.json artifacts/macos/
+          shasum -a 256 artifacts/macos/berry-macos-${{ matrix.arch }}.zip > artifacts/macos/archive.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: macos-${{ matrix.arch }}-${{ github.sha }}
+          path: |
+            artifacts/macos/
+            artifacts/tests/*/run.json
+            artifacts/tests/*/tests.tap
+            artifacts/tests/*/stderr.log
+            ${{ runner.temp }}/berry-macos-smoke-*/report.json
+            ${{ runner.temp }}/berry-macos-smoke-*/window.png
+            ${{ runner.temp }}/berry-macos-smoke-*/*.log
+            ${{ runner.temp }}/berry-macos-smoke-*/profile/logs/*.jsonl
+            ${{ runner.temp }}/berry-macos-smoke-*/profile/machine/logs/*.jsonl
+            ${{ runner.temp }}/berry-macos-install-*/report.json
+            ${{ runner.temp }}/berry-macos-install-*/*.log
+            ${{ runner.temp }}/berry-macos-install-*/profile/logs/*.jsonl
+            ${{ runner.temp }}/berry-macos-install-*/profile/machine/logs/*.jsonl
+          if-no-files-found: warn
+          retention-days: 14

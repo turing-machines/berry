@@ -44,6 +44,20 @@
     "win": {
       "signExecutable": false
     },
+    "mac": {
+      "category": "public.app-category.productivity",
+      "minimumSystemVersion": "13.5",
+      "darkModeSupport": true,
+      "identity": "-",
+      "hardenedRuntime": false,
+      "notarize": false,
+      "sign": "./clients/desktop/build/sign.mjs",
+      "entitlements": "entitlements.mac.plist",
+      "entitlementsInherit": "entitlements.mac.plist",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Berry uses the microphone when you explicitly start an audio connection or recording."
+      }
+    },
     "protocols": [{"name": "Berry destination", "schemes": ["berry"]}]
   },
   "dependencies": {
