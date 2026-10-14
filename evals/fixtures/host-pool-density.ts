@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict'
+import {spawn} from 'node:child_process'
+import {randomUUID} from 'node:crypto'
+import {mkdir, readFile, writeFile, appendFile, readdir} from 'node:fs/promises'
+import {isAbsolute, join} from 'node:path'
+import {fileURLToPath} from 'node:url'
+import {monitorEventLoopDelay, performance} from 'node:perf_hooks'
+import {setTimeout as delay} from 'node:timers/promises'
+import {HostPool} from '../../composition/host-pool.ts'
+import {buildAssembly} from '../../composition/assembly.ts'
+import {guardWorkload} from '../../scripts/workload.ts'
+
+type Connection = {url: string; token: string; machineId: string}
+const quantiles = (values: number[]) => {
+  values.sort((a, b) => a - b)
+  const at = (fraction: number) => values[Math.min(values.length - 1, Math.floor(values.length * fraction))] ?? null
+  return {count: values.length, p50: at(.5), p95: at(.95), p99: at(.99), maximum: values.at(-1) ?? null}
+}
+
+// The load generator has a separate process: its sockets, CPU and heap do not
+// enter the measured kernel's resident memory or process CPU counters.
+if (process.argv[2] === '--load') {
+  const connections: Connection[] = JSON.parse(await readFile(process.argv[3]!, 'utf8'))
+  const failures: Record<string, number> = {}, durations: number[] = []
+  const started = performance.now()
+  await Promise.all(connections.map(async (connection, index) => {
+    const began = performance.now(), expected = 'density-' + index
+    try {
+      const request = async (path: string, body?: unknown) => {
+        const response = await fetch(connection.url + path, {method: body === undefined ? 'GET' : 'POST',
+          headers: {authorization: 'Bearer ' + connection.token, 'content-type': 'application/json'},
+          ...(body === undefined ? {} : {body: JSON.stringify(body)}), signal: AbortSignal.timeout(60_000)})
+        if (!response.ok) throw new Error('HTTP ' + response.status)
+        return await response.json() as any
+      }
+      const receipt = await request('/executions', {requestId: randomUUID(), input: expected})
+      for (;;) {
+        const value = await request('/executions/' + encodeURIComponent(receipt.executionId))
+        if (value.outcome) {
+          assert.equal(value.outcome.content, expected)
+          break
+        }
+        if (performance.now() - began > 60_000) throw new Error('Execution deadline')
+        await delay(20)
+      }
+      durations.push(performance.now() - began)
+    } catch (error) {
+      const reason = error instanceof Error ? error.message.slice(0, 120) : 'Unknown load failure'
+      failures[reason] = (failures[reason] ?? 0) + 1
+    }
+  }))
+  console.log(JSON.stringify({machines: connections.length, simultaneousSubmissions: connections.length,
+    elapsedMs: performance.now() - started, latencyMs: quantiles(durations), failures}))
+  if (Object.keys(failures).length) process.exitCode = 1
+} else {
+  const [selected, root, workers = '4'] = process.argv.slice(2)
+  const targets = selected?.split(',').map(Number) ?? []
+  assert.ok(targets.length && targets.every((count, i) => Number.isSafeInteger(count) && count > 0 && count <= 100_000 && (!i || count > targets[i - 1]!)))
+  assert.ok(root && isAbsolute(root))
+  const physicalWorkers = Number(workers)
+  assert.ok(Number.isSafeInteger(physicalWorkers) && physicalWorkers > 0 && physicalWorkers <= 32)
+  await guardWorkload()
+  await mkdir(root, {mode: 0o700})
+  await mkdir(join(root, 'agent'))
+  await writeFile(join(root, 'agent/package.yaml'), 'kind: agent\nname: density/echo\nversion: "1"\ntitle: Echo\ndescription: Return the exact input.\nentry: echo\n')
+  await writeFile(join(root, 'agent/echo.md'), '---\nname: echo\ndescription: Return the exact input.\nlanguage: javascript\ninput: {type: string}\noutput: {type: string}\n---\nexport default input => input\n')
+  const declaration = join(root, 'assembly.yaml')
+  await writeFile(declaration, 'capabilities: []\npackages: {density/echo: {version: "1", source: ./agent/package.yaml}}\nentry: density/echo\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 2, timeout: 60000}\n')
+  const bundle = await buildAssembly(declaration), connections: Connection[] = []
+  const pool = new HostPool(physicalWorkers, targets.at(-1)!, undefined, physicalWorkers)
+  const eventLoop = monitorEventLoopDelay({resolution: 20})
+  eventLoop.enable()
+  let phase = 'baseline', sampling = Promise.resolve(), timer: ReturnType<typeof setInterval> | undefined
+  const sample = async () => {
+    const status = await readFile('/proc/self/status', 'utf8'), pss = await readFile('/proc/self/smaps_rollup', 'utf8')
+    const metric = {phase, machines: connections.length, at: Date.now(), memory: process.memoryUsage(), cpu: process.cpuUsage(),
+      threads: Number(/^Threads:\s+(\d+)/m.exec(status)![1]), openFiles: (await readdir('/proc/self/fd')).length,
+      pssBytes: Number(/^Pss:\s+(\d+)/m.exec(pss)![1]) * 1024,
+      eventLoopMs: {p99: eventLoop.percentile(99) / 1e6, maximum: eventLoop.max / 1e6}}
+    await appendFile(join(root, 'metrics.jsonl'), JSON.stringify(metric) + '\n')
+  }
+  try {
+    await sample()
+    timer = setInterval(() => {sampling = sampling.then(sample)}, 1000)
+    for (const target of targets) {
+      phase = 'starting'
+      const started = performance.now(), durations: number[] = []
+      while (connections.length < target) {
+        const first = connections.length, count = Math.min(16, target - first)
+        const opened = await Promise.all(Array.from({length: count}, async (_, offset) => {
+          const id = 'machine-' + (first + offset), workspace = join(root, id), token = randomUUID() + randomUUID()
+          await mkdir(workspace)
+          const began = performance.now()
+          const use = pool.open(id, {bundle, token, components: {workspace, state: join(root, id + '.sqlite'), environment: {}}})
+          const endpoint = await use.ready
+          durations.push(performance.now() - began)
+          return {url: endpoint.url, token, machineId: endpoint.machineId}
+        }))
+        connections.push(...opened)
+      }
+      assert.equal(new Set(connections.map(value => value.machineId)).size, target)
+      assert.equal(new Set(connections.map(value => new URL(value.url).origin)).size, 1)
+      await appendFile(join(root, 'results.jsonl'), JSON.stringify({phase, machines: target, elapsedMs: performance.now() - started, latencyMs: quantiles(durations)}) + '\n')
+      phase = 'idle'
+      await delay(3000)
+      await sample()
+      const path = join(root, 'connections.json')
+      await writeFile(path, JSON.stringify(connections), {mode: 0o600})
+      phase = 'active'
+      eventLoop.reset()
+      const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--load', path],
+        {stdio: ['ignore', 'pipe', 'pipe'], env: {PATH: process.env.PATH}, timeout: 90_000})
+      let output = '', diagnostic = ''
+      child.stdout.on('data', data => {output += data})
+      child.stderr.on('data', data => {diagnostic += data; if (diagnostic.length > 65536) child.kill('SIGTERM')})
+      const code = await new Promise<number | null>((resolve, reject) => {child.once('error', reject); child.once('exit', resolve)})
+      await appendFile(join(root, 'results.jsonl'), JSON.stringify({phase, machines: target, exit: code,
+        result: output.trim() ? JSON.parse(output) : null, diagnostic: diagnostic.slice(-4096)}) + '\n')
+      await sample()
+      console.log(JSON.stringify({machines: target, loadExit: code, results: join(root, 'results.jsonl')}))
+    }
+  } catch (error) {
+    await appendFile(join(root, 'results.jsonl'), JSON.stringify({phase, machines: connections.length,
+      error: error instanceof Error ? {name: error.name, message: error.message, stack: error.stack} : String(error)}) + '\n')
+    throw error
+  } finally {
+    phase = 'closing'
+    if (timer) clearInterval(timer)
+    await pool.close()
+    await sampling
+    await sample()
+    eventLoop.disable()
+  }
+}
