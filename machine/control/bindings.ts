@@ -7,6 +7,19 @@ import {validateDelegation} from './tool.ts'
 
 type Configured = Readonly<{ target: Target; implementation: Binding }>
 
+function contract(value: Target): Target {
+  const target = immutable(value)
+  if (!target.id || !target.version || !['tool', 'step'].includes(target.kind)) throw new Error('Invalid binding contract')
+  if (target.selection !== undefined && (target.kind !== 'tool' || typeof target.selection !== 'string' || !target.selection || target.selection.length > 4096)) throw new Error('Invalid Tool selection')
+  validateDefinition(target.definition)
+  if (target.delegation !== undefined) {
+    if (target.kind !== 'tool') throw new Error('Only a Tool can hold delegation authority')
+    validateDelegation(target.delegation)
+  }
+  if (target.port) validatePort(target.port)
+  return target
+}
+
 // A valid composition can outlive its resources or supported execution profile. Keep this expected
 // host mismatch distinct from malformed content or a broken loader.
 export class UnavailableBinding extends Error {}
@@ -19,16 +32,40 @@ export class UnavailableResource extends UnavailableBinding {}
 export class Bindings {
   readonly #bindings = new Map<string, Configured>()
   readonly #selected = new Map<string, string>()
+  readonly #contracts = new Map<string, Target>()
+  readonly #names = new Map<string, Set<string>>()
   readonly #preparing = new Map<string, number>()
+  #revision = 0
   #targets: readonly Target[] | undefined
   constructor(bindings: readonly Binding[]) { this.prepare(bindings)() }
-  has(id: string): boolean { return this.#selected.has(id) }
+  get revision(): number {return this.#revision}
+  has(id: string): boolean { return this.#names.has(id) }
+  // Accepted descriptions can be used to plan a call before its implementation
+  // arrives. Ambiguous historical names never select a version; an exact Target
+  // is required. Neither description nor a name grant can dispatch an effect.
+  describe(target: string | Target): Target | undefined {
+    const configured = this.get(target)
+    if (configured) return configured.target
+    if (typeof target !== 'string') return this.#contracts.get(address(target))
+    const names = this.#names.get(target)
+    return names?.size === 1 ? this.#contracts.get(names.values().next().value!) : undefined
+  }
+  #declare(target: Target): void {
+    const key = address(target)
+    if (this.#contracts.has(key)) return
+    this.#contracts.set(key, target)
+    this.#revision++
+    const names = this.#names.get(target.id) ?? new Set<string>()
+    names.add(key); this.#names.set(target.id, names)
+  }
   preparing(target: Target): boolean {return !this.get(target) && this.#preparing.has(address(target))}
   // A retained Target can await its original implementation. This records no
   // callable, replacement identity or authority; resolution still requires get.
   defer(targets: readonly Target[]): () => void {
-    const keys = [...new Set(targets.map(target => address(target)))]
+    const captured = targets.map(contract), keys = [...new Set(captured.map(target => address(target)))]
+    for (const target of captured) this.#declare(target)
     for (const key of keys) this.#preparing.set(key, (this.#preparing.get(key) ?? 0) + 1)
+    if (keys.length) this.#revision++
     let released = false
     return () => {
       if (released) return
@@ -38,6 +75,7 @@ export class Bindings {
         if (remaining) this.#preparing.set(key, remaining)
         else this.#preparing.delete(key)
       }
+      if (keys.length) this.#revision++
     }
   }
   get(target: string | Target): Configured | undefined {
@@ -56,18 +94,15 @@ export class Bindings {
   get implementations(): readonly Binding[] { return [...this.#selected.values()].map(key => this.#bindings.get(key)!.implementation) }
   get retained(): readonly Binding[] { return [...this.#bindings.values()].map(binding => binding.implementation) }
 
-  prepare(bindings: readonly Binding[], retained = false): () => void {
+  prepare(bindings: readonly Binding[], retained = false, descriptions: readonly Target[] = []): () => void {
     const added = new Map<string, Configured>()
+    const contracts = descriptions.map(contract)
     const names = new Set<string>()
     for (const binding of bindings) {
       if (!binding.id || !binding.version || !retained && names.has(binding.id)) throw new Error('Invalid or duplicate binding')
       names.add(binding.id)
-      const target = immutable(targetOf(binding))
+      const target = contract(targetOf(binding))
       const key = address(target)
-      if (target.selection !== undefined && (target.kind !== 'tool' || typeof target.selection !== 'string' || !target.selection || target.selection.length > 4096)) throw new Error('Invalid Tool selection')
-      validateDefinition(target.definition)
-      if (target.delegation !== undefined) validateDelegation(target.delegation)
-      if (target.port) validatePort(target.port)
       const previous = this.#bindings.get(key)
       if (!retained && this.#selected.has(binding.id) && this.#selected.get(binding.id) !== key) throw new Error('Configured binding identity cannot change')
       const common = { id: target.id, version: target.version, ...(target.selection === undefined ? {} : {selection: target.selection}), ...(target.port ? { port: target.port } : {}) }
@@ -96,12 +131,14 @@ export class Bindings {
         if (!retained && current && current !== key) throw new Error('Stale binding publication')
       }
       for (const [key, binding] of added) {
-        if (!this.#bindings.has(key)) this.#bindings.set(key, binding)
+        if (!this.#bindings.has(key)) {this.#bindings.set(key, binding); this.#revision++}
+        this.#declare(binding.target)
         if (!this.#selected.has(binding.target.id)) {
           this.#selected.set(binding.target.id, key)
           this.#targets = undefined
         }
       }
+      for (const target of contracts) this.#declare(target)
     }
   }
 }

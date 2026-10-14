@@ -318,3 +318,51 @@ The earlier attempt `qualification-2` stops at an evaluator type error before
 packaging; the optional channel predicate is corrected in this qualified source.
 These passes do not close the remaining component barrier or certify concurrent
 later source changes. This artifact has not been installed.
+
+## Accepted contracts before implementation availability
+
+Bindings now owns separate exact Target descriptions and actual implementations.
+Descriptions are transient indexes over accepted History, not another database
+or permission store. An ambiguous historical name cannot select a version. Native
+imports carry contracts and grants rather than host methods; restored loader
+proposals return the original Target set separately from available implementations.
+Installations verifies both that set and every supplied implementation against
+the original immutable receipt. The `UnavailableTool` implementation is deleted.
+Control admits a planned call against its contract, then waits for an exact owned
+loading hold or refuses a missing new dispatch. Previously dispatched effects
+remain unknown without original recovery evidence; access returning cannot rewrite
+them. Current-name selection, grants and exact implementation checks stay distinct.
+
+Restored binding can overlap a resource acquisition owned by the surrounding
+attachment. It holds original preparation and execution Targets until that owner
+settles, while each verified native preparation becomes usable independently.
+The acquisition owner remains responsible for cancellation/join before final
+capture; the promise does not create another resource lifetime. An exact ready
+implementation bypasses any other holder immediately. Availability warnings now
+derive from Bindings and its transient cache revision, rather than retaining an
+independent stale warning string.
+
+The native witness in `tests/installation-readiness.test.ts` restores the original
+preparation with one real operation still absent, executes its ready branch,
+records the delayed branch without dispatch, performs an independent State write,
+then supplies the exact original implementation and observes one effect. Separate
+controls cover changed/withdrawn identities, ambiguous names, lost acknowledgements,
+retained unknown effects and access returning without reopening. Historical tests
+now assert the retained installation contract and absence of a fake callable.
+
+This removes the implementation-coupled refusal representation; it does not yet
+wire incremental HostComponents publication or remove the overall component
+collection barrier in openAssembly. Model/environment/document reconstruction,
+specific action waits, CPU/native profiling and final combined delivery remain
+required. The earlier packaged artifact does not contain this source stage.
+
+`contracts-serial-1.log` passes all 95 selected checks on the final contract
+implementation with an explicit Node `--test-concurrency=1` and compile cache.
+Both typechecks and architecture pass in `contracts-check-4.log`; the three
+focused final cohorts pass 23, 16 and 57 checks, respectively. The first parallel
+cohort retains five historical assertions expecting refusal implementations and
+one file-level Node SIGSEGV; the assertions now check the retained contracts and
+absence of a callable. Serial success does not establish a native crash repair.
+The initial check invocation also retains a WSL interop/service-start failure;
+using the existing live system interop endpoint starts the same installed workload
+owner without changing its mode or bypassing admission.

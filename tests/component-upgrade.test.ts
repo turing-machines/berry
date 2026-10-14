@@ -76,7 +76,8 @@ test('an explicit Web component update preserves prior Targets, work and grants 
     assert.deepEqual(opened.machine.selections,selected)
     assert.deepEqual(await opened.machine.outcome(opened.machine.inspect(execution).outcome!), outcome)
     for(const target of targets.filter(item=>original.installation.bindings.some(binding=>binding.id===item.id)))
-      assert.deepEqual(opened.machine.targets.find(item=>item.id===target.id),target)
+      assert.deepEqual(opened.machine.installations[0]!.installation.bindings.find(item=>item.id===target.id),target)
+    assert.equal(opened.machine.hasTarget(targets.find(target=>target.id==='web_fetch')!),false,'A retained definition is not a callable replacement')
     assert.equal(opened.machine.installations.find(item=>item.root===original.root)?.available,true)
     assert.deepEqual((await administration().read(AbortSignal.timeout(10000)) as any).permissions,permissions)
     if(phase==='disabled') {
@@ -124,7 +125,8 @@ for (const Search of [DuckDuckGoComponent, SerperComponent]) test(`removed Web o
       assert.deepEqual(reopened.machine.installations[0]!.installation, prepared.installation)
       assert.equal(reopened.machine.installations[0]!.available, true, 'A missing resource does not block independent work in the retained program')
       assert.match(reopened.machine.installations[0]!.reason!, /Unavailable resources: web_search/)
-      assert.deepEqual(reopened.machine.targets.find(target => target.id === 'web_search'), targetOf(legacyBinding), 'The retained refusal surface cannot substitute another supplier')
+      assert.deepEqual(reopened.machine.installations[0]!.installation.bindings.find(target => target.id === 'web_search'), targetOf(legacyBinding), 'The retained contract cannot substitute another supplier')
+      assert.equal(reopened.machine.hasTarget(targetOf(legacyBinding)), false, 'An absent supplier exposes no callable implementation')
       if (!opening) {
         const refused = await reopened.machine.invoke(prepared.root, 'agent', 'search', {...limits, deadline: Date.now() + limits.timeout})
         assert.match(JSON.stringify(await reopened.machine.run(refused)), /resource_unavailable/, 'The absent supplier refuses before dispatch')

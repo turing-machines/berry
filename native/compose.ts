@@ -31,30 +31,32 @@ import {isObject} from '../utils/object.ts'
 import type {InstallationConnections} from '../machine/installations.ts'
 
 export type BoundRoutine = Readonly<{ binding: Binding; permissions: readonly string[] }>
-export type ImportedBinding = BoundRoutine & Readonly<{ source?: RoutineDefinition }>
+export type ImportedBinding = Readonly<{target: Target; permissions: readonly string[]; source?: RoutineDefinition}>
 
 export function composeRoutines(management: ContextManagement, definitions: readonly RoutineDefinition[], catalog: ModelCatalog,
   bindings: readonly Binding[], permissions: readonly string[], context: ReadonlyMap<string, ContextPolicy> = new Map(), scoped = false,
   imports: ReadonlyMap<string, ImportedBinding> = new Map(), code?: CodeRuntime,
   content?: Readonly<{ reader: Content; sources: ReadonlyMap<string, CompiledSource>; interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string> }>,
-  environment: ReadonlyMap<string, string> = new Map(), captured?: Json, connections?: InstallationConnections): Readonly<{
-    routines: readonly BoundRoutine[]; bindings: readonly Binding[]; interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string>; capture: Json; dependencies: readonly Binding[]
+  environment: ReadonlyMap<string, string> = new Map(), captured?: Json, connections?: InstallationConnections, retainedTargets: readonly Target[] = []): Readonly<{
+    routines: readonly BoundRoutine[]; bindings: readonly Binding[]; interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string>; capture: Json; dependencies: readonly Binding[]; targets: readonly Target[]
   }> {
   management = contextManagement(management)
   if (!definitions.length && !content) throw new Error('Composition requires at least one routine')
   if (bindings.some(binding => !('tool' in binding))) throw new Error('External steps require explicit imported exports and permissions')
   const declared = new Set(definitions.map(source => source.definition.name))
   const external = [...catalog.bindings, ...bindings].filter(binding => !declared.has(binding.id) && !imports.has(binding.id))
-  const targets = new Map(external.map(binding => [binding.id, immutable(targetOf(binding))]))
+  const descriptions = retainedTargets.filter(target => target.kind === 'tool' && permissions.includes(target.id) && !declared.has(target.id) && !imports.has(target.id))
+  const targets = new Map(descriptions.map(target => [target.id, immutable(target)]))
+  for (const binding of external) targets.set(binding.id, immutable(targetOf(binding)))
   const externalNames = new Map(Object.entries(connections ?? {}))
-  if (targets.size !== external.length) throw new Error('Duplicate external binding ID')
+  if (new Set(external.map(binding => binding.id)).size !== external.length) throw new Error('Duplicate external binding ID')
   for (const [name, id] of externalNames) {
     const target = targets.get(id)
     if (!target || target.kind !== 'tool') throw new UnavailableResource('Selected external connection is unavailable: ' + id)
     targets.set(name, target)
   }
   for (const [name, imported] of imports) {
-    targets.set(name, immutable(targetOf(imported.binding)))
+    targets.set(name, immutable(imported.target))
   }
   const sources = [...definitions].map(immutable).sort((a, b) => compare(a.definition.name, b.definition.name))
   const grants = new Set(permissions)
@@ -91,7 +93,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
         pending.push(...value.references.map(ref => ref.$ref))
       } else if (content.interfaces.has(ref)) {
         for (const dependency of content.interfaces.get(ref)!) {
-          const name = [...imports].find(([, value]) => value.binding.id === dependency.target.id)?.[0]
+          const name = [...imports].find(([, value]) => value.target.id === dependency.target.id)?.[0]
           if (!name) throw new Error('Referenced interface has no composed binding')
           dependencies.add(name)
         }
@@ -208,7 +210,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
       for (const target of transferred.get(name)!) operations.add(name + ':' + target)
       for (const id of dependencies(current.source)) {
         const imported = imports.get(id)
-        if (imported) for (const permission of [imported.binding.id, ...imported.permissions]) needed.add(permission)
+        if (imported) for (const permission of [imported.target.id, ...imported.permissions]) needed.add(permission)
         else needed.add(externalNames.get(id) ?? id)
         if (byName.has(id)) pending.push(id)
       }
@@ -239,11 +241,11 @@ export function composeRoutines(management: ContextManagement, definitions: read
     tools: [...new Map([...targets].filter(([name]) => referenced.has(name)).map(([, target]) => [target.id, target])).values()]
       .sort((a, b) => compare(a.id, b.id)),
     ...(connections ? {externalConnections: immutable(connections)} : {}),
-    ...(imports.size ? { imports: [...imports].map(([name, item]) => ({ name, target: targetOf(item.binding), permissions: item.permissions }))
+    ...(imports.size ? { imports: [...imports].map(([name, item]) => ({ name, target: item.target, permissions: item.permissions }))
       .sort((a, b) => compare(a.name, b.name)) } : {}),
   })
   const version = address(composition)
-  const identity = (name: string): string => imports.get(name)?.binding.id ?? (scoped && names.has(name) ? `${version}/${name}` : externalNames.get(name) ?? name)
+  const identity = (name: string): string => imports.get(name)?.target.id ?? (scoped && names.has(name) ? `${version}/${name}` : externalNames.get(name) ?? name)
   const operationId = (key: string) => `${version}/call/${key}`
   const granted = (name: string): readonly string[] => imports.get(name)?.permissions ?? [...(required.get(name) ?? []).map(id => names.has(id) ? identity(id) : id),
     ...(requiredOperations.get(name) ?? []).map(operationId)]
@@ -414,5 +416,6 @@ export function composeRoutines(management: ContextManagement, definitions: read
       : 'Retained native construction is unavailable or changed')
   }
   return Object.freeze({ routines: Object.freeze(admitted), bindings: Object.freeze([...admitted.map(routine => routine.binding), ...operations.values()]), interfaces, readers, capture: composition,
-    dependencies: Object.freeze(external.filter(binding => composition.tools.some(target => target.id === binding.id))) })
+    dependencies: Object.freeze(external.filter(binding => composition.tools.some(target => target.id === binding.id))),
+    targets: Object.freeze(composition.tools) })
 }

@@ -26,19 +26,20 @@ type Options = Readonly<{
 }>
 
 type Capacity = number | ((history: History, state: State) => number | Promise<number>)
-type RestoredMachine = Readonly<{machine: Machine; bind(bindings: readonly Binding[], load?: CompositionLoader): Promise<void>}>
+type RestoredMachine = Readonly<{machine: Machine; bind(bindings: readonly Binding[], load?: CompositionLoader, resources?: Promise<void>): Promise<void>}>
 
 async function restore(history: History, bindings: readonly Binding[], capacity: Capacity, options: Pick<Options, 'clock' | 'log'>, preparing = false): Promise<RestoredMachine> {
   const resources = new Bindings(bindings), state = new State(history)
   const installations = await Installations.open(history, resources, state, preparing)
   const slots = typeof capacity === 'function' ? await capacity(history, state) : capacity
   const machine = new Machine(await Control.open(history, resources, options.clock ?? new SystemClock(), slots, options.log), installations, state)
-  const release = preparing ? resources.defer(machine.executions.flatMap(execution => [execution.target,
-    ...(execution.position ? [execution.position.target] : []), ...execution.calls.flatMap(call => call.target ? [call.target] : [])])) : () => {}
+  const release = preparing ? resources.defer([...machine.installations.flatMap(item => item.installation.bindings),
+    ...machine.executions.flatMap(execution => [execution.target,
+      ...(execution.position ? [execution.position.target] : []), ...execution.calls.flatMap(call => call.target ? [call.target] : [])])]) : () => {}
   let binding: Promise<void> | undefined
-  return {machine, bind(supplied, load) {
+  return {machine, bind(supplied, load, acquisition) {
     if (binding) throw new Error('Restored machine capabilities are already binding')
-    return binding = (async () => {
+    const preparations = (async () => {
       resources.prepare(supplied)()
       const lifecycle = (options.log ?? Logger.silent()).scope('assembly'), documentsStarted = lifecycle.time()
       // Installed documentation is ordinary retained content. Admit its complete
@@ -56,7 +57,11 @@ async function restore(history: History, bindings: readonly Binding[], capacity:
       const installationsStarted = lifecycle.time()
       if (load) await installations.bind(load)
       lifecycle.emit('info', 'assembly.installations', {machineId: machine.id, outcome: 'completed', durationMs: lifecycle.elapsed(installationsStarted), count: machine.installations.length})
-    })().finally(release)
+    })()
+    return binding = Promise.allSettled([preparations, acquisition]).then(results => {
+      const failed = results.find(result => result.status === 'rejected')
+      if (failed?.status === 'rejected') throw failed.reason
+    }).finally(release)
   }}
 }
 

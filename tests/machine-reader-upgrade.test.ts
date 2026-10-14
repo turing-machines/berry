@@ -73,7 +73,8 @@ for (const revision of [2, 3] as const) test(`removed reader v${revision} is not
     const refused = await machine.invoke(root, 'read', {}, limits)
     assert.match(JSON.stringify(await machine.run(refused)), /resource_unavailable/)
     assert.notDeepEqual(machine.targets.find(target => target.id === "machine.catalog.read"), expected)
-    assert.deepEqual(machine.targets.find(target => target.id === 'get_machine'), expected, 'The original unavailable Target remains exact')
+    assert.deepEqual(machine.installations[0]!.installation.bindings.find(target => target.id === 'get_machine'), expected, 'The original unavailable contract remains exact')
+    assert.equal(machine.hasTarget(expected), false, 'A retained contract installs no refusal callable')
     const administration = host.channels(machine).find(channel => channel.name === 'components')!
     const before = await administration.read(AbortSignal.timeout(10000)) as any
     await administration.send({action: 'permissions', version: before.permissions.selected.version,

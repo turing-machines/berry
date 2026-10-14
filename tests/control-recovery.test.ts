@@ -6,6 +6,7 @@ import type {Tool, ToolResult} from '../machine/control/tool.ts'
 import {setup, program, tool, limits, FaultStore} from './helpers.ts'
 import {Host} from '../composition/host.ts'
 import {Machine} from '../machine/machine.ts'
+import {targetOf} from '../machine/control/step.ts'
 
 const relay = (name: string, targets: string[]) => program(({state, results}) => {
   if (state === null) return {state: 0, consume: [], calls: targets.map(target => ({target, args: {task: 'retained'}}))}
@@ -13,6 +14,37 @@ const relay = (name: string, targets: string[]) => program(({state, results}) =>
   return {state: count, consume: results.map(r => r.id), calls: [],
     ...(count === targets.length ? {result: {status: 'completed' as const, content: ['READY']}} : {})}
 }, name)
+
+for (const resolution of ['original', 'changed', 'withdrawn'] as const) test(`an accepted Tool contract plans without an implementation: ${resolution}`, async t => {
+  let effects = 0
+  const operation = {id: 'effect', version: 'original', tool: {definition: {name: 'effect', description: 'Exact retained operation'},
+    execute: async () => {effects++; return {isError: false, content: 'Original result'}}}}
+  const target = targetOf(operation)
+  const parent = program(({state, results}) => state === null
+    ? {state: [], consume: [], calls: [{target, args: {task: 'accepted'}}]}
+    : {state: [], consume: results.map(result => result.id), calls: [], result: {status: 'completed', content: ['Settled']}})
+  const peer = program(() => ({state: null, consume: [], calls: [], result: {status: 'completed', content: ['Independent']}}), 'peer')
+  const f = await setup([parent, peer])
+  t.after(() => f.control.close())
+  const release = f.bindings.defer([target])
+  const id = await f.control.start('main', undefined, ['effect'], limits)
+  await f.control.pump()
+  const call = f.control.view(id).calls[0]!
+  assert.deepEqual(call.target, target)
+  assert.equal(call.dispatched, false)
+  assert.equal(call.outcome, null)
+  assert.equal(f.bindings.get(target), undefined, 'No refusal implementation or fake callable is installed')
+  const independent = await f.control.start('peer', undefined, [], limits)
+  assert.deepEqual(await f.control.run(independent), {status: 'completed', content: ['Independent']})
+  if (resolution !== 'withdrawn') f.bindings.prepare([{...operation, version: resolution === 'original' ? 'original' : 'replacement'}])()
+  release()
+  await f.control.run(id)
+  const settled = f.control.view(id).calls[0]!
+  assert.equal(effects, resolution === 'original' ? 1 : 0)
+  assert.equal(settled.dispatched, resolution === 'original')
+  assert.equal(settled.outcome?.status, resolution === 'original' ? 'completed' : 'failed')
+  assert.deepEqual(settled.target, target, 'Current name selection never rewrites the accepted call')
+})
 
 for (const resolution of ['original', 'changed', 'withdrawn'] as const) test(`retained effect waits for its own binding restoration: ${resolution}`, async t => {
   let effects = 0, recoveries = 0
