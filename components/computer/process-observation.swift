@@ -15,7 +15,7 @@ do {
     guard count > 0 && Int(count) < maximum else { throw ObservationFailure() }
     var output = Data("berry-macos-processes-v1\0".utf8)
     for pid in pids.prefix(Int(count)) where pid > 0 {
-        var path = [CChar](repeating: 0, count: Int(PROC_PIDPATHINFO_MAXSIZE))
+        var path = [CChar](repeating: 0, count: Int(berry_process_path_capacity()))
         errno = 0
         let length = path.withUnsafeMutableBytes { buffer in
             proc_pidpath(pid, buffer.baseAddress!, UInt32(buffer.count))
