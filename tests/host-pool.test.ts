@@ -33,8 +33,9 @@ async function fixture(t: TestContext, options: {resident?: boolean; workers?: n
   const declaration = join(root, 'assembly.yaml')
   await writeFile(declaration, 'capabilities: ' + (options.schedules ? '[machine.schedule.create]' : '[]') + '\npackages: {test/echo: {version: "1", source: ./echo/package.yaml}'
     + (options.vault ? ', berry/vault: {version: "1"}' : '') + '}\nentry: test/echo\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 2, timeout: 10000}\n')
-  const Constructor = options.resident ? ResidentHosts : HostPool
-  const bundle = await buildAssembly(declaration), pool = new Constructor(root, options.workers ?? 1, 32, undefined, options.workers ?? 1, options.idleMs ?? 0)
+  const bundle = await buildAssembly(declaration)
+  const pool = options.resident ? new ResidentHosts(root, options.workers ?? 1, 32, undefined, options.workers ?? 1)
+    : new HostPool(root, options.workers ?? 1, 32, undefined, options.workers ?? 1, options.idleMs ?? 0)
   owned = pool
   const configuration = async (name: string) => {
     const workspace = join(root, name)
@@ -111,13 +112,13 @@ test('failed or duplicate activation cannot replace an owned machine or close it
   const collision = f.pool.open('collision', {...b, components: {...b.components, state: a.components.state}})
   await assert.rejects(collision.ready, /already owned/i)
   await assert.rejects(collision.closed, /already owned/i)
-  assert.equal(f.pool.get('collision'), collision)
-  assert.throws(() => f.pool.open('collision', b), /already owned/)
+  await collision.released
+  assert.equal(f.pool.get('collision'), undefined, 'A namespace collision refused before dispatch owns no writer')
   assert.deepEqual(await ca.request('/machine'), before)
   const receipt = await cb.request('/executions', {requestId: 'after-neighbor-failure', input: 'still available'})
   assert.equal((await completed(t, cb, receipt.executionId)).outcome.content, 'still available')
   await Promise.all([first.close(), peer.close()])
-  await assert.rejects(f.pool.close(), /cleanup is unconfirmed/)
+  await f.pool.close()
   // A fresh physical owner reads both namespaces after the failed activation's
   // cleanup, independently of the original pool's in-memory accounting.
   const storage = new FileStorePool(1, f.root)
@@ -348,15 +349,54 @@ test('one streamed machine response can close without interrupting its peer on t
   for (const response of responses) {assert.equal(response.status, 200); assert.match(response.headers.get('content-type')!, /text\/event-stream/)}
   const readers = responses.map(response => response.body!.getReader())
   await Promise.all(readers.map(async reader => assert.equal((await reader.read()).done, false)))
+  assert.ok(f.pool instanceof HostPool)
+  assert.equal(await f.pool.reclaim('first'), false, 'A live response retains its original kernel')
   await first.close()
   assert.equal((await readers[1]!.read()).done, false)
   for (const abort of aborts) abort.abort()
   await second.close()
 })
 
+test('a wake waits for the empty group to release its original storage workers before creating a replacement', async t => {
+  const workers: Worker[] = [], opened = (worker: Worker) => workers.push(worker)
+  process.on('worker', opened)
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  t.after(() => {release.resolve(); process.off('worker', opened)})
+  const f = await fixture(t), configuration = await f.configuration('handoff')
+  assert.ok(f.pool instanceof HostPool)
+  const c = await client(f.pool.open('handoff', configuration), configuration.token)
+  assert.equal(workers.length, 1)
+  const worker = workers[0]!, send = worker.postMessage.bind(worker)
+  let held = false
+  t.mock.method(worker, 'postMessage', (...args: Parameters<Worker['postMessage']>) => {
+    const message = args[0]
+    if (!held && message?.kind === 'shutdown') {
+      held = true; entered.resolve()
+      void release.promise.then(() => send(...args))
+      return
+    }
+    return send(...args)
+  })
+  assert.equal(await f.pool.reclaim('handoff'), true)
+  await entered.promise
+  assert.equal((await f.pool.statistics()).retiring, 1)
+  const cancelled = f.pool.open('cancelled-during-release', await f.configuration('cancelled-during-release'))
+  await delay(20)
+  await cancelled.close()
+  await assert.rejects(cancelled.ready, /closed before/)
+  let completed = false
+  const request = c.request('/machine').then(value => {completed = true; return value})
+  await delay(20)
+  assert.equal(completed, false)
+  assert.equal(workers.length, 1, 'No second group may enter the old journal while release is pending')
+  release.resolve()
+  assert.equal((await request).machineId, c.machineId)
+  assert.equal(workers.length, 2)
+})
+
 test('idle kernel reclamation releases its writer and evaluator without ending the logical machine or duplicating accepted input', async t => {
-  const f = await fixture(t, {resident: true})
-  assert.ok(f.pool instanceof ResidentHosts)
+  const f = await fixture(t)
+  assert.ok(f.pool instanceof HostPool)
   const start = await f.configuration('sleep'), bytes = new Uint8Array(start.bundle)
   const use = f.pool.open('sleep', {...start, bundle: bytes})
   bytes.fill(0)
@@ -375,6 +415,9 @@ test('idle kernel reclamation releases its writer and evaluator without ending t
     const idle = await f.pool.statistics()
     assert.equal(idle.machines, 2); assert.equal(idle.resident, 0); assert.equal(idle.sleeping, 2)
     assert.equal(idle.artifacts.count, 1)
+    const collision = f.pool.open('sleep-collision', start)
+    await assert.rejects(collision.ready, /already owned/)
+    await collision.released
     assert.equal(idle.code.uses, 0)
     assert.equal(idle.storage.reduce((sum, worker) => sum + worker.stores, 0), 0)
     assert.equal(ended, false)
@@ -391,16 +434,31 @@ test('idle kernel reclamation releases its writer and evaluator without ending t
 })
 
 test('shared ingress wakes one idle activation for concurrent requests and keeps peer identities independent', async t => {
+  const workers: Worker[] = [], exited = new Set<Worker>()
+  const opened = (worker: Worker) => {workers.push(worker); worker.once('exit', () => exited.add(worker))}
+  process.on('worker', opened)
+  t.after(() => process.off('worker', opened))
   const f = await fixture(t, {workers: 2, idleMs: 100})
   const first = await f.configuration('sleep-first'), second = await f.configuration('sleep-second')
   const a = await client(f.pool.open('first', first), first.token), b = await client(f.pool.open('second', second), second.token)
   assert.ok(f.pool instanceof HostPool)
   const until = performance.now() + 10000
-  while ((await f.pool.statistics()).groups.some(group => group?.resident?.resident)) {
+  for (;;) {
+    const stats = await f.pool.statistics()
+    if (stats.resident === 0 && stats.retiring === 0) break
     assert.ok(performance.now() < until, 'Both idle kernels must release their resident state')
     await delay(20)
   }
+  const count = workers.length
+  assert.equal(exited.size, count, 'An empty group must actually exit, releasing its V8 heap')
+  assert.equal((await a.response('/machine', undefined, second.token)).status, 401)
+  assert.equal((await fetch(a.url + '/machine', {headers: {authorization: 'Bearer ' + first.token, origin: 'https://untrusted.example'}})).status, 403)
+  assert.equal((await fetch(a.url + '/machine', {method: 'OPTIONS', headers: {origin: new URL(a.url).origin,
+    'access-control-request-method': 'GET', 'access-control-request-headers': 'authorization'}})).status, 204)
+  assert.equal(workers.length, count, 'Unauthorized traffic and CORS preflight must not activate a kernel')
+  assert.equal((await f.pool.statistics()).resident, 0)
   const responses = await Promise.all(Array.from({length: 8}, () => a.request('/executions', {requestId: 'after-idle', input: 'same input'})))
+  assert.equal(workers.length, count + 1, 'Concurrent wake requests create exactly one replacement group')
   for (const response of responses) assert.deepEqual(response, responses[0])
   assert.equal((await completed(t, a, responses[0].executionId)).outcome.content, 'same input')
   assert.equal((await a.request('/machine')).machineId, a.machineId)
@@ -408,8 +466,8 @@ test('shared ingress wakes one idle activation for concurrent requests and keeps
 })
 
 test('a retained schedule wakes its sleeping kernel without an incoming request and keeps the original occurrence receipt', async t => {
-  const f = await fixture(t, {resident: true, schedules: true})
-  assert.ok(f.pool instanceof ResidentHosts)
+  const f = await fixture(t, {schedules: true})
+  assert.ok(f.pool instanceof HostPool)
   const start = await f.configuration('scheduled'), c = await client(f.pool.open('scheduled', start), start.token)
   const prepared = (await c.request('/preparations')).items.find((item: any) => item.installation.exports.some((entry: any) => entry.name === 'echo'))
   assert.ok(prepared)

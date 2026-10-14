@@ -1,6 +1,6 @@
 import type {IncomingMessage, ServerResponse} from 'node:http'
 import { once } from 'node:events'
-import { timingSafeEqual, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import type { Machine } from '../machine/machine.ts'
 import type { Agents } from '../machine/agents.ts'
 import { address, immutable, type Json } from '../machine/memory/value.ts'
@@ -15,6 +15,7 @@ import {serveFile, receiveFile} from './files.ts'
 import {Logger, logError, logRoute} from '../utils/log.ts'
 import {serviceRoute, serveService} from './service-proxy.ts'
 import {Listener} from './listener.ts'
+import {checkBearer, checkOrigin, authorizationCallback} from './admission.ts'
 
 export type RequestContext = Readonly<{port: number; path: string}>
 
@@ -124,34 +125,6 @@ export class Server {
     void this.close()
   }
 
-  #authenticate(request: IncomingMessage): void {
-    const expected = Buffer.from(`Bearer ${this.#configuration.token}`)
-    const supplied = Buffer.from(request.headers.authorization ?? '')
-    if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) throw new HTTPError(401, 'Bearer token required')
-  }
-
-  #origin(request: IncomingMessage, response: ServerResponse, context: RequestContext): boolean {
-    const origin = request.headers.origin
-    if (![`127.0.0.1:${context.port}`, `localhost:${context.port}`].includes(request.headers.host ?? '')
-      || origin !== undefined && origin !== this.#configuration.clientOrigin) {
-      throw new HTTPError(403, 'Host or Origin is not allowed')
-    }
-    if (origin !== undefined) {
-      response.setHeader('access-control-allow-origin', origin)
-      response.setHeader('vary', 'Origin')
-    }
-    if (request.method !== 'OPTIONS' || context.path.startsWith('/services/')) return false
-    const headers = (request.headers['access-control-request-headers'] ?? '').split(',').map(h => h.trim().toLowerCase()).filter(Boolean)
-    if (!origin || !['GET', 'HEAD', 'POST'].includes(request.headers['access-control-request-method'] ?? '')
-      || headers.some(h => !['authorization', 'content-type', 'last-event-id', 'range', 'if-range', 'x-berry-filename'].includes(h))) {
-      throw new HTTPError(403, 'Preflight is not allowed')
-    }
-    response.setHeader('access-control-allow-methods', 'GET, HEAD, POST')
-    response.setHeader('access-control-allow-headers', 'Authorization, Content-Type, Last-Event-ID, Range, If-Range, X-Berry-Filename')
-    response.writeHead(204).end()
-    return true
-  }
-
   #readResources(): void {
     const resources = this.#resourceSource()
     if (resources.some(resource => !/^[a-z][a-z0-9-]{0,63}$/.test(resource.name))
@@ -207,8 +180,8 @@ export class Server {
     try {
       this.#readResources()
       if (this.#stopping || this.#draining || this.#resetting || !this.#machine.available) throw new HTTPError(503, 'Machine is unavailable')
-      if (this.#origin(request, response, context)) return
-      const callback = /^\/resources\/([a-z][a-z0-9-]{0,63})\/callback\?/.exec(context.path)
+      if (checkOrigin(request, response, context.port, context.path, this.#configuration.clientOrigin)) return
+      const callback = authorizationCallback(context.path)
       if (request.method === 'GET' && callback && this.#resources.get(callback[1]!)?.callback) {
         if (context.path.length > 8192) throw new HTTPError(400, 'Authorization callback exceeds its allowance')
         const parameters = new URL(context.path, 'http://localhost').searchParams
@@ -222,7 +195,7 @@ export class Server {
         response.end('Connected. Return to Berry to continue.')
         return
       }
-      this.#authenticate(request)
+      checkBearer(request, this.#configuration.token)
       if (!context.path.startsWith('/') || context.path.startsWith('//') || context.path.length > 4096) throw new HTTPError(400, 'Invalid request URL')
       const application = serviceRoute(context.path)
       if (application) {
