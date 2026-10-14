@@ -2,6 +2,7 @@ kind: component
 name: berry/ffmpeg
 version: "1"
 component:
+  contributes: {}
   module: ./component.ts#FFmpegComponent
   descriptor:
     id: ffmpeg

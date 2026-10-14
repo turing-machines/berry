@@ -2,6 +2,7 @@ kind: component
 name: berry/harness
 version: "2"
 component:
+  contributes: {"channels":["terminal-*"]}
   module: ../harness.ts#HarnessComponent
   descriptor:
     id: harness

@@ -2,6 +2,7 @@ kind: component
 name: berry/higgsfield-api
 version: "1"
 component:
+  contributes: {"providers":["{id}"],"models":["{id}-*"]}
   module: ../api-component.ts#HiggsfieldAPIComponent
   descriptor:
     id: higgsfield-api

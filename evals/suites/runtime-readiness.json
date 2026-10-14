@@ -2,6 +2,9 @@
   "description": "Demand-loaded distribution, restored chat before component activation, independent exact preparation/receipt recovery and stable Home adoption through actual packaged restart/Reset. No production profile or live inference.",
   "tests": [
     "tests/distribution-loading.test.ts",
+    "tests/package-manifest.test.ts",
+    "tests/manifest.test.ts",
+    "tests/host-delegation-compatibility.test.ts",
     "tests/assembly-readiness.test.ts",
     "tests/installation-readiness.test.ts",
     "tests/instance-input.test.ts",

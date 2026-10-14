@@ -2,6 +2,7 @@ kind: component
 name: berry/avfoundation-audio
 version: "1"
 component:
+  contributes: {}
   module: ../avfoundation-component.ts#AVFoundationAudioComponent
   descriptor:
     id: avfoundation-audio

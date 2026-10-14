@@ -2,6 +2,7 @@ kind: component
 name: berry/openai-realtime
 version: "1"
 component:
+  contributes: {"providers":["{id}"],"models":["{id}-*"]}
   module: ./component.ts#OpenAIRealtimeComponent
   descriptor:
     credentials:

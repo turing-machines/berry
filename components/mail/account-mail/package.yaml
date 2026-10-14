@@ -2,6 +2,7 @@ kind: component
 name: berry/account-mail
 version: "2"
 component:
+  contributes: {}
   module: ../cloud-component.ts#CloudMailComponent
   descriptor:
     id: cloud-mail

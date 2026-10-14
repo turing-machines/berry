@@ -2,6 +2,7 @@ kind: component
 name: berry/web
 version: "4"
 component:
+  contributes: {}
   module: ./component.ts#WebComponent
   descriptor:
     id: web

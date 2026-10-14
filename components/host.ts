@@ -1,7 +1,7 @@
 import type {Services} from '../machine/services.ts'
 import type {Component} from '../machine/component.ts'
 import type {ComponentPackage, ComponentRecord} from '../machine/components.ts'
-import type {ComponentContribution} from './contracts.ts'
+import type {ComponentContribution, ComponentContributions} from './contracts.ts'
 import type {Workspace} from '../adapters/workspace/workspace.ts'
 import type {SecretResolver, SecretKeyProtection, ManagedCredentials} from '../machine/secrets.ts'
 import type {Clock} from '../machine/control/clock.ts'
@@ -35,6 +35,7 @@ export type ComponentHost = Readonly<{
 
 export interface ComponentType {
   readonly package: ComponentPackage
+  readonly contributes?: ComponentContributions
   new(host: ComponentHost, installation: ComponentRecord, dependencies: ReadonlyMap<string, Component<ComponentContribution>>): Component<ComponentContribution>
 }
 
@@ -42,5 +43,6 @@ export interface ComponentType {
 // trusted source; ComponentScope continues to own activation and cleanup.
 export type ComponentSource = Readonly<{
   package: ComponentPackage
+  contributes?: ComponentContributions
   load(): Promise<ComponentType>
 }>

@@ -2,6 +2,7 @@ kind: component
 name: berry/openrouter
 version: "2"
 component:
+  contributes: {"providers":["{id}"],"models":["{id}-*"]}
   module: ./component.ts#OpenRouterComponent
   descriptor:
     credentials:

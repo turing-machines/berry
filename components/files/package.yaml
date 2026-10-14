@@ -2,6 +2,7 @@ kind: component
 name: berry/retained-files
 version: "2"
 component:
+  contributes: {}
   module: ./component.ts#FileContentComponent
   descriptor:
     id: files

@@ -2,6 +2,7 @@ kind: component
 name: berry/docker-services
 version: "1"
 component:
+  contributes: {"drivers":["container"]}
   module: ./component.ts#DockerContainerComponent
   profiles:
     - ../model-server/profile.ts#TranscriptionProfile
