@@ -6,6 +6,10 @@ COPY package.json package-lock.json ./
 COPY vendor/berry-cloud-client-0.1.0.tgz ./vendor/berry-cloud-client-0.1.0.tgz
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 RUN npm_config_jobs=2 MAKEFLAGS=-j2 npm rebuild node-pty --foreground-scripts
+COPY clients/app/package.json clients/app/package-lock.json ./clients/app/
+COPY clients/ui-kit/package.json clients/ui-kit/package-lock.json ./clients/ui-kit/
+RUN npm --prefix clients/app ci --ignore-scripts --no-audit --no-fund
+RUN npm --prefix clients/ui-kit ci --ignore-scripts --no-audit --no-fund
 COPY machine/ ./machine/
 COPY server/ ./server/
 COPY adapters/ ./adapters/
@@ -21,8 +25,6 @@ COPY evals/lease.ts evals/evidence.ts evals/timing.ts ./evals/
 COPY clients/app/ ./clients/app/
 COPY clients/shared/ ./clients/shared/
 COPY clients/ui-kit/ ./clients/ui-kit/
-RUN npm --prefix clients/app ci --ignore-scripts --no-audit --no-fund
-RUN npm --prefix clients/ui-kit ci --ignore-scripts --no-audit --no-fund
 COPY evals/host/mode.ts ./evals/host/mode.ts
 RUN npm run ui:build
 COPY deploy/machine/prepare.mjs ./deploy/machine/prepare.mjs

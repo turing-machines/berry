@@ -13,6 +13,7 @@ import {Logger} from '../utils/log.ts'
 import {Deadlines} from '../utils/deadlines.ts'
 import {AssemblySource} from './assembly.ts'
 import type {CandidateInspection} from './runtime-inspection.ts'
+import {processScope} from '../adapters/process/scope.ts'
 
 export type PoolArtifact = Readonly<{bundle: Uint8Array | AssemblySource; directory: string}>
 export type PoolOptions = Readonly<{
@@ -49,6 +50,7 @@ const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
 export class HostPoolServer {
   readonly incarnation = randomUUID()
   readonly startedAt = new Date().toISOString()
+  readonly #process = processScope()
   readonly #pool: HostPool
   readonly #options: Omit<PoolOptions, 'artifacts'>
   readonly #artifacts = new Map<string, {bundle: AssemblySource; runtime: RuntimeSource}>()
@@ -144,7 +146,7 @@ export class HostPoolServer {
     try {
       if (this.#closing) throw new HTTPError(503, 'Pool is closing')
       if (request.method === 'GET' && request.url === '/') {
-        response.end(JSON.stringify({contract: 'berry-host-pool-v4', incarnation: this.incarnation, startedAt: this.startedAt,
+        response.end(JSON.stringify({contract: 'berry-host-pool-v5', incarnation: this.incarnation, startedAt: this.startedAt, process: this.#process,
           artifacts: [...this.#artifacts.keys()], supervisor: this.#supervisor ?? null, through: this.#through, retained: this.#activations.size}))
         return
       }

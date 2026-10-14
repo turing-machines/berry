@@ -15,7 +15,8 @@ const [output, sizes = '100,1000,10000'] = process.argv.slice(2), targets = size
 assert.ok(output && isAbsolute(output) && targets.every((n,i) => Number.isSafeInteger(n) && n > 0 && n <= 100000 && (!i || n > targets[i-1]!)))
 await guardWorkload()
 await mkdir(output, {mode: 0o700})
-const root = await mkdtemp(join(tmpdir(), 'berry-contact-')), socket = join(root, 'control.sock')
+const root = await mkdtemp(join(tmpdir(), 'berry-contact-')), endpoint = join(root, 'control.json')
+let socket: string
 await mkdir(join(root, 'agent')); await mkdir(join(root, 'volumes'))
 await writeFile(join(root, 'agent/package.yaml'), 'kind: agent\nname: fixture/echo\nversion: "1"\ntitle: Echo\ndescription: Return input.\nentry: echo\n')
 await writeFile(join(root, 'agent/echo.md'), '---\nname: echo\ndescription: Return input.\nlanguage: javascript\ninput: {type: string}\noutput: {type: string}\n---\nexport default input => input\n')
@@ -24,13 +25,13 @@ await writeFile(declaration, 'capabilities: []\npackages: {fixture/echo: {versio
 const bundle = await buildAssembly(declaration), artifact = 'sha256:' + createHash('sha256').update(bundle).digest('hex')
 await writeFile(bundlePath, bundle)
 const source = fileURLToPath(new URL('../../', import.meta.url)), config = join(root, 'pool.json')
-await writeFile(config, JSON.stringify({socket, root: join(root, 'volumes'), artifacts: {[artifact]: {bundle: bundlePath, directory: source}},
+await writeFile(config, JSON.stringify({endpoint, root: join(root, 'volumes'), artifacts: {[artifact]: {bundle: bundlePath, directory: source}},
   codeWorkers: 1, storageWorkers: 1, codeQueue: 32, leaseMs: 120000}))
 const clockTicks = Number((await promisify(execFile)('getconf', ['CLK_TCK'])).stdout.trim())
 const child = spawn(process.execPath, ['composition/serve-pool.ts', config], {cwd: source,
   env: {PATH: process.env.PATH, LANG: 'C.UTF-8'}, stdio: ['ignore', 'pipe', 'pipe']})
 const closed = new Promise<number | null>((resolve, reject) => {child.once('error', reject); child.once('close', resolve)})
-const ready = Promise.withResolvers<{contract: string; incarnation: string}>()
+const ready = Promise.withResolvers<{contract: string; incarnation: string; socket: string}>()
 child.once('error', ready.reject)
 void closed.catch(() => {})
 let stdout = '', errors = ''
@@ -59,7 +60,7 @@ let complete = false
 try {
   const timeout = setTimeout(() => ready.reject(new Error('Pool readiness deadline')), 15000)
   const description = await ready.promise.finally(() => clearTimeout(timeout))
-  assert.equal(description.contract, 'berry-host-pool-v4')
+  assert.equal(description.contract, 'berry-host-pool-v5'); socket = description.socket
   const attached = await call('/attach', {incarnation: description.incarnation, previous: null}), supervisor = attached.supervisor
   let after = 0, prepared = 0
   const contact = async () => {

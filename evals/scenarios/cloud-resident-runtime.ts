@@ -2,10 +2,11 @@ import assert from 'node:assert/strict'
 import {setTimeout as delay} from 'node:timers/promises'
 import {scenario} from '../scenario.ts'
 
-export default scenario({id: 'cloud-resident-runtime', version: '2', boundary: 'contract', modelMode: 'none', timeoutMs: 90000, evidenceBytes: 1048576,
+export default scenario({id: 'cloud-resident-runtime', version: '3', boundary: 'contract', modelMode: 'none', timeoutMs: 90000, evidenceBytes: 1048576,
   description: 'Two local Cloud accounts use the same ordinary machine pool, retain their History and release independently after contact expiry.',
   async run(context) {
-    const {endpoint, run, source} = context.input
+    const {endpoint, run, source, crash} = context.input
+    await context.evidence.json('scope', {crash: crash === true})
     assert.equal(typeof endpoint, 'string')
     assert.match(endpoint as string, /^http:\/\/127\.0\.0\.1:\d+\/[a-f0-9-]{36}$/)
     const read = async () => {
@@ -26,8 +27,9 @@ export default scenario({id: 'cloud-resident-runtime', version: '2', boundary: '
       await delay(100, undefined, {signal: context.signal})
     }
   },
-  graders: [{id: 'resident-ownership', version: '2', required: true, async assess(evidence) {
+  graders: [{id: 'resident-ownership', version: '3', required: true, async assess(evidence) {
     const r = await evidence.json<any>('result'), a = r.owners?.[0], b = r.owners?.[1]
+    const {crash} = await evidence.json<{crash: boolean}>('scope'), recovered = r.crashRestored
     const pass = r.status === 'complete' && !r.errors.length && r.owners?.length === 2
       && a.account !== b.account && a.machine !== b.machine && a.identity !== b.identity && a.port === b.port
       && a.runtime.pool.runtimeId.startsWith('process:') && a.runtime.pool.runtimeId === b.runtime.pool.runtimeId
@@ -41,7 +43,11 @@ export default scenario({id: 'cloud-resident-runtime', version: '2', boundary: '
       && r.updated.receipt?.executionId === r.restored.receipt?.executionId
       && r.coordinatorRestored && r.expiryReleased && r.allocations === 0
       && r.releases?.length === 3 && new Set(r.releases.map((v: any) => v.id)).size === 3
-      && r.releases.every((v: any) => v.activationStopped && !v.processStopped && v.storageReleased && v.runtime.pool.incarnation === a.runtime.pool.incarnation)
+      && r.releases.every((v: any, i: number) => v.activationStopped && !v.processStopped && v.storageReleased
+        && v.runtime.pool.incarnation === (crash && i > 0 ? recovered?.newPool.incarnation : a.runtime.pool.incarnation))
+      && (!crash || recovered?.identities && recovered.originalVolumes && recovered.termination === 'restarted'
+        && recovered.oldPool.incarnation === a.runtime.pool.incarnation && recovered.newPool.incarnation !== recovered.oldPool.incarnation
+        && recovered.originalReceipt?.executionId === r.restored.receipt?.executionId)
     return {status: pass ? 'pass' : 'fail', evidence: ['result'],
       explanation: 'Real account creation, Free, exact shared-process routing, cross-account refusal, retained History, coordinator reconstruction and independent lease release must all succeed. This does not certify native tenant isolation, model quality or production density.'}
   }}],

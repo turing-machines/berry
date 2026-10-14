@@ -393,8 +393,8 @@ test('the published pool process rejects the previous incarnation after SIGKILL 
   await writeFile(bundle, f.bundle)
   await f.pool.close()
   const launch = async () => {
-    const socket = join(f.root, randomUUID() + '.sock'), config = join(f.root, randomUUID() + '.json')
-    await writeFile(config, JSON.stringify({root: f.root, artifacts: {[f.artifact]: {bundle, directory: f.directory}}, socket, codeWorkers: 1, codeQueue: 32}))
+    const endpoint = join(f.root, randomUUID() + '.endpoint'), config = join(f.root, randomUUID() + '.json')
+    await writeFile(config, JSON.stringify({root: f.root, artifacts: {[f.artifact]: {bundle, directory: f.directory}}, endpoint, codeWorkers: 1, codeQueue: 32}))
     const child = spawn(process.execPath, [fileURLToPath(new URL('../composition/serve-pool.ts', import.meta.url)), config],
       {stdio: ['ignore', 'pipe', 'pipe'], env: {PATH: process.env.PATH}})
     const closed = once(child, 'close'), ready = Promise.withResolvers<any>()
@@ -410,7 +410,7 @@ test('the published pool process rejects the previous incarnation after SIGKILL 
     child.once('close', () => ready.reject(new Error('Pool process stopped: ' + errors)))
     f.own(async () => {if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); await closed})
     const timer = setTimeout(() => ready.reject(new Error('Pool startup timed out: ' + errors)), 20_000)
-    const description = await ready.promise.finally(() => clearTimeout(timer))
+    const description = await ready.promise.finally(() => clearTimeout(timer)), socket = description.socket
     let supervisor: string
     const call = (path: string, body?: unknown, lost = false) => request(socket, path,
       body === undefined || path === '/attach' ? body : {supervisor, ...body as object}, lost)

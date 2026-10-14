@@ -33,3 +33,5 @@
 adapters/json-render/dist
 bundles/agent-builder-old
 assemblies/hosted/machine.bundle
+clients/app/src/generated
+clients/app/public/diagram-runtime-*.js

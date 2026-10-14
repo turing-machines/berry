@@ -1,14 +1,15 @@
-import {readFile} from 'node:fs/promises'
+import {readFile, writeFile, rename, open, rm} from 'node:fs/promises'
 import {HostPoolServer, type PoolArtifact, type PoolOptions} from './host-pool-server.ts'
 import {hostConfiguration} from './host-configuration.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
 import {NodeLogging} from '../adapters/log/node.ts'
 import {logError} from '../utils/log.ts'
 import {address} from '../machine/memory/value.ts'
-import {isAbsolute} from 'node:path'
+import {dirname, isAbsolute, join} from 'node:path'
+import {randomUUID} from 'node:crypto'
 
 type Configuration = Omit<PoolOptions, 'components' | 'artifacts'> & Readonly<{
-  socket: string
+  endpoint: string
   artifacts: Readonly<Record<string, Readonly<{bundle: string; directory: string}>>>
 }>
 
@@ -16,8 +17,8 @@ async function configuration(path: string) {
   const bytes = await readFile(path)
   if (bytes.length > 16_384) throw new Error('Pool configuration exceeds 16384 bytes')
   const config: unknown = JSON.parse(bytes.toString('utf8'))
-  if (!isObject(config) || !hasKeys(config, ['socket', 'root', 'artifacts', 'codeWorkers', 'codeQueue'], ['bind', 'clientOrigin', 'storageWorkers', 'leaseMs', 'idleMs'])
-    || typeof config.socket !== 'string' || typeof config.root !== 'string' || !isObject(config.artifacts)
+  if (!isObject(config) || !hasKeys(config, ['endpoint', 'root', 'artifacts', 'codeWorkers', 'codeQueue'], ['bind', 'clientOrigin', 'storageWorkers', 'leaseMs', 'idleMs'])
+    || typeof config.endpoint !== 'string' || !isAbsolute(config.endpoint) || typeof config.root !== 'string' || !isObject(config.artifacts)
     || typeof config.codeWorkers !== 'number' || typeof config.codeQueue !== 'number'
     || config.storageWorkers !== undefined && typeof config.storageWorkers !== 'number'
     || config.leaseMs !== undefined && typeof config.leaseMs !== 'number'
@@ -64,9 +65,18 @@ try {
   process.once('SIGINT', stop)
   process.on('SIGHUP', reload)
   if (process.connected) process.once('disconnect', stop)
+  const socket = join(dirname(config.endpoint), pool.incarnation + '.sock')
+  const published = JSON.stringify({contract: 'berry-host-pool-endpoint-v1', socket, incarnation: pool.incarnation})
   try {
-    await pool.listen(config.socket)
-    console.log(JSON.stringify({contract: 'berry-host-pool-v4', incarnation: pool.incarnation}))
+    await pool.listen(socket)
+    const temporary = config.endpoint + '.' + randomUUID()
+    try {
+      await writeFile(temporary, published, {mode: 0o600, flag: 'wx'})
+      const file = await open(temporary, 'r'); try {await file.sync()} finally {await file.close()}
+      await rename(temporary, config.endpoint)
+      const directory = await open(dirname(config.endpoint), 'r'); try {await directory.sync()} finally {await directory.close()}
+    } finally {await rm(temporary, {force: true})}
+    console.log(JSON.stringify({contract: 'berry-host-pool-v5', incarnation: pool.incarnation, socket}))
     await stopped.promise
   } finally {
     process.removeListener('SIGTERM', stop)
@@ -75,6 +85,9 @@ try {
     process.removeListener('disconnect', stop)
     await reloading
     await pool.close()
+    // Never remove a successor's rendezvous or another incarnation's socket.
+    if (await readFile(config.endpoint, 'utf8').catch(() => '') === published) await rm(config.endpoint, {force: true})
+    await rm(socket, {force: true})
   }
 } catch (error) {
   logging.log.emit('error', 'pool.failed', logError(error))
