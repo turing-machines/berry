@@ -85,12 +85,14 @@ def inventory(directory):
     return {"sha256": hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest(), "entries": len(rows)}
 
 
-def clean_checkout(path, allow_roots=False):
+def clean_checkout(path, patched_src=None):
     command = ["git", "diff", "--exit-code", "HEAD", "--", "."]
-    if allow_roots:
-        validate_patched_sources(path)
-        command.append(":(exclude)rtc_base/ssl_roots.h")
-        command.extend(":(exclude)" + name for name in INPUTS["macos"]["sdkFiles"])
+    if patched_src is not None:
+        validate_patched_sources(patched_src)
+        if path == patched_src:
+            command.append(":(exclude)rtc_base/ssl_roots.h")
+        command.extend(":(exclude)" + (patched_src / name).relative_to(path).as_posix()
+                       for name in INPUTS["macos"]["sdkFiles"] if (patched_src / name).is_relative_to(path))
     subprocess.run(command, cwd=path, check=True, timeout=120, stdout=subprocess.DEVNULL)
     untracked = output(["git", "ls-files", "--others", "--exclude-standard", "-z"], cwd=path)
     if any(Path(name).suffix in [".cc", ".hh", ".h", ".cpp", ".mm", ".m", ".gn", ".gni"] for name in untracked.split("\0") if name):
@@ -117,7 +119,7 @@ def capture(root, cmake, ninja, arch):
     for path, commit in [(src, INPUTS["webrtc"]["commit"]), (root / "depot_tools", INPUTS["depotTools"]["commit"])]:
         if output(["git", "rev-parse", "HEAD"], cwd=path) != commit:
             raise RuntimeError("Source checkout does not match its pinned commit")
-        clean_checkout(path, allow_roots=path == src)
+        clean_checkout(path, patched_src=src if path == src else None)
     developer = Path(os.environ.get("DEVELOPER_DIR") or output(["/usr/bin/xcode-select", "-print-path"])).resolve(strict=True)
     env = {name: os.environ[name] for name in ["HOME", "TMPDIR", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE"] if name in os.environ}
     env.update(DEVELOPER_DIR=str(developer), DEPOT_TOOLS_UPDATE="0",
@@ -126,8 +128,10 @@ def capture(root, cmake, ninja, arch):
                PATH=str(root / "depot_tools") + os.pathsep + os.environ.get("PATH", ""))
     sdk = Path(output(["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path"], env=env)).resolve(strict=True)
     xcode = output(["/usr/bin/xcodebuild", "-version"], env=env)
-    compiler_tree = src / "third_party/llvm-build/Release+Asserts"
-    compiler = compiler_tree / "bin/clang"
+    compiler = Path(output(["/usr/bin/xcrun", "--find", "clang"], env=env)).resolve(strict=True)
+    compiler_tree = compiler.parent.parent.parent
+    if not compiler_tree.is_relative_to(developer / "Toolchains"):
+        raise RuntimeError("Use the compiler from the selected Xcode toolchain")
     gn = src / "buildtools/mac/gn"
     node = Path(shutil.which("node", path=env["PATH"]) or "").resolve(strict=True)
     node_version = output([node, "-p", "process.platform + '/' + process.arch + ' ' + process.versions.node"], env=env)
@@ -140,7 +144,8 @@ def capture(root, cmake, ninja, arch):
     for line in revisions.splitlines():
         path = root / "webrtc" / line.split(": ", 1)[0]
         if path != src and (path / ".git").exists():
-            clean_checkout(path)
+            patched = any((src / name).is_relative_to(path) for name in INPUTS["macos"]["sdkFiles"])
+            clean_checkout(path, patched_src=src if patched else None)
     tools = {name: {"path": str(path), "sha256": digest(path)} for name, path in
              [("cmake", cmake), ("ninja", ninja), ("clang", compiler), ("clang++", compiler.parent / "clang++"),
               ("gn", gn), ("node", node), ("python", Path(sys.executable).resolve()),
@@ -154,6 +159,7 @@ def capture(root, cmake, ninja, arch):
               "inventory": inventory(sdk)}, "compilerInventory": inventory(compiler_tree),
               "preparationToolsInventory": inventory(root / "tools") if (root / "tools").is_dir() else None,
               "dependencyRevisions": revisions, "deploymentTarget": "13.5",
+              "compilerProfile": "Selected Xcode Clang for the same captured macOS SDK",
               "cxxRuntime": "Pinned Chromium libc++/libc++abi, namespace Cr, ABI 2", "acceptedForRuntime": False}
     return result, env
 
@@ -184,7 +190,7 @@ def main():
         raise RuntimeError("Native inputs changed after capture; retain the failed attempt and make a new capture")
     src = root / "webrtc/src"
     tools = inputs["tools"]
-    gn_args = 'is_debug=false target_os="mac" target_cpu=' + gn_string(arch) + ' rtc_build_examples=false rtc_include_tests=false rtc_build_tools=false rtc_enable_protobuf=false use_custom_libcxx=true use_lld=false clang_use_chrome_plugins=false mac_deployment_target="13.5" mac_min_system_version="13.5" mac_sdk_path=' + gn_string(inputs["sdk"]["path"])
+    gn_args = 'is_debug=false target_os="mac" target_cpu=' + gn_string(arch) + ' rtc_build_examples=false rtc_include_tests=false rtc_build_tools=false rtc_enable_protobuf=false use_custom_libcxx=true use_lld=false clang_use_chrome_plugins=false mac_deployment_target="13.5" mac_min_system_version="13.5" mac_sdk_path=' + gn_string(inputs["sdk"]["path"]) + ' clang_base_path=' + gn_string(str(Path(tools["clang"]["path"]).parent.parent))
     logs = root / "macos-build-logs"
     logs.mkdir(exist_ok=True)
     def cancel(signum, frame):
@@ -193,6 +199,12 @@ def main():
     def run(command, cwd, log, timeout=7200):
         with (logs / log).open("x") as file:
             run_owned(command, cwd, env, file, timeout)
+    run([tools["clang++"]["path"], "-fsyntax-only", "-std=c++17", "-fobjc-arc", "-fno-rtti", "-fno-exceptions",
+         "-arch", "arm64" if arch == "arm64" else "x86_64", "-mmacosx-version-min=13.5",
+         "-isysroot", inputs["sdk"]["path"], "-nostdinc++", "-D_LIBCPP_ABI_NAMESPACE=Cr", "-D_LIBCPP_ABI_VERSION=2",
+         "-isystem", src / "buildtools/third_party/libc++/trunk/include",
+         "-isystem", src / "buildtools/third_party/libc++abi/trunk/include",
+         "-I", src / "buildtools/third_party/libc++", HERE / "macos/toolchain-probe.mm"], root, "sdk-preflight.log", 120)
     run([tools["node"]["path"], HERE / "roots.ts", root / "cacert.pem", src / "rtc_base/ssl_roots.h"], root, "roots.log", 120)
     run([tools["gn"]["path"], "gen", "out/berry-macos-tls", "--args=" + gn_args, "--fail-on-unused-args"], src, "gn.log", 300)
     run([tools["ninja"]["path"], "-C", "out/berry-macos-tls", "-j", str(options.jobs), *TARGETS], src, "webrtc-build.log")
@@ -216,7 +228,7 @@ def main():
                "binary": {"path": str(out / "wrtc.node"), "sha256": digest(out / "wrtc.node")},
                "rootsHeaderSha256": digest(src / "rtc_base/ssl_roots.h"),
                "licensesSha256": digest(root / "THIRD-PARTY-LICENSES.txt"),
-               "recipe": {name: digest(HERE / name) for name in ["inputs.json", "macos/CMakeLists.txt", "macos/sdk.patch", "roots.ts", "build-macos.py", "verify.py", "LICENSE-MPL-2.0.txt"]},
+               "recipe": {name: digest(HERE / name) for name in ["inputs.json", "macos/CMakeLists.txt", "macos/sdk.patch", "macos/toolchain-probe.mm", "roots.ts", "build-macos.py", "verify.py", "LICENSE-MPL-2.0.txt"]},
                "acceptedForRuntime": False}
     with (root / "build-receipt.json").open("x") as file:
         file.write(json.dumps(receipt, indent=2) + "\n")

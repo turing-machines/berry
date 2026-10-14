@@ -133,7 +133,6 @@ def main():
     checked(HERE / "macos/sdk.patch", INPUTS["macos"]["sdkPatchSha256"])
     run(["git", "apply", "--check", HERE / "macos/sdk.patch"], "sdk-check.log", src)
     run(["git", "apply", HERE / "macos/sdk.patch"], "sdk-apply.log", src)
-    run([sys.executable, "tools/clang/scripts/update.py"], "clang.log", src)
     run([sys.executable, "lastchange.py", "-o", "LASTCHANGE"], "lastchange.log", src / "build/util")
     cmake = root / "tools/cmake/data/bin/cmake"
     ninja = root / "tools/bin/ninja"

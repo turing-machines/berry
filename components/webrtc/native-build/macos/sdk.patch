@@ -140,3 +140,38 @@
  #include <Cocoa/Cocoa.h>
  #include <CoreFoundation/CoreFoundation.h>
  
+--- a/build/config/compiler/BUILD.gn
++++ b/build/config/compiler/BUILD.gn
+@@ -530,17 +530,21 @@
+   if (is_clang && !is_nacl && current_os != "zos") {
+     cflags += [ "-fcrash-diagnostics-dir=" + clang_diagnostic_dir ]
+ 
+-    # TODO(hans): Remove this once Clang generates better optimized debug info
+-    # by default. https://crbug.com/765793
+-    cflags += [
+-      "-mllvm",
+-      "-instcombine-lower-dbg-declare=0",
+-    ]
+-    if (!is_debug && use_thin_lto && is_a_target_toolchain) {
+-      if (is_win) {
+-        ldflags += [ "-mllvm:-instcombine-lower-dbg-declare=0" ]
+-      } else {
+-        ldflags += [ "-Wl,-mllvm,-instcombine-lower-dbg-declare=0" ]
++    # The pinned compiler owns this debug optimization workaround.
++    # Xcode Clang must use the options supported by its matching SDK toolchain.
++    if (!is_apple || clang_base_path == default_clang_base_path) {
++      # TODO(hans): Remove this once Clang generates better optimized debug info
++      # by default. https://crbug.com/765793
++      cflags += [
++        "-mllvm",
++        "-instcombine-lower-dbg-declare=0",
++      ]
++      if (!is_debug && use_thin_lto && is_a_target_toolchain) {
++        if (is_win) {
++          ldflags += [ "-mllvm:-instcombine-lower-dbg-declare=0" ]
++        } else {
++          ldflags += [ "-Wl,-mllvm,-instcombine-lower-dbg-declare=0" ]
++        }
+       }
+     }
+ 

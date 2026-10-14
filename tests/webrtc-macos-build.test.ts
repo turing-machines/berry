@@ -161,8 +161,8 @@ test('native capture admits only the exact patched bytes and refuses other track
     const result = spawnSync('python3', ['-c', prelude + `
 import hashlib, subprocess
 root = pathlib.Path(sys.argv[2])
-def git(*args):
-    return subprocess.run(['git', '-c', 'user.name=Berry Test', '-c', 'user.email=test@example.invalid', *args], cwd=root, check=True, capture_output=True)
+def git(*args, cwd=root):
+    return subprocess.run(['git', '-c', 'user.name=Berry Test', '-c', 'user.email=test@example.invalid', *args], cwd=cwd, check=True, capture_output=True)
 git('init')
 (root / 'audio.cc').write_text('Original controlled audio source')
 (root / 'other.cc').write_text('Unchanged source')
@@ -171,10 +171,10 @@ git('commit', '-m', 'Controlled source')
 patched = b'Controlled patched audio source'
 (root / 'audio.cc').write_bytes(patched)
 recipe.INPUTS['macos']['sdkFiles'] = {'audio.cc': hashlib.sha256(patched).hexdigest()}
-recipe.clean_checkout(root, allow_roots=True)
+recipe.clean_checkout(root, patched_src=root)
 (root / 'audio.cc').write_text('An unreviewed change in the patched file')
 try:
-    recipe.clean_checkout(root, allow_roots=True)
+    recipe.clean_checkout(root, patched_src=root)
 except RuntimeError:
     pass
 else:
@@ -182,11 +182,30 @@ else:
 (root / 'audio.cc').write_bytes(patched)
 (root / 'other.cc').write_text('An unreviewed change outside the patch')
 try:
-    recipe.clean_checkout(root, allow_roots=True)
+    recipe.clean_checkout(root, patched_src=root)
 except subprocess.CalledProcessError:
     pass
 else:
     raise AssertionError('An unrelated tracked source change was admitted')
+(root / 'other.cc').write_text('Unchanged source')
+dependency = root / 'build'
+dependency.mkdir()
+git('init', cwd=dependency)
+(dependency / 'config.gn').write_text('Original controlled compiler configuration')
+(dependency / 'other.gn').write_text('Unchanged dependency configuration')
+git('add', '.', cwd=dependency)
+git('commit', '-m', 'Controlled dependency', cwd=dependency)
+compiler = b'Controlled patched compiler configuration'
+(dependency / 'config.gn').write_bytes(compiler)
+recipe.INPUTS['macos']['sdkFiles']['build/config.gn'] = hashlib.sha256(compiler).hexdigest()
+recipe.clean_checkout(dependency, patched_src=root)
+(dependency / 'other.gn').write_text('An unreviewed dependency change')
+try:
+    recipe.clean_checkout(dependency, patched_src=root)
+except subprocess.CalledProcessError:
+    pass
+else:
+    raise AssertionError('An unrelated dependency change was admitted')
 `, recipe, root], {encoding: 'utf8', timeout: 10000, maxBuffer: 65536})
     assert.equal(result.status, 0, result.stderr)
   })
