@@ -14,7 +14,7 @@ assert.equal(artifact.arch, process.arch, 'Use the native build for this Mac')
 const directory = await mkdtemp(join(tmpdir(), 'berry-macos-smoke-')), profile = join(directory, 'profile')
 await mkdir(profile, {mode: 0o700})
 const assembly = join(directory, 'machine.yaml')
-await writeFile(assembly, 'packages: {berry/local-computer: {version: "3"}, berry/vault: {version: "1"}}\nentry: null\nstartup: false\ncapabilities: []\npermissions: []\nlimits: {calls: 32, steps: 64, concurrency: 2, timeout: 30000}\n')
+await writeFile(assembly, 'packages: {berry/local-computer: {version: "3"}, berry/vault: {version: "1"}}\nentry: null\ncapabilities: []\npermissions: []\nlimits: {calls: 32, steps: 64, concurrency: 2, timeout: 30000}\n')
 const environment = {LANG: 'en_US.UTF-8', ...Object.fromEntries(['PATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR'].flatMap(key => process.env[key] ? [[key, process.env[key]]] : []))}
 let application
 const report = {artifact, directory, status: 'running'}
