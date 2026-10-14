@@ -4,7 +4,7 @@ import {Worker} from 'node:worker_threads'
 import {HostPool} from '../../composition/host-pool.ts'
 
 const [root, bundlePath, mode] = process.argv.slice(2)
-if (!root || !bundlePath || !['opening', 'running'].includes(mode!)) throw new Error('Expected isolated root, bundle and failure point')
+if (!root || !bundlePath || !['opening', 'committed', 'running'].includes(mode!)) throw new Error('Expected isolated root, bundle and failure point')
 const bundle = await readFile(bundlePath), pool = new HostPool(root, 1, 32)
 const original = Worker.prototype.postMessage, lost = Promise.withResolvers<void>()
 let armed = false
@@ -13,7 +13,11 @@ Worker.prototype.postMessage = function(...args: Parameters<Worker['postMessage'
   if (armed && (request?.operation === 'append' || request?.operation === 'batch')) {
     armed = false
     console.log(JSON.stringify({stage: 'storage-loss'}))
-    void this.terminate().then(() => lost.resolve(), lost.reject)
+    if (mode === 'committed') {
+      this.removeAllListeners('message')
+      this.once('message', () => {void this.terminate().then(() => lost.resolve(), lost.reject)})
+      original.apply(this, args)
+    } else void this.terminate().then(() => lost.resolve(), lost.reject)
     return
   }
   original.apply(this, args)
@@ -24,7 +28,7 @@ const first = start('first'), endpoint = await first.ready
 const second = start('second')
 void second.ready.catch(() => {})
 let request: Promise<unknown> | undefined
-if (mode === 'opening') {
+if (mode !== 'running') {
   const other = await second.readable
   console.log(JSON.stringify({stage: 'identities', machines: [endpoint.machineId, other.machineId]}))
   armed = true

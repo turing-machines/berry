@@ -227,7 +227,7 @@ test('loss of the shared Node process restores both original machines and accept
   assert.equal((await restored.exited)[0], 0)
 })
 
-for (const mode of ['opening', 'running']) test('storage loss while ' + mode + ' joins every resident machine without a shutdown cycle', async t => {
+for (const mode of ['opening', 'committed', 'running']) test('storage loss while ' + mode + ' joins every resident machine without a shutdown cycle', async t => {
   const f = await fixture(t), a = await f.configuration('first')
   await f.configuration('second')
   await f.pool.close()
