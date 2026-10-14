@@ -150,16 +150,21 @@ test('standard OTLP timestamps add transport intervals, while native containers 
     {observedTimeUnixNano: '80000000', traceId: 'trace', spanId: 'same-span', body: {stringValue: 'codex.api_request'}, attributes: [attribute('conversation.id', 'session'),
       attribute('duration_ms', '30'), attribute('output', 'private-output')]},
     {observedTimeUnixNano: '80000000', traceId: 'trace', spanId: 'same-span', body: {stringValue: 'codex.api_request'}, attributes: [attribute('conversation.id', 'session'), attribute('duration_ms', '30')]},
+    {observedTimeUnixNano: '100000000', body: {stringValue: 'codex.sse_event'}, attributes: [attribute('conversation.id', 'session')]},
     {timeUnixNano: '90000000', body: {stringValue: 'codex.api_request'}, attributes: [attribute('conversation.id', 'foreign'), attribute('duration_ms', '80')]},
   ]}]}]}) + '\n')
   await writeFile(join(directory, 'traces-fixture.jsonl'), JSON.stringify({resourceSpans: [{resource: {attributes: [attribute('conversation.id', 'session')]},
     scopeSpans: [{spans: [{name: 'run_turn', traceId: 'trace', spanId: 'root', startTimeUnixNano: '0', endTimeUnixNano: '100000000'}]}]}]}) + '\n')
   const native = await otelTiming(directory, 'session', 0, 100)
-  assert.equal(native.segments.length, 3)
-  assert.equal(new Set(native.segments.map(item => item.id)).size, 3, 'Log records in the same native span remain distinct')
+  assert.equal(native.segments.length, 4)
+  assert.equal(new Set(native.segments.map(item => item.id)).size, 4, 'Log records in the same native span remain distinct')
   assert.equal(native.unassociated, 1)
   assert.ok(!JSON.stringify(native).includes('private-output'))
   const report = summarize([segment('turn', 'turn', 0, 100), ...native.segments])
   assert.equal(report.measuredMs, 30)
   assert.equal(report.unattributedMs, 70)
+  const marker = native.segments.find(item => item.category === 'native-event')!
+  assert.equal(marker.start, 100); assert.equal(marker.end, 100); assert.equal(marker.status, 'observed')
+  assert.ok(traceEvents(native.segments).traceEvents.some(item => (item as {ph: string}).ph === 'i'),
+    'An observed terminal event without duration remains visible without inventing an interval')
 })

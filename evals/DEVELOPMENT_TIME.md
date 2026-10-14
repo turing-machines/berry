@@ -69,7 +69,18 @@ Collector against one loopback provider refusal, with no paid inference:
 
 ```sh
 npm run workload -- node evals/fixtures/development-time-native.ts artifacts/development-time/native
+npm run workload -- node evals/fixtures/development-time-native.ts artifacts/development-time/stream stream
+npm run workload -- node evals/fixtures/development-time-native.ts artifacts/development-time/truncated truncated
 ```
+
+The stream witness uses SDK-typed Responses events with deliberate waits before
+headers, first text, subsequent text and completion. It compares their wall-time
+union with the original provider request window. The truncated control must fail
+without another submission. Codex 0.162.1 does not time the final wait before a
+premature EOF: that tail remains unmeasured, rather than inferred from adjacent
+events. Native events without durations remain visible as timestamp markers and
+do not increase measured coverage. This proves mechanical timing and outcome
+handling, not external model quality.
 
 ## Accounting
 
