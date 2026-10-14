@@ -6,6 +6,10 @@ on:
         type: choice
         options: [both, arm64, x64]
         default: both
+      verify_tls:
+        type: boolean
+        description: Qualify public TURN TLS and certificate refusals with the protected staging issuer
+        default: true
 permissions:
   contents: read
 concurrency:
@@ -30,6 +34,11 @@ jobs:
         with: {node-version: 24.21.0}
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with: {python-version: '3.10'}
+      - name: Require protected custody before preparing a TLS qualification
+        if: inputs.verify_tls
+        env:
+          BERRY_TURN_TEST_ISSUER: ${{ secrets.BERRY_TURN_TEST_ISSUER }}
+        run: node -e 'if (!process.env.BERRY_TURN_TEST_ISSUER) throw Error("The staging TURN issuer must be supplied through repository secrets")'
       - name: Prepare the pinned sources and capture the native toolchain
         run: |
           node -e 'if (process.arch !== "${{ matrix.arch }}") throw Error("Wrong native runner architecture")'
@@ -54,6 +63,28 @@ jobs:
           npm --prefix clients/desktop ci --no-audit --no-fund
           BERRY_WEBRTC_GN="$BERRY_NATIVE_PREPARED/webrtc/src/buildtools/mac/gn" \
             npm run check -- tests/webrtc-macos-build.test.ts
+      - name: Qualify the exact native binary against public TURN TLS and trust refusals
+        if: inputs.verify_tls
+        env:
+          BERRY_TURN_TEST_ISSUER: ${{ secrets.BERRY_TURN_TEST_ISSUER }}
+        run: |
+          node --input-type=module <<'JS'
+          import {readFileSync, writeFileSync} from 'node:fs'
+          import {join} from 'node:path'
+          const root = process.env.BERRY_NATIVE_PREPARED
+          const receipt = JSON.parse(readFileSync(join(root, 'build-receipt.json'), 'utf8'))
+          const relay = JSON.parse(readFileSync('deploy/turn/staging.json', 'utf8'))
+          writeFileSync(join(root, 'tls-input.json'), JSON.stringify({
+            sdk: join(root, 'addon/lib/index.js'),
+            binary: join(root, `addon/build-darwin-${process.arch}/wrtc.node`),
+            sha256: receipt.binary.sha256,
+            endpoint: `turns:${relay.tls_hostname}:${relay.tls_port}?transport=tcp`,
+            wrongHostnameEndpoint: `turns:${relay.public_ipv4}:${relay.tls_port}?transport=tcp`,
+            expectedRelayAddress: relay.public_ipv4
+          }) + '\n', {flag: 'wx', mode: 0o600})
+          JS
+          npm run eval -- run evals/scenarios/webrtc-native-tls.ts \
+            --input "$BERRY_NATIVE_PREPARED/tls-input.json" --output "$BERRY_NATIVE_PREPARED/tls"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
@@ -64,6 +95,13 @@ jobs:
             ${{ runner.temp }}/berry-webrtc-native/macos-inputs.json
             ${{ runner.temp }}/berry-webrtc-native/THIRD-PARTY-LICENSES.txt
             ${{ runner.temp }}/berry-webrtc-native/smoke.json
+            ${{ runner.temp }}/berry-webrtc-native/tls-input.json
+            ${{ runner.temp }}/berry-webrtc-native/tls/experiment.json
+            ${{ runner.temp }}/berry-webrtc-native/tls/trials/*/manifest.json
+            ${{ runner.temp }}/berry-webrtc-native/tls/trials/*/report.json
+            ${{ runner.temp }}/berry-webrtc-native/tls/trials/*/worker*.json
+            ${{ runner.temp }}/berry-webrtc-native/tls/trials/*/worker.log
+            ${{ runner.temp }}/berry-webrtc-native/tls/trials/*/evidence/**
             ${{ runner.temp }}/berry-webrtc-native/macos-preparation-logs/*.log
             ${{ runner.temp }}/berry-webrtc-native/macos-build-logs/*.log
             artifacts/tests/*/run.json
