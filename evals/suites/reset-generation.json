@@ -17,6 +17,10 @@
     "tests/opening-ownership.test.ts",
     "tests/assembly.test.ts",
     "tests/component-acquisition.test.ts",
+    "tests/component-contracts.test.ts",
+    "tests/component-attachment-lifetime.test.ts",
+    "tests/component-rejection-lifetime.test.ts",
+    "tests/components.test.ts",
     "tests/component-installations.test.ts",
     "tests/component-process-dependencies.test.ts",
     "tests/service-shutdown.test.ts",
@@ -24,6 +28,9 @@
     "tests/reset-storage.test.ts",
     "tests/reset-configuration.test.ts",
     "tests/retained-files.test.ts",
+    "tests/callable-presentation.test.ts",
+    "tests/conversation-access.test.ts",
+    "tests/ui-catalog-actions.test.ts",
     "tests/ports.test.ts"
   ],
   "cases": [
