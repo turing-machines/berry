@@ -59,7 +59,8 @@ export function writeDesktopManifest(source: string): void {
 
 // The destination manifest is the last successful deployment receipt, not a
 // filesystem integrity scan. Read payload files only when their build changed.
-export function deployDesktop(source: string, destination: string, replace = false, candidate?: string): number {
+export function deployDesktop(source: string, destination: string, replace = false, candidate?: string,
+  materialize: (source: string, destination: string) => void = copyFileSync): number {
   source = resolve(source); destination = resolve(destination)
   if (source === destination || source.startsWith(destination + sep) || destination.startsWith(source + sep)) throw new Error('Desktop paths must be separate')
   for (const root of [source, destination]) {
@@ -96,7 +97,7 @@ export function deployDesktop(source: string, destination: string, replace = fal
   for (const file of changed) {
     const target = safePath(destination, file)
     mkdirSync(dirname(target), { recursive: true })
-    copyFileSync(safePath(source, file), transfer)
+    materialize(safePath(source, file), transfer)
     if (hashFile(transfer) !== files[file]) throw new Error(`Desktop copied hash mismatch: ${file}`)
     renameSync(transfer, target)
   }

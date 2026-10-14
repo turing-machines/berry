@@ -4,7 +4,8 @@
     "tests/machine-capabilities-configuration.test.ts",
     "tests/machine-limits-configuration.test.ts",
     "tests/runtime-compatibility.test.ts",
-    "tests/agent-source-update.test.ts"
+    "tests/agent-source-update.test.ts",
+    "tests/desktop.test.ts"
   ],
   "cases": [
     {
