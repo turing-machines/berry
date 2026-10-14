@@ -7,6 +7,59 @@ import {join, resolve} from 'node:path'
 import {createRequire} from 'node:module'
 import {macReleaseOptions, verifyMacPublisher} from '../scripts/macos-release.ts'
 import {pathToFileURL} from 'node:url'
+import {createHash} from 'node:crypto'
+
+test('distribution signing seals the selected native digest without signing those bytes a second time', t => {
+  const root = mkdtempSync(join(tmpdir(), 'berry-signing-native-')), project = join(root, 'clients/desktop')
+  t.after(() => rmSync(root, {recursive: true, force: true}))
+  for (const file of ['clients/desktop/build/sign.mjs']) {
+    mkdirSync(join(root, file, '..'), {recursive: true})
+    copyFileSync(resolve(file), join(root, file))
+  }
+  writeFileSync(join(root, 'package.json'), JSON.stringify({type: 'module'}))
+  writeFileSync(join(project, 'package.json'), JSON.stringify({type: 'module'}))
+  const app = join(root, 'Berry.app'), host = join(app, 'Contents/Resources/runtime/host')
+  const binary = join(host, 'node_modules/@roamhq/wrtc-darwin-x64/wrtc.node')
+  const selection = join(host, 'components/webrtc/native-selection.json')
+  mkdirSync(join(binary, '..'), {recursive: true}); mkdirSync(join(selection, '..'), {recursive: true})
+  const unsigned = Buffer.from('cffaedfe0000000000000000', 'hex'), signed = Buffer.concat([unsigned, Buffer.from('Controlled signature')])
+  const sha256 = createHash('sha256').update(unsigned).digest('hex')
+  writeFileSync(binary, unsigned)
+  writeFileSync(selection, JSON.stringify({platform: 'darwin', arch: 'x64', sha256}))
+  const sdk = join(project, 'node_modules/@electron/osx-sign')
+  mkdirSync(sdk, {recursive: true}); writeFileSync(join(sdk, 'package.json'), JSON.stringify({main: 'index.js'}))
+  writeFileSync(join(sdk, 'index.js'), `
+    const assert = require('node:assert/strict'), fs = require('node:fs')
+    exports.calls = 0
+    exports.signAsync = async options => {
+      exports.calls++
+      if (exports.calls === 1) {
+        assert.equal(options.ignore(${JSON.stringify(binary)}), false)
+        fs.writeFileSync(${JSON.stringify(binary)}, Buffer.from(${JSON.stringify(signed.toString('hex'))}, 'hex'))
+      } else {
+        assert.equal(options.ignore(${JSON.stringify(binary)}), true)
+        assert.equal(options.ignore(options.app), false)
+        assert.equal(options.preAutoEntitlements, false)
+        assert.equal(options.preEmbedProvisioningProfile, false)
+      }
+    }
+  `)
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import assert from 'node:assert/strict'
+    import {createRequire} from 'node:module'
+    Object.defineProperty(process, 'arch', {value: 'x64'})
+    const {default: sign} = await import(${JSON.stringify(pathToFileURL(join(project, 'build/sign.mjs')).href)})
+    const {writeFileSync} = await import('node:fs')
+    writeFileSync(${JSON.stringify(binary)}, 'Unreviewed replacement')
+    await assert.rejects(sign({app: ${JSON.stringify(app)}, identity: '-'}), /changed before application signing/)
+    writeFileSync(${JSON.stringify(binary)}, Buffer.from(${JSON.stringify(unsigned.toString('hex'))}, 'hex'))
+    await sign({app: ${JSON.stringify(app)}, identity: '-'})
+    assert.equal(createRequire(${JSON.stringify(pathToFileURL(join(project, 'package.json')).href)})('@electron/osx-sign').calls, 2)
+  `], {encoding: 'utf8', timeout: 10000, maxBuffer: 65536})
+  assert.equal(result.status, 0, result.stderr)
+  assert.deepEqual(readFileSync(binary), signed)
+  assert.equal(JSON.parse(readFileSync(selection, 'utf8')).signedSha256, createHash('sha256').update(signed).digest('hex'))
+})
 
 test('the signing adapter resolves Builder entitlement paths and preserves the release SDK policy independently of caller cwd', t => {
   const root = mkdtempSync(join(tmpdir(), 'berry-signing-path-')), project = join(root, 'desktop'), cwd = join(root, 'caller')

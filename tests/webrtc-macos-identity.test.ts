@@ -5,6 +5,7 @@ import {copyFile, mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promise
 import {existsSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {dirname, join} from 'node:path'
+import {createHash} from 'node:crypto'
 import {pathToFileURL} from 'node:url'
 
 // Controlled dependency bytes and a simulated Darwin branch only. No Mach-O is
@@ -71,4 +72,35 @@ test('a native worker with another host identity refuses before entering its SDK
   assert.match(result.stderr, /does not match its original host identity/)
   assert.equal(existsSync(f.loaded), false)
   assert.equal(await readFile(f.binary, 'utf8'), 'Controlled signed Mach-O bytes')
+})
+
+test('a reviewed Darwin selection requires the final signed bytes and refuses a later replacement', async t => {
+  const f = await fixture()
+  t.after(() => rm(f.root, {recursive: true, force: true}))
+  const digest = (value: string) => createHash('sha256').update(value).digest('hex')
+  const unsigned = 'Controlled unsigned Mach-O bytes', signed = 'Controlled signed Mach-O bytes'
+  const source = join(f.root, 'components/webrtc/native.ts')
+  // This controlled map exercises signing mechanics, not real native acceptance.
+  await writeFile(source, (await readFile(source, 'utf8')).replace('export const sourceNative = Object.freeze({',
+    'export const sourceNative = Object.freeze({\n  "darwin-x64": "' + digest(unsigned) + '",'))
+  const selection = join(f.root, 'components/webrtc/native-selection.json')
+  await writeFile(selection, JSON.stringify({platform: 'darwin', arch: 'x64', sha256: digest(unsigned)}))
+  await writeFile(f.binary, unsigned)
+  const result = run(`
+    import assert from 'node:assert/strict'
+    import {writeFileSync, readFileSync} from 'node:fs'
+    const original = await import(${JSON.stringify(f.module)})
+    assert.throws(() => original.nativeImplementation(), /has not completed application signing/)
+    writeFileSync(${JSON.stringify(f.binary)}, ${JSON.stringify(signed)})
+    writeFileSync(${JSON.stringify(selection)}, JSON.stringify({...JSON.parse(readFileSync(${JSON.stringify(selection)}, 'utf8')),
+      signedSha256: ${JSON.stringify(digest(signed))}}))
+    assert.equal(JSON.parse(readFileSync(${JSON.stringify(selection)}, 'utf8')).signedSha256, ${JSON.stringify(digest(signed))})
+    const sealed = await import(${JSON.stringify(f.module + '?sealed')})
+    assert.equal(sealed.nativeImplementation(), ${JSON.stringify('@roamhq/wrtc@0.10.0+berry.source-tls.' + digest(unsigned) + '.signed.' + digest(signed))})
+    sealed.verifyWebRTCNative()
+    writeFileSync(${JSON.stringify(f.binary)}, 'Unreviewed replacement')
+    assert.throws(() => sealed.verifyWebRTCNative(), /do not match/)
+  `)
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(existsSync(f.loaded), false)
 })
