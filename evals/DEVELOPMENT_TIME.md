@@ -71,16 +71,35 @@ Collector against one loopback provider refusal, with no paid inference:
 npm run workload -- node evals/fixtures/development-time-native.ts artifacts/development-time/native
 npm run workload -- node evals/fixtures/development-time-native.ts artifacts/development-time/stream stream
 npm run workload -- node evals/fixtures/development-time-native.ts artifacts/development-time/truncated truncated
+npm run workload -- node evals/fixtures/development-time-native.ts artifacts/development-time/websocket websocket
+npm run workload -- node evals/fixtures/development-time-native.ts artifacts/development-time/websocket-failure websocket-truncated app-server
 ```
 
 The stream witness uses SDK-typed Responses events with deliberate waits before
 headers, first text, subsequent text and completion. It compares their wall-time
-union with the original provider request window. The truncated control must fail
-without another submission. Codex 0.162.1 does not time the final wait before a
-premature EOF: that tail remains unmeasured, rather than inferred from adjacent
-events. Native events without durations remain visible as timestamp markers and
-do not increase measured coverage. This proves mechanical timing and outcome
-handling, not external model quality.
+union with the original provider request window. The truncated SSE control fails
+without another submission. The WebSocket witness acknowledges the documented
+`generate: false` warmup separately from generation. On a truncated WebSocket,
+Codex 0.162.1 falls back once to HTTP even when SSE retries are disabled; both
+original request windows remain evidence. The persistent native app-server
+witness records a failed turn separately from normal process shutdown.
+
+Native per-event logs alone can miss the final wait before a premature EOF.
+Standalone `codex exec` can exit after failure without exporting its enclosing
+model span. That missing time stays unmeasured. An exported `codex.sampling` or
+standard GenAI model-operation span supplies its own complete interval; the
+persistent app-server failure witness captures both request windows. Native
+events without durations remain visible as timestamp markers and do not increase
+measured coverage. These controls prove timing and outcome handling, not external
+model quality or complete coverage of every failing CLI process.
+
+Session attribution uses explicit conversation identifiers, including standard
+`gen_ai.conversation.id`, or the nearest recorded parent span with such an
+identifier. Input order does not matter. Ordinary numeric OTel `thread.id` is a
+process thread, not a conversation. Foreign owners, missing ancestors and cycles
+never acquire a session by time proximity or trace membership alone. See the
+official [WebSocket protocol](https://developers.openai.com/api/docs/guides/websocket-mode)
+and [native app-server interface](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server).
 
 ## Accounting
 

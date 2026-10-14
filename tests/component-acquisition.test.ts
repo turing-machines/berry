@@ -5,23 +5,25 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {stringify} from 'yaml'
 import {Component} from '../machine/component.ts'
-import type {ComponentContribution} from '../components/contracts.ts'
+import type {ComponentContribution, ComponentContributions} from '../components/contracts.ts'
 import type {ComponentHost} from '../components/host.ts'
 import {HostComponents} from '../composition/components.ts'
 import {buildAssembly, openAssembly} from '../composition/assembly.ts'
+import {compose} from '../composition/compose.ts'
 import {Host} from '../composition/host.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {buildComposition} from '../native/build.ts'
 import {Logger} from '../utils/log.ts'
-import type {ComponentRecord} from '../machine/components.ts'
+import type {ComponentRecord, ComponentSnapshot} from '../machine/components.ts'
 
-test('independent acquisitions overlap while dependent starts and contribution admission keep their original order', {timeout: 10000}, async t => {
+test('declared independent contributions admit before a blocked peer while dependents await their actual supplier', {timeout: 10000}, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-independent-acquisition-'))
-  const gate = Promise.withResolvers<void>(), slowStarted = Promise.withResolvers<void>(), peerStarted = Promise.withResolvers<void>()
+  const gate = Promise.withResolvers<void>(), slowStarted = Promise.withResolvers<void>(), peerStarted = Promise.withResolvers<void>(), peerAdmitted = Promise.withResolvers<void>()
   const events: string[] = []
   class Slow extends Component<ComponentContribution> {
     static readonly package = {id: 'slow', revision: '1', dependencies: [], capabilities: []}
+    static readonly contributes = {}
     constructor(_host: ComponentHost, record: ComponentRecord) {super(record.id)}
     async start(): Promise<ComponentContribution> {
       slowStarted.resolve(); await gate.promise
@@ -30,6 +32,7 @@ test('independent acquisitions overlap while dependent starts and contribution a
   }
   class Child extends Component<ComponentContribution> {
     static readonly package = {id: 'child', revision: '1', dependencies: ['slow'], capabilities: []}
+    static readonly contributes = {}
     constructor(_host: ComponentHost, record: ComponentRecord, dependencies: ReadonlyMap<string, Component<ComponentContribution>>) {super(record.id, [...dependencies.values()])}
     start(): ComponentContribution {
       assert.ok(events.includes('slow admitted'), 'A dependent cannot borrow a contribution before its admission')
@@ -39,10 +42,11 @@ test('independent acquisitions overlap while dependent starts and contribution a
   }
   class Peer extends Component<ComponentContribution> {
     static readonly package = {id: 'peer', revision: '1', dependencies: [], capabilities: []}
+    static readonly contributes = {}
     constructor(_host: ComponentHost, record: ComponentRecord) {super(record.id)}
     start(): ComponentContribution {
       peerStarted.resolve()
-      return {bind: () => {events.push('peer admitted'); return {value: {bindings: []}}}}
+      return {bind: () => {events.push('peer admitted'); peerAdmitted.resolve(); return {value: {bindings: []}}}}
     }
   }
   const path = join(directory, 'machine.yaml')
@@ -53,9 +57,115 @@ test('independent acquisitions overlap while dependent starts and contribution a
   t.after(async () => {gate.resolve(); const opened = await opening; await components.close(); await opened.machine.close(); await rm(directory, {recursive: true, force: true})})
   await slowStarted.promise
   await peerStarted.promise
-  assert.deepEqual(events, [], 'Both independent starts overlap before the slow contribution is admitted')
+  await peerAdmitted.promise
+  assert.deepEqual(events, ['peer admitted'], 'Independent admission cannot join the unrelated gate')
   gate.resolve(); await opening
-  assert.deepEqual(events, ['slow admitted', 'child started', 'child admitted', 'peer admitted'])
+  assert.deepEqual(events, ['peer admitted', 'slow admitted', 'child started', 'child admitted'])
+})
+
+for (const failure of [false, true]) test(`only overlapping contribution names wait, with deterministic ownership after ${failure ? 'failed' : 'successful'} admission`, {timeout: 10000}, async t => {
+  const gate = Promise.withResolvers<void>(), independent = Promise.withResolvers<void>(), events: string[] = []
+  let effects = 0
+  const binding = (id: string, version: string) => ({id, version, tool: {definition: {name: id, description: 'Controlled declared capability'},
+    execute: async () => {effects++; return {isError: false, content: version}}}})
+  class First extends Component<ComponentContribution> {
+    static readonly package = {id: 'first', revision: '1', dependencies: [], capabilities: ['shared']}
+    static readonly contributes = {}
+    constructor(_host: ComponentHost, record: ComponentRecord) {super(record.id)}
+    async start() {
+      await gate.promise
+      return {bind: () => {events.push('first admitted'); if (failure) throw Error('Controlled admission refusal'); return {value: {bindings: [binding('shared', 'first')]}}}}
+    }
+  }
+  class Second extends Component<ComponentContribution> {
+    static readonly package = {id: 'second', revision: '1', dependencies: [], capabilities: ['shared']}
+    static readonly contributes = {}
+    constructor(_host: ComponentHost, record: ComponentRecord) {super(record.id)}
+    start() {return {bind: () => {events.push('second admitted'); return {value: {bindings: [binding('shared', 'second')]}}}}}
+  }
+  class Independent extends Component<ComponentContribution> {
+    static readonly package = {id: 'independent', revision: '1', dependencies: [], capabilities: ['independent']}
+    static readonly contributes = {}
+    constructor(_host: ComponentHost, record: ComponentRecord) {super(record.id)}
+    start() {return {bind: () => {events.push('independent admitted'); independent.resolve(); return {value: {bindings: [binding('independent', 'original')]}}}}}
+  }
+  const machine = await compose(new MemoryStore(), [], 1)
+  const components = await new HostComponents(undefined, undefined, {packages: [{package: 'first@1'}, {package: 'second@1'}, {package: 'independent@1'}]},
+    [], [], [First, Second, Independent]).open()
+  const opening = components.bind(machine, [], {version: 'controlled', entries: () => []})
+  t.after(async () => {gate.resolve(); await opening.catch(() => {}); await components.close(); await machine.close()})
+  await independent.promise
+  assert.deepEqual(events, ['independent admitted'])
+  gate.resolve()
+  const admitted = await opening
+  assert.equal(admitted.find(item => item.id === 'shared')!.version, failure ? 'second' : 'first')
+  assert.equal(effects, 0, 'Contribution declaration and admission execute no Tool')
+  const snapshot = await components.channels(machine).find(item => item.name === 'components')!.read(t.signal) as ComponentSnapshot
+  assert.equal(snapshot.activation.bindings.find(item => item.id === (failure ? 'first' : 'second'))!.status, 'failed')
+})
+
+test('undeclared channel ownership refuses the provisional scope before publication', {timeout: 10000}, async t => {
+  let released = 0
+  const declaration: ComponentContributions = {channels: ['original-*']}
+  class Supplier extends Component<ComponentContribution> {
+    static readonly package = {id: 'supplier', revision: '1', dependencies: [], capabilities: []}
+    static readonly contributes = declaration
+    constructor(_host: ComponentHost, record: ComponentRecord) {super(record.id)}
+    start() {return {bind: () => ({value: {bindings: [], channels: [{name: 'unexpected', read: async () => null,
+      send: async () => null, subscribe: async function* () {yield null}}]}, close: async () => {released++}})}}
+  }
+  const machine = await compose(new MemoryStore(), [], 1)
+  const components = await new HostComponents(undefined, undefined, {packages: [{package: 'supplier@1'}]}, [], [], [Supplier]).open()
+  t.after(async () => {await components.close(); await machine.close()})
+  // The declaration is captured by the host before asynchronous construction.
+  const submitted = declaration.channels as string[]
+  submitted.push('unexpected')
+  await components.bind(machine, [], {version: 'controlled', entries: () => []})
+  const snapshot = await components.channels(machine).find(item => item.name === 'components')!.read(t.signal) as ComponentSnapshot
+  const observed = snapshot.activation.bindings.find(item => item.id === 'supplier')!
+  assert.equal(observed.status, 'failed')
+  assert.match(observed.reason!, /Undeclared component channels/)
+  assert.equal(components.channels(machine).some(item => item.name === 'unexpected'), false)
+  await components.close()
+  assert.equal(released, 1)
+})
+
+for (const role of ['models', 'channels'] as const) test(`${role} namespaces order possible conflicts without holding independent admission`, {timeout: 10000}, async t => {
+  const gate = Promise.withResolvers<void>(), independent = Promise.withResolvers<void>(), events: string[] = []
+  class First extends Component<ComponentContribution> {
+    static readonly package = {id: 'first', revision: '1', dependencies: [], capabilities: []}
+    static readonly contributes: ComponentContributions = {[role]: ['shared-*']}
+    constructor(_host: ComponentHost, record: ComponentRecord) {super(record.id)}
+    async start() {await gate.promise; return {bind: () => {events.push('first'); return {value: {bindings: []}}}}}
+  }
+  class Second extends Component<ComponentContribution> {
+    static readonly package = {id: 'second', revision: '1', dependencies: [], capabilities: role === 'models' ? ['shared-operation'] : []}
+    static readonly contributes: ComponentContributions = role === 'channels' ? {channels: ['shared-channel']} : {}
+    constructor(_host: ComponentHost, record: ComponentRecord) {super(record.id)}
+    start(): ComponentContribution {return {bind: () => {
+      events.push('second')
+      return {value: {bindings: role === 'models' ? [{id: 'shared-operation', version: 'original', tool: {
+        definition: {name: 'shared-operation', description: 'Independent capability with an overlapping possible model name'},
+        execute: async () => {throw Error('Admission must not execute the operation')},
+      }}] : [], channels: role === 'channels' ? [{name: 'shared-channel', read: async () => null,
+        send: async () => null, subscribe: async function* () {yield null}}] : []}}
+    }}}
+  }
+  class Independent extends Component<ComponentContribution> {
+    static readonly package = {id: 'independent', revision: '1', dependencies: [], capabilities: []}
+    static readonly contributes = {}
+    constructor(_host: ComponentHost, record: ComponentRecord) {super(record.id)}
+    start() {return {bind: () => {events.push('independent'); independent.resolve(); return {value: {bindings: []}}}}}
+  }
+  const machine = await compose(new MemoryStore(), [], 1)
+  const components = await new HostComponents(undefined, undefined, {packages: [{package: 'first@1'}, {package: 'second@1'}, {package: 'independent@1'}]},
+    [], [], [First, Second, Independent]).open()
+  const opening = components.bind(machine, [], {version: 'controlled', entries: () => []})
+  t.after(async () => {gate.resolve(); await opening.catch(() => {}); await components.close(); await machine.close()})
+  await independent.promise
+  assert.deepEqual(events, ['independent'])
+  gate.resolve(); await opening
+  assert.deepEqual(events, ['independent', 'first', 'second'])
 })
 
 async function fixture(t: TestContext) {

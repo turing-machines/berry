@@ -18,7 +18,7 @@ export type ButtonProps = {
 export type MenuAction = {label: string; icon: IconName; onPress(): void; disabled?: boolean; selected?: boolean}
 export type ActionMenuProps = {label: string; title: string; groups: readonly (readonly MenuAction[])[]; trigger?: ReactNode}
 export type CheckboxProps = {label: string; accessibilityLabel: string; checked: boolean; disabled: boolean; change(): void}
-export type DialogProps = {title: string; close(): void; children: ReactNode; wide?: boolean; edge?: 'left' | 'right' | 'top' | 'bottom'}
+export type DialogProps = {title: string; close(): void; children: ReactNode; wide?: boolean; maxWidth?: number; edge?: 'left' | 'right' | 'top' | 'bottom'}
 export type SplitterProps = {value: number; min: number; max: number; onChange(value: number): void; onDrag(active: boolean): void}
 export type WindowBarProps = {title: string; status?: string | undefined; problem?: boolean; menu?: ReactNode; actions?: ReactNode}
 export type ThemeStylesProps = {dark: boolean; thumb: string; hover: string; track: string; focus: string}
@@ -36,4 +36,9 @@ export type NoticeProps = Omit<TextProps, 'accessibilityRole' | 'accessibilityLi
 export type ChoicesProps = {
   label: string; options: readonly {id:string;label:string;description?:string}[]; selected: readonly string[]
   multiple?: boolean; disabled: boolean; change(id:string):void
+}
+
+export type SelectProps = {
+  label: string; value: string; disabled?: boolean; change(value: string): void
+  options: readonly {value: string; name: string; group?: string; description?: string}[]
 }

@@ -2,6 +2,7 @@ kind: component
 name: berry/playwright-browser
 version: "1"
 component:
+  contributes: {"channels":["browser"]}
   module: ./component.ts#PlaywrightBrowserComponent
   descriptor:
     id: browser

@@ -2,6 +2,7 @@ kind: component
 name: berry/gemini-live
 version: "1"
 component:
+  contributes: {"providers":["{id}"],"models":["{id}-*"]}
   module: ./component.ts#GeminiLiveComponent
   descriptor:
     credentials:

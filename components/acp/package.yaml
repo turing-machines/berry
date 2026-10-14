@@ -2,6 +2,7 @@ kind: component
 name: berry/acp
 version: "3"
 component:
+  contributes: {"channels":["terminal-*"]}
   module: ./component.ts#ACPComponent
   descriptor:
     id: acp

@@ -15,15 +15,15 @@ processors:
   transform/timing:
     error_mode: propagate
     log_statements:
-      - keep_keys(resource.attributes, ["service.name", "service.version", "conversation.id", "thread.id", "session.id"])
+      - keep_keys(resource.attributes, ["service.name", "service.version", "gen_ai.conversation.id", "conversation.id", "thread.id", "session.id"])
       - keep_keys(scope.attributes, [])
-      - keep_keys(log.attributes, ["event.name", "conversation.id", "thread.id", "session.id", "conversation_id", "thread_id", "session_id", "model", "call_id", "tool_name", "duration_ms", "duration", "duration.ms", "attempt", "status", "success", "kind"])
+      - keep_keys(log.attributes, ["event.name", "gen_ai.conversation.id", "gen_ai.operation.name", "conversation.id", "thread.id", "session.id", "conversation_id", "thread_id", "session_id", "model", "call_id", "tool_name", "duration_ms", "duration", "duration.ms", "attempt", "status", "success", "kind"])
       - set(log.body, "") where not IsMatch(log.body, "^codex[.][a-z_]+$")
       - set(log.event_name, "") where not IsMatch(log.event_name, "^codex[.][a-z_]+$")
     trace_statements:
-      - keep_keys(resource.attributes, ["service.name", "service.version", "conversation.id", "thread.id", "session.id"])
+      - keep_keys(resource.attributes, ["service.name", "service.version", "gen_ai.conversation.id", "conversation.id", "thread.id", "session.id"])
       - keep_keys(scope.attributes, [])
-      - keep_keys(span.attributes, ["conversation.id", "thread.id", "session.id", "conversation_id", "thread_id", "session_id", "model", "call_id", "tool_name", "duration_ms", "attempt", "status", "success", "kind"])
+      - keep_keys(span.attributes, ["gen_ai.conversation.id", "gen_ai.operation.name", "conversation.id", "thread.id", "session.id", "conversation_id", "thread_id", "session_id", "model", "call_id", "tool_name", "duration_ms", "attempt", "status", "success", "kind"])
       - set(span.status.message, "")
       - set(span.name, "native-operation") where not IsMatch(span.name, "^[a-zA-Z0-9_.:-]{1,100}$")
       - set(span.events, nil)

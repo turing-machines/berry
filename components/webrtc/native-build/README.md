@@ -1,6 +1,6 @@
 # Native TURN TLS source artifacts
 
-The recipes prepare Linux x64 and Windows x64 dependency candidates. They never
+The recipes prepare Linux x64, Windows x64 and native macOS dependency candidates. They never
 edit a live dependency tree, machine selection or custody. Explicit distribution
 construction can select the exact reviewed artifacts as described below.
 Production activation remains a separate gate in [native-windows.md](../native-windows.md).
@@ -243,3 +243,84 @@ reviewed artifact and inputs, publish only reviewed hashes through the existing
 native identity/verification owner, perform ordinary component compatibility
 review and keep failed trials. Rebuilding different bytes requires qualification;
 matching an npm version is insufficient.
+
+## Native macOS candidate preparation (2026-10-14)
+
+The locked `@roamhq/wrtc-darwin-x64@0.10.0` and
+`@roamhq/wrtc-darwin-arm64@0.10.0` archives were downloaded and their npm SHA-512
+integrities verified. Static inspection finds 14 of the current bundle's 121 DER
+roots in each addon, and neither ISRG Root X1 nor X2. This does not execute either
+Mach-O or replace a native trust witness. The archive and binary hashes, root
+input and inspection limits are retained in
+`artifacts/macos-webrtc-preparation-20261014/published-native-research.json`.
+
+`build-macos.py` prepares the same pinned source/CA change with an explicit system
+libc++ profile on both sides of the C++ boundary, the downloaded pinned-source
+Clang, the selected native SDK and a macOS 13.5 deployment target. The separate
+[macOS CMake target](macos/CMakeLists.txt) links the native frameworks required by
+the upstream addon and WebRTC targets. No layout assertion or TLS verification
+policy is removed. This recipe has **not been compiled on a Mac**.
+
+Use a native Python interpreter, native Node 24.21.0 and **full Xcode**, not only
+the Command Line Tools: this pinned GN owner invokes `xcodebuild` to identify the
+SDK. Prepare a separate directory outside the live Berry repository using the
+same archive layout above. Do not edit a retained Linux/Windows qualification.
+Prepare a native WebRTC checkout at the pinned commit with the pinned depot tools:
+
+```sh
+gclient config --unmanaged --spec 'solutions=[{"name":"src","url":"https://webrtc.googlesource.com/src.git"}]'
+gclient sync --shallow --no-history --nohooks -r src@17f085c1d7f6f0cad9e6041aa55a22594925eca5 -j 4
+cd src
+python3 tools/clang/scripts/update.py
+cd build/util
+python3 lastchange.py -o LASTCHANGE
+```
+
+Use the existing explicit `DEPOT_TOOLS_UPDATE=0` and documented `VPYTHON_BYPASS`
+setting from preparation above. Supply private CMake 3.31.6 and Ninja
+1.11.1.git.kitware.jobserver-1 executables. The source/headers/addon API/CA
+archives must match `inputs.json`; Node's header archive is shared across targets.
+Because there are no qualified native Mac toolchain/dependency hashes yet, first
+capture the actual inputs, then build from exactly that capture:
+
+```sh
+npm run workload -- python3 components/webrtc/native-build/build-macos.py /absolute/prepared \
+  --cmake /absolute/cmake --ninja /absolute/ninja \
+  --capture-inputs /absolute/prepared/macos-inputs.json
+npm run workload -- python3 components/webrtc/native-build/build-macos.py /absolute/prepared \
+  --cmake /absolute/cmake --ninja /absolute/ninja \
+  --inputs /absolute/prepared/macos-inputs.json --jobs 4
+```
+
+Capture checks source archives/extractions and pinned checkout cleanliness. It
+records complete dependency revisions, compiler-tree and SDK inventories,
+executable bytes, selected Xcode/SDK and native Node/Python versions. Build
+rechecks those inputs before generation. External SDK/tool links refuse rather
+than admitting uncaptured source. Logs use exclusive creation; preserve an
+original failure and start a new prepared attempt instead of overwriting it.
+Compilation has bounded waits and owns/cancels its original process group.
+SDK paths use [GN's own string rules](https://gn.googlesource.com/gn/+/main/docs/language.md#strings),
+preserving Unicode, literal dollar signs, quotes and backslashes instead of
+passing JSON escapes or admitting variable expansion.
+After preparing native GN, its parser witness can run without compiling WebRTC:
+
+```sh
+BERRY_WEBRTC_GN=/absolute/prepared/webrtc/src/buildtools/mac/gn \
+  npm run check -- tests/webrtc-macos-build.test.ts
+```
+
+That witness generates a private GN project and checks exact file bytes for
+Unicode and special characters, with JSON escaping retained as a negative
+control. It is skipped when no explicit GN executable is supplied, and does not
+qualify the Mac compiler, SDK or addon.
+
+The output and license receipt stay in the prepared directory and say
+`acceptedForRuntime: false`. Neither capture nor compilation publishes a reviewed
+hash, modifies the shared dependency or makes it selectable by `install.ts`.
+Native ABI/load, public TURN TLS, wrong-hostname and unknown-CA refusals, media,
+playout and signed-package qualification remain required for each architecture.
+Signing changes Mach-O bytes: capture the final signed addon's digest in native
+qualification too. The ordinary Darwin runtime now uses that actual digest for
+its implementation identity, rechecks it before opening a use and passes it to
+the worker for comparison before entering the native SDK loader. That identity
+is provenance, not publisher trust or transport qualification.

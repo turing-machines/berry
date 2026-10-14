@@ -42,8 +42,17 @@ if(process.argv.includes('--native-login')) {
 }
 const defaults = () => [
   {id: 'engine', name: 'Model', category: 'model', type: 'select', currentValue: 'fast', options: [
-    {group: 'fixture', name: 'Controlled models', options: [{value: 'fast', name: 'Fast'}, {value: 'careful', name: 'Careful'}]}]},
+    {group: 'fixture', name: 'Controlled models', options: [{value: 'fast', name: 'Fast'}, {value: 'careful', name: 'Careful'},
+      ...existsSync(join(process.env.HOME, 'settings-layout')) ? Array.from({length: 24}, (_, index) => ({value: 'model-' + index, name: 'Additional model ' + (index + 1)})) : []]}]},
   {id: 'focus', name: 'Focus', category: '_independent', type: 'boolean', currentValue: false},
+  ...existsSync(join(process.env.HOME, 'settings-layout')) ? [
+    {id: 'mode', name: 'Work mode', description: 'Choose how this conversation handles tasks.', category: '_independent', type: 'select', currentValue: 'edit', options: [{value: 'ask', name: 'Ask'}, {value: 'plan', name: 'Plan'}, {value: 'edit', name: 'Edit'}]},
+    {id: 'effort', name: 'Reasoning effort', description: 'Balance speed and depth.', category: '_independent', type: 'select', currentValue: 'medium', options: ['Low', 'Medium', 'High', 'Maximum'].map(name => ({name, value: name.toLowerCase()}))},
+    {id: 'confirm', name: 'Confirm changes', description: 'Review proposed edits before applying them.', category: '_independent', type: 'boolean', currentValue: true},
+    {id: 'style', name: 'Response style', description: 'Choose the amount of explanation.', category: '_independent', type: 'select', currentValue: 'brief', options: ['Brief', 'Balanced', 'Detailed'].map(name => ({name, value: name.toLowerCase()}))},
+    {id: 'locale', name: 'Language', category: '_independent', type: 'select', currentValue: 'english', options: ['English', 'Russian', 'French', 'German', 'Spanish'].map(name => ({name, value: name.toLowerCase()}))},
+    {id: 'context', name: 'Context window', description: 'Amount of previous work to include.', category: '_independent', type: 'select', currentValue: 'standard', options: ['Small', 'Standard', 'Large', 'Maximum'].map(name => ({name, value: name.toLowerCase()}))},
+  ] : [],
 ]
 const settings = () => JSON.parse(readFileSync(join(process.env.HOME, native + '.settings.json'), 'utf8'))
 const metadata = () => !modern ? {} : existsSync(join(process.env.HOME, 'modes-only')) ? {
@@ -152,6 +161,7 @@ for await (const line of createInterface({input: process.stdin})) {
     result(message.id, {})
   } else if (message.method === 'session/set_config_option') {
     log({type: 'configure', native, params: message.params})
+    if (existsSync(join(process.env.HOME, 'settings-layout'))) await new Promise(resolve => setTimeout(resolve, 350))
     if (existsSync(join(process.env.HOME, 'interim-config'))) report({sessionUpdate: 'config_option_update', configOptions: settings()})
     const options = settings().map(option => option.id === message.params.configId ? {...option, currentValue: message.params.value} : option)
     writeFileSync(join(process.env.HOME, native + '.settings.json'), JSON.stringify(options))

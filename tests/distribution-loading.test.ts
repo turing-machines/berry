@@ -13,12 +13,14 @@ test('distribution metadata loads without importing unavailable implementation c
   const directory = await mkdtemp(join(tmpdir(), 'berry-distribution-lazy-'))
   t.after(() => rm(directory, {recursive: true, force: true}))
   const marker = join(directory, 'loaded'), manifest = join(directory, 'package.yaml')
+  const contributes = {providers: ['{id}'], models: ['{id}-*']}
   await writeFile(join(directory, 'distribution.yaml'), stringify(['./package.yaml']))
   await writeFile(manifest, stringify({kind: 'component', name: '@independent/provider', version: 'one',
-    component: {module: './implementation.mjs#Implementation', descriptor}}))
+    component: {module: './implementation.mjs#Implementation', descriptor, contributes}}))
   const distribution = await new Distribution(join(directory, 'distribution.yaml')).open()
   const source = distribution.component('@independent/provider@one')!
   assert.deepEqual(source.package, descriptor)
+  assert.deepEqual(source.contributes, contributes)
   assert.equal(distribution.selector('independent', 'one'), '@independent/provider@one')
   await assert.rejects(readFile(marker), {code: 'ENOENT'})
   // Code may arrive after metadata was inspected. Selecting it is the explicit

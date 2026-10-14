@@ -2,6 +2,7 @@ kind: component
 name: berry/docker-sandbox
 version: "1"
 component:
+  contributes: {}
   module: ./component.ts#DockerSandboxComponent
   descriptor:
     id: docker-sandbox

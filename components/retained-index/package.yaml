@@ -2,6 +2,7 @@ kind: component
 name: berry/retained-index
 version: "2"
 component:
+  contributes: {"channels":["recall-*"]}
   module: ./component.ts#RetainedIndexComponent
   descriptor:
     id: retained-index

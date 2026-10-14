@@ -2,6 +2,7 @@ kind: component
 name: berry/mcp
 version: "5"
 component:
+  contributes: {"channels":["mcp-connections-*","mcp-auth-*"]}
   module: ./component.ts#MCPComponent
   profiles:
     - ./profile.ts#MCPProfile

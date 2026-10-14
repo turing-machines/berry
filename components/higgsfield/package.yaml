@@ -2,6 +2,7 @@ kind: component
 name: berry/higgsfield
 version: "2"
 component:
+  contributes: {"channels":["mcp-auth-*"]}
   module: ./component.ts#HiggsfieldComponent
   descriptor:
     id: higgsfield
