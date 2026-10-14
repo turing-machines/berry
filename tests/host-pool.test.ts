@@ -7,7 +7,7 @@ import {setTimeout as delay} from 'node:timers/promises'
 import {HostPool, type HostUse} from '../composition/host-pool.ts'
 import {AssemblySource, buildAssembly} from '../composition/assembly.ts'
 import {FileStore} from '../adapters/stores/file.ts'
-import {FileStorePool} from '../adapters/stores/pool.ts'
+import {FileStorePool, type StoreOptions} from '../adapters/stores/pool.ts'
 import {spawn, ChildProcess} from 'node:child_process'
 import {once} from 'node:events'
 import {fileURLToPath} from 'node:url'
@@ -621,6 +621,7 @@ test('shared ingress wakes one idle activation for concurrent requests and keeps
 })
 
 test('a sleeping schedule can be inspected after restart without recreating its kernel', async t => {
+  const groups = groupProcesses(t)
   const f = await fixture(t, {resident: true, schedules: true})
   assert.ok(f.pool instanceof ResidentHosts)
   const start = await f.configuration('sleeping'), connection = await client(f.pool.open('sleeping', start), start.token)
@@ -631,19 +632,24 @@ test('a sleeping schedule can be inspected after restart without recreating its 
     missed: 'latest', maxRuns: 1, limits: {calls: 0, steps: 8, concurrency: 1, timeout: 10000}}})
   assert.deepEqual(await f.pool.reclaim('sleeping'), {wakeAt: at})
   await f.pool.close()
-  const restored = new ResidentHosts(f.root, 1, 32); f.own(() => restored.close())
-  assert.deepEqual(await restored.resumePoint(start), {machineId: connection.machineId, wakeAt: at})
-  assert.equal((await restored.statistics()).machines, 0)
+  const restored = new HostPool(f.root, 1, 32); f.own(() => restored.close())
+  const sleeping = restored.open('same-machine', {...start, token: start.token + '-changed'})
+  assert.equal((await sleeping.ready).machineId, connection.machineId)
+  assert.equal(groups.length, 0, 'A checkpoint is inspected without creating a compute process')
+  assert.equal((await restored.statistics()).machines, 1)
   assert.equal((await restored.statistics()).code.uses, 0)
-  assert.deepEqual(await restored.resumePoint({...start, token: start.token + '-changed'}), {machineId: connection.machineId, wakeAt: at})
-  assert.equal(await restored.resumePoint({...start, components: {...start.components, environment: {CHANGED: '1'}}}), undefined)
-  const active = restored.open('same-machine', start)
+  await sleeping.close()
+  const active = restored.open('changed-configuration', {...start, components: {...start.components, environment: {CHANGED: '1'}}})
   assert.equal((await active.ready).machineId, connection.machineId)
+  assert.equal(groups.length, 1, 'A changed configuration must perform ordinary initialization')
   await active.close()
-  assert.equal(await restored.resumePoint(start), undefined, 'An activation which did not hibernate cannot leave a valid sleep hint')
+  const uncheckpointed = restored.open('uncheckpointed', start)
+  assert.equal((await uncheckpointed.ready).machineId, connection.machineId)
+  assert.equal(groups.length, 2, 'An activation which did not hibernate cannot leave a valid sleep hint')
 })
 
 test('restarting the pool restores a sleeping machine and its due timer without booting a kernel', async t => {
+  const groups = groupProcesses(t)
   const f = await fixture(t, {schedules: true})
   assert.ok(f.pool instanceof HostPool)
   const start = await f.configuration('restart-scheduled'), connection = await client(f.pool.open('original', start), start.token)
@@ -654,11 +660,13 @@ test('restarting the pool restores a sleeping machine and its due timer without 
     missed: 'latest', maxRuns: 1, limits: {calls: 0, steps: 8, concurrency: 1, timeout: 10000}}})
   assert.equal(await f.pool.reclaim('original'), true)
   await f.pool.close()
+  const previousGroups = groups.length
   const restored = new HostPool(f.root, 1, 32)
   f.own(() => restored.close())
   const token = start.token + '-new'
   const endpoint = await restored.open('restored', {...start, token}).ready
   assert.equal(endpoint.machineId, connection.machineId)
+  assert.equal(groups.length, previousGroups, 'Restoring a sleeping machine does not start a compute process')
   assert.equal((await restored.statistics()).resident, 0, 'Idle collection is disabled; restored readiness must not boot a kernel')
   assert.equal((await fetch(endpoint.url + '/machine', {headers: {authorization: 'Bearer ' + start.token}})).status, 401)
   assert.equal((await restored.statistics()).resident, 0, 'A previous ingress token cannot wake the restored machine')
@@ -678,7 +686,7 @@ test('restarting the pool restores a sleeping machine and its due timer without 
   assert.equal(await restored.reclaim('restored'), true)
 })
 
-test('a restored machine cannot retire a source still in flight to its peer', async t => {
+test('a sleeping machine cannot retire a source still in flight to its waking peer', async t => {
   const f = await fixture(t)
   assert.ok(f.pool instanceof HostPool)
   const a = await f.configuration('restore-first'), b = await f.configuration('restore-second')
@@ -707,14 +715,58 @@ test('a restored machine cannot retire a source still in flight to its peer', as
   })
   const pool = new HostPool(f.root, 1, 32); f.own(() => pool.close())
   const first = pool.open('first', a), second = pool.open('delayed', b)
+  assert.equal((await first.ready).machineId, left.machineId)
+  assert.equal((await second.ready).machineId, right.machineId)
   const timeout = setTimeout(() => arrived.reject(new Error('Peer source transfer was not observed')), 10000)
+  const wakingFirst = client(first, a.token).then(async connection => {await connection.request('/machine'); return connection})
+  const wakingSecond = client(second, b.token).then(async connection => {await connection.request('/machine'); return connection})
   try {
     await arrived.promise
-    assert.equal((await first.ready).machineId, left.machineId)
+    const activeFirst = await wakingFirst
+    const until = Date.now() + 5000
+    while (!await pool.reclaim('first')) {assert.ok(Date.now() < until); await delay(10)}
     deliver!()
-    assert.equal((await second.ready).machineId, right.machineId)
-    assert.equal((await pool.statistics()).resident, 0)
+    assert.equal(activeFirst.machineId, left.machineId)
+    assert.equal((await wakingSecond).machineId, right.machineId)
+    assert.equal((await pool.statistics()).resident, 1)
   } finally {clearTimeout(timeout); deliver?.()}
+})
+
+test('closing a queued restore never opens its journal and an active inspection retains release ownership', async t => {
+  const f = await fixture(t)
+  assert.ok(f.pool instanceof HostPool)
+  const a = await f.configuration('inspection-a'), b = await f.configuration('inspection-b')
+  const first = f.pool.open('seed-a', a), second = f.pool.open('seed-b', b)
+  await Promise.all([first.ready, second.ready])
+  const until = Date.now() + 5000
+  for (const id of ['seed-a', 'seed-b']) while (!await f.pool.reclaim(id)) {assert.ok(Date.now() < until); await delay(10)}
+  await f.pool.close()
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>(), opened: string[] = []
+  const open = FileStorePool.prototype.open
+  t.mock.method(FileStorePool.prototype, 'open', function(this: FileStorePool, path: string, options?: StoreOptions) {
+    const store = open.call(this, path, options)
+    if (!options?.checkpointOnly) return store
+    opened.push(path)
+    return {...store, request: async (operation: Parameters<typeof store.request>[0]) => {
+      if (path === a.components.state && operation.operation === 'checkpoint') {entered.resolve(); await release.promise}
+      return store.request(operation)
+    }}
+  })
+  const restored = new HostPool(f.root, 1, 1); f.own(() => restored.close()); t.after(() => release.resolve())
+  const pending = restored.open('pending', a), queued = restored.open('queued', b)
+  try {
+    await entered.promise
+    assert.deepEqual((await restored.statistics()).restoring, {active: 1, queued: 1})
+    await queued.close()
+    await assert.rejects(queued.ready, /closed before/)
+    let released = false
+    const closing = pending.close().then(() => {released = true})
+    await delay(10)
+    assert.equal(released, false, 'Release must join the outstanding checkpoint read')
+    release.resolve(); await closing
+    assert.deepEqual(opened, [a.components.state])
+    assert.equal((await restored.statistics()).resident, 0)
+  } finally {release.resolve()}
 })
 
 test('a retained schedule wakes its sleeping kernel without an incoming request and keeps the original occurrence receipt', async t => {
@@ -767,8 +819,9 @@ test('a blocked automatic transition cannot hold the due work of an independent 
   await Promise.all(uses.map(use => use.ready))
   assert.equal(workers.length, 2)
   const entered = Promise.withResolvers<void>(), independent = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
-  const next = Promise.withResolvers<void>(), blocked = memberships.get('independent-first')!
-  assert.strictEqual(memberships.get('same-group'), blocked)
+  const next = Promise.withResolvers<void>(), blocked = memberships.get('same-group')!
+  assert.ok(blocked === memberships.get('independent-first') || blocked === memberships.get('independent-second'))
+  assert.notStrictEqual(memberships.get('independent-first'), memberships.get('independent-second'))
   let blockedRequests = 0
   for (const worker of workers) {
     const send = worker.send.bind(worker)

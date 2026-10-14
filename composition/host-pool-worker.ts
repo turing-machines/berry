@@ -2,8 +2,8 @@ import {createHash} from 'node:crypto'
 import {AssemblySource} from './assembly.ts'
 import {getHeapStatistics} from 'node:v8'
 import {performance} from 'node:perf_hooks'
-import {ResidentHosts, type HostUse, type PooledStart, type HostResumePoint} from './resident-hosts.ts'
-import {Logger, logError, type LogRecord} from '../utils/log.ts'
+import {ResidentHosts, type HostUse, type PooledStart} from './resident-hosts.ts'
+import {Logger, type LogRecord} from '../utils/log.ts'
 import type {HostAnnouncement} from './run-host.ts'
 import {HostStorageClient, type StorageRequest, type StorageResult} from './host-storage.ts'
 
@@ -16,7 +16,7 @@ export type GroupStart = Omit<PooledStart, 'components' | 'bundle'> & Readonly<{
 export type GroupRequest = Readonly<
   | StorageResult
   | {kind: 'configure'; configuration: GroupConfiguration}
-  | {kind: 'open'; handle: number; id: string; restore: boolean; start: Omit<GroupStart, 'bundle'> & {artifact: string; bundle?: Uint8Array}}
+  | {kind: 'open'; handle: number; id: string; start: Omit<GroupStart, 'bundle'> & {artifact: string; bundle?: Uint8Array}}
   | {kind: 'stop'; handle: number}
   | {kind: 'release-source'; artifact: string}
   | {kind: 'reclaim'; handle: number; request: number}
@@ -26,7 +26,6 @@ export type GroupRequest = Readonly<
 export type GroupMessage = Readonly<
   | StorageRequest
   | {kind: 'announcement'; handle: number; value: HostAnnouncement}
-  | {kind: 'restored'; handle: number; point: HostResumePoint}
   | {kind: 'closed' | 'released'; handle: number; error?: string}
   | {kind: 'reply'; request: number; statistics?: {pid: number; heap: ReturnType<typeof getHeapStatistics>;
     cpu: NodeJS.CpuUsage; loop: ReturnType<typeof performance.eventLoopUtilization>; resident: GroupStatistics;
@@ -122,14 +121,6 @@ process.on('message', (message: GroupRequest) => {
       held.uses++; acquired = true
       const selected: PooledStart = {...configuration, bundle: held.source, components: {...start.components,
         ...(protector ? {keyProtection: {id: protector, seal: bytes => protect(handle, 'seal', bytes), open: bytes => protect(handle, 'open', bytes)}} : {})}}
-      if (message.restore) {
-        const point = await hosts.resumePoint(selected).catch(error => {
-          log.emit('warn', 'host.resume-checkpoint-unavailable', logError(error))
-          return undefined
-        })
-        controller.signal.throwIfAborted()
-        if (point) {port.postMessage({kind: 'restored', handle, point}); return}
-      }
       controller.signal.throwIfAborted()
       const use = hosts.open(id, selected)
       uses.set(handle, {id, use})
