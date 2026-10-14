@@ -802,3 +802,42 @@ and Gen UI action journeys pass. The earlier failed/timed-out cohorts remain
 failures. This is scoped qualification; full foundation performance and delivery
 remain separate open obligations. The subsequent benchmark script and this
 evidence text change no packaged inputs.
+
+## Actual delivery refusal and retained predecessor recovery
+
+Source through `c439567b` is integrated and pushed to main with all sixteen
+observed concurrent files and the exact peer index preserved. Qualification 5's
+four private packaged journeys pass; that does not establish compatibility with
+the user's accepted preparations. Canonical installation of `631c0b5c` passes
+catalog and read-only History/component review and launches the real profile,
+but post-launch resource comparison finds a regression: eight public Tool version
+hashes change although their displayed definitions are identical. FFmpeg and
+Gemini-media hash their own component.ts source; moving declarative metadata
+changes those execution identities. machine.service.replace changes too. Existing
+Assistant/Builder report newly unavailable resources and Video Studio refuses
+its captured ffmpeg.probe. No aliases or implicit preparation migrations repair
+that difference, and no claim of production readiness follows.
+
+Canonical recovery reinstalls the exact original `a7845cdffe6e8536f7761adc1d29a7343ed57b0b5929995746484a6788973f61`
+artifact and verifies its running desktop 34588/runtime 3356. All original 255
+Targets are byte exact again. Five agents and four original instances are
+available, all 23 preparations and five selections remain, and credential custody,
+configuration selection and exact Usage are unchanged. Generation 28999 is
+unchanged; all 2,643 original commits and 3,738 original value references remain.
+The candidate added only one commit/three values: final revision 31643. No Reset,
+paid inference, agent source/grant selection or History rollback is performed.
+The user's application therefore runs the recovered predecessor, not the newly
+qualified source. The full foundation/loading task and final successful combined
+delivery remain unfinished.
+
+`evals/fixtures/desktop-preservation.mjs` retains native read-only before/after
+evidence through the live runtime's authenticated export and GET owners. It
+validates exported History in private MemoryStore, compares original commits,
+value membership, selections, custody hashes and current agent/instance
+availability. It never opens the live SQLite file or initiates work. The initial
+native worktree API import fails dependency resolution; the next direct database
+observation is correctly refused by the existing writer fence. Both failures
+remain evidence. The corrected shared-owner observation passes, and the fixture
+now fails explicitly on newly lost agent/instance availability. Actual delivery,
+regression and recovery are retained in `delivery-before.json`, `delivery-after.json`,
+`delivery-recovered.json` and their canonical installer/native process logs.
