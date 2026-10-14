@@ -42,8 +42,11 @@ test('Home first opens explicitly after setup and retains the original ended cha
   await fixture.machine.selectInstallation(selection.id, removed.version, selection.preparation!)
   await client.refreshAgents()
   assert.equal(client.snapshot().agents!.find(agent => agent.id === publicId)!.available, true)
+  assert.equal(fixture.machine.executions.length, 0, 'Setup and listing cannot start Home')
+  // Selecting the now available Home is an explicit conversation opening.
+  // A preparing Home can instead present its draft without starting code.
   await client.selectHome()
-  assert.equal(fixture.machine.executions.length, 0, 'Setup, listing and navigation cannot start Home')
+  assert.equal(fixture.machine.executions.length, 1, 'Explicit Home selection opens its original conversation once')
   await client.openHome()
   const home = client.snapshot().home!.instanceId!
   assert.ok(home)

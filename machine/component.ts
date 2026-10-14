@@ -37,6 +37,7 @@ class ComponentActivation {
   #opening: Promise<unknown> | undefined
   #activation: Promise<unknown> | undefined
   #closing: Promise<void> | undefined
+  #failure: {reason: unknown} | undefined
 
   constructor(component: Component<unknown>, id: string, log: Logger) {
     this.#log = log.with({targetId: address(id)})
@@ -49,7 +50,7 @@ class ComponentActivation {
     return this.#value
   }
   activate(context: () => Promise<ComponentContext>, signal: AbortSignal): Promise<unknown> {
-    if (this.#closing) return Promise.reject(new Error('Component is unavailable: ' + this.id))
+    if (this.#closing) return Promise.reject(this.#failure ? this.#failure.reason : new Error('Component is unavailable: ' + this.id))
     if (this.#activation) return this.#activation
     const lifetime = AbortSignal.any([signal, this.#lifetime.signal])
     const started = this.#log.time()
@@ -68,9 +69,15 @@ class ComponentActivation {
       this.#log.emit('info', 'component.opened', {outcome: 'completed', durationMs: this.#log.elapsed(started)})
       return value
     }).catch(async error => {
+      // Independent acquisition can fail before ordered contribution admission
+      // reaches it. Cleanup must not replace that original refusal with "closed".
+      this.#failure = {reason: error}
       this.#log.emit('warn', 'component.opened', {...logError(error), outcome: lifetime.aborted ? 'cancelled' : 'failed', durationMs: this.#log.elapsed(started)})
       try {await this.close(true)}
-      catch (cleanup) {throw new AggregateError([error, cleanup], 'Component initialization and cleanup failed')}
+      catch (cleanup) {
+        this.#failure = {reason: new AggregateError([error, cleanup], 'Component initialization and cleanup failed')}
+        throw this.#failure.reason
+      }
       throw error
     })
   }
