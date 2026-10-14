@@ -9,6 +9,7 @@ import {FileStore} from '../adapters/stores/file.ts'
 import {FileStorePool} from '../adapters/stores/pool.ts'
 import {SqliteShard} from '../adapters/stores/sqlite-shard.ts'
 import {History} from '../machine/history/history.ts'
+import {State, stateUpdates} from '../machine/history/state.ts'
 import {address, encode, EncodedValue} from '../machine/memory/value.ts'
 import {createRecord} from '../machine/history/record.ts'
 import {reference} from '../machine/memory/reference.ts'
@@ -134,4 +135,43 @@ test('a shared write group syncs once and an inner failure rolls back only that 
   })
   assert.equal(commits, 1)
   assert.equal(a.page(-1).length, 2); assert.equal(b.page(-1).length, 2)
+})
+
+test('failed physical group commit publishes neither namespace', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-shared-rollback-')), shard = new SqliteShard(join(root, 'shared.sqlite'))
+  const a = shard.open('a'), b = shard.open('b')
+  t.after(async () => {a.close(); b.close(); shard.close(); await rm(root, {recursive: true, force: true})})
+  const record = (machineId: string, sequence: number) => encode(createRecord({version: 1, machineId, sequence, previous: null, values: [], events: []}, {}, () => false))
+  a.initialize([{sequence: 0, record: record('a', 0)}]); b.initialize([{sequence: 0, record: record('b', 0)}])
+  const original = DatabaseSync.prototype.exec
+  const mock = t.mock.method(DatabaseSync.prototype, 'exec', function(this: DatabaseSync, sql: string) {
+    if (sql === 'COMMIT') throw new Error('injected sync refusal')
+    return original.call(this, sql)
+  })
+  assert.throws(() => shard.batch(() => {a.append(1, record('a', 1)); b.append(1, record('b', 1))}), /sync refusal/)
+  mock.mock.restore()
+  assert.deepEqual(a.page(-1), [{sequence: 0, record: record('a', 0)}])
+  assert.deepEqual(b.page(-1), [{sequence: 0, record: record('b', 0)}])
+})
+
+test('History Reset retains configured State in its shared namespace while the neighboring machine keeps running', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-shared-history-reset-')), pool = new FileStorePool(1, root)
+  const path = join(root, 'a.sqlite'), history = await History.open(new FileStore(path, {}, pool), () => 'a')
+  const peer = await History.open(new FileStore(join(root, 'b.sqlite'), {}, pool), () => 'b')
+  let restored: History | undefined
+  t.after(async () => {await history.close(); await peer.close(); await restored?.close(); await pool.close(); await rm(root, {recursive: true, force: true})})
+  const setup = [{namespace: 'configuration', key: 'keep', version: 0, value: {secret: 'original configured state'}}]
+  await new State(history).setBatch(setup)
+  await history.commit(history.revision, [{type: 'discard-me'}], ['old private content'])
+  const replacement = await history.replacement(stateUpdates(setup), setup.map(item => item.value), [])
+  const expected = {machineId: history.machineId, generation: history.generation, revision: history.revision}
+  await history.close()
+  await History.erase(new FileStore(path, {erasing: true}, pool), expected, () => {}, replacement)
+  await peer.commit(peer.revision, [{type: 'neighbor-still-running'}], ['neighbor content'])
+  restored = await History.open(new FileStore(path, {}, pool), () => assert.fail())
+  assert.equal(restored.machineId, expected.machineId)
+  assert.equal(restored.generation, expected.revision)
+  assert.deepEqual((await new State(restored).get('configuration', 'keep')).value, setup[0]!.value)
+  assert.equal(restored.has(address('old private content')), false)
+  assert.equal(await peer.value(address('neighbor content')), 'neighbor content')
 })
