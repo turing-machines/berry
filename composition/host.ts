@@ -16,12 +16,14 @@ export class Host {
   readonly #machine: Machine
   readonly #agents: Agents
   readonly #resources: () => readonly HostChannel[]
-  readonly #channels = new Map<HostChannel, {open: HostChannel['open']; close: HostChannel['close']}>()
+  readonly #channels = new Map<HostChannel, {open: HostChannel['open']; close: HostChannel['close']; opened: boolean}>()
   readonly #listeners = new Map<Pick<Server, 'closed' | 'close'>, Server['close']>()
   readonly #unwatch: () => void
   readonly #settle: (error?: unknown) => void
   readonly #finalize: (() => Promise<void>) | undefined
   readonly #release: (() => Promise<void>) | undefined
+  readonly #initialization: Promise<void> | undefined
+  #activating: Promise<void> | undefined
   #opening: Promise<string> | undefined
   #running: Promise<void> | undefined
   #configuring: Promise<void> | undefined
@@ -31,11 +33,12 @@ export class Host {
   #stopping = false
   #fault: unknown
 
-  constructor(machine: Machine, configuration: AgentConfiguration & ServerConfiguration, clock: Clock, resources: readonly HostChannel[] | (() => readonly HostChannel[]) = [], reset?: () => void, finalize?: () => Promise<void>, log = Logger.silent(), release?: () => Promise<void>) {
+  constructor(machine: Machine, configuration: AgentConfiguration & ServerConfiguration, clock: Clock, resources: readonly HostChannel[] | (() => readonly HostChannel[]) = [], reset?: () => void, finalize?: () => Promise<void>, log = Logger.silent(), release?: () => Promise<void>, initialization?: Promise<void>) {
     this.#log = log.scope('host').with({machineId: machine.id})
     this.#machine = machine
     this.#finalize = finalize
     this.#release = release
+    this.#initialization = initialization
     const agents = new Agents(machine, { ...(configuration.entry ? {entry: configuration.entry} : {}), limits: configuration.limits,
       ...(configuration.entrySelection ? {entrySelection: configuration.entrySelection} : {}),
       ...(configuration.startup ? {startup: configuration.startup} : {}),
@@ -46,14 +49,14 @@ export class Host {
     this.#resources = () => {
       const current = [...(typeof supplied === 'function' ? supplied() : supplied), channel]
       for (const resource of current) if (!this.#channels.has(resource)) this.#channels.set(resource,
-        {open: resource.open?.bind(resource), close: resource.close?.bind(resource)})
+        {open: resource.open?.bind(resource), close: resource.close?.bind(resource), opened: false})
       return current
     }
     this.server = new Server(machine, agents, { token: configuration.token, limits: configuration.limits,
       ...(configuration.bind === undefined ? {} : {bind: configuration.bind}),
       ...(configuration.clientOrigin ? { clientOrigin: configuration.clientOrigin } : {}) }, clock, this.#resources,
       reset ? () => { reset(); setImmediate(() => { void this.close() }) } : undefined, log,
-      generation => this.stopWhenIdle(generation))
+      generation => this.stopWhenIdle(generation), initialization)
     let settle!: (error?: unknown) => void
     this.closed = new Promise<void>((resolve, reject) => { settle = error => error === undefined ? resolve() : reject(error) })
     this.#settle = settle
@@ -69,23 +72,39 @@ export class Host {
     void listener.closed.then(() => { this.#listeners.delete(listener) }, error => this.#fail(error))
   }
 
+  get closing(): boolean {return this.#stopping}
+
   listen(port = 0): Promise<string> {
     if (this.#opening || this.#stopping) return Promise.reject(new Error('Host is already opening or closing; cannot listen'))
     return this.#opening = Promise.resolve().then(async () => {
       const started = this.#log.time()
-      for (const resource of this.#resources()) {
-        if (this.#stopping) throw new Error('Host is closing')
-        await this.#channels.get(resource)!.open?.()
-      }
+      await this.#openChannels()
       if (this.#stopping) throw new Error('Host is closing')
       const url = await this.server.listen(port)
       if (this.#stopping) throw new Error('Host is closing')
-      this.#ready = true
-      this.#configure()
-      this.#drive()
-      this.#log.emit('info', 'host.ready', {durationMs: this.#log.elapsed(started), count: this.#channels.size})
+      this.#log.emit('info', 'host.readable', {durationMs: this.#log.elapsed(started), count: this.#channels.size})
+      const activate = async () => {
+        if (this.#stopping) return
+        await this.#openChannels()
+        if (this.#stopping) return
+        this.#ready = true
+        this.#configure(); this.#drive()
+        this.#log.emit('info', 'host.ready', {durationMs: this.#log.elapsed(started), count: this.#channels.size})
+      }
+      if (this.#initialization) this.#activating = this.#initialization.then(activate).catch(error => this.#fail(error))
+      else await activate()
       return url
     })
+  }
+
+  async #openChannels(): Promise<void> {
+    for (const resource of this.#resources()) {
+      if (this.#stopping) throw new Error('Host is closing')
+      const channel = this.#channels.get(resource)!
+      if (channel.opened) continue
+      channel.opened = true
+      await channel.open?.()
+    }
   }
 
   #configure(): void {
@@ -153,11 +172,16 @@ export class Host {
         // Control has closed admission, while History can still retain exact
         // termination receipts. Resource owners cancel and join acquisition.
         try {await this.#release?.()} catch (error) {this.#fault ??= error}
+        // Releasing the attachment cancels and joins its acquisition before
+        // History closes. Initialization outside that attachment must settle
+        // against the same closed Control admission too.
+        await this.#initialization?.catch(() => {})
         for (const {close} of [...this.#channels.values()].reverse()) {
           try {await close?.()} catch (error) {this.#fault ??= error}
         }
       }) } catch (error) {this.#fault ??= error}
       await this.#running
+      await this.#activating
       this.#log.emit(this.#fault === undefined ? 'info' : 'error', 'host.closed', {durationMs: this.#log.elapsed(started),
         outcome: this.#fault === undefined ? 'completed' : 'failed'})
       this.#settle(this.#fault)

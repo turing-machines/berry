@@ -150,7 +150,10 @@ export class DesktopMachine {
         this.#failure = redact(message.message).slice(0, 2048)
         this.#change('Failed')
       } else if (message?.type === 'progress' && ['reset-history', 'reset-settings', 'reset-processes', 'reset-erasing', 'reset-restoring', 'components', 'assembly', 'history', 'restoring', 'services'].includes(message.phase)) {
-        this.#change('Starting', message.phase)
+        // Background capability preparation cannot revoke the already usable
+        // HTTP connection or remount the workspace. Reset reports foreground
+        // progress for its new generation through the same original owner.
+        this.#change(message.background === true ? this.#status : 'Starting', message.phase)
       } else if (message?.type === 'ready' && this.#connection) {
         try {this.#connection = connection(message.connection); this.#failure = undefined; this.#change('Running')}
         catch (error) {this.#failure = error.message; this.#change('Failed')}

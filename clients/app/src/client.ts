@@ -154,8 +154,10 @@ export class Client extends ObservableState<Snapshot> {
       }
       lifetime.signal.throwIfAborted()
       const previous = this.#conversation?.snapshot()
+      const adoptingHome = this.#viewId === 'main' && !this.#expected && !this.#work && !previous?.instanceId
+        && previous?.agentId === info.home?.agentId && instance?.id !== undefined && instance.id === info.home?.instanceId
       const reuse = agent.conversation && previous?.machineId === info.machineId && previous.generation === info.generation
-        && previous.agentId === agent.id && (previous.instanceId === instance?.id || !previous.instanceId && open)
+        && previous.agentId === agent.id && (previous.instanceId === instance?.id || !previous.instanceId && (open || adoptingHome))
       if (!reuse) await this.#conversation?.flush()
       lifetime.signal.throwIfAborted()
       this.#selected = instance?.id ?? agent.id
@@ -181,7 +183,7 @@ export class Client extends ObservableState<Snapshot> {
             this.publish({execution: state.execution, executionId: state.executionId})
         })
         await conversation.connect({machineId: info.machineId, generation: info.generation, agent,
-          ...(instance ? {instance} : {}), opened: open && selected === agent.id, startup: agent.id === info.entry})
+          ...(instance ? {instance} : {}), opened: open && selected === agent.id || adoptingHome, startup: agent.id === info.entry})
         lifetime.signal.throwIfAborted()
         if (conversation.snapshot().error) {
           this.publish({status: 'offline', error: conversation.snapshot().error})
@@ -279,10 +281,14 @@ export class Client extends ObservableState<Snapshot> {
       }
       const instances = await this.#api.instances(signal)
       signal.throwIfAborted()
-      // First account discovery can finish after the empty shell connects. Join
-      // the server's existing Home; observation never creates a conversation or
-      // replaces selected work, a draft, or an explicitly addressed view.
-      if (this.#viewId === 'main' && !this.#expected && !this.#selected && !this.#conversation && !this.#work
+      // Restoration may expose an agent before its existing Home is ready.
+      // Adopt only that same unopened launcher, retaining its Conversation and
+      // draft. Observation cannot create work or replace another selected view.
+      const launcher = this.#conversation?.snapshot()
+      const unopenedHome = launcher && !launcher.instanceId && launcher.agentId === info.home?.agentId
+        && this.#selected === launcher.agentId && !launcher.sending && !launcher.pending
+      if (this.#viewId === 'main' && !this.#expected && !this.#work
+        && (!this.#selected && !this.#conversation || unopenedHome)
         && info.home?.instanceId && instances.some(instance => instance.id === info.home!.instanceId && instance.available)) {
         await this.connect()
         return

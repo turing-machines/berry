@@ -19,13 +19,19 @@ const logging = new NodeLogging({service: 'desktop-runtime', file: join(director
   ...(process.env.BERRY_ARTIFACT_ID ? {artifactId: process.env.BERRY_ARTIFACT_ID} : {}),
   ...(process.env.BERRY_LOG ? {level: process.env.BERRY_LOG} : {})})
 const log = logging.log
+let readable = false
 const progress = (phase: string) => {
-  log.scope('host').emit('info', 'host.startup', {phase})
-  if (process.connected) process.send!({ type: 'progress', phase })
+  if (phase.startsWith('reset-')) readable = false
+  log.scope('host').emit('info', 'host.startup', {phase, background: readable})
+  if (process.connected) process.send!({ type: 'progress', phase, background: readable })
 }
 let host: Host | undefined, installed: HostComponents | undefined
 let stopping = false
-const stop = () => { stopping = true; log.emit('info', 'process.stop-requested'); void host?.close() }
+const stop = () => {
+  stopping = true; log.emit('info', 'process.stop-requested')
+  if (host) void host.close()
+  else void installed?.close()
+}
 process.on('disconnect', stop)
 process.on('message', message => { if ((message as { type?: string })?.type === 'stop') stop() })
 try {
@@ -48,6 +54,7 @@ try {
   let port = Number(process.env.BERRY_SERVER_PORT ?? '17890')
   let reopen = false
   do {
+    readable = false
     reopen = false
     let current: Awaited<ReturnType<typeof openAssembly>> | undefined
     const modelsAvailable = () => {
@@ -70,30 +77,43 @@ try {
       credentialEnvironment: boot.credentials, accountModelsAvailable: modelsAvailable, ...(boot.keyProtection ? {keyProtection: new DesktopKeyProtection()} : {}) }, undefined, undefined, undefined, undefined, undefined, log).open()
     progress('assembly')
     progress('history')
-    current = await openAssembly(state, bytes, installed, {}, fetch, installed.code, undefined, installed.files, process.env.BERRY_BUDGET_USD, log)
-    const {machine, assembly} = current
+    const initialized = Promise.withResolvers<void>()
+    void initialized.promise.catch(() => {})
+    let usage: ReturnType<typeof usageResource> | undefined
     try {
+      current = await openAssembly(state, bytes, installed, {}, fetch, installed.code, undefined, installed.files,
+        process.env.BERRY_BUDGET_USD, log, async (machine, configuration) => {
+          host = new Host(machine, {...configuration, token, clientOrigin: origin}, new SystemClock(),
+            () => [...installed!.channels(machine), ...(usage ? [usage] : [])],
+            () => reset.request(machine.id, machine.generation), () => reset.capture(machine), log,
+            () => installed!.release(machine), initialized.promise)
+          if (stopping) {void host.close(); return}
+          const url = await host.listen(port)
+          port = Number(new URL(url).port)
+          const connection = {url, token, machineId: machine.id, pid: process.pid}
+          mkdirSync(dirname(endpoint), {recursive: true, mode: 0o700})
+          writeFileSync(endpoint + '.tmp', JSON.stringify(connection), {mode: 0o600})
+          renameSync(endpoint + '.tmp', endpoint)
+          const imports = await installed!.channels(machine).find(resource => resource.name === 'secrets')!
+            .read(new AbortController().signal) as {imports: readonly unknown[]}
+          readable = true
+          process.send!({type: 'ready', connection, credentialsImported: imports.imports.length === 0})
+        })
+      const {machine, assembly} = current
       progress('restoring')
-      const executionId = await startAssembly(machine, assembly, Date.now(), true)
-      const usage = usageResource(assembly.usage)
-      host = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token, clientOrigin: origin,
-        entrySelection: assembly.entrySelection, startup: assembly.startup,
-        ...(executionId ? { executionId } : {}) }, new SystemClock(), () => [...installed!.channels(machine), usage],
-      () => reset.request(machine.id, machine.generation), () => reset.capture(machine), log, () => installed!.release(machine))
-    } catch (error) { await machine.close(); throw error }
-    progress('services')
-    const url = await host.listen(port)
-    port = Number(new URL(url).port)
-    if (stopping) await host.close()
-    else {
-      const connection = { url, token, machineId: machine.id, pid: process.pid }
-      mkdirSync(dirname(endpoint), { recursive: true, mode: 0o700 })
-      writeFileSync(endpoint + '.tmp', JSON.stringify(connection), { mode: 0o600 })
-      renameSync(endpoint + '.tmp', endpoint)
-      const imports = await installed.channels(machine).find(resource => resource.name === 'secrets')!.read(new AbortController().signal) as {imports: readonly unknown[]}
-      process.send!({ type: 'ready', connection, credentialsImported: imports.imports.length === 0 })
+      if (!stopping && machine.available) await startAssembly(machine, assembly, Date.now(), true)
+      usage = usageResource(assembly.usage)
+      progress('services')
+      initialized.resolve()
+      if (stopping) await host!.close()
+    } catch (error) {
+      initialized.reject(error)
+      // Reset and process shutdown cancel this same attachment. Its owner still
+      // captures retained configuration and closes History before reopening.
+      if (!(stopping || (reset.pending || reopen) && host?.closing)) throw error
+      log.emit('info', 'host.initialization-cancelled', {reason: stopping ? 'shutdown' : reset.pending ? 'reset' : 'reopen'})
     }
-    const closed = await Promise.allSettled([host.closed])
+    const closed: PromiseSettledResult<void>[] = await Promise.allSettled(host ? [host.closed] : [])
     try {await installed.close()} catch (reason) {closed.push({status: 'rejected', reason})}
     const failures = closed.flatMap(result => result.status === 'rejected' ? [result.reason] : [])
     if (failures.length) {

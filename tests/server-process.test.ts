@@ -28,8 +28,16 @@ async function launch(t: TestContext, args: string[], environment: NodeJS.Proces
   const ready = new Promise<{ url: string; machineId: string; executionId?: string }>((resolve, reject) => {
     child.stdout.on('data', data => {
       out += data
-      if (out.includes('\n')) {
-        try { resolve(JSON.parse(out.split('\n')[0]!)) } catch (error) { reject(error) }
+      let newline: number
+      while ((newline = out.indexOf('\n')) >= 0) {
+        const line = out.slice(0, newline)
+        out = out.slice(newline + 1)
+        try {
+          const address = JSON.parse(line)
+          // These execution/recovery checks require admitted startup work.
+          // The earlier readable phase independently admits History/UI reads.
+          if (address.phase !== 'readable') resolve(address)
+        } catch (error) { reject(error) }
       }
     })
     child.once('error', reject)

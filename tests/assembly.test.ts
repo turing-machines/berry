@@ -27,13 +27,19 @@ const installedBase = {code, close: () => code.close(), bindings: [
   {id: 'word-count', version: '1', tool: new WordCount()},
   {id: 'text-report', version: '1', definition, step: report},
 ] as readonly Binding[]}
-after(()=>installedBase.close())
+const directories: string[] = []
+after(async () => {
+  await installedBase.close()
+  for (const directory of directories) rmSync(directory, {recursive: true, force: true})
+})
 
 const base = { capabilities: ['text-report', 'word-count'], entry: 'text-report', permissions: ['word-count'],
   limits: { calls: 4, steps: 8, concurrency: 2, timeout: 60_000 } }
 function fixture(t: TestContext) {
   const directory = mkdtempSync(join(tmpdir(), 'berry-assembly-'))
-  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  // Per-test machine close hooks must finish their WAL checkpoints before the
+  // file-level owner reclaims these unique temporary directories.
+  directories.push(directory)
   const path = join(directory, 'machine.yaml'), state = join(directory, 'state.sqlite')
   const write = (data: unknown) => writeFileSync(path, stringify(data))
   const open = async (installed = installedBase.bindings, keys = {}, storage: string | MemoryStore = new MemoryStore()) => {

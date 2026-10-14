@@ -37,7 +37,11 @@ try {
   const bytes = bundlePath ? readFileSync(bundlePath)
     : await buildAssembly(declaration ?? fileURLToPath(new URL('../assemblies/assistant/machine.yaml', import.meta.url)))
   let stopping = false
-  const stop = () => {stopping = true; log.emit('info', 'process.stop-requested'); void host?.close()}
+  const stop = () => {
+    stopping = true; log.emit('info', 'process.stop-requested')
+    if (host) void host.close()
+    else void installed?.close()
+  }
   process.once('SIGINT', stop); process.once('SIGTERM', stop)
   try {
     let reopen: boolean
@@ -60,29 +64,38 @@ try {
         environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8',
           ...Object.fromEntries(['SystemRoot', 'TEMP', 'TMP', 'PATHEXT'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : [])) } }, undefined, undefined, undefined, undefined, undefined, log).open()
       phase = 'assembly'
-      current = await openAssembly(state, bytes, installed, {}, fetch, installed.code, undefined, installed.files, process.env.BERRY_BUDGET_USD, log)
-      const {machine, assembly} = current
-      let executionId: string | undefined
+      const initialized = Promise.withResolvers<void>()
+      void initialized.promise.catch(() => {})
+      let usage: ReturnType<typeof usageResource> | undefined
+      let url: string | undefined
       try {
+        current = await openAssembly(state, bytes, installed, {}, fetch, installed.code, undefined, installed.files,
+          process.env.BERRY_BUDGET_USD, log, async (machine, configuration) => {
+            host = new Host(machine, {...configuration, token, bind,
+              ...(process.env.BERRY_CLIENT_ORIGIN === undefined ? {} : {clientOrigin: process.env.BERRY_CLIENT_ORIGIN})},
+            new SystemClock(), () => [...installed!.channels(machine), ...(usage ? [usage] : [])],
+            undefined, undefined, log, () => installed!.release(machine), initialized.promise)
+            if (stopping) {void host.close(); return}
+            phase = 'http'
+            url = await host.listen(port)
+            console.log(JSON.stringify({url, machineId: machine.id, phase: 'readable'}))
+          })
+        const {machine, assembly} = current
         phase = 'startup'
-        executionId = await startAssembly(machine, assembly, Date.now())
-        const usage = usageResource(assembly.usage)
-        host = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token, bind,
-          entrySelection: assembly.entrySelection, startup: assembly.startup,
-          ...(process.env.BERRY_CLIENT_ORIGIN === undefined ? {} : { clientOrigin: process.env.BERRY_CLIENT_ORIGIN }),
-          ...(executionId === undefined ? {} : { executionId }) }, new SystemClock(), () => [...installed!.channels(machine), usage], undefined, undefined, log, () => installed!.release(machine))
-      } catch (error) {await machine.close(); throw error}
-      try {
-        if (stopping) await host.close()
-        else {
-          phase = 'http'
-          const url = await host.listen(port)
-          phase = 'running'
-          console.log(JSON.stringify({ url, machineId: machine.id, ...(executionId === undefined ? {} : { executionId }) }))
-        }
-        await host.closed
+        const executionId = !stopping && machine.available ? await startAssembly(machine, assembly, Date.now()) : undefined
+        usage = usageResource(assembly.usage)
+        initialized.resolve()
+        phase = 'running'
+        if (!stopping) console.log(JSON.stringify({url, machineId: machine.id, phase,
+          ...(executionId === undefined ? {} : {executionId})}))
+        if (stopping) await host!.close()
+        await host!.closed
+      } catch (error) {
+        initialized.reject(error)
+        if (!(stopping || reopen && host?.closing)) throw error
+        log.emit('info', 'host.initialization-cancelled', {reason: stopping ? 'shutdown' : 'reopen'})
       } finally {
-        try {await host.close()} finally {await installed.close()}
+        try {await host?.close()} finally {await installed.close()}
         host = undefined; installed = undefined; current = undefined
       }
     } while (reopen && !stopping)

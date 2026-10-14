@@ -23,12 +23,23 @@ const options = { directory, runtime, environment: { ...environment, BERRY_SERVE
   browserEndpoint: `ws://127.0.0.1:${browserPort}${browserPath}`, credentials: async () => ({ OPENROUTER_API_KEY: 'controlled-no-inference' }) }
 const machine = new DesktopMachine(options), attached = new DesktopMachine(options)
 let processes, workspace
+async function initialized(connection) {
+  const signal = AbortSignal.timeout(30000)
+  while (true) {
+    const info = await (await fetch(connection.url + '/machine', {
+      headers: {authorization: `Bearer ${connection.token}`}, signal,
+    })).json()
+    if (!info.initializing) return info
+    await new Promise(resolve => setTimeout(resolve, 20))
+    signal.throwIfAborted()
+  }
+}
 try {
   const [first, duplicate] = await Promise.all([machine.ensure(), machine.ensure()])
   assert.deepEqual(first, duplicate)
   assert.deepEqual(await attached.ensure(), first)
   await attached.stop()
-  const info = await (await fetch(first.url + '/machine', { headers: { authorization: `Bearer ${first.token}` }, signal: AbortSignal.timeout(3000) })).json()
+  const info = await initialized(first)
   assert.ok(info.executionId)
   workspace = new Workspace(join(directory, 'workspace'))
   processes = new Processes(workspace, new SystemClock(), new LocalComputerResource('computer', environment, new SystemClock()))
@@ -49,7 +60,7 @@ try {
   options.environment.PATH = 'C:\\different-launcher-environment'
   options.environment.LANG = 'changed-launcher-locale'
   const next = await machine.ensure()
-  const reopened = await (await fetch(next.url + '/machine', { headers: { authorization: `Bearer ${next.token}` }, signal: AbortSignal.timeout(3000) })).json()
+  const reopened = await initialized(next)
   assert.equal(reopened.machineId, info.machineId)
   assert.equal(reopened.executionId, info.executionId)
   console.log(`PASS ${process.platform}: native startup, one backend, attached owner, exec, timeout, file IO, shutdown and reopening`)

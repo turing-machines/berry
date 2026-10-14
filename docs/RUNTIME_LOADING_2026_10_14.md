@@ -170,3 +170,30 @@ Completion requires removal of the eager/global legacy paths, passing relevant
 failure and preservation witnesses, final desktop rebuild/delivery and verification
 of the running artifact. This document and the first loading gate do not close
 the user's goal.
+
+## Staged restoration source qualification
+
+The second source stage restores one Machine/History owner, publishes its
+authenticated read API and foundational account/configuration/UI channels, then
+continues optional component activation. Desktop progress explicitly distinguishes
+background preparation from foreground Reset. A later initialization failure
+cannot reclaim a published Host's History behind its finalization boundary.
+ComponentScope now observes its attachment's cancellation before shutdown joins
+acquisition; it remains the sole acquisition/cleanup owner. An unopened main Home
+adopts only its verified same-agent instance and retains its Conversation/draft.
+An independent view, another selected instance or another generation cannot adopt it.
+
+`entry-check-2.log` passes 19 execution/recovery, read-access, cancellation and
+Home checks. `entry-static-3.log` passes both typechecks, the 590-file architecture
+check and 38 desktop/Component lifetime checks. `transition-check-1.log` passes
+10 targeted checks including Reset while acquisition is blocked: cancellation
+settles without opening the fixture gate, and the original configured source is
+captured before History closes. Earlier parallel qualification retained two Node
+SIGSEGVs; the unchanged affected files passed 29 checks sequentially. This is
+neither a native-stability repair nor a clean aggregate/full-platform claim.
+
+This stage still gates execution/software requests on overall initialization.
+Secret-store setup and host-module acquisition also remain before read publication.
+Per-dependency readiness, early fresh-Home presentation, CPU/interaction profiling,
+actual packaged cold/warm/Reset journeys and final desktop delivery remain required.
+The running application has not been updated with either readiness stage.
