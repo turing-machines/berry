@@ -87,6 +87,21 @@ stage-level reuse, not automatic test-impact analysis: affected test files/suite
 remain an explicit reviewed selection. Selected behavioral tests always execute;
 their timing, external processes and host capabilities are not cached as pure builds.
 
+Changed compiler projects use TypeScript's standard
+[`incremental`](https://www.typescriptlang.org/tsconfig/incremental.html) mode.
+Each compiler owns its `.build-cache/checks/<project>.tsbuildinfo`; retained file
+versions, graph and diagnostics reduce repeated work without narrowing strict
+checking. The compiler still runs after a project input changes. Successful
+stage receipts verify both the log and build-info file; restored captures receive
+independent copies. Cold projects and missing build-info files rebuild normally.
+This improves repeated checks in a working tree; it does not promise a warm first
+check in every new capture or a cached behavioral test result.
+
+To compare cold and changed-project compiler work in a prepared task checkout,
+run `npm run workload -- node evals/fixtures/typecheck-performance.ts <new-output-directory>`.
+It retains actual compiler diagnostics and elapsed times for full, incremental,
+failing and repaired inputs, and removes only its temporary included source.
+
 Choose the narrowest boundary that proves a change. Runtime/API and harness work
 does not itself require desktop UI qualification or application replacement. A
 packaged-client change or authorized delivery still needs its exact final artifact.
@@ -116,6 +131,13 @@ and the actual final exit status and retained TAP path are always printed.
 for an intentional detailed investigation. This changes presentation only:
 test selection, execution, failure status and bounded evidence retention remain
 owned by the same invocation. `run.json.console` records displayed byte counts.
+
+The compact preview also ranks at most five slow test locations using Node's
+original `test:pass`/`test:fail` durations. It omits suite totals, skipped/TODO
+work and test names. Nested and parallel durations can overlap: the ranking is
+for locating work, not a summed timeline or an inferred start timestamp. Full TAP
+and original outcome remain with the same invocation; no new clock or test-result
+cache is introduced.
 
 `resume` creates a new attempt and retains the original report. It verifies the
 frozen source, toolchain/dependency locks, packaged artifact and completed trial

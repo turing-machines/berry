@@ -242,7 +242,7 @@ export class Server {
       const isCallRead = ['executions', 'instances'].includes(resource!) && id && action === 'calls' && request.method === 'GET'
       const isExport = resource === 'bundles' && path.length <= 2 && request.method === 'GET'
       if ([...url.searchParams.keys()].some(key => !(isPortRead || isInstanceRead || isHistoryRead || isCallRead || isExport)
-        || !(isExport ? ['bytes', 'values'] : isHistoryRead ? ['before', 'after', 'around', 'limit', 'pending'] : ['after', 'limit']).includes(key) || url.searchParams.getAll(key).length !== 1)) {
+        || !(isExport ? ['bytes', 'values'] : isHistoryRead ? ['before', 'after', 'around', 'limit', 'pending'] : isCallRead ? ['after', 'limit', 'details'] : ['after', 'limit']).includes(key) || url.searchParams.getAll(key).length !== 1)) {
         throw new HTTPError(400, 'Unexpected query parameters')
       }
       // Prepared openings wait for their own preparation through Machine/Agents.
@@ -472,9 +472,14 @@ export class Server {
       } else if (isCallRead && id) {
         try { this.#machine.inspect(id) } catch { throw new HTTPError(404, 'Execution not found') }
         if (resource === 'instances') this.#agents.instance(id)
+        const details = url.searchParams.get('details'), limit = integer(url.searchParams.get('limit'), 128)
+        if (details !== null && (details !== 'true' || limit !== 1)) throw new HTTPError(400, 'Call details require one selected call')
         json(await this.#machine.observe(id, {signal: lifetime.signal,
           ...(resource === 'instances' ? {chain: true} : {}),
-          after: integer(url.searchParams.get('after'), 0), limit: integer(url.searchParams.get('limit'), 128)}) satisfies Observation)
+          // Explicit, one-call inspection keeps ordinary polling small and
+          // never publishes private model request/continuation payloads.
+          ...(details ? {details: {exclude: ['generate', 'classify']}} : {}),
+          after: integer(url.searchParams.get('after'), 0), limit}) satisfies Observation)
       } else if (resource === 'executions' && id && action === 'workspace' && request.method === 'GET') {
         json(await this.#agents.workspace(id))
       } else if (resource === 'executions' && id && action === 'status' && request.method === 'GET') {

@@ -285,8 +285,13 @@ for await (const line of createInterface({input: process.stdin})) {
       report({sessionUpdate: 'plan', entries: [{content: 'Review example', priority: 'high', status: 'in_progress'}]});
       report({sessionUpdate: 'tool_call_update', toolCallId: 'write', status: 'completed', title: null, content: null});
       report({sessionUpdate: 'plan', entries: [{content: 'Review example', priority: 'high', status: 'completed'}]});
+      const renderingPath = join(process.env.HOME, 'rendering.json');
+      const rendering = existsSync(renderingPath) ? JSON.parse(readFileSync(renderingPath, 'utf8')) : null;
+      if (rendering) report({sessionUpdate:'tool_call',toolCallId:'rendering',title:'Change preview',status:'completed',content:[
+        {type:'diff',path:'/src/example.ts',oldText:rendering.before,newText:rendering.after},
+        {type:'content',content:{type:'text',text:rendering.terminal}}]});
       update('Live final');
-      const finish = () => {update(' answer.'); result(prompt, {stopReason: 'end_turn'})};
+      const finish = () => {update(rendering ? rendering.answer.slice('Live final'.length) : ' answer.'); result(prompt, {stopReason: 'end_turn'})};
       if (existsSync(join(process.env.HOME, 'hold-rich'))) {
         const timer = setInterval(() => {if (!existsSync(join(process.env.HOME, 'hold-rich'))) {clearInterval(timer); finish()}}, 50);
       } else setTimeout(finish, 400);

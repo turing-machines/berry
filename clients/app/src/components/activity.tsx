@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { ScrollView, Text, View } from 'react-native'
 import type { Api, Observation, Page } from '../../../shared/api.ts'
 import { useTheme } from '../ui/theme.tsx'
-import {ActivityReports, activityRows, activityUsage, activityWait, outcomeText} from '../activity.ts'
+import {ActivityReports, activityRows, activityUsage, activityWait} from '../activity.ts'
 import {ActivityReport} from './activity-report.tsx'
 import { useAutoScroll } from '../scroll.ts'
 import type {Environment} from '../platform/contracts.ts'
@@ -13,6 +13,8 @@ import {Message} from './message.tsx'
 import {Surface} from './surface.tsx'
 import {audioInvitation} from '../../../shared/audio.ts'
 import {AudioPanel, AudioInvitation, useAudioConnection} from './audio-panel.tsx'
+import {Disclosure} from '../ui/disclosure.tsx'
+import {Value} from './value.tsx'
 
 // The journal owns call identities and parentage. This view only observes;
 // closing or switching it aborts reads without cancelling execution.
@@ -102,7 +104,7 @@ export function Activity({api, executionId, instanceId, output, close}: {api: Ap
       {!!outputError && <Notice>{outputError}</Notice>}
       {!!reportError && <Notice>{reportError}</Notice>}
       {view?.input!==undefined && <View style={{gap:6}}><Text style={{color:color.muted}}>Original request</Text>
-        <Text selectable numberOfLines={12} style={{color:color.ink}}>{outcomeText(view.input)}</Text></View>}
+        <Value value={view.input} /></View>}
       {!!records.length && <View testID="execution-output" style={{gap: 8}}>
         <Text style={{color: color.muted}}>Recent output</Text>
         {records.map(record => audioInvitation(record.content) && executionId
@@ -113,10 +115,10 @@ export function Activity({api, executionId, instanceId, output, close}: {api: Ap
       </View>}
       {outcome && <View style={{gap: 6}}>
         <Text style={{color: failed ? color.danger : color.muted, fontSize: 13}}>{outcome.status}</Text>
-        {(failed || outcome.status === 'completed') && <Text selectable style={{color: color.secondary, fontSize: 12}}>{outcomeText(outcome.content)}</Text>}
+        {(failed || outcome.status === 'completed') && <Value value={outcome.content} />}
       </View>}
       {reports.map(({id, report}) => <ActivityReport key={id} report={report} />)}
-      {rows.map(({call, depth}) => {
+      {rows.map(({call, depth}, index) => {
         const usage = activityUsage(call, Date.now()), wait = activityWait(call, Date.now())
         return <View key={call.id} accessibilityLabel={`${call.title ?? call.name ?? 'Call'}: ${call.status}`}
         style={{flexDirection: 'row', gap: depthWidth ? 6 : 0}}>
@@ -132,11 +134,32 @@ export function Activity({api, executionId, instanceId, output, close}: {api: Ap
             : !usage && call.status === 'running' && ['generate', 'classify'].includes(call.name ?? '')
               && <Text style={{color: color.muted, fontSize: 11}}>Waiting for provider data…</Text>}
           {call.outcome && call.outcome.status !== 'completed' && call.outcome.status !== 'cancelled'
-            && <Text selectable numberOfLines={8} style={{color: color.danger, fontSize: 12}}>{outcomeText(call.outcome.content)}</Text>}
+            && <Value value={call.outcome.content} />}
+          {!['generate', 'classify'].includes(call.name ?? '') && activityId && <Disclosure label="Call details">
+            <CallDetails api={api} id={activityId} offset={index} call={call} scope={instanceId ? 'instances' : 'executions'} />
+          </Disclosure>}
         </View>
       </View>})}
       {!rows.length && !reports.length && !outcome && <Text style={{color: color.muted}}>{executionId && !view ? 'Loading activity…' : 'No activity yet.'}</Text>}
     </ScrollView>
     {audio.state && <AudioPanel state={audio.state} mute={audio.mute} close={audio.close} />}
+  </View>
+}
+
+function CallDetails({api, id, offset, call, scope}: {api: Api; id: string; offset: number; call: Observation['calls'][number]; scope: 'instances' | 'executions'}) {
+  const {color} = useTheme(), [detail, setDetail] = useState<Observation['calls'][number]>(), [error, setError] = useState('')
+  useEffect(() => {
+    const controller = new AbortController()
+    void api.callDetails(id, offset, call.id, controller.signal, scope).then(value => {
+      if (!controller.signal.aborted) {setDetail(value); setError('')}
+    }).catch(error => {if (!controller.signal.aborted) setError(error instanceof Error ? error.message : 'Call details are unavailable')})
+    return () => controller.abort()
+  }, [api, id, offset, call.id, call.status, scope])
+  return <View style={{gap: 8, minWidth: 0}}>
+    {!!error && <Notice>{error}</Notice>}
+    {!detail && !error && <Text style={{color: color.muted, fontSize: 12}}>Loading call details…</Text>}
+    {detail?.args !== undefined && <><Text style={{color: color.muted, fontSize: 11}}>Input</Text><Value value={detail.args} /></>}
+    {detail?.progress && <><Text style={{color: color.muted, fontSize: 11}}>Progress</Text><Value value={detail.progress.content} /></>}
+    {detail?.outcome && <><Text style={{color: color.muted, fontSize: 11}}>Result · {detail.outcome.status}</Text><Value value={detail.outcome.content} /></>}
   </View>
 }

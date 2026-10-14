@@ -15,7 +15,7 @@ export function Disclosure({label = 'Technical details', description, actions, c
   return <View style={{minWidth: 0, flexShrink: 0, gap: section ? 12 : 8}}>
     <View style={{flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 16, rowGap: 6}}>
       <View style={{minWidth: 0, flexGrow: 1, flexShrink: 1, gap: 4}}>
-        {collapsible ? <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{expanded: open}}
+        {collapsible ? <Pressable accessibilityRole="button" accessibilityLabel={label} aria-expanded={open} accessibilityState={{expanded: open}}
           onPress={() => setOpen(value => !value)} style={{minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', maxWidth: '100%'}}>
           <Ionicons name={open ? 'chevron-down' : 'chevron-forward'} size={14} color={color.muted} />
           {title}

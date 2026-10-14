@@ -1,0 +1,9 @@
+{
+  "description": "Incremental compiler invalidation, retained failures, independent relocated hints and existing project/cache contracts. Harness-only; no desktop build or live inference.",
+  "tests": [
+    "tests/typecheck-incremental.test.ts",
+    "tests/check-inputs.test.ts",
+    "tests/build-cache.test.ts"
+  ],
+  "cases": [{"scenario": "evals/fixtures/lifecycle.ts"}]
+}

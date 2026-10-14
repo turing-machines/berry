@@ -4,24 +4,15 @@ import {ScrollView, Text, View} from 'react-native'
 import {parseProse, proseLink, type ProseNode} from '../markdown.ts'
 import {useTheme} from '../ui/theme.tsx'
 import {Button} from '../ui/button.tsx'
-import {setStringAsync} from './clipboard.ts'
 import {Diagram} from './diagram'
+import {Code} from './code'
+import {prosePreview} from '../rendering.ts'
 import {openExternalLink} from './external-link'
-
-function Code({node}: {node: ProseNode}) {
-  const {color} = useTheme(), [message, setMessage] = useState('')
-  return <View style={{backgroundColor: color.fill, borderRadius: metrics.radius.control, overflow: 'hidden', marginVertical: 8}}>
-    <View style={{flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12}}>
-      <Text style={{color: color.secondary, fontSize: 12}}>{message || node.info || 'Plain text'}</Text>
-      <Button label="Copy code" onPress={() => {void setStringAsync(node.content).then(ok => setMessage(ok ? 'Copied' : 'Could not copy')).catch(() => setMessage('Could not copy'))}} />
-    </View>
-    <ScrollView horizontal contentContainerStyle={{padding: 14}}><Text selectable style={{fontFamily: 'monospace', fontSize: metrics.codeSize, lineHeight: 21, color: color.ink}}>{node.content}</Text></ScrollView>
-  </View>
-}
 
 export const Prose = memo(function Prose({text}: {text: string}) {
   const {color} = useTheme(), tree = useMemo(() => parseProse(text), [text])
-  const [linkError, setLinkError] = useState('')
+  const [linkError, setLinkError] = useState(''), [expanded, setExpanded] = useState(false)
+  const preview = useMemo(() => prosePreview(tree), [tree])
   const style = {fontSize: metrics.textSize, lineHeight: metrics.textLine, color: color.ink}
   const render = (items: readonly ProseNode[]): ReactNode => items.map((node, index) => {
     const children = render(node.children), key = index
@@ -34,7 +25,7 @@ export const Prose = memo(function Prose({text}: {text: string}) {
       case 'strong': case 'em': case 's': return <Text key={key} style={{fontWeight: node.type === 'strong' ? '700' : 'normal', fontStyle: node.type === 'em' ? 'italic' : 'normal', textDecorationLine: node.type === 's' ? 'line-through' : 'none'}}>{children}</Text>
       case 'code_inline': return <Text key={key} style={{fontFamily: 'monospace', backgroundColor: color.fill}}>{node.content}</Text>
       case 'fence': case 'code_block': return node.type === 'fence' && node.info.trim().split(/\s/)[0]?.toLowerCase() === 'mermaid'
-        ? <Diagram key={key} source={node.content} complete={!!node.closed} /> : <Code key={key} node={node} />
+        ? <Diagram key={key} source={node.content} complete={!!node.closed} /> : <Code key={key} text={node.content} language={node.info.trim().split(/\s/)[0] ?? ''} />
       case 'bullet_list': case 'ordered_list': return <View key={key} style={{gap: 6, marginVertical: 6}}>{node.children.map((item, at) => <View key={at} style={{flexDirection: 'row', gap: 10, paddingLeft: 6}}>
         <Text style={style}>{node.type === 'bullet_list' ? '•' : `${Number(node.attrs.start ?? 1) + at}.`}</Text><View style={{flex: 1, minWidth: 0}}>{render(item.children)}</View>
       </View>)}</View>
@@ -49,5 +40,5 @@ export const Prose = memo(function Prose({text}: {text: string}) {
       default: return <Text key={key} selectable style={style}>{node.children.length ? children : node.content}</Text>
     }
   })
-  return <View style={{minWidth: 0}}>{render(tree)}{!!linkError && <Text accessibilityRole="alert" style={{color: color.danger}}>{linkError}</Text>}</View>
+  return <View style={{minWidth: 0}}>{preview.folded && <Button label={expanded ? 'Collapse answer' : 'Show full answer'} onPress={() => setExpanded(value => !value)} />}{render(expanded ? tree : preview.nodes)}{!!linkError && <Text accessibilityRole="alert" style={{color: color.danger}}>{linkError}</Text>}</View>
 })

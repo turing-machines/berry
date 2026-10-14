@@ -2,6 +2,13 @@ import {relative, resolve} from 'node:path'
 import {API} from 'typescript/unstable/sync'
 import {fingerprint} from './build-cache.ts'
 
+// TypeScript owns graph invalidation and retained diagnostics. The build-info
+// file is an optimization hint; a changed project still invokes the compiler.
+export function typecheckCommand(project: string, buildInfo: string) {
+  return ['node_modules/typescript/bin/tsc', '--project', project, '--noEmit',
+    '--incremental', '--tsBuildInfoFile', buildInfo]
+}
+
 // The compiler owns includes, references, extension resolution and type imports.
 // Do not maintain a second directory list that can silently omit a new source.
 // A syntactic checker can supply the exact inventory it owns, while compiler
