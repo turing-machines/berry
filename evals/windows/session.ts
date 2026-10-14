@@ -236,6 +236,17 @@ export class DesktopSession {
   async connectLocal(signIn = true) {
     await this.attachLocal(signIn)
   }
+  // Transport availability and completed initialization are separate facts.
+  // Journeys that compare the complete catalog explicitly join the latter.
+  async ready() {
+    for (;;) {
+      this.signal.throwIfAborted()
+      const info = await this.api.info(this.signal)
+      this.signal.throwIfAborted()
+      if (!info.initializing) return info
+      await delay(50, undefined, {signal: this.signal})
+    }
+  }
   async attachLocal(signIn = true) {
     await this.expect(this.page.getByTestId('account-gate').or(this.page.getByRole('button', {name: 'Home', exact: true})).first()).toBeVisible({timeout: Math.max(1, this.deadline - Date.now())})
     // Join the desktop's existing startup. A retained connection.json belongs

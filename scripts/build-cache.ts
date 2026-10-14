@@ -1,7 +1,7 @@
 import {createHash, randomUUID} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
-import {closeSync, constants, lstatSync, openSync, readFileSync, readlinkSync, readSync, readdirSync, realpathSync, statSync, existsSync} from 'node:fs'
-import {cp, mkdir, mkdtemp, readFile, rename, rm, writeFile} from 'node:fs/promises'
+import {closeSync, constants, cpSync, lstatSync, openSync, readFileSync, readlinkSync, readSync, readdirSync, realpathSync, statSync, existsSync} from 'node:fs'
+import {mkdir, mkdtemp, readFile, rename, rm, writeFile} from 'node:fs/promises'
 import {dirname, isAbsolute, join, relative, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {lease} from '../evals/lease.ts'
@@ -67,7 +67,9 @@ async function restoreOutputs(root: string, previous: {root: string; paths: stri
   try {
     for (const path of previous.paths) {
       await mkdir(dirname(join(temporary, path)), {recursive: true})
-      await cp(join(previous.root, path), join(temporary, path), {recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE})
+      // Build workers copy synchronously: per-entry worker round trips dominate
+      // large dependency trees. Node retains the same clone/copy semantics.
+      cpSync(join(previous.root, path), join(temporary, path), {recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE})
     }
     // A concurrently edited, retired or corrupt donor is a miss, never evidence.
     if (fingerprint(temporary, previous.paths) !== previous.output) return false
