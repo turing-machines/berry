@@ -2,13 +2,15 @@ import {Worker} from 'node:worker_threads'
 import {createHash} from 'node:crypto'
 import {Agent, request as httpRequest, type IncomingMessage, type ServerResponse} from 'node:http'
 import {Listener} from '../server/listener.ts'
+import {authorizationCallback, checkBearer, checkOrigin, checkHost} from '../server/admission.ts'
+import {HTTPError} from '../server/request.ts'
 import {journalLayout} from '../adapters/stores/layout.ts'
 import {immutable} from '../machine/memory/value.ts'
 import type {SecretKeyProtection} from '../machine/secrets.ts'
 import {Logger, logError} from '../utils/log.ts'
 import type {HostAnnouncement} from './run-host.ts'
 import type {HostUse, PooledStart} from './resident-hosts.ts'
-import type {GroupConfiguration, GroupMessage, GroupRequest, GroupStart, GroupStatistics} from './host-pool-worker.ts'
+import type {GroupConfiguration, GroupMessage, GroupRequest, GroupStart, GroupReply} from './host-pool-worker.ts'
 export type {HostUse} from './resident-hosts.ts'
 
 type GroupUse = Readonly<{
@@ -23,13 +25,15 @@ type GroupUse = Readonly<{
 class Group {
   readonly #worker: Worker
   readonly #uses = new Map<number, {use: GroupUse; closed: boolean; released: boolean}>()
-  readonly #requests = new Map<number, ReturnType<typeof Promise.withResolvers<GroupStatistics | undefined>>>()
+  readonly #requests = new Map<number, ReturnType<typeof Promise.withResolvers<GroupReply>>>()
   readonly #exited = Promise.withResolvers<void>()
+  readonly #unusedCallback: () => void
   #sequence = 0
   #failure: Error | undefined
   #closing: Promise<void> | undefined
 
-  constructor(configuration: GroupConfiguration, log: Logger) {
+  constructor(configuration: GroupConfiguration, log: Logger, unused: () => void) {
+    this.#unusedCallback = unused
     this.#worker = new Worker(new URL('./host-pool-worker.ts', import.meta.url), {
       workerData: configuration,
       execArgv: process.execArgv.flatMap((arg, index, args) =>
@@ -47,7 +51,8 @@ class Group {
         if (!request) {this.#fail(new Error('Unexpected machine group acknowledgement')); return}
         this.#requests.delete(message.request)
         if (message.error) request.reject(new Error(message.error))
-        else request.resolve(message.statistics)
+        else request.resolve(message)
+        this.#unused()
         return
       }
       const held = this.#uses.get(message.handle)
@@ -57,12 +62,12 @@ class Group {
       else if (message.kind === 'closed') {
         held.closed = true
         use.closed(message.error ? new Error(message.error) : undefined)
-        if (held.released) this.#uses.delete(message.handle)
+        if (held.released) {this.#uses.delete(message.handle); this.#unused()}
       }
       else if (message.kind === 'released') {
         held.released = true
         use.released(message.error ? new Error(message.error) : undefined)
-        if (held.closed) this.#uses.delete(message.handle)
+        if (held.closed) {this.#uses.delete(message.handle); this.#unused()}
       } else if (message.kind === 'protection') {
         void (async () => {
           try {
@@ -107,18 +112,23 @@ class Group {
     catch (error) {this.#uses.delete(handle); throw error}
   }
   stop(handle: number): void {this.#send({kind: 'stop', handle})}
-  #request(kind: 'statistics' | 'shutdown'): Promise<GroupStatistics | undefined> {
-    const request = ++this.#sequence, result = Promise.withResolvers<GroupStatistics | undefined>()
+  #unused(): void {
+    if (!this.#uses.size && !this.#requests.size && !this.#failure && !this.#closing) this.#unusedCallback()
+  }
+  get empty(): boolean {return !this.#uses.size && !this.#requests.size}
+  #request(command: {kind: 'statistics' | 'shutdown'} | {kind: 'reclaim'; handle: number}): Promise<GroupReply> {
+    const request = ++this.#sequence, result = Promise.withResolvers<GroupReply>()
     this.#requests.set(request, result)
-    try {this.#send({kind, request})}
+    try {this.#send({...command, request})}
     catch (error) {this.#requests.delete(request); result.reject(error)}
     return result.promise
   }
+  async reclaim(handle: number) {return (await this.#request({kind: 'reclaim', handle})).reclaimed}
   async statistics() {
     if (this.#failure || this.#closing || this.#worker.threadId < 0) return undefined
     try {
-      const [resident, heap, cpu] = await Promise.all([this.#request('statistics'), this.#worker.getHeapStatistics(), this.#worker.cpuUsage()])
-      return {threadId: this.#worker.threadId, heap, cpu, loop: this.#worker.performance.eventLoopUtilization(), resident}
+      const [reply, heap, cpu] = await Promise.all([this.#request({kind: 'statistics'}), this.#worker.getHeapStatistics(), this.#worker.cpuUsage()])
+      return {threadId: this.#worker.threadId, heap, cpu, loop: this.#worker.performance.eventLoopUtilization(), resident: reply.statistics}
     } catch (error) {
       if (this.#failure || this.#closing || (error as NodeJS.ErrnoException).code === 'ERR_WORKER_NOT_RUNNING') return undefined
       throw error
@@ -127,18 +137,51 @@ class Group {
   close(): Promise<void> {
     return this.#closing ??= (async () => {
       let failure: unknown
-      try {await this.#request('shutdown')} catch (error) {failure = error}
+      try {await this.#request({kind: 'shutdown'})} catch (error) {failure = error}
       await this.#exited.promise
       if (failure) throw failure
     })()
   }
 }
 
-type Record = {use: HostUse; group: Group | undefined; endpoint: HostAnnouncement | undefined; cancelled: boolean}
+type Completion = readonly [PromiseSettledResult<void>, PromiseSettledResult<void>]
+type Activation = {
+  handle: number
+  group: Group
+  endpoint: HostAnnouncement | undefined
+  ready: boolean
+  hibernating: boolean
+  readable: ReturnType<typeof Promise.withResolvers<HostAnnouncement>>
+  closed: ReturnType<typeof Promise.withResolvers<void>>
+  released: ReturnType<typeof Promise.withResolvers<void>>
+  settled: Promise<Completion>
+}
+type Record = {
+  id: string
+  use: HostUse
+  start: GroupStart | undefined
+  protection: SecretKeyProtection | undefined
+  artifact: string | undefined
+  namespace: string | undefined
+  index: number
+  active: Activation | undefined
+  opening: Promise<Activation> | undefined
+  transition: Promise<boolean> | undefined
+  identity: string | undefined
+  readable: ReturnType<typeof Promise.withResolvers<HostAnnouncement>>
+  ready: ReturnType<typeof Promise.withResolvers<HostAnnouncement>>
+  closed: ReturnType<typeof Promise.withResolvers<void>>
+  released: ReturnType<typeof Promise.withResolvers<void>>
+  wakeAt: number | undefined
+  requests: number
+  lastUsed: number
+  stopping: boolean
+  finished: boolean
+}
 type Artifact = {bytes: Uint8Array<SharedArrayBuffer>; uses: number}
 
-// The public listener and activation receipts stay responsive independently of
-// machine execution. Persistent shard placement survives changing worker counts.
+// The coordinator retains logical uses, immutable source and wake intent. Only
+// active kernels enter V8 groups; an empty group releases its complete heap.
 export class HostPool {
   readonly #root: string
   readonly #code: number
@@ -148,7 +191,9 @@ export class HostPool {
   readonly #log: Logger
   readonly #layout: ReturnType<typeof journalLayout>
   readonly #groups: (Group | undefined)[]
+  readonly #retiring: (Promise<void> | undefined)[]
   readonly #records = new Map<string, Record>()
+  readonly #namespaces = new Map<string, string>()
   readonly #artifacts = new Map<string, Artifact>()
   readonly #agent = new Agent({keepAlive: true, maxFreeSockets: 16})
   #sequence = 0
@@ -157,6 +202,9 @@ export class HostPool {
   #bind: PooledStart['bind']
   #failure: unknown
   #closing: Promise<void> | undefined
+  #timer: ReturnType<typeof setTimeout> | undefined
+  #deadline = Infinity
+  #sweeping = false
 
   constructor(root: string, codeWorkers: number, codeQueue: number, log = Logger.silent(), storageWorkers = 1, idleMs = 0) {
     if (![codeWorkers, storageWorkers, codeQueue].every(value => Number.isSafeInteger(value) && value > 0))
@@ -166,14 +214,16 @@ export class HostPool {
     this.#root = root; this.#code = codeWorkers; this.#storage = storageWorkers; this.#queue = codeQueue; this.#log = log
     this.#layout = journalLayout(root, storageWorkers)
     this.#groups = Array(Math.min(codeWorkers, storageWorkers, this.#layout.shards)).fill(undefined)
+    this.#retiring = Array(this.#groups.length).fill(undefined)
   }
   get(id: string): HostUse | undefined {return this.#records.get(id)?.use}
 
   async statistics() {
     const groups = await Promise.all(this.#groups.map(group => group?.statistics()))
-    return {machines: this.#records.size,
-      resident: groups.reduce((sum, group) => sum + (group?.resident?.resident ?? 0), 0),
-      sleeping: groups.reduce((sum, group) => sum + (group?.resident?.sleeping ?? 0), 0), groups,
+    const resident = [...this.#records.values()].filter(record => record.active || record.opening).length
+    return {machines: this.#records.size, resident, sleeping: this.#records.size - resident,
+      retiring: this.#retiring.filter(Boolean).length, groups,
+      artifacts: {count: this.#artifacts.size, bytes: [...this.#artifacts.values()].reduce((sum, artifact) => sum + artifact.bytes.byteLength, 0)},
       code: {uses: groups.reduce((sum, group) => sum + (group?.resident?.code.uses ?? 0), 0),
         queued: groups.reduce((sum, group) => sum + (group?.resident?.code.queued ?? 0), 0),
         workers: groups.flatMap(group => group?.resident?.code.workers ?? [])},
@@ -184,63 +234,193 @@ export class HostPool {
     if (this.#closing) throw new Error('Host pool is closing')
     if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new Error('Host activation requires a bounded identity')
     if (this.#records.has(id)) throw new Error('Host activation is already owned; inspect its original use')
-    const handle = ++this.#sequence, execution = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
     const readable = Promise.withResolvers<HostAnnouncement>(), ready = Promise.withResolvers<HostAnnouncement>()
-    void readable.promise.catch(() => {}); void ready.promise.catch(() => {})
-    const closed = execution.promise.then(() => {
-      readable.reject(new Error('Host activation closed before becoming readable'))
-      ready.reject(new Error('Host activation closed before initialization completed'))
-    }, error => {readable.reject(error); ready.reject(error); throw error})
-    const released = release.promise.then(() => {if (this.#records.get(id) === record) this.#records.delete(id)})
-    void closed.catch(() => {}); void released.catch(() => {})
-    const use: HostUse = Object.freeze({readable: readable.promise, ready: ready.promise, closed, released, close: () => {
-      if (!record.cancelled) {
-        record.cancelled = true
-        try {record.group?.stop(handle)} catch (error) {execution.reject(error); release.reject(error)}
-      }
-      return released
-    }})
-    const record: Record = {use, group: undefined, endpoint: undefined, cancelled: false}
+    const closed = Promise.withResolvers<void>(), released = Promise.withResolvers<void>()
+    for (const result of [readable, ready, closed, released]) void result.promise.catch(() => {})
+    const record: Record = {id, start: undefined, protection: undefined, artifact: undefined, namespace: undefined, index: 0,
+      active: undefined, opening: undefined, transition: undefined, identity: undefined, wakeAt: undefined,
+      readable, ready, closed, released, requests: 0, lastUsed: performance.now(), stopping: false, finished: false,
+      use: Object.freeze({readable: readable.promise, ready: ready.promise, closed: closed.promise, released: released.promise,
+        close: () => this.#stop(record)})}
     this.#records.set(id, record)
-    let artifact: Artifact | undefined, key: string | undefined
     try {
       const {bundle: input, components: {keyProtection, ...components}, ...options} = start
-      const settings = immutable({...options, components})
-      // Capture bytes before yielding. Only this owner constructs and retains
-      // the shared read-only input; each machine still takes its private copy.
-      const bytes = new Uint8Array(input)
-      key = createHash('sha256').update(bytes).digest('hex')
-      artifact = this.#artifacts.get(key)
+      const settings = immutable({...options, components}), bytes = new Uint8Array(input)
+      const location = this.#layout(components.state)
+      if (this.#namespaces.has(location.namespace)) throw new Error('Machine state is already owned by its logical use')
+      record.namespace = location.namespace
+      this.#namespaces.set(location.namespace, record.id)
+      const key = createHash('sha256').update(bytes).digest('hex')
+      let artifact = this.#artifacts.get(key)
       if (!artifact) {
         const shared = new Uint8Array(new SharedArrayBuffer(bytes.byteLength)); shared.set(bytes)
         artifact = {bytes: shared, uses: 0}; this.#artifacts.set(key, artifact)
       }
-      artifact.uses++
-      const held = artifact, hash = key
-      void released.finally(() => {if (--held.uses === 0) this.#artifacts.delete(hash)}).catch(() => {})
-      const index = this.#layout(components.state).shard % this.#groups.length
-      void this.#listen(start.bind).then(origin => {
-        if (record.cancelled || this.#closing) {execution.resolve(); release.resolve(); return}
-        const portion = (total: number) => Math.floor(total / this.#groups.length) + Number(index < total % this.#groups.length)
-        const group = this.#groups[index] ??= new Group({root: this.#root, codeWorkers: portion(this.#code),
-          storageWorkers: portion(this.#storage), codeQueue: this.#queue, logging: this.#log.configuration, idleMs: this.#idleMs}, this.#log)
-        const wire: GroupStart = {...settings, bundle: held.bytes, bind: 'loopback', clientOrigin: settings.clientOrigin ?? origin,
-          ...(keyProtection ? {protection: keyProtection.id} : {})}
-        group.open(handle, id, wire, {
-          announce: value => {
-            record.endpoint = value
-            const publicValue = {...value, url: origin + '/activations/' + id}
-            readable.resolve(publicValue)
-            if (value.phase === 'running') ready.resolve(publicValue)
-          },
-          closed: error => {record.endpoint = undefined; error ? execution.reject(error) : execution.resolve()},
-          released: error => {error ? release.reject(error) : release.resolve()},
-          ...(keyProtection ? {protection: {id: keyProtection.id, seal: keyProtection.seal.bind(keyProtection), open: keyProtection.open.bind(keyProtection)}} : {}),
-        })
-        record.group = group
-      }).catch(error => {execution.reject(error); release.resolve()})
-    } catch (error) {execution.reject(error); release.resolve()}
-    return use
+      artifact.uses++; record.artifact = key
+      record.index = location.shard % this.#groups.length
+      record.protection = keyProtection && {id: keyProtection.id, seal: keyProtection.seal.bind(keyProtection), open: keyProtection.open.bind(keyProtection)}
+      record.start = {...settings, bundle: artifact.bytes, ...(keyProtection ? {protection: keyProtection.id} : {})}
+      void this.#wake(record).catch(() => {})
+    } catch (error) {this.#finish(record, [{status: 'rejected', reason: error}, {status: 'fulfilled', value: undefined}])}
+    return record.use
+  }
+
+  #group(index: number): Group {
+    if (this.#closing) throw new Error('Host pool is closing')
+    const existing = this.#groups[index]
+    if (existing) return existing
+    const portion = (total: number) => Math.floor(total / this.#groups.length) + Number(index < total % this.#groups.length)
+    let group!: Group
+    group = new Group({root: this.#root, codeWorkers: portion(this.#code), storageWorkers: portion(this.#storage),
+      codeQueue: this.#queue, logging: this.#log.configuration}, this.#log, () => this.#retire(index, group))
+    this.#groups[index] = group
+    return group
+  }
+
+  #retire(index: number, group: Group): void {
+    if (this.#closing || this.#groups[index] !== group || !group.empty) return
+    this.#groups[index] = undefined
+    const stopped = group.close()
+    this.#retiring[index] = stopped
+    void stopped.then(() => {
+      if (this.#retiring[index] === stopped) this.#retiring[index] = undefined
+    }, error => {
+      this.#failure ??= error
+      this.#log.emit('error', 'host.group-release-failed', logError(error))
+    })
+  }
+
+  async #wake(record: Record): Promise<Activation> {
+    await record.transition
+    if (record.stopping || this.#closing) throw new Error('Host use is closing')
+    if (record.active) {const active = record.active; await active.readable.promise; return active}
+    return record.opening ??= this.#activate(record).catch(error => {
+      if (!record.active) this.#finish(record, [{status: 'rejected', reason: error}, {status: 'fulfilled', value: undefined}])
+      throw error
+    }).finally(() => {record.opening = undefined})
+  }
+
+  async #activate(record: Record): Promise<Activation> {
+    const origin = await this.#listen(record.start!.bind)
+    await this.#retiring[record.index]
+    if (record.stopping || this.#closing) throw new Error('Host use is closing')
+    // Selection and registration are one synchronous admission. A cancelled
+    // waiter cannot retire an empty group already selected by another waiter.
+    const group = this.#group(record.index)
+    const readable = Promise.withResolvers<HostAnnouncement>(), closed = Promise.withResolvers<void>(), released = Promise.withResolvers<void>()
+    void readable.promise.catch(() => {})
+    const settled = Promise.allSettled([closed.promise, released.promise])
+    const active: Activation = {handle: ++this.#sequence, group, endpoint: undefined, ready: false, hibernating: false, readable, closed, released, settled}
+    record.active = active; record.wakeAt = undefined
+    void settled.then(async results => {
+      readable.reject(new Error('Host activation closed before becoming readable'))
+      await record.transition?.catch(() => {})
+      if (active.hibernating && !record.stopping && results.every(result => result.status === 'fulfilled')) return
+      this.#finish(record, results)
+    })
+    try {
+      group.open(active.handle, record.id, {...record.start!, bind: 'loopback', clientOrigin: record.start!.clientOrigin ?? origin}, {
+        announce: value => {
+          if (record.identity !== undefined && record.identity !== value.machineId) {
+            closed.reject(new Error('Retained machine identity changed while waking'))
+            group.stop(active.handle)
+            return
+          }
+          record.identity = value.machineId; active.endpoint = value
+          const published = {...value, url: origin + '/activations/' + record.id}
+          readable.resolve(published); record.readable.resolve(published)
+          if (value.phase === 'running') {
+            active.ready = true; record.lastUsed = performance.now(); record.ready.resolve(published); this.#arm(record)
+          }
+        },
+        closed: error => {error ? closed.reject(error) : closed.resolve()},
+        released: error => {error ? released.reject(error) : released.resolve()},
+        ...(record.protection ? {protection: record.protection} : {}),
+      })
+    } catch (error) {closed.reject(error); released.resolve()}
+    await readable.promise
+    return active
+  }
+
+  #finish(record: Record, results: Completion): void {
+    if (record.finished) return
+    record.finished = true; record.stopping = true
+    const failure = results[0].status === 'rejected' ? results[0].reason : undefined
+    const release = results[1].status === 'rejected' ? results[1].reason : undefined
+    record.readable.reject(failure ?? new Error('Host use closed before becoming readable'))
+    record.ready.reject(failure ?? new Error('Host use closed before initialization completed'))
+    if (failure !== undefined) record.closed.reject(failure); else record.closed.resolve()
+    if (release !== undefined) record.released.reject(release)
+    else {
+      this.#records.delete(record.id); record.active = undefined
+      if (record.namespace && this.#namespaces.get(record.namespace) === record.id) this.#namespaces.delete(record.namespace)
+      if (record.artifact) {
+        const held = this.#artifacts.get(record.artifact)!
+        if (--held.uses === 0) this.#artifacts.delete(record.artifact)
+      }
+      record.start = undefined; record.protection = undefined; record.artifact = undefined; record.namespace = undefined
+      record.released.resolve()
+    }
+    this.#arm(record)
+  }
+
+  #stop(record: Record): Promise<void> {
+    if (!record.stopping) {
+      record.stopping = true
+      if (record.active) {
+        try {record.active.group.stop(record.active.handle)}
+        catch (error) {record.active.closed.reject(error); record.active.released.reject(error)}
+      } else this.#finish(record, [{status: 'fulfilled', value: undefined}, {status: 'fulfilled', value: undefined}])
+    }
+    return record.released.promise
+  }
+
+  reclaim(id: string): Promise<boolean> {
+    const record = this.#records.get(id), active = record?.active
+    if (!record || !active?.ready || record.stopping || this.#closing || record.requests || record.transition || record.opening)
+      return Promise.resolve(false)
+    active.hibernating = true
+    const transition = Promise.resolve().then(async () => {
+      const accepted = await active.group.reclaim(active.handle)
+      if (!accepted) {active.hibernating = false; record.lastUsed = performance.now(); return false}
+      const results = await active.settled
+      const failure = results.find(result => result.status === 'rejected')
+      if (failure?.status === 'rejected') throw failure.reason
+      record.active = undefined; record.wakeAt = accepted.wakeAt
+      return true
+    }).finally(() => {record.transition = undefined; this.#arm(record)})
+    record.transition = transition
+    return transition
+  }
+
+  #arm(changed?: Record): void {
+    if (this.#closing || this.#sweeping) return
+    const now = performance.now()
+    const due = (record: Record) => {
+      if (record.stopping || record.transition) return Infinity
+      if (!record.active && !record.opening && record.wakeAt !== undefined) return now + record.wakeAt - Date.now()
+      if (this.#idleMs && record.active?.ready && !record.requests) return record.lastUsed + this.#idleMs
+      return Infinity
+    }
+    let deadline = changed ? due(changed) : Infinity
+    if (!changed) for (const record of this.#records.values()) deadline = Math.min(deadline, due(record))
+    if (!Number.isFinite(deadline)) return
+    deadline = Math.min(deadline, now + 60000)
+    if (deadline >= this.#deadline) return
+    clearTimeout(this.#timer); this.#deadline = deadline
+    this.#timer = setTimeout(() => {
+      this.#timer = undefined; this.#deadline = Infinity; this.#sweeping = true
+      void (async () => {
+        for (const record of this.#records.values()) {
+          if (this.#closing) break
+          try {
+            if (!record.active && !record.opening && record.wakeAt !== undefined && record.wakeAt <= Date.now()) await this.#wake(record)
+            else if (this.#idleMs && record.active?.ready && record.lastUsed + this.#idleMs <= performance.now()) await this.reclaim(record.id)
+          } catch (error) {this.#log.emit('warn', 'host.residency-failed', {...logError(error), targetId: record.id})}
+        }
+      })().finally(() => {this.#sweeping = false; this.#arm()})
+    }, Math.max(1, deadline - now))
+    this.#timer.unref()
   }
 
   #listen(bind: PooledStart['bind'] = 'loopback'): Promise<string> {
@@ -248,18 +428,42 @@ export class HostPool {
     if (!this.#listener) {
       this.#bind = bind
       this.#listener = new Listener(async (request, response, port) => {
-        if (![ `127.0.0.1:${port}`, `localhost:${port}` ].includes(request.headers.host ?? '')) {
-          response.writeHead(403, {'content-type': 'application/json', 'cache-control': 'no-store'}).end('{"error":"Host or Origin is not allowed"}')
+        try {checkHost(request, port)} catch (error) {
+          response.writeHead((error as HTTPError).status, {'content-type': 'application/json', 'cache-control': 'no-store'})
+            .end(JSON.stringify({error: (error as Error).message}))
           return
         }
         const match = /^\/activations\/([a-zA-Z0-9_-]{1,128})(\/[^#]*)$/.exec(request.url ?? '')
         const record = match && this.#records.get(match[1]!)
-        if (!record?.endpoint || record.cancelled || this.#closing) {
-          response.writeHead(this.#closing ? 503 : 404, {'content-type': 'application/json', 'cache-control': 'no-store'})
-            .end('{"error":"Machine activation is unavailable"}')
+        if (!record || record.stopping || this.#closing) {
+          response.writeHead(this.#closing ? 503 : 404, {'content-type': 'application/json', 'cache-control': 'no-store'}).end('{"error":"Machine activation is unavailable"}')
           return
         }
-        await this.#forward(request, response, record.endpoint.url)
+        try {
+          if (checkOrigin(request, response, port, match![2]!, record.start!.clientOrigin ?? `http://127.0.0.1:${port}`)) return
+          if (request.method !== 'GET' || !authorizationCallback(match![2]!)) checkBearer(request, record.start!.token)
+        } catch (error) {
+          if (!(error instanceof HTTPError)) throw error
+          response.writeHead(error.status, {'content-type': 'application/json', 'cache-control': 'no-store'})
+            .end(JSON.stringify({error: error.message}))
+          return
+        }
+        record.requests++
+        let finished = false
+        const finish = () => {
+          if (finished) return
+          finished = true; record.requests--; record.lastUsed = performance.now(); this.#arm(record)
+          response.off('close', finish); response.off('finish', finish)
+        }
+        response.once('close', finish); response.once('finish', finish)
+        try {
+          const active = await this.#wake(record)
+          if (!response.destroyed) await this.#forward(request, response, active.endpoint!.url)
+        } catch (error) {
+          this.#log.emit('warn', 'host.wake-failed', {...logError(error), targetId: record.id})
+          if (!response.headersSent) response.writeHead(503, {'content-type': 'application/json', 'cache-control': 'no-store'}).end('{"error":"Machine activation is unavailable"}')
+          else response.destroy()
+        } finally {if (response.destroyed || response.writableFinished) finish()}
       }, bind, 0)
       this.#listening = this.#listener.listen()
       void this.#listener.closed.catch(error => {this.#failure = error; void this.close().catch(() => {})})
@@ -281,14 +485,10 @@ export class HostPool {
         finish()
       }
       upstream.on('error', failure)
-      request.once('aborted', finish)
-      response.once('close', finish)
-      response.once('finish', finish)
+      request.once('aborted', finish); response.once('close', finish); response.once('finish', finish)
       upstream.once('response', incoming => {
         response.writeHead(incoming.statusCode ?? 502, incoming.headers)
-        incoming.once('end', () => {complete = true})
-        incoming.once('error', failure)
-        incoming.pipe(response)
+        incoming.once('end', () => {complete = true}); incoming.once('error', failure); incoming.pipe(response)
       })
       request.pipe(upstream)
     })
@@ -296,8 +496,10 @@ export class HostPool {
 
   close(): Promise<void> {
     return this.#closing ??= (async () => {
+      clearTimeout(this.#timer)
       const results = await Promise.allSettled([...this.#records.values()].map(record => record.use.close()))
-      const groups = await Promise.allSettled(this.#groups.flatMap(group => group ? [group.close()] : []))
+      const groups = await Promise.allSettled([...this.#retiring.filter((value): value is Promise<void> => !!value),
+        ...this.#groups.flatMap(group => group ? [group.close()] : [])])
       this.#agent.destroy()
       if (this.#listener) try {await this.#listener.close()} catch (reason) {results.push({status: 'rejected', reason})}
       const failures = [...results, ...groups].flatMap(result => result.status === 'rejected' ? [result.reason] : [])
