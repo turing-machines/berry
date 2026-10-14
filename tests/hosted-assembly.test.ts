@@ -8,6 +8,21 @@ import {assemblyConfiguration, buildAssembly, openAssembly, startAssembly} from 
 import {HostComponents} from '../composition/components.ts'
 import {SecretAdministration} from '../composition/secret-resource.ts'
 import type {SecretsSnapshot} from '../machine/secrets.ts'
+import {hostedDeclaration} from '../composition/hosted-assembly.ts'
+import {readFile} from 'node:fs/promises'
+import {profile} from './fixtures/cloud-model.ts'
+import {classificationProfile} from './fixtures/cloud-classification.ts'
+
+test('hosted composition accepts the public Responses profiles without widening admitted output ceilings', async () => {
+  const source = await readFile('assemblies/assistant/machine.yaml', 'utf8')
+  const models = [
+    {...profile, profile: 'berry-cloud-responses-request-v1', outputTokens: 16384, revision: 'sha256:' + 'a'.repeat(64)},
+    {...profile, profile: 'berry-cloud-responses-stream-v1', outputTokens: 16384, revision: 'sha256:' + 'b'.repeat(64)}, classificationProfile]
+  const value = JSON.parse(hostedDeclaration(source, models))
+  assert.ok(value.permissions.includes('berry-cloud-' + 'a'.repeat(64)))
+  assert.ok(value.permissions.includes('berry-cloud-' + 'b'.repeat(64)))
+  assert.throws(() => hostedDeclaration(source, [{...models[0], outputTokens: 4096}, models[1], models[2]]), /Assistant needs/)
+})
 
 test('the hosted base supplies ordinary persistent custody without starting work or granting a human session', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-hosted-base-'))

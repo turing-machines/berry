@@ -31,6 +31,7 @@ try {
   const stopped = Promise.withResolvers<void>(), stop = () => {stopped.resolve()}
   process.once('SIGTERM', stop)
   process.once('SIGINT', stop)
+  if (process.connected) process.once('disconnect', stop)
   try {
     await pool.listen(config.socket)
     console.log(JSON.stringify({contract: 'berry-host-pool-v2', incarnation: pool.incarnation}))
@@ -38,6 +39,7 @@ try {
   } finally {
     process.removeListener('SIGTERM', stop)
     process.removeListener('SIGINT', stop)
+    process.removeListener('disconnect', stop)
     await pool.close()
   }
 } catch (error) {
