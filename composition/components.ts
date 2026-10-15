@@ -493,10 +493,12 @@ export class HostComponents implements MachineComponents {
           const suppliedRefresh = supplied.refreshResources, boundRefresh = bound?.refreshResources
           const suppliedObserve = supplied.observe, boundObserve = bound?.observe
           const boundBindingFor = bound?.bindingFor
+          const supplier = Object.freeze({component: registration.component.id, configured: await manager.configured(registration.component.id)})
+          const supply = (bindings: readonly Binding[]) => new Bindings(bindings.map(binding => ({...binding, supplier}))).implementations
           // Capture executable and configuration contributions once. Only the
           // observation of actual resources follows a supplier's live getter.
           const value: ComponentContribution = Object.freeze({
-            bindings: Object.freeze(new Bindings(supplied.bindings ?? []).implementations),
+            bindings: Object.freeze(supply(supplied.bindings ?? [])),
             channels: Object.freeze([...supplied.channels ?? []]),
             drivers: Object.freeze([...supplied.drivers ?? []]),
             environment: immutable(supplied.environment ?? {}),
@@ -515,7 +517,7 @@ export class HostComponents implements MachineComponents {
             get resourceObservation() {return supplied.resourceObservation ?? suppliedObservation},
           })
           const attached: ComponentInstance<BoundComponent> | undefined = bound ? {value: Object.freeze({
-            bindings: Object.freeze(new Bindings(bound.bindings).implementations),
+            bindings: Object.freeze(supply(bound.bindings)),
             channels: Object.freeze([...bound.channels ?? []]),
             ...(boundScope ? {scope: boundScope.bind(bound)} : {}),
             ...(boundBindingFor ? {bindingFor: boundBindingFor.bind(bound)} : {}),
@@ -533,7 +535,7 @@ export class HostComponents implements MachineComponents {
             if (binding.id !== id) throw new Error('Scoped contribution changed its declared identity')
             return binding
           })
-          const scoped = Object.freeze(new Bindings([...declared, ...scopedDeclarations]).implementations.slice(declared.length))
+          const scoped = Object.freeze(supply([...declared, ...scopedDeclarations]).slice(declared.length))
           const resources = [...value.resources ?? [], ...attached?.value.resources ?? []]
           describeResources(registration.component.id, resources)
           const models = Object.freeze(resources.filter(isModelOperationResource))

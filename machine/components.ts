@@ -208,6 +208,24 @@ export class ComponentManager implements UpdateOwner<ComponentChange, ComponentU
     return record(id, await this.#state.get(namespace, id))
   }
 
+  // The History version since which this instance has selected the same
+  // package and configuration. A new package revision is software; another
+  // configuration can name another account, mailbox or path.
+  async configured(id: string): Promise<number> {
+    const current = await this.read(id), resource = (value: ComponentSelection | null) =>
+      address({package: value?.package.id ?? null, configuration: value?.configuration ?? null})
+    let since = current.version
+    try {
+      for await (const prior of this.#state.versions(namespace, id)) {
+        if (resource(record(id, prior).selection) !== resource(current.selection)) break
+        since = prior.version
+      }
+    } catch {
+      // An earlier generation or an unreadable predecessor bounds the proof.
+    }
+    return since
+  }
+
   async list(): Promise<readonly ComponentRecord[]> {
     const result: ComponentRecord[] = []
     let after = ''

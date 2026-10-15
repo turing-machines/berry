@@ -560,14 +560,23 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
   // content, grants and connections. A missing Tool is not retried. Accepted
   // History and existing instances keep their own preparation.
   async prepareRequested(): Promise<void> {
-    const changed = (installation: Installation) => installation.bindings.some(target => {
-      const current = target.kind === 'tool' ? this.#bindings.get(target.id) : undefined
-      return !!current && address(current.target) !== address(target)
-    })
+    // New component software may change a Tool an agent was granted; the agent
+    // is then prepared again with the same grants. Only an accepted Tool that
+    // can no longer be bound exactly counts, and only when its component
+    // supplier kept the configuration the agent was selected with: another
+    // configuration may name another account, mailbox or path. Tools without a
+    // supplier (machine, model catalog) wait for explicit preparation.
+    const renewable = (installation: Installation, selected: number) => {
+      const changed = installation.bindings.flatMap(target => {
+        const current = target.kind === 'tool' && !this.#bindings.get(target) ? this.#bindings.get(target.id) : undefined
+        return current && address(current.target) !== address(target) ? [current.implementation] : []
+      })
+      return changed.length > 0 && changed.every(binding => binding.supplier !== undefined && binding.supplier.configured <= selected)
+    }
     for (const selected of this.selections) {
       const retained = selected.preparation === undefined ? undefined : this.entries.find(item => item.root === selected.preparation)
       const grants = selected.permissions !== undefined ? {permissions: selected.permissions, connections: selected.connections}
-        : retained?.reason !== undefined && !retained.preparing && selected.root !== null && changed(retained.installation)
+        : retained?.reason !== undefined && !retained.preparing && selected.root !== null && renewable(retained.installation, selected.version)
           ? {permissions: retained.installation.permissions, connections: retained.installation.connections} : undefined
       if (!grants) continue
       await this.#history.transaction(async transaction => {

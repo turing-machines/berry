@@ -115,7 +115,8 @@ export class Bindings {
       const key = address(target)
       const previous = this.#bindings.get(key)
       if (!retained && this.#selected.has(binding.id) && this.#selected.get(binding.id) !== key) throw new Error('Configured binding identity cannot change')
-      const common = { id: target.id, version: target.version, ...(target.selection === undefined ? {} : {selection: target.selection}), ...(target.port ? { port: target.port } : {}) }
+      const common = { id: target.id, version: target.version, ...(target.selection === undefined ? {} : {selection: target.selection}), ...(target.port ? { port: target.port } : {}),
+        ...(binding.supplier === undefined ? {} : {supplier: Object.freeze({component: binding.supplier.component, configured: binding.supplier.configured})}) }
       // Pin the callable surface without freezing a stateful host adapter.
       const implementation: Binding = 'tool' in binding
         ? Object.freeze({ ...common, tool: Object.freeze({ definition: target.definition, execute: binding.tool.execute.bind(binding.tool),

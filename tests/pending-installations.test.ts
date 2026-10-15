@@ -195,10 +195,10 @@ test('interrupted preparation or selection retains the original request and neve
   }
 })
 
-test('a selected agent whose Tool contract changed is prepared again with its saved grants on host opening', async t => {
+test('a selected agent whose component Tool changed is prepared again with its saved grants, never across a reconfigured supplier', async t => {
   const code = new JavaScript(), clock = new SystemClock(), effects: string[] = []
   let store = new MemoryStore()
-  const binding = (version: string, description: string): Binding => ({id: 'external', version, tool: {
+  const binding = (version: string, description: string, configured = 0): Binding => ({id: 'external', version, supplier: {component: 'external', configured}, tool: {
     definition: {name: 'external', description}, execute: async () => {effects.push(version); return {isError: false, content: version}}}})
   const open = (bindings: readonly Binding[]) => compose(store, bindings, 1, {load: compositionLoader(new ModelCatalog([]), ['external'], code)})
   let machine = await open([binding('original', 'Original contract')])
@@ -229,4 +229,13 @@ test('a selected agent whose Tool contract changed is prepared again with its sa
   assert.deepEqual((await Array.fromAsync(store.read())).slice(0, prefix.length), prefix)
   assert.deepEqual(await machine.run(await agents.start(agents.list()[0]!.id, undefined, 'after-update')), {status: 'completed', content: 'changed'})
   assert.deepEqual(effects, ['changed'])
+  // A supplier configured after the selection may act on another account.
+  await reopen([binding('reconfigured', 'Reconfigured contract', updated.version + 1)])
+  await machine.prepareRequestedInstallations()
+  assert.deepEqual(machine.selections[0], updated, 'A reconfigured supplier waits for explicit preparation')
+  assert.equal(new Agents(machine, {limits}, clock).list()[0]!.available, false)
+  const {supplier: _, ...machineOwned} = binding('machine-owned', 'Machine-owned contract')
+  await reopen([machineOwned as Binding])
+  await machine.prepareRequestedInstallations()
+  assert.deepEqual(machine.selections[0], updated, 'A Tool without a component supplier is never renewed implicitly')
 })

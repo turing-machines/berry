@@ -47,7 +47,10 @@ export type Step = Readonly<{
 // Error messages are bounded recorded diagnostics; implementations must not put
 // credentials or host internals in them. Stacks and exception objects stay local.
 export type StepHandler = (input: StepInput) => Step | Promise<Step>
-export type Binding = Readonly<{ id: string; version: string; selection?: string; port?: PortDefinition }> & (
+// A component-supplied binding names its supplier and the History version since
+// which that supplier's configuration is unchanged. It is not part of the Target.
+export type Supplier = Readonly<{ component: string; configured: number }>
+export type Binding = Readonly<{ id: string; version: string; selection?: string; port?: PortDefinition; supplier?: Supplier }> & (
   | Readonly<{ tool: Tool }>
   | Readonly<{ definition: ToolDefinition; step: StepHandler; resume?: (input: StepInput & Readonly<{ outcome: Outcome }>) => Json | Promise<Json>;
       // Stop the current response in this invocation. Control supplies settled
