@@ -28,9 +28,10 @@ export default async function run(session: DesktopSession, input: Input) {
       configuration: {authorization: 'website-trial-higgsfield', authentication: 'cli', tools: input.tools}}})
   await session.close(); await session.launch(); await session.attachLocal(); api = session.api
   const components = await api.resource('components', signal) as ComponentSnapshot
+  const higgsfield = components.activation.bindings.find(item => item.id === 'higgsfield')
   await session.evidence.json('setup', {artifact: (await api.info(signal)),
-    higgsfield: components.activation.bindings.find(item => item.id === 'higgsfield')})
-  assert.equal(components.activation.bindings.find(item => item.id === 'higgsfield')?.status, 'ready')
+    higgsfield: higgsfield && {id: higgsfield.id, status: higgsfield.status}})
+  assert.equal(higgsfield?.status, 'ready')
   const captured = await api.resource('configuration', signal, {action: 'capture', package: 'berry/assistant@1'}) as {root: string}
   // Installed means authorized: every installed capability is available to the agent.
   const granted = new Set(components.activation.bindings.flatMap(item => item.capabilities ?? []))
@@ -82,7 +83,7 @@ export default async function run(session: DesktopSession, input: Input) {
     const reopen = session.page.getByRole('button', {name: 'Answer question', exact: true})
     if (await reopen.isVisible()) await reopen.click()
     const submit = session.page.getByRole('button', {name: 'Send answer', exact: true})
-    if (await submit.isVisible() && await submit.isEnabled()) {
+    if (await submit.isVisible()) {
       const radios = session.page.getByRole('radio')
       const labels = await radios.evaluateAll(nodes => nodes.map(node => node.closest('label')?.textContent ?? node.getAttribute('aria-label') ?? ''))
       const key = JSON.stringify(labels)
@@ -94,6 +95,7 @@ export default async function run(session: DesktopSession, input: Input) {
         const text = session.page.getByRole('textbox', {name: 'Your answer', exact: true})
         if (await text.isVisible()) await text.fill(input.answer)
         await session.evidence.save('question/' + ordinal + '.png', await session.page.screenshot(), 'image/png')
+        await expect(submit).toBeEnabled()
         await submit.click()
         answeredQuestions.add(key); answered = true; idleAt = Date.now()
       }
@@ -115,8 +117,11 @@ export default async function run(session: DesktopSession, input: Input) {
     trace.push(view)
     pending.push(...view.calls.flatMap(call => call.childId ? [call.childId] : []))
   }
-  await session.evidence.json('trace', trace)
+  await session.evidence.json('trace', trace, {publicSchemas: trace.flatMap(view => [view.target.definition,
+    ...view.calls.flatMap(call => call.target ? [call.target.definition] : [])])})
   const calls = trace.flatMap(view => view.calls)
+  const reviews = trace.filter(view => view.target?.definition.name === 'task_check')
+  assert.ok(reviews.every(view => view.outcome?.status === 'completed'), 'Every invoked task review must finish; retain its original failure for diagnosis')
   const generations = calls.filter(call => /^generate_(image(?:_batch)?|video)$/.test(call.target?.definition.name ?? ''))
   const jobs = generations.flatMap(call => {
     if (call.outcome?.status !== 'completed') return []
