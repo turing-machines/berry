@@ -14,9 +14,10 @@ import {isObject} from '../../utils/object.ts'
 import {MediaType} from '../../utils/media-type.ts'
 
 export const endpoint = 'https://api.higgsfield.ai'
-export const implementation = address([readFileSync(new URL('./media.ts', import.meta.url), 'utf8'),
-  readFileSync(new URL('./models.yaml', import.meta.url), 'utf8'),
-  readFileSync(new URL('../../package.json', import.meta.resolve('@higgsfield/client/v2')), 'utf8')])
+// The declared implementation version and the vendor SDK release are part of
+// every Tool identity. Bump the version when execution behavior changes.
+export const implementation = {component: 'higgsfield-media-v1',
+  sdk: (JSON.parse(readFileSync(new URL('../../package.json', import.meta.resolve('@higgsfield/client/v2')), 'utf8')) as {version: string}).version}
 type Call = Parameters<Tool['execute']>[1]
 type Operation = {input: string; body: Record<string, Json>; intent: string; acceptanceUntil: number; claim: string;
   phase: 'dispatching' | 'submitted' | 'complete'; receipt?: Record<string, Json>; result?: Json}

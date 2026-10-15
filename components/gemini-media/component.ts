@@ -14,8 +14,10 @@ import {fileBytes, readFile, retainFile} from '../../machine/files.ts'
 import {isObject} from '../../utils/object.ts'
 import {MediaProvider, models, tariffs, pricing, clipOperation, type Kind, type MediaInput} from './provider.mjs'
 
-const implementation = address(['component.ts', 'provider.mjs', 'models.yaml'].map(path => readFileSync(new URL(path, import.meta.url), 'utf8'))
-  .concat(readFileSync(new URL('../../package.json', import.meta.resolve('@google/genai')), 'utf8')))
+// The declared implementation version and the vendor SDK release are part of
+// every Tool identity. Bump the version when execution behavior changes.
+const implementation = {component: 'gemini-media-v1',
+  sdk: (JSON.parse(readFileSync(new URL('../../package.json', import.meta.resolve('@google/genai')), 'utf8')) as {version: string}).version}
 const object = (properties: Record<string, Schema>, required = Object.keys(properties)): Schema => ({type: 'object', properties, required, additionalProperties: false})
 const ref = object({$ref: {type: 'string'}})
 

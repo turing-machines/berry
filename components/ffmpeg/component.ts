@@ -1,6 +1,6 @@
 import {componentDescriptor} from "../descriptor.ts"
 import {createHash} from 'node:crypto'
-import {createReadStream, readFileSync} from 'node:fs'
+import {createReadStream} from 'node:fs'
 import {Component, type ComponentContext} from '../../machine/component.ts'
 import {computerResource} from '../computer/contract.ts'
 import type {ComponentRecord} from '../../machine/components.ts'
@@ -14,7 +14,9 @@ import {address} from '../../machine/memory/value.ts'
 import {fileBytes, readFile, retainFile} from '../../machine/files.ts'
 import {render, sample, type Edit} from './render.mjs'
 
-const implementation = address(['component.ts', 'render.mjs'].map(path => readFileSync(new URL(path, import.meta.url), 'utf8')))
+// The declared implementation version is part of every Tool identity. Bump it
+// when execution behavior changes; refactoring the source never changes it.
+const implementation = 'ffmpeg-v1'
 const object = (properties: Record<string, Schema>, required = Object.keys(properties)): Schema => ({type: 'object', properties, required, additionalProperties: false})
 const ref = object({$ref: {type: 'string'}})
 const hashFile = async (path: string) => {const hash = createHash('sha256'); for await (const chunk of createReadStream(path)) hash.update(chunk); return hash.digest('hex')}

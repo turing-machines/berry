@@ -540,14 +540,29 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
   // Host opening retries only selected content preparation, which performs no
   // external work. Every request uses its saved ceiling and the current loader's
   // authority checks. A removal/edited request wins before this transaction.
+  // A selected preparation whose captured Tool now has another contract under
+  // the same ID (the distribution changed it) is prepared again from the same
+  // content, grants and connections. A missing Tool is not retried. Accepted
+  // History and existing instances keep their own preparation.
   async prepareRequested(): Promise<void> {
-    for (const selected of this.selections.filter(item => item.permissions !== undefined)) {
+    const changed = (installation: Installation) => installation.bindings.some(target => {
+      const current = target.kind === 'tool' ? this.#bindings.get(target.id) : undefined
+      return !!current && address(current.target) !== address(target)
+    })
+    for (const selected of this.selections) {
+      const retained = selected.preparation === undefined ? undefined : this.entries.find(item => item.root === selected.preparation)
+      const grants = selected.permissions !== undefined ? {permissions: selected.permissions, connections: selected.connections}
+        : retained?.reason !== undefined && !retained.preparing && selected.root !== null && changed(retained.installation)
+          ? {permissions: retained.installation.permissions, connections: retained.installation.connections} : undefined
+      if (!grants) continue
       await this.#history.transaction(async transaction => {
         if (this.#selections.get(selected.id)?.version !== selected.version) return
         const memory = await this.#history.load(selected.root!)
         let candidate
-        try {candidate = await this.#candidate(memory, selected.root!, selected.permissions!, selected.connections)}
+        try {candidate = await this.#candidate(memory, selected.root!, grants.permissions, grants.connections)}
         catch (error) {
+          // The retained preparation keeps reporting its own reason.
+          if (selected.permissions === undefined) return
           const pending = this.#pending.get(selected.id)!
           this.#pending.set(selected.id, immutable({...pending, reason: error instanceof Error ? error.message : 'Installation could not be prepared'}))
           return

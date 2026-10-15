@@ -194,3 +194,39 @@ test('interrupted preparation or selection retains the original request and neve
     } finally {await machine.close(); await code.close()}
   }
 })
+
+test('a selected agent whose Tool contract changed is prepared again with its saved grants on host opening', async t => {
+  const code = new JavaScript(), clock = new SystemClock(), effects: string[] = []
+  let store = new MemoryStore()
+  const binding = (version: string, description: string): Binding => ({id: 'external', version, tool: {
+    definition: {name: 'external', description}, execute: async () => {effects.push(version); return {isError: false, content: version}}}})
+  const open = (bindings: readonly Binding[]) => compose(store, bindings, 1, {load: compositionLoader(new ModelCatalog([]), ['external'], code)})
+  let machine = await open([binding('original', 'Original contract')])
+  t.after(async () => {await machine.close(); await code.close()})
+  const root = await machine.admit(bytes)
+  await machine.selectInstallation('chosen', 0, root, ['external'])
+  await machine.prepareRequestedInstallations()
+  const original = machine.selections[0]!
+  const reopen = async (bindings: readonly Binding[]) => {
+    await machine.close(); store = new MemoryStore(await Array.fromAsync(store.read())); machine = await open(bindings)
+  }
+  await reopen([])
+  await machine.prepareRequestedInstallations()
+  assert.deepEqual(machine.selections[0], original, 'A missing Tool leaves the selection and its preparation exact')
+  assert.match(machine.installations[0]!.reason!, /Unavailable resources: external/)
+  const prefix = await Array.fromAsync(store.read())
+  await reopen([binding('changed', 'Changed contract')])
+  assert.equal(new Agents(machine, {limits}, clock).list()[0]!.available, false)
+  await machine.prepareRequestedInstallations()
+  const updated = machine.selections[0]!, agents = new Agents(machine, {limits}, clock)
+  assert.notEqual(updated.preparation, original.preparation)
+  assert.equal(updated.root, root)
+  const prepared = machine.installations.find(item => item.root === updated.preparation)!
+  const retained = machine.installations.find(item => item.root === original.preparation)!
+  assert.deepEqual(prepared.installation.permissions, retained.installation.permissions)
+  assert.equal(retained.available, false, 'The accepted original preparation remains exact')
+  assert.equal(agents.list()[0]!.available, true)
+  assert.deepEqual((await Array.fromAsync(store.read())).slice(0, prefix.length), prefix)
+  assert.deepEqual(await machine.run(await agents.start(agents.list()[0]!.id, undefined, 'after-update')), {status: 'completed', content: 'changed'})
+  assert.deepEqual(effects, ['changed'])
+})
