@@ -9,6 +9,7 @@ import {alive, type ProcessIdentity} from '../nightly/process.ts'
 import {readSteps, type RecordedStep} from '../steps.ts'
 import type {Assessment} from '../report.ts'
 import {Iterations} from './iteration.ts'
+import {Scenarios} from './scenarios.ts'
 
 // A local review page over a directory of evaluation runs. It shows each
 // trial's recorded steps, the graders' findings on them and the reviewers'
@@ -269,8 +270,9 @@ export function openChrome(url: string): void {
 // A page polls the run list every three seconds and follows a new run itself.
 // When no page has polled for ten seconds, a new run opens the page in Chrome.
 export async function serveDashboard(root: string, port: number, options: Readonly<{open?: (url: string) => void; scanMs?: number; repository?: string
-  iterations?: ConstructorParameters<typeof Iterations>[3]}> = {}): Promise<{url: string; close(): Promise<void>}> {
-  const dashboard = new Dashboard(root), open = options.open ?? openChrome
+  iterations?: ConstructorParameters<typeof Iterations>[3]; scenarios?: ConstructorParameters<typeof Scenarios>[2]}> = {}): Promise<{url: string; close(): Promise<void>}> {
+  const dashboard = new Dashboard(root), open = options.open ?? openChrome, repository = options.repository ?? process.cwd()
+  const scenarios = new Scenarios(dashboard, repository, options.scenarios)
   let iterations: Iterations | undefined
   const known = new Set((await dashboard.runs()).map(run => run.id))
   let watched = 0
@@ -302,18 +304,28 @@ export async function serveDashboard(root: string, port: number, options: Readon
         const {id, action} = await body(request) as {id?: unknown; action?: unknown}
         return send(200, await iterations.control(String(id), action))
       }
-      if (url.pathname === '/api/runs' && ['POST', 'DELETE'].includes(request.method ?? '')) {
-        if (request.method === 'DELETE') {
-          if (iterations && (await iterations.handoffs()).some(item => ['assessing', 'queued', 'working', 'paused'].includes(item.status)
-            && item.trials.some(trial => trial.run === query('run')))) return send(409, {error: 'Stop its handoff before deleting the run'})
-          await dashboard.deleteRun(query('run'))
-          return send(200, {deleted: query('run')})
-        }
+      if (request.method === 'GET' && url.pathname === '/api/scenarios') return send(200, {build: await scenarios.build(), scenarios: await scenarios.list()})
+      if (request.method === 'GET' && url.pathname === '/api/launch-log') return send(200, await scenarios.log(query('run')), 'text/plain; charset=utf-8')
+      if (request.method === 'POST' && url.pathname === '/api/build') return send(200, await scenarios.rebuild())
+      if (request.method === 'POST' && url.pathname === '/api/scenarios') {
         if (!request.headers['content-type']?.startsWith('application/json')) return send(415, {error: 'Send JSON'})
-        const {run, action} = await body(request) as {run?: unknown; action?: unknown}
-        if (action !== 'stop') return send(400, {error: 'Unknown action'})
-        await dashboard.stopRun(String(run))
-        return send(200, {stopped: run})
+        return send(200, await scenarios.run((await body(request) as {scenario?: unknown}).scenario))
+      }
+      // `{action: 'stop', run}` stops a running run; `{action: 'delete', runs}` deletes finished runs.
+      if (request.method === 'POST' && url.pathname === '/api/runs') {
+        if (!request.headers['content-type']?.startsWith('application/json')) return send(415, {error: 'Send JSON'})
+        const value = await body(request) as {action?: unknown; run?: unknown; runs?: unknown}
+        if (value.action === 'stop') {await dashboard.stopRun(String(value.run)); return send(200, {stopped: value.run})}
+        if (value.action !== 'delete' || !Array.isArray(value.runs)) return send(400, {error: 'Unknown action'})
+        const busy = new Set(iterations ? (await iterations.handoffs()).filter(item => ['assessing', 'queued', 'working', 'paused'].includes(item.status))
+          .flatMap(item => item.trials.map(trial => trial.run)) : [])
+        const deleted: string[] = [], refused: {run: string; error: string}[] = []
+        for (const run of value.runs.map(String)) {
+          if (busy.has(run)) {refused.push({run, error: 'Stop its handoff first'}); continue}
+          try {await dashboard.deleteRun(run); deleted.push(run)}
+          catch (error) {refused.push({run, error: error instanceof Error ? error.message : String(error)})}
+        }
+        return send(200, {deleted, refused})
       }
       if (iterations && url.pathname === '/api/handoffs') {
         if (request.method === 'GET') return send(200, await iterations.handoffs())
@@ -355,7 +367,7 @@ export async function serveDashboard(root: string, port: number, options: Readon
   await new Promise<void>((resolve, reject) => {server.once('error', reject); server.listen(port, '127.0.0.1', resolve)})
   const address = server.address(), listening = typeof address === 'object' && address ? address.port : port
   const url = `http://localhost:${listening}/`
-  iterations = new Iterations(dashboard, options.repository ?? process.cwd(), url, options.iterations)
+  iterations = new Iterations(dashboard, repository, url, options.iterations)
   let scanning = false
   const scan = setInterval(async () => {
     if (scanning) return

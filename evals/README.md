@@ -1253,8 +1253,15 @@ The **Work** panel shows each scenario's current handoff, its queue, the
 session's current action, the worktree's commits not yet in main and the
 session. A reviewer pauses, resumes or stops a handoff (signals reach the
 session's process tree), cancels a queued one, and sends the session a message
-that continues it after its current work. A finished run can be deleted with
-its comments and marked screens; a running one can be stopped. **Auto iterate**
+that continues it after its current work. The run list selects finished runs to
+delete together with their comments and marked screens, or deletes all
+finished runs; a running run can be stopped. **Scenarios** lists every case of
+the controlled suites, marks those whose journeys record steps, and runs one
+like `npm run eval -- suite` on the main checkout's desktop build; different
+scenarios run in parallel, one scenario once at a time. Because a run takes its
+harness from the main checkout, the page reports a build older than the latest
+application commit and rebuilds it with `desktop:build` there, never while a
+run or another rebuild is in progress. **Auto iterate**
 hands off each newly finished run the same way, for at most the configured
 number of runs. Handoffs are recorded in `<runs>/handoffs.jsonl` with their
 trials, report and outcome. Keep the runs directory outside the repository; its

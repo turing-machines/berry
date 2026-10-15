@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {request} from 'node:http'
-import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
+import {mkdir, mkdtemp, readFile, readdir, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {randomUUID} from 'node:crypto'
 import {join} from 'node:path'
@@ -206,7 +206,8 @@ test('the review page shows finished and live steps with findings, the previous 
       assert.equal((await call(dashboard.url + 'api/evidence?run=run-1&trial=001&name=manifest.json')).status, 400)
       // A run without a live owner cannot be stopped; deleting it removes its directory and its comments.
       assert.equal((await call(dashboard.url + 'api/runs', {method: 'POST', type: json, body: {run: 'run-2', action: 'stop'}})).status, 400)
-      assert.equal((await call(dashboard.url + 'api/runs?run=run-1', {method: 'DELETE'})).status, 200)
+      assert.deepEqual(JSON.parse((await call(dashboard.url + 'api/runs', {method: 'POST', type: json, body: {action: 'delete', runs: ['run-1', 'unknown']}})).body.toString()),
+        {deleted: ['run-1'], refused: [{run: 'unknown', error: 'Unknown run'}]})
       assert.deepEqual((JSON.parse((await call(dashboard.url + 'api/runs')).body.toString()) as {id: string}[]).map(run => run.id), ['run-3', 'run-2'])
       assert.ok(!(JSON.parse((await call(dashboard.url + 'api/comments')).body.toString()) as {run?: string}[]).some(item => item.run === 'run-1'))
     } finally {await dashboard.close()}
@@ -358,5 +359,65 @@ test('each scenario works in its own worktree and session: scenarios in parallel
     else process.env.ANTHROPIC_API_KEY = saved
     await dashboard.close()
     for (const directory of [root, repository, worktrees]) await rm(directory, {recursive: true, force: true})
+  }
+})
+
+test('the scenario manager lists every suite scenario and runs one scenario once at a time on the main desktop build', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-review-scenarios-')), repository = await mkdtemp(join(tmpdir(), 'berry-review-repository-'))
+  const started: {command: string; args: readonly string[]; cwd: string}[] = [], running = new Set<number>()
+  let pid = 500
+  const dashboard = await serveDashboard(root, 0, {open: () => {}, scanMs: 1000, repository, scenarios: {
+    start: (command, args, options) => {started.push({command, args, cwd: options.cwd}); running.add(++pid); return pid},
+    identify: async id => ({pid: id, boot: 'boot', start: String(id)}), alive: async process => running.has(process.pid)}})
+  const json = 'application/json'
+  const catalog = async () => JSON.parse((await call(dashboard.url + 'api/scenarios')).body.toString()) as
+    {build: {at: string | null; outdated: boolean; rebuild: {run: string; state: string} | null}; scenarios: {scenario: string; name: string; suite: string; desktop: boolean; steps: boolean; launch: {run: string; state: string; status?: string} | null}[]}
+  const run = (scenario: string) => call(dashboard.url + 'api/scenarios', {method: 'POST', type: json, body: {scenario}})
+  try {
+    await mkdir(join(repository, 'evals/suites'), {recursive: true}); await mkdir(join(repository, 'evals/scenarios')); await mkdir(join(repository, 'evals/journeys'))
+    await writeFile(join(repository, 'evals/suites/client.json'), JSON.stringify({cases: [{scenario: 'evals/scenarios/client-ux.ts'}, {scenario: 'evals/scenarios/finite.ts'}]}))
+    await writeFile(join(repository, 'evals/scenarios/client-ux.ts'), "scenario({boundary: 'desktop', run: () => desktop.run('evals/journeys/client-ux.ts')})")
+    await writeFile(join(repository, 'evals/journeys/client-ux.ts'), "await session.step('Open home', async () => {})")
+    await writeFile(join(repository, 'evals/scenarios/finite.ts'), "scenario({boundary: 'api'})")
+    const listed = await catalog()
+    assert.deepEqual([listed.build.at, listed.build.outdated, listed.build.rebuild], [null, false, null])
+    assert.deepEqual(listed.scenarios.map(item => [item.name, item.suite, item.desktop, item.steps, item.launch]),
+      [['client-ux', 'evals/suites/client.json', true, true, null], ['finite', 'evals/suites/client.json', false, false, null]])
+    assert.equal((await run('evals/scenarios/client-ux.ts')).status, 400, 'A desktop scenario needs a desktop build')
+    await mkdir(join(repository, 'clients/desktop/release/win-unpacked/resources'), {recursive: true})
+    await writeFile(join(repository, 'clients/desktop/release/win-unpacked/resources/app.asar'), 'package')
+    assert.ok((await catalog()).build.at)
+    const {run: id} = JSON.parse((await run('evals/scenarios/client-ux.ts')).body.toString()) as {run: string}
+    assert.match(id, /^\d{8}-\d{6}-client-ux$/)
+    assert.deepEqual([started[0]!.command, started[0]!.cwd, started[0]!.args.slice(1)], [process.execPath, repository,
+      ['scripts/eval.ts', 'suite', 'evals/suites/client.json', '--cases', 'evals/scenarios/client-ux.ts', '--desktop', 'clients/desktop/release/win-unpacked', '--output', join(root, id)]])
+    assert.equal((await catalog()).scenarios[0]!.launch!.state, 'starting')
+    assert.equal((await run('evals/scenarios/client-ux.ts')).status, 400, 'One scenario runs once at a time')
+    assert.equal((await run('evals/scenarios/finite.ts')).status, 200, 'Different scenarios run in parallel')
+    await mkdir(join(root, id))
+    await writeFile(join(root, id, 'experiment.json'), JSON.stringify({started: new Date().toISOString(), status: 'running'}))
+    assert.equal((await catalog()).scenarios[0]!.launch!.state, 'running')
+    await writeFile(join(root, id, 'experiment.json'), JSON.stringify({started: new Date().toISOString(), status: 'pass'}))
+    assert.deepEqual([(await catalog()).scenarios[0]!.launch!.state, (await catalog()).scenarios[0]!.launch!.status], ['finished', 'pass'])
+    assert.equal((await run('evals/scenarios/client-ux.ts')).status, 200)
+    assert.equal((await run('evals/scenarios/unknown.ts')).status, 400)
+
+    // A rebuild waits for running scenarios, and runs wait for a rebuild.
+    assert.equal((await call(dashboard.url + 'api/build', {method: 'POST', type: json, body: {}})).status, 400, 'Scenarios are still running')
+    running.clear()
+    for (const name of await readdir(root)) if (/-(client-ux|finite)$/.test(name)) await rm(join(root, name), {recursive: true, force: true})
+    const {run: build} = JSON.parse((await call(dashboard.url + 'api/build', {method: 'POST', type: json, body: {}})).body.toString()) as {run: string}
+    assert.match(build, /^\d{8}-\d{6}-desktop-build$/)
+    assert.deepEqual(started.at(-1)!.args, ['scripts/desktop-build.ts', 'win32', 'x64'])
+    assert.equal((await catalog()).build.rebuild!.state, 'running')
+    assert.equal((await run('evals/scenarios/finite.ts')).status, 400, 'Runs wait for the rebuild')
+    running.clear()
+    assert.equal((await catalog()).build.rebuild!.state, 'failed', 'A rebuild that leaves no newer distribution failed')
+    await writeFile(join(repository, 'clients/desktop/release/win-unpacked/resources/app.asar'), 'rebuilt package')
+    assert.equal((await catalog()).build.rebuild!.state, 'finished')
+    assert.ok(!(await catalog()).scenarios.some(item => item.name === 'desktop-build'), 'A rebuild is not a scenario')
+  } finally {
+    await dashboard.close()
+    for (const directory of [root, repository]) await rm(directory, {recursive: true, force: true})
   }
 })

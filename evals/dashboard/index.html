@@ -19,14 +19,24 @@
   header h1 { font-size: 16px; margin: 0; }
   header .meta { color: var(--muted); font-size: 13px; }
   #follow { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .views { display: inline-flex; gap: 2px; margin-right: 8px; }
+  .link.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .run-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+  nav .run-title input { flex: none; margin: 0; }
+  .item.scenario { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .item.scenario > button { flex: none; font: inherit; font-size: 12px; border-radius: 6px; padding: 4px 14px; cursor: pointer; border: 1px solid var(--accent); background: var(--accent); color: #fff; }
+  .item.scenario > button:disabled { opacity: .5; cursor: default; }
+  .actions input[type=text] { flex: 1; min-width: 180px; width: auto; }
   .layout { display: grid; grid-template-columns: 260px 1fr; min-height: calc(100vh - 49px); }
   nav { border-right: 1px solid var(--line); padding: 12px; overflow-y: auto; max-height: calc(100vh - 49px); position: sticky; top: 49px; }
   nav .run { margin-bottom: 14px; }
-  nav .run-title { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; font-size: 12px; color: var(--muted); margin: 0 0 4px; word-break: break-all; }
-  nav .run-title .link { flex: none; }
-  nav button { display: flex; justify-content: space-between; gap: 8px; width: 100%; text-align: left; border: 0; background: none; color: var(--text); padding: 6px 8px; border-radius: 6px; cursor: pointer; font: inherit; }
-  nav button:hover { background: var(--chip); }
-  nav button.active, nav button.active span { background: var(--accent); color: #fff; }
+  nav .run-title { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; font-size: 12px; color: var(--muted); margin: 0 0 4px; }
+  nav .run-title > span { min-width: 0; overflow-wrap: anywhere; }
+  nav .run-title .link { flex: none; font-size: 11px; padding: 1px 6px; opacity: .7; }
+  nav .run-title .link:hover { opacity: 1; }
+  nav button.trial { display: flex; justify-content: space-between; gap: 8px; width: 100%; text-align: left; border: 0; background: none; color: var(--text); padding: 6px 8px; border-radius: 6px; cursor: pointer; font: inherit; }
+  nav button.trial:hover { background: var(--chip); }
+  nav button.trial.active, nav button.trial.active span { background: var(--accent); color: #fff; }
   main { padding: 20px; min-width: 0; }
   h2 { margin: 0 0 4px; font-size: 20px; }
   .description { color: var(--muted); max-width: 900px; margin: 0 0 12px; }
@@ -35,6 +45,7 @@
   .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
   .chip.ok, .chip.warn, .chip.bad { font-weight: 600; }
   .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-bottom: 16px; }
+  .panel > h4 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
   details summary { cursor: pointer; }
   .step { display: grid; grid-template-columns: minmax(0, 3fr) minmax(300px, 2fr); gap: 16px; }
   .shot img { width: 100%; border: 1px solid var(--line); border-radius: 6px; display: block; background: #fff; pointer-events: none; }
@@ -88,6 +99,7 @@
 // Without an explicit selection in the address, the page follows the newest
 // running trial, or the newest trial when nothing runs. Choosing a trial stops following.
 const state = {runs: [], run: null, trial: null, data: null, comments: [], handoffs: [], lanes: [], settings: null, drafts: {}, previous: {}, pending: {}, drawn: [], selected: null, replying: null, dragging: false,
+  view: 'runs', chosen: new Set(), catalog: null, filter: '', stepsOnly: false,
   signature: '', follow: !location.hash}
 
 // Views return nested lists with absent parts; the DOM receives only nodes and text.
@@ -114,6 +126,60 @@ async function send(path, value) {
     state.signature = ''; refresh()
   } catch (error) {banner(error.message)}
 }
+const live = run => ['running', 'preparing', 'preparing-desktop', 'waiting-for-resource'].includes(run.status)
+
+async function deleteRuns(runs) {
+  if (!runs.length || !confirm(`Delete ${runs.length} run${runs.length === 1 ? '' : 's'} with their comments? This cannot be undone.`)) return
+  try {
+    const result = await api('/api/runs', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({action: 'delete', runs})})
+    for (const run of result.deleted) state.chosen.delete(run)
+    banner(result.refused.length ? `Not deleted: ${result.refused.map(item => `${item.run} (${item.error})`).join(', ')}` : '')
+    state.signature = ''; refresh()
+  } catch (error) {banner(error.message)}
+}
+
+// The main checkout's desktop build that runs use, and its rebuild.
+function buildView(build) {
+  const rebuilding = build.rebuild?.state === 'running'
+  return el('div', {class: 'actions'},
+    el('span', {class: build.outdated ? 'meta warn' : 'meta'}, !build.at ? 'The main checkout has no desktop build; desktop scenarios cannot run.'
+      : build.outdated ? `The desktop build (${when(build.at)}) is older than main (${when(build.committed)}): runs would mix a new harness with an old application.`
+      : `Runs use the desktop build of the main checkout, built ${when(build.at)}.`),
+    el('button', {class: build.outdated || !build.at ? 'primary' : '', disabled: rebuilding,
+      title: 'npm run desktop:build -- win32 x64 in the main checkout, with its uncommitted changes',
+      onclick: () => send('/api/build', {})}, rebuilding ? 'Rebuilding…' : 'Rebuild desktop'),
+    build.rebuild && build.rebuild.state !== 'running' ? el('span', {class: `meta ${tone(build.rebuild.state === 'finished' ? 'pass' : 'fail')}`},
+      `Last rebuild ${build.rebuild.state === 'finished' ? 'succeeded' : 'failed'} · ${when(build.rebuild.at)} `,
+      el('a', {href: `/api/launch-log?run=${encodeURIComponent(build.rebuild.run)}`, target: '_blank'}, 'log')) : null)
+}
+
+// Every scenario of the controlled suites; a run starts on the main checkout's desktop build.
+function scenariosView() {
+  if (!state.catalog) return el('p', {class: 'empty'}, 'Loading scenarios…')
+  const words = state.filter.trim().toLowerCase()
+  const shown = state.catalog.scenarios.filter(item => (!state.stepsOnly || item.steps) && (!words || `${item.name} ${item.suite}`.toLowerCase().includes(words)))
+  const runOf = item => item.launch && state.runs.find(run => run.id === item.launch.run)
+  return el('div', {class: 'panel'},
+    el('h4', {}, 'Scenarios'),
+    buildView(state.catalog.build),
+    el('div', {class: 'actions'},
+      el('input', {type: 'text', 'data-key': 'scenario-filter', placeholder: 'Find a scenario', value: state.filter,
+        oninput: event => {state.filter = event.target.value; render()}}),
+      el('label', {class: 'meta'}, el('input', {type: 'checkbox', checked: state.stepsOnly, onchange: event => {state.stepsOnly = event.target.checked; render()}}), ' Only with reviewed steps')),
+    el('ul', {class: 'list'}, shown.map(item => {
+      const busy = item.launch && ['starting', 'running'].includes(item.launch.state), run = runOf(item)
+      return el('li', {class: 'item scenario'},
+        el('div', {}, el('strong', {}, item.name), ' ',
+          item.steps ? el('span', {class: 'chip ok'}, 'steps') : null, ' ', item.desktop ? el('span', {class: 'chip'}, 'desktop') : null,
+          el('div', {class: 'meta'}, item.suite,
+            item.launch ? [' · last: ', run ? el('button', {class: 'link', onclick: () => {state.view = 'runs'; select(run.id, run.trials[0]?.id ?? '001')}}, item.launch.run) : item.launch.run,
+              ' ', el('span', {class: tone(item.launch.status ?? item.launch.state)}, item.launch.status ?? item.launch.state),
+              item.launch.state === 'failed' ? [' ', el('a', {href: `/api/launch-log?run=${encodeURIComponent(item.launch.run)}`, target: '_blank'}, 'log')] : null] : null)),
+        el('button', {class: 'primary', disabled: busy || state.catalog.build.rebuild?.state === 'running' || (item.desktop && !state.catalog.build.at),
+          onclick: () => send('/api/scenarios', {scenario: item.scenario})}, busy ? 'Running…' : 'Run'))
+    })))
+}
+
 async function remove(path) {
   try {
     await api(path, {method: 'DELETE'})
@@ -150,7 +216,7 @@ function latest() {
 }
 
 function select(run, trial) {
-  state.follow = false; state.run = run; state.trial = trial; state.signature = ''; state.previous = {}
+  state.view = 'runs'; state.follow = false; state.run = run; state.trial = trial; state.signature = ''; state.previous = {}
   history.replaceState(null, '', `#${encodeURIComponent(run)}/${encodeURIComponent(trial)}`)
   refresh()
 }
@@ -164,6 +230,13 @@ function follow() {
 async function refresh() {
   try {
     state.runs = await api('/api/runs')
+    // A deleted run leaves the selection; the page follows the newest again.
+    if (state.run && !state.runs.some(item => item.id === state.run && item.trials.some(entry => entry.id === state.trial))) {
+      state.run = null; state.trial = null; state.data = null; state.follow = true
+      history.replaceState(null, '', location.pathname)
+    }
+    for (const id of state.chosen) if (!state.runs.some(item => item.id === id)) state.chosen.delete(id)
+    if (state.view === 'scenarios') state.catalog = await api('/api/scenarios')
     if (!state.follow && !state.run) {
       const [run, trial] = location.hash.slice(1).split('/').map(decodeURIComponent)
       if (state.runs.some(item => item.id === run && item.trials.some(entry => entry.id === trial))) {state.run = run; state.trial = trial}
@@ -185,7 +258,7 @@ async function refresh() {
     state.settings = await api('/api/settings')
     state.lanes = await api('/api/lanes')
     banner('')
-    const signature = JSON.stringify([state.runs, state.data, state.comments, state.handoffs, state.settings, state.lanes])
+    const signature = JSON.stringify([state.runs, state.data, state.comments, state.handoffs, state.settings, state.lanes, state.catalog, state.view, [...state.chosen]])
     // A drag in progress keeps its page; the change renders once the area is drawn.
     if (signature !== state.signature && !state.dragging) {state.signature = signature; render()}
   } catch (error) {banner(error.message)}
@@ -198,6 +271,8 @@ function render() {
   const running = state.runs.flatMap(run => run.trials.filter(trial => trial.status === 'running').map(trial => ({run: run.id, trial: trial.id, scenario: trial.scenario})))
   const elsewhere = running.filter(item => item.run !== state.run || item.trial !== state.trial)
   document.getElementById('follow').replaceChildren(...nodes([
+    el('span', {class: 'views'}, ['runs', 'scenarios'].map(view => el('button', {class: state.view === view ? 'link on' : 'link',
+      onclick: () => {state.view = view; state.signature = ''; refresh()}}, view === 'runs' ? 'Runs' : 'Scenarios'))),
     el('button', {class: 'primary-link', title: 'Hand the newest finished run of every scenario to the Berry UX session',
       disabled: !state.runs.some(run => run.trials.some(trial => trial.status !== 'running')),
       onclick: () => send('/api/handoffs', {all: true})}, 'Send all to Claude Code'),
@@ -208,16 +283,23 @@ function render() {
       : el('button', {class: 'link', onclick: follow}, 'Follow the latest run'),
     ...(!state.follow ? elsewhere.map(item => el('button', {class: 'link', onclick: () => select(item.run, item.trial)},
       `Running now: ${scenarioName(item.scenario)} · ${item.run}`)) : [])]))
-  document.getElementById('runs').replaceChildren(...nodes(state.runs.length ? state.runs.map(run => el('div', {class: 'run'},
-    el('div', {class: 'run-title'}, el('span', {}, `${run.id} · ${when(run.started)} · ${run.status}`),
-      ['running', 'preparing', 'preparing-desktop', 'waiting-for-resource'].includes(run.status)
-        ? el('button', {class: 'link', onclick: () => {if (confirm(`Stop run ${run.id}?`)) send('/api/runs', {run: run.id, action: 'stop'})}}, 'Stop')
-        : el('button', {class: 'link', onclick: () => {if (confirm(`Delete run ${run.id} with its comments? This cannot be undone.`)) remove(`/api/runs?run=${encodeURIComponent(run.id)}`)}}, 'Delete')),
-    run.trials.map(trial => el('button', {class: run.id === state.run && trial.id === state.trial ? 'active' : '', onclick: () => select(run.id, trial.id)},
+  const finishedRuns = state.runs.filter(run => !live(run))
+  document.getElementById('runs').replaceChildren(...nodes(state.runs.length ? [el('div', {class: 'run-tools'},
+    el('label', {}, el('input', {type: 'checkbox', checked: finishedRuns.length > 0 && finishedRuns.every(run => state.chosen.has(run.id)),
+      onchange: event => {state.chosen = new Set(event.target.checked ? finishedRuns.map(run => run.id) : []); render()}}), ' All finished'),
+    el('button', {class: 'link', disabled: !state.chosen.size, onclick: () => deleteRuns([...state.chosen])}, `Delete selected (${state.chosen.size})`),
+    el('button', {class: 'link', disabled: !finishedRuns.length, onclick: () => deleteRuns(finishedRuns.map(run => run.id))}, 'Delete all finished')),
+    ...state.runs.map(run => el('div', {class: 'run'},
+    el('div', {class: 'run-title'},
+      live(run) ? null : el('input', {type: 'checkbox', checked: state.chosen.has(run.id), title: 'Select this run',
+        onchange: event => {event.target.checked ? state.chosen.add(run.id) : state.chosen.delete(run.id); render()}}),
+      el('span', {}, `${run.id} · ${when(run.started)} · ${run.status}`),
+      live(run) ? el('button', {class: 'link', onclick: () => {if (confirm(`Stop run ${run.id}?`)) send('/api/runs', {run: run.id, action: 'stop'})}}, 'Stop') : null),
+    run.trials.map(trial => el('button', {class: run.id === state.run && trial.id === state.trial ? 'trial active' : 'trial', onclick: () => select(run.id, trial.id)},
       el('span', {}, scenarioName(trial.scenario)), el('span', {class: tone(trial.status)}, trial.status === 'running' ? '● running' : trial.status))),
-    !run.trials.length ? el('p', {class: 'empty'}, 'Preparing…') : null)) : [el('p', {class: 'empty'}, 'No runs in this directory yet.')]))
-  document.getElementById('trial').replaceChildren(...nodes([state.settings ? workView() : null,
-    state.data ? trialView(state.data) : el('p', {class: 'empty'}, 'Select a trial.')]))
+    !run.trials.length ? el('p', {class: 'empty'}, 'Preparing…') : null))] : [el('p', {class: 'empty'}, 'No runs in this directory yet.')]))
+  document.getElementById('trial').replaceChildren(...nodes(state.view === 'scenarios' ? [scenariosView()]
+    : [state.settings ? workView() : null, state.data ? trialView(state.data) : el('p', {class: 'empty'}, 'Select a trial.')]))
   if (focused) {
     const node = document.querySelector(`[data-key="${CSS.escape(focused)}"]`)
     if (node) {node.focus(); if (selection !== undefined && selection !== null) node.setSelectionRange(selection, selection)}
