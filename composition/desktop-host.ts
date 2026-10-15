@@ -2,7 +2,6 @@ import {DesktopKeyProtection} from './key-protection.ts'
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
 import { randomBytes } from 'node:crypto'
-import { flushCompileCache } from 'node:module'
 import { HostComponents } from './components.ts'
 import { buildAssembly, openAssembly, startAssembly } from './assembly.ts'
 import { Host } from './host.ts'
@@ -108,9 +107,6 @@ try {
       usage = usageResource(assembly.usage)
       progress('services')
       initialized.resolve()
-      // Persist the modules compiled so far now, not while exiting: the next
-      // launch may start immediately after this process stops.
-      flushCompileCache()
       if (stopping) await host!.close()
     } catch (error) {
       initialized.reject(error)

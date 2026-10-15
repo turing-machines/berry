@@ -98,7 +98,7 @@ else {
     void browserListening.promise.catch(() => {})
     const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'TMPDIR', 'PATHEXT', 'LANG', 'LC_ALL', 'LC_CTYPE', ...backendEnvironmentKeys]
       .flatMap(key => process.env[key] ? [[key, process.env[key]]] : []))
-    machine = new DesktopMachine({directory: join(directory, 'machine'), origin: assets.url, artifactId, compileCache: join(directory, 'compile-cache'),
+    machine = new DesktopMachine({directory: join(directory, 'machine'), origin: assets.url, artifactId,
       runtime: join(process.resourcesPath, 'runtime'), environment, browserEndpoint: browserListening.promise, changed: () => {
         log.emit(machine.status === 'Failed' ? 'error' : 'info', 'backend.status', {phase: machine.startup.phase, outcome: machine.status})
         resident?.refresh(); presentations?.broadcast('machine:status', machine.startup)

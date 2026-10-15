@@ -153,9 +153,6 @@ export class DesktopMachine {
       cwd: join(options.runtime, 'host'), windowsHide: true, stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
       env: { ...environment, PATH: nodeDirectory + delimiter + (environment.PATH ?? ''),
         ...(options.artifactId ? {BERRY_ARTIFACT_ID: options.artifactId} : {}),
-        // Node's module compile cache retains V8 code for the installed runtime
-        // sources, so a later launch skips TypeScript stripping and compilation.
-        ...(options.compileCache ? {NODE_COMPILE_CACHE: options.compileCache} : {}),
         ...Object.fromEntries(backendEnvironmentKeys.flatMap(key => options.environment[key] === undefined ? [] : [[key, options.environment[key]]])) },
     })
     this.#child = child
