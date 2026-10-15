@@ -227,8 +227,8 @@ test('the review page shows finished and live steps with findings, the previous 
     const dashboard = await serveDashboard(root, 0)
     try {
       const runs = JSON.parse((await call(dashboard.url + 'api/runs')).body.toString())
-      assert.deepEqual(runs.map((run: {id: string; status: string; trials: {status: string}[]}) => [run.id, run.status, run.trials[0]?.status]),
-        [['run-3', 'preparing-desktop', undefined], ['run-2', 'running', 'running'], ['run-1', 'pass', 'pass'], ['run-0', 'interrupted', undefined]])
+      assert.deepEqual(runs.map((run: {id: string; status: string; active: boolean; trials: {status: string}[]}) => [run.id, run.status, run.active, run.trials[0]?.status]),
+        [['run-3', 'preparing-desktop', true, undefined], ['run-2', 'running', true, 'running'], ['run-1', 'pass', false, 'pass'], ['run-0', 'interrupted', false, undefined]])
       const old = JSON.parse((await call(dashboard.url + 'api/trial?run=run-1&trial=001')).body.toString())
       assert.equal(old.live, false)
       assert.deepEqual(old.findings, [{grader: 'ux', summary: 'Visual defect: The send button overlaps the field.', step: 'Open home', also: []}])

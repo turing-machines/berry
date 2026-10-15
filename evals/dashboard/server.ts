@@ -308,7 +308,7 @@ export async function serveDashboard(root: string, port: number, options: Readon
       if (url.pathname === '/favicon.ico') {response.writeHead(204); return response.end()}
       if (request.method === 'GET' && url.pathname === '/api/runs') watched = Date.now()
       if (request.method === 'GET' && url.pathname === '/api/runs')
-        return send(200, await Promise.all((await dashboard.runs()).map(async run => ({id: run.id, started: run.started, status: run.status,
+        return send(200, await Promise.all((await dashboard.runs()).map(async run => ({id: run.id, started: run.started, status: run.status, active: inProgress(run.status),
           trials: (await dashboard.trials(run)).map(trial => ({id: trial.id, scenario: trial.scenario, status: trial.status}))}))))
       if (request.method === 'GET' && url.pathname === '/api/trial')
         return send(200, {...await dashboard.trial(query('run'), query('trial')), review: await reviews.state(await dashboard.locate(query('run'), query('trial')))})

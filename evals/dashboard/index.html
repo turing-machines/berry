@@ -132,7 +132,8 @@ async function send(path, value) {
     state.signature = ''; refresh()
   } catch (error) {banner(error.message)}
 }
-const live = run => ['running', 'preparing', 'preparing-desktop', 'waiting-for-resource'].includes(run.status)
+// The server decides whether a run is still in progress.
+const live = run => run.active
 
 async function deleteRuns(runs) {
   if (!runs.length || !confirm(`Delete ${runs.length} run${runs.length === 1 ? '' : 's'} with their comments? This cannot be undone.`)) return
@@ -306,7 +307,7 @@ function render() {
       live(run) ? el('button', {class: 'link', onclick: () => {if (confirm(`Stop run ${run.id}?`)) send('/api/runs', {run: run.id, action: 'stop'})}}, 'Stop') : null),
     run.trials.map(trial => el('button', {class: run.id === state.run && trial.id === state.trial ? 'trial active' : 'trial', onclick: () => select(run.id, trial.id)},
       el('span', {}, scenarioName(trial.scenario)), el('span', {class: tone(trial.status)}, trial.status === 'running' ? '● running' : trial.status))),
-    !run.trials.length ? el('p', {class: 'empty'}, 'Preparing…') : null))] : [el('p', {class: 'empty'}, 'No runs in this directory yet.')]))
+    !run.trials.length ? el('p', {class: 'empty'}, live(run) ? 'Preparing…' : 'Ended before any trial started.') : null))] : [el('p', {class: 'empty'}, 'No runs in this directory yet.')]))
   document.getElementById('trial').replaceChildren(...nodes(state.view === 'scenarios' ? [scenariosView()]
     : [state.settings ? workView() : null, state.data ? trialView(state.data) : el('p', {class: 'empty'}, 'Select a trial.')]))
   if (focused) {
