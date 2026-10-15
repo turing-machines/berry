@@ -99,7 +99,8 @@ export default async function run(session: DesktopSession) {
     await expect(session.page.getByRole('button', {name: 'Reconnect', exact: true})).toHaveCount(0)
     await expect(session.page.getByText('Berry couldn’t open', {exact: true})).toHaveCount(0)
     durations.push(Date.now() - started)
-    const after = await session.api.info(signal)
+    // Chat is usable before agents finish preparing; judge them once ready.
+    const after = await session.ready()
     assert.ok(after.agents.every(agent => agent.available), 'Reset must not invalidate a configured agent through an unused Tool')
     assert.deepEqual(after.agents.map(agent => ({id: agent.id, target: agent.target, preparation: agent.selection?.preparation})), selectedAgents)
     assert.deepEqual((await session.api.targets(signal)).filter(target => /^(windows-audio|ffmpeg)\./.test(target.id)), nativeTargets)
