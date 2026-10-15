@@ -24,6 +24,8 @@ import type { BundleLimits } from '../memory/bundle.ts'
 import {Logger, logError} from '../../utils/log.ts'
 
 const failure = (content: Json): Outcome => ({ status: 'failed', content })
+// Internal wakeup topic; execution, call and port ids are slash-separated paths.
+const PROGRESS = 'progress'
 
 export class AdmissionClosed extends Error {
   constructor() {super('Machine admission is closed for host shutdown')}
@@ -51,6 +53,7 @@ export class Control {
   readonly #unresolved = new Set<string>()
   readonly #receivers = new Map<string, { resolve: (message: Message) => void; reject: (error: Error) => void }>()
   readonly #subscriptions = new Subscriptions()
+  readonly #unwatchBindings: () => void
   readonly #capacity: number
   #pumping: Promise<void> | undefined
   #closing: Promise<void> | undefined
@@ -63,13 +66,14 @@ export class Control {
     if (!Number.isSafeInteger(capacity) || capacity < 1) throw new Error('Invalid machine concurrency')
     this.#history = history
     this.#clock = clock
-    const queries = this.#executions = new Executions(history, clock)
+    const queries = this.#executions = new Executions(history, clock, signal => this.#next(signal))
     this.queries = Object.freeze({ list: queries.list.bind(queries), request: queries.request.bind(queries),
       first: queries.first.bind(queries), latest: queries.latest.bind(queries), observe: queries.observe.bind(queries),
       atCall: queries.atCall.bind(queries), owner: queries.owner.bind(queries), activity: queries.activity.bind(queries), events: queries.events.bind(queries),
       messages: queries.messages.bind(queries), messageReferences: queries.messageReferences.bind(queries), recentMessages: queries.recentMessages.bind(queries), inputReceipt: queries.inputReceipt.bind(queries) })
     this.#capacity = capacity
     this.#bindings = bindings
+    this.#unwatchBindings = bindings.watch(() => this.#progressed())
   }
 
   static async open(history: History, bindings: Bindings, clock: Clock, capacity: number, log = Logger.silent()): Promise<Control> {
@@ -451,11 +455,12 @@ export class Control {
         }
         execution = this.#execution(id)
         const pending = this.#computing.get(id)
-        if (pending) {
-          if (!pending.computed) return
-          this.#computing.delete(id)
-          if (execution.view === pending.execution) await this.#advance(transaction, execution.view, pending.computed, pending.retained)
-        } else if (execution.ready) await this.#advance(transaction, execution.view)
+        if (pending && !pending.computed) return
+        this.#computing.delete(id)
+        // A proposal computed from an older view is discarded and planned
+        // again from the current one in this pass; no later poll replans it.
+        if (pending?.computed && execution.view === pending.execution) await this.#advance(transaction, execution.view, pending.computed, pending.retained)
+        else if (execution.ready) await this.#advance(transaction, execution.view)
       })
     }
     for (const id of [...this.#active]) {
@@ -490,12 +495,35 @@ export class Control {
       const execution = this.view(id)
       if (execution.outcome) return this.outcome(execution.outcome)
       if (signal?.aborted) await this.cancel(id)
-      await this.pump()
-      const outcome = this.view(id).outcome
-      if (outcome) return this.outcome(outcome)
-      await this.#clock.wait(Math.max(1, Math.min(20, execution.limits.deadline - this.#clock.now())))
+      // The next pass follows a change of its inputs, the earliest active
+      // deadline or cancellation. Waiting is registered before this pass, so a
+      // change during it is never lost.
+      const pass = new AbortController()
+      signal?.addEventListener('abort', () => pass.abort(), {once: true, signal: pass.signal})
+      const deadline = Math.min(...[...this.#active].map(active => this.view(active).limits.deadline))
+      void this.#clock.wait(Math.min(2 ** 31 - 1, Math.max(1, deadline - this.#clock.now())), pass.signal).then(() => pass.abort(), () => {})
+      const next = this.#next(pass.signal)
+      try {
+        await this.pump()
+        const outcome = this.view(id).outcome
+        if (outcome) return this.outcome(outcome)
+        await next
+      } finally {pass.abort()}
     }
   }
+
+  // Resolves at the next change of any reconciliation input: an accepted
+  // commit, a settled proposal, a released IO slot or a binding. It also
+  // resolves when `signal` aborts or Control stops. Registration is synchronous,
+  // so a caller that has just read state cannot miss the change that follows.
+  #next(signal: AbortSignal): Promise<void> {
+    const {promise, resolve} = Promise.withResolvers<void>(), done = new AbortController()
+    const release = this.#subscriptions.watch(PROGRESS, () => resolve())
+    if (signal.aborted) resolve()
+    else signal.addEventListener('abort', () => resolve(), {once: true, signal: done.signal})
+    return promise.finally(() => {release(); done.abort()})
+  }
+  #progressed(): void { this.#subscriptions.notify(PROGRESS) }
 
   cancel(id: string): Promise<void> {
     return this.#history.transaction(async transaction => {
@@ -639,6 +667,7 @@ export class Control {
     const closing = Promise.withResolvers<void>()
     this.#closing = closing.promise
     this.#closed = true
+    this.#unwatchBindings()
     this.#computing.clear()
     this.#subscriptions.close(new Error('Machine closed during port subscription'))
     for (const controller of this.#inFlight.values()) controller.abort()
@@ -721,7 +750,7 @@ export class Control {
         void proposal.then(value => {
           try { const held = immutable(value); pending.computed = () => held; observed('completed') }
           catch (error) { failed(error) }
-        }, failed)
+        }, failed).finally(() => this.#progressed())
         return
       }
       if (!computed) observed('completed')
@@ -872,7 +901,7 @@ export class Control {
         if (!this.#closed && !controller.signal.aborted) {
           this.#fault = error; this.#subscriptions.close(new Error('Resource retry wait failed', {cause: error}))
         }
-      }).finally(() => {if (this.#inFlight.get(call.id) === controller) this.#inFlight.delete(call.id)})
+      }).finally(() => {if (this.#inFlight.get(call.id) === controller) {this.#inFlight.delete(call.id); this.#progressed()}})
       return
     }
     await this.#commit(transaction, [{ type: recovering ? 'call.recovering' : 'call.dispatched', executionId: execution.id, callId: call.id, at: this.#clock.now() }])
@@ -897,6 +926,7 @@ export class Control {
         // Skipping recovery cannot establish what the original attempt did.
         if (!recovering) await this.#commit(transaction, [{type: 'call.observed', executionId: execution.id, callId: call.id, at: this.#clock.now(), outcome}])
         this.#inFlight.delete(call.id)
+        this.#progressed()
         return
       }
       work = (observing ? tool.recover! : tool.execute)(args, { id: call.id, signal: controller.signal, memory: retained.reader, permissions: authority,
@@ -935,6 +965,7 @@ export class Control {
     }).catch(error => { this.#fault = error; this.#subscriptions.close(new Error('Control stopped after a storage failure', { cause: error })) }).finally(() => {
       if (call.target?.port) controller.abort()
       this.#inFlight.delete(call.id)
+      this.#progressed()
     })
   }
 
@@ -1259,6 +1290,7 @@ export class Control {
       : event.type === 'call.completed' ? [event.callId] : event.type === 'execution.completed' ? [event.executionId] : []))
     for (const id of endpoints) this.#subscriptions.notify(id)
     this.#subscriptions.notify('machine')
+    this.#progressed()
   }
 
   #occupied(allowance?: string): number {

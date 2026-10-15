@@ -33,7 +33,10 @@ export class Executions {
   readonly #messages = new Map<string, {executionId: string; at: number; record: PortRecord}[]>()
   readonly #messageStarts = new Map<string, number[]>()
 
-  constructor(history: History, clock: Clock) { this.#history = history; this.#clock = clock }
+  readonly #changed: (signal: AbortSignal) => Promise<void>
+  constructor(history: History, clock: Clock, changed: (signal: AbortSignal) => Promise<void>) {
+    this.#history = history; this.#clock = clock; this.#changed = changed
+  }
   get(id: string): Execution | undefined { return this.#executions.get(id) }
   has(id: string): boolean { return this.#executions.has(id) }
   owner(callId: string): string | undefined { return this.#owners.get(callId)?.id }
@@ -297,18 +300,22 @@ export class Executions {
     }
     // An observing Tool must not retain the slot needed by queued work. Only
     // already dispatched IO can make progress while this observer waits.
-    for (let elapsed = 0; elapsed < wait && !execution.outcome && !execution.waitingInput; elapsed += 50) {
-      options.signal.throwIfAborted()
-      let running = false, queued = false
-      for (const callId of calls()) {
-        const { call } = readCall(callId)
-        if (call.dispatched && call.outcome === null) running = true
-        if (!call.childId && !call.dispatched && call.outcome === null) { queued = true; break }
+    const expired = new AbortController()
+    options.signal.addEventListener('abort', () => expired.abort(), {once: true, signal: expired.signal})
+    if (wait) void this.#clock.wait(wait, expired.signal).then(() => expired.abort(), () => {})
+    try {
+      while (wait && !expired.signal.aborted && !execution.outcome && !execution.waitingInput) {
+        let running = false, queued = false
+        for (const callId of calls()) {
+          const { call } = readCall(callId)
+          if (call.dispatched && call.outcome === null) running = true
+          if (!call.childId && !call.dispatched && call.outcome === null) { queued = true; break }
+        }
+        if (!running || queued) break
+        await this.#changed(expired.signal)
+        execution = this.view(options.chain ? this.latest(id) : id)
       }
-      if (!running || queued) break
-      await this.#clock.wait(Math.min(50, wait - elapsed), options.signal)
-      execution = this.view(options.chain ? this.latest(id) : id)
-    }
+    } finally {expired.abort()}
     options.signal.throwIfAborted()
     const observed = calls(), size = observed.length, after = options.after ?? 0, limit = options.limit ?? 128
     this.#page(after, limit, size)
