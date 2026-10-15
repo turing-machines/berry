@@ -32,9 +32,12 @@ export class AudioHelper {
     if (process.platform !== this.#program.platform) throw new Error(this.#program.description + ' is unavailable on this host platform')
     const hashes = this.#digests()
     const probe = await promisify(execFile)(this.#program.command, [...this.#program.args, 'scope'], {encoding: 'utf8', timeout: 5000,
-      maxBuffer: 4096, windowsHide: true, env: this.#environment, signal: this.#lifetime.signal}).catch(() => undefined)
+      maxBuffer: 4096, windowsHide: true, env: this.#environment, signal: this.#lifetime.signal}).catch((cause: unknown) => {
+      this.#lifetime.signal.throwIfAborted()
+      throw new Error('Native audio environment identity is unavailable', {cause})
+    })
     this.#lifetime.signal.throwIfAborted()
-    if (!probe || !/^[a-f0-9]{64}$/.test(probe.stdout.trim())) throw new Error('Native audio environment identity is unavailable')
+    if (!/^[a-f0-9]{64}$/.test(probe.stdout.trim())) throw new Error('Native audio environment identity is unavailable')
     this.#hashes = hashes
     this.#revision = address({program: this.#program, hashes})
     this.#scope = probe.stdout.trim()
