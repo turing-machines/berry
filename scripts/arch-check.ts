@@ -132,6 +132,7 @@ function allowed(from: string, to: string): boolean {
     || from === 'components/computer/pty.ts' && ['node-pty', '@xterm/headless', '@xterm/addon-serialize'].includes(to)
     || from.startsWith('components/browser/') && (['@playwright/mcp', 'playwright-core'].includes(to) || to.startsWith('@modelcontextprotocol/sdk/'))
     || (to.startsWith('machine/') && !['machine/machine.ts', 'machine/control/control.ts', 'machine/control/execution.ts', 'machine/history/history.ts'].includes(to))
+  if (from === 'adapters/http/egress.ts' && to === 'undici') return true
   if (from.startsWith('adapters/')) return to.startsWith('node:') || to.startsWith('adapters/')
     || from === 'adapters/http/events.ts' && to === 'eventsource-parser'
     || from === 'adapters/oauth/client.ts' && ['@modelcontextprotocol/client', '@modelcontextprotocol/core'].includes(to)

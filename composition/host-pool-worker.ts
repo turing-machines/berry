@@ -6,6 +6,9 @@ import {ResidentHosts, type HostUse, type PooledStart} from './resident-hosts.ts
 import {Logger, type LogRecord} from '../utils/log.ts'
 import type {HostAnnouncement} from './run-host.ts'
 import {HostStorageClient, type StorageRequest, type StorageResult} from './host-storage.ts'
+import {shareEgress} from '../adapters/http/egress.ts'
+
+shareEgress()
 
 export type GroupStatistics = Awaited<ReturnType<ResidentHosts['statistics']>>
 export type GroupStart = Omit<PooledStart, 'components' | 'bundle'> & Readonly<{
