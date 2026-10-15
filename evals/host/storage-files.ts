@@ -30,11 +30,16 @@ export async function cleanTrialCaches(directory: string) {
   return removed
 }
 
-export async function cleanFinishedTrials(root: string, {minimumAgeMs, activePaths = [], seconds = 30,
-  now = Date.now()}: {minimumAgeMs: number; activePaths?: readonly string[]; seconds?: number; now?: number}) {
-  const removed: {directory: string; caches: string[]}[] = [], errors: {directory: string; error: string}[] = []
+// A finished trial past expireAgeMs is deleted whole (explicit user decision,
+// 2026-10-15): the evaluator collected its report when the trial closed.
+// rm removes links and junctions themselves, never their targets.
+export async function cleanFinishedTrials(root: string, {minimumAgeMs, expireAgeMs = Infinity, activePaths = [],
+  seconds = 30, now = Date.now()}: {minimumAgeMs: number; expireAgeMs?: number; activePaths?: readonly string[];
+  seconds?: number; now?: number}) {
+  const removed: {directory: string; caches: string[]}[] = [], expired: string[] = []
+  const errors: {directory: string; error: string}[] = []
   const end = Date.now() + seconds * 1000
-  if (!await plainDirectory(root)) return {removed, errors}
+  if (!await plainDirectory(root)) return {removed, expired, errors}
   for (const name of await readdir(root)) {
     if (Date.now() >= end) break
     if (!/^[a-f0-9-]{36}$/.test(name)) continue
@@ -44,11 +49,16 @@ export async function cleanFinishedTrials(root: string, {minimumAgeMs, activePat
       if (!await plainDirectory(directory)) continue
       const finished = await lstat(join(directory, 'finished')).catch(error => {if (error.code !== 'ENOENT') throw error})
       if (!finished?.isFile() || now - finished.mtimeMs < minimumAgeMs) continue
+      if (now - finished.mtimeMs >= expireAgeMs) {
+        await rm(directory, {recursive: true})
+        expired.push(directory)
+        continue
+      }
       const caches = await cleanTrialCaches(directory)
       if (caches.length) removed.push({directory, caches})
     } catch (error) {errors.push({directory, error: error instanceof Error ? error.message : String(error)})}
   }
-  return {removed, errors}
+  return {removed, expired, errors}
 }
 
 // Crash bytes are disposable diagnostics by explicit user policy. Keep recent
@@ -84,7 +94,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const activePaths: string[] = JSON.parse(execFileSync(join(process.env.SystemRoot ?? 'C:/Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe'),
       ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', Buffer.from(command, 'utf16le').toString('base64')],
       {encoding: 'utf8', windowsHide: true}))
-    console.log(JSON.stringify(await cleanFinishedTrials(join(tmpdir(), 'berry-evaluations/trials'), {minimumAgeMs: 3600000, activePaths})))
+    const {storage} = JSON.parse(await readFile(new URL('limits.json', import.meta.url), 'utf8')) as {storage: {trialDays: number}}
+    console.log(JSON.stringify(await cleanFinishedTrials(join(tmpdir(), 'berry-evaluations/trials'),
+      {minimumAgeMs: 3600000, expireAgeMs: storage.trialDays * 86400000, activePaths, seconds: 120})))
   }
   else if (operation === 'dumps') console.log(JSON.stringify(await cleanDumps(join(tmpdir(), 'wsl-crashes'))))
   else throw new Error('Usage: storage-files.ts dumps | trials | trial <closed-trial-directory>')

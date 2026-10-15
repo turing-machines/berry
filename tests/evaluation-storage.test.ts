@@ -34,6 +34,32 @@ test('closed trial cleanup removes only derived caches and respects activity, ag
   assert.deepEqual(await cleanTrialCaches(trial), [])
 })
 
+test('finished trials expire whole after the retention age, sparing active, unfinished, recent and link targets', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-storage-'))
+  t.after(() => rm(root, {recursive: true, force: true}))
+  const external = join(root, 'external'); await mkdir(external); await writeFile(join(external, 'keep'), 'keep')
+  const trial = async (id: string, finished?: number) => {
+    const directory = join(root, id.repeat(8) + '-' + id.repeat(4) + '-' + id.repeat(4) + '-' + id.repeat(4) + '-' + id.repeat(12))
+    await mkdir(join(directory, 'profile'), {recursive: true})
+    await writeFile(join(directory, 'profile/machine.sqlite'), 'history')
+    if (finished !== undefined) {
+      await writeFile(join(directory, 'finished'), 'closed')
+      await utimes(join(directory, 'finished'), finished / 1000, finished / 1000)
+    }
+    return directory
+  }
+  const now = Date.now(), day = 86400000
+  const old = await trial('a', now - 3 * day), active = await trial('b', now - 3 * day)
+  const unfinished = await trial('c'), recent = await trial('d', now - 2 * 3600000)
+  await symlink(external, join(old, 'profile/Cache'), process.platform === 'win32' ? 'junction' : 'dir')
+  const result = await cleanFinishedTrials(root, {minimumAgeMs: 3600000, expireAgeMs: 2 * day, activePaths: [active], now})
+  assert.deepEqual(result.expired, [old])
+  assert.deepEqual(result.errors, [])
+  await assert.rejects(lstat(old), {code: 'ENOENT'})
+  for (const kept of [active, unfinished, recent]) assert.equal(await readFile(join(kept, 'profile/machine.sqlite'), 'utf8'), 'history')
+  assert.equal(await readFile(join(external, 'keep'), 'utf8'), 'keep')
+})
+
 test('crash cleanup deletes old dumps and archives while preserving recent files, links and unrelated evidence', async t => {
   const root = await mkdtemp(join(tmpdir(), 'berry-storage-'))
   t.after(() => rm(root, {recursive: true, force: true}))

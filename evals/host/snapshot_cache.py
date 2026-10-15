@@ -28,20 +28,32 @@ def snapshots(roots):
                 yield Path(directory)
 
 
-def active_paths():
-    """Fail closed on this account's unreadable processes; other users are irrelevant."""
+def active_paths(proc=Path('/proc')):
+    """Paths this account's processes name; other users are irrelevant.
+
+    A non-dumpable process hides its cwd even from its own user. systemd's
+    "(sd-pam)" lives for the whole session, so failing closed on it disabled
+    every sweep. Such a cwd is unknown, not a protection; the owners' exclusive
+    leases taken before deletion still guard their outputs. An unreadable
+    command line still fails closed."""
     paths = []
-    for process in Path('/proc').glob('[0-9]*'):
+    for process in proc.glob('[0-9]*'):
         try:
             if process.stat().st_uid != os.getuid() or int(process.name) == os.getpid():
                 continue
-            cwd = (process/'cwd').resolve(strict=True)
-            paths.append((cwd, False))
-            for raw in (process/'cmdline').read_bytes().split(b'\0')[1:]:
+            arguments = (process/'cmdline').read_bytes().split(b'\0')[1:]
+            try:
+                cwd = (process/'cwd').resolve(strict=True)
+                paths.append((cwd, False))
+            except PermissionError:
+                cwd = None
+            for raw in arguments:
                 argument = raw.decode(errors='replace')
                 if argument and not argument.startswith('-') and '\n' not in argument and len(argument) < 4096:
                     path = Path(argument)
                     if not path.is_absolute():
+                        if cwd is None:
+                            continue
                         path = cwd/path
                     try:
                         if path.is_dir():
