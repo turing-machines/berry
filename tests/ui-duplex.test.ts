@@ -56,8 +56,13 @@ test('agent reads accepted UI actions and replaces its own surface, with isolati
   assert.match(before.document.preview,/Choose a site/)
   assert.equal((await f.exchange(a,"machine.ui.inspect",{after:listing.cursor})).content.items.length,0)
   const input={content:{target:"machine.ui.inspect",args:{source}}}
+  const delivered=(await f.machine.read(a)).cursor
   const action=await f.ui.surfaces.accept(source,'send',input,'user-choice')
   assert.equal((await f.machine.run(action.executionId!)).status,'completed')
+  // The instance answers the delivered input on its own schedule; later
+  // exchanges correlate by cursor, so wait for that answer first.
+  answered:for await(const page of f.machine.subscribe(a,{after:delivered,signal:AbortSignal.timeout(10000)}))
+    for(const record of page.records)if((record.content as any)?.answer)break answered
   const sender=f.machine.inspect(action.executionId!), delivery=sender.calls.find(call=>call.target?.id==="machine.instance.send")!
   const received=(await f.machine.read(a)).records.find(record=>record.direction==='input' && record.id.startsWith('ui-input:'))!
   assert.deepEqual(received.content,input.content,'UI delivery preserves the submitted value')

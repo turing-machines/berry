@@ -6,7 +6,7 @@ import { address, immutable, type Json } from '../memory/value.ts'
 import { Retained } from '../memory/retained.ts'
 import { prepareValues, UnresolvedContentReference } from '../memory/memory.ts'
 import {readCall, readOutcome, outcomeReference, type Call, type Outcome, type OutcomeReference, type Target} from './call.ts'
-import type { Clock } from './clock.ts'
+import { until, type Clock } from './clock.ts'
 import { eventJson, readEvent, validateReconciliation, type Event } from './events.ts'
 import { Execution, executionPermissions, executionStatus, type ExecutionDetails, type ExecutionView } from './execution.ts'
 import { Executions } from './executions.ts'
@@ -56,6 +56,7 @@ export class Control {
   readonly #unwatchBindings: () => void
   readonly #capacity: number
   #pumping: Promise<void> | undefined
+  #rerun: Promise<void> | undefined
   #closing: Promise<void> | undefined
   #closed = false
   #quiescing = false
@@ -416,8 +417,11 @@ export class Control {
   }
 
   // One bounded reconciliation pass; accepted continuation lives in history.
+  // The returned pass always starts after this call, so it observes every
+  // change made before it; callers during a running pass share one rerun.
   pump(): Promise<void> {
-    this.#pumping ??= this.#pump().finally(() => { this.#pumping = undefined })
+    if (this.#pumping) return this.#rerun ??= this.#pumping.finally(() => {this.#rerun = undefined}).then(() => this.pump())
+    this.#pumping = this.#pump().finally(() => { this.#pumping = undefined })
     return this.#pumping
   }
 
@@ -501,7 +505,7 @@ export class Control {
       const pass = new AbortController()
       signal?.addEventListener('abort', () => pass.abort(), {once: true, signal: pass.signal})
       const deadline = Math.min(...[...this.#active].map(active => this.view(active).limits.deadline))
-      void this.#clock.wait(Math.min(2 ** 31 - 1, Math.max(1, deadline - this.#clock.now())), pass.signal).then(() => pass.abort(), () => {})
+      void until(this.#clock, deadline, pass.signal).then(() => pass.abort(), () => {})
       const next = this.#next(pass.signal)
       try {
         await this.pump()

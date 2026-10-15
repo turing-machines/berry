@@ -5,7 +5,7 @@ import {readOutcome} from './call.ts'
 import type {PortRecord} from '../ports/port.ts'
 import { Execution, executionStatus, type ExecutionView } from './execution.ts'
 import { readEvent, type Event } from './events.ts'
-import type { Clock } from './clock.ts'
+import { until, type Clock } from './clock.ts'
 
 export type ExecutionQuery = Readonly<{ rootId?: string; target?: string; roots?: boolean; active?: boolean; reverse?: boolean; after?: number; limit?: number }>
 type Activity = Readonly<{ startedAt: number; updatedAt: number; revision: number; input: string | null }>
@@ -302,7 +302,7 @@ export class Executions {
     // already dispatched IO can make progress while this observer waits.
     const expired = new AbortController()
     options.signal.addEventListener('abort', () => expired.abort(), {once: true, signal: expired.signal})
-    if (wait) void this.#clock.wait(wait, expired.signal).then(() => expired.abort(), () => {})
+    if (wait) void until(this.#clock, this.#clock.now() + wait, expired.signal).then(() => expired.abort(), () => {})
     try {
       while (wait && !expired.signal.aborted && !execution.outcome && !execution.waitingInput) {
         let running = false, queued = false
