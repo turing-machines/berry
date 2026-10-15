@@ -1,4 +1,4 @@
-import {modelConnection, modelDefaults} from '../../composition/model-defaults.ts'
+import {modelDefaults} from '../../composition/model-defaults.ts'
 import assert from 'node:assert/strict'
 import {readFile, writeFile, mkdir} from 'node:fs/promises'
 import {join} from 'node:path'
@@ -31,7 +31,7 @@ const provider = new OpenRouterComponent({clock: new SystemClock(), environment:
 await provider.start()
 const inventory = provider.describe(), funded = inventory.models.filter(model => model.funding === 'account-quota')
 const declaration = parse(await readFile(new URL('../../assemblies/assistant/machine.yaml', import.meta.url), 'utf8'))
-declaration.permissions = declaration.permissions.map((id: string) => modelConnection(id)).filter((id: string) => !/^(anthropic-|windows-audio\.|alsa-audio\.)/.test(id))
+declaration.permissions = declaration.permissions.filter((id: string) => !/^(anthropic-|windows-audio\.|alsa-audio\.)/.test(id))
 declaration.packages = Object.fromEntries(Object.entries(declaration.packages).filter(([name]) => !/^berry\/(openrouter|anthropic|gemini-live|windows-audio|alsa-audio|agent-builder)$/.test(name)))
 declaration.limits = {calls: 32, steps: 96, concurrency: 2, timeout: live ? 180000 : 90000}
 // Routing classifies only real available recipients. A controlled public agent
@@ -50,7 +50,12 @@ const bytes = await buildAssembly(assemblyFile), installed = await new HostCompo
 const supplied = {managed: true as const, bind: installed.bind.bind(installed), activeProviders: () => [provider],
   permissions: installed.permissions.bind(installed), unavailable: installed.unavailable.bind(installed),
   environment: installed.environment.bind(installed), release: installed.release.bind(installed)}
-const {machine, assembly} = await openAssembly(path!, bytes, supplied, {}, async () => {throw new Error('Direct supplier IO is forbidden')}, installed.code, undefined, installed.files)
+// Only the controlled Cloud receives model traffic; direct supplier IO is forbidden.
+const send: typeof fetch = async (input, init) => {
+  if (new URL(input instanceof Request ? input.url : String(input)).origin !== origin) throw new Error('Direct supplier IO is forbidden')
+  return fetch(input, init)
+}
+const {machine, assembly} = await openAssembly(path!, bytes, supplied, {}, send, installed.code, undefined, installed.files)
 let closing = false
 try {
   assert.ok(assembly.entry, 'The full shipped Assistant must prepare with its three model roles reached through Cloud')
@@ -68,7 +73,13 @@ try {
     if (classifier && (mode === 'start' ? !classifier.outcome : completed && classifier.outcome?.status === 'completed')) {
       const prepared = await readRequest(await machine.value(classifier.args!), {get: ref => machine.value(ref)})
       await writeFile(artifact!, await machine.export())
-      process.send({id, machineId: machine.id, classifier, prepared, outputs, calls, unresolved: machine.unresolvedCalls.length,
+      // Outcomes are retained by reference; the report carries each Tool result's content.
+      const reported = await Promise.all(calls.map(async call => {
+        if (!call.outcome?.value || typeof call.outcome.value !== 'object' || !('$ref' in call.outcome.value)) return call
+        const value = await machine.value(call.outcome.value.$ref as string)
+        return {...call, outcome: {...call.outcome, content: value && typeof value === 'object' && 'content' in value ? value.content : value}}
+      }))
+      process.send({id, machineId: machine.id, classifier, prepared, outputs, calls: reported, unresolved: machine.unresolvedCalls.length,
         installations: machine.installations.map(item => ({root: item.root, available: item.available, package: item.package})), models: funded})
       if (mode === 'start') await new Promise(() => {})
       break
