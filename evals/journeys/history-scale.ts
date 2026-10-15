@@ -60,8 +60,13 @@ export default async function run(session: DesktopSession) {
       {kind: 'execution', id: seeded.long, machineId, generation: info.generation})])
     // The grader owns the latency ceiling; this wait only bounds a stuck view.
     await session.expect(view.getByText(/Controlled answer 500 to/).first()).toBeVisible({timeout: 60000})
-    launches.push({windowMs, homeMs, composerMs, initializedMs, historyReadMs, conversationOpenMs: performance.now() - opening})
-    await view.close()
+    const conversationOpenMs = performance.now() - opening, switching = performance.now()
+    const [other] = await Promise.all([session.app.waitForEvent('window'), session.page.evaluate(target =>
+      (window as unknown as {berry: {open(target: unknown): Promise<unknown>}}).berry.open(target),
+      {kind: 'execution', id: seeded.conversations[1], machineId, generation: info.generation})])
+    await session.expect(other.getByText(/Controlled answer 50 to/).first()).toBeVisible({timeout: 60000})
+    launches.push({windowMs, homeMs, composerMs, initializedMs, historyReadMs, conversationOpenMs, switchOpenMs: performance.now() - switching})
+    await other.close(); await view.close()
     if (index === 0) await session.close()
   }
 

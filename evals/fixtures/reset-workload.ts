@@ -27,8 +27,9 @@ export async function seedResetConversation(machine: Machine): Promise<string> {
 }
 
 // One assistant-shaped turn per input: the step consumes one message, calls a
-// local Tool and answers from its result. No model or IO. Every turn appends
-// the input, both steps and the call's dispatch and completion to History.
+// local Tool and answers from its result before the next message arrives. No
+// model or IO. Every turn appends the input, both steps and the call's
+// dispatch and completion to History.
 // The turn count is execution input: one supplied binding serves every call.
 export async function seedToolConversation(machine: Machine, turns: number, label: string): Promise<string> {
   const lookup: Binding = {id: 'history-workload-lookup', version: '1', tool: {
@@ -59,8 +60,17 @@ export async function seedToolConversation(machine: Machine, turns: number, labe
   }
   machine.supply([lookup, chat])
   const id = await machine.start(chat.id, {turns}, [lookup.id], {calls: turns + 1, steps: turns * 2 + 4, concurrency: 1, deadline: Date.now() + 600000})
-  for (let index = 0; index < turns; index++) await machine.send(id, {id: 'message-' + index, content: `${label} user message ${index}`})
-  assert.deepEqual(await machine.run(id), {status: 'completed', content: {turns}})
+  const answered = () => machine.inspect(id).ports[id]!.records.filter(record => record.direction === 'output').length
+  const running = machine.run(id)
+  // As in a real exchange, each message follows the previous answer.
+  for (let index = 0; index < turns; index++) {
+    await machine.send(id, {id: 'message-' + index, content: `${label} user message ${index}`})
+    while (answered() <= index && !machine.inspect(id).outcome) await new Promise<void>(resolve => {
+      const stop = machine.watch(() => {stop(); resolve()})
+      if (answered() > index || machine.inspect(id).outcome) {stop(); resolve()}
+    })
+  }
+  assert.deepEqual(await running, {status: 'completed', content: {turns}})
   const records = machine.inspect(id).ports[id]!.records
   assert.equal(records.filter(record => record.direction === 'output').length, turns)
   return id
