@@ -1,6 +1,6 @@
 import { developmentAccess } from './development.ts'
 import { isObject, mergeConfiguration } from '../utils/object.ts'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { parseYaml } from '../utils/yaml.ts'
 import { address, immutable, type Json } from '../machine/memory/value.ts'
@@ -262,7 +262,18 @@ export async function openAssembly(path: string | Store, source: Uint8Array | As
     const providers = new Set<ModelProvider>(), suppliedResources = new Set<ModelOperationResource>()
     let bound: Assembly | undefined, preparing = true, changed = Promise.withResolvers<void>()
     let development: Development | undefined
+    // Captured Development Targets are restored before a preparation that
+    // names them binds; otherwise it would bind the current Development Tools.
+    const retained = Promise.withResolvers<void>()
+    const settled = async (promise: Promise<unknown>, signal?: AbortSignal) => {
+      signal?.throwIfAborted()
+      const cancelled = Promise.withResolvers<never>(), abort = () => cancelled.reject(signal!.reason)
+      signal?.addEventListener('abort', abort, {once: true})
+      try {await Promise.race([promise, cancelled.promise]); signal?.throwIfAborted()}
+      finally {signal?.removeEventListener('abort', abort)}
+    }
     const loading: CompositionLoader = async (...args) => {
+      if (args[4]?.some(target => developmentNames.includes(target.id))) await settled(retained.promise, args[7])
       for (;;) {
         args[7]?.throwIfAborted()
         const next = changed.promise, current = bound
@@ -277,11 +288,7 @@ export async function openAssembly(path: string | Store, source: Uint8Array | As
             args[4], args[5], args[6], args[7])
         } catch (error) {
           if (!preparing || args[4] === undefined || !(error instanceof UnavailableResource || error instanceof UnavailableBinding)) throw error
-          const signal = args[7], cancelled = Promise.withResolvers<never>()
-          const abort = () => cancelled.reject(signal!.reason)
-          signal?.throwIfAborted(); signal?.addEventListener('abort', abort, {once: true})
-          try {await Promise.race([next, cancelled.promise]); signal?.throwIfAborted()}
-          finally {signal?.removeEventListener('abort', abort)}
+          await settled(next, args[7])
         }
       }
     }
@@ -331,19 +338,21 @@ export async function openAssembly(path: string | Store, source: Uint8Array | As
     }
     let suppliedBindings: readonly Binding[]
     try {
-      suppliedBindings = 'bind' in installed ? await installed.bind(machine, data.permissions, configured, configurationOf(content), publish,
-        managed ? update : undefined) : installed
-    } finally {preparing = false; changed.resolve()}
-    await publish()
-    lifecycle.emit('info', 'assembly.resources', {machineId: machine.id, outcome: 'completed', durationMs: lifecycle.elapsed(resourcesStarted), count: suppliedBindings.length})
-    ceiling = 'bind' in installed ? await installed.permissions?.(machine) ?? data.permissions : data.permissions
-    if ('bind' in installed) installed.observeModels?.(machine, catalog)
-    const permissions = ceiling.filter(id => !developmentNames.includes(id))
-    development = data.capabilities.some(id => developmentNames.includes(id))
-      ? new Development(developmentAccess(machine), permissions, data.limits, new SystemClock(), permissions, files) : undefined
-    const retainedStarted = lifecycle.time()
-    if (development) await development.retain(machine)
-    lifecycle.emit('info', 'assembly.retained', {machineId: machine.id, outcome: 'completed', durationMs: lifecycle.elapsed(retainedStarted), count: machine.installations.length})
+      try {
+        suppliedBindings = 'bind' in installed ? await installed.bind(machine, data.permissions, configured, configurationOf(content), publish,
+          managed ? update : undefined) : installed
+      } finally {preparing = false; changed.resolve()}
+      await publish()
+      lifecycle.emit('info', 'assembly.resources', {machineId: machine.id, outcome: 'completed', durationMs: lifecycle.elapsed(resourcesStarted), count: suppliedBindings.length})
+      ceiling = 'bind' in installed ? await installed.permissions?.(machine) ?? data.permissions : data.permissions
+      if ('bind' in installed) installed.observeModels?.(machine, catalog)
+      const permissions = ceiling.filter(id => !developmentNames.includes(id))
+      development = data.capabilities.some(id => developmentNames.includes(id))
+        ? new Development(developmentAccess(machine), permissions, data.limits, new SystemClock(), permissions, files) : undefined
+      const retainedStarted = lifecycle.time()
+      if (development) await development.retain(machine)
+      lifecycle.emit('info', 'assembly.retained', {machineId: machine.id, outcome: 'completed', durationMs: lifecycle.elapsed(retainedStarted), count: machine.installations.length})
+    } finally {retained.resolve()}
     update(suppliedBindings)
     lifecycle.emit('info', 'assembly.bound', {machineId: machine.id, outcome: 'completed', durationMs: lifecycle.elapsed(started)})
     return assembly.bindings
@@ -405,6 +414,11 @@ export async function openAssembly(path: string | Store, source: Uint8Array | As
   if (!managed) {
     const candidate = await open(new MemoryStore())
     try {await release(candidate)} finally {await candidate.close()}
+  } else if ('bind' in installed && typeof path === 'string' && !existsSync(path)) {
+    // A new machine can only initialize from the distributed declaration:
+    // refuse an unavailable host capability before creating its storage.
+    const {data: initial} = distributed()
+    installed.validate?.(initial.capabilities, initial.entry === null || applicationEntry(initial) ? undefined : initial.entry)
   }
   const machine = await open(path, true)
   try {
