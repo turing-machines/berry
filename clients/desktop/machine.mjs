@@ -124,9 +124,9 @@ export class DesktopMachine {
           this.#change('Running')
           return { url: saved.url, token: saved.token, sameHost: true }
         }
-      } catch { /* Check the recorded owner before considering a new writer. */ }
-      try { process.kill(saved.pid, 0); throw new Error('The local machine owner is alive but not responding') }
-      catch (error) { if (error.code !== 'ESRCH') throw error }
+      } catch { /* An unanswered endpoint is stale evidence, not an owner. */ }
+      // A recorded PID is reused after a reboot or crash. History's own writer
+      // guard, released only by its process's exit, excludes a live owner.
       // Windows can confirm OS exit just before Node delivers the child's exit
       // event. Join that exact child before admitting the next history writer.
       if (this.#child?.pid === saved.pid) {

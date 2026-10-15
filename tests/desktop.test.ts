@@ -275,6 +275,32 @@ test('background backend preparation preserves a readable desktop connection', a
   assert.deepEqual(await machine.ensure(), connection)
 })
 
+test('a stale endpoint whose recorded PID now belongs to another process does not block startup', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-desktop-stale-'))
+  const runtime = join(directory, 'runtime'), profile = join(directory, 'profile')
+  const bin = join(runtime, 'node', ...(process.platform === 'win32' ? [] : ['bin']))
+  mkdirSync(join(runtime, 'host/composition'), {recursive: true})
+  mkdirSync(join(bin, '..'), {recursive: true})
+  mkdirSync(profile)
+  symlinkSync(join(process.execPath, '..'), bin, process.platform === 'win32' ? 'junction' : 'dir')
+  writeFileSync(join(runtime, 'host/composition/desktop-host.ts'), `
+    process.on('message', message => {
+      if (message.type === 'stop') return process.disconnect()
+      if (message.type === 'boot') process.send({type:'ready',connection:{url:'http://127.0.0.1:1',token:'x'.repeat(32),machineId:'fresh',pid:process.pid}})
+    })
+  `)
+  // After a reboot the old runtime is gone and its PID may name any live process.
+  const unused = createServer()
+  await new Promise<void>(resolve => unused.listen(0, '127.0.0.1', resolve))
+  const port = (unused.address() as {port: number}).port
+  await new Promise<void>(resolve => unused.close(() => resolve()))
+  writeFileSync(join(profile, 'connection.json'), JSON.stringify({url: `http://127.0.0.1:${port}`, token: 'x'.repeat(32), machineId: 'original', pid: process.pid}))
+  const {DesktopMachine} = await import(new URL('../clients/desktop/machine.mjs', import.meta.url).href)
+  const machine = new DesktopMachine({directory: profile, runtime, origin: 'http://127.0.0.1:1', environment: {}, credentials: async () => ({})})
+  t.after(async () => {await machine.stop(); rmSync(directory, {recursive: true, force: true})})
+  assert.equal(machine.owns(await machine.ensure(), 'fresh'), true)
+})
+
 test('the desktop backend starts before its browser endpoint exists and boots only once it does', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-desktop-early-'))
   const runtime = join(directory, 'runtime'), profile = join(directory, 'profile'), started = join(directory, 'started')
