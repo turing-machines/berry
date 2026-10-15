@@ -1,37 +1,46 @@
 {
-  "description": "Publication-bound input authority, explicit selectable controls and truthful delivery outcomes across retained native/generated interfaces.",
+  "description": "Generated UI and permissions: catalog actions, drafts, interaction, authority and permission cards.",
   "tests": [
+    "tests/a2ui.test.ts",
+    "tests/ag-ui.test.ts",
+    "tests/agent-permissions.test.ts",
+    "tests/agent-permissions-live.test.ts",
+    "tests/assistant-permissions.test.ts",
+    "tests/callable-presentation.test.ts",
+    "tests/conversation-access.test.ts",
     "tests/gen-ui-continuation.test.ts",
+    "tests/input-presentation.test.ts",
+    "tests/instance-ui.test.ts",
+    "tests/mcp-app.test.ts",
+    "tests/permission-inspection.test.ts",
+    "tests/ui-authority.test.ts",
+    "tests/ui-catalog.test.ts",
+    "tests/ui-catalog-actions.test.ts",
+    "tests/ui-catalog-retention.test.ts",
+    "tests/ui-direct.test.ts",
+    "tests/ui-drafts.test.ts",
+    "tests/ui-duplex.test.ts",
+    "tests/ui-files.test.ts",
+    "tests/ui-forward.test.ts",
     "tests/ui-input.test.ts",
     "tests/ui-interaction.test.ts",
-    "tests/ui-direct.test.ts",
-    "tests/ui-duplex.test.ts",
-    "tests/ui-authority.test.ts",
-    "tests/ui-response.test.ts",
+    "tests/ui-lifetime.test.ts",
     "tests/ui-outbox.test.ts",
-    "tests/ui-drafts.test.ts",
-    "tests/ag-ui.test.ts",
-    "tests/a2ui.test.ts",
-    "tests/mcp-app.test.ts",
-    "tests/instance-input.test.ts",
-    "tests/agent-permissions-live.test.ts",
-    "tests/agent-source-update.test.ts",
-    "tests/ui-catalog-retention.test.ts",
-    "tests/agent-schedules.test.ts",
-    "tests/input-presentation.test.ts"
+    "tests/ui-renderers.test.ts",
+    "tests/ui-response.test.ts"
   ],
   "cases": [
+    {
+      "scenario": "evals/scenarios/agent-permissions.ts"
+    },
     {
       "scenario": "evals/scenarios/gen-ui-actions.ts"
     },
     {
-      "scenario": "evals/scenarios/conversation-feed.ts"
+      "scenario": "evals/scenarios/gen-ui-work.ts"
     },
     {
-      "scenario": "evals/scenarios/client-ux.ts"
-    },
-    {
-      "scenario": "evals/scenarios/acp-conversation.ts"
+      "scenario": "evals/scenarios/streaming-ui.ts"
     }
   ]
 }

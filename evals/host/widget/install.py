@@ -1,8 +1,8 @@
 """Install a verified widget and the fixed, elevated sensor task's collector."""
 from pathlib import Path
-import base64,hashlib,json,subprocess,time,shutil,argparse,sys
+import base64,hashlib,json,subprocess,time,shutil,argparse,sys,tempfile
 source=Path(__file__).resolve().parent;repo=source.parents[2]
-parser=argparse.ArgumentParser();parser.add_argument('--output-dir',default=str(repo/'artifacts/temperature-widget-2026-10-10'))
+parser=argparse.ArgumentParser();parser.add_argument('--output-dir',default=str(Path(tempfile.gettempdir())/'berry-temperature-widget'))
 parser.add_argument('--collector-receipt',help='Reuse an unchanged collector qualification from an earlier widget delivery')
 options=parser.parse_args();out=Path(options.output_dir).resolve()
 build=json.loads((out/'build.json').read_text())

@@ -1,6 +1,4 @@
 import {LocalComputerResource} from '../components/computer/resource.ts'
-import {OpenRouterComponent} from '../components/openrouter/component.ts'
-import {AnthropicComponent} from '../components/anthropic/component.ts'
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
@@ -12,13 +10,9 @@ import { Workspace } from '../adapters/workspace/workspace.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import type { Json } from '../machine/memory/value.ts'
-import {targetOf, type Binding} from '../machine/control/step.ts'
-import {contentToolName} from '../native/content.ts'
+import {type Binding} from '../machine/control/step.ts'
 import { setup } from './helpers.ts'
 import {realpathSync} from 'node:fs'
-import { models } from '../composition/models.ts'
-import { composeRoutines } from '../composition/native.ts'
-import { parseRoutine } from '../native/parse.ts'
 import {Process} from '../components/computer/process.ts'
 
 type Observation = { session_id: string; stdout: string; stderr: string; cursor: number; more: boolean;
@@ -189,56 +183,6 @@ test('invalid cursors and conflicting operations reject input before effects', a
   }
   await f.drain(await f.observe(first.session_id, { chars: 'accepted', end: true }), page => page.state === 'exited')
   assert.equal(await readFile(join(f.root, 'observed.txt'), 'utf8'), 'accepted')
-})
-
-test('repeated schema refusals reach MiniMax context and only corrected stdin can dispatch', async t => {
-  const f = await fixture(t)
-  const started = await f.start(`let value='';process.stdin.on('data',data=>value+=data);
-    process.stdin.on('end',()=>require('node:fs').writeFileSync('accepted.txt',value));`)
-  const stdin = f.tools.find(tool => tool.definition.name === "computer.write_stdin")!
-  let requests = 0
-  const send: typeof fetch = async (_url, init) => {
-    const body = JSON.parse(String(init!.body))
-    assert.equal(body.model, 'minimax/minimax-m3')
-    const name = contentToolName(targetOf(binding))
-    const schema = body.tools.find((item: any) => item.function.name === name).function.parameters
-    assert.deepEqual(schema.properties.yield_time_ms, stdin.definition.input!.properties!.yield_time_ms)
-    const refusals = body.messages.filter((message: any) => message.role === 'tool'
-      && message.content.includes('rejected before dispatch'))
-    assert.equal(refusals.length, Math.min(requests, 2), 'Earlier refusals remain in later provider requests')
-    for (const [index, message] of refusals.entries()) {
-      assert.equal(message.tool_call_id, 'provider-' + index)
-      assert.match(message.content, /yield_time_ms: expected >= 0/)
-      assert.match(message.content, /not the process lifetime/)
-      assert.ok(message.content.includes('received ' + [-1, -2][index]))
-    }
-    const index = requests++
-    const message = index < 3 ? {role:'assistant', content:null, tool_calls:[{id:'provider-' + index, type:'function',
-      function:{name, arguments:JSON.stringify({session_id:started.session_id,
-        chars:index < 2 ? 'must not write' : 'accepted', end:true, yield_time_ms:[-1,-2,0][index]})}}]}
-      : {role:'assistant', content:'done'}
-    return Response.json({choices:[{finish_reason:index < 3 ? 'tool_calls' : 'stop', message}]})
-  }
-  const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {openrouter:'fixture-key'}, send, ['openrouter-minimax-m3'])
-  const binding: Binding = {id:"computer.write_stdin", version:f.processes.version, tool:stdin}
-  const [routine] = composeRoutines([parseRoutine(`---
-name: witness
-description: Correct arguments after a refusal
-model: {select: {operation: generation, interaction: request}}
-tools: [computer.write_stdin]
----
-Write once to the supplied process.
-`)], catalog, [binding], [...catalog.bindings.map(binding => binding.id), binding.id]).routines
-  const {control} = await setup([...catalog.bindings, binding, routine!.binding])
-  t.after(() => control.close())
-  const id = await control.start('witness', 'Run the check', routine!.permissions, {calls:20,steps:20,concurrency:1,deadline:10000})
-  assert.equal((await control.run(id)).status, 'completed')
-  const writes = control.view(id).calls.filter(call => call.target?.definition.name === "computer.write_stdin")
-  assert.deepEqual(writes.map(call => call.dispatched), [false,false,true])
-  assert.deepEqual(writes.map(call => call.outcome?.status), ['failed','failed','completed'])
-  await f.drain(await f.observe(started.session_id), page => page.state === 'exited')
-  assert.equal(await readFile(join(f.root, 'accepted.txt'), 'utf8'), 'accepted')
-  assert.equal(requests, 4)
 })
 
 test('session timeout, output overflow and host capacity have finite observable outcomes', async t => {

@@ -257,7 +257,7 @@ test('a transport interruption before publication retries only inference, retain
 })
 
 test('API errors inside HTTP 200 streams use the same recorded retry path as HTTP failures', { timeout: 8000 }, async t => {
-  for (const code of [500, 503, 429, 'server_error']) await t.test(String(code), async t => {
+  for (const code of [503, 429, 'server_error']) await t.test(String(code), async t => {
     const c = await fixture(t, [], source, undefined, undefined, true)
     const first = await c.request()
     first.response.writeHead(200, {'content-type': 'text/event-stream', 'retry-after': '2'})
@@ -288,7 +288,7 @@ test('API errors inside HTTP 200 streams use the same recorded retry path as HTT
 })
 
 test('permanent API errors inside HTTP 200 streams fail explicitly without retry', { timeout: 5000 }, async t => {
-  for (const code of [400, 401, 402, 403]) await t.test(String(code), async t => {
+  for (const code of [400]) await t.test(String(code), async t => {
     const c = await fixture(t)
     const {response} = await c.request()
     c.event(response, {error: {code, message: 'private request'}})

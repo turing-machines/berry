@@ -224,12 +224,6 @@ test('stdio list_changed invalidates exact contracts; crash restoration never re
   assert.equal((await f.services.list() as any[])[0]!.restarts, 1)
 })
 
-test('the removed generic list/describe/call protocol is unavailable', async t => {
-  const f = await httpMCP(t)
-  for (const action of ['list', 'describe', 'call']) await assert.rejects(f.mcp.tool.execute({action, server: 'remote'}, {id: action, signal: t.signal}), /expected one of/)
-  assert.equal(f.observed.effects, 0)
-})
-
 test('catalog refresh has identical semantics through management and Tool; stdio replacement is explicit', async t => {
   const f = await stdioMCP(t)
   await f.start()

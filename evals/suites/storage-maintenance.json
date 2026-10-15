@@ -1,5 +1,0 @@
-{
-  "description": "Storage lifecycle: exact cache leases, lossless crash archival and actual closed desktop trial cleanup. No inference or user installation.",
-  "tests": ["tests/evaluation-storage.test.ts", "tests/evaluation-cache.test.ts", "tests/evaluation-suite.test.ts", "tests/evaluation-harness.test.ts"],
-  "cases": [{"scenario": "evals/scenarios/storage-maintenance.ts"}]
-}

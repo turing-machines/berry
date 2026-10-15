@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import {spawnSync, type SpawnSyncReturns} from 'node:child_process'
 import {mkdir, writeFile} from 'node:fs/promises'
-import {dirname, resolve} from 'node:path'
+import {dirname, join, resolve} from 'node:path'
+import {tmpdir} from 'node:os'
 import {performance} from 'node:perf_hooks'
 import {fingerprint} from '../../scripts/build-cache.ts'
 
 // Run in a prepared task checkout through npm run workload. Only preparation
 // runs here: this comparison never skips or caches a selected behavioral test.
-const directory = resolve(process.argv[2] ?? 'artifacts/check-preparation-' + Date.now())
+const directory = resolve(process.argv[2] ?? join(tmpdir(), 'berry-check-preparation-' + Date.now()))
 await mkdir(dirname(directory), {recursive: true})
 await mkdir(directory, {recursive: false})
 const npm = process.env.npm_execpath

@@ -275,20 +275,3 @@ for (const selection of connections) {
     assert.equal(attempts, 3)
   })
 }
-
-test('OpenAI SDK transport retains OpenRouter image parts and provider extensions', async () => {
-  const content = [{ type: 'text', text: 'Describe this.' },
-    { type: 'image_url', image_url: { url: 'data:image/png;base64,fixture', detail: 'high' } }]
-  const selected = models(source, { openrouter: 'fixture-key' }, async (url, init) => {
-    const body = await new Request(url, init).json()
-    assert.deepEqual(body.messages[1].content, content)
-    assert.deepEqual(body.provider, { require_parameters: true, allow_fallbacks: true, sort: 'latency', preferred_max_latency: {p90: 10} })
-    return Response.json({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'received' } }] })
-  }).resolve(connections[1]!, { operation: 'generation' as const, tools: false, structured_output: false })
-  // This isolates wire transport; native media input construction remains a later slice.
-  const prepared = selected.generation.prepare(input, selected.settings) as { body: { messages: unknown[] } }
-  const request = { ...prepared, body: { ...prepared.body, messages: [
-    { role: 'system', content: 'Answer.' }, { role: 'user', content },
-  ] } }
-  assert.equal((await selected.generation.execute(request, { id: 'image-wire', signal: new AbortController().signal })).isError, false)
-})

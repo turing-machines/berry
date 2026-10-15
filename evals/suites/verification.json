@@ -1,15 +1,32 @@
 {
-  "description": "Scoped verification commands, exact build-output reuse, explicit full regression and retained qualification recovery. Contract-only harness acceptance; no desktop build, user installation or live model calls.",
+  "description": "Repository tooling: test runner, check reuse, evaluation harness, nightly runner and qualification lifecycle.",
   "tests": [
+    "tests/acp-bridge-release.test.ts",
     "tests/build-cache.test.ts",
-    "tests/check-inputs.test.ts",
-    "tests/client-boundaries.test.ts",
-    "tests/test-selection.test.ts",
-    "tests/test-diagnostics.test.ts",
+    "tests/desktop-assembly.test.ts",
+    "tests/desktop-eval.test.ts",
+    "tests/development-time.test.ts",
+    "tests/evaluation-bootstrap.test.ts",
+    "tests/evaluation-cache.test.ts",
+    "tests/evaluation-coverage.test.ts",
+    "tests/evaluation-harness.test.ts",
+    "tests/evaluation-isolation.test.ts",
+    "tests/evaluation-nightly.test.ts",
     "tests/evaluation-qualification.test.ts",
-    "tests/evaluation-suite.test.ts"
+    "tests/evaluation-ssh.test.ts",
+    "tests/evaluation-storage.test.ts",
+    "tests/evaluation-suite.test.ts",
+    "tests/terminal-bench.test.ts",
+    "tests/test-diagnostics.test.ts",
+    "tests/test-runner.test.ts",
+    "tests/test-selection.test.ts",
+    "tests/typecheck-incremental.test.ts",
+    "tests/ui-catalog-build.test.ts",
+    "tests/workload-host.test.ts"
   ],
   "cases": [
-    {"scenario": "evals/fixtures/lifecycle.ts"}
+    {
+      "scenario": "evals/fixtures/lifecycle.ts"
+    }
   ]
 }

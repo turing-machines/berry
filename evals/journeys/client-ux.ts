@@ -361,6 +361,11 @@ export default async function run(session: DesktopSession) {
       await frame.getByLabel('Note', {exact: true}).fill('Saved inline')
       await frame.getByRole('button', {name: 'Save note', exact: true}).click()
       await expect(frame.locator('#status')).toContainText('Saved inline')
+      // Messages from an unrelated window cannot resize this publication.
+      const form = page.locator('iframe[title="Conversation form"]'), height = (await form.boundingBox())!.height
+      await form.evaluate(node => {window.dispatchEvent(new MessageEvent('message', {source: window,
+        origin: new URL((node as HTMLIFrameElement).src).origin, data: {protocol: 'berry.ui.resize/1', height: 900}}))})
+      assert.equal((await form.boundingBox())!.height, height)
       await session.evidence.save('inline.png', await page.screenshot(), 'image/png')
       await page.reload()
       await expect(page.getByRole('button', {name: 'Open interface: Conversation form', exact: true})).toBeVisible()

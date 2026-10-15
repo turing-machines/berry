@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import type {DesktopSession} from '../windows/session.ts'
 import {allAgents} from '../../tests/fixtures/client-navigation.ts'
-import {inspectConversationFeed} from './conversation-feed.ts'
 import {inspectCodeExpansion} from './code-expansion.ts'
 import {activityCommand} from '../../tests/fixtures/activity-presentation.ts'
 import {presentationCode, presentationAfter} from '../../tests/fixtures/consumer-presentation.ts'
@@ -272,7 +271,6 @@ export default async function run(session: DesktopSession) {
   await session.evidence.save('after.png', await page.screenshot(), 'image/png')
   await reload()
   await open()
-  await session.evidence.json('conversation-feed', await inspectConversationFeed(page, await session.historyRecords(instance.id)))
   const latest=page.getByRole('button',{name:'Latest messages',exact:true})
   if(await latest.count())await latest.click()
   await page.getByRole('button', {name: 'Continue here', exact: true}).click()

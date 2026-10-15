@@ -3,7 +3,7 @@ from pathlib import Path
 import hashlib,json,subprocess,sys,base64,time,os,tempfile,argparse
 source=Path(__file__).resolve().parent
 repo=source.parents[2]
-parser=argparse.ArgumentParser();parser.add_argument('--output-dir',default=str(repo/'artifacts/temperature-widget-2026-10-10'));parser.add_argument('--guard')
+parser=argparse.ArgumentParser();parser.add_argument('--output-dir',default=str(Path(tempfile.gettempdir())/'berry-temperature-widget'));parser.add_argument('--guard')
 options=parser.parse_args();out=Path(options.output_dir).resolve()
 out.mkdir(parents=True,exist_ok=True)
 cfg=json.loads((Path.home()/'.config/berry/workloads.json').read_text())

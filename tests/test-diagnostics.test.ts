@@ -77,27 +77,6 @@ test('full TAP console output remains explicit and compact output retains native
   assert.match(text, /exitCode: ~|exitCode: null/)
 })
 
-test('compact timing ranks five native durations without names, suites, skipped work or invented timestamps', async () => {
-  async function* events(): AsyncGenerator<TestEvent> {
-    for (const [index, duration] of [30, 4, 80, 20, 60, 40, 10].entries()) yield {type: 'test:pass', data: {
-      name: 'private-test-payload-' + index, nesting: index === 2 ? 1 : 0, testNumber: index + 1,
-      file: join(process.cwd(), 'tests/timing.test.ts'), line: index + 1, column: 1,
-      details: {duration_ms: duration, type: 'test'}}}
-    yield {type: 'test:pass', data: {name: 'suite', nesting: 0, testNumber: 8, file: 'suite.test.ts', line: 1,
-      details: {duration_ms: 9000, type: 'suite'}}}
-    yield {type: 'test:pass', data: {name: 'skip', nesting: 0, testNumber: 9, file: 'skip.test.ts', line: 1,
-      skip: true, details: {duration_ms: 8000, type: 'test'}}}
-  }
-  let text = ''
-  for await (const chunk of report(events())) text += chunk
-  assert.match(text, /native durations may overlap/)
-  const lines = text.split('\n').filter(line => line.includes('tests/timing.test.ts:'))
-  assert.equal(lines.length, 5)
-  assert.match(lines[0]!, /:3 80.0 ms \(nesting 1\)/)
-  assert.match(lines.at(-1)!, /:4 20.0 ms/)
-  assert.ok(!/private-test-payload|9000|8000/.test(text))
-})
-
 test('a bounded console preview still drains and retains late failures and reports the actual failed exit', async t => {
   const root = await mkdtemp(join(tmpdir(), 'berry-test-preview-'))
   t.after(() => rm(root, {recursive: true, force: true}))

@@ -1,6 +1,4 @@
 import {storageDirectory} from './fixtures/storage-directory.ts'
-import {OpenRouterComponent} from '../components/openrouter/component.ts'
-import {AnthropicComponent} from '../components/anthropic/component.ts'
 import {buildFixture} from './fixtures/build.ts'
 import {callTool} from './fixtures/tool-call.ts'
 import { developmentAccess } from '../composition/development.ts'
@@ -14,7 +12,6 @@ import { SystemClock } from '../adapters/clock/system.ts'
 import { compose } from '../composition/compose.ts'
 import { buildAssembly, openAssembly, checkAssembly } from '../composition/assembly.ts'
 import {buildFile} from '../composition/build.ts'
-import { models } from '../composition/models.ts'
 import {ModelCatalog} from '../machine/models/catalog.ts'
 import { exportBundle, importBundle } from '../machine/memory/bundle.ts'
 import { address, type Json } from '../machine/memory/value.ts'
@@ -31,7 +28,6 @@ const catalog = new ModelCatalog([])
 const options = { load: compositionLoader(catalog, [], javascript) }
 const budget = () => ({ calls: 24, steps: 30, concurrency: 4, deadline: Date.now() + 20000 })
 const noNetwork: typeof fetch = async () => { throw new Error('Unexpected network') }
-const png = 'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKElEQVR4nO3NsQ0AAAzCMP5/un0CNkuZ41wybXsHAAAAAAAAAAAAxR4yw/wuPL6QkAAAAABJRU5ErkJggg=='
 function code(name: string, body: string, tools = ['read_resource']): Source {
   return { path: `${name}.md`, content: `---\n${stringify({ name, description: 'Packaged resource witness', language: 'javascript', input: { type: 'object' }, output: { type: 'object' }, tools })}---\n${body}` }
 }
@@ -186,35 +182,4 @@ test('development builds, installs and runs packaged data through the public too
   assert.deepEqual(inspected.resources, [{uri: 'file:///table.json', mimeType: 'application/json', text: '[{"amount":19}]'}])
   const started = await execute("machine.package.start", { root: installed.root!, entry: 'resource_report' })
   assert.deepEqual(await machine.run(started.executionId as string), { status: 'completed', content: { items: 1, total: 19 } })
-})
-
-test('a prompt entry reads packaged image bytes as a Tool result through both provider SDKs', async t => {
-  const f = storageDirectory(t, 'berry-resources-')
-  for (const provider of ['openrouter', 'anthropic']) {
-    const requests: any[] = [], connection = provider === 'openrouter' ? 'openrouter-haiku' : 'anthropic-haiku'
-    const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], { openrouter: 'fixture', anthropic: 'fixture' }, async (_, init) => {
-      requests.push(JSON.parse(String(init!.body)))
-      return Response.json(provider === 'openrouter'
-        ? { choices: [{ finish_reason: requests.length === 1 ? 'tool_calls' : 'stop', message: requests.length === 1
-          ? { role: 'assistant', content: null, tool_calls: [{ id: 'image', type: 'function', function: { name: 'read_resource', arguments: '{"uri":"file:///image.png"}' } }] }
-          : { role: 'assistant', content: 'Observed' } }] }
-        : requests.length === 1 ? { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'image', name: 'read_resource', input: { uri: 'file:///image.png' } }] }
-          : { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Observed' }] })
-    }, [connection])
-    const source = { path: 'vision.md', content: '---\nname: vision\ndescription: Read a packaged image\nmodel: {select: {operation: generation, input_modalities: [image]}}\ntools: [read_resource]\n---\nRead file:///image.png and describe it.' }
-    const machine = await compose(join(f.path, provider + '.sqlite'), catalog.bindings, 4, { load: compositionLoader(catalog, [connection]) })
-    f.own(machine)
-    const root = await machine.prepare(buildComposition([source], 'vision', [], [], [], [{ uri: 'file:///image.png', mimeType: 'image/png', blob: png }]), [connection])
-    const id = await machine.invoke(root, 'vision', 'Describe the packaged image.', budget())
-    assert.deepEqual(await machine.run(id), { status: 'completed', content: 'Observed' })
-    assert.equal(requests.length, 2)
-    const message = requests[1].messages.at(-2)
-    if (provider === 'openrouter') {
-      assert.equal(message.tool_call_id, 'image')
-      assert.deepEqual(message.content, [{ type: 'image_url', image_url: { url: `data:image/png;base64,${png}` } }])
-    } else {
-      assert.equal(message.content[0].tool_use_id, 'image')
-      assert.deepEqual(message.content[0].content, [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: png } }])
-    }
-  }
 })

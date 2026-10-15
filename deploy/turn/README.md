@@ -256,9 +256,7 @@ and resulting client correction are recorded in the
 The 2026-10-07 retained web-client trials passed: `berry-eval-7eLPez` (UDP),
 `berry-eval-i2jeR2` (TCP), `berry-eval-Cl233E` (browser TLS with explicitly selected
 native TCP), and `berry-eval-fosJbh` (wrong browser issuer after a valid native
-offer). Each lives under `artifacts/e/<trial>/trials/001` with its own source,
-report and sealed evidence. Earlier unsuccessful and insufficient trials remain
-retained; the current negative grader has the additional native-offer prerequisite.
+offer). The current negative grader has the additional native-offer prerequisite.
 
 The final gathering implementation also passed WAN UDP (`berry-eval-3TZNNX`),
 trial-owned local relay loss (`berry-eval-RH0dh3`) and the isolated packaged
@@ -312,16 +310,6 @@ implementation identity and runtime digest verification. It stages only into a
 private distribution tree and refuses malformed selections or shared destinations.
 The user's installed application has not been switched to these bytes.
 
-The local handoff archive is
-`artifacts/webrtc-native/native-tls-candidates-2026-10-07.tar.gz`, SHA-256
-`6393d7647f8a2bb91a1c13ec0d7d43932a9b7da2414e07a9a1a20eee44cd4759`
-(18,448,737 bytes). Its manifest verifies 45 entries: both binaries and matching
-receipts, recipes, licenses, reviewed public CA data, dependency/SDK/compiler
-inventories and qualification reports, including the original failing controls.
-It contains no issuer or account credentials and performs no activation. It is
-not a complete offline source/toolchain cache; the prepared trees and original
-downloads remain at the paths recorded in the build guide and receipts.
-
 Windows passed native public TLS and trust refusals, packaged TLS/UDP/TCP media,
 and local/TLS waveform playout. Its isolated distribution manifest is
 `1f24d2e0e415095738a9747dec3cb6adc818c5fef407d1add2ec4b63e86892b6`.
@@ -342,7 +330,7 @@ The 2026-10-07 shared-checkout `npm run check` passed TypeScript and the 436-fil
 architecture check, but its test phase retained 1,526 passes, five skips and two
 process-exit failures in CLI/composition tests. Their cause remains unestablished;
 the attempted sequential rerun did not start while another checkout's suite was
-running. See `artifacts/webrtc-native/windows-2026-10-07/check-final-1.log`.
+running.
 This is not a green complete-distribution check or an artifact admission.
 
 The remaining integration order below applies to deployments selecting the
@@ -394,72 +382,6 @@ Continue independent relay and client acceptance without requesting that setup
 again. The existing finite company reserve still covers unresolved liabilities;
 the deferral does not authorize releasing holds or automatic replenishment.
 
-The Cloud runner provides `node scripts/test.ts --gemini-call-desktop` and the
-separate `--gemini-call-desktop-duration`. Both use isolated PostgreSQL, actual
-account registration/verification and a controlled upstream, with one admitted
-model use and relay issuance. Duration mode admits thirty minutes and requires
-its explicit `desktop.duration` marker. Supply the reviewed private relay input
-file through `BERRY_CLOUD_GEMINI_CALL_INPUT` and the existing protected issuer
-through `BERRY_CLOUD_TURN_ISSUER`. Provider API keys are unnecessary. The runner
-returns paths to a readiness document and separate private observer credential
-files; retain these within the job's private directory.
-
-The CI launcher acquires the exclusive Windows desktop lease before starting
-the fixture, reads its credentials privately into the evaluator's
-`BERRY_CLOUD_ENROLLMENT_KEY` and `BERRY_CLOUD_ACCEPTANCE_PASSWORD`, and invokes
-the corresponding scenario through `runExperiment` with its prepared runtime.
-For manual operation with an already ready fixture and no parent-held desktop
-lease, the equivalent CLI entries acquire their own lease:
-
-```sh
-node scripts/eval.ts run evals/scenarios/cloud-call-windows.ts \
-  --input /private/ready.json --desktop /built/win-unpacked \
-  --windows-node /qualified/node.exe
-node scripts/eval.ts run evals/scenarios/cloud-call-duration-windows.ts \
-  --input /private/ready.json --desktop /built/win-unpacked \
-  --windows-node /qualified/node.exe
-```
-
-Use a distinct fixture and private profile for each invocation, never both
-commands against the same single-use account. The ordinary evaluator also owns
-a Windows lease; a launcher reserving it before fixture creation passes its
-prepared runtime through the existing `runExperiment` API rather than acquiring
-the same lease twice. Do not start an expiring fixture while waiting behind an
-unrelated desktop job. Observer credentials are excluded from the application
-environment. Signup, model selection, exact agent access review, initial Home
-opening, Start and Connect audio occur through the shipped client.
-
-Preserve the source snapshot, distribution manifest, sealed evidence, original
-assessment, worker exit receipt, final Cloud accounting and private SQL dump.
-Keep the fixture alive until collection completes, then stop only its own
-process with SIGTERM and join shutdown. A lost report is not a failed TURN
-diagnosis; offline reassessment cannot dispatch media or replace original facts.
-The Cloud test supervisor records this explicit SIGTERM as exit 1. Preserve that
-status alongside the fixture's `closed.json`, zero active owners and private SQL
-dump; neither a supervisor exit code nor a call result alone proves cleanup.
-The test window is labeled `Berry — automated call test`. Closing it interrupts
-the witness. The evaluator keeps the original Electron child handle after an
-external close; `desktop-close-windows` exercises this cleanup independently of
-media. The call journey saves its final panel and network/event observations
-before screenshot capture and reload. Missing observations remain explicit gaps.
-The journey additionally retains `desktop/rtc-diagnostics`: synchronous peer,
-ICE and DTLS states before application closure, plus separately timed candidate
-pair and consent counters. Its observer permits at most 256 observations, four
-pending stats reads and 64 selected stats reports per observation; overflow and
-unavailable reads stay explicit. It retains no SDP, ICE username, server URL,
-certificate or arbitrary provider error message. A controlled fingerprint
-mismatch verifies that the original DTLS failure survives immediate peer closure.
-These are evaluator observations, not a new production transport or recovery
-policy. A peer `failed` event alone cannot distinguish ICE from DTLS failure;
-use the [WebRTC state definitions](https://www.w3.org/TR/webrtc/#dom-rtcpeerconnectionstate)
-and [transport/pair statistics](https://www.w3.org/TR/webrtc-stats/#dom-rtctransportstats)
-when interpreting them. [Consent freshness](https://www.rfc-editor.org/rfc/rfc7675.html#section-5.1)
-belongs to the original transport tuple; continued received media alone does not
-prove renewed consent to send.
-The duration grader requires contiguous retained input, advancing nominated
-public relay RTP, the bounded connection event trace and joined release. It
-keeps customer debit separate from the unresolved supplier reserve.
-
 On 2026-10-09 the packaged signup/short-call path passed on Windows manifest
 `39abd852d4c79216f79af32c49b0e51ff0c9c663f75bdc99b6f7bd620b122e54`.
 The original grader counted a propagated parent Step result as a second model;
@@ -475,9 +397,7 @@ later caller closure occurred while the last sampled peer remained connected.
 The retained evidence does not identify that final client-side trigger. Both
 directions reported packet loss and concealment. The original model and relay
 owners joined, with one 15-token charge and the full reserve still held. Neither
-transport qualified thirty minutes. The evaluator now captures the final audio
-panel and screenshot before reload; it cannot reconstruct the earlier missing
-message. Never lengthen the recovery deadline, silently alter the VPN, or turn a
+transport qualified thirty minutes. Never lengthen the recovery deadline, silently alter the VPN, or turn a
 short pass into a long-call claim.
 
 The labeled UDP retry retained a concrete terminal observation after 981.16
@@ -487,8 +407,7 @@ peer in 2.23 and 3.39 seconds. Final closure did not wait for the five-second
 allowance to expire. This establishes the client's transport failure, not its
 underlying cause or an observed `iceConnectionState: failed`. The complete
 32-entry evidence set has no collection gaps; panel, event trace, History and
-joined cleanup are retained as `berry-eval-cD05Ux/trials/001`, indexed in
-`artifacts/evaluations/cloud-funded-2026-10-09/desktop-duration-followup-9.json`.
+joined cleanup were collected.
 One model operation, one relay issuance, one 15-token charge and the full held
 reserve remain original. The fixture and its database container closed and the
 Windows lease was released. The separately user-interrupted preceding trial

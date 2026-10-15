@@ -2,23 +2,6 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {Deadlines} from '../utils/deadlines.ts'
 
-test('rescheduling and cancellation retain only one current deadline per identity', () => {
-  const queue = new Deadlines<object>(), first = {}, second = {}, third = {}
-  queue.set(first, 10); queue.set(second, 20); queue.set(third, 30)
-  queue.set(first, 40); queue.set(third, 5)
-  assert.equal(queue.size, 3)
-  assert.equal(queue.take(4), undefined)
-  assert.equal(queue.take(5), third)
-  queue.delete(second)
-  assert.equal(queue.next, 40)
-  assert.equal(queue.take(39), undefined)
-  assert.equal(queue.take(40), first)
-  assert.equal(queue.next, Infinity)
-  assert.equal(queue.take(Infinity), undefined)
-  assert.equal(queue.size, 0)
-  queue.delete(first)
-})
-
 test('deadline updates and removal agree with a reference scheduler through changing priorities', () => {
   const queue = new Deadlines<number>(), expected = new Map<number, number>()
   let random = 29

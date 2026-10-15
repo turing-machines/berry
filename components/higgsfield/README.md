@@ -21,8 +21,7 @@ The final 2026-10-10 recovery witness used an isolated ordinary machine to make
 one GPT Image 2.5 Flare image after its 0.5-credit quote, read the original Kling
 video job, retain/decode both files and reopen without repeated calls. All
 thirteen probes passed; an independent sealed-History audit confirmed the single
-submission and exact balance decrease. Its source and thermal evidence are in
-`artifacts/resource-access-recovery-2026-10-10/qualification.json`. The video was
+submission and exact balance decrease. The video was
 not regenerated, and this is not a full Video Studio or entire-catalog test.
 
 The subsequent expanded live trial retained 75 completed probes across 24
@@ -37,8 +36,7 @@ was replayed, and the separate batch trial was cancelled before admission.
 The original report remains `interrupted`. A richer reframe cost request failed
 although its minimal quote succeeded; the Marketplace word-reel job failed with
 `invalid_output_duration`, despite a successful MCP status read. Video analysis
-was last observed queued. See
-`artifacts/higgsfield-more-tools-2026-10-10/qualification.json`; these observations
+was last observed queued. These observations
 do not qualify full-tool stability, all provider models or the user's desktop.
 
 The explicitly authorized follow-up completed its restart and sealed History
@@ -58,10 +56,8 @@ downloads still worked. Its outcome remains unknown: no matching jobs or debit
 were observed, but those reads do not prove nonacceptance. A distinct audio batch
 with new text subsequently passed all 27 probes, including two retained/decoded
 24-kHz stereo WAVs (3.03025 and 4.8 seconds), a 0.7-credit debit and inert restart.
-No uncertain batch was resubmitted. The failed 60-probe follow-up and the passing
-audio diagnostic are retained separately under
-`artifacts/higgsfield-more-tools-2026-10-10/{retry,audio-recovery}/qualification.json`.
-Neither success erases the original failure or establishes its transport cause.
+No uncertain batch was resubmitted. A 60-probe follow-up failed and an audio
+diagnostic passed. Neither success erases the original failure or establishes its transport cause.
 The evaluation's optional `observeHTTP` records bounded response evidence for
 up to eight selected Tool names; it records no request headers, request bodies or
 OAuth traffic and changes no production resource contract. An aborted SSE tail
@@ -168,8 +164,7 @@ was USD 0.04984959; website credits are not converted into an invented USD charg
 The media grader passed. The overall report remains inconclusive because the
 evidence redactor masked two public OAuth observations. A read-only audit of the
 original History independently confirmed one submission, four status reads and
-no credential values. Both the original report and supplemental audit are retained
-in `artifacts/higgsfield-production-2026-10-10/live-cli-result/`. This does not
+no credential values. This does not
 qualify a full Video Studio production, account isolation from other provider
 clients, artistic quality, or desktop delivery of this revision.
 
@@ -243,8 +238,6 @@ real persistent State/Content. They cover response loss, restart, original-job
 collection, credential change, input mismatch, refusal and terminal failures.
 They do not establish real model availability, provider charge/quality, API media
 uploads, vendor-side cancellation, hosted/mobile OAuth or production billing.
-Current run evidence is retained in
-`artifacts/higgsfield-integration-2026-10-10/`.
 
 Sources: [API documentation](https://docs.higgsfield.ai/docs/llms.txt),
 [official SDK](https://github.com/higgsfield-ai/higgsfield-js),

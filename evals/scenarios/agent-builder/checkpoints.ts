@@ -9,7 +9,7 @@ import {join, resolve} from 'node:path'
 // The scenario therefore builds the shipped assembly over a copy of the shipped
 // bundle whose connection allowances are scaled down. The copy is written to a
 // writable directory of the trial and refers to the snapshot's shipped sources
-// by absolute path; nothing else differs. tests/agent-builder.test.ts checks that.
+// by absolute path; nothing else differs.
 export const checkpointAllowances = Object.freeze({
   512: (calls: number) => calls, 1536: (calls: number) => 3 * calls,
   520: (calls: number) => calls + 8, 1560: (calls: number) => 3 * calls + 24,

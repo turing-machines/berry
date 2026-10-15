@@ -10,7 +10,7 @@ instance while preserving the original immutable History export and machine ID.
 This is a development starting point, not physical-device or production-release
 acceptance. The support work includes backend owners and native devices as well
 as the desktop shell. Original failed compiler/signing/smoke attempts remain in
-the workflow history and `artifacts/macos-ci-20261014/`.
+the workflow history.
 
 ## Start on a Mac
 

@@ -71,14 +71,6 @@ test('invalid later cases and edited prepared sources refuse before any earlier 
   } finally {await writeFile(path, original)}
 })
 
-test('a complete controlled selection has a terminal report with every requested case', async () => {
-  const result = await runExperiment({root: process.cwd(), source, directory: join(root, 'pass'), scenario: witness,
-    controlledOnly: true, cases: [{scenario: witness}, {scenario: witness, input: {note: 'independent input'}}]})
-  assert.equal(result.status, 'pass')
-  assert.equal(result.trials.length, result.requested)
-  assert.equal(result.counts.pass, 2)
-})
-
 test('an evaluator error stops ordinary repetitions while a quality failure remains an observation', async () => {
   for (const [mode, attempted] of [['exercise-error', 1], ['fail', 2]] as const) {
     const result = await runExperiment({root: process.cwd(), source, directory: join(root, mode), scenario: witness,

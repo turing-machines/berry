@@ -5,7 +5,7 @@ import {setup, program, tool, TestClock} from './helpers.ts'
 import {hostAgentId, hostAgentMachine} from './fixtures/host-agent.ts'
 import {Host} from '../composition/host.ts'
 import {Api} from '../clients/shared/api.ts'
-import {ActivityReports, activityRows, outcomeText} from '../clients/app/src/activity.ts'
+import {ActivityReports, activityRows} from '../clients/app/src/activity.ts'
 import {TranscriptWriter} from '../components/acp/transcript.ts'
 
 test('HTTP activity observes live nested and parallel calls across pages without opening test instances', async t => {
@@ -75,14 +75,6 @@ test('HTTP activity observes live nested and parallel calls across pages without
   assert.deepEqual((await api.instances(signal)).map(instance => instance.id), [id], 'Direct execution is not an opened instance')
   await machine.cancel(internal)
   assert.ok(machine.inspect(internal), 'Hidden execution remains in history')
-})
-
-test('a checkpoint outcome is shown as its reason and position, with the retained input named, not dumped', () => {
-  assert.equal(outcomeText('Execution deadline reached'), 'Execution deadline reached')
-  assert.equal(outcomeText({reason: 'Call allowance exhausted before inference', position: 'verify', input: {goal: 'long'}}),
-    'Call allowance exhausted before inference at verify; the input is retained for continuation')
-  assert.equal(outcomeText({reason: 'Execution deadline reached', position: 'agent_builder'}), 'Execution deadline reached at agent_builder')
-  assert.equal(outcomeText({error: 'other'}), '{"error":"other"}')
 })
 
 test('instance activity retains every segment while execution observation stays exact', async t => {

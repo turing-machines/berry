@@ -1,8 +1,5 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtemp, writeFile, rm} from 'node:fs/promises'
-import {tmpdir} from 'node:os'
-import {join} from 'node:path'
 import {accountAuthorization, accountAuthorizationReturn} from '../clients/shared/account-authorization.ts'
 import {BrowserAccount} from '../clients/app/src/browser-account.ts'
 import {AccountSession, type AccountSessionHost} from '../clients/shared/account-session.ts'
@@ -96,17 +93,3 @@ test('mobile email sign-in shares secure custody; an uncertain sign-out retains 
   await restored.request(cloud + '/api/auth/get-session')
   assert.equal(f.calls.at(-1)!.headers.get('authorization'), 'Bearer signed-human-session')
 })
-test('the shared asset server serves the native approval route and keeps unknown paths refused', async t => {
-  const directory = await mkdtemp(join(tmpdir(), 'berry-approval-'))
-  t.after(() => rm(directory, {recursive: true, force: true}))
-  await writeFile(join(directory, 'index.html'), '<!doctype html><title>Shared Berry application</title>')
-  const {serveAssets} = await import(new URL('../clients/desktop/assets.mjs', import.meta.url).href)
-  const server = await serveAssets(directory, 0)
-  t.after(() => server.close())
-  const response = await fetch(server.url + '/connect?state=public-proof')
-  assert.equal(response.status, 200)
-  assert.equal(response.headers.get('referrer-policy'), 'no-referrer')
-  assert.match(await response.text(), /Shared Berry application/)
-  assert.equal((await fetch(server.url + '/connect/unrecognized')).status, 404)
-})
-

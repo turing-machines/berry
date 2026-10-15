@@ -355,12 +355,6 @@ test('an existing code workflow selects a newly connected operation and replays 
   } finally {await control.close()}
 })
 
-test('the removed schema-loading syntax refuses without a compatibility implementation', () => {
-  for (const tools of [['load_tool'], [{load_tool: {allow: []}}]])
-    assert.throws(() => buildComposition([main({tools}, 'Old program.')], 'main'), /no longer supported/)
-  assert.throws(() => buildComposition([main({tools: []}, 'Old requirement.')], 'main', [], ['load_tool']), /identity is reserved/)
-})
-
 test('loading content and compacting opaque reasoning retain completed effects through public replay', async () => {
   for (const compact of [false, true]) {
     const requests: any[] = []

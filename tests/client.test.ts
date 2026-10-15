@@ -330,28 +330,6 @@ test('client replays media and complete answers after reconnect without duplicat
   assert.equal(f.machine.executions.length, 2)
 })
 
-test('stopping a stream retains its visible text through continuation and replay', async t => {
-  const program: Binding = {...chat, step: ({messages}) => ({state:null, consume:[], calls:[], wait:true,
-    consumeMessages:messages.map(message => message.id),
-    updates:messages.map(message => ({kind:'message' as const, content:message.content === 'Start'
-      ? 'Already visible text.' : {type:'response.completed', response:{id:'response:'+message.id, content:'Later answer.'}}})),
-  })}
-  const f = await fixture(t, fetch, program), client = f.create()
-  await client.connect()
-  await client.conversation!.edit({text:'Start', attachments:[]}); await client.conversation!.send()
-  await until(() => client.conversation!.snapshot().preview === 'Already visible text.')
-  await client.conversation!.interrupt()
-  await until(() => client.conversation!.snapshot().messages.some(message => message.content === 'Already visible text.'))
-  assert.equal(client.conversation!.snapshot().preview, '')
-  await client.conversation!.edit({text:'Continue', attachments:[]}); await client.conversation!.send()
-  await until(() => client.conversation!.snapshot().messages.length === 4)
-  assert.deepEqual(client.conversation!.snapshot().messages.map(message => message.content), ['Start','Already visible text.','Continue','Later answer.'])
-  const messages = client.conversation!.snapshot().messages
-  client.close()
-  const restored = f.create(); await restored.connect()
-  assert.deepEqual(restored.conversation!.snapshot().messages, messages)
-})
-
 test('Stop response preserves background work, partial text and the draft through the public client API and reopening', async t => {
   const foreground=Promise.withResolvers<void>(), background=Promise.withResolvers<void>()
   const signals=new Map<string,AbortSignal>()

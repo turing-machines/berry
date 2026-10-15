@@ -2,13 +2,14 @@ import {guardWorkload} from './workload.ts'
 import assert from 'node:assert/strict'
 import {mkdir, writeFile} from 'node:fs/promises'
 import {resolve, join} from 'node:path'
+import {tmpdir} from 'node:os'
 import {randomUUID} from 'node:crypto'
 import {chromium, type Route} from 'playwright-core'
 
 // Controlled protocol delays against the actual RN export. No live account,
 // machine allocation, payment or inference is used by this witness.
 await guardWorkload()
-const directory = resolve(process.argv[2] ?? 'artifacts/application-entry')
+const directory = resolve(process.argv[2] ?? join(tmpdir(), 'berry-application-entry'))
 await mkdir(directory, {recursive: true})
 const cloud = process.argv[3] ?? 'https://account.example.test'
 const {serveAssets} = await import(new URL('../clients/desktop/assets.mjs', import.meta.url).href)

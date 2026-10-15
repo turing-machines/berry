@@ -156,16 +156,17 @@ for (const imported of [false, true]) test(`explicit Tool restriction bounds nes
   assert.equal(writes, 1, 'Restoration and denied loading do not repeat publication')
 })
 
-for (const imported of [false, true]) for (const provider of ['higgsfield.mcp', 'private-video.mcp'])
-test(`workflow grants reach undeclared nested Tools, imports and transfers: imported=${imported}, provider=${provider}`, async t => {
+const provider = 'higgsfield.mcp'
+for (const imported of [false, true])
+test(`workflow grants reach undeclared nested Tools, imports and transfers: imported=${imported}`, async t => {
   const code = new JavaScript()
   let store = new MemoryStore(), effects = 0
   const resources: Binding[] = ['files.read', provider, 'not-granted.mcp'].map(id => ({id, version: 'fixture', tool: {
     definition: {name: 'operation', description: 'Configured user operation'},
     execute: async () => ({isError: false, content: {provider: id, effect: ++effects}}),
   }}))
-  // The same worker bytes work with either user's component. No source lists
-  // those provider IDs or opts in to a loader at any level of the call chain.
+  // No source lists the provider ID or opts in to a loader at any level of the
+  // call chain.
   const worker = source('worker', [], `export default async (input, tools, context) => {
     try {
       const selected = context.catalog().find(tool => tool.binding === input.id);

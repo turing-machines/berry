@@ -62,6 +62,5 @@ successful finite outcomes, not acoustic coverage or language accuracy. A statef
 streaming recognizer or evaluated speech-boundary policy is a separate contract.
 
 Controlled witnesses live in `tests/audio-recording-composition.test.ts` and
-`tests/call-ports.test.ts`. `evals/scenarios/audio-native.ts` with
-`recording: true` separately checks real ALSA software input and local Parakeet.
-It does not open a physical microphone or prove real-time acquisition.
+`tests/call-ports.test.ts`. They do not open a physical microphone or prove
+real-time acquisition.

@@ -8,7 +8,7 @@ parallel verification have different boundaries.
 
 ```sh
 npm run dev:time -- --session current
-npm run dev:time -- --session <thread-id> --since 2026-10-14T01:46:36Z --until 2026-10-14T03:03:00Z --receipt /absolute/qualification-directory --output artifacts/development-time/example
+npm run dev:time -- --session <thread-id> --since 2026-10-14T01:46:36Z --until 2026-10-14T03:03:00Z --receipt /absolute/qualification-directory --output /tmp/berry-development-time/example
 ```
 
 Each command creates a new directory with `report.json`, `report.md` and
@@ -68,11 +68,11 @@ model request. The controlled native witness exercises the actual CLI and
 Collector against one loopback provider refusal, with no paid inference:
 
 ```sh
-npm run workload -- node evals/fixtures/development-time-native.ts artifacts/development-time/native
-npm run workload -- node evals/fixtures/development-time-native.ts artifacts/development-time/stream stream
-npm run workload -- node evals/fixtures/development-time-native.ts artifacts/development-time/truncated truncated
-npm run workload -- node evals/fixtures/development-time-native.ts artifacts/development-time/websocket websocket
-npm run workload -- node evals/fixtures/development-time-native.ts artifacts/development-time/websocket-failure websocket-truncated app-server
+npm run workload -- node evals/fixtures/development-time-native.ts /tmp/berry-development-time/native
+npm run workload -- node evals/fixtures/development-time-native.ts /tmp/berry-development-time/stream stream
+npm run workload -- node evals/fixtures/development-time-native.ts /tmp/berry-development-time/truncated truncated
+npm run workload -- node evals/fixtures/development-time-native.ts /tmp/berry-development-time/websocket websocket
+npm run workload -- node evals/fixtures/development-time-native.ts /tmp/berry-development-time/websocket-failure websocket-truncated app-server
 ```
 
 The stream witness uses SDK-typed Responses events with deliberate waits before

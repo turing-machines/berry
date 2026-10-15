@@ -188,3 +188,21 @@ test('attachment admission uses exact frozen child Targets, not root membership 
   await assert.rejects(borrowing(scope, signal), /neither an owned live child/)
   await f.attachment.close()
 })
+
+test('audio attachment joins release reentered from its cancellation signal', async () => {
+  let cuts = 0, releases = 0, reentrant: Promise<void> | undefined
+  const done = Promise.withResolvers<void>()
+  const io: AudioIO = {done: done.promise, generation: 0, receive: async () => undefined,
+    writable: async () => {}, drain: async () => {}, write: () => ({status: 'accepted', generation: 0}),
+    cut: async () => ({generation: ++cuts})}
+  const attachment = new AudioAttachment({invocation: 'model', sender: 'send', source: 'transport', milliseconds: 20},
+    io, new SystemClock(), new AbortController().signal, () => {releases++})
+  attachment.signal.addEventListener('abort', () => {reentrant = attachment.close()}, {once: true})
+  const original = attachment.close()
+  await original
+  await reentrant
+  done.resolve()
+  assert.equal(cuts, 1, 'One admitted attachment owns one output cut')
+  assert.equal(releases, 1, 'A repeated release cannot relinquish a later attachment')
+  assert.equal(original, reentrant)
+})

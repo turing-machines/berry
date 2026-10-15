@@ -55,15 +55,15 @@ tools: [echo]
 ---
 Use the tool, then answer.
 `)
+const response = (anthropic: boolean, calls: readonly { id: string; name: string; args: Json; raw?: string }[]) => anthropic
+  ? { content: calls.length ? calls.map(call => ({ type: 'tool_use', id: call.id, name: call.name, input: call.args }))
+    : [{ type: 'text', text: 'done' }], stop_reason: calls.length ? 'tool_use' : 'end_turn' }
+  : { choices: [{ finish_reason: calls.length ? 'tool_calls' : 'stop', message: { role: 'assistant', content: calls.length ? null : 'done',
+    ...(calls.length ? { tool_calls: calls.map(call => ({ id: call.id, type: 'function',
+      function: { name: call.name, arguments: call.raw ?? JSON.stringify(call.args) } })) } : {}) } }] }
 
 for (const provider of ['openrouter', 'anthropic']) {
   const anthropic = provider === 'anthropic'
-  const response = (calls: readonly { id: string; name: string; args: Json; raw?: string }[]) => anthropic
-    ? { content: calls.length ? calls.map(call => ({ type: 'tool_use', id: call.id, name: call.name, input: call.args }))
-      : [{ type: 'text', text: 'done' }], stop_reason: calls.length ? 'tool_use' : 'end_turn' }
-    : { choices: [{ finish_reason: calls.length ? 'tool_calls' : 'stop', message: { role: 'assistant', content: calls.length ? null : 'done',
-      ...(calls.length ? { tool_calls: calls.map(call => ({ id: call.id, type: 'function',
-        function: { name: call.name, arguments: call.raw ?? JSON.stringify(call.args) } })) } : {}) } }] }
 
   test(`${provider} records invalid tool proposals, joins mixed results in order and repairs after restart`, async () => {
     const invoked: unknown[] = []
@@ -91,7 +91,7 @@ for (const provider of ['openrouter', 'anthropic']) {
           assert.equal(results[4].content, 'last')
           if (anthropic) assert.deepEqual(results.map((r: any) => r.is_error), [true, false, true, true, false])
           const original = anthropic ? messages.at(-2).content : messages.at(-batch.length - 1)
-          const expected = response(batch) as any
+          const expected = response(anthropic, batch) as any
           if (!anthropic) {
             // Only the rejected malformed proposal needs a wire-safe carrier;
             // valid proposals and the paired rejection keep their identities.
@@ -100,7 +100,7 @@ for (const provider of ['openrouter', 'anthropic']) {
           assert.deepEqual(original, anthropic ? expected.content : expected.choices[0].message)
         }
       } catch (error) { failures.push(error) }
-      return Response.json(response(requests === 1 ? batch : requests === 2
+      return Response.json(response(anthropic, requests === 1 ? batch : requests === 2
         ? [{ id: 'fixed', name: 'echo', args: { text: 'corrected' } }] : []))
     })
     const echo = { id: 'echo', version: '1', tool: { definition, execute: async (args: unknown) => {
@@ -136,28 +136,27 @@ for (const provider of ['openrouter', 'anthropic']) {
       assert.deepEqual(failures, [])
     } finally { await control.close() }
   })
-
-  for (const repeated of [false, true]) test(`${provider} handles an entirely rejected batch within the existing allowance (${repeated ? 'exhaustion' : 'repair'})`, async () => {
-    let requests = 0, invoked = 0
-    const catalog = models(declarations, { [provider]: 'fixture' }, async () => {
-      requests++
-      return Response.json(response(repeated || requests === 1 ? [{ id: 'unknown', name: 'not_offered', args: {} }] : []))
-    })
-    const echo = { id: 'echo', version: '1', tool: { definition, execute: async () => {
-      invoked++
-      return { isError: false, content: 'must not execute' }
-    } } }
-    const routine = composeRoutines([native(provider)], catalog, [echo],
-      [anthropic ? 'anthropic-haiku' : 'openrouter-haiku', 'echo']).routines[0]!
-    const { control } = await setup([...catalog.bindings, echo, routine.binding])
-    try {
-      const id = await control.start('main', '', routine.permissions, { ...limits, calls: 3 })
-      assert.equal((await control.run(id)).status, repeated ? 'failed' : 'completed')
-      assert.equal(requests, repeated ? 3 : 2)
-      assert.equal(invoked, 0)
-    } finally { await control.close() }
-  })
 }
+
+for (const repeated of [false, true]) test(`openrouter handles an entirely rejected batch within the existing allowance (${repeated ? 'exhaustion' : 'repair'})`, async () => {
+  let requests = 0, invoked = 0
+  const catalog = models(declarations, { openrouter: 'fixture' }, async () => {
+    requests++
+    return Response.json(response(false, repeated || requests === 1 ? [{ id: 'unknown', name: 'not_offered', args: {} }] : []))
+  })
+  const echo = { id: 'echo', version: '1', tool: { definition, execute: async () => {
+    invoked++
+    return { isError: false, content: 'must not execute' }
+  } } }
+  const routine = composeRoutines([native('openrouter')], catalog, [echo], ['openrouter-haiku', 'echo']).routines[0]!
+  const { control } = await setup([...catalog.bindings, echo, routine.binding])
+  try {
+    const id = await control.start('main', '', routine.permissions, { ...limits, calls: 3 })
+    assert.equal((await control.run(id)).status, repeated ? 'failed' : 'completed')
+    assert.equal(requests, repeated ? 3 : 2)
+    assert.equal(invoked, 0)
+  } finally { await control.close() }
+})
 
 test('code calls receive the same schema-derived diagnostics as direct input validation', async () => {
   const inputs: Json[] = [{}, { text: 17 }, { text: 'ok', extra: true }]

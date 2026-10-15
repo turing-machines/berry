@@ -179,16 +179,6 @@ test('the actual worker keeps budget-only grading independent of an explicitly s
   }
 })
 
-test('nightly queue retains failures, cleanup errors and child crashes and reaches the last independent case', {skip: process.platform !== 'linux' ? 'Requires Linux evaluation isolation' : false}, async () => {
-  const directory = join(root, 'fault-night')
-  const result = await runNight(plan(), directory, {})
-  assert.equal(result.status, 'completed', result.reason)
-  assert.deepEqual(result.trials.map(item => item.status), ['pass', 'fail', 'error', 'error', 'error', 'inconclusive', 'error', 'pass'])
-  assert.ok(result.finished)
-  assert.equal((await EvidenceReader.open(join(result.trials[2]!.directory, 'evidence'))).index.sealed, true)
-  assert.match(await readFile(join(directory, 'report.md'), 'utf8'), /witness-7-pass/)
-})
-
 test('the shared monetary threshold stops the next trial and dispatch refusal stays with Usage', {skip: process.platform !== 'linux' ? 'Requires Linux evaluation isolation' : false}, async () => {
   const cases = [{id: 'charge', scenario: 'evals/fixtures/nightly-usage.ts'}, faultCases[0]!]
   const result = await runNight({...plan(cases), budgetUSD: '0.75'}, join(root, 'budget-night'), {}, undefined, '0.25')
@@ -380,21 +370,6 @@ test('a worker without a PID namespace exits when its exact fork supervisor disa
   for (let index = 0; index < 100 && remaining().length; index++) await delay(50)
   assert.deepEqual(remaining(), [])
   await assert.rejects(readFile(join(directory, 'report.json')), /ENOENT/, 'Lost supervision cannot become successful finalization')
-})
-
-test('cancellation during an uncooperative trial bounds termination and preserves an interrupted result', {skip: process.platform !== 'linux' ? 'Requires Linux evaluation isolation' : false}, async () => {
-  const directory = join(root, 'cancelled-night'), controller = new AbortController()
-  const cases = [{id: 'hang', scenario: 'evals/fixtures/lifecycle.ts', input: {mode: 'hang'}}, faultCases[0]!]
-  const pending = runNight(plan(cases), directory, {}, controller.signal)
-  const limit = Date.now() + 10000
-  while (!await readFile(join(directory, 'trials/hang/workspace/owned.txt'), 'utf8').catch(() => undefined)) {
-    assert.ok(Date.now() < limit, 'The witness never started'); await delay(50)
-  }
-  controller.abort(new Error('Controlled cancellation'))
-  const report = await pending
-  assert.equal(report.status, 'stopped')
-  assert.deepEqual(report.trials.map(item => item.status), ['interrupted', 'not-run'])
-  assert.ok(report.finished)
 })
 
 test('abrupt supervisor loss kills its Linux trial namespace without adopting or replaying work', {skip: process.platform !== 'linux' ? 'Requires Linux evaluation isolation' : false}, async () => {

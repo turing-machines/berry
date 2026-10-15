@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {randomBytes} from 'node:crypto'
 import {mkdir, mkdtemp, writeFile, readFile, stat} from 'node:fs/promises'
 import {resolve, join} from 'node:path'
+import {tmpdir} from 'node:os'
 import {pathToFileURL} from 'node:url'
 import {Session} from 'node:inspector/promises'
 import {monitorEventLoopDelay} from 'node:perf_hooks'
@@ -28,7 +29,7 @@ const {State} = await import(moduleAt('machine/history/state.ts')) as typeof imp
 // mandatory: this witness never accepts a user's machine path or credentials.
 // CPU profiles follow node:inspector's Profiler protocol. FileStore observations
 // count actual RPCs, not an assumed cost derived from the number of messages.
-const output = resolve(process.argv[2] ?? 'artifacts/reset-profile')
+const output = resolve(process.argv[2] ?? join(tmpdir(), 'berry-reset-profile'))
 await mkdir(output, {recursive: true})
 const directory = await mkdtemp(join(output, 'machine-')), file = join(directory, 'machine.sqlite')
 const logging = new NodeLogging({service: 'reset-profile', file: join(directory, 'runtime.jsonl')})

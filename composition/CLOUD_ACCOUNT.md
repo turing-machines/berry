@@ -259,8 +259,8 @@ source `0030c794b9a0e6d1355d600b28c9c66c81c928b3` built artifact
 That package also passed its native account journey in an independent profile
 while the user's existing Berry continued running unchanged. Installation was
 explicitly deferred; later source commits are not certified by this artifact.
-The linked Cloud record and private `artifacts/subscription-lifecycle/qualification.json`
-retain exact trials, controlled-fixture boundaries and original failures. The
+The linked Cloud record retains exact trials, controlled-fixture boundaries and
+original failures. The
 earlier thermally cancelled full root suite remains unqualified.
 
 The desktop/web payment adapter presents an isolated Stripe document, passing

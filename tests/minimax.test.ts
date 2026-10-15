@@ -10,7 +10,7 @@ import { SystemClock } from '../adapters/clock/system.ts'
 import { readGeneration, type GenerationInput } from '../machine/models/generation.ts'
 import type { ToolDefinition } from '../machine/control/tool-definition.ts'
 import type { Port } from '../machine/ports/port.ts'
-import { immutable, type Json } from '../machine/memory/value.ts'
+import type { Json } from '../machine/memory/value.ts'
 import { composeRoutines } from '../composition/native.ts'
 import { parseRoutine } from '../native/parse.ts'
 import { setup, limits } from './helpers.ts'
@@ -146,28 +146,4 @@ test('received tool markup gets bounded feedback while prior effects remain acce
     assert.equal(!!rejected.error, recoverable)
     assert.equal(rejected.status, finish === 'content_filter' ? 'refused' : 'incomplete')
   }
-})
-
-test('native argument type errors still come from Control and feed back without executing the tool', async t => {
-  let writes = 0
-  const requests: any[] = []
-  const catalog = models(source, { openrouter: 'test-key' }, async (_url, init) => {
-    const body = JSON.parse(String(init?.body)); requests.push(body)
-    return Response.json(requests.length === 1 ? reply(null, [{ id: 'bad', type: 'function', function: { name: offeredTools(body.tools.map((item: any) => item.function.name)).name('computer.write_text'), arguments: '{"content":null}' } }]) : reply('Stopped.'))
-  })
-  const write = { id: "computer.write_text", version: '1', tool: { definition: { name: "computer.write_text", description: 'Write file',
-    input: { type: 'object' as const, properties: { content: { type: 'string' as const } }, required: ['content'], additionalProperties: false } },
-    async execute() { writes++; return { isError: false, content: '' } } } }
-  const program = parseRoutine("---\nname: author\ndescription: Test\nmodel: {provider: openrouter, id: minimax/minimax-m3}\ntools: [computer.write_text]\n---\nUse the tool.")
-  const routine = composeRoutines([program], catalog, [write], [...catalog.bindings.map(b => b.id), "computer.write_text", 'author']).routines[0]!
-  const c = await setup([...catalog.bindings, write, routine.binding])
-  t.after(() => c.control.close())
-  const id = await c.control.start('author', 'Write', routine.permissions, limits)
-  assert.equal((await c.control.run(id)).status, 'completed')
-  assert.equal(writes, 0)
-  assert.equal(requests.length, 2)
-  const feedback = requests[1].messages.find((message: { role: string }) => message.role === 'tool')
-  assert.match(JSON.stringify(feedback), /expected string/)
-  assert.equal(feedback.tool_call_id, 'bad')
-  assert.equal(immutable(JSON.parse(requests[1].messages.find((message: { role: string }) => message.role === 'assistant').tool_calls[0].function.arguments)).content, null)
 })

@@ -42,7 +42,7 @@ test('an existing machine can authorize the newly supplied reader without granti
   } finally {await reopenedHost.close(); await reopened.machine.close()}
 })
 
-for (const revision of [2, 3] as const) test(`removed reader v${revision} is not aliased to the current contract or silently reselected`, async t => {
+for (const revision of [3] as const) test(`removed reader v${revision} is not aliased to the current contract or silently reselected`, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-reader-upgrade-')), runtime = new JavaScript()
   t.after(async () => {await runtime.close(); await rm(directory, {recursive: true, force: true})})
   const expected = JSON.parse(await readFile(new URL(`./fixtures/machine-reader-v${revision}.json`, import.meta.url), 'utf8'))

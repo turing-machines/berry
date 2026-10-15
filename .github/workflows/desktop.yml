@@ -54,6 +54,8 @@ jobs:
           sudo apt-get install -y bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Check source or prepare the isolated client journey
+        env:
+          BERRY_TEST_LOG_ROOT: ${{ runner.temp }}/berry-tests
         run: ${{ inputs.checks == 'client' && 'npm run ui:build' || 'npm run check -- --all' }}
       - name: Retain the platform test transcript and process outcomes
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -61,17 +63,16 @@ jobs:
         with:
           name: platform-test-evidence-${{ github.sha }}
           path: |
-            artifacts/tests/*/run.json
-            artifacts/tests/*/tests.tap
-            artifacts/tests/*/stderr.log
+            ${{ runner.temp }}/berry-tests/*/run.json
+            ${{ runner.temp }}/berry-tests/*/tests.tap
+            ${{ runner.temp }}/berry-tests/*/stderr.log
           if-no-files-found: warn
           retention-days: 14
       - name: Exercise the protocol-driven ACP conversation client
         shell: bash
         run: |
-          mkdir -p artifacts
-          node --input-type=module -e 'import {chromium} from "playwright-core"; import {writeFileSync} from "node:fs"; writeFileSync("artifacts/acp-input.json", JSON.stringify({chromium:chromium.executablePath()}))'
-          node scripts/eval.ts run evals/scenarios/acp-client-projection.ts --input artifacts/acp-input.json --browser-directory "$PLAYWRIGHT_BROWSERS_PATH"
+          node --input-type=module -e 'import {chromium} from "playwright-core"; import {writeFileSync} from "node:fs"; writeFileSync(process.env.RUNNER_TEMP + "/acp-input.json", JSON.stringify({chromium:chromium.executablePath()}))'
+          node scripts/eval.ts run evals/scenarios/acp-client-projection.ts --input "$RUNNER_TEMP/acp-input.json" --browser-directory "$PLAYWRIGHT_BROWSERS_PATH"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
@@ -148,11 +149,11 @@ jobs:
       - name: Archive the complete manifest-pinned package
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force artifacts/release | Out-Null
-          tar -a -cf artifacts/release/berry-windows-x64.zip -C clients/desktop/release/win-unpacked .
+          New-Item -ItemType Directory -Force ci-output/release | Out-Null
+          tar -a -cf ci-output/release/berry-windows-x64.zip -C clients/desktop/release/win-unpacked .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $manifest = Get-FileHash clients/desktop/release/win-unpacked/.berry-desktop-files.json -Algorithm SHA256
-          $archive = Get-FileHash artifacts/release/berry-windows-x64.zip -Algorithm SHA256
+          $archive = Get-FileHash ci-output/release/berry-windows-x64.zip -Algorithm SHA256
           $cloudClient = Get-FileHash vendor/berry-cloud-client-0.1.0.tgz -Algorithm SHA256
           @{
             machine = (git rev-parse HEAD)
@@ -161,7 +162,7 @@ jobs:
             arch = 'x64'
             manifest = $manifest.Hash.ToLowerInvariant()
             archive = $archive.Hash.ToLowerInvariant()
-          } | ConvertTo-Json | Set-Content artifacts/release/desktop-release.json
+          } | ConvertTo-Json | Set-Content ci-output/release/desktop-release.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
@@ -176,8 +177,8 @@ jobs:
         with:
           name: berry-windows-x64-${{ github.sha }}
           path: |
-            artifacts/release/berry-windows-x64.zip
-            artifacts/release/desktop-release.json
+            ci-output/release/berry-windows-x64.zip
+            ci-output/release/desktop-release.json
           if-no-files-found: error
           compression-level: 0
           retention-days: 14

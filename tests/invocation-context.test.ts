@@ -58,19 +58,3 @@ test('a position continued through resume reads the original conversation throug
   assert.equal(context.callId, resume.id, 'The read names the conversation call that led here')
   assert.ok(context.calls.some(call => call.id === develop.id) && context.calls.some(call => call.id === resume.id))
 })
-
-test('every position of the development loop belongs to the one invocation the conversation started', async t => {
-  const run = await builderMachine(t, {
-    develop: () => ({answer: candidate(null)}),
-    verify: () => ({answer: observation('passed', 'Observed.')}),
-    conclude: () => ({answer: {done: true, summary: 'Checked.', problems: []}}),
-    evaluate: ['complete'],
-  })
-  await run.ask(goal)
-  const work = run.machine.executions.filter(item => item.target.definition.name === 'develop')
-  assert.equal(work.length, 1, 'Transfers move one execution through its positions; they start no sibling work')
-  assert.equal(run.machine.inspect(work[0]!.id).position?.target.definition.name, 'conclude')
-  const caller = await run.machine.queries.atCall(work[0]!.parentCallId!)
-  assert.equal(caller.id, run.conversation)
-  assert.throws(() => run.machine.queries.atCall('unrelated-call'), /Unknown call/)
-})

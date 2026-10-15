@@ -190,9 +190,7 @@ probes, one quoted image submission, its decoded output and a previously created
 video. Reopening preserved every original call and both file digests. An
 independent audit of the sealed History confirmed one paid submission and the
 0.5-credit balance change. The controlled faults and the live provider journey
-are separate evidence; no paid provider fault was injected. Original failed
-trials and setup failures remain in
-`artifacts/resource-access-recovery-2026-10-10/qualification.json`. This does not
+are separate evidence; no paid provider fault was injected. This does not
 qualify the full provider catalog, desktop delivery or long-term availability.
 After integrating the subsequent assembly/Secrets opening refactor, eighty
 focused tests and both typechecks passed. A fresh machine then passed eight real
@@ -270,8 +268,9 @@ the usable tokens; it does not claim provider-side revocation or undo sent work.
 Controlled tests use actual SDK HTTP and the machine's real vault, assembly and
 callback route. They cover concurrent refresh, lost custody/refresh replies,
 issuer/scope refusal, two independent connections, old-grant refusal and secret
-exclusion. The packaged evaluation is `resource-authorization`; its observer
-follows a controlled browser handoff without opening a user's browser profile.
+exclusion. The packaged evaluation is `resource-discovery` in
+`evals/suites/mcp-protocol.json`; its observer follows a controlled browser
+handoff without opening a user's browser profile.
 Real-provider OAuth compatibility, OS browser launch and upstream commercial
 rights remain separate gates. No real provider account or paid request is used.
 

@@ -1,8 +1,0 @@
-{
-  "description": "Shared session settings: compact adaptive columns, ordinary settings controls, retained dialog identity and geometry through real ACP configuration invalidation. Isolated profiles and no paid inference.",
-  "tests": ["tests/client.test.ts", "tests/client-boundaries.test.ts"],
-  "cases": [
-    {"scenario": "evals/scenarios/acp-conversation.ts"},
-    {"scenario": "evals/scenarios/desktop-smoke.ts"}
-  ]
-}

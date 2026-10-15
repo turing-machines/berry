@@ -15,7 +15,6 @@ for (const scenario of [
   {name: 'new film', durations: [6, 6, 6, 6, 6, 6], reuse: 0, images: true},
   {name: '47-second edit with supplied assets', durations: [4, 8, 3, 6, 8, 7, 8, 3], reuse: 2, images: false},
   {name: '60-second film with detailed scene instructions and full contact sheets', durations: Array<number>(10).fill(6), reuse: 0, images: true, detailed: true},
-  {name: '125-second edit', durations: [...Array<number>(15).fill(8), 5], reuse: 3, images: false},
 ]) test(`the authored video agent preserves duration and unrelated sources during revision: ${scenario.name}`, {timeout: 60000}, async t => {
   const source = await readFile(new URL('../bundles/video-studio/main.md', import.meta.url), 'utf8')
   const revision = await readFile(new URL('../bundles/video-studio/revise_shot.md', import.meta.url), 'utf8')

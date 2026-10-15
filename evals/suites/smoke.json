@@ -1,8 +1,42 @@
 {
-  "description": "Controlled machine smoke: finite recovery and independent resident conversations. No live model quality claim.",
-  "tests": ["tests/control.test.ts", "tests/control-recovery.test.ts", "tests/routines.test.ts", "tests/conversation.test.ts", "tests/communication.test.ts", "tests/evaluation-suite.test.ts"],
+  "description": "Controlled machine core: routines, control, ports, templates and two API scenarios without a desktop.",
+  "tests": [
+    "tests/async-step.test.ts",
+    "tests/cli.test.ts",
+    "tests/code-conversation.test.ts",
+    "tests/code-flow.test.ts",
+    "tests/code-functions.test.ts",
+    "tests/code-routines.test.ts",
+    "tests/communication.test.ts",
+    "tests/control.test.ts",
+    "tests/control-dispatch-lifetime.test.ts",
+    "tests/control-outcomes.test.ts",
+    "tests/control-recovery.test.ts",
+    "tests/conversation.test.ts",
+    "tests/execution-data.test.ts",
+    "tests/execution-observation.test.ts",
+    "tests/flow.test.ts",
+    "tests/javascript.test.ts",
+    "machine/control/bindings.test.ts",
+    "tests/ports.test.ts",
+    "tests/ports-http.test.ts",
+    "tests/resource-retry.test.ts",
+    "tests/resources.test.ts",
+    "tests/routine-async.test.ts",
+    "tests/routine-http.test.ts",
+    "tests/routines.test.ts",
+    "tests/runtime-templates.test.ts",
+    "tests/task.test.ts",
+    "tests/templates.test.ts",
+    "tests/tool-usage.test.ts",
+    "tests/usage.test.ts"
+  ],
   "cases": [
-    {"scenario": "evals/scenarios/finite.ts"},
-    {"scenario": "evals/scenarios/resident.ts"}
+    {
+      "scenario": "evals/scenarios/finite.ts"
+    },
+    {
+      "scenario": "evals/scenarios/resident.ts"
+    }
   ]
 }

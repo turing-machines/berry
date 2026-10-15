@@ -25,8 +25,7 @@ an unknown selection or mismatching bytes cannot use a predecessor identity.
 Windows source artifacts bypass the old PE backport because their linker already
 contains the correction. Without this explicit input the earlier build path remains.
 
-The isolated Linux distribution check in
-`artifacts/webrtc-native/distribution-check-xfQxlp/acceptance.json` passed initial
+The isolated Linux distribution check passed initial
 codec observations, peer construction/release and substituted-binary refusal;
 the shared dependency hash stayed unchanged. This check verifies distribution
 selection, not a new physical, WAN, long-call or Windows artifact acceptance.
@@ -147,8 +146,6 @@ provider and thirty-minute WAN gates.
 
 The 2026-10-07 Linux x64 candidate is
 `a984c0d5f9f922e2da79d9695f25edddc826af3b977b83e75fe63f124429a01e`.
-The exact build is retained under `artifacts/webrtc-native/tls-2026-10-07/`;
-the media source/dependencies are under `artifacts/webrtc-native/media-4RUwgv/`.
 The acceptance record and evidence limits are maintained in
 [Capability composition](../../../docs/CAPABILITY_COMPOSITION.md#linux-native-turn-tls-candidate-2026-10-07).
 No replacement Windows artifact or production activation follows from this
@@ -217,10 +214,10 @@ the candidate digest; independent clean-build or relocation reproducibility is
 not claimed.
 
 Windows candidate: `234b7f2993c778ed88f5b0d11005c071b23cba64d02fef9f0c1a9cf201b4b9cb`
-(15,485,440 bytes), under `artifacts/webrtc-native/windows-2026-10-07/addon-out/`.
-Its receipt still says `acceptedForRuntime: false`. The isolated packaged candidate
-is under `artifacts/webrtc-native/windows-media-R4e4AV/`; its exact native identity
-and build-time copy are confined to that source snapshot. The ordinary component,
+(15,485,440 bytes).
+Its receipt still says `acceptedForRuntime: false`. The isolated packaged
+candidate's exact native identity and build-time copy are confined to its source
+snapshot. The ordinary component,
 dependency tree and user's installed application still select their predecessors.
 
 `webrtc-native-tls-windows` uses `DesktopDriver`/`DesktopSession`, an independent
@@ -251,8 +248,7 @@ The locked `@roamhq/wrtc-darwin-x64@0.10.0` and
 integrities verified. Static inspection finds 14 of the current bundle's 121 DER
 roots in each addon, and neither ISRG Root X1 nor X2. This does not execute either
 Mach-O or replace a native trust witness. The archive and binary hashes, root
-input and inspection limits are retained in
-`artifacts/macos-webrtc-preparation-20261014/published-native-research.json`.
+input and inspection limits were recorded during that preparation.
 
 `build-macos.py` prepares the same pinned source/CA change with an explicit system
 libc++ profile on both sides of the C++ boundary, the downloaded pinned-source

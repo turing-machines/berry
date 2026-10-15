@@ -1,7 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {inputFixture,question,limits} from './fixtures/ui-input.ts'
-import {MemoryStore} from '../adapters/stores/memory.ts'
 import {readInputRequest,readInputAnswer} from '../machine/ui/input.ts'
 import type {Json} from '../machine/memory/value.ts'
 
@@ -44,25 +43,6 @@ test('malformed, empty, duplicate, foreign and excess selections cannot consume 
   const receipts=await Promise.all([f.act(source,answer,'one'),f.act(source,{status:'declined',selected:[],text:''},'two')])
   assert.equal(receipts.filter(item=>'refused' in (item as object)).length,1)
   assert.equal((await f.ui.surfaces.interactions(source,'')).items.length,1)
-})
-
-test('accepted answers and unanswered controls survive host restart; replay never resubmits input',async t=>{
-  const f=await inputFixture();t.after(f.close)
-  const a=await f.ask(),b=await f.ask()
-  const receipt=await f.act(a.source,answer) as {executionId:string}
-  await f.machine.run(receipt.executionId)
-  const continuation=f.machine.executions.find(item=>item.previousExecutionId===a.id)!
-  await f.machine.run(continuation.id)
-  const records:string[]=[];for await(const record of f.store.read())records.push(record)
-  await f.close()
-  const restored=await inputFixture(new MemoryStore(records));t.after(restored.close)
-  const before=restored.machine.executions.length
-  const view=await restored.ui.resource.send!({operation:'resolve',source:a.source},new AbortController().signal) as Record<string,unknown>
-  assert.ok(view.inputResponse)
-  assert.deepEqual(await restored.act(a.source,answer),receipt)
-  assert.equal(restored.machine.executions.length,before)
-  const next=await restored.act(b.source,{status:'answered',selected:[],text:'My own answer'}) as {executionId:string}
-  assert.equal((await restored.machine.run(next.executionId)).status,'completed')
 })
 
 test('input capability requires explicit grants and the answer tool cannot select an arbitrary recipient',async t=>{

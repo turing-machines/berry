@@ -1,29 +1,31 @@
 {
-  "description": "ACP lifecycle: reviewed connection updates retain original chats; authentication and slow history cannot lock other agents; session, permission, cancellation, recovery and rendering regressions.",
+  "description": "ACP and native harnesses: conversations, transcripts, harness updates and Computer resources.",
   "tests": [
+    "tests/acp.test.ts",
+    "tests/acp-attachments.test.ts",
+    "tests/acp-deadline.test.ts",
+    "tests/acp-mcp.test.ts",
+    "tests/computer.test.ts",
+    "tests/computer-journey.test.ts",
+    "tests/computer-resource.test.ts",
     "tests/harness-discovery.test.ts",
     "tests/harness-sessions.test.ts",
-    "tests/acp.test.ts",
-    "tests/acp-deadline.test.ts",
-    "tests/acp-attachments.test.ts",
-    "tests/client.test.ts",
-    "tests/client-history.test.ts",
-    "tests/agent-source-update.test.ts",
-    "tests/agent-permissions.test.ts",
-    "tests/runtime-compatibility.test.ts",
-    "tests/component-contracts.test.ts",
-    "tests/communication.test.ts",
-    "tests/activity.test.ts",
-    "tests/activity-report.test.ts",
-    "tests/ui-drafts.test.ts",
-    "tests/ui-interaction.test.ts"
+    "tests/host-computer.test.ts",
+    "tests/solution-tooling.test.ts",
+    "tests/workspace-directory.test.ts"
   ],
   "cases": [
-    {"scenario": "evals/scenarios/harness-update.ts"},
-    {"scenario": "evals/scenarios/acp-conversation.ts"},
-    {"scenario": "evals/scenarios/harness-sessions.ts"},
-    {"scenario": "evals/scenarios/conversation-feed.ts"},
-    {"scenario": "evals/scenarios/activity-presentation.ts"},
-    {"scenario": "evals/scenarios/desktop-smoke.ts"}
+    {
+      "scenario": "evals/scenarios/harness-update.ts"
+    },
+    {
+      "scenario": "evals/scenarios/acp-conversation.ts"
+    },
+    {
+      "scenario": "evals/scenarios/harness-transcript.ts"
+    },
+    {
+      "scenario": "evals/scenarios/acp-client-projection.ts"
+    }
   ]
 }

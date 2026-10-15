@@ -28,18 +28,7 @@ existing versioned State. Finite schedules admit ordinary bounded executions
 with recorded occurrence identities, explicit missed-event policy and no overlap.
 See [Web runtime](docs/WEB_RUNTIME.md) for lifecycle, access and recovery limits.
 Public hosting, native mobile web views and automatic recovery of an uncertain
-external process are not delivered. `npm run test:web:ui` checks real presentation;
-`npm run eval:web` separately evaluates authored applications with MiniMax M3;
-`npm run eval:applications` evaluates a webhook with native fanout, a process
-listener with resident state, and scheduled background work with two web views.
-It retains authored sources, failed attempts, execution traces and browser
-evidence. Pass a case name and an authored JSON path to replay it without another
-authoring request. These are artifact/platform evaluations, separate from the
-development agent's conversational journey.
-`npm run eval:calories` checks a generated photo diary through real browser upload,
-vision inference, State, duplicate requests and host reopening.
-`npm run eval:calories:process` tests the full browser → authored Node process →
-stdio → native composition → real vision model → process → browser path.
+external process are not delivered.
 Live process IO connects to existing machine ports or fresh installed invocations
 through `machine.service.connect`. Source identity, retained context and service lifetime
 remain separate; [Process IO](docs/PROCESS_IO_REVIEW.md) describes the protocol
@@ -119,12 +108,6 @@ they apply to the whole execution and never refresh on another message. Restarti
 after termination preserves the chat; only an explicit new message requests a
 successor execution. See [Assistant](docs/ASSISTANT.md).
 
-`npm run test:assistant` runs a separate paid two-turn conversation with a restart,
-image interpretation, a verified file edit, duplicate input and cancellation.
-It permits at most eight provider requests and a 120-second execution. Reports
-and history stay in a fresh temporary directory; failures are not retried until
-they pass. One successful run is recorded in the assistant contract.
-
 The graphical client and resident desktop are described in [Clients](docs/CLIENTS.md).
 Storage must be outside the workspace; use a persistent host location for actual conversations. `/tmp` is a
 disposable example. Stop the server before opening its state with the CLI.
@@ -141,17 +124,10 @@ overview. Removing an agent keeps its earlier instances and history.
 
 The assistant also has [browser tools](docs/BROWSER.md) backed by official
 Playwright MCP. Desktop embeds live Chromium pages in its right-hand dock and preserves
-its site profile outside the installation directory. `npm run test:browser`
-runs a bounded paid model task against a local page, including a screenshot and
-form interaction. Desktop uses Electron's Chromium; the server installs its own.
-Browser actions return page identity and console errors to their ordinary caller;
-explicit console and network tools support further inspection. `npm run eval:browser`
-checks three repairs by installed DeepSeek Flash agents, including an error after
-a successful mutation that must not be repeated.
-`npm run eval:assistant:web` uses the shipped assistant with an English request
-to create and launch a complete website, then independently checks its assets,
-button interaction, console errors and mobile layout in Chromium. It records the
-actual model and output allowance; the evaluator never repairs generated files.
+its site profile outside the installation directory. Desktop uses Electron's
+Chromium; the server installs its own. Browser actions return page identity and
+console errors to their ordinary caller; explicit console and network tools
+support further inspection.
 
 ```sh
 npm --prefix clients/app ci
@@ -697,11 +673,6 @@ values and SSE reconnect. Bindings must declare output ports for SSE observation
 Closing a client connection does not cancel work. SIGINT/SIGTERM close the host
 while retaining accepted tasks for recovery.
 
-`npm run test:server` performs one paid image/tool/streaming task through HTTP,
-reconnects its observer and reopens its completed machine. It allows at most
-three provider requests, 512 output tokens per request and a 60-second execution;
-it retains reports in a fresh temporary directory and does not retry failed tasks.
-
 ## Work in a local project
 
 Supply an existing directory separately from the machine state:
@@ -763,11 +734,6 @@ entries, depth 32, 1 MiB per file and 16 MiB total. These snapshots are shared
 machine content under explicit Tool grants; capture is not an atomic filesystem
 snapshot. [Directory bundles](docs/WORKSPACE.md#directory-bundles) specifies the
 format, publication and host-platform limits.
-
-`npm run test:workspace` runs a paid Haiku acceptance in a fresh temporary
-project: failing test → versioned edit → passing test, followed by an independent
-check and completed resume. Its first run passed; the report and SQLite history
-are at `/tmp/berry-workspace-live-KBQn9G/`.
 
 ## What is implemented
 
@@ -901,15 +867,8 @@ The conversation selects the work action; code reads its retained invocation
 context and forwards the original user request and prior report. Models do not
 regenerate these arguments. Earlier conversation is supplied separately for
 follow-ups, and duplicate work for one input is rejected before rebuilding.
-
-`node --env-file-if-exists=.env scripts/task-live.ts` evaluates simple answers,
-small direct corrections and multi-file work through the shipped assistant in an
-isolated machine. Controlled task tests also cover independent asynchronous
-completions, feedback, blocking and propagation of failures.
-Pass `--direct` to evaluate the finite task itself independently of conversation
-streaming; this does not test the caller's decision to delegate.
-Pass `--scope` for a short live delegation check that stops after the task is
-accepted; it does not certify the eventual task result.
+Controlled task tests cover independent asynchronous completions, feedback,
+blocking and propagation of failures.
 
 The scenarios cover:
 
@@ -991,12 +950,7 @@ selection committed before a failed dispatch, pending batches and children,
 restoration of omitted evidence, and adapter rejection of incompatible reasoning
 replay. An isolated mutation that ignored the selected start made the context
 witness fail. Native execution remains `routine-v1`; current feature development
-is part of v1.
-
-`npm run test:context` runs a paid workspace task with automatic compaction and
-an actual process restart after an accepted summary. It retains two recent
-exchanges, verifies the repaired file independently and checks that completed
-resume issues no provider requests. The routine policy reads the last recorded
+is part of v1. The routine compaction policy reads the last recorded
 `usage.total_tokens`; this is a soft trigger, not a prediction of the next input
 size. See [Context](docs/CONTEXT.md) for the policy and acceptance results.
 
@@ -1013,28 +967,12 @@ with `Machine.subscribe`. This case uses whole-message output between model
 steps. Streaming-model routines with output enabled forward live fragments
 through that same execution port.
 
-`npm run test:assembly` runs five bounded paid tasks: a workspace repair with
-streamed commentary, image analysis, audio analysis, video analysis and PDF
-reading. It requires local ffmpeg for media fixtures, retains reports and SQLite,
-and verifies results and completed reopening independently. Select a subset with
-`npm run test:assembly -- image video`. All five passed in one run on 2026-09-25;
-see [native media and acceptance](docs/MEDIA.md).
-The resulting full check passes 186 tests and checks 48 source files for inward
-dependencies and cycles.
-
 Two code compositions in `bundles/decisions/` exercise classifier-led routing
 with bounded verification, and retrieval → dynamic classification → grounded
 generation. Their model connections are injected; Control has no prescribed
-call sequence. Run the paid checks with:
-
-```sh
-npm run test:compositions -- openrouter-jev openrouter-haiku openrouter-sonnet
-```
-
-All six cases passed on 2026-09-25: 11 provider requests, including five storage
-reopenings without repeated inference. Retrieval uses an explicit local corpus
-fixture. Escalation, malformed responses, permissions and changed dependencies
-have deterministic witnesses; broader task quality and media streaming remain open.
+call sequence. Retrieval uses an explicit local corpus fixture. Escalation,
+malformed responses, permissions and changed dependencies have deterministic
+witnesses; broader task quality and media streaming remain open.
 See [the composition reference](docs/COMPOSITIONS.md) for exact coverage,
 limits and artifacts. These code bindings are assembled through the existing
 Step contract, not the Markdown directory loader.

@@ -4,7 +4,7 @@ import {AnthropicComponent} from '../components/anthropic/component.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {models, describeModels} from '../composition/models.ts'
-import {ModelConstraintError, exceededConstraints} from '../machine/models/constraints.ts'
+import {ModelConstraintError} from '../machine/models/constraints.ts'
 import {inputLimit} from '../machine/models/input.ts'
 
 const source = [new OpenRouterComponent(), new AnthropicComponent()]
@@ -93,17 +93,6 @@ test('generation context rejection uses configured compaction rather than transp
     assert.equal((result.content as any).error.type, 'context_length_exceeded')
     assert.equal(JSON.stringify(result).includes('private input'), false)
   }
-})
-
-test('constraint admission is independent of model operation and units', () => {
-  const constraints = [
-    {name: 'session_duration', scope: 'session', unit: 'milliseconds', value: 61_000, maximum: 60_000},
-    {name: 'audio_channels', scope: 'input_frame', unit: 'channels', value: 1, maximum: 1},
-    {name: 'buffer', scope: 'stream', unit: 'bytes', value: 5, maximum: 4},
-  ]
-  assert.deepEqual(exceededConstraints(constraints), [constraints[0], constraints[2]])
-  assert.throws(() => exceededConstraints([{...constraints[0]!, value: NaN}]), /Invalid/)
-  assert.throws(() => exceededConstraints([{...constraints[0]!, maximum: -1}]), /Invalid/)
 })
 
 test('retained generation requests use the same capacity check at execution', async () => {

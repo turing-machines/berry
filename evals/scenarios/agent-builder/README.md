@@ -3,9 +3,8 @@
 The shipped composition lives in `bundles/agent-builder`. It was rewritten on
 2026-10-02 as a native loop of two generators and one classifier. It has no
 JavaScript coordinator and no coordinating model. Continuation handlers and the
-finite UI input handler do not own its development policy. The previous builder is retained
-in `bundles/agent-builder-old` for comparison; no assembly selects it. Both
-import the same authoring knowledge from `bundles/authoring`.
+finite UI input handler do not own its development policy. It imports its
+authoring knowledge from `bundles/authoring`.
 
 ```text
 agent_builder (conversation, generator)
@@ -164,7 +163,7 @@ receipt; they remain in History.
 ## Witnesses
 
 ```sh
-npm test -- tests/agent-builder.test.ts tests/agent-builder-flow.test.ts tests/agent-builder-ui.test.ts tests/invocation-context.test.ts
+npm test -- tests/agent-builder-flow.test.ts tests/agent-builder-ui.test.ts tests/invocation-context.test.ts
 npm run eval -- run evals/scenarios/model-feedback.ts --resource eval-laptop
 npm run eval:builder -- --resource eval-laptop
 ```
@@ -173,9 +172,7 @@ Controlled witnesses open the shipped assembly with real Tools and script only
 inference. `agent-builder-flow` drives every route: accepted installs the exact
 selection and returns its receipt; revise returns the candidate and observation
 to the builder with nothing installed; observe returns to the observer; blocked
-and complete end in a report. `agent-builder` asserts the structure itself and
-that the retained previous builder and the shared library still compile.
-`agent-builder-ui` creates and revises an agent through the shared conversation
+and complete end in a report. `agent-builder-ui` creates and revises an agent through the shared conversation
 client and reopens the machine. These establish mechanics, not model quality.
 
 The live classifier scenario runs the exact shipped `evaluate` source with

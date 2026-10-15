@@ -162,10 +162,7 @@ permissions. Show configuration, connection readiness and commercial allowance
 at their existing settings/account owners. Reopening is observational. Changing
 a payer is an explicit new selection and cannot migrate accepted operations.
 Subscription loss must not revoke unrelated eligible local or provider-funded
-resources, retained Content or original accounting. The controlled
-`resource-foundation` evaluation composes an ordinary component and native agent
-with real Cloud admission, operation files and settlement; it is not a published
-vendor integration.
+resources, retained Content or original accounting.
 
 Mail retains its existing correspondence namespace while pinning the selected
 resource in State after validated discovery and before retaining a delivery or

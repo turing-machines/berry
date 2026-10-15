@@ -18,7 +18,7 @@ does not reconstruct its lost response or repeat its generation. HTTP failures
 retain their numeric status without exposing provider error bodies or credentials.
 The 2026-10-09 corrected Flare/Sunburst image-routing witness retained two real
 images, reference bytes and complete reported image cost. See the Video Studio
-README and `evals/scenarios/video-studio-images.ts`. Google AI Studio refused
+README. Google AI Studio refused
 Nano Banana with quota HTTP 429; catalog presence is not current provider access.
 
 The 2026-10-09 addition supplies these provider-local connections:
@@ -75,8 +75,7 @@ original receipt pending so terminal recovery can settle it once.
 Sources: [image API](https://openrouter.ai/docs/guides/overview/multimodal/image-generation),
 [video API](https://openrouter.ai/docs/guides/overview/multimodal/video-generation),
 [image inventory](https://openrouter.ai/api/v1/images/models),
-[video inventory](https://openrouter.ai/api/v1/videos/models). Retrieved catalogs
-are retained under `artifacts/openrouter-media/`.
+[video inventory](https://openrouter.ai/api/v1/videos/models).
 
 The controlled integration test exercises the SDK, installed provider, catalog
 grants, Control, State, Content and Usage, including host reopen and lost

@@ -1,14 +1,28 @@
 {
-  "description": "Windows desktop delivery: verified replacement with History writer exclusion, stable launch environment and packaged restart. No live inference.",
+  "description": "Desktop delivery and upgrades: release transitions, retained bindings, runtime compatibility and storage maintenance.",
   "tests": [
+    "tests/agent-connection-update.test.ts",
+    "tests/agent-source-update.test.ts",
     "tests/desktop.test.ts",
     "tests/desktop-update.test.ts",
-    "tests/evaluation-cache.test.ts",
-    "tests/ui-catalog-retention.test.ts"
+    "tests/development-binding-compatibility.test.ts",
+    "tests/distribution-loading.test.ts",
+    "tests/machine-reader-upgrade.test.ts",
+    "tests/runtime-compatibility.test.ts"
   ],
   "cases": [
     {
       "scenario": "evals/scenarios/desktop-delivery.ts"
+    },
+    {
+      "scenario": "evals/scenarios/desktop-release-transition.ts",
+      "input": {
+        "previous": "/mnt/c/Users/LEGION/AppData/Local/Temp/berry-evaluations/desktop/f9e86ff2ac8ff135d036ad6f78bd6e8ded76df54ca53713e52ad6fba193af59c",
+        "previousIdentity": "f9e86ff2ac8ff135d036ad6f78bd6e8ded76df54ca53713e52ad6fba193af59c"
+      }
+    },
+    {
+      "scenario": "evals/scenarios/storage-maintenance.ts"
     }
   ]
 }

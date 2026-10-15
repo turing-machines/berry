@@ -1,13 +1,22 @@
 {
-  "description": "Automatic original conversation indexing: startup, incremental catchup, restart, source access, exact provenance and original conversation continuation without publication or maintenance inference.",
+  "description": "History search and recall: retained indexes, State and Home recall journeys.",
   "tests": [
-    "tests/history-search.test.ts", "tests/history-recall.test.ts", "tests/harness-sessions.test.ts", "tests/communication.test.ts",
-    "tests/retained-index.test.ts", "tests/recall-publication.test.ts", "tests/context-projection.test.ts",
-    "tests/component-contracts.test.ts", "tests/runtime-compatibility.test.ts", "tests/agent-source-update.test.ts"
+    "tests/history-recall.test.ts",
+    "tests/history-search.test.ts",
+    "tests/longmemeval-retrieval.test.ts",
+    "tests/recall-publication.test.ts",
+    "tests/retained-index.test.ts",
+    "tests/state.test.ts"
   ],
   "cases": [
-    {"scenario": "evals/scenarios/history-recall.ts"},
-    {"scenario": "evals/scenarios/harness-sessions.ts"},
-    {"scenario": "evals/scenarios/recall.ts"}
+    {
+      "scenario": "evals/scenarios/history-recall.ts"
+    },
+    {
+      "scenario": "evals/scenarios/recall.ts"
+    },
+    {
+      "scenario": "evals/scenarios/life-history-windows.ts"
+    }
   ]
 }

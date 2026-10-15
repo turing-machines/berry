@@ -251,30 +251,6 @@ test('shipped Gen UI is a normal composed reader with the same mechanism as docu
   assert.ok(!control.executions.flatMap(e=>e.calls).some(c=>c.target?.definition.name==="machine.ui.publish"))
 })
 
-test('every shipped composition pattern is selected and retained through the ordinary reader without execution',async t=>{
-  const guides=(await new SourceCapture().sources('bundles/authoring/patterns'))
-  for(const guide of guides) await t.test(parseSource(guide.content).definition.name,async t=>{
-    const name=parseSource(guide.content).definition.name
-    let selectedRef=''
-    const f=fixture(input=>references(input).length?answer('Pattern guidance ready'):invoke('choose_pattern',name),()=>selectedRef)
-    const b=bind([source('main','Read design guidance.',{...gen,tools:['choose_pattern']}),
-      ...[{path: 'choose_pattern.md', content: readFileSync('bundles/authoring/choose_pattern.md', 'utf8')}],...guides],f.catalog)
-    const compiled=readComposition(ref=>b.graph.memory.get(ref),b.graph.root)
-    selectedRef=[...compiled.sources].find(([,item])=>item.source.definition.name===name)![0]
-    const {control,history}=await setup(b.bindings);t.after(()=>control.close());await history.admit(b.bytes)
-    const id=await control.start(b.entry.target,'Explain a pattern',b.entry.permissions,budget())
-    assert.deepEqual(await control.run(id),{status:'completed',content:'Pattern guidance ready'})
-    assert.equal(f.classifications.length,1)
-    const retained=references(f.generations.at(-1)!)
-    assert.equal(retained.length,1,'Only the selected guide enters the caller context')
-    assert.deepEqual((retained[0]!.content as any).value,b.graph.memory.get(selectedRef))
-    assert.deepEqual(f.generations.at(-1)!.tools.map(item=>item.name),['choose_pattern'])
-    const calls=control.executions.flatMap(item=>item.calls).map(call=>call.target?.definition.name)
-    assert.equal(calls.filter(name=>name==='load').length,1)
-    assert.ok(calls.every(name=>['generate','classify','choose_pattern','load'].includes(name!)))
-  })
-})
-
 test('superseded forwarding, malformed projections and unresolved references are refused at build',()=>{
   assert.throws(()=>parseSource(source('bad','export default ()=>null',{language:'javascript',forward:['x']}).content),/forward/)
   assert.throws(()=>buildComposition([selector('code',{next:{to:'load',input:{
