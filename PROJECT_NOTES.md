@@ -1,3 +1,27 @@
+Startup readiness delivery (2026-10-15): desktop starts its runtime before the
+shell window; HTTP and chat publish before component activation; optional JSON-render
+and A2UI validators compile on first use; the native audio identity probe no longer
+blocks the event loop; shipped component modules load one per event-loop turn; a
+per-request tool vocabulary no longer waits for every catalog; retained machines read
+their declaration from History instead of re-importing the distribution. A stale
+connection.json whose PID was reused after a Windows reboot no longer blocks startup
+(observed on the user's machine). Node's compile cache was measured and rejected: the
+first read of fresh cache files cost about 4 s on Windows. Source 2175ff74, packaged
+with retained UI catalogs from fc021f47: artifact
+cd2eda8dee63d124b5806a07b41cab0b32d772d944ae2faf84418dbed9a2819c, installed and running
+in C:\Berry. Qualification: both typechecks, architecture, 366 tests, five packaged
+cases. Earlier cohorts retain native Node SIGSEGVs and one audio probe failure; the
+affected files pass separately. Private-profile Windows results: warm composer 7.7-8.0 s
+to 3.3-4.3 s, 100 messages 8.1-8.4 s to 3.9-4.0 s, Reset 6.0 s to 1.4-1.5 s. Real
+profile: chat HTTP 9.45 s to 3.7-4.2 s; History open (1.6 s), installation records
+(0.6 s) and Control restore (0.4 s) now dominate. Main contracts differ from the
+pre-refactor capture fc021f47 (FFmpeg/Gemini hash their own sources;
+machine.package.* descriptions changed). Video Studio and Agent Builder were
+re-prepared through the public review flow with identical package, permissions,
+connections and agents. History prefix 31653 is exact; four commits were appended.
+Usage, secrets and other selections are unchanged. No Reset or inference on the user's
+machine.
+
 Canonical main desktop delivery (2026-10-14): the installation gap below is closed.
 Actual rebuilt artifact 58f28ab602d5f42331e7cfd403585bc07137b0b5e25a7b9c314de073f863e618
 is installed in C:\Berry and verified after restart (shell 31472/runtime 14660).
