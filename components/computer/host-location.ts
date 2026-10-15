@@ -14,7 +14,10 @@ export type HostInformation = Readonly<{platform: string; arch: string; home: st
 function helper(platform: 'linux' | 'win32') {
   const runtime = fileURLToPath(new URL(`./runtime/${platform}-${process.arch}/${platform === 'win32' ? 'node.exe' : 'node'}`, import.meta.url))
   if (!existsSync(runtime)) throw new Error('The shipped ' + platform + ' host runtime is unavailable')
-  return {runtime, worker: fileURLToPath(new URL('./host-worker.ts', import.meta.url))}
+  // A distribution ships the worker as one bundled module (desktop-runtime);
+  // a source checkout loads its TypeScript graph.
+  const bundled = fileURLToPath(new URL('./host-worker.mjs', import.meta.url))
+  return {runtime, worker: existsSync(bundled) ? bundled : fileURLToPath(new URL('./host-worker.ts', import.meta.url))}
 }
 const hostEnvironment = () => Object.fromEntries(Object.entries(process.env).filter(([name, value]) => value !== undefined
   && ['PATH', 'SYSTEMROOT', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'HOME', 'USERPROFILE', 'USERNAME', 'APPDATA', 'LOCALAPPDATA', 'PROGRAMFILES'].includes(name.toUpperCase()))) as Record<string, string>

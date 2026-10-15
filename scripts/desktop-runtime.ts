@@ -87,6 +87,13 @@ await cachedBuild({name: 'runtime',
       const peer = platform === 'win32' ? 'linux' : 'win32'
       await buildHostRuntime(peer, arch as 'x64' | 'arm64', join(host, `components/computer/runtime/${peer}-${arch}`), downloads)
     }
+    // A WSL host loads its worker across the Windows file system, where every
+    // module costs a round trip. One bundled module replaces that graph; the
+    // native PTY stays external and import.meta.url keeps its directory.
+    const {build: bundle} = await import('esbuild')
+    await bundle({entryPoints: [join(host, 'components/computer/host-worker.ts')], outfile: join(host, 'components/computer/host-worker.mjs'),
+      bundle: true, format: 'esm', platform: 'node', target: 'node24', external: ['node-pty'], legalComments: 'none', logLevel: 'warning',
+      banner: {js: "import {createRequire as berryRequire} from 'node:module'; const require = berryRequire(import.meta.url);"}})
     if (['linux-x64', 'linux-arm64', 'win32-x64', 'darwin-x64', 'darwin-arm64'].includes(`${platform}-${arch}`)
       && !existsSync(join(host, `node_modules/@roamhq/wrtc-${platform}-${arch}`))) throw new Error('The target WebRTC prebuild is missing')
     const sourceNativeArchive = process.env.BERRY_WEBRTC_NATIVE_ARCHIVE
