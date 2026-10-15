@@ -260,6 +260,9 @@ export class Server {
       // callback code or capability is copied into diagnostics.
       route = logRoute(url.pathname)
       if (path.length > 3) throw new HTTPError(404, 'Unknown endpoint')
+      // Background activation publishes some channels after the machine is
+      // readable. Like an observation, only a request naming one joins it.
+      if (resource === 'resources' && id && !this.#resources.has(id)) {await this.#prepare(lifetime.signal); this.#readResources()}
       const isPortRead = resource === 'ports' && id && request.method === 'GET' && (action === undefined || action === 'events')
       const isInstanceRead = resource === 'instances' && path.length === 1 && request.method === 'GET'
       const isHistoryRead = ['instances','executions'].includes(resource!) && id && action === 'history' && request.method === 'GET'

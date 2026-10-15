@@ -187,7 +187,11 @@ test('hosting captures the actual driver set before exposing service tools', {ti
     assert.equal(info.resources.includes('services'), false, 'A pending driver cannot be omitted from the captured service contracts')
     await new Promise(resolve => setTimeout(resolve, 10))
   }
+  // A read naming the unpublished channel joins initialization instead of a 404.
+  const pending = f.request('/resources/services')
+  await new Promise(resolve => setTimeout(resolve, 100))
   f.release()
+  assert.deepEqual((await pending).items, [])
   const {assembly} = await f.opening
   assert.deepEqual(assembly.bindings.filter(binding => binding.id.startsWith('machine.service.') || binding.id.startsWith('machine.schedule.')).map(targetOf), f.hostingTargets)
   assert.deepEqual((await f.request('/resources/services')).items, [])
