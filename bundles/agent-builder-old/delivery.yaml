@@ -1,2 +1,0 @@
-# Independent delivery-gate evaluation; the ordinary application keeps this private.
-exports: [deliver_candidate]
