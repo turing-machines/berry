@@ -49,6 +49,9 @@
       "scenario": "evals/scenarios/runtime-readiness.ts"
     },
     {
+      "scenario": "evals/scenarios/startup-latency.ts"
+    },
+    {
       "scenario": "evals/scenarios/document-retention.ts"
     }
   ]
