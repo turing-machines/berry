@@ -8,7 +8,7 @@ import {join} from 'node:path'
 import type OpenAI from 'openai'
 import {Evidence, EvidenceReader, replace} from '../evals/evidence.ts'
 import {Steps, readSteps} from '../evals/steps.ts'
-import {uxGrader} from '../evals/graders/ux.ts'
+import {uxGrader, uxVersion} from '../evals/graders/ux.ts'
 import {serveDashboard} from '../evals/dashboard/server.ts'
 
 const screen = new Uint8Array([137, 80, 78, 71, 1, 2, 3])
@@ -42,7 +42,7 @@ test('a journey step records its screen, duration and platform errors, and keeps
   } finally {await rm(directory, {recursive: true, force: true})}
 })
 
-test('the model review returns step-referenced hypotheses and needs a credential to run', async () => {
+test('the model reviews each screen and the whole flow for consumers, returns step-referenced hypotheses and needs a credential', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-ux-'))
   const saved = process.env.OPENROUTER_API_KEY
   try {
@@ -60,22 +60,29 @@ test('the model review returns step-referenced hypotheses and needs a credential
       usage: {prompt_tokens: 100, completion_tokens: 10}}) as unknown as OpenAI.Chat.Completions.ChatCompletion
     const grader = uxGrader({model: 'judge-model', request: async body => {
       bodies.push(body)
-      // The grouping pass names both reports of one problem; report 2 stays alone.
-      if (body.response_format?.type === 'json_schema' && body.response_format.json_schema.name === 'groups')
-        return answer({groups: [{ids: [0, 1], summary: 'The header shows an internal instance identifier.'}, {ids: [7], summary: 'Out of range'}]})
+      const name = body.response_format?.type === 'json_schema' ? body.response_format.json_schema.name : ''
+      // The grouping pass names both reports of one problem; the others stay alone.
+      if (name === 'groups') return answer({groups: [{ids: [0, 1], summary: 'The header shows an internal instance identifier.'}, {ids: [7], summary: 'Out of range'}]})
+      if (name === 'flow') return answer({findings: [{category: 'friction', summary: 'Asking and sending take two steps; Apple designers would send on choosing.', steps: [1, 2]},
+        {category: 'friction', summary: 'Ignored without steps.', steps: [9]}]})
       const second = JSON.stringify(body.messages[1]).includes('This step: 2.')
       return answer({findings: [{category: 'technical', summary: second ? 'The identifier is still in the header.' : 'The header shows an identifier.'},
         ...(second ? [{category: 'visual', summary: 'The Send button overlaps the field.'}, {category: 'unlisted', summary: 'Ignored'}] : [])]})
     }})
     const grade = await grader.assess(reader, AbortSignal.timeout(5000))
+    const second = bodies.find(body => JSON.stringify(body.messages[1]).includes('This step: 2.'))!
     assert.equal(grade.status, 'inconclusive')
+    const both = ['desktop/steps/001/step', 'desktop/steps/001/screenshot.png', 'desktop/steps/002/step', 'desktop/steps/002/screenshot.png']
     assert.deepEqual(grade.findings, [
-      {summary: 'Technical detail shown: The header shows an internal instance identifier.', layer: 'client', confidence: 'hypothesis',
-        evidence: ['desktop/steps/001/step', 'desktop/steps/001/screenshot.png', 'desktop/steps/002/step', 'desktop/steps/002/screenshot.png']},
+      {summary: 'Technical detail shown: The header shows an internal instance identifier.', layer: 'client', confidence: 'hypothesis', evidence: both},
+      {summary: 'Friction: Asking and sending take two steps; Apple designers would send on choosing.', layer: 'client', confidence: 'hypothesis', evidence: both},
       {summary: 'Visual defect: The Send button overlaps the field.', layer: 'client', confidence: 'hypothesis',
         evidence: ['desktop/steps/002/step', 'desktop/steps/002/screenshot.png']}])
-    assert.deepEqual(grade.metrics, {steps: 2, reports: 3, findings: 2, inputTokens: 300, outputTokens: 30})
-    const second = bodies.find(body => JSON.stringify(body).includes('This step: 2.'))!
+    assert.deepEqual(grade.metrics, {steps: 2, reports: 4, findings: 3, inputTokens: 400, outputTokens: 40})
+    // Both reviews take the consumer view and the Apple design standard; the flow review sees every screen in order.
+    const flow = bodies.find(body => body.response_format?.type === 'json_schema' && body.response_format.json_schema.name === 'flow')!
+    for (const body of [flow, second]) assert.match(String(body.messages[0]!.content), /world's best Apple designers[\s\S]*mainstream, non-technical people/)
+    assert.equal((flow.messages[1]!.content as OpenAI.Chat.Completions.ChatCompletionContentPart[]).filter(part => part.type === 'image_url').length, 2)
     assert.equal(second.model, 'judge-model')
     assert.equal((second.messages[1]!.content as OpenAI.Chat.Completions.ChatCompletionContentPart[]).filter(part => part.type === 'image_url').length, 2, 'The previous and current screens')
     delete process.env.OPENROUTER_API_KEY
@@ -153,6 +160,7 @@ test('the review page shows finished and live steps with findings, the previous 
       assert.equal(old.live, false)
       assert.deepEqual(old.findings, [{grader: 'ux', summary: 'Visual defect: The send button overlaps the field.', step: 'Open home', also: []}])
       assert.deepEqual([...(await call(dashboard.url + old.steps[0].screenshot.slice(1))).body], [...screen])
+      assert.deepEqual(JSON.parse((await call(dashboard.url + 'api/evidence?run=run-1&trial=001&name=scenario')).body.toString()), {description: 'First use'})
       const live = JSON.parse((await call(dashboard.url + 'api/trial?run=run-2&trial=001')).body.toString())
       assert.equal(live.live, true)
       assert.equal(live.description, 'First use')
@@ -187,11 +195,20 @@ test('the review page shows finished and live steps with findings, the previous 
       for (const invalid of [{regions: [{x: 0.9, y: 0, width: 0.3, height: 0.1}]}, {regions: []}, {image: 'data:image/png;base64,' + png.toString('base64')},
         {regions: [{x: 0, y: 0, width: 0.1, height: 0.1}], image: 'data:image/png;base64,AAAA'}])
         assert.equal((await call(dashboard.url + 'api/comments', {method: 'POST', type: json, body: {author: 'user', scenario, step: 'Open home', text: 'Invalid', ...invalid}})).status, 400)
+      // A comment is deleted with its marked screen.
+      assert.equal((await call(dashboard.url + 'api/comments?id=' + marked.id, {method: 'DELETE'})).status, 200)
+      assert.equal((await call(dashboard.url + 'api/mark?id=' + marked.id)).status, 400)
+      assert.ok(!(JSON.parse((await call(dashboard.url + 'api/comments')).body.toString()) as {id: string}[]).some(item => item.id === marked.id))
       assert.equal((await call(dashboard.url + 'api/comments', {method: 'POST', type: 'text/plain', body: {author: 'user'}})).status, 415)
       assert.equal((await call(dashboard.url + 'api/comments', {method: 'POST', type: json, body: {author: 'user', ref: 'unknown', status: 'resolved'}})).status, 400)
       assert.equal((await call(dashboard.url + 'api/runs', {host: 'attacker.example'})).status, 403)
       assert.equal((await call(dashboard.url + 'api/trial?run=..&trial=001')).status, 400)
       assert.equal((await call(dashboard.url + 'api/evidence?run=run-1&trial=001&name=manifest.json')).status, 400)
+      // A run without a live owner cannot be stopped; deleting it removes its directory and its comments.
+      assert.equal((await call(dashboard.url + 'api/runs', {method: 'POST', type: json, body: {run: 'run-2', action: 'stop'}})).status, 400)
+      assert.equal((await call(dashboard.url + 'api/runs?run=run-1', {method: 'DELETE'})).status, 200)
+      assert.deepEqual((JSON.parse((await call(dashboard.url + 'api/runs')).body.toString()) as {id: string}[]).map(run => run.id), ['run-3', 'run-2'])
+      assert.ok(!(JSON.parse((await call(dashboard.url + 'api/comments')).body.toString()) as {run?: string}[]).some(item => item.run === 'run-1'))
     } finally {await dashboard.close()}
   } finally {await rm(root, {recursive: true, force: true})}
 })
@@ -217,16 +234,17 @@ test('a new run opens the review page unless a page already follows the runs', a
   }
 })
 
-test('handoffs go to one Claude Code session that each handoff resumes, with the model review first and automatic handoffs of finished runs', async () => {
+test('each scenario works in its own worktree and session: scenarios in parallel, one scenario in order, with pause, stop and messages', async () => {
   const root = await mkdtemp(join(tmpdir(), 'berry-review-handoff-')), repository = await mkdtemp(join(tmpdir(), 'berry-review-repository-'))
-  const scenario = 'evals/scenarios/client-ux.ts', saved = process.env.ANTHROPIC_API_KEY
+  const worktrees = await mkdtemp(join(tmpdir(), 'berry-review-worktrees-')), saved = process.env.ANTHROPIC_API_KEY
+  const ux = 'evals/scenarios/client-ux.ts', navigation = 'evals/scenarios/client-navigation.ts'
   const assessed = async (run: string, findings: readonly string[]) => writeFile(join(root, run, 'trials', '001', 'assessments', randomUUID() + '.json'), JSON.stringify({
-    at: new Date().toISOString(), status: 'pass', grades: [{id: 'ux', version: '2', required: false, status: findings.length ? 'inconclusive' : 'pass', explanation: 'Reviewed',
+    at: new Date().toISOString(), status: 'pass', grades: [{id: 'ux', version: uxVersion, required: false, status: findings.length ? 'inconclusive' : 'pass', explanation: 'Reviewed',
       evidence: ['desktop/steps/001/step'], metrics: {steps: 1}, findings: findings.map(summary => ({summary, layer: 'client', confidence: 'hypothesis', evidence: ['desktop/steps/001/step']}))}]}))
-  const trial = async (run: string, started: string) => {
+  // A run becomes visible with its experiment record, so that is written last.
+  const trial = async (run: string, scenario: string, started: string, findings?: readonly string[]) => {
     const directory = join(root, run, 'trials', '001')
     await mkdir(join(directory, 'assessments'), {recursive: true})
-    await writeFile(join(root, run, 'experiment.json'), JSON.stringify({started, status: 'pass'}))
     await writeFile(join(directory, 'manifest.json'), JSON.stringify({scenario, started}))
     await writeFile(join(directory, 'report.json'), JSON.stringify({status: 'pass'}))
     const evidence = new Evidence(join(directory, 'evidence'), 1_000_000)
@@ -234,88 +252,111 @@ test('handoffs go to one Claude Code session that each handoff resumes, with the
     await evidence.save('desktop/steps/001/screenshot.png', screen, 'image/png')
     await evidence.json('desktop/steps/001/step', step(1, 'Open home'))
     await evidence.seal()
+    if (findings) await assessed(run, findings)
+    await writeFile(join(root, run, 'experiment.json'), JSON.stringify({started, status: 'pass'}))
   }
-  const started: {command: string; args: readonly string[]; cwd: string; output: string; key: string | undefined; pid: number}[] = [], running = new Set<number>()
+  type Started = {command: string; args: readonly string[]; cwd: string; output: string; key: string | undefined; pid: number}
+  const started: Started[] = [], running = new Set<number>(), signals: [number, string][] = []
   let pid = 100, open: readonly string[] = []
   const dashboard = await serveDashboard(root, 0, {open: () => {}, scanMs: 20, repository, iterations: {
     start: (command, args, options) => {started.push({command, args, cwd: options.cwd, output: options.output, key: options.environment.ANTHROPIC_API_KEY, pid: ++pid}); running.add(pid); return pid},
-    alive: id => running.has(id), sessions: async () => open}})
-  const until = async (done: () => Promise<boolean>) => {for (let i = 0; i < 200 && !await done(); i++) await new Promise(resolve => setTimeout(resolve, 20))}
-  type Handoff = {mode: string; status: string; trials: {run: string}[]; report?: string; session?: string; summary?: string; costUSD?: number; activity?: string}
-  const handoffs = async () => (JSON.parse((await call(dashboard.url + 'api/handoffs')).body.toString()) as Handoff[])
+    identify: async id => ({pid: id, boot: 'boot', start: String(id)}), alive: async process => running.has(process.pid),
+    signal: async (process, signal) => {signals.push([process.pid, signal]); if (signal === 'SIGTERM') running.delete(process.pid)},
+    sessions: async () => open,
+    worktree: async scenario => {const path = join(worktrees, scenario.split('/').pop()!.replace('.ts', '')); await mkdir(path, {recursive: true}); return path}}})
+  const until = async (done: () => Promise<boolean>) => {
+    for (let i = 0; i < 500; i++) {if (await done()) return; await new Promise(resolve => setTimeout(resolve, 20))}
+    assert.fail('The expected handoff state did not arrive')
+  }
+  type Handoff = {id: string; mode: string; scenario: string; status: string; trials: {run: string}[]; report?: string; session?: string; worktree?: string; summary?: string; costUSD?: number; activity?: string}
+  const handoffs = async () => JSON.parse((await call(dashboard.url + 'api/handoffs')).body.toString()) as Handoff[]
+  const settings = async () => JSON.parse((await call(dashboard.url + 'api/settings')).body.toString()) as {sessions: Record<string, string>; remaining: number; auto: boolean}
   const json = 'application/json', send = (body: unknown) => call(dashboard.url + 'api/handoffs', {method: 'POST', type: json, body})
-  const finish = async (session: (typeof started)[number], result: string) => {
-    await writeFile(session.output, [{type: 'assistant', message: {content: [{type: 'text', text: 'Done.'}]}}, {type: 'result', is_error: false, result, total_cost_usd: 1.5}]
-      .map(event => JSON.stringify(event)).join('\n') + '\n')
+  const control = (id: string, action: string) => call(dashboard.url + 'api/control', {method: 'POST', type: json, body: {id, action}})
+  const sessionOf = (handoff: Handoff) => started.find(item => item.command === 'claude' && item.output.includes(handoff.id))!
+  const finish = async (session: Started, result: string) => {
+    await writeFile(session.output, JSON.stringify({type: 'result', is_error: false, result, total_cost_usd: 1.5}) + '\n')
     running.delete(session.pid)
   }
+  const status = async (id: string) => (await handoffs()).find(item => item.id === id)!.status
   try {
     process.env.ANTHROPIC_API_KEY = 'evaluation-key'
     await mkdir(join(repository, 'evals/suites'), {recursive: true})
-    await writeFile(join(repository, 'evals/suites/client.json'), JSON.stringify({cases: [{scenario}]}))
-    await trial('run-1', '2026-01-01T10:00:00.000Z')
-    await assessed('run-1', [])
-    assert.equal((await send({trials: [{run: 'run-1', trial: '001'}]})).status, 200)
-    assert.deepEqual((await handoffs()).map(item => item.status), ['empty'], 'Nothing open: no session')
+    await writeFile(join(repository, 'evals/suites/client.json'), JSON.stringify({cases: [{scenario: ux}, {scenario: navigation}]}))
+    await trial('run-1', ux, '2026-01-01T10:00:00.000Z', [])
+    const [empty] = JSON.parse((await send({trials: [{run: 'run-1', trial: '001'}]})).body.toString()) as Handoff[]
+    await until(async () => await status(empty!.id) === 'empty')
 
-    // The first handoff starts the Berry UX session with the Claude Code login.
-    await call(dashboard.url + 'api/comments', {method: 'POST', type: json, body: {author: 'user', scenario, step: 'Open home', run: 'run-1', trial: '001', text: 'The welcome text is too long.',
+    // The first handoff of a scenario creates its worktree session, signed in as the person's Claude Code.
+    await call(dashboard.url + 'api/comments', {method: 'POST', type: json, body: {author: 'user', scenario: ux, step: 'Open home', run: 'run-1', trial: '001', text: 'The welcome text is too long.',
       regions: [{x: 0.1, y: 0.2, width: 0.3, height: 0.1}], image: 'data:image/png;base64,' + Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).toString('base64')}})
-    await send({trials: [{run: 'run-1', trial: '001'}]})
-    const review = (await handoffs())[1]!
-    assert.equal(review.status, 'working')
-    const first = started.at(-1)!, session = JSON.parse((await call(dashboard.url + 'api/settings')).body.toString()).session
-    assert.deepEqual([first.command, first.cwd, first.key], ['claude', repository, undefined])
-    assert.deepEqual(first.args.slice(0, 7), ['-p', '--permission-mode', 'auto', '--session-id', session, '-n', 'Berry UX'])
-    const report = await readFile(review.report!, 'utf8')
-    assert.match(report, /## Step 1\. Open home/)
-    assert.match(report, /\(reviewer\): The welcome text is too long\./)
-    assert.match(report, /Marked areas on the screen of run run-1 \(left, top, width, height of the screen\): 1\) 10%, 20%, 30%, 10%/)
-    assert.match(report, new RegExp(`Marked screen: ${join(root, 'marks')}/[0-9a-f-]{36}\\.png`))
-    assert.match(report, /npm run eval -- suite evals\/suites\/client\.json --cases evals\/scenarios\/client-ux\.ts/)
+    const [review] = JSON.parse((await send({trials: [{run: 'run-1', trial: '001'}]})).body.toString()) as Handoff[]
+    await until(async () => await status(review!.id) === 'working')
+    const first = sessionOf(review!), uxSession = (await settings()).sessions[ux]!
+    assert.deepEqual([first.cwd, first.key], [join(worktrees, 'client-ux'), undefined])
+    assert.deepEqual(first.args.slice(0, 7), ['-p', '--permission-mode', 'auto', '--session-id', uxSession, '-n', 'Berry UX · client-ux'])
+    const report = await readFile((await handoffs()).find(item => item.id === review!.id)!.report!, 'utf8')
+    assert.match(report, /## Goal\n\nBerry must be a consumer-grade product\. The audience is mainstream, non-technical people[\s\S]*the world's best Apple designers would[\s\S]*remove what they would remove, redo what they would redo/)
+    assert.match(report, /Reviewer:\n- Comment `[0-9a-f-]{36}` \(reviewer, written on run run-1\): The welcome text is too long\./)
+    assert.match(report, new RegExp(`Marked screen: ${join(root, 'marks')}/[0-9a-f-]{36}\\.png is the screen of run run-1 with one red box numbered 1; the comment is about what is inside it\\.`))
+    assert.match(report, /Boxes as fractions of that screen \(left, top, width, height\): 1\) 10%, 20%, 30%, 10%/)
+    assert.match(report, /worktree of client-ux on branch `review\/client-ux`[\s\S]*git rebase main[\s\S]*--output [^\s]+\/\$\(date \+%Y%m%d-%H%M\)-client-ux[\s\S]*merge --ff-only review\/client-ux/)
     assert.deepEqual([...await readFile(report.match(/Screen after the step: (\S+)/)![1]!)], [...screen])
-    // The page shows what the session does right now.
-    await writeFile(first.output, JSON.stringify({type: 'assistant', message: {content: [{type: 'tool_use', name: 'Bash', input: {command: 'npm run desktop:build -- win32 x64'}}]}}) + '\n')
-    assert.equal((await handoffs())[1]!.activity, 'Bash: npm run desktop:build -- win32 x64')
-    await finish(first, 'Shortened the welcome text.')
-    await until(async () => (await handoffs())[1]!.status === 'done')
-    assert.deepEqual([(await handoffs())[1]!.summary, (await handoffs())[1]!.costUSD], ['Shortened the welcome text.', 1.5])
+    await writeFile(first.output, JSON.stringify({type: 'assistant', message: {content: [{type: 'tool_use', name: 'Bash', input: {description: 'Rebuild the desktop'}}]}}) + '\n')
+    assert.equal((await handoffs()).find(item => item.id === review!.id)!.activity, 'Bash: Rebuild the desktop')
 
-    // Send all takes the newest finished trial of every scenario; a run without a model review gets one first.
-    await trial('run-2', '2026-01-02T10:00:00.000Z')
-    await send({all: true})
-    let batch = (await handoffs())[2]!
-    assert.deepEqual([batch.status, batch.trials.map(item => item.run)], ['assessing', ['run-2']])
-    const assess = started.at(-1)!
-    assert.deepEqual([assess.command, assess.args.slice(-2)], [process.execPath, ['assess', join(root, 'run-2', 'trials', '001')]])
-    await assessed('run-2', ['Technical detail shown: the header shows an identifier.'])
-    open = [session]
-    running.delete(assess.pid)
-    await until(async () => (await handoffs())[2]!.status === 'queued')
+    // Pause and resume reach the session's process tree.
+    await control(review!.id, 'pause')
+    assert.deepEqual([await status(review!.id), signals.at(-1)], ['paused', [first.pid, 'SIGSTOP']])
+    await control(review!.id, 'resume')
+    assert.deepEqual([await status(review!.id), signals.at(-1)], ['working', [first.pid, 'SIGCONT']])
+
+    // Another scenario works at the same time in its own worktree and session; the same scenario waits.
+    await trial('run-2', navigation, '2026-01-02T10:00:00.000Z', ['Visual defect: the tabs overlap.'])
+    const [other] = JSON.parse((await send({trials: [{run: 'run-2', trial: '001'}]})).body.toString()) as Handoff[]
+    await until(async () => await status(other!.id) === 'working')
+    assert.equal(sessionOf(other!).cwd, join(worktrees, 'client-navigation'))
+    assert.notEqual((await settings()).sessions[navigation], uxSession)
+    await trial('run-3', ux, '2026-01-03T10:00:00.000Z', ['Technical detail shown: the header shows an identifier.'])
+    const [next] = JSON.parse((await send({trials: [{run: 'run-3', trial: '001'}]})).body.toString()) as Handoff[]
+    await until(async () => await status(next!.id) === 'queued')
     await new Promise(resolve => setTimeout(resolve, 100))
-    assert.equal((await handoffs())[2]!.status, 'queued', 'A session open in a terminal is not resumed')
-    open = []
-    await until(async () => (await handoffs())[2]!.status === 'working')
-    batch = (await handoffs())[2]!
-    assert.deepEqual(started.at(-1)!.args.slice(0, 5), ['-p', '--permission-mode', 'auto', '--resume', session], 'The same session continues')
-    assert.match(await readFile(batch.report!, 'utf8'), /\(model finding\): Technical detail shown: the header shows an identifier\./)
-    const comments = JSON.parse((await call(dashboard.url + 'api/comments')).body.toString()) as {author: string; origin?: string; text: string}[]
-    assert.ok(comments.some(comment => comment.author === 'agent' && comment.origin === 'model' && comment.text.startsWith('Technical detail shown')))
-    await finish(started.at(-1)!, 'Removed the identifier.')
-    await until(async () => (await handoffs())[2]!.status === 'done')
+    assert.equal(await status(next!.id), 'queued', 'One scenario takes its handoffs in order')
+    await finish(first, 'Shortened the welcome text.')
+    await until(async () => await status(review!.id) === 'done')
+    await until(async () => await status(next!.id) === 'working')
+    assert.deepEqual(sessionOf(next!).args.slice(0, 5), ['-p', '--permission-mode', 'auto', '--resume', uxSession], 'The scenario session continues')
+    const nextReport = await readFile((await handoffs()).find(item => item.id === next!.id)!.report!, 'utf8')
+    assert.match(nextReport, /\(model finding, written on run run-3\): Technical detail shown: the header shows an identifier\./)
+    assert.doesNotMatch(nextReport, /The welcome text is too long/, 'A comment on run-1 does not move to run-3')
 
-    // Automatic mode hands off each newly finished run.
-    const settings = JSON.parse((await call(dashboard.url + 'api/settings', {method: 'POST', type: json, body: {auto: true}})).body.toString())
-    assert.deepEqual([settings.auto, settings.remaining], [true, 3])
-    await trial('run-3', new Date(Date.now() + 1000).toISOString())
-    await assessed('run-3', ['Visual defect: the send button overlaps the field.'])
-    await until(async () => (await handoffs()).some(item => item.mode === 'auto' && item.status === 'working'))
-    assert.deepEqual((await handoffs()).find(item => item.mode === 'auto')!.trials.map(item => item.run), ['run-3'])
-    assert.equal(JSON.parse((await call(dashboard.url + 'api/settings')).body.toString()).remaining, 2)
+    // Stop ends the session's tree and stays the outcome.
+    await control(next!.id, 'stop')
+    assert.deepEqual([await status(next!.id), signals.at(-1)], ['stopped', [sessionOf(next!).pid, 'SIGTERM']])
+    await new Promise(resolve => setTimeout(resolve, 100))
+    assert.equal(await status(next!.id), 'stopped')
+
+    // A message continues the session of an earlier handoff, where it worked.
+    const [message] = [JSON.parse((await send({follow: review!.id, text: 'Make the welcome even shorter.'})).body.toString()) as Handoff]
+    await until(async () => await status(message!.id) === 'working')
+    const followed = sessionOf(message!)
+    assert.deepEqual([followed.cwd, followed.args.slice(3, 5)], [join(worktrees, 'client-ux'), ['--resume', uxSession]])
+    assert.match(followed.args.at(-1)!, /The reviewer sent you a message about your last handoff; it is in \S+message\.md/)
+    const sent = await readFile((await handoffs()).find(item => item.id === message!.id)!.report!, 'utf8')
+    assert.match(sent, /Make the welcome even shorter\./)
+    assert.match(sent, new RegExp(`Its report, with the goal and the rules[^\\n]*${(await handoffs()).find(item => item.id === review!.id)!.report!.replaceAll('/', '\\/')}`))
+
+    // Automatic mode hands off each newly finished run; it waits for its scenario's session.
+    const enabled = JSON.parse((await call(dashboard.url + 'api/settings', {method: 'POST', type: json, body: {auto: true}})).body.toString())
+    assert.deepEqual([enabled.auto, enabled.remaining], [true, 3])
+    await trial('run-4', navigation, new Date(Date.now() + 1000).toISOString(), ['Visual defect: the send button overlaps the field.'])
+    await until(async () => (await handoffs()).some(item => item.mode === 'auto' && item.status === 'queued'))
+    assert.deepEqual((await handoffs()).find(item => item.mode === 'auto')!.trials.map(item => item.run), ['run-4'])
+    assert.equal((await settings()).remaining, 2)
   } finally {
     if (saved === undefined) delete process.env.ANTHROPIC_API_KEY
     else process.env.ANTHROPIC_API_KEY = saved
     await dashboard.close()
-    await rm(root, {recursive: true, force: true}); await rm(repository, {recursive: true, force: true})
+    for (const directory of [root, repository, worktrees]) await rm(directory, {recursive: true, force: true})
   }
 })

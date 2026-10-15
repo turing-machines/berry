@@ -2,12 +2,14 @@ import OpenAI from 'openai'
 import type {Grade, Grader} from '../scenario.ts'
 import type {EvidenceReader} from '../evidence.ts'
 import {readSteps, type RecordedStep} from '../steps.ts'
+import {consumerAudience, designStandard} from '../audience.ts'
 
-// A model reviews each recorded journey step as a product designer and QA
-// engineer would before release. Its findings are hypotheses for a person to
-// accept or reject; they never decide the trial. The prompt below, the model
-// and the token use are retained with each assessment through this source.
-// The review reaches the model through OpenRouter's OpenAI-compatible API.
+// A model reviews a recorded journey for the product's mainstream audience:
+// each step's screen, then the whole flow. Its findings are hypotheses for a
+// person to accept or reject; they never decide the trial. The prompts below,
+// the model and the token use are retained with each assessment through this
+// source. The review reaches the model through OpenRouter's OpenAI-compatible API.
+export const uxVersion = '3'
 type Request = (body: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming, signal: AbortSignal) => Promise<OpenAI.Chat.Completions.ChatCompletion>
 
 const categories = {
@@ -15,18 +17,37 @@ const categories = {
   friction: 'Friction', latency: 'Slow response', expectation: 'Unexpected result',
 } as const
 
-const system = `You review one step of a scripted journey through the Berry desktop application, as an experienced product designer and QA engineer would before a commercial release. A person performed the step through the real interface; you see the screen after it.
+const kinds = `- visual: broken, clipped, overlapping, misaligned, inconsistent or unfinished-looking rendering
+- complexity: controls, options, text or choices this audience does not need here; anything that could be removed, hidden or merged with the same result
+- technical: developer words, identifiers, file names, paths, codes, protocol or internal terms the person can see
+- error: an error the person meets, or a recorded platform error that affects them; error text that is not plain language
+- friction: an extra, confusing or avoidable action; a decision or confirmation the product could take care of itself
+- latency: noticeably slow for what it does (about 1 s keeps the flow; 10 s loses attention)
+- expectation: the result is not what this audience would expect, or they cannot tell what happened or what to do next`
 
-Report only problems a real user of this product would notice, be confused by, or be slowed down by:
-- visual: broken, clipped, overlapping, misaligned or inconsistent rendering
-- complexity: controls, text or options the person does not need here; anything that could be removed or merged with the same result
-- technical: implementation details shown to the person, such as identifiers, paths, error codes, protocol or developer terms
-- error: an error the person meets, or a recorded platform error that affects them
-- friction: an extra, confusing or avoidable action in the flow so far
-- latency: the step took noticeably long for what it does (about 1 s keeps the flow; 10 s loses attention)
-- expectation: the result differs from what the person would expect after this action
+const sample = 'The journey uses controlled sample content: placeholder messages, sample files and fixed answers. Do not report that content itself. In two or three sentences, name the visible element, the concrete problem, and what the designers would remove or how they would redo it. Report each problem once. Do not guess about anything the evidence does not show.'
 
-The journey uses controlled sample content: placeholder messages, sample files and fixed answers. Do not report that content itself. Name the visible element and the concrete problem in one or two sentences. Report each problem once. Return an empty list when the step looks right. Do not guess about anything the evidence does not show.`
+const system = `You review one step of a journey through Berry, a consumer product, as the world's best Apple designers review a release candidate.
+
+${designStandard}
+
+${consumerAudience}
+
+A person performed the step through the real interface; you see the screen before and after it. Report every problem this audience would meet on this screen:
+${kinds}
+
+${sample} Return an empty list when the step would satisfy this audience.`
+
+const flowSystem = `You review a whole journey through Berry, a consumer product, as the world's best Apple designers review a release candidate.
+
+${designStandard}
+
+${consumerAudience}
+
+You see every step of one journey in order, with the screen after it. Judge the flow as a whole for this audience: how many steps, screens and decisions it takes compared with the best consumer apps for the same goal; steps that could disappear or happen automatically; confirmations and choices the product could make itself; dead ends, unclear transitions, and terms or layouts that change between screens; moments where the person cannot tell what happened or what to do next. Report problems of the flow; leave problems that sit within one screen to the per-step review. Kinds:
+${kinds}
+
+${sample} List the numbers of the steps each problem involves. Return an empty list when the flow would satisfy this audience.`
 
 // Structured output: current Claude models refuse a forced tool choice.
 const format: OpenAI.ResponseFormatJSONSchema = {type: 'json_schema', json_schema: {name: 'findings', strict: true,
@@ -35,7 +56,13 @@ const format: OpenAI.ResponseFormatJSONSchema = {type: 'json_schema', json_schem
     properties: {category: {type: 'string', enum: Object.keys(categories)}, summary: {type: 'string'}}}}}},
 }}
 
-const merge = `You receive problems a reviewer reported on individual steps of one user journey. The same problem is often reported again on later steps while the same screen or element stays visible. Group the reports that describe the same underlying problem and write one concise summary per group, one or two sentences naming the element. Never merge different problems. Every report id belongs to exactly one group.`
+const flowFormat: OpenAI.ResponseFormatJSONSchema = {type: 'json_schema', json_schema: {name: 'flow', strict: true,
+  schema: {type: 'object', additionalProperties: false, required: ['findings'], properties: {findings: {type: 'array', items: {
+    type: 'object', additionalProperties: false, required: ['category', 'summary', 'steps'],
+    properties: {category: {type: 'string', enum: Object.keys(categories)}, summary: {type: 'string'}, steps: {type: 'array', items: {type: 'integer'}}}}}}},
+}}
+
+const merge = `You receive problems reviewers reported on one user journey: some about one step's screen, some about the flow across several steps. The same problem is often reported again on later steps while the same screen or element stays visible, or by both reviews. Group the reports that describe the same underlying problem and write one concise summary per group, one or two sentences naming the element. Never merge different problems. Every report id belongs to exactly one group.`
 
 const groupFormat: OpenAI.ResponseFormatJSONSchema = {type: 'json_schema', json_schema: {name: 'groups', strict: true,
   schema: {type: 'object', additionalProperties: false, required: ['groups'], properties: {groups: {type: 'array', items: {
@@ -50,7 +77,7 @@ const image = async (evidence: EvidenceReader, name: string): Promise<OpenAI.Cha
 export function uxGrader(options: Readonly<{model?: string; request?: Request}> = {}): Grader {
   const model = options.model ?? process.env.BERRY_UX_MODEL ?? 'anthropic/claude-opus-5.5'
   return {
-    id: 'ux', version: '2', required: false,
+    id: 'ux', version: uxVersion, required: false,
     async assess(evidence, signal): Promise<Grade> {
       const steps = await readSteps(evidence)
       if (!steps.length) return {status: 'inconclusive', explanation: 'The journey recorded no steps.', evidence: ['scenario']}
@@ -68,7 +95,8 @@ export function uxGrader(options: Readonly<{model?: string; request?: Request}> 
         const answer = completion.choices[0]?.message.content
         return answer ? JSON.parse(answer) as Record<string, unknown> : undefined
       }
-      type Report = {category: keyof typeof categories; summary: string; step: RecordedStep}
+      // A report involves one step, or several in order when it is about the flow.
+      type Report = {category: keyof typeof categories; summary: string; steps: readonly RecordedStep[]}
       const review = async (step: RecordedStep, previous: RecordedStep | undefined, signal: AbortSignal): Promise<Report[]> => {
         const content: OpenAI.Chat.Completions.ChatCompletionContentPart[] = [{type: 'text', text: [
           `Scenario: ${description}`, `Journey steps:\n${outline}`, `This step: ${step.index}. ${step.name}`,
@@ -84,7 +112,7 @@ export function uxGrader(options: Readonly<{model?: string; request?: Request}> 
         return reported.flatMap(item => {
           const {category, summary} = item as {category?: string; summary?: unknown}
           return category && category in categories && typeof summary === 'string' && summary.trim()
-            ? [{category: category as keyof typeof categories, summary: summary.trim(), step}] : []
+            ? [{category: category as keyof typeof categories, summary: summary.trim(), steps: [step]}] : []
         })
       }
       // Four concurrent reviews; each step stays a separate bounded request.
@@ -97,13 +125,25 @@ export function uxGrader(options: Readonly<{model?: string; request?: Request}> 
           while (next < steps.length) {bounded.throwIfAborted(); const index = next++; results[index] = await review(steps[index]!, steps[index - 1], bounded)}
         } catch (error) {failed.abort(error); throw error}
       }))
-      const reports = results.flat()
+      // The flow review sees every screen in order; a request takes at most 90 images.
+      const shown = steps.filter(step => step.screenshot), every = Math.ceil(shown.length / 90)
+      const flow: OpenAI.Chat.Completions.ChatCompletionContentPart[] = [{type: 'text', text: [`Scenario: ${description}`,
+        `Journey steps:\n${steps.map(step => `${step.index}. ${step.name} (${(step.durationMs / 1000).toFixed(1)} s, ${step.status}${step.errors.length ? `, ${step.errors.length} platform errors` : ''})`).join('\n')}`].join('\n\n')}]
+      for (const step of shown.filter((_, index) => index % every === 0)) flow.push({type: 'text', text: `Screen after step ${step.index}. ${step.name}:`}, await image(evidence, step.screenshot!))
+      const flowed = (await ask([{role: 'system', content: flowSystem}, {role: 'user', content: flow}], flowFormat, 8000, signal))?.findings
+      if (!Array.isArray(flowed)) throw new Error('The model returned no findings for the flow')
+      const reports = [...results.flat(), ...flowed.flatMap(item => {
+        const {category, summary, steps: numbers} = item as {category?: string; summary?: unknown; steps?: unknown}
+        const involved = steps.filter(step => Array.isArray(numbers) && numbers.includes(step.index))
+        return category && category in categories && typeof summary === 'string' && summary.trim() && involved.length
+          ? [{category: category as keyof typeof categories, summary: summary.trim(), steps: involved}] : []
+      })]
       // A problem stays visible across several steps and is reported on each.
       // One text-only pass groups those reports; every report keeps a group.
       const groups: {ids: number[]; summary: string}[] = [], grouped = new Set<number>()
       if (reports.length > 1) {
         const answer = await ask([{role: 'system', content: merge}, {role: 'user', content: JSON.stringify(reports.map((report, id) =>
-          ({id, step: report.step.index, category: report.category, summary: report.summary})))}], groupFormat, 16000, signal)
+          ({id, steps: report.steps.map(step => step.index), category: report.category, summary: report.summary})))}], groupFormat, 16000, signal)
         for (const group of Array.isArray(answer?.groups) ? answer.groups as {ids?: unknown; summary?: unknown}[] : []) {
           const ids = (Array.isArray(group.ids) ? group.ids : []).filter((id): id is number => Number.isInteger(id) && id >= 0 && id < reports.length && !grouped.has(id))
           if (!ids.length || typeof group.summary !== 'string' || !group.summary.trim()) continue
@@ -112,13 +152,15 @@ export function uxGrader(options: Readonly<{model?: string; request?: Request}> 
         }
       }
       for (const [id, report] of reports.entries()) if (!grouped.has(id)) groups.push({ids: [id], summary: report.summary})
-      const findings = groups.sort((a, b) => a.ids[0]! - b.ids[0]!).map(group => {
+      const first = (group: {ids: number[]}) => Math.min(...group.ids.map(id => reports[id]!.steps[0]!.index))
+      const findings = groups.sort((a, b) => first(a) - first(b)).map(group => {
         const members = group.ids.map(id => reports[id]!), {category} = members[0]!
+        const involved = members.flatMap(member => member.steps).sort((a, b) => a.index - b.index)
         return {summary: `${categories[category]}: ${group.summary}`, layer: category === 'error' || category === 'latency' ? 'unknown' as const : 'client' as const,
-          confidence: 'hypothesis' as const, evidence: [...new Set(members.flatMap(({step}) => [step.record, ...(step.screenshot ? [step.screenshot] : [])]))]}
+          confidence: 'hypothesis' as const, evidence: [...new Set(involved.flatMap(step => [step.record, ...(step.screenshot ? [step.screenshot] : [])]))]}
       })
       return {status: findings.length ? 'inconclusive' : 'pass',
-        explanation: `${model} reviewed ${steps.length} steps; ${reports.length} reports describe ${findings.length} distinct problems. They are hypotheses for a person to accept or reject.`,
+        explanation: `${model} reviewed ${steps.length} steps and the whole flow for mainstream consumers; ${reports.length} reports describe ${findings.length} distinct problems. They are hypotheses for a person to accept or reject.`,
         evidence: records, findings, metrics: {steps: steps.length, reports: reports.length, findings: findings.length, inputTokens: usage.input, outputTokens: usage.output}}
     },
   }

@@ -22,7 +22,8 @@
   .layout { display: grid; grid-template-columns: 260px 1fr; min-height: calc(100vh - 49px); }
   nav { border-right: 1px solid var(--line); padding: 12px; overflow-y: auto; max-height: calc(100vh - 49px); position: sticky; top: 49px; }
   nav .run { margin-bottom: 14px; }
-  nav .run-title { font-size: 12px; color: var(--muted); margin: 0 0 4px; word-break: break-all; }
+  nav .run-title { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; font-size: 12px; color: var(--muted); margin: 0 0 4px; word-break: break-all; }
+  nav .run-title .link { flex: none; }
   nav button { display: flex; justify-content: space-between; gap: 8px; width: 100%; text-align: left; border: 0; background: none; color: var(--text); padding: 6px 8px; border-radius: 6px; cursor: pointer; font: inherit; }
   nav button:hover { background: var(--chip); }
   nav button.active, nav button.active span { background: var(--accent); color: #fff; }
@@ -44,6 +45,11 @@
     color: #fff; font-size: 11px; line-height: 18px; text-align: center; }
   .box.pending { border-style: dashed; border-color: var(--accent); background: rgba(52, 81, 209, .1); }
   .box.pending span { background: var(--accent); }
+  .box.pending { pointer-events: auto; cursor: pointer; }
+  .box.selected { border-width: 3px; border-style: solid; }
+  .box .remove { position: absolute; top: -10px; right: -10px; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 999px;
+    background: var(--bad); color: #fff; font-size: 12px; line-height: 18px; cursor: pointer; }
+  textarea.message { margin-top: 6px; min-height: 80px; }
   textarea.marking { border: 2px dashed var(--accent); }
   p.md { margin: 0 0 6px; } ul.md { margin: 0 0 6px; padding-left: 18px; }
   .mark.pending { background: var(--accent); }
@@ -81,7 +87,7 @@
 <script>
 // Without an explicit selection in the address, the page follows the newest
 // running trial, or the newest trial when nothing runs. Choosing a trial stops following.
-const state = {runs: [], run: null, trial: null, data: null, comments: [], handoffs: [], settings: null, drafts: {}, previous: {}, pending: {}, drawn: [], replying: null, allHandoffs: false, dragging: false,
+const state = {runs: [], run: null, trial: null, data: null, comments: [], handoffs: [], lanes: [], settings: null, drafts: {}, previous: {}, pending: {}, drawn: [], selected: null, replying: null, dragging: false,
   signature: '', follow: !location.hash}
 
 // Views return nested lists with absent parts; the DOM receives only nodes and text.
@@ -105,6 +111,12 @@ async function api(path, options) {
 async function send(path, value) {
   try {
     await api(path, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(value)})
+    state.signature = ''; refresh()
+  } catch (error) {banner(error.message)}
+}
+async function remove(path) {
+  try {
+    await api(path, {method: 'DELETE'})
     state.signature = ''; refresh()
   } catch (error) {banner(error.message)}
 }
@@ -171,8 +183,9 @@ async function refresh() {
     state.comments = await api('/api/comments')
     state.handoffs = await api('/api/handoffs')
     state.settings = await api('/api/settings')
+    state.lanes = await api('/api/lanes')
     banner('')
-    const signature = JSON.stringify([state.runs, state.data, state.comments, state.handoffs, state.settings])
+    const signature = JSON.stringify([state.runs, state.data, state.comments, state.handoffs, state.settings, state.lanes])
     // A drag in progress keeps its page; the change renders once the area is drawn.
     if (signature !== state.signature && !state.dragging) {state.signature = signature; render()}
   } catch (error) {banner(error.message)}
@@ -196,11 +209,14 @@ function render() {
     ...(!state.follow ? elsewhere.map(item => el('button', {class: 'link', onclick: () => select(item.run, item.trial)},
       `Running now: ${scenarioName(item.scenario)} · ${item.run}`)) : [])]))
   document.getElementById('runs').replaceChildren(...nodes(state.runs.length ? state.runs.map(run => el('div', {class: 'run'},
-    el('p', {class: 'run-title'}, `${run.id} · ${when(run.started)} · ${run.status}`),
+    el('div', {class: 'run-title'}, el('span', {}, `${run.id} · ${when(run.started)} · ${run.status}`),
+      ['running', 'preparing', 'preparing-desktop', 'waiting-for-resource'].includes(run.status)
+        ? el('button', {class: 'link', onclick: () => {if (confirm(`Stop run ${run.id}?`)) send('/api/runs', {run: run.id, action: 'stop'})}}, 'Stop')
+        : el('button', {class: 'link', onclick: () => {if (confirm(`Delete run ${run.id} with its comments? This cannot be undone.`)) remove(`/api/runs?run=${encodeURIComponent(run.id)}`)}}, 'Delete')),
     run.trials.map(trial => el('button', {class: run.id === state.run && trial.id === state.trial ? 'active' : '', onclick: () => select(run.id, trial.id)},
       el('span', {}, scenarioName(trial.scenario)), el('span', {class: tone(trial.status)}, trial.status === 'running' ? '● running' : trial.status))),
     !run.trials.length ? el('p', {class: 'empty'}, 'Preparing…') : null)) : [el('p', {class: 'empty'}, 'No runs in this directory yet.')]))
-  document.getElementById('trial').replaceChildren(...nodes([state.settings ? sessionView() : null,
+  document.getElementById('trial').replaceChildren(...nodes([state.settings ? workView() : null,
     state.data ? trialView(state.data) : el('p', {class: 'empty'}, 'Select a trial.')]))
   if (focused) {
     const node = document.querySelector(`[data-key="${CSS.escape(focused)}"]`)
@@ -209,9 +225,9 @@ function render() {
 }
 
 function trialView(data) {
-  const scenario = data.scenario, names = new Set(data.steps.map(step => step.name))
-  const comments = state.comments.filter(comment => comment.scenario === scenario)
-  const elsewhere = comments.filter(comment => comment.status === 'open' && !names.has(comment.step))
+  const scenario = data.scenario
+  // Comments belong to the run they were written on.
+  const comments = state.comments.filter(comment => comment.run === data.run && comment.trial === data.trial)
   const totalMs = data.steps.reduce((sum, step) => sum + step.durationMs, 0)
   const errors = data.steps.reduce((sum, step) => sum + step.errors.length, 0)
   const unplaced = data.findings.filter(finding => !finding.step)
@@ -235,8 +251,6 @@ function trialView(data) {
         el('div', {}, grade.explanation),
         Object.keys(grade.metrics).length ? el('div', {class: 'meta'}, Object.entries(grade.metrics).map(([key, value]) => `${key} ${value}`).join(' · ')) : null))))) : null,
     trialSendView(data, comments),
-    elsewhere.length ? el('div', {class: 'panel'}, el('h4', {}, 'Open comments on steps that are not in this run'),
-      el('ul', {class: 'list'}, elsewhere.map(comment => commentView(comment, true)))) : null,
     unplaced.length ? el('div', {class: 'panel'}, el('h4', {}, 'Findings without a step'),
       el('ul', {class: 'list'}, unplaced.map(finding => el('li', {class: 'item'}, finding.summary, el('div', {class: 'meta'}, finding.grader))))) : null,
     data.steps.length ? data.steps.map(step => stepView(data, step, comments.filter(comment => comment.step === step.name)))
@@ -249,26 +263,61 @@ const working = item => ['assessing', 'queued', 'working'].includes(item.status)
 const waiting = {assessing: 'The model is reviewing the screens…', queued: 'Waiting for the session: it finishes its current task first, or you close it in your terminal.'}
 
 // The one Claude Code session that takes every handoff of this runs directory.
-function sessionView() {
-  const handoffs = [...state.handoffs].sort((a, b) => b.at.localeCompare(a.at)), session = state.settings?.session
-  const shown = state.allHandoffs ? handoffs : handoffs.slice(0, 3)
-  return el('div', {class: 'panel'},
-    el('h4', {}, 'Claude Code · Berry UX session'),
-    el('div', {class: 'meta'}, session ? ['Every handoff continues this session. Open it: ', el('code', {}, `claude --resume ${session}`), ' ',
-      el('button', {class: 'link', disabled: handoffs.some(item => item.status === 'working'), title: 'The next handoff starts a fresh session',
-        onclick: () => send('/api/settings', {session: null})}, 'Start a new session')]
-      : 'The first handoff starts the session; every later handoff continues it.'),
-    shown.length ? el('ul', {class: 'list'}, shown.map((item, index) => el('li', {class: 'item'},
-      el('div', {}, el('strong', {}, item.mode === 'auto' ? 'Automatic' : 'Review'), ' · ', el('span', {class: tone(item.status)}, item.status),
-        el('span', {class: 'meta'}, ` · ${when(item.at)}${item.costUSD !== undefined ? ` · $${item.costUSD.toFixed(2)}` : ''}`)),
-      el('div', {class: 'meta'}, item.trials.map(trial => `${scenarioName(trial.scenario)} · ${trial.run}`).join(', ')),
-      waiting[item.status] ? el('div', {class: 'meta'}, waiting[item.status]) : null,
-      item.status === 'working' ? el('div', {class: 'activity'}, '▶ ', item.activity ?? 'Starting…') : null,
-      item.summary ? el('details', {...(index === 0 ? {open: true} : {})}, el('summary', {}, 'Summary'), el('div', {class: 'reply'}, markdown(item.summary))) : null,
-      item.report ? el('div', {class: 'meta'}, el('a', {href: `/api/report?id=${encodeURIComponent(item.id)}`, target: '_blank'}, 'Report')) : null)))
-      : el('p', {class: 'empty'}, 'Nothing handed off yet.'),
-    handoffs.length > 3 ? el('button', {class: 'link', onclick: () => {state.allHandoffs = !state.allHandoffs; render()}},
-      state.allHandoffs ? 'Show the latest' : `Show all ${handoffs.length}`) : null)
+// One lane per scenario: its worktree and session, and its handoffs in order.
+function workView() {
+  const scenarios = [...new Set([...state.lanes.map(lane => lane.scenario), ...state.handoffs.map(item => item.scenario)])]
+  if (!scenarios.length) return el('div', {class: 'panel'}, el('h4', {}, 'Work'), el('p', {class: 'empty'}, 'Nothing handed off yet.'))
+  return el('div', {class: 'panel'}, el('h4', {}, 'Work'), el('ul', {class: 'list'}, scenarios.sort().map(scenario => {
+    const lane = state.lanes.find(item => item.scenario === scenario)
+    const handoffs = state.handoffs.filter(item => item.scenario === scenario).sort((a, b) => b.at.localeCompare(a.at))
+    const current = handoffs.find(item => ['working', 'paused', 'assessing'].includes(item.status))
+    const queued = handoffs.filter(item => item.status === 'queued').reverse()
+    const last = handoffs.find(item => !working(item))
+    const control = (item, action, label, primary) => el('button', {class: primary ? 'primary' : '', onclick: () => send('/api/control', {id: item.id, action})}, label)
+    return el('li', {class: 'item'},
+      el('div', {}, el('strong', {}, scenarioName(scenario)), ' · ',
+        el('span', {class: tone(current?.status ?? 'done')}, current ? current.status : queued.length ? 'queued' : 'idle'),
+        queued.length ? el('span', {class: 'meta'}, ` · ${queued.length} queued`) : null),
+      current ? [
+        el('div', {class: 'meta'}, current.trials.map(trial => trial.run).join(', '), ' · ', when(current.at)),
+        waiting[current.status] ? el('div', {class: 'meta'}, waiting[current.status]) : null,
+        ['working', 'paused'].includes(current.status) ? el('div', {class: 'activity'}, current.status === 'paused' ? '⏸ ' : '▶ ', current.activity ?? 'Starting…') : null,
+        el('div', {class: 'actions'},
+          current.status === 'working' ? control(current, 'pause', 'Pause') : null,
+          current.status === 'paused' ? control(current, 'resume', 'Resume', true) : null,
+          control(current, 'stop', 'Stop'),
+          current.report ? el('a', {class: 'link', href: `/api/report?id=${encodeURIComponent(current.id)}`, target: '_blank'}, 'Report') : null)] : null,
+      queued.map(item => el('div', {class: 'actions'}, el('span', {class: 'meta'}, `Queued: ${item.trials.map(trial => trial.run).join(', ')} · ${when(item.at)}`),
+        control(item, 'stop', 'Cancel'))),
+      last ? el('details', {}, el('summary', {}, `Last: ${last.status} · ${when(last.at)}${last.costUSD !== undefined ? ` · $${last.costUSD.toFixed(2)}` : ''}`),
+        last.summary ? el('div', {class: 'reply'}, markdown(last.summary)) : null,
+        last.report ? el('div', {class: 'meta'}, el('a', {href: `/api/report?id=${encodeURIComponent(last.id)}`, target: '_blank'}, 'Report')) : null) : null,
+      lane ? el('div', {class: 'meta'}, ...(lane.worktree ? ['Worktree ', el('code', {}, lane.worktree), ' on ', el('code', {}, lane.branch), ' · ',
+        lane.unmerged ? `${lane.unmerged} commit${lane.unmerged === 1 ? '' : 's'} not in main` : 'nothing waiting to merge']
+        : ['Its worktree on ', el('code', {}, lane.branch), ' is created with its next handoff.'])) : null,
+      messageView(scenario, handoffs.find(item => item.session)),
+      lane?.session ? el('div', {class: 'meta'}, 'Session: ', el('code', {}, `claude --resume ${lane.session}`), ' ',
+        el('button', {class: 'link', disabled: !!current && current.status !== 'assessing', title: 'Its next handoff starts a fresh session',
+          onclick: () => send('/api/settings', {reset: scenario})}, 'New session')) : null)
+  })))
+}
+
+// A message continues the session that did the last work, after anything still in progress.
+function messageView(scenario, handoff) {
+  if (!handoff) return null
+  const key = `message:${scenario}`
+  const sendMessage = () => {
+    const text = (state.drafts[key] ?? '').trim()
+    if (!text) return
+    delete state.drafts[key]
+    send('/api/handoffs', {follow: handoff.id, text})
+  }
+  return el('div', {},
+    el('textarea', {'data-key': key, class: 'message', placeholder: `Message to the ${scenarioName(scenario)} session: what to finish or change next`,
+      oninput: event => {state.drafts[key] = event.target.value}, onkeydown: event => {if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) sendMessage()}},
+      state.drafts[key] ?? ''),
+    el('div', {class: 'actions'}, el('button', {class: 'primary', onclick: sendMessage}, 'Send to the session'),
+      el('span', {class: 'meta'}, working(handoff) ? 'It starts after the current work.' : 'It continues the same session.')))
 }
 
 function trialSendView(data, comments) {
@@ -302,6 +351,14 @@ function markdown(text) {
   return blocks
 }
 
+function unmark(name, index) {
+  state.pending[name]?.splice(index, 1)
+  if (!state.pending[name]?.length) delete state.pending[name]
+  const last = state.drawn.lastIndexOf(name)
+  if (last >= 0) state.drawn.splice(last, 1)
+  state.selected = null; render()
+}
+
 function forget(name) {
   delete state.pending[name]
   state.drawn = state.drawn.filter(item => item !== name)
@@ -310,7 +367,10 @@ function forget(name) {
 // Ctrl+Z removes the most recently drawn area that is not saved yet. Text
 // fields keep their own undo.
 document.addEventListener('keydown', event => {
-  if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.key.toLowerCase() !== 'z' || ['INPUT', 'TEXTAREA'].includes(event.target.tagName)) return
+  if (['INPUT', 'TEXTAREA'].includes(event.target.tagName)) return
+  // Delete or Backspace removes the selected area that is not saved yet.
+  if ((event.key === 'Delete' || event.key === 'Backspace') && state.selected) {event.preventDefault(); unmark(state.selected.step, state.selected.index); return}
+  if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.key.toLowerCase() !== 'z') return
   const name = state.drawn.pop()
   if (name === undefined) return
   event.preventDefault()
@@ -368,7 +428,8 @@ function stepView(data, step, comments) {
   const showPrevious = state.previous[step.name] && step.previous
   const image = showPrevious ? step.previous.screenshot : step.screenshot
   const shown = showPrevious ? {run: step.previous.run, trial: step.previous.trial} : {run: data.run, trial: data.trial}
-  const findings = data.findings.filter(finding => finding.step === step.name)
+  const undecided = data.findings.filter(finding => finding.step === step.name
+    && !comments.some(comment => comment.origin === 'model' && comment.text.startsWith(finding.summary)))
   const visible = comments.filter(comment => comment.status !== 'rejected')
   const numbers = new Map(visible.map((comment, index) => [comment.id, index + 1]))
   const pending = showPrevious ? [] : state.pending[step.name] ?? []
@@ -389,10 +450,17 @@ function stepView(data, step, comments) {
         el('img', {src: image, alt: `Screen after ${step.name}`, loading: 'lazy', draggable: 'false'}),
         visible.filter(comment => comment.regions && comment.run === shown.run && comment.trial === shown.trial)
           .map(comment => comment.regions.map(region => area(region, numbers.get(comment.id), 'saved'))),
-        pending.map(region => area(region, '+', 'pending')))
+        pending.map((region, index) => {
+          const selected = state.selected?.step === step.name && state.selected.index === index
+          return el('div', {class: `box pending${selected ? ' selected' : ''}`, title: 'Click to select; Delete removes it',
+            style: `left:${region.x * 100}%;top:${region.y * 100}%;width:${region.width * 100}%;height:${region.height * 100}%`,
+            onpointerdown: event => {event.stopPropagation(); state.selected = {step: step.name, index}; render()}},
+            el('span', {}, String(index + 1)),
+            el('button', {class: 'remove', title: 'Remove this area', onpointerdown: event => event.stopPropagation(), onclick: () => unmark(step.name, index)}, '×'))
+        }))
         : el('p', {class: 'empty'}, step.capture ? `No screenshot: ${step.capture}` : 'No screenshot.'),
       el('div', {class: 'caption'}, el('span', {}, showPrevious ? `Previous run (${step.previous.run})`
-        : pending.length ? `${pending.length} marked · Ctrl+Z removes the last` : 'This run · drag to mark an area'),
+        : pending.length ? `${pending.length} marked · click one and press Delete to remove it · Ctrl+Z removes the last` : 'This run · drag to mark an area'),
         el('span', {class: 'actions'},
           pending.length ? el('button', {class: 'link', title: 'Ctrl+Z removes the last area', onclick: () => {forget(step.name); render()}}, `Clear ${pending.length} marked`) : null,
           image ? el('a', {class: 'link', href: image, target: '_blank'}, 'Open full size') : null,
@@ -406,16 +474,15 @@ function stepView(data, step, comments) {
         step.errors.length ? el('span', {class: 'chip bad'}, `${step.errors.length} errors`) : null),
       step.error ? el('div', {class: 'item bad error-line'}, step.error) : null,
       step.errors.length ? [el('h4', {}, 'Platform errors'), el('ul', {class: 'list'}, step.errors.map(error => el('li', {class: 'item error-line'}, describeError(error))))] : null,
-      findings.length ? [el('h4', {}, 'Model findings'), el('ul', {class: 'list'}, findings.map(finding => {
-        const decided = comments.find(comment => comment.origin === 'model' && comment.text === finding.summary)
+      // A finding that became a comment (accepted, rejected or handed off) is shown as that comment.
+      undecided.length ? [el('h4', {}, 'Model findings'), el('ul', {class: 'list'}, undecided.map(finding => {
         const decide = status => post({scenario: data.scenario, step: step.name, run: data.run, trial: data.trial, text: finding.summary, origin: 'model', status})
         return el('li', {class: 'item'}, finding.summary,
           finding.also.length ? el('div', {class: 'meta'}, `Also on steps ${finding.also.join(', ')}`) : null,
-          decided ? el('div', {class: 'meta'}, decided.status === 'rejected' ? 'Rejected' : `Accepted · ${decided.status}`)
-            : el('div', {class: 'actions'}, el('button', {class: 'primary', onclick: () => decide('open')}, 'Accept as a task'), el('button', {onclick: () => decide('rejected')}, 'Reject')))
+          el('div', {class: 'actions'}, el('button', {class: 'primary', onclick: () => decide('open')}, 'Accept as a task'), el('button', {onclick: () => decide('rejected')}, 'Reject')))
       }))] : null,
       el('h4', {}, 'Comments'),
-      visible.length ? el('ul', {class: 'list'}, visible.map(comment => commentView(comment, false, numbers.get(comment.id))))
+      visible.length ? el('ul', {class: 'list'}, visible.map(comment => commentView(comment, numbers.get(comment.id))))
         : el('p', {class: 'empty'}, 'No comments on this step.'),
       pending.length ? el('div', {class: 'meta'}, el('span', {class: 'mark pending'}, '+'),
         ` ${pending.length} marked area${pending.length > 1 ? 's go' : ' goes'} with this new comment`) : null,
@@ -426,7 +493,7 @@ function stepView(data, step, comments) {
       el('div', {class: 'actions'}, el('button', {class: 'primary', onclick: add}, 'Add comment'))))
 }
 
-function commentView(comment, withStep, number) {
+function commentView(comment, number) {
   const key = `reply:${comment.id}`
   const reply = () => {
     const text = (state.drafts[key] ?? '').trim()
@@ -439,7 +506,6 @@ function commentView(comment, withStep, number) {
     document.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus()
   }
   return el('li', {class: 'item'},
-    withStep ? el('div', {class: 'meta'}, `Step: ${comment.step}`) : null,
     comment.regions ? el('span', {class: 'mark', title: `${comment.regions.length} marked area${comment.regions.length > 1 ? 's' : ''}`}, number ?? '▢') : null,
     comment.regions ? ' ' : null,
     comment.text,
@@ -450,6 +516,7 @@ function commentView(comment, withStep, number) {
       el('span', {}, `${comment.origin === 'model' ? 'from model · ' : ''}${comment.author} · ${when(comment.at)}${comment.run ? ' · ' + comment.run : ''}`),
       el('button', {class: 'link', onclick: () => post({ref: comment.id, status: comment.status === 'open' ? 'resolved' : 'open'})},
         comment.status === 'open' ? 'Resolve' : 'Reopen'),
+      el('button', {class: 'link', onclick: () => {if (confirm('Delete this comment with its replies and marked areas?')) remove(`/api/comments?id=${encodeURIComponent(comment.id)}`)}}, 'Delete'),
       state.replying === comment.id ? null : el('button', {class: 'link', onclick: open}, 'Reply')),
     comment.replies.map(item => el('div', {class: 'reply'}, item.author === 'agent' ? markdown(item.text) : item.text, el('div', {class: 'meta'}, `${item.author} · ${when(item.at)}`))),
     // A reply field opens only on request, so it never stands in for a new comment.

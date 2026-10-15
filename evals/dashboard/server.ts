@@ -1,10 +1,11 @@
 import {createServer, type IncomingMessage, type ServerResponse} from 'node:http'
 import {spawn} from 'node:child_process'
 import {existsSync} from 'node:fs'
-import {appendFile, mkdir, readFile, readdir, stat, writeFile} from 'node:fs/promises'
+import {appendFile, mkdir, readFile, readdir, rm, stat, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {randomUUID} from 'node:crypto'
-import {EvidenceReader} from '../evidence.ts'
+import {EvidenceReader, replace} from '../evidence.ts'
+import {alive, type ProcessIdentity} from '../nightly/process.ts'
 import {readSteps, type RecordedStep} from '../steps.ts'
 import type {Assessment} from '../report.ts'
 import {Iterations} from './iteration.ts'
@@ -128,7 +129,7 @@ export class Dashboard {
       return {grader: grade.id, summary: finding.summary, step: seen[0]?.name ?? null, also: seen.slice(1).map(step => step.index)}
     }))
     return {run, trial: id, scenario: trial.scenario, description: scenario?.description ?? '', status: trial.status, started: trial.started, live, phase: phase ?? null,
-      grades: (latest?.grades ?? []).map(grade => ({id: grade.id, status: grade.status, required: grade.required, explanation: grade.explanation, metrics: grade.metrics ?? {}})),
+      grades: (latest?.grades ?? []).map(grade => ({id: grade.id, version: grade.version, status: grade.status, required: grade.required, explanation: grade.explanation, metrics: grade.metrics ?? {}})),
       findings,
       steps: steps.map(step => ({index: step.index, name: step.name, durationMs: step.durationMs, status: step.status, error: step.error ?? null,
         capture: step.capture ?? null, errors: step.errors, url: step.url ?? null,
@@ -163,6 +164,43 @@ export class Dashboard {
   async comments(): Promise<Comment[]> {
     const text = await readFile(this.#comments, 'utf8').catch(error => {if (error.code === 'ENOENT') return ''; throw error})
     return foldComments(text.split('\n').filter(Boolean).map(line => JSON.parse(line) as CommentEntry))
+  }
+  // Rewrites of the comment log are serialized with its appends.
+  #rewrite(keep: (entry: CommentEntry) => boolean): Promise<void> {
+    const write = this.#writes.then(async () => {
+      const text = await readFile(this.#comments, 'utf8').catch(error => {if (error.code === 'ENOENT') return ''; throw error})
+      const lines = text.split('\n').filter(Boolean).filter(line => keep(JSON.parse(line) as CommentEntry))
+      await writeFile(this.#comments + '.next', lines.map(line => line + '\n').join(''), {mode: 0o600})
+      await replace(this.#comments + '.next', this.#comments)
+    })
+    this.#writes = write.catch(() => {})
+    return write
+  }
+  // Deleting a comment removes its replies, status changes and marked screen.
+  async deleteComment(id: string): Promise<Comment[]> {
+    if (!(await this.comments()).some(comment => comment.id === id)) throw new Error('Unknown comment')
+    await this.#rewrite(entry => entry.id !== id && entry.ref !== id)
+    await rm(this.mark(id), {force: true})
+    return this.comments()
+  }
+  async #owner(run: Run) {
+    return (await json<{owner?: ProcessIdentity}>(join(run.directory, 'experiment.json')))?.owner
+  }
+  async stopRun(id: string): Promise<void> {
+    const run = (await this.runs()).find(item => item.id === id), owner = run && await this.#owner(run)
+    if (!owner || !await alive(owner)) throw new Error('The run is not running')
+    process.kill(owner.pid, 'SIGTERM')
+  }
+  // Deleting a finished run removes its directory, its comments and their marked screens.
+  async deleteRun(id: string): Promise<void> {
+    const run = (await this.runs()).find(item => item.id === id)
+    if (!run || !name.test(id)) throw new Error('Unknown run')
+    const owner = await this.#owner(run)
+    if (owner && await alive(owner)) throw new Error('Stop the run before deleting it')
+    const removed = (await this.comments()).filter(comment => comment.run === id).map(comment => comment.id)
+    await this.#rewrite(entry => entry.run !== id && !removed.includes(entry.ref ?? ''))
+    for (const comment of removed) await rm(this.mark(comment), {force: true})
+    await rm(join(this.root, id), {recursive: true, force: true})
   }
   // Appends are serialized so a reference always names an earlier line.
   comment(input: unknown): Promise<Comment[]> {
@@ -239,7 +277,8 @@ export async function serveDashboard(root: string, port: number, options: Readon
   const server = createServer(async (request: IncomingMessage, response: ServerResponse) => {
     const send = (status: number, value: unknown, type = 'application/json') => {
       response.writeHead(status, {'content-type': type, 'cache-control': 'no-store'})
-      response.end(type === 'application/json' ? JSON.stringify(value) : value as Uint8Array | string)
+      // Evidence bytes are sent as they are, whatever their media type.
+      response.end(value instanceof Uint8Array || typeof value === 'string' ? value : JSON.stringify(value))
     }
     try {
       // Only this loopback origin may read or write: no rebinding, no cross-site form posts.
@@ -257,12 +296,33 @@ export async function serveDashboard(root: string, port: number, options: Readon
         const {mediaType, bytes} = await dashboard.evidence(query('run'), query('trial'), query('name'), query('live') === '1')
         return send(200, bytes, mediaType)
       }
+      if (iterations && request.method === 'GET' && url.pathname === '/api/lanes') return send(200, await iterations.lanes())
+      if (iterations && request.method === 'POST' && url.pathname === '/api/control') {
+        if (!request.headers['content-type']?.startsWith('application/json')) return send(415, {error: 'Send JSON'})
+        const {id, action} = await body(request) as {id?: unknown; action?: unknown}
+        return send(200, await iterations.control(String(id), action))
+      }
+      if (url.pathname === '/api/runs' && ['POST', 'DELETE'].includes(request.method ?? '')) {
+        if (request.method === 'DELETE') {
+          if (iterations && (await iterations.handoffs()).some(item => ['assessing', 'queued', 'working', 'paused'].includes(item.status)
+            && item.trials.some(trial => trial.run === query('run')))) return send(409, {error: 'Stop its handoff before deleting the run'})
+          await dashboard.deleteRun(query('run'))
+          return send(200, {deleted: query('run')})
+        }
+        if (!request.headers['content-type']?.startsWith('application/json')) return send(415, {error: 'Send JSON'})
+        const {run, action} = await body(request) as {run?: unknown; action?: unknown}
+        if (action !== 'stop') return send(400, {error: 'Unknown action'})
+        await dashboard.stopRun(String(run))
+        return send(200, {stopped: run})
+      }
       if (iterations && url.pathname === '/api/handoffs') {
         if (request.method === 'GET') return send(200, await iterations.handoffs())
         if (request.method === 'POST') {
           if (!request.headers['content-type']?.startsWith('application/json')) return send(415, {error: 'Send JSON'})
-          // `{all: true}` hands off the newest finished trial of every scenario at once.
-          const value = await body(request) as {all?: unknown; trials?: unknown}
+          // `{all: true}` hands off the newest finished trial of every scenario at once;
+          // `{follow, text}` sends a message to the session of an earlier handoff.
+          const value = await body(request) as {all?: unknown; trials?: unknown; follow?: unknown; text?: unknown}
+          if (value.follow !== undefined) return send(200, await iterations.follow(String(value.follow), value.text))
           const selection = value.all === true ? await iterations.latest() : Array.isArray(value.trials)
             ? (value.trials as {run?: unknown; trial?: unknown}[]).map(item => ({run: String(item?.run), trial: String(item?.trial)})) : []
           return send(200, await iterations.submit(selection))
@@ -283,6 +343,7 @@ export async function serveDashboard(root: string, port: number, options: Readon
       if (request.method === 'GET' && url.pathname === '/api/mark') return send(200, await readFile(dashboard.mark(query('id'))), 'image/png')
       if (url.pathname === '/api/comments') {
         if (request.method === 'GET') return send(200, await dashboard.comments())
+        if (request.method === 'DELETE') return send(200, await dashboard.deleteComment(query('id')))
         if (request.method === 'POST') {
           if (!request.headers['content-type']?.startsWith('application/json')) return send(415, {error: 'Send JSON'})
           return send(200, await dashboard.comment(await body(request)))

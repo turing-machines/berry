@@ -72,8 +72,9 @@ export class Redactor {
 
 // Environment entries whose name marks a credential. One predicate for the worker,
 // which knows only the credentials it was given, and the supervisor, which holds the host's.
+export const credentialName = (key: string) => /KEY|TOKEN|SECRET|PASSWORD/.test(key)
 export const credentials = (environment: Readonly<Record<string, string | undefined>>): string[] =>
-  Object.entries(environment).flatMap(([key, value]) => /KEY|TOKEN|SECRET|PASSWORD/.test(key) && value ? [value] : [])
+  Object.entries(environment).flatMap(([key, value]) => credentialName(key) && value ? [value] : [])
 
 type Entry = Readonly<{name: string; hash: string; bytes: number; mediaType: string}>
 export type EvidenceIndex = Readonly<{sealed: boolean; entries: readonly Entry[]; gaps: readonly string[]}>

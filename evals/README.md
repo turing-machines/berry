@@ -1198,14 +1198,17 @@ screen capture stays in the step record and creates no evidence gap.
 `client-ux` version 12 records its actions as steps.
 
 The advisory `ux` grader asks a model through OpenRouter (`BERRY_UX_MODEL`,
-default `anthropic/claude-opus-5.5`) to review each step for visual defects,
-unnecessary complexity, technical details, errors, friction, slow responses and
-unexpected results. One text-only pass then groups reports of the same problem
-seen on several steps. Findings are hypotheses that reference their steps; the
-grader never decides a trial and reports its token use as metrics. Controlled
-suites supply no credentials, so it is `inconclusive` there; review the finished
-trial through `assess` with `OPENROUTER_API_KEY`. Its findings are not yet
-calibrated against human review.
+default `anthropic/claude-opus-5.5`) to review each step's screen and then the
+whole flow, with every screen in order, for visual defects, unnecessary
+complexity, technical details, errors, friction, slow responses and unexpected
+results. Both reviews take the view of mainstream, non-technical consumers and
+hold the product to the standard of the world's best Apple designers, saying
+what they would remove or redo (`evals/audience.ts`). One text-only pass then
+groups reports of the same problem. Findings are hypotheses that reference their
+steps; the grader never decides a trial and reports its token use as metrics.
+Controlled suites supply no credentials, so it is `inconclusive` there; review
+the finished trial through `assess` with `OPENROUTER_API_KEY`. Its findings are
+not yet calibrated against human review.
 
 ```sh
 npm run eval -- suite evals/suites/client-foundation.json --cases evals/scenarios/client-ux.ts \
@@ -1221,31 +1224,41 @@ steps as they complete. Reviewers comment on any step, accept a finding as a
 task or reject it. Dragging on a step's screen marks one or more areas for the
 next comment; the page keeps that screen with the numbered areas drawn on it as
 `<runs>/marks/<comment id>.png`, and reports name the areas and that image.
-Comments are appended to `<runs>/comments.jsonl` and attach to scenario and
-step name, so they follow the step into later runs. A coding agent replies or
+Comments are appended to `<runs>/comments.jsonl` and belong to the run and step
+they were written on; a later run starts without them. A coding agent replies or
 changes a status with `POST /api/comments` and JSON
 `{"ref", "author": "agent", "text" | "status"}`. A page follows the newest
 running trial until a reviewer selects another. When a new run appears and no page has
 polled for ten seconds, the server opens the page in Chrome on the Windows
 desktop.
 
-A handoff gives finished trials to one Claude Code session, the "Berry UX"
-session of the runs directory; every handoff resumes it (`claude --resume <id>`
-opens it), so it keeps the context of earlier fixes. **Send this run** hands off
-one trial, **Send all** the newest finished trial of every scenario. A trial
-without a model review gets one first; its findings become the agent's open
-comments, and one report lists every open comment of those scenarios step by
-step with the screens and marked screens. The session runs `claude -p
---permission-mode auto` in the checkout that serves the page with a spending
-limit, fixes the product, rebuilds the desktop, runs the journeys again into the
-same runs directory and replies to every comment; the reviewer resolves them on
-the new runs. It uses the person's Claude Code login (an evaluation
-`ANTHROPIC_API_KEY` is removed from its environment). Handoffs run one at a
-time, wait while the session is open in a terminal, and the page shows the
-session's current action. **Auto iterate** hands off each newly finished run the
-same way, for at most the configured number of runs. Handoffs are recorded in
-`<runs>/handoffs.jsonl` with their trials, report and outcome. Keep the runs
-directory outside the repository; its evidence is private.
+A handoff gives finished trials of one scenario to Claude Code. Each scenario
+has its own worktree beside the main checkout (branch `review/<scenario>`,
+started from main) and its own session there, which every handoff of that
+scenario resumes (`claude --resume <id>` opens it). Different scenarios work in
+parallel; one scenario takes its handoffs in order. **Send this run** hands off
+one trial, **Send all** the newest finished trial of every scenario, one handoff
+per scenario. A trial without a current model review gets one first; its
+findings become the agent's open comments, and the report lists every open
+comment of those trials step by step with the screens and marked screens, under
+the same audience and design standard as the review. The session runs `claude
+-p --permission-mode auto` in the worktree: it rebases onto main, fixes,
+rebuilds the desktop, runs the journey again into the same runs directory,
+replies to every comment, commits and fast-forwards main, and reports a branch
+that waits when main cannot take it. It uses the person's Claude Code login (an
+evaluation `ANTHROPIC_API_KEY` and other credentials stay out of its
+environment) and runs as a systemd user service, so it outlives the page.
+
+The **Work** panel shows each scenario's current handoff, its queue, the
+session's current action, the worktree's commits not yet in main and the
+session. A reviewer pauses, resumes or stops a handoff (signals reach the
+session's process tree), cancels a queued one, and sends the session a message
+that continues it after its current work. A finished run can be deleted with
+its comments and marked screens; a running one can be stopped. **Auto iterate**
+hands off each newly finished run the same way, for at most the configured
+number of runs. Handoffs are recorded in `<runs>/handoffs.jsonl` with their
+trials, report and outcome. Keep the runs directory outside the repository; its
+evidence is private.
 
 ## Two Codex sessions
 
