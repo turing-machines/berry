@@ -36,7 +36,7 @@ export type Handoff = Readonly<{
   id: string; at: string; mode: 'review' | 'auto' | 'message'; scenario: string; trials: readonly Selection[]
   status: 'assessing' | 'queued' | 'working' | 'paused' | 'done' | 'failed' | 'stopped' | 'empty'
   assessing?: readonly ProcessIdentity[]; process?: ProcessIdentity; session?: string; worktree?: string
-  report?: string; message?: string; summary?: string; costUSD?: number
+  report?: string; message?: string; note?: string; summary?: string; costUSD?: number
 }>
 export type Settings = Readonly<{auto: boolean; remaining: number; limit: number; since: string; sessions: Readonly<Record<string, string>>}>
 type Collaborators = Readonly<{
@@ -141,8 +141,11 @@ export class Iterations {
     return [...latest.values()].map(trial => ({run: trial.run, trial: trial.id, scenario: trial.scenario}))
   }
   // One handoff per scenario of the selection.
-  async submit(selection: readonly Readonly<{run: string; trial: string}>[], mode: Handoff['mode'] = 'review'): Promise<Handoff[]> {
+  // A reviewer's note about the whole run goes first in the report and takes precedence.
+  async submit(selection: readonly Readonly<{run: string; trial: string}>[], mode: Handoff['mode'] = 'review', note?: unknown): Promise<Handoff[]> {
     if (!selection.length) throw new Error('Select at least one finished trial')
+    if (note !== undefined && (typeof note !== 'string' || note.length > 20000)) throw new Error('A note is text of at most 20000 characters')
+    const text = typeof note === 'string' && note.trim() ? note.trim() : undefined
     const trials = await Promise.all(selection.map(item => this.#dashboard.locate(item.run, item.trial)))
     if (trials.some(trial => trial.status === 'running')) throw new Error('A selected trial is still running')
     const busy = (await this.handoffs()).filter(item => active.has(item.status)).flatMap(item => item.trials)
@@ -151,7 +154,7 @@ export class Iterations {
     for (const scenario of new Set(trials.map(trial => trial.scenario))) {
       const own = trials.filter(trial => trial.scenario === scenario)
       const handoff: Handoff = {id: randomUUID(), at: new Date().toISOString(), mode, scenario, status: 'assessing',
-        trials: own.map(trial => ({run: trial.run, trial: trial.id, scenario}))}
+        trials: own.map(trial => ({run: trial.run, trial: trial.id, scenario})), ...(text ? {note: text} : {})}
       await mkdir(this.#directory(handoff), {recursive: true})
       const assessing: ProcessIdentity[] = []
       for (const trial of own) {const process = await this.#reviews.ensure(trial); if (process) assessing.push(process)}
@@ -267,7 +270,7 @@ export class Iterations {
         failed: (await readSections(reader)).filter(section => section.status === 'failed')}
     }))
     // Every platform error of a run is a requirement of that run as well.
-    if (!open.length && !trials.some(item => item.failed.length || erred(item.platform))) return undefined
+    if (!handoff.note && !open.length && !trials.some(item => item.failed.length || erred(item.platform))) return undefined
     const directory = this.#directory(handoff)
     const marks = new Set(await readdir(join(this.#dashboard.root, 'marks')).catch(() => [] as string[]))
     const percent = (value: number) => `${Math.round(value * 1000) / 10}%`
@@ -371,6 +374,8 @@ export class Iterations {
     }
     const report = join(directory, 'report.md')
     await writeFile(report, [`# UX review: ${handoff.trials.map(item => scenarioName(item.scenario)).join(', ')}`, '',
+      ...(handoff.note ? ['## Reviewer\'s note', '', 'The reviewer\'s guidance for this run as a whole. Read it first and follow it: it sets the priorities, and where it conflicts with another item below or with your own judgement, the note wins.', '',
+        ...handoff.note.split('\n').map(line => '> ' + line), ''] : []),
       '## Goal', '',
       `Berry must be a consumer-grade product. ${consumerAudience}`, '',
       `${designStandard} Fix the product the way they would: remove what they would remove, redo what they would redo. Prefer removing, hiding, merging and simplifying over adding controls, settings or explanations; let the product decide what it can decide itself; use plain words everywhere. Keep safety, authority and data guarantees; when one needs the person\'s decision, ask for it once, in plain words.`, '',
@@ -378,7 +383,7 @@ export class Iterations {
       '## What to do', '',
       `This checkout is the worktree of ${scenarioName(handoff.scenario)} on branch \`${branch(handoff.scenario)}\`. Work only here; the main checkout at ${this.#repository} is touched only by the final merge.`, '',
       '1. Bring the worktree up to date: commit anything an earlier handoff left uncommitted, then `git rebase main`, resolving conflicts so both sides keep their intent.',
-      '2. First study each run as a whole: the goals it did not reach and why, its failed sections, every platform error, its trajectory and its platform logs; find the root cause before changing anything. Then read every item below and look at its screen. For a comment with marked areas, look at its marked screen: the red boxes show exactly what it is about. Fix the product following AGENTS.md and the governing subsystem documents.',
+      `2. ${handoff.note ? 'Follow the reviewer\'s note above. ' : ''}First study each run as a whole: the goals it did not reach and why, its failed sections, every platform error, its trajectory and its platform logs; find the root cause before changing anything. Then read every item below and look at its screen. For a comment with marked areas, look at its marked screen: the red boxes show exactly what it is about. Fix the product following AGENTS.md and the governing subsystem documents.`,
       '3. Run the affected tests, then rebuild the desktop distribution: `npm run desktop:build -- win32 x64`. Stop only processes you started yourself: the desktops of other runs and sessions use the same evaluation directories and runtime artifacts, so a matching path or name does not make a process yours.',
       '4. Run the journeys again so the reviewer sees the new screens:', ...reruns,
       ...unlisted.map(scenario => `   Neither a suite nor the live journeys of the review page list ${scenario}; say that this journey could not be run again.`),

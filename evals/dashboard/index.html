@@ -49,6 +49,9 @@
   details summary { cursor: pointer; }
   .step { display: grid; grid-template-columns: minmax(0, 3fr) minmax(300px, 2fr); gap: 16px; }
   .step-current { display: flex; align-items: center; gap: 10px; }
+  .send { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+  .send .note { min-height: 64px; }
+  .note-sent { white-space: pre-wrap; }
   .step-current h3 { margin: 0; font-size: 15px; }
   .section-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 24px 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
   .section-head h3 { margin: 0; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
@@ -126,11 +129,13 @@ async function api(path, options) {
   if (!response.ok) throw new Error(value.error ?? response.statusText)
   return value
 }
+// Resolves whether the server accepted the request.
 async function send(path, value) {
   try {
     await api(path, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(value)})
     state.signature = ''; refresh()
-  } catch (error) {banner(error.message)}
+    return true
+  } catch (error) {banner(error.message); return false}
 }
 // The server decides whether a run is still in progress.
 const live = run => run.active
@@ -382,6 +387,7 @@ function workView() {
         queued.length ? el('span', {class: 'meta'}, ` · ${queued.length} queued`) : null),
       current ? [
         el('div', {class: 'meta'}, current.trials.map(trial => trial.run).join(', '), ' · ', when(current.at)),
+        current.note ? el('div', {class: 'item note-sent'}, el('strong', {}, 'Your note: '), current.note) : null,
         waiting[current.status] ? el('div', {class: 'meta'}, waiting[current.status]) : null,
         ['working', 'paused'].includes(current.status) ? el('div', {class: 'activity'}, current.status === 'paused' ? '⏸ ' : '▶ ', current.activity ?? 'Starting…') : null,
         el('div', {class: 'actions'},
@@ -430,11 +436,21 @@ function trialSendView(data, comments) {
   const failed = data.sections.filter(section => section.status === 'failed').length
   const errors = data.steps.reduce((sum, step) => sum + step.errors.length, 0)
   const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`
-  return el('div', {class: 'actions'},
-    el('button', {class: 'primary', disabled: busy || data.status === 'running', onclick: () => send('/api/handoffs', {trials: [{run: data.run, trial: data.trial}]})},
+  // The reviewer's note about the whole run goes first in the report and takes precedence.
+  const key = `note:${data.run}/${data.trial}`
+  const submit = async () => {
+    const note = (state.drafts[key] ?? '').trim()
+    if (await send('/api/handoffs', {trials: [{run: data.run, trial: data.trial}], ...(note ? {note} : {})})) {delete state.drafts[key]; render()}
+  }
+  return el('div', {class: 'send'},
+    busy || data.status === 'running' ? null : el('textarea', {'data-key': key, class: 'note', value: state.drafts[key] ?? '',
+      placeholder: 'A note to the session about this run as a whole (optional): what matters most, priorities, what to leave alone. It goes first and takes precedence.',
+      oninput: event => {state.drafts[key] = event.target.value}}),
+    el('div', {class: 'actions'},
+    el('button', {class: 'primary', disabled: busy || data.status === 'running', onclick: submit},
       'Send this run to Claude Code'),
     el('span', {class: 'meta'}, data.status === 'running' ? 'Available when the run finishes.' : busy ? 'Already handed off.'
-      : `${plural(open, 'comment')} you wrote or accepted${failed ? `, ${plural(failed, 'failed section')}` : ''}, every platform error${errors ? ` (${errors} on the steps)` : ''} and the run's logs go to the session. Suggestions you have not accepted stay out.`))
+      : `${plural(open, 'comment')} you wrote or accepted${failed ? `, ${plural(failed, 'failed section')}` : ''}, every platform error${errors ? ` (${errors} on the steps)` : ''} and the run's logs go to the session. Suggestions you have not accepted stay out.`)))
 }
 
 // A model finding is a suggestion until the reviewer accepts or rejects it.

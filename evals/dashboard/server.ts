@@ -355,12 +355,13 @@ export async function serveDashboard(root: string, port: number, options: Readon
         if (request.method === 'POST') {
           if (!request.headers['content-type']?.startsWith('application/json')) return send(415, {error: 'Send JSON'})
           // `{all: true}` hands off the newest finished trial of every scenario at once;
-          // `{follow, text}` sends a message to the session of an earlier handoff.
-          const value = await body(request) as {all?: unknown; trials?: unknown; follow?: unknown; text?: unknown}
+          // `{follow, text}` sends a message to the session of an earlier handoff;
+          // `note` is the reviewer's message about the whole run.
+          const value = await body(request) as {all?: unknown; trials?: unknown; follow?: unknown; text?: unknown; note?: unknown}
           if (value.follow !== undefined) return send(200, await iterations.follow(String(value.follow), value.text))
           const selection = value.all === true ? await iterations.latest() : Array.isArray(value.trials)
             ? (value.trials as {run?: unknown; trial?: unknown}[]).map(item => ({run: String(item?.run), trial: String(item?.trial)})) : []
-          return send(200, await iterations.submit(selection))
+          return send(200, await iterations.submit(selection, 'review', value.note))
         }
       }
       if (iterations && url.pathname === '/api/settings') {

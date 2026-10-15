@@ -402,13 +402,17 @@ test('each scenario works in its own worktree and session: scenarios in parallel
     // The first handoff of a scenario creates its worktree session, signed in as the person's Claude Code.
     await call(dashboard.url + 'api/comments', {method: 'POST', type: json, body: {author: 'user', scenario: ux, step: 'Open home', run: 'run-1', trial: '001', text: 'The welcome text is too long.',
       regions: [{x: 0.1, y: 0.2, width: 0.3, height: 0.1}], image: 'data:image/png;base64,' + Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).toString('base64')}})
-    const [review] = JSON.parse((await send({trials: [{run: 'run-1', trial: '001'}]})).body.toString()) as Handoff[]
+    const [review] = JSON.parse((await send({trials: [{run: 'run-1', trial: '001'}], note: 'Keep the welcome calm.\nNothing else matters today.'})).body.toString()) as Handoff[]
     await until(async () => await status(review!.id) === 'working')
     const first = sessionOf(review!), uxSession = (await settings()).sessions[ux]!
     assert.deepEqual([first.cwd, first.key], [join(worktrees, 'client-ux'), undefined])
     assert.equal(first.args[first.args.indexOf('--settings') + 1], guarded(repository), 'Every session runs with the process guard')
     assert.deepEqual(first.args.slice(0, 7), ['-p', '--permission-mode', 'auto', '--session-id', uxSession, '-n', 'Berry UX · client-ux'])
     const report = await readFile((await handoffs()).find(item => item.id === review!.id)!.report!, 'utf8')
+    // The reviewer's note about the run comes first and takes precedence.
+    assert.match(report, /^# UX review: client-ux\n\n## Reviewer's note\n\n[^\n]*the note wins\.\n\n> Keep the welcome calm\.\n> Nothing else matters today\.\n\n## Goal/)
+    assert.match(report, /2\. Follow the reviewer's note above\. First study each run/)
+    assert.match((await send({trials: [{run: 'run-1', trial: '001'}], note: 7})).body.toString(), /A note is text of at most 20000 characters/)
     assert.match(report, /## Goal\n\nBerry must be a consumer-grade product\. The audience is mainstream, non-technical people[\s\S]*the world's best Apple designers would[\s\S]*remove what they would remove, redo what they would redo/)
     assert.match(report, /Reviewer:\n- Comment `[0-9a-f-]{36}` \(reviewer, written on run run-1\): The welcome text is too long\./)
     assert.match(report, new RegExp(`Marked screen: ${join(root, 'marks')}/[0-9a-f-]{36}\\.png is the screen of run run-1 with one red box numbered 1; the comment is about what is inside it\\.`))
