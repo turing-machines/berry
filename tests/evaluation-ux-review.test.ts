@@ -7,7 +7,7 @@ import {randomUUID} from 'node:crypto'
 import {join} from 'node:path'
 import type OpenAI from 'openai'
 import {Evidence, EvidenceReader, replace} from '../evals/evidence.ts'
-import {Steps, readSections, readStarted, readSteps} from '../evals/steps.ts'
+import {Steps, readSections, readStarted, readSteps, sectionComment} from '../evals/steps.ts'
 import {uxGrader, uxVersion} from '../evals/graders/ux.ts'
 import {serveDashboard} from '../evals/dashboard/server.ts'
 import {refusal} from '../evals/dashboard/guard.ts'
@@ -334,8 +334,8 @@ test('each scenario works in its own worktree and session: scenarios in parallel
   const root = await mkdtemp(join(tmpdir(), 'berry-review-handoff-')), repository = await mkdtemp(join(tmpdir(), 'berry-review-repository-'))
   const worktrees = await mkdtemp(join(tmpdir(), 'berry-review-worktrees-')), saved = process.env.ANTHROPIC_API_KEY
   const ux = 'evals/scenarios/client-ux.ts', navigation = 'evals/scenarios/client-navigation.ts'
-  const assessed = async (run: string, findings: readonly string[]) => writeFile(join(root, run, 'trials', '001', 'assessments', randomUUID() + '.json'), JSON.stringify({
-    at: new Date().toISOString(), status: 'pass', grades: [{id: 'ux', version: uxVersion, required: false, status: findings.length ? 'inconclusive' : 'pass', explanation: 'Reviewed',
+  const assessed = async (run: string, findings: readonly string[], goals: readonly unknown[] = []) => writeFile(join(root, run, 'trials', '001', 'assessments', randomUUID() + '.json'), JSON.stringify({
+    at: new Date().toISOString(), status: 'pass', grades: [...goals, {id: 'ux', version: uxVersion, required: false, status: findings.length ? 'inconclusive' : 'pass', explanation: 'Reviewed',
       evidence: ['desktop/steps/001/step'], metrics: {steps: 1}, findings: findings.map(summary => ({summary, layer: 'client', confidence: 'hypothesis', evidence: ['desktop/steps/001/step']}))}]}))
   // A run becomes visible with its experiment record, so that is written last.
   const trial = async (run: string, scenario: string, started: string, findings?: readonly string[], failed = false) => {
@@ -349,13 +349,16 @@ test('each scenario works in its own worktree and session: scenarios in parallel
     await evidence.json('desktop/steps/001/step', {...step(1, 'Open home'), ...(failed ? {section: 'Home', status: 'failed', error: 'Home is missing',
       errors: [{type: 'requestfailed', at: 1, error: 'net::ERR_ABORTED', url: 'http://127.0.0.1:1/hero.mp4'}, {type: 'requestfailed', at: 2, error: 'net::ERR_ABORTED', url: 'http://127.0.0.1:1/hero.mp4'}]} : {})})
     if (failed) {
+      await evidence.json('desktop/acceptance', {passed: false, installed: [], service: null})
+      await evidence.save('desktop/history.bundle', Buffer.from('{"bundle":"history"}'), 'application/json')
       await evidence.json('desktop/diagnostics', [{type: 'pageerror', at: 9e15, message: 'Renderer failed'}, {type: 'warning', at: 9e15, message: 'Developer noise'}])
       await evidence.text('desktop/logs/runtime.jsonl.12', '{"severityNumber":17,"scope":"model","name":"model.failed","attributes":{"error":"Connection reset"}}\n')
     }
     await evidence.text('desktop/logs/runtime.jsonl', '{"level":"trace","message":"Opened home"}\n' + (failed ? '{"severityNumber":13,"scope":"control","name":"call.retrying"}\n' : ''))
     if (failed) await evidence.json('desktop/sections/01/section', {index: 1, name: 'Home', started: 0, durationMs: 300, status: 'failed', steps: [1], error: 'Home is missing', step: 1})
     await evidence.seal()
-    if (findings) await assessed(run, findings)
+    if (findings) await assessed(run, findings, failed ? [{id: 'tracker', version: '1', required: true, status: 'fail', explanation: 'No agent was installed.',
+      evidence: ['desktop/acceptance', 'desktop/steps/001/screenshot.png'], metrics: {}}] : [])
     await writeFile(join(root, run, 'experiment.json'), JSON.stringify({started, status: 'pass'}))
   }
   type Started = {command: string; args: readonly string[]; cwd: string; output: string; key: string | undefined; pid: number}
@@ -423,17 +426,25 @@ test('each scenario works in its own worktree and session: scenarios in parallel
     // Another scenario works at the same time in its own worktree and session; the same scenario waits.
     // A failed journey section is a requirement even without comments.
     await trial('run-2', navigation, '2026-01-02T10:00:00.000Z', [], true)
+    // A comment on a section's failure is listed with that failed section.
+    await call(dashboard.url + 'api/comments', {method: 'POST', type: json, body: {author: 'user', scenario: navigation, step: sectionComment('Home'), run: 'run-2', trial: '001', text: 'Home should never disappear.'}})
     const [other] = JSON.parse((await send({trials: [{run: 'run-2', trial: '001'}]})).body.toString()) as Handoff[]
     await until(async () => await status(other!.id) === 'working')
     const failedReport = await readFile((await handoffs()).find(item => item.id === other!.id)!.report!, 'utf8')
     assert.match(failedReport, /## Failed sections\n\nEach journey section starts[\s\S]*- Section 1\. Home failed at step 1\. Open home\.\n  - Screen at the failure: (\S+)\n  - Error:\n\n```\nHome is missing\n```/)
     assert.deepEqual([...await readFile(failedReport.match(/Screen at the failure: (\S+)/)![1]!)], [...screen])
+    assert.match(failedReport, /- Section 1\. Home failed at step 1\. Open home\.[\s\S]*?```\n\nReviewer:\n- Comment `[0-9a-f-]{36}` \(reviewer, written on run run-2\): Home should never disappear\./)
     // Every platform error goes to the session: during and between the steps, in the logs, and the outcome.
     assert.match(failedReport, /## Platform errors\n\nEvery error the platform raised[\s\S]*- Step 1\. Open home \(section Home\): 2 errors; screen after the step: \S+\n  - 2 × \{"type":"requestfailed","error":"net::ERR_ABORTED","url":"http:\/\/127\.0\.0\.1:1\/hero\.mp4"\}/)
     assert.match(failedReport, /- Outside the steps:\n  - \{"type":"pageerror","message":"Renderer failed"\}\n/)
     assert.doesNotMatch(failedReport, /Developer noise/)
     assert.match(failedReport, /- Error and fatal records of the logs \(log · scope name — detail\):\n  - runtime\.jsonl · model model\.failed — "Connection reset"/)
     assert.match(failedReport, /- Warnings in the logs: control call\.retrying × 1/)
+    // The goals the run did not reach and why, its trajectory, and to study it all first.
+    const goal = failedReport.match(/## Goals not reached\n\n[^\n]*\n\n- tracker \(required\): fail\. No agent was installed\.\n  - (\S+) \(\d+ bytes\)/)![1]!
+    assert.deepEqual(JSON.parse(await readFile(goal, 'utf8')), {passed: false, installed: [], service: null})
+    assert.equal(await readFile(failedReport.match(/## Trajectory\n\n[^\n]*\n\n- (\S+) \(\d+ bytes\)/)![1]!, 'utf8'), '{"bundle":"history"}')
+    assert.match(failedReport, /First study each run as a whole: the goals it did not reach and why, its failed sections, every platform error, its trajectory and its platform logs; find the root cause before changing anything\./)
     assert.match(failedReport, /consumer-website-logs\/desktop-logs-runtime\.jsonl\.12|client-navigation-logs\/desktop-logs-runtime\.jsonl\.12/, 'Every rotated generation is copied')
     assert.equal(sessionOf(other!).cwd, join(worktrees, 'client-navigation'))
     assert.notEqual((await settings()).sessions[navigation], uxSession)

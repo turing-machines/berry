@@ -5,7 +5,7 @@ import {dirname, join} from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {promisify} from 'node:util'
 import {EvidenceReader, writeJson} from '../evidence.ts'
-import {platformErrors, readSections, readSteps, type RecordedStep} from '../steps.ts'
+import {platformErrors, readSections, readSteps, sectionComment, type RecordedStep} from '../steps.ts'
 import {alive, identity, type ProcessIdentity} from '../nightly/process.ts'
 import {environment, signalTree, startProcess, type Start} from './processes.ts'
 import type {Dashboard, Trial} from './server.ts'
@@ -20,8 +20,9 @@ import {inProgress} from '../runner.ts'
 // scenario resumes, so it keeps the context of earlier fixes; different
 // scenarios work in parallel. A handoff covers trials of one scenario: it waits
 // for each trial's model review (evals/dashboard/reviews.ts), and one report
-// lists the failed sections, the platform errors and the open comments of
-// those trials step by step with the screens. Model findings are suggestions: only those the reviewer
+// lists the goals a run did not reach and why, the failed sections, the
+// platform errors and the open comments of those trials step by step with the
+// screens, and hands over the run's trajectory and logs. Model findings are suggestions: only those the reviewer
 // accepted go into a report; automatic mode, where no reviewer decides, hands
 // off the undecided ones as hypotheses. The session brings its worktree up to
 // date with main, fixes, rebuilds, runs the journey again into the same runs
@@ -304,13 +305,32 @@ export class Iterations {
         return path
       }
       const parts = [`# ${scenarioName(selected.scenario)}`, '', `Run ${selected.run}, trial ${selected.trial}. Scenario: ${description}`]
+      // What the evidence files of a run are, as files the session reads.
+      const copy = async (names: readonly string[], folder: string) => {
+        const files: string[] = []
+        for (const name of names.filter(name => reader.index.entries.some(entry => entry.name === name))) {
+          const path = join(directory, `${scenarioName(selected.scenario)}-${folder}`, name.replaceAll('/', '-'))
+          await mkdir(dirname(path), {recursive: true})
+          await writeFile(path, await reader.bytes(name))
+          files.push(`- ${path} (${reader.index.entries.find(entry => entry.name === name)!.bytes} bytes)`)
+        }
+        return files
+      }
+      // The scenario's goals are its graders; a run that did not reach one says why in the evidence the grader names.
+      const assessment = await this.#dashboard.assessment(trial)
+      const missed = (assessment?.grades ?? []).filter(grade => grade.id !== 'ux' && grade.status !== 'pass')
+      if (missed.length) parts.push('', '## Goals not reached', '',
+        'The scenario states its goals as graders. These did not pass; each names the evidence its verdict rests on. Find why the goal was not reached before changing anything.',
+        ...(await Promise.all(missed.map(async grade => ['', `- ${grade.id} (${grade.required ? 'required' : 'advisory'}): ${grade.status}. ${grade.explanation}`,
+          ...(await copy(grade.evidence.filter(name => !/\.(?:png|jpe?g|webp|mp4)$/.test(name)), 'goals')).map(line => '  ' + line)].join('\n')))))
       if (failed.length) parts.push('', '## Failed sections', '',
         'Each journey section starts from the application\'s starting screen, and a failure ends only its own section. A failed section is a requirement: find whether the product or the journey is wrong, fix the cause, and make the section pass.',
         ...await Promise.all(failed.map(async section => {
           const step = steps.find(item => item.index === section.step)
+          const remarks = own.filter(comment => comment.step === sectionComment(section.name))
           return ['', `- Section ${section.index}. ${section.name} failed ${step ? `at step ${step.index}. ${step.name}` : 'outside its steps'}.`,
             `  - Screen at the failure: ${await save(step ? step.screenshot : section.screenshot, step ? `step-${String(step.index).padStart(3, '0')}` : `section-${String(section.index).padStart(2, '0')}`)}`,
-            '  - Error:', '', '```', section.error!.slice(0, 4000), '```'].join('\n')
+            '  - Error:', '', '```', section.error!.slice(0, 4000), '```', ...(remarks.length ? ['', ...listed(remarks)] : [])].join('\n')
         })))
       const listing = (counted: ReadonlyMap<string, number>) => [...counted].map(([key, count]) => `  - ${count > 1 ? `${count} × ` : ''}${key}`)
       if (erred(platform)) parts.push('', '## Platform errors', '',
@@ -330,18 +350,15 @@ export class Iterations {
         ...(platform.outside.size ? ['', '- Outside the steps:', ...listing(platform.outside)] : []),
         ...(platform.logged.size ? ['', '- Error and fatal records of the logs (log · scope name — detail):', ...listing(platform.logged)] : []),
         ...(platform.warnings.size ? ['', `- Warnings in the logs: ${[...platform.warnings].sort((a, b) => b[1] - a[1]).slice(0, 20).map(([name, count]) => `${name} × ${count}`).join(', ')}`] : []))
+      // What the agents did: the machine's History with every conversation and call, and the conversations it held.
+      const trajectory = await copy(reader.index.entries.map(entry => entry.name).filter(name => /(?:^|\/)(?:history\.bundle|instances|trace|calls)$/.test(name)), 'trajectory')
+      if (trajectory.length) parts.push('', '## Trajectory', '',
+        'The machine\'s History of this run, exported as a bundle: every conversation, call, input, output and outcome of its agents, with the conversations it held. Follow it to see what the agents decided and where the run went wrong.', '', ...trajectory)
       // The platform's own logs of the run, as files the session reads when it needs them.
-      const logs = reader.index.entries.filter(entry => logFile.test(entry.name))
+      const logs = await copy(reader.index.entries.map(entry => entry.name).filter(name => logFile.test(name)), 'logs')
       if (logs.length) {
         const level = (JSON.parse(await readFile(join(trial.directory, 'manifest.json'), 'utf8').catch(() => '{}')) as {logLevel?: string}).logLevel ?? 'unknown'
-        const files: string[] = []
-        for (const entry of logs) {
-          const path = join(directory, `${scenarioName(selected.scenario)}-logs`, entry.name.replaceAll('/', '-'))
-          await mkdir(dirname(path), {recursive: true})
-          await writeFile(path, await reader.bytes(entry.name))
-          files.push(`- ${path} (${entry.bytes} bytes)`)
-        }
-        parts.push('', '## Platform logs', '', `JSON lines of this run at log level ${level}: the desktop shell (desktop), the machine runtime (runtime), the evaluation's view of the desktop (observer) and the trial worker (worker). Read them when a failed section, an error or a slow step needs the platform's side of it.`, '', ...files)
+        parts.push('', '## Platform logs', '', `JSON lines of this run at log level ${level}, oldest generation first: the desktop shell (desktop), the machine runtime (runtime), the evaluation's view of the desktop (observer) and the trial worker (worker). They hold the platform's side of every goal, failure, error and slow step above.`, '', ...logs)
       }
       for (const step of steps) {
         const comments = own.filter(comment => comment.step === step.name)
@@ -361,7 +378,7 @@ export class Iterations {
       '## What to do', '',
       `This checkout is the worktree of ${scenarioName(handoff.scenario)} on branch \`${branch(handoff.scenario)}\`. Work only here; the main checkout at ${this.#repository} is touched only by the final merge.`, '',
       '1. Bring the worktree up to date: commit anything an earlier handoff left uncommitted, then `git rebase main`, resolving conflicts so both sides keep their intent.',
-      '2. Read every failed section, every platform error and every item below, and look at its screen. For a comment with marked areas, look at its marked screen: the red boxes show exactly what it is about. Fix the product following AGENTS.md and the governing subsystem documents.',
+      '2. First study each run as a whole: the goals it did not reach and why, its failed sections, every platform error, its trajectory and its platform logs; find the root cause before changing anything. Then read every item below and look at its screen. For a comment with marked areas, look at its marked screen: the red boxes show exactly what it is about. Fix the product following AGENTS.md and the governing subsystem documents.',
       '3. Run the affected tests, then rebuild the desktop distribution: `npm run desktop:build -- win32 x64`. Stop only processes you started yourself: the desktops of other runs and sessions use the same evaluation directories and runtime artifacts, so a matching path or name does not make a process yours.',
       '4. Run the journeys again so the reviewer sees the new screens:', ...reruns,
       ...unlisted.map(scenario => `   Neither a suite nor the live journeys of the review page list ${scenario}; say that this journey could not be run again.`),

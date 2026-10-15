@@ -51,7 +51,7 @@
   .step-current { display: flex; align-items: center; gap: 10px; }
   .step-current h3 { margin: 0; font-size: 15px; }
   .section-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 24px 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
-  .section-head h3 { margin: 0; font-size: 16px; }
+  .section-head h3 { margin: 0; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
   .section-head .error-line, .section-head a { flex-basis: 100%; }
   .section-shot { max-width: 60%; border: 1px solid var(--line); border-radius: 6px; }
   .shot img { width: 100%; border: 1px solid var(--line); border-radius: 6px; display: block; background: #fff; pointer-events: none; }
@@ -552,39 +552,55 @@ async function markedScreen(source, regions) {
 // is shown before the next one.
 function journeyView(data, comments) {
   const nodes = [], shown = new Set()
-  const header = name => {
+  // A section's header comes before its steps; a failure outside its steps comes after them.
+  const open = name => {shown.add(name); nodes.push(sectionView(data, name))}
+  const close = name => {
+    const section = data.sections.find(item => item.name === name)
+    if (section?.status === 'failed' && !section.step) nodes.push(failureView(data, section, comments))
+  }
+  // A section that recorded no step is shown before the next one.
+  const begin = name => {
     const at = data.sections.find(section => section.name === name)?.index ?? Infinity
-    for (const section of data.sections) if (!shown.has(section.name) && section.index < at) {shown.add(section.name); nodes.push(sectionView(data, section.name))}
-    shown.add(name); nodes.push(sectionView(data, name))
+    for (const section of data.sections) if (!shown.has(section.name) && section.index < at) {open(section.name); close(section.name)}
+    open(name)
   }
   let current = null
   for (const step of data.steps) {
-    if (step.section && step.section !== current) header(step.section)
+    if (step.section !== current) {
+      if (current) close(current)
+      if (step.section) begin(step.section)
+    }
     current = step.section
     nodes.push(stepView(data, step, comments.filter(comment => comment.step === step.name)))
   }
-  for (const section of data.sections) if (!shown.has(section.name)) nodes.push(sectionView(data, section.name))
+  if (current) close(current)
+  for (const section of data.sections) if (!shown.has(section.name)) {open(section.name); close(section.name)}
   // The step in progress has no screen yet; a long wait shows as such, not as a stop.
   if (data.current) {
-    if (data.current.section && data.current.section !== current && !shown.has(data.current.section)) nodes.push(sectionView(data, data.current.section))
+    if (data.current.section && data.current.section !== current && !shown.has(data.current.section)) open(data.current.section)
     nodes.push(el('section', {class: 'panel step-current'}, el('h3', {}, `${data.current.index}. ${data.current.name}`),
       el('span', {class: 'chip warn'}, `in progress · ${seconds(Date.now() - data.current.started)}`)))
   }
   return nodes
 }
 
-// A failed section names where it stopped; a failure outside a step shows the screen at that moment.
+// A section's header; a failed one names where it stopped.
 function sectionView(data, name) {
   const section = data.sections.find(item => item.name === name)
   const status = section?.status ?? (data.status === 'running' ? 'running' : 'unfinished')
+  // Sections are not numbered like steps, so their order never reads as a step out of place.
   return el('div', {class: 'section-head'},
-    el('h3', {}, section ? `${section.index}. ${name}` : name),
+    el('h3', {}, section ? `Section ${section.index} · ${name}` : `Section · ${name}`),
     el('span', {class: `chip ${status === 'passed' ? 'ok' : status === 'running' ? 'warn' : 'bad'}`},
-      status === 'failed' && section.step ? `failed at step ${section.step}` : status),
-    section ? el('span', {class: 'meta'}, seconds(section.durationMs)) : null,
-    section?.status === 'failed' && !section.step ? el('div', {class: 'item bad error-line'}, section.error) : null,
-    section?.screenshot ? el('a', {href: section.screenshot, target: '_blank'}, el('img', {class: 'section-shot', src: section.screenshot, alt: `Screen when ${name} failed`, loading: 'lazy'}))
-      : section?.capture ? el('p', {class: 'empty'}, `No screenshot: ${section.capture}`) : null)
+      status === 'failed' ? section.step ? `failed at step ${section.step}` : 'failed outside its steps' : status),
+    section ? el('span', {class: 'meta'}, seconds(section.durationMs)) : null)
+}
+
+// A failure outside a section's steps is reviewed like a step: its screen at
+// that moment, marked areas and comments.
+function failureView(data, section, comments) {
+  return stepView(data, {index: `S${section.index}`, title: `Where “${section.name}” stopped`, name: section.comment, durationMs: section.durationMs, status: 'failed',
+    error: section.error, errors: [], capture: section.capture, url: null, screenshot: section.screenshot, previous: null}, comments.filter(comment => comment.step === section.comment))
 }
 
 function stepView(data, step, comments) {
@@ -630,7 +646,7 @@ function stepView(data, step, comments) {
           step.previous ? el('button', {class: 'link', onclick: () => {state.previous[step.name] = !state.previous[step.name]; render()}},
             showPrevious ? 'Show this run' : 'Show previous run') : null))),
     el('div', {class: 'side'},
-      el('h3', {}, `${step.index}. ${step.name}`),
+      el('h3', {}, step.title ?? `${step.index}. ${step.name}`),
       el('div', {class: 'chips'},
         el('span', {class: `chip ${pace(step.durationMs)}`}, seconds(step.durationMs)),
         el('span', {class: `chip ${tone(step.status)}`}, step.status),

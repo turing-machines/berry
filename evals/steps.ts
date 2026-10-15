@@ -122,6 +122,8 @@ export class Steps {
 
 export type RecordedStep = Step & Readonly<{record: string; screenshot?: string; aria?: string}>
 export type RecordedSection = Section & Readonly<{record: string; screenshot?: string}>
+// Review comments on a failure outside a section's steps attach to the section under this name.
+export const sectionComment = (section: string) => `Section: ${section}`
 export type StartedStep = Readonly<{index: number; name: string; section?: string; started: number}>
 
 // Steps of one trial in order, with the evidence names that hold them. A

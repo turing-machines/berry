@@ -7,7 +7,7 @@ import {randomUUID} from 'node:crypto'
 import {EvidenceReader, replace} from '../evidence.ts'
 import {alive, type ProcessIdentity} from '../nightly/process.ts'
 import {inProgress} from '../runner.ts'
-import {readSections, readStarted, readSteps, type RecordedStep} from '../steps.ts'
+import {readSections, readStarted, readSteps, sectionComment, type RecordedStep} from '../steps.ts'
 import type {Assessment} from '../report.ts'
 import {Iterations} from './iteration.ts'
 import {Scenarios} from './scenarios.ts'
@@ -146,7 +146,7 @@ export class Dashboard {
       grades: (latest?.grades ?? []).map(grade => ({id: grade.id, version: grade.version, status: grade.status, required: grade.required, explanation: grade.explanation, metrics: grade.metrics ?? {}})),
       findings,
       current: started ? {index: started.index, name: started.name, section: started.section ?? null, started: started.started} : null,
-      sections: sections.map(section => ({index: section.index, name: section.name, status: section.status, durationMs: section.durationMs,
+      sections: sections.map(section => ({index: section.index, name: section.name, comment: sectionComment(section.name), status: section.status, durationMs: section.durationMs,
         error: section.error ?? null, step: section.step ?? null, capture: section.capture ?? null, screenshot: section.screenshot ? url(section.screenshot) : null})),
       steps: steps.map(step => ({index: step.index, name: step.name, section: step.section ?? null, durationMs: step.durationMs, status: step.status, error: step.error ?? null,
         capture: step.capture ?? null, errors: step.errors, url: step.url ?? null,

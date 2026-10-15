@@ -78,7 +78,8 @@ export default async function run(session: DesktopSession) {
       view = await session.step('Wait for the agent after asking again', () => session.wait(() => current(session, instance!), finished(mark)))
     }
     deliveredMs = Date.now() - started
-    assert.equal(developmentOutcome(view.calls)?.status, 'completed', 'Agent Builder finished without delivering an agent')
+    const status = developmentOutcome(view.calls)?.status
+    assert.ok(status === 'completed', `Agent Builder finished without delivering an agent: its development ended ${status ?? 'without an outcome'}`)
   })
   const outcome = view ? developmentOutcome(view.calls) : undefined
   const receipt = outcome?.status === 'completed' ? outcome.content as {agents?: string[]; preparation?: string} | null : null

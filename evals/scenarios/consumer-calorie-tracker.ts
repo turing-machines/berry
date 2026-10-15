@@ -10,9 +10,9 @@ export default scenario({id: 'consumer-calorie-tracker', version: '2', boundary:
     const desktop = await DesktopDriver.open(context)
     await desktop.run('evals/journeys/consumer-calorie-tracker.ts')
   },
-  graders: [{id: 'consumer-calorie-tracker', version: '1', required: true, async assess(evidence) {
+  graders: [{id: 'consumer-calorie-tracker', version: '2', required: true, async assess(evidence) {
     const result = await evidence.json<{passed: boolean}>('desktop/acceptance')
     return {status: result.passed ? 'pass' : 'fail', explanation: 'One request yields an installed agent and a running page that recognizes an uploaded food photo with calories and keeps it after reload, without follow-ups or page errors.',
-      evidence: ['desktop/acceptance', 'desktop/result', 'desktop/requests/request', 'desktop/tracker-uploaded.png']}
+      evidence: ['desktop/acceptance', 'desktop/result', 'desktop/requests/request', 'desktop/tracker-uploaded.png'].filter(name => evidence.index.entries.some(entry => entry.name === name))}
   }}, uxGrader()],
 })

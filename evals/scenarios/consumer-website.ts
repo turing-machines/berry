@@ -10,9 +10,9 @@ export default scenario({id: 'consumer-website', version: '2', boundary: 'deskto
     const desktop = await DesktopDriver.open(context)
     await desktop.run('evals/journeys/consumer-website.ts')
   },
-  graders: [{id: 'consumer-website', version: '1', required: true, async assess(evidence) {
+  graders: [{id: 'consumer-website', version: '2', required: true, async assess(evidence) {
     const result = await evidence.json<{passed: boolean}>('desktop/acceptance')
     return {status: result.passed ? 'pass' : 'fail', explanation: 'One message yields a served site whose page autoplays a looping generated video and loads generated images; no follow-up, access card or machine survey.',
-      evidence: ['desktop/acceptance', 'desktop/result', 'desktop/requests/request']}
+      evidence: ['desktop/acceptance', 'desktop/result', 'desktop/requests/request'].filter(name => evidence.index.entries.some(entry => entry.name === name))}
   }}, uxGrader()],
 })
