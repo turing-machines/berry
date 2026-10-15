@@ -10,6 +10,8 @@ export const nativeDigest = (bytes: Uint8Array) => createHash('sha256').update(b
 export const sourceNative = Object.freeze({
   'linux-x64': 'a984c0d5f9f922e2da79d9695f25edddc826af3b977b83e75fe63f124429a01e',
   'win32-x64': '234b7f2993c778ed88f5b0d11005c071b23cba64d02fef9f0c1a9cf201b4b9cb',
+  'darwin-arm64': '6645be00ad6cd9d885cc73dc82b99a65eb526e21262a6cb7081e2748bdb8e79b',
+  'darwin-x64': 'eddb1b6edce5d29487d8064b4f729abd0b3739a7e656f35aee43f670e7175493',
 })
 type NativeSelection = Readonly<{platform: string; arch: string; sha256: string; signedSha256?: string}>
 export function readNativeSelection(value: unknown, platform: string, arch: string): NativeSelection {

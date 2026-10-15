@@ -22,7 +22,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: berry-macos-${{ github.ref }}
+  group: berry-macos-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && !inputs.package_application && 'checks' || 'application' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   native:

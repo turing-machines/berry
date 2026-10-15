@@ -5,6 +5,8 @@ import {fileURLToPath, pathToFileURL} from 'node:url'
 import {nativeDigest, sourceNative} from '../native.ts'
 
 export const sourceArchiveDigest = '6393d7647f8a2bb91a1c13ec0d7d43932a9b7da2414e07a9a1a20eee44cd4759'
+export const macosSourceArchive = Object.freeze({path: 'vendor/berry-webrtc-macos-20261015.tgz',
+  sha256: '5a1579cd48255f16134767eb466c6136a234bb381a7929ca87d2de9297dc6a78'})
 
 function ordinaryDestination(path: string): void {
   let stat: ReturnType<typeof lstatSync>
@@ -35,8 +37,9 @@ export function stageSourceNative(host: string, platform: string, arch: string, 
     throw new Error('Native staging requires a private ordinary dependency tree')
   // Refuse a nonexistent npm target rather than creating an unresolvable addon.
   readFileSync(binary)
-  if (nativeDigest(readFileSync(archive)) !== sourceArchiveDigest) throw new Error('Native artifact archive does not match the reviewed source closure')
-  const prefix = platform === 'win32' ? 'windows-x64' : 'linux-x64'
+  if (nativeDigest(readFileSync(archive)) !== (platform === 'darwin' ? macosSourceArchive.sha256 : sourceArchiveDigest))
+    throw new Error('Native artifact archive does not match the reviewed source closure')
+  const prefix = platform === 'darwin' ? `darwin-${arch}` : platform === 'win32' ? 'windows-x64' : 'linux-x64'
   const member = (name: string) => execFileSync('tar', ['-xzOf', archive, prefix + '/' + name], {maxBuffer: 67108864})
   const bytes = member('addon-out/wrtc.node'), receipt = member('build-receipt.json'), licenses = member('THIRD-PARTY-LICENSES.txt')
   if (nativeDigest(bytes) !== digest) throw new Error('Selected native binary does not match its reviewed digest')

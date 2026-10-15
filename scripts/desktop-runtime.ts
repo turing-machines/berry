@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process'
 import { join, resolve } from 'node:path'
 import {buildWindowsAudio} from '../components/audio/build.ts'
 import {buildWindowsWebRTC} from '../components/webrtc/build.ts'
-import {stageSourceNative} from '../components/webrtc/native-build/install.ts'
+import {macosSourceArchive, stageSourceNative} from '../components/webrtc/native-build/install.ts'
 import {buildHostRuntime} from '../components/computer/build-host.ts'
 import {stagePty} from '../components/computer/native-build.ts'
 import {macNativeToolchain, buildMacProcessObservation, buildMacAudio} from './macos-native.ts'
@@ -35,11 +35,12 @@ if (platform === 'win32' && previous) {
     bytesRead: Object.values(inputs).reduce((n, bytes) => n + bytes.length, 0)}))
 }
 const roots = ['machine', 'server', 'adapters', 'components', 'native', 'utils', 'bundles', 'composition', 'assemblies', 'examples/machines', 'distribution.yaml', 'package.json', 'package-lock.json']
+const sourceNativeArchive = process.env.BERRY_WEBRTC_NATIVE_ARCHIVE ?? (platform === 'darwin' ? macosSourceArchive.path : undefined)
 await cachedBuild({name: 'runtime',
   inputs: () => fingerprint(process.cwd(), [...roots, 'scripts/desktop-runtime.ts', 'scripts/desktop-deploy.ts', 'scripts/ui-catalogs.ts', 'scripts/macos-native.ts',
     'vendor/berry-cloud-client-0.1.0.tgz'], path => path.split('/').includes('node_modules') || path.endsWith('.test.ts') || path === 'bundles/agent-builder-old' || path === 'components/computer/runtime' || path === 'components/audio/runtime')
     + fingerprint(process.cwd(), ['adapters/json-render/dist', ...(process.env.BERRY_UI_CATALOG_SOURCE ? [resolve(process.env.BERRY_UI_CATALOG_SOURCE)] : []),
-      ...(process.env.BERRY_WEBRTC_NATIVE_ARCHIVE ? [resolve(process.env.BERRY_WEBRTC_NATIVE_ARCHIVE)] : [])])
+      ...(sourceNativeArchive ? [resolve(sourceNativeArchive)] : [])])
     + JSON.stringify([platform, arch, retained ? hash(retained.executable) : null, nativeToolchain]),
   outputs: () => ['clients/desktop/runtime'],
   async build() {
@@ -96,7 +97,6 @@ await cachedBuild({name: 'runtime',
       banner: {js: "import {createRequire as berryRequire} from 'node:module'; const require = berryRequire(import.meta.url);"}})
     if (['linux-x64', 'linux-arm64', 'win32-x64', 'darwin-x64', 'darwin-arm64'].includes(`${platform}-${arch}`)
       && !existsSync(join(host, `node_modules/@roamhq/wrtc-${platform}-${arch}`))) throw new Error('The target WebRTC prebuild is missing')
-    const sourceNativeArchive = process.env.BERRY_WEBRTC_NATIVE_ARCHIVE
     if (sourceNativeArchive) stageSourceNative(host, platform, arch, resolve(sourceNativeArchive))
     else if (platform === 'win32' && arch === 'x64') buildWindowsWebRTC(join(host, 'node_modules/@roamhq/wrtc-win32-x64/wrtc.node'))
     // PTY is a native host facility. Windows/macOS ship pinned N-API prebuilds;

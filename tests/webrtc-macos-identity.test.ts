@@ -81,8 +81,10 @@ test('a reviewed Darwin selection requires the final signed bytes and refuses a 
   const unsigned = 'Controlled unsigned Mach-O bytes', signed = 'Controlled signed Mach-O bytes'
   const source = join(f.root, 'components/webrtc/native.ts')
   // This controlled map exercises signing mechanics, not real native acceptance.
-  await writeFile(source, (await readFile(source, 'utf8')).replace('export const sourceNative = Object.freeze({',
-    'export const sourceNative = Object.freeze({\n  "darwin-x64": "' + digest(unsigned) + '",'))
+  const original = await readFile(source, 'utf8')
+  const controlled = original.replace(/('darwin-x64': )'[a-f0-9]{64}'/, (_match, prefix) => prefix + JSON.stringify(digest(unsigned)))
+  assert.notEqual(controlled, original)
+  await writeFile(source, controlled)
   const selection = join(f.root, 'components/webrtc/native-selection.json')
   await writeFile(selection, JSON.stringify({platform: 'darwin', arch: 'x64', sha256: digest(unsigned)}))
   await writeFile(f.binary, unsigned)
