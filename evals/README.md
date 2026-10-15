@@ -1188,6 +1188,65 @@ silently choosing the last service. It does not grade beauty through a screensho
 or claim that model-generated applications cannot fail. Add calibrated scenario
 criteria when those properties matter.
 
+## UX review
+
+`session.step(name, action)` records one user-visible action of a desktop
+journey: the screen and accessibility tree after it, the time until the journey
+observed its expected result, the platform errors raised meanwhile and any
+failure. Names are unique within a journey and stable across runs. A failed
+screen capture stays in the step record and creates no evidence gap.
+`client-ux` version 12 records its actions as steps.
+
+The advisory `ux` grader asks a model through OpenRouter (`BERRY_UX_MODEL`,
+default `anthropic/claude-opus-5.5`) to review each step for visual defects,
+unnecessary complexity, technical details, errors, friction, slow responses and
+unexpected results. One text-only pass then groups reports of the same problem
+seen on several steps. Findings are hypotheses that reference their steps; the
+grader never decides a trial and reports its token use as metrics. Controlled
+suites supply no credentials, so it is `inconclusive` there; review the finished
+trial through `assess` with `OPENROUTER_API_KEY`. Its findings are not yet
+calibrated against human review.
+
+```sh
+npm run eval -- suite evals/suites/client-foundation.json --cases evals/scenarios/client-ux.ts \
+  --desktop clients/desktop/release/win-unpacked --output ~/berry-ux/<run>
+npm run eval -- assess ~/berry-ux/<run>/trials/001
+npm run eval -- dashboard ~/berry-ux
+```
+
+The dashboard serves a loopback page (default port 4848) over a directory of
+runs: each trial's steps with screens, durations, platform errors and findings,
+the same step in the scenario's previous trial, and a running desktop trial's
+steps as they complete. Reviewers comment on any step, accept a finding as a
+task or reject it. Dragging on a step's screen marks one or more areas for the
+next comment; the page keeps that screen with the numbered areas drawn on it as
+`<runs>/marks/<comment id>.png`, and reports name the areas and that image.
+Comments are appended to `<runs>/comments.jsonl` and attach to scenario and
+step name, so they follow the step into later runs. A coding agent replies or
+changes a status with `POST /api/comments` and JSON
+`{"ref", "author": "agent", "text" | "status"}`. A page follows the newest
+running trial until a reviewer selects another. When a new run appears and no page has
+polled for ten seconds, the server opens the page in Chrome on the Windows
+desktop.
+
+A handoff gives finished trials to one Claude Code session, the "Berry UX"
+session of the runs directory; every handoff resumes it (`claude --resume <id>`
+opens it), so it keeps the context of earlier fixes. **Send this run** hands off
+one trial, **Send all** the newest finished trial of every scenario. A trial
+without a model review gets one first; its findings become the agent's open
+comments, and one report lists every open comment of those scenarios step by
+step with the screens and marked screens. The session runs `claude -p
+--permission-mode auto` in the checkout that serves the page with a spending
+limit, fixes the product, rebuilds the desktop, runs the journeys again into the
+same runs directory and replies to every comment; the reviewer resolves them on
+the new runs. It uses the person's Claude Code login (an evaluation
+`ANTHROPIC_API_KEY` is removed from its environment). Handoffs run one at a
+time, wait while the session is open in a terminal, and the page shows the
+session's current action. **Auto iterate** hands off each newly finished run the
+same way, for at most the configured number of runs. Handoffs are recorded in
+`<runs>/handoffs.jsonl` with their trials, report and outcome. Keep the runs
+directory outside the repository; its evidence is private.
+
 ## Two Codex sessions
 
 Start both worktrees from the same harness commit. Give each session a different

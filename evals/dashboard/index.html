@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Berry UX review</title>
+<style>
+  :root {
+    --bg: #f5f5f2; --panel: #ffffff; --text: #1d1d1b; --muted: #6b6a64; --line: #e2e1dc; --chip: #edece7;
+    --accent: #3451d1; --ok: #2b8a3e; --warn: #a85d00; --bad: #c42b2b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #151514; --panel: #1e1e1c; --text: #ecebe5; --muted: #9c9b94; --line: #33322f; --chip: #2a2a27;
+      --accent: #8098ff; --ok: #6bd37d; --warn: #ffb35c; --bad: #ff8585; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; align-items: baseline; gap: 16px; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 2; }
+  header h1 { font-size: 16px; margin: 0; }
+  header .meta { color: var(--muted); font-size: 13px; }
+  #follow { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .layout { display: grid; grid-template-columns: 260px 1fr; min-height: calc(100vh - 49px); }
+  nav { border-right: 1px solid var(--line); padding: 12px; overflow-y: auto; max-height: calc(100vh - 49px); position: sticky; top: 49px; }
+  nav .run { margin-bottom: 14px; }
+  nav .run-title { font-size: 12px; color: var(--muted); margin: 0 0 4px; word-break: break-all; }
+  nav button { display: flex; justify-content: space-between; gap: 8px; width: 100%; text-align: left; border: 0; background: none; color: var(--text); padding: 6px 8px; border-radius: 6px; cursor: pointer; font: inherit; }
+  nav button:hover { background: var(--chip); }
+  nav button.active, nav button.active span { background: var(--accent); color: #fff; }
+  main { padding: 20px; min-width: 0; }
+  h2 { margin: 0 0 4px; font-size: 20px; }
+  .description { color: var(--muted); max-width: 900px; margin: 0 0 12px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 16px; }
+  .chip { background: var(--chip); border-radius: 999px; padding: 2px 10px; font-size: 12px; }
+  .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+  .chip.ok, .chip.warn, .chip.bad { font-weight: 600; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-bottom: 16px; }
+  details summary { cursor: pointer; }
+  .step { display: grid; grid-template-columns: minmax(0, 3fr) minmax(300px, 2fr); gap: 16px; }
+  .shot img { width: 100%; border: 1px solid var(--line); border-radius: 6px; display: block; background: #fff; pointer-events: none; }
+  .canvas { position: relative; cursor: crosshair; user-select: none; touch-action: none; }
+  .canvas.fixed { cursor: default; }
+  .box { position: absolute; border: 2px solid #e03131; background: rgba(224, 49, 49, .08); pointer-events: none; }
+  .box span { position: absolute; top: -10px; left: -10px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 999px; background: #e03131;
+    color: #fff; font-size: 11px; line-height: 18px; text-align: center; }
+  .box.pending { border-style: dashed; border-color: var(--accent); background: rgba(52, 81, 209, .1); }
+  .box.pending span { background: var(--accent); }
+  textarea.marking { border: 2px dashed var(--accent); }
+  p.md { margin: 0 0 6px; } ul.md { margin: 0 0 6px; padding-left: 18px; }
+  .mark.pending { background: var(--accent); }
+  .mark { display: inline-block; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 999px; background: #e03131; color: #fff; font-size: 11px; line-height: 18px; text-align: center; }
+  .shot .caption { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; color: var(--muted); font-size: 12px; }
+  .side h3 { margin: 0 0 6px; font-size: 15px; }
+  .side h4 { margin: 14px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  .list { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+  .item { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  .item .meta { color: var(--muted); font-size: 12px; margin-top: 4px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .reply { margin: 6px 0 0 12px; padding-left: 8px; border-left: 2px solid var(--line); }
+  .error-line { font-family: ui-monospace, monospace; font-size: 12px; word-break: break-all; }
+  textarea, input[type=text] { width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
+  textarea { min-height: 64px; resize: vertical; }
+  .actions { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+  .actions button, .link { font: inherit; font-size: 12px; border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+  .actions button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .actions button:disabled, button:disabled { opacity: .5; cursor: default; }
+  .primary-link { font: inherit; font-size: 12px; border: 1px solid var(--accent); background: var(--accent); color: #fff; border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+  .activity { font-family: ui-monospace, monospace; font-size: 12px; color: var(--warn); margin-top: 4px; word-break: break-all; }
+  code { font-family: ui-monospace, monospace; font-size: 12px; background: var(--chip); padding: 1px 6px; border-radius: 4px; }
+  .empty { color: var(--muted); }
+  .banner { background: var(--bad); color: #fff; padding: 8px 20px; }
+  @media (max-width: 900px) {
+    .layout { grid-template-columns: 1fr; }
+    nav { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); }
+    .step { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<header><h1>Berry UX review</h1><span class="meta" id="summary"></span><span id="follow"></span></header>
+<div id="banner"></div>
+<div class="layout"><nav id="runs"></nav><main id="trial"><p class="empty">Loading…</p></main></div>
+<script>
+// Without an explicit selection in the address, the page follows the newest
+// running trial, or the newest trial when nothing runs. Choosing a trial stops following.
+const state = {runs: [], run: null, trial: null, data: null, comments: [], handoffs: [], settings: null, drafts: {}, previous: {}, pending: {}, drawn: [], replying: null, allHandoffs: false, dragging: false,
+  signature: '', follow: !location.hash}
+
+// Views return nested lists with absent parts; the DOM receives only nodes and text.
+const nodes = list => list.flat(Infinity).filter(child => child !== null && child !== undefined && child !== false)
+
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag)
+  for (const [key, value] of Object.entries(props)) {
+    if (key.startsWith('on')) node.addEventListener(key.slice(2), value)
+    else if (key === 'class') node.className = value
+    else if (value !== undefined && value !== null && value !== false) node.setAttribute(key, value === true ? '' : value)
+  }
+  for (const child of nodes(children)) node.append(child instanceof Node ? child : String(child))
+  return node
+}
+async function api(path, options) {
+  const response = await fetch(path, options), value = await response.json()
+  if (!response.ok) throw new Error(value.error ?? response.statusText)
+  return value
+}
+async function send(path, value) {
+  try {
+    await api(path, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(value)})
+    state.signature = ''; refresh()
+  } catch (error) {banner(error.message)}
+}
+async function post(entry) {
+  try {
+    state.comments = await api('/api/comments', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({author: 'user', ...entry})})
+    render()
+  } catch (error) {banner(error.message)}
+}
+function banner(message) {
+  const node = document.getElementById('banner')
+  node.replaceChildren(...nodes([message ? el('div', {class: 'banner'}, message) : null]))
+}
+const seconds = ms => ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`
+// About one second keeps the flow; about ten seconds loses attention.
+const pace = ms => ms <= 1000 ? 'ok' : ms <= 10000 ? 'warn' : 'bad'
+const tone = status => ['pass', 'done', 'resolved'].includes(status) ? 'ok' : ['fail', 'failed', 'error', 'interrupted'].includes(status) ? 'bad' : 'warn'
+const scenarioName = path => path.split('/').pop().replace(/\.ts$/, '')
+const when = iso => iso ? new Date(iso).toLocaleString() : ''
+const describeError = error => {
+  const value = error ?? {}
+  return [value.type, value.status, value.message ?? value.error, value.url].filter(part => part !== undefined && part !== null && part !== '').join(' · ')
+}
+
+function latest() {
+  for (const running of [true, false]) for (const run of state.runs) {
+    const trial = run.trials.filter(item => !running || item.status === 'running').at(-1)
+    if (trial) return {run: run.id, trial: trial.id}
+  }
+  return null
+}
+
+function select(run, trial) {
+  state.follow = false; state.run = run; state.trial = trial; state.signature = ''; state.previous = {}
+  history.replaceState(null, '', `#${encodeURIComponent(run)}/${encodeURIComponent(trial)}`)
+  refresh()
+}
+
+function follow() {
+  state.follow = true; state.signature = ''
+  history.replaceState(null, '', location.pathname)
+  refresh()
+}
+
+async function refresh() {
+  try {
+    state.runs = await api('/api/runs')
+    if (!state.follow && !state.run) {
+      const [run, trial] = location.hash.slice(1).split('/').map(decodeURIComponent)
+      if (state.runs.some(item => item.id === run && item.trials.some(entry => entry.id === trial))) {state.run = run; state.trial = trial}
+      else state.follow = true
+    }
+    const newest = latest()
+    if (state.follow && newest && (newest.run !== state.run || newest.trial !== state.trial)) {
+      state.run = newest.run; state.trial = newest.trial; state.previous = {}
+    }
+    const next = state.run ? await api(`/api/trial?run=${encodeURIComponent(state.run)}&trial=${encodeURIComponent(state.trial)}`) : null
+    // A trial's steps only grow. While it collects its evidence they move from the
+    // native session into the trial one by one; keep the longer list already shown.
+    if (next && next.status === 'running' && next.phase && next.phase !== 'running') next.collecting = true
+    if (next && state.data && next.run === state.data.run && next.trial === state.data.trial && next.status === 'running'
+      && next.steps.length < state.data.steps.length) next.steps = state.data.steps
+    state.data = next
+    state.comments = await api('/api/comments')
+    state.handoffs = await api('/api/handoffs')
+    state.settings = await api('/api/settings')
+    banner('')
+    const signature = JSON.stringify([state.runs, state.data, state.comments, state.handoffs, state.settings])
+    // A drag in progress keeps its page; the change renders once the area is drawn.
+    if (signature !== state.signature && !state.dragging) {state.signature = signature; render()}
+  } catch (error) {banner(error.message)}
+}
+
+function render() {
+  const focused = document.activeElement?.dataset?.key, selection = document.activeElement?.selectionStart
+  const open = state.comments.filter(comment => comment.status === 'open')
+  document.getElementById('summary').textContent = `${state.runs.length} runs · ${open.length} open comments`
+  const running = state.runs.flatMap(run => run.trials.filter(trial => trial.status === 'running').map(trial => ({run: run.id, trial: trial.id, scenario: trial.scenario})))
+  const elsewhere = running.filter(item => item.run !== state.run || item.trial !== state.trial)
+  document.getElementById('follow').replaceChildren(...nodes([
+    el('button', {class: 'primary-link', title: 'Hand the newest finished run of every scenario to the Berry UX session',
+      disabled: !state.runs.some(run => run.trials.some(trial => trial.status !== 'running')),
+      onclick: () => send('/api/handoffs', {all: true})}, 'Send all to Claude Code'),
+    state.settings && el('button', {class: 'link', title: 'Hand every newly finished run to Claude Code after the model review',
+      onclick: () => send('/api/settings', {auto: !state.settings.auto})},
+      state.settings.auto ? `Auto iterate: on · ${state.settings.remaining} left` : 'Auto iterate: off'),
+    state.follow ? el('span', {class: 'chip ok'}, 'Following the latest run')
+      : el('button', {class: 'link', onclick: follow}, 'Follow the latest run'),
+    ...(!state.follow ? elsewhere.map(item => el('button', {class: 'link', onclick: () => select(item.run, item.trial)},
+      `Running now: ${scenarioName(item.scenario)} · ${item.run}`)) : [])]))
+  document.getElementById('runs').replaceChildren(...nodes(state.runs.length ? state.runs.map(run => el('div', {class: 'run'},
+    el('p', {class: 'run-title'}, `${run.id} · ${when(run.started)} · ${run.status}`),
+    run.trials.map(trial => el('button', {class: run.id === state.run && trial.id === state.trial ? 'active' : '', onclick: () => select(run.id, trial.id)},
+      el('span', {}, scenarioName(trial.scenario)), el('span', {class: tone(trial.status)}, trial.status === 'running' ? '● running' : trial.status))),
+    !run.trials.length ? el('p', {class: 'empty'}, 'Preparing…') : null)) : [el('p', {class: 'empty'}, 'No runs in this directory yet.')]))
+  document.getElementById('trial').replaceChildren(...nodes([state.settings ? sessionView() : null,
+    state.data ? trialView(state.data) : el('p', {class: 'empty'}, 'Select a trial.')]))
+  if (focused) {
+    const node = document.querySelector(`[data-key="${CSS.escape(focused)}"]`)
+    if (node) {node.focus(); if (selection !== undefined && selection !== null) node.setSelectionRange(selection, selection)}
+  }
+}
+
+function trialView(data) {
+  const scenario = data.scenario, names = new Set(data.steps.map(step => step.name))
+  const comments = state.comments.filter(comment => comment.scenario === scenario)
+  const elsewhere = comments.filter(comment => comment.status === 'open' && !names.has(comment.step))
+  const totalMs = data.steps.reduce((sum, step) => sum + step.durationMs, 0)
+  const errors = data.steps.reduce((sum, step) => sum + step.errors.length, 0)
+  const unplaced = data.findings.filter(finding => !finding.step)
+  return [
+    el('h2', {}, scenarioName(scenario)),
+    el('p', {class: 'description'}, data.description),
+    el('div', {class: 'chips'},
+      el('span', {class: `chip ${tone(data.status)}`}, data.status),
+      data.live && el('span', {class: 'chip warn'}, 'live'),
+      data.collecting && el('span', {class: 'chip warn'}, 'collecting evidence'),
+      el('span', {class: 'chip'}, `${data.steps.length} steps`),
+      el('span', {class: 'chip'}, `${seconds(totalMs)} in steps`),
+      el('span', {class: `chip ${data.steps.some(step => step.durationMs > 1000) ? 'warn' : ''}`}, `${data.steps.filter(step => step.durationMs > 1000).length} steps over 1 s`),
+      el('span', {class: `chip ${errors ? 'bad' : ''}`}, `${errors} platform errors`),
+      el('span', {class: 'chip'}, `${data.findings.length} findings`),
+      el('span', {class: 'chip'}, `${comments.filter(comment => comment.status === 'open').length} open comments`),
+      el('span', {class: 'chip'}, when(data.started))),
+    data.grades.length ? el('div', {class: 'panel'}, el('details', {},
+      el('summary', {}, 'Graders: ', data.grades.map(grade => el('span', {class: tone(grade.status)}, `${grade.id} ${grade.status}  `))),
+      el('ul', {class: 'list'}, data.grades.map(grade => el('li', {class: 'item'}, el('strong', {}, `${grade.id} · ${grade.status}${grade.required ? '' : ' · advisory'}`),
+        el('div', {}, grade.explanation),
+        Object.keys(grade.metrics).length ? el('div', {class: 'meta'}, Object.entries(grade.metrics).map(([key, value]) => `${key} ${value}`).join(' · ')) : null))))) : null,
+    trialSendView(data, comments),
+    elsewhere.length ? el('div', {class: 'panel'}, el('h4', {}, 'Open comments on steps that are not in this run'),
+      el('ul', {class: 'list'}, elsewhere.map(comment => commentView(comment, true)))) : null,
+    unplaced.length ? el('div', {class: 'panel'}, el('h4', {}, 'Findings without a step'),
+      el('ul', {class: 'list'}, unplaced.map(finding => el('li', {class: 'item'}, finding.summary, el('div', {class: 'meta'}, finding.grader))))) : null,
+    data.steps.length ? data.steps.map(step => stepView(data, step, comments.filter(comment => comment.step === step.name)))
+      : el('p', {class: 'empty'}, data.status !== 'running' ? 'This trial recorded no steps.'
+        : data.phase === 'running' ? 'Waiting for the first step…' : 'Collecting the run’s evidence…'),
+  ]
+}
+
+const working = item => ['assessing', 'queued', 'working'].includes(item.status)
+const waiting = {assessing: 'The model is reviewing the screens…', queued: 'Waiting for the session: it finishes its current task first, or you close it in your terminal.'}
+
+// The one Claude Code session that takes every handoff of this runs directory.
+function sessionView() {
+  const handoffs = [...state.handoffs].sort((a, b) => b.at.localeCompare(a.at)), session = state.settings?.session
+  const shown = state.allHandoffs ? handoffs : handoffs.slice(0, 3)
+  return el('div', {class: 'panel'},
+    el('h4', {}, 'Claude Code · Berry UX session'),
+    el('div', {class: 'meta'}, session ? ['Every handoff continues this session. Open it: ', el('code', {}, `claude --resume ${session}`), ' ',
+      el('button', {class: 'link', disabled: handoffs.some(item => item.status === 'working'), title: 'The next handoff starts a fresh session',
+        onclick: () => send('/api/settings', {session: null})}, 'Start a new session')]
+      : 'The first handoff starts the session; every later handoff continues it.'),
+    shown.length ? el('ul', {class: 'list'}, shown.map((item, index) => el('li', {class: 'item'},
+      el('div', {}, el('strong', {}, item.mode === 'auto' ? 'Automatic' : 'Review'), ' · ', el('span', {class: tone(item.status)}, item.status),
+        el('span', {class: 'meta'}, ` · ${when(item.at)}${item.costUSD !== undefined ? ` · $${item.costUSD.toFixed(2)}` : ''}`)),
+      el('div', {class: 'meta'}, item.trials.map(trial => `${scenarioName(trial.scenario)} · ${trial.run}`).join(', ')),
+      waiting[item.status] ? el('div', {class: 'meta'}, waiting[item.status]) : null,
+      item.status === 'working' ? el('div', {class: 'activity'}, '▶ ', item.activity ?? 'Starting…') : null,
+      item.summary ? el('details', {...(index === 0 ? {open: true} : {})}, el('summary', {}, 'Summary'), el('div', {class: 'reply'}, markdown(item.summary))) : null,
+      item.report ? el('div', {class: 'meta'}, el('a', {href: `/api/report?id=${encodeURIComponent(item.id)}`, target: '_blank'}, 'Report')) : null)))
+      : el('p', {class: 'empty'}, 'Nothing handed off yet.'),
+    handoffs.length > 3 ? el('button', {class: 'link', onclick: () => {state.allHandoffs = !state.allHandoffs; render()}},
+      state.allHandoffs ? 'Show the latest' : `Show all ${handoffs.length}`) : null)
+}
+
+function trialSendView(data, comments) {
+  const busy = state.handoffs.some(item => working(item) && item.trials.some(trial => trial.run === data.run && trial.trial === data.trial))
+  const open = comments.filter(comment => comment.status === 'open').length
+  return el('div', {class: 'actions'},
+    el('button', {class: 'primary', disabled: busy || data.status === 'running', onclick: () => send('/api/handoffs', {trials: [{run: data.run, trial: data.trial}]})},
+      'Send this run to Claude Code'),
+    el('span', {class: 'meta'}, data.status === 'running' ? 'Available when the run finishes.' : busy ? 'Already handed off.'
+      : `${open} open comment${open === 1 ? '' : 's'} and the model's findings go into the report.`))
+}
+
+// Areas are fractions of the screen; a drag on this run's screen adds one.
+const area = (region, label, kind) => el('div', {class: `box ${kind}`,
+  style: `left:${region.x * 100}%;top:${region.y * 100}%;width:${region.width * 100}%;height:${region.height * 100}%`}, el('span', {}, label))
+
+// Session summaries and agent replies are Markdown; render paragraphs, lists,
+// bold and code as DOM nodes, never as HTML.
+function markdown(text) {
+  const inline = line => line.split(/(\*\*[^*]+\*\*|`[^`]+`)/).filter(Boolean)
+    .map(part => part.startsWith('**') ? el('strong', {}, part.slice(2, -2)) : part.startsWith('`') ? el('code', {}, part.slice(1, -1)) : part)
+  const blocks = [], lines = text.split('\n')
+  for (let index = 0; index < lines.length; index++) {
+    if (!lines[index].trim()) continue
+    if (/^\s*[-*] /.test(lines[index])) {
+      const items = []
+      while (index < lines.length && /^\s*[-*] /.test(lines[index])) items.push(el('li', {}, inline(lines[index++].replace(/^\s*[-*] /, ''))))
+      index--; blocks.push(el('ul', {class: 'md'}, items))
+    } else blocks.push(el('p', {class: 'md'}, inline(lines[index])))
+  }
+  return blocks
+}
+
+function forget(name) {
+  delete state.pending[name]
+  state.drawn = state.drawn.filter(item => item !== name)
+}
+
+// Ctrl+Z removes the most recently drawn area that is not saved yet. Text
+// fields keep their own undo.
+document.addEventListener('keydown', event => {
+  if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.key.toLowerCase() !== 'z' || ['INPUT', 'TEXTAREA'].includes(event.target.tagName)) return
+  const name = state.drawn.pop()
+  if (name === undefined) return
+  event.preventDefault()
+  state.pending[name]?.pop()
+  if (!state.pending[name]?.length) delete state.pending[name]
+  render()
+})
+
+function draw(event, name) {
+  if (event.button !== 0) return
+  const canvas = event.currentTarget, bounds = canvas.getBoundingClientRect()
+  const point = pointer => ({x: Math.min(1, Math.max(0, (pointer.clientX - bounds.left) / bounds.width)), y: Math.min(1, Math.max(0, (pointer.clientY - bounds.top) / bounds.height))})
+  const start = point(event), ghost = area({x: start.x, y: start.y, width: 0, height: 0}, '+', 'pending')
+  let region = null
+  canvas.append(ghost); canvas.setPointerCapture(event.pointerId); event.preventDefault(); state.dragging = true
+  const move = pointer => {
+    const at = point(pointer)
+    region = {x: Math.min(start.x, at.x), y: Math.min(start.y, at.y), width: Math.abs(at.x - start.x), height: Math.abs(at.y - start.y)}
+    Object.assign(ghost.style, {left: `${region.x * 100}%`, top: `${region.y * 100}%`, width: `${region.width * 100}%`, height: `${region.height * 100}%`})
+  }
+  const end = () => {
+    canvas.removeEventListener('pointermove', move); state.dragging = false
+    const round = value => Math.round(value * 10000) / 10000
+    const added = region && region.width > 0.01 && region.height > 0.01
+    if (added) {
+      (state.pending[name] ??= []).push({x: round(region.x), y: round(region.y), width: round(region.width), height: round(region.height)})
+      state.drawn.push(name)
+    }
+    state.signature = ''; render()
+    // The areas belong to this step's new comment: type it right away.
+    if (added) document.querySelector(`[data-key="${CSS.escape('new:' + name)}"]`)?.focus()
+  }
+  canvas.addEventListener('pointermove', move)
+  canvas.addEventListener('pointerup', end, {once: true})
+  canvas.addEventListener('pointercancel', end, {once: true})
+}
+
+// The screen with its marked areas drawn on it, so the reader sees exactly which blocks.
+async function markedScreen(source, regions) {
+  const picture = new Image()
+  picture.src = source
+  await picture.decode()
+  const canvas = document.createElement('canvas'), width = canvas.width = picture.naturalWidth, height = canvas.height = picture.naturalHeight
+  const draw = canvas.getContext('2d'), line = Math.max(3, Math.round(width / 300))
+  draw.drawImage(picture, 0, 0)
+  draw.lineWidth = line; draw.strokeStyle = '#e03131'; draw.fillStyle = '#e03131'; draw.font = `bold ${line * 5}px system-ui, sans-serif`
+  regions.forEach((region, index) => {
+    draw.strokeRect(region.x * width, region.y * height, region.width * width, region.height * height)
+    draw.fillText(String(index + 1), region.x * width + line * 2, Math.max(line * 5, region.y * height - line * 2))
+  })
+  return canvas.toDataURL('image/png')
+}
+
+function stepView(data, step, comments) {
+  const showPrevious = state.previous[step.name] && step.previous
+  const image = showPrevious ? step.previous.screenshot : step.screenshot
+  const shown = showPrevious ? {run: step.previous.run, trial: step.previous.trial} : {run: data.run, trial: data.trial}
+  const findings = data.findings.filter(finding => finding.step === step.name)
+  const visible = comments.filter(comment => comment.status !== 'rejected')
+  const numbers = new Map(visible.map((comment, index) => [comment.id, index + 1]))
+  const pending = showPrevious ? [] : state.pending[step.name] ?? []
+  const key = `new:${step.name}`
+  const add = async () => {
+    const text = (state.drafts[key] ?? '').trim()
+    if (!text) return
+    const regions = state.pending[step.name] ?? []
+    try {
+      const marked = regions.length && step.screenshot ? {regions, image: await markedScreen(step.screenshot, regions)} : regions.length ? {regions} : {}
+      delete state.drafts[key]; forget(step.name)
+      await post({scenario: data.scenario, step: step.name, run: data.run, trial: data.trial, text, ...marked})
+    } catch (error) {banner(error.message)}
+  }
+  return el('section', {class: 'panel step', id: `step-${step.index}`},
+    el('div', {class: 'shot'},
+      image ? el('div', {class: showPrevious ? 'canvas fixed' : 'canvas', ...(showPrevious ? {} : {onpointerdown: event => draw(event, step.name)})},
+        el('img', {src: image, alt: `Screen after ${step.name}`, loading: 'lazy', draggable: 'false'}),
+        visible.filter(comment => comment.regions && comment.run === shown.run && comment.trial === shown.trial)
+          .map(comment => comment.regions.map(region => area(region, numbers.get(comment.id), 'saved'))),
+        pending.map(region => area(region, '+', 'pending')))
+        : el('p', {class: 'empty'}, step.capture ? `No screenshot: ${step.capture}` : 'No screenshot.'),
+      el('div', {class: 'caption'}, el('span', {}, showPrevious ? `Previous run (${step.previous.run})`
+        : pending.length ? `${pending.length} marked · Ctrl+Z removes the last` : 'This run · drag to mark an area'),
+        el('span', {class: 'actions'},
+          pending.length ? el('button', {class: 'link', title: 'Ctrl+Z removes the last area', onclick: () => {forget(step.name); render()}}, `Clear ${pending.length} marked`) : null,
+          image ? el('a', {class: 'link', href: image, target: '_blank'}, 'Open full size') : null,
+          step.previous ? el('button', {class: 'link', onclick: () => {state.previous[step.name] = !state.previous[step.name]; render()}},
+            showPrevious ? 'Show this run' : 'Show previous run') : null))),
+    el('div', {class: 'side'},
+      el('h3', {}, `${step.index}. ${step.name}`),
+      el('div', {class: 'chips'},
+        el('span', {class: `chip ${pace(step.durationMs)}`}, seconds(step.durationMs)),
+        el('span', {class: `chip ${tone(step.status)}`}, step.status),
+        step.errors.length ? el('span', {class: 'chip bad'}, `${step.errors.length} errors`) : null),
+      step.error ? el('div', {class: 'item bad error-line'}, step.error) : null,
+      step.errors.length ? [el('h4', {}, 'Platform errors'), el('ul', {class: 'list'}, step.errors.map(error => el('li', {class: 'item error-line'}, describeError(error))))] : null,
+      findings.length ? [el('h4', {}, 'Model findings'), el('ul', {class: 'list'}, findings.map(finding => {
+        const decided = comments.find(comment => comment.origin === 'model' && comment.text === finding.summary)
+        const decide = status => post({scenario: data.scenario, step: step.name, run: data.run, trial: data.trial, text: finding.summary, origin: 'model', status})
+        return el('li', {class: 'item'}, finding.summary,
+          finding.also.length ? el('div', {class: 'meta'}, `Also on steps ${finding.also.join(', ')}`) : null,
+          decided ? el('div', {class: 'meta'}, decided.status === 'rejected' ? 'Rejected' : `Accepted · ${decided.status}`)
+            : el('div', {class: 'actions'}, el('button', {class: 'primary', onclick: () => decide('open')}, 'Accept as a task'), el('button', {onclick: () => decide('rejected')}, 'Reject')))
+      }))] : null,
+      el('h4', {}, 'Comments'),
+      visible.length ? el('ul', {class: 'list'}, visible.map(comment => commentView(comment, false, numbers.get(comment.id))))
+        : el('p', {class: 'empty'}, 'No comments on this step.'),
+      pending.length ? el('div', {class: 'meta'}, el('span', {class: 'mark pending'}, '+'),
+        ` ${pending.length} marked area${pending.length > 1 ? 's go' : ' goes'} with this new comment`) : null,
+      el('textarea', {'data-key': key, class: pending.length ? 'marking' : '', placeholder: pending.length ? `What is wrong in the ${pending.length} marked area${pending.length > 1 ? 's' : ''}, or how should it look?`
+        : 'What did you notice on this step, or how should it behave? Drag on the screen to mark areas.',
+        oninput: event => {state.drafts[key] = event.target.value},
+        onkeydown: event => {if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) add()}}, state.drafts[key] ?? ''),
+      el('div', {class: 'actions'}, el('button', {class: 'primary', onclick: add}, 'Add comment'))))
+}
+
+function commentView(comment, withStep, number) {
+  const key = `reply:${comment.id}`
+  const reply = () => {
+    const text = (state.drafts[key] ?? '').trim()
+    if (!text) return
+    delete state.drafts[key]; state.replying = null
+    post({ref: comment.id, text})
+  }
+  const open = () => {
+    state.replying = comment.id; render()
+    document.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus()
+  }
+  return el('li', {class: 'item'},
+    withStep ? el('div', {class: 'meta'}, `Step: ${comment.step}`) : null,
+    comment.regions ? el('span', {class: 'mark', title: `${comment.regions.length} marked area${comment.regions.length > 1 ? 's' : ''}`}, number ?? '▢') : null,
+    comment.regions ? ' ' : null,
+    comment.text,
+    comment.regions ? el('div', {class: 'meta'}, `${comment.regions.length} marked area${comment.regions.length > 1 ? 's' : ''} on ${comment.run ?? 'an earlier run'}`,
+      el('a', {href: `/api/mark?id=${encodeURIComponent(comment.id)}`, target: '_blank'}, 'Marked screen')) : null,
+    el('div', {class: 'meta'},
+      el('span', {class: comment.status === 'open' ? 'warn' : 'ok'}, comment.status),
+      el('span', {}, `${comment.origin === 'model' ? 'from model · ' : ''}${comment.author} · ${when(comment.at)}${comment.run ? ' · ' + comment.run : ''}`),
+      el('button', {class: 'link', onclick: () => post({ref: comment.id, status: comment.status === 'open' ? 'resolved' : 'open'})},
+        comment.status === 'open' ? 'Resolve' : 'Reopen'),
+      state.replying === comment.id ? null : el('button', {class: 'link', onclick: open}, 'Reply')),
+    comment.replies.map(item => el('div', {class: 'reply'}, item.author === 'agent' ? markdown(item.text) : item.text, el('div', {class: 'meta'}, `${item.author} · ${when(item.at)}`))),
+    // A reply field opens only on request, so it never stands in for a new comment.
+    state.replying === comment.id ? el('div', {class: 'actions'},
+      el('input', {type: 'text', 'data-key': key, placeholder: `Reply to this comment`, value: state.drafts[key] ?? '',
+        oninput: event => {state.drafts[key] = event.target.value},
+        onkeydown: event => {if (event.key === 'Enter') reply(); if (event.key === 'Escape') {state.replying = null; render()}}}),
+      el('button', {class: 'primary', onclick: reply}, 'Send reply'),
+      el('button', {onclick: () => {state.replying = null; render()}}, 'Cancel')) : null)
+}
+
+refresh()
+setInterval(refresh, 3000)
+</script>
+</body>
+</html>

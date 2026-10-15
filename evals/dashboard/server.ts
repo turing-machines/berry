@@ -1,0 +1,311 @@
+import {createServer, type IncomingMessage, type ServerResponse} from 'node:http'
+import {spawn} from 'node:child_process'
+import {existsSync} from 'node:fs'
+import {appendFile, mkdir, readFile, readdir, stat, writeFile} from 'node:fs/promises'
+import {join} from 'node:path'
+import {randomUUID} from 'node:crypto'
+import {EvidenceReader} from '../evidence.ts'
+import {readSteps, type RecordedStep} from '../steps.ts'
+import type {Assessment} from '../report.ts'
+import {Iterations} from './iteration.ts'
+
+// A local review page over a directory of evaluation runs. It shows each
+// trial's recorded steps, the graders' findings on them and the reviewers'
+// comments. Comments live in `<root>/comments.jsonl`, one appended entry per
+// line, and attach to scenario and step name so they follow the step into
+// later runs. A comment may mark areas of the step's screen in the run where it
+// was written; the page then retains that screen with the areas drawn on it as
+// `<root>/marks/<comment id>.png`. The page is served on loopback only:
+// evidence is private.
+
+// Fractions of the screen, so an area does not depend on the displayed size.
+export type Region = Readonly<{x: number; y: number; width: number; height: number}>
+export type CommentEntry = Readonly<{
+  id: string; at: string; author: 'user' | 'agent'
+  ref?: string
+  scenario?: string; step?: string; run?: string; trial?: string
+  text?: string; origin?: 'model'; regions?: readonly Region[]
+  status?: 'open' | 'resolved' | 'rejected'
+}>
+export type Comment = Readonly<{
+  id: string; at: string; author: 'user' | 'agent'; scenario: string; step: string; run?: string; trial?: string
+  text: string; origin?: 'model'; regions?: readonly Region[]; status: 'open' | 'resolved' | 'rejected'
+  replies: readonly Readonly<{at: string; author: 'user' | 'agent'; text: string}>[]
+}>
+
+// A comment is an entry without `ref`; later entries with `ref` add a reply,
+// a status change or both.
+export function foldComments(entries: readonly CommentEntry[]): Comment[] {
+  const comments = new Map<string, Comment & {replies: {at: string; author: 'user' | 'agent'; text: string}[]}>()
+  for (const entry of entries) {
+    if (!entry.ref) {
+      comments.set(entry.id, {id: entry.id, at: entry.at, author: entry.author, scenario: entry.scenario!, step: entry.step!,
+        ...(entry.run ? {run: entry.run} : {}), ...(entry.trial ? {trial: entry.trial} : {}), text: entry.text!,
+        ...(entry.origin ? {origin: entry.origin} : {}), ...(entry.regions ? {regions: entry.regions} : {}), status: entry.status ?? 'open', replies: []})
+      continue
+    }
+    const comment = comments.get(entry.ref)
+    if (!comment) continue
+    if (entry.text) comment.replies.push({at: entry.at, author: entry.author, text: entry.text})
+    if (entry.status) comments.set(comment.id, {...comment, status: entry.status})
+  }
+  return [...comments.values()]
+}
+
+const name = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/
+const json = async <T>(path: string): Promise<T | undefined> =>
+  readFile(path, 'utf8').then(text => JSON.parse(text) as T).catch(error => {if (error.code === 'ENOENT') return undefined; throw error})
+
+export type Run = Readonly<{id: string; directory: string; started: string; status: string}>
+export type Trial = Readonly<{run: string; id: string; directory: string; scenario: string; started: string; status: string}>
+
+export class Dashboard {
+  readonly root: string
+  readonly #comments: string
+  #writes: Promise<unknown> = Promise.resolve()
+  constructor(root: string) {this.root = root; this.#comments = join(root, 'comments.jsonl')}
+
+  // A run is an experiment directory, or a qualification holding one.
+  async runs(): Promise<Run[]> {
+    const runs: Run[] = []
+    for (const entry of await readdir(this.root, {withFileTypes: true})) {
+      if (!entry.isDirectory() || !name.test(entry.name)) continue
+      for (const directory of [join(this.root, entry.name), join(this.root, entry.name, 'experiment')]) {
+        const experiment = await json<{started?: string; status?: string}>(join(directory, 'experiment.json'))
+        // A run that is still preparing its desktop records no start yet.
+        if (experiment) {runs.push({id: entry.name, directory, status: experiment.status ?? 'unknown',
+          started: experiment.started ?? (await stat(join(directory, 'experiment.json'))).mtime.toISOString()}); break}
+      }
+    }
+    return runs.sort((a, b) => b.started.localeCompare(a.started))
+  }
+  async trials(run: Run): Promise<Trial[]> {
+    const ids = await readdir(join(run.directory, 'trials')).catch(error => {if (error.code === 'ENOENT') return [] as string[]; throw error})
+    const trials: Trial[] = []
+    for (const id of ids.filter(id => name.test(id)).sort()) {
+      const directory = join(run.directory, 'trials', id)
+      const manifest = await json<{scenario: string; started: string}>(join(directory, 'manifest.json'))
+      if (!manifest) continue
+      const report = await json<{status: string}>(join(directory, 'report.json'))
+      trials.push({run: run.id, id, directory, scenario: manifest.scenario, started: manifest.started, status: report?.status ?? 'running'})
+    }
+    return trials
+  }
+  async locate(run: string, id: string): Promise<Trial> {
+    if (!name.test(run) || !name.test(id)) throw new Error('Unknown trial')
+    const selected = (await this.runs()).find(item => item.id === run)
+    const trial = selected && (await this.trials(selected)).find(item => item.id === id)
+    if (!trial) throw new Error('Unknown trial')
+    return trial
+  }
+  // A finished desktop trial holds its collected steps. While its journey runs,
+  // they are read from the native session's own evidence as each step completes.
+  // Once the trial collects, that replica is moved and removed: reading it then
+  // could hold a file Windows must delete, so the page waits for the collection.
+  async #evidence(trial: Trial): Promise<{reader: EvidenceReader | undefined; steps: readonly RecordedStep[]; live: boolean; phase: string | undefined}> {
+    const reader = await EvidenceReader.open(join(trial.directory, 'evidence')).catch(() => undefined)
+    const steps = reader ? await readSteps(reader) : []
+    const phases = await readFile(join(trial.directory, 'lifecycle.jsonl'), 'utf8').catch(() => '')
+    const phase = (JSON.parse(phases.trim().split('\n').at(-1) || '{}') as {phase?: string}).phase
+    if (steps.length || trial.status !== 'running' || phase !== 'running' || !reader?.index.entries.some(entry => entry.name === 'desktop/location')) return {reader, steps, live: false, phase}
+    const location = await reader.json<{directory: string}>('desktop/location')
+    const live = await EvidenceReader.open(join(location.directory, 'evidence')).catch(() => undefined)
+    return {reader: live, steps: live ? await readSteps(live).catch(() => []) : [], live: true, phase}
+  }
+  async trial(run: string, id: string) {
+    const trial = await this.locate(run, id)
+    const {steps, live, phase} = await this.#evidence(trial)
+    const own = await EvidenceReader.open(join(trial.directory, 'evidence')).catch(() => undefined)
+    const scenario = own?.index.entries.some(entry => entry.name === 'scenario') ? await own.json<{description: string}>('scenario') : undefined
+    const assessments = await readdir(join(trial.directory, 'assessments')).catch(() => [] as string[])
+    const latest = (await Promise.all(assessments.filter(file => file.endsWith('.json')).map(file => json<Assessment>(join(trial.directory, 'assessments', file)))))
+      .filter(item => item !== undefined).sort((a, b) => b.at.localeCompare(a.at))[0]
+    const previous = await this.#previous(trial, steps.map(step => step.name))
+    const url = (evidence: string) => `/api/evidence?run=${encodeURIComponent(run)}&trial=${encodeURIComponent(id)}&name=${encodeURIComponent(evidence)}${live ? '&live=1' : ''}`
+    // A finding seen on several steps is shown on the first and lists the rest.
+    const findings = (latest?.grades ?? []).flatMap(grade => (grade.findings ?? []).map(finding => {
+      const seen = steps.filter(step => finding.evidence.includes(step.record))
+      return {grader: grade.id, summary: finding.summary, step: seen[0]?.name ?? null, also: seen.slice(1).map(step => step.index)}
+    }))
+    return {run, trial: id, scenario: trial.scenario, description: scenario?.description ?? '', status: trial.status, started: trial.started, live, phase: phase ?? null,
+      grades: (latest?.grades ?? []).map(grade => ({id: grade.id, status: grade.status, required: grade.required, explanation: grade.explanation, metrics: grade.metrics ?? {}})),
+      findings,
+      steps: steps.map(step => ({index: step.index, name: step.name, durationMs: step.durationMs, status: step.status, error: step.error ?? null,
+        capture: step.capture ?? null, errors: step.errors, url: step.url ?? null,
+        screenshot: step.screenshot ? url(step.screenshot) : null, previous: previous.get(step.name) ?? null}))}
+  }
+  // Each step's prior screen comes from the same scenario's latest earlier trial
+  // that reached that step; a trial that stopped early supplies only its steps.
+  async #previous(trial: Trial, names: readonly string[]) {
+    const screens = new Map<string, {screenshot: string; run: string; trial: string}>(), earlier: Trial[] = []
+    for (const run of await this.runs()) for (const item of await this.trials(run))
+      if (item.scenario === trial.scenario && item.started < trial.started) earlier.push(item)
+    for (const item of earlier.sort((a, b) => b.started.localeCompare(a.started))) {
+      if (names.every(name => screens.has(name))) break
+      for (const step of (await this.#evidence(item)).steps) if (step.screenshot && names.includes(step.name) && !screens.has(step.name))
+        screens.set(step.name, {run: item.run, trial: item.id, screenshot: `/api/evidence?run=${encodeURIComponent(item.run)}&trial=${encodeURIComponent(item.id)}&name=${encodeURIComponent(step.screenshot)}`})
+    }
+    return screens
+  }
+  // A live name keeps working once the trial has collected that item under `desktop/`.
+  async evidence(run: string, id: string, evidence: string, live: boolean) {
+    const trial = await this.locate(run, id), source = live ? await this.#evidence(trial) : undefined
+    const [reader, name] = source?.live ? [source.reader, evidence]
+      : [await EvidenceReader.open(join(trial.directory, 'evidence')), live ? 'desktop/' + evidence : evidence] as const
+    const entry = reader?.index.entries.find(item => item.name === name)
+    if (!reader || !entry) throw new Error('Unknown evidence')
+    return {mediaType: entry.mediaType, bytes: await reader.bytes(name)}
+  }
+  mark(id: string): string {
+    if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error('Unknown comment')
+    return join(this.root, 'marks', id + '.png')
+  }
+  async comments(): Promise<Comment[]> {
+    const text = await readFile(this.#comments, 'utf8').catch(error => {if (error.code === 'ENOENT') return ''; throw error})
+    return foldComments(text.split('\n').filter(Boolean).map(line => JSON.parse(line) as CommentEntry))
+  }
+  // Appends are serialized so a reference always names an earlier line.
+  comment(input: unknown): Promise<Comment[]> {
+    const write = this.#writes.then(async () => {
+      const value = input as Record<string, unknown>, text = (key: string, limit: number) => {
+        const field = value[key]
+        if (field === undefined) return undefined
+        if (typeof field !== 'string' || !field.trim() || field.length > limit) throw new Error('Invalid comment field: ' + key)
+        return field.trim()
+      }
+      if (!value || typeof value !== 'object' || !['user', 'agent'].includes(value.author as string)) throw new Error('A comment needs an author: user or agent')
+      const status = value.status
+      if (status !== undefined && !['open', 'resolved', 'rejected'].includes(status as string)) throw new Error('Invalid comment status')
+      if (value.origin !== undefined && value.origin !== 'model') throw new Error('Invalid comment origin')
+      const ref = text('ref', 64), scenario = text('scenario', 300), step = text('step', 300), body = text('text', 10000)
+      const comments = await this.comments()
+      if (ref ? !comments.some(comment => comment.id === ref) || !body && !status : !scenario || !step || !body)
+        throw new Error(ref ? 'A reply names an existing comment and carries text or a status' : 'A comment needs a scenario, a step and text')
+      const regions = value.regions
+      if (regions !== undefined && (ref || !Array.isArray(regions) || !regions.length || regions.length > 20 || regions.some(region => {
+        const {x, y, width, height} = (region ?? {}) as Record<string, unknown>
+        return [x, y, width, height].some(number => typeof number !== 'number' || !Number.isFinite(number) || number < 0 || number > 1)
+          || (width as number) <= 0 || (height as number) <= 0 || (x as number) + (width as number) > 1.001 || (y as number) + (height as number) > 1.001
+      }))) throw new Error('Marked areas are fractions of the screen on a new comment')
+      const image = value.image === undefined ? undefined : typeof value.image === 'string' && regions ? Buffer.from(value.image.replace(/^data:image\/png;base64,/, ''), 'base64') : null
+      if (image === null || image && (image.length > 6291456 || !image.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))))
+        throw new Error('A marked screen is one PNG image of the marked areas')
+      const entry = {id: randomUUID(), at: new Date().toISOString(), author: value.author as 'user' | 'agent',
+        ...(ref ? {ref} : {scenario, step, run: text('run', 128), trial: text('trial', 128)}),
+        text: body, ...(value.origin ? {origin: 'model' as const} : {}), ...(status ? {status: status as CommentEntry['status']} : {}),
+        ...(regions ? {regions: (regions as Region[]).map(({x, y, width, height}) => ({x, y, width, height}))} : {})}
+      if (image) {
+        await mkdir(join(this.root, 'marks'), {recursive: true})
+        await writeFile(this.mark(entry.id), image, {mode: 0o600})
+      }
+      await appendFile(this.#comments, JSON.stringify(Object.fromEntries(Object.entries(entry).filter(([, field]) => field !== undefined))) + '\n', {mode: 0o600})
+      return this.comments()
+    })
+    this.#writes = write.catch(() => {})
+    return write
+  }
+}
+
+const page = new URL('./index.html', import.meta.url)
+const body = (request: IncomingMessage) => new Promise<unknown>((resolve, reject) => {
+  let text = ''
+  request.setEncoding('utf8')
+  // A comment may carry its marked screen as a PNG data URL.
+  request.on('data', chunk => {text += chunk; if (text.length > 8388608) reject(new Error('Comment is too large'))})
+  request.on('end', () => {try {resolve(JSON.parse(text))} catch (error) {reject(error)}})
+  request.on('error', reject)
+})
+
+// Chrome on the Windows desktop, reached from WSL or from Windows itself.
+const chrome = process.platform === 'win32'
+  ? [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)'], process.env.LOCALAPPDATA].flatMap(base => base ? [base + '\\Google\\Chrome\\Application\\chrome.exe'] : [])
+  : process.env.WSL_DISTRO_NAME ? ['/mnt/c/Program Files/Google/Chrome/Application/chrome.exe', '/mnt/c/Program Files (x86)/Google/Chrome/Application/chrome.exe'] : []
+
+export function openChrome(url: string): void {
+  const executable = chrome.find(path => existsSync(path))
+  if (!executable) return console.log(JSON.stringify({dashboard: url, chrome: 'not found'}))
+  spawn(executable, [url], {detached: true, stdio: 'ignore', ...(process.platform === 'win32' ? {} : {cwd: '/mnt/c/'})})
+    .on('error', error => console.log(JSON.stringify({dashboard: url, chrome: error.message}))).unref()
+}
+
+// A page polls the run list every three seconds and follows a new run itself.
+// When no page has polled for ten seconds, a new run opens the page in Chrome.
+export async function serveDashboard(root: string, port: number, options: Readonly<{open?: (url: string) => void; scanMs?: number; repository?: string
+  iterations?: ConstructorParameters<typeof Iterations>[3]}> = {}): Promise<{url: string; close(): Promise<void>}> {
+  const dashboard = new Dashboard(root), open = options.open ?? openChrome
+  let iterations: Iterations | undefined
+  const known = new Set((await dashboard.runs()).map(run => run.id))
+  let watched = 0
+  const server = createServer(async (request: IncomingMessage, response: ServerResponse) => {
+    const send = (status: number, value: unknown, type = 'application/json') => {
+      response.writeHead(status, {'content-type': type, 'cache-control': 'no-store'})
+      response.end(type === 'application/json' ? JSON.stringify(value) : value as Uint8Array | string)
+    }
+    try {
+      // Only this loopback origin may read or write: no rebinding, no cross-site form posts.
+      const address = server.address(), listening = typeof address === 'object' && address ? address.port : port
+      if (![`127.0.0.1:${listening}`, `localhost:${listening}`].includes(request.headers.host ?? '')) return send(403, {error: 'Unexpected host'})
+      const url = new URL(request.url ?? '/', 'http://127.0.0.1'), query = (key: string) => url.searchParams.get(key) ?? ''
+      if (request.method === 'GET' && url.pathname === '/') return send(200, await readFile(page), 'text/html; charset=utf-8')
+      if (url.pathname === '/favicon.ico') {response.writeHead(204); return response.end()}
+      if (request.method === 'GET' && url.pathname === '/api/runs') watched = Date.now()
+      if (request.method === 'GET' && url.pathname === '/api/runs')
+        return send(200, await Promise.all((await dashboard.runs()).map(async run => ({id: run.id, started: run.started, status: run.status,
+          trials: (await dashboard.trials(run)).map(trial => ({id: trial.id, scenario: trial.scenario, status: trial.status}))}))))
+      if (request.method === 'GET' && url.pathname === '/api/trial') return send(200, await dashboard.trial(query('run'), query('trial')))
+      if (request.method === 'GET' && url.pathname === '/api/evidence') {
+        const {mediaType, bytes} = await dashboard.evidence(query('run'), query('trial'), query('name'), query('live') === '1')
+        return send(200, bytes, mediaType)
+      }
+      if (iterations && url.pathname === '/api/handoffs') {
+        if (request.method === 'GET') return send(200, await iterations.handoffs())
+        if (request.method === 'POST') {
+          if (!request.headers['content-type']?.startsWith('application/json')) return send(415, {error: 'Send JSON'})
+          // `{all: true}` hands off the newest finished trial of every scenario at once.
+          const value = await body(request) as {all?: unknown; trials?: unknown}
+          const selection = value.all === true ? await iterations.latest() : Array.isArray(value.trials)
+            ? (value.trials as {run?: unknown; trial?: unknown}[]).map(item => ({run: String(item?.run), trial: String(item?.trial)})) : []
+          return send(200, await iterations.submit(selection))
+        }
+      }
+      if (iterations && url.pathname === '/api/settings') {
+        if (request.method === 'GET') return send(200, await iterations.settings())
+        if (request.method === 'POST') {
+          if (!request.headers['content-type']?.startsWith('application/json')) return send(415, {error: 'Send JSON'})
+          return send(200, await iterations.configure(await body(request)))
+        }
+      }
+      if (iterations && request.method === 'GET' && url.pathname === '/api/report') {
+        const handoff = (await iterations.handoffs()).find(item => item.id === query('id'))
+        if (!handoff?.report) return send(404, {error: 'No report'})
+        return send(200, await readFile(handoff.report), 'text/markdown; charset=utf-8')
+      }
+      if (request.method === 'GET' && url.pathname === '/api/mark') return send(200, await readFile(dashboard.mark(query('id'))), 'image/png')
+      if (url.pathname === '/api/comments') {
+        if (request.method === 'GET') return send(200, await dashboard.comments())
+        if (request.method === 'POST') {
+          if (!request.headers['content-type']?.startsWith('application/json')) return send(415, {error: 'Send JSON'})
+          return send(200, await dashboard.comment(await body(request)))
+        }
+      }
+      send(404, {error: 'Not found'})
+    } catch (error) {send(400, {error: error instanceof Error ? error.message : String(error)})}
+  })
+  await new Promise<void>((resolve, reject) => {server.once('error', reject); server.listen(port, '127.0.0.1', resolve)})
+  const address = server.address(), listening = typeof address === 'object' && address ? address.port : port
+  const url = `http://localhost:${listening}/`
+  iterations = new Iterations(dashboard, options.repository ?? process.cwd(), url, options.iterations)
+  let scanning = false
+  const scan = setInterval(async () => {
+    if (scanning) return
+    scanning = true
+    try {
+      const added = (await dashboard.runs()).filter(run => !known.has(run.id))
+      for (const run of added) known.add(run.id)
+      if (added.length && Date.now() - watched > 10000) {watched = Date.now(); open(url)}
+      await iterations.tick()
+    } catch (error) {console.log(JSON.stringify({dashboard: url, scan: error instanceof Error ? error.message : String(error)}))}
+    finally {scanning = false}
+  }, options.scanMs ?? 2000)
+  return {url, close: () => new Promise(resolve => {clearInterval(scan); server.close(() => resolve()); server.closeAllConnections()})}
+}

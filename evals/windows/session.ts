@@ -4,6 +4,7 @@ import {dirname, join} from 'node:path'
 import type {ElectronApplication, Page} from '../../clients/app/node_modules/playwright-core/index.js'
 import {Api, TransportError, type HistoryPage} from '../../clients/shared/api.ts'
 import {Evidence, Redactor, writeJson} from '../evidence.ts'
+import {Steps} from '../steps.ts'
 import {closedUsage} from '../accounting.ts'
 import {deployDesktop} from '../../scripts/desktop-deploy.ts'
 import {Observation} from '../observation.ts'
@@ -57,6 +58,7 @@ export class DesktopSession {
   readonly #config: DesktopConfiguration
   #runtime: DesktopRuntime
   readonly #redactor: Redactor
+  readonly #steps: Steps
   #application: ElectronApplication | undefined
   #process: ReturnType<ElectronApplication['process']> | undefined
   #page: Page | undefined
@@ -101,7 +103,15 @@ export class DesktopSession {
     this.#redactor = new Redactor([...Object.values(config.environment), ...Object.values(config.observerEnvironment ?? {})])
     this.evidence = new Evidence(join(config.directory, 'evidence'), config.evidenceBytes, this.#redactor)
     this.expect = createRequire(config.runtime.playwright)(config.runtime.playwright).expect
+    this.#steps = new Steps(this.evidence, async () => {
+      const page = this.page
+      const screenshot = await desktopScreenshot(page, this.signal, this.deadline,
+        error => this.#diagnose({type: 'screenshot-retry', at: Date.now(), error: this.#redactor.error(error)}))
+      return {screenshot, aria: await page.ariaSnapshot({mode: 'ai', timeout: 5000}), url: page.url(), viewport: page.viewportSize()}
+    }, () => this.#diagnostics)
   }
+  // One user-visible action of a journey, recorded for review. See evals/steps.ts.
+  step<T>(name: string, action: () => Promise<T>): Promise<T> {return this.#steps.run(name, action)}
   cancel() {this.#cancellation.abort(new Error('Desktop evaluation interrupted'))}
   // Both artifacts were pinned by prepareDesktop. A release-pair trial deploys
   // them to one isolated installation path; cached artifacts stay immutable.

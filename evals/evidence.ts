@@ -5,12 +5,28 @@ import {join} from 'node:path'
 
 export const digest = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex')
 
+// Windows refuses to replace a file while another process holds it open, even
+// for reading: a review page following a running trial, or a scanner, failed a
+// desktop journey's evidence write with EPERM. The refusal lasts as long as that
+// handle, so the replace waits for it within about 1.3 seconds, as the process
+// owner's journal does; any other failure is reported at once.
+export async function replace(from: string, to: string, move: (from: string, to: string) => Promise<void> = rename,
+  wait: (milliseconds: number) => Promise<void> = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds))): Promise<void> {
+  for (let delay = 5; ; delay *= 2) {
+    try { return await move(from, to) }
+    catch (error) {
+      if (delay > 640 || !['EPERM', 'EACCES', 'EBUSY'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+      await wait(delay)
+    }
+  }
+}
+
 export async function writeJson(path: string, value: unknown): Promise<void> {
   const temporary = `${path}.${randomUUID()}.tmp`
   const file = await open(temporary, 'wx', 0o600)
   try { await file.writeFile(JSON.stringify(value, null, 2) + '\n'); await file.sync() }
   finally { await file.close() }
-  try { await rename(temporary, path) }
+  try { await replace(temporary, path) }
   finally { await rm(temporary, {force: true}) }
 }
 
@@ -129,7 +145,7 @@ export class Evidence {
       } finally { await file.close() }
       try {
         const identity = hash.digest('hex')
-        await rename(temporary, join(this.directory, 'objects', identity))
+        await replace(temporary, join(this.directory, 'objects', identity))
         this.#bytes += bytes
         this.#entries.push({name, hash: identity, bytes, mediaType})
         // The subject put a credential of the evaluating host into its record: never a complete pass.

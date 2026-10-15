@@ -9,19 +9,20 @@ import {readSuite, planSuite, selectCases} from '../evals/suite.ts'
 import {qualify} from '../evals/qualification.ts'
 import {alive} from '../evals/nightly/process.ts'
 import {qualificationReporter} from './eval-reporter.ts'
+import {serveDashboard} from '../evals/dashboard/server.ts'
 
 const args = process.argv.slice(2)
 const operation = args.shift(), selected = args.shift()
 const options: Record<string, string> = {}
 while (args.length) {
   const key = args.shift()!, value = args.shift()
-  if (!['--input', '--repetitions', '--timeout-ms', '--scenario', '--resource', '--desktop', '--windows-node', '--resource-wait-ms', '--browser-directory', '--output', '--native-source', '--check', '--cases'].includes(key) || !value || key in options) throw new Error('Invalid evaluation option: ' + key)
+  if (!['--input', '--repetitions', '--timeout-ms', '--scenario', '--resource', '--desktop', '--windows-node', '--resource-wait-ms', '--browser-directory', '--output', '--native-source', '--check', '--cases', '--port'].includes(key) || !value || key in options) throw new Error('Invalid evaluation option: ' + key)
   options[key] = value
 }
-if (!['run', 'assess', 'plan', 'suite', 'qualify', 'resume', 'status'].includes(operation ?? '') || !selected) throw new Error('Usage: npm run eval -- run <scenario.ts> | assess <trial-directory> | plan <suite.json> | suite <suite.json> [--desktop distribution] | qualify <suite.json> [--native-source distribution] [--output new-directory] | resume <qualification-directory> | status <directory>. See evals/README.md.')
+if (!['run', 'assess', 'plan', 'suite', 'qualify', 'resume', 'status', 'dashboard'].includes(operation ?? '') || !selected) throw new Error('Usage: npm run eval -- run <scenario.ts> | assess <trial-directory> | plan <suite.json> | suite <suite.json> [--desktop distribution] | qualify <suite.json> [--native-source distribution] [--output new-directory] | resume <qualification-directory> | status <directory> | dashboard <runs-directory> [--port number]. See evals/README.md.')
 if (options['--windows-node'] && !options['--desktop'] && !['qualify', 'resume'].includes(operation!)) throw new Error('--windows-node requires --desktop or qualify/resume')
 const allowed: Record<string, readonly string[]> = {
-  plan: ['--cases'], status: [],
+  plan: ['--cases'], status: [], dashboard: ['--port'],
   suite: ['--desktop', '--windows-node', '--resource', '--resource-wait-ms', '--browser-directory', '--output', '--cases'],
   qualify: ['--native-source', '--windows-node', '--browser-directory', '--output', '--check', '--cases'],
   resume: ['--native-source', '--windows-node', '--browser-directory', '--output'],
@@ -30,7 +31,7 @@ const allowed: Record<string, readonly string[]> = {
 }
 for (const name of Object.keys(options)) if (!allowed[operation!]!.includes(name)) throw new Error('Option is not valid for ' + operation + ': ' + name)
 if (options['--check'] && !['suite', 'full'].includes(options['--check'])) throw new Error('--check requires suite or full')
-if (!['status', 'plan'].includes(operation!)) await guardWorkload()
+if (!['status', 'plan', 'dashboard'].includes(operation!)) await guardWorkload()
 const environment = Object.fromEntries(['OPENROUTER_API_KEY', 'ANTHROPIC_API_KEY', 'SERPER_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'BERRY_CLOUD_ENROLLMENT_KEY', 'BERRY_CLOUD_ACCEPTANCE_PASSWORD',
   ...(['evals/scenarios/client-audio.ts', 'evals/scenarios/gemini-conversation.ts', 'evals/scenarios/gemini-conversation-live.ts', 'evals/scenarios/webrtc-native-tls.ts', 'evals/scenarios/webrtc-native-tls-windows.ts', 'evals/scenarios/client-audio-windows.ts', 'evals/scenarios/webrtc-playout-windows.ts'].includes(selected ?? '') ? ['BERRY_TURN_TEST_ISSUER'] : []),
   ...(['evals/scenarios/resend-receiving.ts', 'evals/scenarios/cloud-auth-mail.ts', 'evals/scenarios/cloud-commercial-live.ts'].includes(selected ?? '') ? ['RESEND_API_KEY'] : [])]
@@ -47,6 +48,12 @@ if (operation === 'status') {
   const interrupted = ownerAlive === false && ['running', 'preparing', 'waiting-for-resource'].includes(report.status)
   console.log(JSON.stringify({directory, ...report, ...(ownerAlive === undefined ? {} : {ownerAlive}),
     ...(interrupted ? {status: 'interrupted', recordedStatus: report.status, observation: 'The original supervisor no longer exists; its files are retained unchanged.'} : {})}, null, 2))
+} else if (operation === 'dashboard') {
+  const port = Number(options['--port'] ?? 4848)
+  if (!Number.isSafeInteger(port) || port < 1 || port > 65535) throw new Error('--port requires a TCP port number')
+  const dashboard = await serveDashboard(resolve(selected), port)
+  console.log(JSON.stringify({directory: resolve(selected), url: dashboard.url}))
+  process.once('SIGINT', () => void dashboard.close()); process.once('SIGTERM', () => void dashboard.close())
 } else if (operation === 'plan') {
   console.log(JSON.stringify(await planSuite(process.cwd(), selectCases(await readSuite(process.cwd(), selected), options['--cases']?.split(','))), null, 2))
 } else if (operation === 'qualify' || operation === 'resume') {

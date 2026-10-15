@@ -1,7 +1,10 @@
 import {scenario} from '../scenario.ts'
 import {DesktopDriver} from '../drivers/desktop.ts'
+import {uxGrader} from '../graders/ux.ts'
 
-export default scenario({id: 'client-ux', version: '11', boundary: 'desktop', modelMode: 'none', timeoutMs: 480000, evidenceBytes: 67108864,
+// Version 12 records each user-visible action as a reviewed step. A model review
+// of every step needs the longer assessment allowance.
+export default scenario({id: 'client-ux', version: '12', boundary: 'desktop', modelMode: 'none', timeoutMs: 480000, assessmentTimeoutMs: 600000, evidenceBytes: 67108864,
   description: 'Packaged Windows client first use, Markdown, bounded history and reviewed file installation against an isolated controlled machine.',
   async run(context) {
     const desktop = await DesktopDriver.open(context)
@@ -19,5 +22,5 @@ export default scenario({id: 'client-ux', version: '11', boundary: 'desktop', mo
       && result.sendScroll && result.latestScroll && result.retainedReading && result.diagrams && result.attachments ? 'pass' : 'fail',
       explanation: 'The installed renderer preserves drafts, renders passive prose and restores a semantic reading anchor. Its long-turn window and rendered rows are bounded. File contents and grants are reviewed before selection; setup proposals and libraries remain distinct. The controlled machine and model establish mechanisms, not live agent quality or physical mobile behavior.',
       evidence: ['desktop/result', 'desktop/history-window', 'desktop/installed', 'desktop/pending-installation', 'desktop/pending-installation.png', 'desktop/controlled-history.bundle', 'desktop/prose.png', 'desktop/reading.png', 'desktop/install.png', 'desktop/scroll', 'desktop/diagrams', 'desktop/diagram.png', 'desktop/diagram-narrow.png']}
-  }}],
+  }}, uxGrader()],
 })
