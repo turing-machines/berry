@@ -31,6 +31,8 @@ import {ConversationFeed} from './conversation-feed.tsx'
 import {componentViewReference, componentViewUnavailable, offerReference, offerUnavailable, resolveComponentView, resolveOffer, serviceUnavailable,
   type ComponentViewReference} from '../presentation.ts'
 import {formats} from '../platform/site-support'
+import {openExternalLink} from '../platform/external-link'
+import {LinkDestinations, serviceAt, type LinkResolver} from '../links.ts'
 
 // An explicit offer opening publishes and mounts through the existing owner UI
 // resource. Launcher and instance presentation use exactly this operation.
@@ -113,11 +115,16 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
   const selected = choice?.kind === 'offer' ? resolveOffer(offers ?? [], choice.reference) : undefined
   const selectedService = choice?.kind === 'service' ? choice.id : undefined
   const attached = services.filter(service => service.instanceId === instanceId && serviceHasView(service))
-  const service = services.find(service => service.id === selectedService && service.instanceId === instanceId)
+  // A link may show a machine site that no conversation owns; the panel shows
+  // whichever service was chosen, attached ones open by themselves.
+  const service = services.find(service => service.id === selectedService)
   const seenServices = useRef(new Set<string>())
   const [error,setError]=useState('')
   const [attempt,setAttempt]=useState(0)
   const [panel,setPanel]=useState<Panel>()
+  const shown = useRef(panel); shown.current = panel
+  const latestServices = useRef(services); latestServices.current = services
+  const [browserPages, setBrowserPages] = useState(0)
   const [panelFocused, setPanelFocused] = useState(false)
   const lastPanel = useRef<Panel | undefined>(undefined)
   useEffect(() => {if (panel && (panel.type !== 'attachment' || panel.dock)) lastPanel.current = panel}, [panel])
@@ -177,8 +184,16 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
         const value = readBrowserEvent(await api.resource(browser.resource, controller.signal))
         if (controller.signal.aborted) return
         if (value.type === 'state') {
-          if (observedCall.current !== null && value.callId && value.callId !== observedCall.current && recentCalls.current?.some(call => call.id === value.callId))
-            setPanel({type: 'component', view: componentViewReference(browser)})
+          setBrowserPages(value.tabs.filter(tab => tab.url !== 'about:blank').length)
+          // This conversation's agent is using the browser. Show what it does
+          // unless the panel already shows something; a page of a site this
+          // machine serves is shown as that site, without the browser around it.
+          if (value.callId && recentCalls.current?.some(call => call.id === value.callId)) {
+            const current = shown.current, site = serviceAt(latestServices.current, value.tabs.find(tab => tab.id === value.active)?.url ?? '')
+            const browsing = current?.type === 'component' && current.view.owner === browser.owner && current.view.id === browser.id
+            if (site && (!current || browsing)) {setChoice({kind: 'service', id: site.id}); setPanel({type: 'interface'})}
+            else if (!site && !current && observedCall.current !== null && value.callId !== observedCall.current) setPanel({type: 'component', view: componentViewReference(browser)})
+          }
           observedCall.current = value.callId
         }
       } catch { /* Discovery cannot infer a view from a failed observation. */ }
@@ -220,6 +235,9 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
     if (conversation && !openAgent && savedView.current === undefined) setPanel(current => current ?? {type: 'interface'})
   }, [services, instanceId, offers, choice, conversation, api, restored])
   const interfaceCount = (offers?.length ?? 0) + attached.length
+  const interfaceTitle = selected?.title ?? (choice?.kind === 'service' ? service?.name : undefined) ?? 'Interface'
+  // A site served on this computer also opens in the person's own browser.
+  const siteUrl = choice?.kind === 'service' && api.sameHost ? service?.observation?.url || undefined : undefined
   const outcome = state.execution?.outcome
   const failure = !!outcome && outcome.status !== 'completed' && outcome.status !== 'cancelled'
   const responseStatus = outcome ? {completed:'Response completed',cancelled:'Response stopped',failed:'Response failed',deadline:'Time limit reached',unknown:'Response interrupted'}[outcome.status] : undefined
@@ -227,8 +245,14 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
     ? state.execution?.status === 'running' ? 'Running' : failure ? responseStatus
       : agent && !agent.available ? 'History' : conversation ? 'Conversation' : 'Ready'
     : state.status === 'offline' && !state.error ? 'Reconnecting…' : state.status
-  const headerStatus = status === 'Conversation' || status === 'Ready' ? undefined : status
+  // A conversation tells what it is doing in its own progress account; the
+  // header names only states the person must notice.
+  const headerStatus = status === 'Conversation' || status === 'Ready' || conversation && status === 'Running' ? undefined : status
   const closePanel = () => setPanel(undefined)
+  const openSite: LinkResolver = href => {
+    const site = serviceAt(services, href)
+    return site && {title: site.name, open: () => {setChoice({kind: 'service', id: site.id}); setPanel({type: 'interface'})}}
+  }
   const showAgent = openAgent ?? ((id: string,kind:'instance'|'execution'='instance') => {if(kind==='instance')void views.open(id); setPanel({type: 'agent', id,kind})})
   const openAttachment = (parts: readonly MediaPart[], index: number) => setPanel({type: 'attachment', parts, index, dock: false})
   const presentSurface = useCallback(() => true, [])
@@ -244,6 +268,9 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
           {!!reason && <Text style={{color:color.secondary}}>{reason}</Text>}</View>})}
         {attached.map(service => <Button key={service.id} label={service.name} onPress={()=>setChoice({kind:'service',id:service.id})} />)}
       </ScrollView>
+  // A closed panel without its own header entry, such as Activity, is reopened here.
+  const reopenable = lastPanel.current && lastPanel.current.type !== 'interface'
+    && !(lastPanel.current.type === 'component' && browser && lastPanel.current.view.owner === browser.owner && lastPanel.current.view.id === browser.id) ? lastPanel.current : undefined
   const viewer = panel?.type === 'attachment' ? <AttachmentViewer {...panel} environment={environment} api={api} close={closePanel}
     onIndex={index=>setPanel({...panel,index})} onDock={()=>setPanel({...panel,dock:!panel.dock})} /> : undefined
   const auxiliary = panel && (panel.type !== 'attachment' || panel.dock) ? (resizing:boolean) =>
@@ -258,7 +285,10 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
         output={!conversation && state.execution?.port?.output ? {cursor: state.execution.portCursor, environment,
           onOpen: (parts, index) => setPanel({type: 'attachment', parts, index, dock: false})} : undefined} />
         : panel.type === 'interface' ? <View style={{flex: 1, minHeight: 0}}>
-          <PanelHeader title={selected?.title ?? service?.name ?? 'Interface'} close={closePanel} />{interfaceContent}
+          <PanelHeader title={interfaceTitle} close={closePanel}
+            actions={siteUrl ? <Button label="Open in browser" icon="open-outline"
+              onPress={() => {void Promise.resolve(openExternalLink(siteUrl)).catch(error => setPresentationError(error instanceof Error ? error.message : 'Could not open the site'))}} /> : undefined} />
+          {interfaceContent}
         </View> : panel.type === 'surface' ? <View style={{flex: 1, minHeight: 0}}>
           <PanelHeader title={panel.title} close={closePanel} />
           <Surface key={`${panel.source.surface}/${panel.source.revision}`} api={api} source={panel.source} identity={environment.identity} autoOpen={presentSurface} viewport onOpen={openAttachment} />
@@ -291,16 +321,17 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
   useWindowTitle({title: agent ? displayName(agent) : 'Berry', status: headerStatus, problem: failure,
     menu: <ActionMenu key={instanceId ?? state.agentId} label="Agent menu" title="Agent options" groups={menu}
       trigger={<AgentIcon name={agent ? displayName(agent) : 'Berry'} icons={agent?.icons} size={28} round />} />,
+    // Each entry names what it opens and appears only while it has something to show.
     actions: <>
-      {browser && <Button label={browser.title} icon="globe-outline" compact selected={component === browser}
-        onPress={() => setPanel(component === browser ? undefined : {type: 'component', view: componentViewReference(browser)})} />}
-      {conversation && (!!interfaceCount || !!choice || !!error) && <Button label="Interface" icon="albums-outline" compact selected={panel?.type === 'interface'}
+      {conversation && (!!interfaceCount || !!choice || !!error) && <Button label={interfaceTitle} icon="albums-outline" selected={panel?.type === 'interface'}
         onPress={() => setPanel(panel?.type === 'interface' ? undefined : {type: 'interface'})} />}
+      {browser && (browserPages > 0 || component === browser) && <Button label={browser.title} icon="globe-outline" selected={component === browser}
+        onPress={() => setPanel(component === browser ? undefined : {type: 'component', view: componentViewReference(browser)})} />}
     </>}, active && focused && !(panelFocused && panel?.type === 'agent'))
   return <View testID="agent-workspace" {...{dataSet: {instanceId}}} style={{flex: 1, minWidth: 0, minHeight: 0}}>
     <WorkArea title="" header={false} storage={environment.storage} wide={panel?.type==='interface'||panel?.type==='component'} auxiliary={auxiliary}
-      floating={!openAgent && <Button label="Show side panel" icon="reader-outline" compact
-        onPress={() => setPanel(lastPanel.current ?? {type: interfaceCount || choice ? 'interface' : 'activity'})} />}>
+      floating={!openAgent && reopenable && <Button label="Show side panel" icon="reader-outline" compact onPress={() => setPanel(reopenable)} />}>
+    <LinkDestinations.Provider value={openSite}>
     <FocusRegion focus={() => {focus?.(); setPanelFocused(false)}}>
     {update && <Dialog title="Update conversation connections" close={() => {if (!updating) setUpdate(undefined)}}>
       <Text style={{color: color.ink, lineHeight: 22}}>Use this agent's selected connections in the same conversation. Your messages and saved data stay. Instructions and permissions must match. Nothing runs until you send a message.</Text>
@@ -321,6 +352,7 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
           ? {cursor: state.execution.portCursor, environment, onOpen: openAttachment} : undefined} />}
     {panel?.type==='attachment' && !panel.dock && viewer}
     </FocusRegion>
+    </LinkDestinations.Provider>
   </WorkArea>
   </View>
 }

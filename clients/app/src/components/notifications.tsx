@@ -1,6 +1,5 @@
 import {useEffect, useRef, useState} from 'react'
-import {Pressable, Text, View} from 'react-native'
-import {Ionicons} from '@expo/vector-icons'
+import {Text, View} from 'react-native'
 import type {Api} from '../../../shared/api.ts'
 import type {Environment} from '../platform/contracts.ts'
 import {useResource} from '../resource.ts'
@@ -9,6 +8,7 @@ import {readNotifications} from '../../../../server/observations.ts'
 import {useTheme} from '../ui/theme.tsx'
 import {Button} from '../ui/button.tsx'
 import {Dialog} from '../platform/dialog'
+import {TaskbarItem} from './navigation.tsx'
 
 export function useNotifications(api: Api | undefined, environment: Environment, enabled: boolean) {
   const feed = useResource(api, 'notifications', enabled, readNotifications)
@@ -33,16 +33,11 @@ export function useNotifications(api: Api | undefined, environment: Environment,
 
 export function Notifications({api, feed}: {api: Api; feed: ReturnType<typeof useNotifications>}) {
   const {color} = useTheme(), [error, setError] = useState(''), [open, setOpen] = useState(false)
-  return <View testID="notification-center" style={{padding: 4, alignSelf: 'center', flexShrink: 0}}>
-    <Pressable accessibilityRole="button" accessibilityLabel="Notifications" accessibilityState={{expanded: open}}
-      accessibilityHint={feed.unread ? `${feed.unread} unread notifications` : feed.connected ? 'No unread notifications' : 'Notifications may be out of date'}
-      onPress={() => setOpen(true)} style={({pressed}) => ({width: 44, height: 44, borderRadius: 22,
-        alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: color.border,
-        backgroundColor: pressed ? color.fill : color.surface, boxShadow: '0 2px 8px rgba(0, 0, 0, 0.10)'})}>
-      <Ionicons name="notifications-outline" size={22} color={feed.unread ? color.accent : color.secondary} />
-      {!!feed.unread && <View testID="notification-unread" style={{position: 'absolute', top: 9, right: 9,
-        width: 9, height: 9, borderRadius: 5, backgroundColor: color.accent, borderWidth: 2, borderColor: color.surface}} />}
-    </Pressable>
+  // The bell appears while something is unread; an open center stays until closed.
+  if (!feed.unread && !open) return null
+  return <View testID="notification-center" style={{flexShrink: 0}}>
+    <TaskbarItem label={`${feed.unread} new`} accessibilityLabel="Notifications" icon="notifications-outline" expanded={open}
+      hint={feed.connected ? `${feed.unread} unread notifications` : 'Notifications may be out of date'} onPress={() => setOpen(true)} />
     {open && <Dialog title="Notifications" close={() => setOpen(false)}>
     {!feed.connected && <Text accessibilityRole="alert" style={{color: color.secondary}}>Notifications may be out of date. Waiting for your machine.</Text>}
     {feed.connected && !feed.unread && <Text style={{color: color.secondary}}>No unread notifications.</Text>}

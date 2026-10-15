@@ -23,8 +23,8 @@ type Pending = Readonly<{ id: string; content: Json; at?: number }>
 export type ReadingAnchor = Readonly<{id: string; position: number; offset: number; transcript?: TranscriptPosition}>
 type Saved = Readonly<{ generation?: number; executionId?: string | undefined; draft: Draft; pending?: Pending | undefined; anchor?: ReadingAnchor | null;
   navigated?: readonly string[]}>
-// A progress message groups the lines that connected work reported through the
-// conversation's port: the builder's commentary, not the assistant's answer.
+// A progress message groups the lines of work reported through the conversation's
+// port: commentary beside Tool calls and connected work, not the assistant's answer.
 export type MessageView = Readonly<{id: string; at: number; position: number; provisional?: boolean; inert?: boolean; transcript?: TranscriptPosition}> & (Readonly<{role: 'user' | 'assistant'; content: Json; source?: OutputSource}>
   | Readonly<{role: 'progress'; content: readonly string[]}>
   | Readonly<{role: 'history'; content: Reference; notice?: string}>
@@ -674,19 +674,19 @@ export class Conversation extends ObservableState<Snapshot> {
         else messages[index] = {...messages[index]!, role: 'activity', content: report}
       } else if (audio) {
         messages.push({id: record.id, at: record.at, position, role: 'assistant', content: record.content, source: {executionId, recordId: record.id}})
-      } else if (record.kind === 'message' && record.source !== undefined && sourceExecution !== executionId && !presentation && !inline && !attachments) {
-        // Words of a connected child, forwarded through this conversation's port.
-        // Its completed lines join one running progress group; its streamed
-        // fragments wait for their completion rather than typing as the assistant.
-        if (response) {
-          // A progress line is one line of an account: surrounding whitespace is not part of it.
-          const line = typeof response.content === 'string' ? response.content.trim() : JSON.stringify(response.content)
-          const last = messages.at(-1)
-          // A line repeated verbatim, as a retried response restates its opening, is shown once.
-          if (!line) { /* nothing to show */ }
-          else if (last?.role === 'progress') { if (last.content.at(-1) !== line) messages[messages.length - 1] = { ...last, content: [...last.content, line] } }
-          else messages.push({ id: record.id, at: record.at, position, role: 'progress', content: [line] })
-        }
+      } else if (record.kind === 'progress' || record.kind === 'message' && record.source !== undefined && sourceExecution !== executionId && !presentation && !inline && !attachments) {
+        // A routine's account of its work beside its Tool calls, or the words of
+        // a connected child forwarded through this port. Completed lines join one
+        // running progress group; a child's streamed fragments wait for their
+        // completion rather than typing as the assistant.
+        const content = record.kind === 'progress' ? record.content : response?.content
+        // A progress line is one line of an account: surrounding whitespace is not part of it.
+        const line = typeof content === 'string' ? content.trim() : response ? JSON.stringify(content) : ''
+        const last = messages.at(-1)
+        // A line repeated verbatim, as a retried response restates its opening, is shown once.
+        if (!line) { /* nothing to show */ }
+        else if (last?.role === 'progress') { if (last.content.at(-1) !== line) messages[messages.length - 1] = { ...last, content: [...last.content, line] } }
+        else messages.push({ id: record.id, at: record.at, position, role: 'progress', content: [line] })
       } else if (record.kind === 'message') {
         if (response || presentation || declared || attachments) {
           const message = response ?? {id: record.id, content: record.content}

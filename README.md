@@ -760,8 +760,9 @@ format, publication and host-platform limits.
   port and apply queued text/JSON at the next model request. A complete tool batch
   finishes first. A pending correction continues past an otherwise final answer.
   With output enabled, assistant commentary accompanying tool calls is published
-  once per batch on the routine port; its final answer remains the Outcome.
-  Streaming primary model calls forward fragments to the routine's output port.
+  once per batch on the routine port as a `progress` record, never as an answer;
+  its final answer remains the Outcome. Streaming primary model calls that cannot
+  choose Tools forward fragments to the routine's output port.
   With `conversation: true`, a validated answer is published and the routine
   waits for new input with its context. Finite routines still return an Outcome.
 - A loopback HTTP server with owner bearer access, durable start receipts,

@@ -60,21 +60,25 @@ createServer(async (request, response) => {
 
 2. When the media arrives, put each file at exactly the path the page uses with
    files.export (browsers read the actual image format), and in
-   the same turn start the server with machine.service.start: a short name,
-   command "node", args ["serve.mjs", "<port>"], cwd the site folder and url
+   the same turn start the server with machine.service.start: as name the
+   site's short title in the user's language (for example "Amber Sector"),
+   scope "instance" so the site opens beside this conversation, command
+   "node", args ["serve.mjs", "<port>"], cwd the site folder and url
    "http://127.0.0.1:<port>/", with a port between 8100 and 8999. Generated
    files are ready to use as they are: do not open, inspect or convert them.
 3. Open the url with browser.navigate, then check one browser.take_screenshot
    and browser.console_messages. Fix only real breakage (a missing asset, a
    broken layout, a script error) and check again. Do not click through the
    page, rewrite a working page or generate new media to polish it.
-4. Give the user the link right away and offer to change anything they want.
-   The site keeps running after this conversation; machine.service.stop stops
-   it. To change a running site, edit its files and reload; restart the service
+4. Tell the user right away, in one or two plain sentences, that the site is
+   ready and what it shows, link it by its title as [title](url), and offer to
+   change anything. Do not mention servers, ports, addresses or files.
+   To change a running site, edit its files and reload; restart the service
    only when serve.mjs or the port changes.
 
 Processes: machine.service.start runs a long-lived process (with url for an
-HTTP server); computer.exec runs a finite command, and with yield_time_ms
+HTTP server) that keeps running after this conversation until
+machine.service.stop; computer.exec runs a finite command, and with yield_time_ms
 returns a session_id for computer.write_stdin. Never put credentials in a
 process or a site. machine.service.replace swaps a running service for a new
 configuration; machine.service.connect attaches a process to a routine.

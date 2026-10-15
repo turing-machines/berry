@@ -76,9 +76,10 @@ export default async function run(session: DesktopSession) {
       }
       const views = await page.getByTestId('taskbar-open-views').boundingBox(), utilities = await page.getByTestId('taskbar-utilities').boundingBox()
       if (!views || !utilities || views.width < 44 || views.height < 44) return false
+      // Destinations lead and open work follows them.
       if (position === 'left' || position === 'right') {
-        if (views.y + views.height > utilities.y + 1) return false
-      } else if (views.x + views.width > utilities.x + 1) return false
+        if (utilities.y + utilities.height > views.y + 1) return false
+      } else if (utilities.x + utilities.width > views.x + 1) return false
       return true
     }).toBe(true)
     const layout = await page.evaluate(() => ({width: window.innerWidth, scroll: document.documentElement.scrollWidth,
@@ -109,13 +110,9 @@ export default async function run(session: DesktopSession) {
   await expect(page.getByRole('button', {name: 'Agent menu', exact: true})).toBeFocused()
   await expect(page.getByRole('button', {name: /^(All open|Open)$/})).toHaveCount(0)
   await expect(page.getByTestId('taskbar').getByRole('button', {name: 'Switch to Assistant', exact: true})).toHaveCount(0)
-  await expect(page.getByTestId('taskbar').getByRole('button', {name: 'Notifications', exact: true})).toHaveCount(0)
-  const bell = page.getByRole('button', {name: 'Notifications', exact: true})
-  await bell.click()
-  await expect(page.getByRole('dialog', {name: 'Notifications', exact: true})).toBeVisible()
-  await expect(page.getByText('No unread notifications.', {exact: true})).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(bell).toBeFocused()
+  // The bell is part of the taskbar only while something is unread.
+  const bell = page.getByTestId('taskbar').getByRole('button', {name: 'Notifications', exact: true})
+  await expect(bell).toHaveCount(0)
   await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained navigation draft')
   const source = "---\nname: reminder\ndescription: Publish one literal reminder for the notification UI witness.\nlanguage: javascript\ntools: [machine.notification.publish]\n---\nexport default (_, tools) => tools[\"machine.notification.publish\"]({title: \"Navigation reminder\", text: \"A retained notification.\"})"
   const preparation = await session.api.prepare(await session.api.admit(buildComposition([{path: 'reminder.md', content: source}], 'reminder', [], ["machine.notification.publish"]), session.signal), ["machine.notification.publish"], session.signal)
@@ -123,20 +120,21 @@ export default async function run(session: DesktopSession) {
   const noticeResult = await session.wait(() => session.api.inspect(noticeExecution, session.signal), item => !!item.outcome)
   assert.equal(noticeResult.outcome!.status, 'completed')
   const retained = [...opened.map(item => item.id), noticeExecution]
-  await expect(page.getByTestId('notification-unread')).toBeVisible()
+  await expect(bell).toBeVisible()
+  await expect(page.getByTestId('taskbar').getByText('1 new', {exact: true})).toBeVisible()
   await session.evidence.save('notification-unread.png', await page.screenshot(), 'image/png')
   await bell.click()
   await expect(page.getByText('A retained notification.', {exact: true})).toBeVisible()
   await session.evidence.save('notifications.png', await page.screenshot(), 'image/png')
   await page.keyboard.press('Escape')
-  await expect(page.getByTestId('notification-unread')).toBeVisible()
+  await expect(bell).toBeFocused()
   await page.reload()
-  await expect(page.getByTestId('notification-unread')).toBeVisible()
+  await expect(bell).toBeVisible()
   await bell.click()
   await page.getByRole('button', {name: 'Dismiss Navigation reminder', exact: true}).click()
   await expect(page.getByText('No unread notifications.', {exact: true})).toBeVisible()
   await page.keyboard.press('Escape')
-  await expect(page.getByTestId('notification-unread')).toHaveCount(0)
+  await expect(bell).toHaveCount(0)
   await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained Home draft')
   await session.evidence.json('notifications', await session.api.resource('notifications', session.signal))
   assert.deepEqual((await session.api.instances(session.signal)).map(item => item.id), retained, 'Navigation adds no instance beyond the explicit notification witness')
@@ -173,7 +171,8 @@ export default async function run(session: DesktopSession) {
   }) =>
     window.isVisible() && window.contentView.children.some(view => 'webContents' in view && view.webContents !== window.webContents && view.getVisible())))
   await expect.poll(browserVisible).toBe(true)
-  await bell.click()
+  // Any modal dialog hides the native browser view; the account menu is always present.
+  await page.getByRole('button', {name: 'Account menu', exact: true}).click()
   await expect.poll(browserVisible).toBe(false)
   await page.keyboard.press('Escape')
   await expect.poll(browserVisible).toBe(true)
@@ -194,7 +193,8 @@ export default async function run(session: DesktopSession) {
   const second = opened.find(item => item.id !== home && item.id !== existing.id)!
   await history(page)
   await page.getByTestId('instance-' + second.id).getByRole('button', {name: 'Open instance of Agent Builder', exact: true}).click()
-  await page.setViewportSize({width: 390, height: 844})
+  // Destinations, two open conversations and the account do not fit 360 pixels.
+  await page.setViewportSize({width: 360, height: 800})
   for (const position of positions) {
     await moveTaskbar(position)
     await page.getByRole('button', {name: 'Home', exact: true}).click()

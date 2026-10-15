@@ -1,7 +1,7 @@
 import {scenario} from '../scenario.ts'
 import {DesktopDriver} from '../drivers/desktop.ts'
 
-export default scenario({id: 'cloud-account', version: '12', boundary: 'desktop', modelMode: 'none', timeoutMs: 480000,
+export default scenario({id: 'cloud-account', version: '13', boundary: 'desktop', modelMode: 'none', timeoutMs: 480000,
   description: 'Require sign-in before loading the packaged workspace, including independent windows, restart, revocation, uncertain logout and the complete email lifecycle with retained data.',
   evidenceBytes: 33554432,
   async run(context) {const desktop = await DesktopDriver.open(context, {credentials: []}); await desktop.run('evals/journeys/cloud-account.ts')},

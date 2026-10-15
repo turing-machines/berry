@@ -96,7 +96,7 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
       </View>}
       footer={<View style={{gap: 10}}>
         {state.status === 'offline' && !state.error && <Text style={{color: color.muted, fontSize: 12}}>Connection interrupted. Reconnecting automatically…</Text>}
-        {working && !state.preview && state.messages.at(-1)?.role !== 'progress' && <ActivityIndicator accessibilityLabel="Working" color={color.accent} style={{alignSelf: 'flex-start', padding: 15}} />}
+        {working && !state.preview && state.messages.at(-1)?.role !== 'progress' && <Progress lines={[]} working />}
         {failure}
       </View>} /> : <View style={{flex: 1, alignItems: 'center', justifyContent: 'center', padding: 18}}>{failure || <ActivityIndicator color={color.muted} />}</View>}
     {audioState && <View onLayout={event => setAudioHeight(event.nativeEvent.layout.height)}

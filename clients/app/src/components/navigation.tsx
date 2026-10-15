@@ -1,6 +1,6 @@
 import type {IconName} from '../ui/contracts.ts'
 import type {Storage} from '../../../shared/storage.ts'
-import {useEffect, useRef, useState} from 'react'
+import {useEffect, useRef, useState, type ReactNode} from 'react'
 import {Pressable, ScrollView, Text, View, useWindowDimensions} from 'react-native'
 import {Ionicons} from '@expo/vector-icons'
 
@@ -34,11 +34,32 @@ export function useTaskbarPosition(storage: Storage) {
 export type OpenView = Readonly<{id: string; title: string; label: string; icon?: IconName; iconLabel?: string; icons?: readonly Icon[] | undefined; status: string;
   attention: boolean; selected: boolean; disabled: boolean; open(): void}>
 
-export function Navigation({position, place, items, navigate, settingsInAccount = false}: {
+// Every taskbar entry has one shape: a glyph above a short plain label. Labels
+// longer than a tile end in an ellipsis; the accessible name stays complete.
+export function TaskbarItem({label, accessibilityLabel, icon, glyph, selected = false, attention = false, expanded, hint, title, disabled = false, short = false, onPress}: {
+  label: string; accessibilityLabel?: string; icon?: IconName; glyph?: ReactNode; selected?: boolean; attention?: boolean
+  expanded?: boolean; hint?: string; title?: string; disabled?: boolean; short?: boolean; onPress(): void
+}) {
+  const {color} = useTheme()
+  return <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label} accessibilityHint={hint}
+    accessibilityState={{selected, disabled, ...(expanded === undefined ? {} : {expanded})}} {...(title ? {title} : {})}
+    aria-current={selected ? 'page' : undefined} disabled={disabled} onPress={onPress}
+    style={({pressed}) => ({flexShrink: 0, width: 56, minHeight: short ? 44 : 56, paddingHorizontal: 2, paddingVertical: short ? 0 : 6,
+      flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 3, borderRadius: 14, opacity: disabled ? 0.4 : 1,
+      backgroundColor: selected ? color.accentSoft : pressed ? color.fill : 'transparent'})}>
+    <View>{glyph ?? <Ionicons name={icon ?? 'ellipse-outline'} size={21} color={selected ? color.accent : color.secondary} />}
+      {attention && <View style={{position: 'absolute', top: -1, right: -3, width: 8, height: 8, borderRadius: 4, backgroundColor: color.danger}} />}</View>
+    {!short && <Text numberOfLines={1} style={{maxWidth: '100%', fontSize: 11, color: selected ? color.accent : color.secondary, fontWeight: '500'}}>{label}</Text>}
+  </Pressable>
+}
+
+// Destinations lead, open work follows, and the account closes the bar.
+export function Navigation({position, place, items, navigate, settingsInAccount = false, trailing}: {
   position: TaskbarPosition
   place: string; items: readonly OpenView[]
   settingsInAccount?: boolean
   navigate(place: 'home' | 'agents' | 'resources' | 'settings'): void
+  trailing?: ReactNode
 }) {
   const {color} = useTheme(), {height} = useWindowDimensions()
   const vertical = position === 'left' || position === 'right', short = vertical && height < 480
@@ -52,42 +73,27 @@ export function Navigation({position, place, items, navigate, settingsInAccount 
     scroll.current?.scrollTo({x: vertical ? 0 : next, y: vertical ? next : 0, animated: false})
   }
   useEffect(revealSelected, [selected, vertical])
-  const utility = (label: string, icon: IconName, selected: boolean, press: () => void) =>
-    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{selected}}
-      aria-current={selected ? 'page' : undefined} onPress={press}
-      style={({pressed}) => ({flexShrink: 0, width: 56, minHeight: short ? 44 : 56,
-        paddingHorizontal: 4, paddingVertical: short ? 0 : 6,
-        flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 3, borderRadius: 14,
-        backgroundColor: selected ? color.accentSoft : pressed ? color.fill : 'transparent'})}>
-      <Ionicons name={icon} size={21} color={selected ? color.accent : color.secondary} />
-      <Text numberOfLines={1} style={{fontSize: 12, color: selected ? color.accent : color.secondary, fontWeight: '500'}}>{label}</Text>
-    </Pressable>
+  const group = {flexDirection: vertical ? 'column' : 'row', flexShrink: 0, gap: short ? 2 : 6} as const
   return <View testID="taskbar" style={{flex: 1, minWidth: 0, minHeight: 0, flexDirection: vertical ? 'column' : 'row',
     alignItems: 'center', width: vertical ? 76 : undefined, gap: short ? 2 : 6, padding: short ? 2 : 8}}>
-    {utility('Home', 'home-outline', place === 'home', () => navigate('home'))}
+    <View testID="taskbar-utilities" style={group}>
+      <TaskbarItem label="Home" icon="home-outline" short={short} selected={place === 'home'} onPress={() => navigate('home')} />
+      <TaskbarItem label="Agents" icon="grid-outline" short={short} selected={place === 'agents'} onPress={() => navigate('agents')} />
+      <TaskbarItem label="History" icon="time-outline" short={short} selected={place === 'resources'} onPress={() => navigate('resources')} />
+      {!settingsInAccount && <TaskbarItem label="Settings" icon="settings-outline" short={short} selected={place === 'settings'} onPress={() => navigate('settings')} />}
+    </View>
     <ScrollView ref={scroll} testID="taskbar-open-views" horizontal={!vertical}
-      style={{flex: 1, minWidth: 0, minHeight: 0, width: vertical ? '100%' : undefined}} contentContainerStyle={{gap: 6}}
+      style={{flex: 1, minWidth: 0, minHeight: 0, width: vertical ? '100%' : undefined, borderColor: color.border,
+        ...(items.length ? vertical ? {borderTopWidth: 1, paddingTop: short ? 0 : 6} : {borderLeftWidth: 1, paddingLeft: 6} : {})}}
+      contentContainerStyle={{gap: 6, alignItems: 'center'}}
       onLayout={({nativeEvent: {layout}}) => {viewport.current = vertical ? layout.height : layout.width; revealSelected()}}
       onContentSizeChange={revealSelected}
       onScroll={({nativeEvent: {contentOffset}}) => {offset.current = vertical ? contentOffset.y : contentOffset.x}}
       scrollEventThrottle={16}>
-      {items.map(item => <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={item.label}
-        {...{title: `${item.title} · ${item.status}`}}
-        aria-current={item.selected ? 'page' : undefined}
-        accessibilityHint={item.status} accessibilityState={{selected: item.selected, disabled: item.disabled}} disabled={item.disabled} onPress={item.open}
-        style={({pressed}) => ({flexShrink: 0, width: vertical ? '100%' : 56, height: 56, padding: 4, borderRadius: 14,
-          backgroundColor: item.selected ? color.accentSoft : pressed ? color.fill : 'transparent',
-          flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 3, opacity: item.disabled ? 0.4 : 1})}>
-        <View>{item.icon ? <Ionicons name={item.icon} size={24} color={color.accent} /> : <AgentIcon name={item.iconLabel ?? item.title} icons={item.icons} size={32} />}
-          {item.attention && <View style={{position: 'absolute', top: 0, right: -2, width: 7, height: 7, borderRadius: 4, backgroundColor: color.danger}} />}</View>
-      </Pressable>)}
+      {items.map(item => <TaskbarItem key={item.id} label={item.title} accessibilityLabel={item.label} title={`${item.title} · ${item.status}`}
+        hint={item.status} short={short} selected={item.selected} disabled={item.disabled} attention={item.attention} onPress={item.open}
+        glyph={item.icon ? <Ionicons name={item.icon} size={21} color={item.selected ? color.accent : color.secondary} /> : <AgentIcon name={item.iconLabel ?? item.title} icons={item.icons} size={26} />} />)}
     </ScrollView>
-    <View testID="taskbar-utilities" style={{flexDirection: vertical ? 'column' : 'row', flexShrink: 0, gap: short ? 2 : 6,
-      borderColor: color.border, borderTopWidth: vertical ? 1 : 0, borderLeftWidth: vertical ? 0 : 1,
-      paddingTop: vertical ? short ? 0 : 6 : 0, paddingLeft: vertical ? 0 : 6}}>
-      {utility('Agents', 'grid-outline', place === 'agents', () => navigate('agents'))}
-      {utility('History', 'time-outline', place === 'resources', () => navigate('resources'))}
-      {!settingsInAccount && utility('Settings', 'settings-outline', place === 'settings', () => navigate('settings'))}
-    </View>
+    {trailing && <View testID="taskbar-account" style={group}>{trailing}</View>}
   </View>
 }

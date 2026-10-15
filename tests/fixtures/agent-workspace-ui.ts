@@ -34,7 +34,8 @@ export async function agentWorkspaceUI(page: Page, expect: typeof Expect, finish
   await expect(dock.getByRole('button',{name:'Close side panel',exact:true})).toHaveCount(1)
   await peerComposer.focus()
   await expect(page.getByTestId('window-title')).toHaveText('Site workshop')
-  await expect(page.locator('#window-bar').getByText('Running', {exact: true})).toBeVisible()
+  // A conversation reports its work in its own progress account, not as a header state.
+  await expect(page.locator('#window-bar').getByText('Running', {exact: true})).toHaveCount(0)
   await expect(dock.locator('#workspace-header')).toHaveCount(0)
   await composer.fill('Main draft remains here')
   await expect(page.getByTestId('window-title')).not.toHaveText('Site workshop')

@@ -1,11 +1,11 @@
 import {useState} from 'react'
-import {Pressable, Text, View} from 'react-native'
+import {Text, View} from 'react-native'
 import {Ionicons} from '@expo/vector-icons'
 import type {AccountController} from '../account.ts'
 import {useTheme} from '../ui/theme.tsx'
 import {Dialog} from '../platform/dialog'
 import {Button} from '../ui/button.tsx'
-import type {TaskbarPosition} from './navigation.tsx'
+import {TaskbarItem, type TaskbarPosition} from './navigation.tsx'
 
 export function AccountMenu({account, position, selected, openAccount, settings}: {
   account: AccountController; position: TaskbarPosition; selected: boolean; openAccount(): void; settings(): void
@@ -16,15 +16,12 @@ export function AccountMenu({account, position, selected, openAccount, settings}
   const name = connected ? value?.profile?.name || value?.email || 'Berry Account' : 'Berry Account'
   const initials = connected ? name.trim().split(/\s+/).slice(0, 2).map(word => [...word][0]).join('').toLocaleUpperCase() : ''
   const navigate = (action: () => void) => {setOpen(false); action()}
-  return <View testID="account-control" style={{padding: 4, alignSelf: 'center', flexShrink: 0}}>
-    <Pressable accessibilityRole="button" accessibilityLabel="Account menu" accessibilityState={{expanded: open, selected}}
-      accessibilityHint={connected ? `Signed in as ${name}` : attention ? 'Your account needs attention' : 'Sign in or open settings'}
-      onPress={() => setOpen(true)} style={({pressed}) => ({width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center',
-        borderWidth: selected ? 2 : 1, borderColor: selected ? color.accent : color.border, backgroundColor: pressed ? color.fill : color.accentSoft})}>
-      {initials ? <Text style={{color: color.accent, fontSize: 15, fontWeight: '700'}}>{initials}</Text> : <Ionicons name="person-outline" size={22} color={color.accent} />}
-      {attention && <View style={{position: 'absolute', right: 0, top: 0, width: 10, height: 10, borderRadius: 5,
-        backgroundColor: color.danger, borderWidth: 2, borderColor: color.panel}} />}
-    </Pressable>
+  return <View testID="account-control" style={{flexShrink: 0}}>
+    <TaskbarItem label="Account" accessibilityLabel="Account menu" expanded={open} selected={selected} attention={attention}
+      hint={connected ? `Signed in as ${name}` : attention ? 'Your account needs attention' : 'Sign in or open settings'} onPress={() => setOpen(true)}
+      glyph={<View style={{width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: color.accentSoft}}>
+        {initials ? <Text style={{color: color.accent, fontSize: 10, fontWeight: '700'}}>{initials}</Text> : <Ionicons name="person-outline" size={15} color={color.accent} />}
+      </View>} />
     {open && <Dialog title="Your account" edge={position} close={() => setOpen(false)}>
       <Text style={{color: color.ink, fontSize: 18, fontWeight: '600'}}>{name}</Text>
       {connected && <Text selectable style={{color: color.secondary}}>{value?.profile?.email ?? value?.email}</Text>}

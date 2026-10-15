@@ -81,7 +81,7 @@ async function fixture(t: TestContext, tools: readonly Binding[] = [], catalogSo
     reader: () => c.control.subscribe(callId, { signal: t.signal }).getReader() }
 }
 
-test('tool-capable streaming retains private decision fragments and publishes only the completed answer', {timeout: 5000}, async t => {
+test('tool-capable streaming retains decision fragments, then publishes the decision once as progress and the completed answer', {timeout: 5000}, async t => {
   const echo: Binding = {id: 'echo', version: '1', tool: {definition: {name: 'echo', description: 'Echo'},
     async execute() {return {isError: false, content: 'checked'}}}}
   const c = await fixture(t, [echo], source, undefined, outputPort), first = await c.request()
@@ -101,11 +101,16 @@ test('tool-capable streaming retains private decision fragments and publishes on
   c.event(second.response, chunk({role: 'assistant', content: 'Done.'}, 'stop')); c.end(second.response)
   assert.deepEqual(await running, {status: 'completed', content: 'Done.'})
   const final = {type: 'response.completed', response: {id: c.control.view(c.id).calls.at(-1)!.id, content: 'Done.'}}
-  assert.deepEqual((await c.control.read(c.id)).records.map(record => record.content), [final])
-  const completed = (await resumed.read()).value!
-  assert.equal(completed.outcome?.status, 'completed')
-  assert.deepEqual(completed.records.map(record => record.content), [final])
-  assert.equal((await resumed.read()).done, true)
+  const published = [['progress', 'Checking.'], ['message', final]]
+  assert.deepEqual((await c.control.read(c.id)).records.map(record => [record.kind, record.content]), published)
+  const tail: unknown[] = []
+  for (;;) {
+    const page = await resumed.read()
+    if (page.done) break
+    tail.push(...page.value.records.map(record => [record.kind, record.content]))
+    if (page.value.outcome) assert.equal(page.value.outcome.status, 'completed')
+  }
+  assert.deepEqual(tail, published)
   assert.equal(readGeneration((await c.control.details(c.id)).calls[0]!.outcome!.content).text, 'Checking.')
 })
 

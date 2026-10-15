@@ -1,7 +1,7 @@
 import {scenario} from '../scenario.ts'
 import {DesktopDriver} from '../drivers/desktop.ts'
 
-export default scenario({id: 'agent-workspace', version: '2', boundary: 'desktop', modelMode: 'controlled',
+export default scenario({id: 'agent-workspace', version: '3', boundary: 'desktop', modelMode: 'controlled',
   timeoutMs: 180000, evidenceBytes: 67108864,
   description: 'Packaged Windows client and native isolated machine: admitted work chips, shared main/dock workspace, files and one settled notification.',
   async run(context) {

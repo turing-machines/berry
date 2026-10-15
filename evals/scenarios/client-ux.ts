@@ -5,7 +5,7 @@ import {uxGrader} from '../graders/ux.ts'
 // Version 12 records each user-visible action as a reviewed step. A model review
 // of every step needs the longer assessment allowance. Version 16 runs the
 // journey in independent sections, so one failure leaves the rest reviewed.
-export default scenario({id: 'client-ux', version: '16', boundary: 'desktop', modelMode: 'none', timeoutMs: 480000, assessmentTimeoutMs: 600000, evidenceBytes: 67108864,
+export default scenario({id: 'client-ux', version: '17', boundary: 'desktop', modelMode: 'none', timeoutMs: 480000, assessmentTimeoutMs: 600000, evidenceBytes: 67108864,
   description: 'Packaged Windows client first use, Markdown, bounded history and reviewed file installation against an isolated controlled machine.',
   async run(context) {
     const desktop = await DesktopDriver.open(context)

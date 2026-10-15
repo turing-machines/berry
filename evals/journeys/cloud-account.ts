@@ -75,13 +75,14 @@ export default async function run(session: DesktopSession) {
     await settings(page); await page.getByRole('button', {name: 'Light', exact: true}).click()
     for (const position of ['left', 'top', 'right', 'bottom'] as const) {
       await page.getByRole('button', {name: `Taskbar on the ${position}`, exact: true}).click()
+      // The account closes the bar, after the destinations and open work.
       await expect.poll(async () => {
-        const avatar = await page.getByTestId('account-control').boundingBox(), notices = await page.getByTestId('notification-center').boundingBox()
+        const avatar = await page.getByTestId('account-control').boundingBox(), views = await page.getByTestId('taskbar-open-views').boundingBox()
         const rail = await page.getByTestId('shell-rail').boundingBox()
-        if (!avatar || !notices || !rail) return false
+        if (!avatar || !views || !rail) return false
         return position === 'left' || position === 'right'
-          ? avatar.y >= notices.y + notices.height && avatar.y + avatar.height <= rail.y + rail.height + 1
-          : avatar.x >= notices.x + notices.width && avatar.x + avatar.width <= rail.x + rail.width + 1
+          ? avatar.y >= views.y + views.height && avatar.y + avatar.height <= rail.y + rail.height + 1
+          : avatar.x >= views.x + views.width && avatar.x + avatar.width <= rail.x + rail.width + 1
       }).toBe(true)
     }
     const avatar = page.getByRole('button', {name: 'Account menu', exact: true})

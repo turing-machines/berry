@@ -6,14 +6,17 @@ import {Diagram} from './diagram'
 import {Code} from './code'
 import {prosePreview} from '../rendering.ts'
 import {openExternalLink} from './external-link'
+import {useLinkDestination} from '../links.ts'
 
 export const Prose = memo(function Prose({text, embedded = false}: {text: string; embedded?: boolean}) {
   const {color, scheme} = useTheme(), tree = useMemo(() => parseProse(text), [text])
   const [linkError, setLinkError] = useState(''), [expanded, setExpanded] = useState(false)
-  const preview = useMemo(() => prosePreview(tree), [tree])
+  const preview = useMemo(() => prosePreview(tree), [tree]), destination = useLinkDestination()
   const measure = {maxWidth: metrics.textMeasure}
   const openLink = (url: string) => {
     setLinkError('')
+    const target = destination(url)
+    if (target) return target.open()
     const failed = () => setLinkError('The link could not be opened. Copy its address and try again.')
     try {void Promise.resolve(openExternalLink(url)).catch(failed)} catch {failed()}
   }
@@ -36,8 +39,9 @@ export const Prose = memo(function Prose({text, embedded = false}: {text: string
       case 'list_item': return <li key={key}>{children}</li>
       case 'blockquote': return <blockquote key={key} style={{...measure, margin: '12px 0', paddingLeft: 14, borderLeft: `3px solid ${color.border}`, color: color.secondary}}>{children}</blockquote>
       case 'hr': return <hr key={key} style={{border: 0, borderTop: `1px solid ${color.border}`, margin: '18px 0'}} />
-      case 'link': case 'image': {const href = proseLink(node.attrs.href ?? node.attrs.src ?? ''); return href ? <a key={key} href={href} target="_blank" rel="noopener noreferrer"
-        onClick={event => {event.preventDefault(); openLink(href)}} style={{color: color.accent}}>{node.type === 'image' ? node.content || 'Open image' : children}</a> : <span key={key}>{node.type === 'image' ? node.content : children}</span>}
+      case 'link': case 'image': {const href = proseLink(node.attrs.href ?? node.attrs.src ?? ''), target = href && node.type === 'link' && node.info === 'auto' ? destination(href) : undefined
+        return href ? <a key={key} href={href} target="_blank" rel="noopener noreferrer"
+        onClick={event => {event.preventDefault(); openLink(href)}} style={{color: color.accent}}>{node.type === 'image' ? node.content || 'Open image' : target ? target.title : children}</a> : <span key={key}>{node.type === 'image' ? node.content : children}</span>}
       case 'table': return <div key={key} tabIndex={0} role="region" aria-label="Table" style={{overflowX: 'auto', margin: '12px 0'}}><table style={{borderCollapse: 'collapse', minWidth: '100%'}}>{children}</table></div>
       case 'thead': return <thead key={key}>{children}</thead>
       case 'tbody': return <tbody key={key}>{children}</tbody>

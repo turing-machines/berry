@@ -8,11 +8,12 @@ import {Diagram} from './diagram'
 import {Code} from './code'
 import {prosePreview} from '../rendering.ts'
 import {openExternalLink} from './external-link'
+import {useLinkDestination} from '../links.ts'
 
 export const Prose = memo(function Prose({text, embedded = false}: {text: string; embedded?: boolean}) {
   const {color} = useTheme(), tree = useMemo(() => parseProse(text), [text])
   const [linkError, setLinkError] = useState(''), [expanded, setExpanded] = useState(false)
-  const preview = useMemo(() => prosePreview(tree), [tree])
+  const preview = useMemo(() => prosePreview(tree), [tree]), destination = useLinkDestination()
   const style = {fontSize: metrics.textSize, lineHeight: metrics.textLine, color: color.ink, maxWidth: metrics.textMeasure}
   const render = (items: readonly ProseNode[]): ReactNode => items.map((node, index) => {
     const children = render(node.children), key = index
@@ -31,8 +32,9 @@ export const Prose = memo(function Prose({text, embedded = false}: {text: string
       </View>)}</View>
       case 'blockquote': return <View key={key} style={{paddingLeft: 12, borderLeftWidth: 3, borderColor: color.border, marginVertical: 8}}>{children}</View>
       case 'hr': return <View key={key} style={{borderTopWidth: 1, borderColor: color.border, marginVertical: 12}} />
-      case 'link': case 'image': {const href = proseLink(node.attrs.href ?? node.attrs.src ?? ''); return <Text key={key} accessibilityRole={href ? 'link' : 'text'} style={{color: href ? color.accent : color.ink}}
-        {...(href ? {onPress: () => {setLinkError(''); void Promise.resolve(openExternalLink(href)).catch(() => setLinkError('The link could not be opened. Copy its address and try again.'))}} : {})}>{node.type === 'image' ? node.content || 'Open image' : children}</Text>}
+      case 'link': case 'image': {const href = proseLink(node.attrs.href ?? node.attrs.src ?? ''), target = href ? destination(href) : undefined
+        return <Text key={key} accessibilityRole={href ? 'link' : 'text'} style={{color: href ? color.accent : color.ink}}
+        {...(href ? {onPress: () => {setLinkError(''); if (target) target.open(); else void Promise.resolve(openExternalLink(href)).catch(() => setLinkError('The link could not be opened. Copy its address and try again.'))}} : {})}>{node.type === 'image' ? node.content || 'Open image' : target && node.info === 'auto' ? target.title : children}</Text>}
       case 'table': return <ScrollView key={key} horizontal accessibilityLabel="Table" style={{marginVertical: 10}}><View>{children}</View></ScrollView>
       case 'thead': case 'tbody': return <View key={key}>{children}</View>
       case 'tr': return <View key={key} style={{flexDirection: 'row'}}>{children}</View>

@@ -1,7 +1,7 @@
 import {scenario} from '../scenario.ts'
 import {DesktopDriver} from '../drivers/desktop.ts'
 
-export default scenario({id: 'client-navigation', version: '6', boundary: 'desktop', modelMode: 'none', timeoutMs: 240000, evidenceBytes: 67108864,
+export default scenario({id: 'client-navigation', version: '7', boundary: 'desktop', modelMode: 'none', timeoutMs: 240000, evidenceBytes: 67108864,
   description: 'Home is the pinned startup conversation across navigation, reload and provider loss. Other views retain their drafts and all four taskbar positions; removal preserves history.',
   async run(context) {
     // Qualification intentionally strips real credentials. The navigation

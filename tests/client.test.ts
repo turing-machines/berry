@@ -820,11 +820,11 @@ test('a completed structured response consolidates its streamed fragments into o
   await f.machine.cancel(client.snapshot().executionId!)
 })
 
-// The builder's lines reach the user through the conversation's port as the
-// words of a connected child. They group into one running progress account;
-// the assistant's own answer remains a message, and a child's streamed
-// fragment never types as the assistant.
-test('lines of connected work group into one progress message beside the assistant answer', async t => {
+// The conversation's own progress records and the builder's lines, forwarded as
+// the words of a connected child, group into one running progress account; the
+// assistant's own answer remains a message, and a child's streamed fragment
+// never types as the assistant.
+test('own progress and lines of connected work group into one progress message beside the assistant answer', async t => {
   const worker: Binding = { id: 'worker', version: '1', definition: { name: 'worker', description: 'Connected work' },
     port: { input: false, output: true, limits: { messages: 64, bytes: 100_000, pending: 8 } },
     step: () => ({ state: null, consume: [], calls: [], result: { status: 'completed', content: 'done' }, updates: [
@@ -835,7 +835,8 @@ test('lines of connected work group into one progress message beside the assista
       { kind: 'message' as const, content: { type: 'response.completed', response: { id: 'w4', content: '\n' } } },
     ] }) }
   const program: Binding = { ...chat, step: ({ state, messages, calls, results }) => {
-    if (messages.length) return { state: 'working', consume: [], calls: [{ target: 'worker', output: true }], consumeMessages: messages.map(message => message.id) }
+    if (messages.length) return { state: 'working', consume: [], calls: [{ target: 'worker', output: true }], consumeMessages: messages.map(message => message.id),
+      updates: [{ kind: 'progress' as const, content: ' Starting the work.\n' }, { kind: 'progress' as const, content: { type: 'retry', attempt: 1 } }] }
     if (state !== 'working') return { state: null, consume: [], calls: [], wait: true }
     if (calls.some(call => !call.outcome)) return { state, consume: [], calls: [] }
     return { state: null, consume: results.map(result => result.id), calls: [], wait: true,
@@ -846,7 +847,7 @@ test('lines of connected work group into one progress message beside the assista
   await client.conversation!.edit({ text: 'Build it', attachments: [] }); await client.conversation!.send()
   await until(() => client.conversation!.snapshot().messages.length === 3)
   const [, progress, answer] = client.conversation!.snapshot().messages
-  assert.deepEqual({ role: progress!.role, content: progress!.content }, { role: 'progress', content: ['Checking the workspace.', 'Building the candidate.'] }, 'A verbatim repeat is shown once; surrounding whitespace is not part of a line and an empty line is not shown')
+  assert.deepEqual({ role: progress!.role, content: progress!.content }, { role: 'progress', content: ['Starting the work.', 'Checking the workspace.', 'Building the candidate.'] }, 'A verbatim repeat is shown once; surrounding whitespace is not part of a line; an empty line or a structured progress value is not shown')
   assert.deepEqual({ role: answer!.role, content: answer!.content }, { role: 'assistant', content: 'Complete answer' })
   assert.equal(client.conversation!.snapshot().preview, '')
   // Replay after reconnect groups the same lines again, once.

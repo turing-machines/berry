@@ -46,7 +46,7 @@ const answer = (text: string): GenerationResult => ({ status: 'completed', text,
 const source = (extra = '', body = 'Perform the task.', name = 'native') => `---\nname: ${name}\ndescription: Test native routine\nmodel:\n  provider: test\n  id: text-model\n${extra}---\n${body}\n`
 function catalog(generation: Generation, d = descriptor) { return new ModelCatalog([new ControlledGeneration(d, generation, {identity: 'controlled-model'})]) }
 
-test('Native publishes answers and explicit Tool output while retaining decision prose at inference', async t => {
+test('Native publishes answers, explicit Tool output and decision prose once as progress, streaming only direct answers', async t => {
   for (const withTools of [false, true]) {
     const port = {input: false, output: true, limits: {messages: 16, bytes: 8192, pending: 8}}
     let requests = 0, effects = 0
@@ -69,8 +69,11 @@ test('Native publishes answers and explicit Tool output while retaining decision
     const id = await control.start('native', 'Work', routine.permissions, {...limits, steps: 40})
     assert.deepEqual(await control.run(id), {status: 'completed', content: 'Completed answer'})
     const view = (await control.details(id))
-    const output = await Promise.all(view.ports[id]!.records.filter(record => record.direction === 'output').map(record => control.value(record.content)))
+    const records = view.ports[id]!.records.filter(record => record.direction === 'output')
+    const output = await Promise.all(records.filter(record => record.kind === 'message').map(record => control.value(record.content)))
     assert.equal(JSON.stringify(output).includes('Routine internal planning'), false)
+    assert.deepEqual(await Promise.all(records.filter(record => record.kind === 'progress').map(record => control.value(record.content))),
+      withTools ? ['Routine internal planning'] : [], 'Decision prose is progress, published once complete')
     assert.equal(output.includes('Explicit publication'), withTools)
     assert.equal(output.includes('Visible answer chunk'), !withTools, 'Only a request known to answer directly forwards its stream')
     assert.equal(output.filter(value => (value as any)?.response?.content === 'Completed answer').length, 1)

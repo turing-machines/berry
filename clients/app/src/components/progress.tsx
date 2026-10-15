@@ -1,10 +1,11 @@
 import { useState } from 'react'
-import { Pressable, Text, View } from 'react-native'
+import { ActivityIndicator, Pressable, Text, View } from 'react-native'
 import { useTheme } from '../ui/theme.tsx'
 
-// Lines that connected work reported through the conversation's port, grouped
-// as one running account instead of a bubble per line. The latest lines are
-// visible; earlier ones unfold on request. The lines are retained as reported.
+// Lines of work reported through the conversation's port, grouped as one running
+// account instead of a bubble per line. The latest lines are visible; earlier
+// ones unfold on request. The lines are retained as reported. Before the first
+// line, the account is only its working indicator.
 export function Progress({ lines, working }: { lines: readonly string[]; working: boolean }) {
   const { color } = useTheme()
   const [open, setOpen] = useState(false)
@@ -18,6 +19,8 @@ export function Progress({ lines, working }: { lines: readonly string[]; working
     {open && lines.length > 3 && <Pressable accessibilityRole="button" onPress={() => setOpen(false)}>
       <Text style={{ color: color.muted, fontSize: 12 }}>Show less</Text>
     </Pressable>}
-    {working && <Text style={{ color: color.muted, fontSize: 12 }}>Working…</Text>}
+    {working && <View accessibilityLabel="Working" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 20 }}>
+      <ActivityIndicator size={12} color={color.muted} /><Text style={{ color: color.muted, fontSize: 12 }}>Working…</Text>
+    </View>}
   </View>
 }

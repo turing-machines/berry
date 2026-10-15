@@ -376,8 +376,8 @@ for (const descriptor of selected) {
       assert.equal((await first.read()).value!.cursor, 0)
       running = machine.run(id, signal)
       const page = (await first.read()).value!
-      assert.equal(page.records.length, 1, 'One commentary message must precede completion')
-      assert.equal(page.records[0]!.kind, 'message')
+      assert.equal(page.records.length, 1, 'One commentary progress record must precede completion')
+      assert.equal(page.records[0]!.kind, 'progress')
       assert.ok(typeof page.records[0]!.content === 'string' && page.records[0]!.content.trim(), 'The model must supply nonblank commentary')
       await first.cancel()
       const tail = machine.subscribe(id, { signal, after: page.cursor })

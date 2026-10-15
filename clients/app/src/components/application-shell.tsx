@@ -22,9 +22,10 @@ export function ApplicationShell({account, position, place, items, dedicated = f
       flexShrink: 0, backgroundColor: color.panel, borderColor: color.border,
       borderTopWidth: position === 'bottom' ? 1 : 0, borderBottomWidth: position === 'top' ? 1 : 0,
       borderRightWidth: position === 'left' ? 1 : 0, borderLeftWidth: position === 'right' ? 1 : 0}}>
-      <Navigation position={position} place={place} items={items} settingsInAccount navigate={navigate} />
-      {notifications}
-      <AccountMenu account={account} position={position} selected={place === 'account'} openAccount={openAccount} settings={settings} />
+      <Navigation position={position} place={place} items={items} settingsInAccount navigate={navigate} trailing={<>
+        {notifications}
+        <AccountMenu account={account} position={position} selected={place === 'account'} openAccount={openAccount} settings={settings} />
+      </>} />
     </View>}
   </View>
 }

@@ -470,7 +470,7 @@ export class ModelRoutine {
   // its output port. A structured final value is data for the next position or
   // caller. A request that can choose Tools has no known public answer yet:
   // retain its stream at the inference call, then publish only its completed
-  // answer. Tool-decision prose belongs to that original call and Context.
+  // answer. Prose beside Tool calls is progress, published once complete.
   #streams(model: TextModelBinding): boolean {
     return !!this.#source.port?.output && model.descriptor.interaction === 'stream' && this.#source.definition.output === undefined
   }
@@ -744,6 +744,9 @@ export class ModelRoutine {
         const context = new Context(saved.context).append(await admittedTurn(next.pending!, calls, memory!))
         return this.#request({ ...next, pending: null, context: context.state }, consume, input, messages, runtime)
       }
+      // Prose beside the calls that run is the routine's account of its work for
+      // a reader of the port: a progress record, never a completed answer.
+      const commentary = this.#source.port?.output ? response.text.trim() : ''
       return { state: next, consume, again: true, calls: executable.map(call => {
         const binding = offered.get(call.name)!
         return { target: binding.target, permissions: binding.permissions,
@@ -751,7 +754,7 @@ export class ModelRoutine {
           ...(binding.output ? {output: true} : {}),
           ...(binding.limits ? {limits: binding.limits} : {}),
           ...(call.args === undefined ? {} : { args: call.args }) }
-      }) }
+      }), ...(commentary ? {updates: [{kind: 'progress' as const, content: commentary}]} : {}) }
     }
     throw new Error('Invalid routine phase')
   }

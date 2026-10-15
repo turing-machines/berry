@@ -1,7 +1,7 @@
 import {scenario} from '../scenario.ts'
 import {DesktopDriver} from '../drivers/desktop.ts'
 
-export default scenario({id: 'presentation-foundation', version: '3', boundary: 'desktop', modelMode: 'controlled',
+export default scenario({id: 'presentation-foundation', version: '4', boundary: 'desktop', modelMode: 'controlled',
   description: 'Optional Conversation, graphical and finite output share the packaged frame and exact work across independent windows and renderer switches.',
   timeoutMs: 360000, evidenceBytes: 67108864,
   async run(context) {

@@ -14,6 +14,8 @@ export async function workspaceChromeUI(page: Page, expect: typeof Expect) {
   })).toBe(true)
   await expect(page).toHaveTitle('chat · Berry')
   await expect(page.getByTestId('taskbar-open-views').getByText('chat 2', {exact: true})).toHaveCount(0)
+  // An empty conversation has nothing in its side panel and offers no way to open it.
+  await expect(page.getByTestId('auxiliary-toggle')).toHaveCount(0)
   for (const width of [1180, 640, 390]) {
     await page.setViewportSize({width, height: 900})
     const content = page.getByTestId('conversation-welcome-content')
@@ -25,9 +27,6 @@ export async function workspaceChromeUI(page: Page, expect: typeof Expect) {
     const bar = await page.locator('#window-bar').boundingBox(), trigger = await page.getByRole('button', {name: 'Agent menu'}).boundingBox()
     expect(trigger!.y).toBeGreaterThanOrEqual(bar!.y)
     expect(trigger!.x).toBeLessThan(width / 2)
-    const toggle = await page.getByTestId('auxiliary-toggle').boundingBox()
-    expect(toggle!.x + toggle!.width).toBeLessThanOrEqual(width)
-    expect(toggle!.x).toBeGreaterThan(width / 2)
   }
   await page.setViewportSize({width: 1180, height: 900})
   const menu = page.getByRole('button', {name: 'Agent menu', exact: true})
@@ -53,8 +52,15 @@ export async function workspaceChromeUI(page: Page, expect: typeof Expect) {
     await page.keyboard.press('Escape')
     await page.setViewportSize({width: 1180, height: 900})
   }
+  // A closed Activity panel is offered again from the side of the conversation.
+  await menu.click()
+  await page.getByRole('menuitemcheckbox',{name:'Activity',exact:true}).click()
+  await page.getByRole('button',{name:'Close activity',exact:true}).click()
   for (const width of [1180,640,390]) {
     await page.setViewportSize({width,height:900})
+    const toggle = await page.getByTestId('auxiliary-toggle').boundingBox()
+    expect(toggle!.x + toggle!.width).toBeLessThanOrEqual(width)
+    expect(toggle!.x).toBeGreaterThan(width / 2)
     await page.getByRole('button', {name: 'Show side panel', exact: true}).click()
     const dock=page.locator('#workspace-dock:visible')
     await expect(dock).toBeVisible()
