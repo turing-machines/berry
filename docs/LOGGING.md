@@ -96,7 +96,8 @@ added to the environment of authored programs.
 The machine server writes structured diagnostics to stderr; stdout retains its
 ready descriptor. `BERRY_LOG_FILE` additionally selects a private rotating file.
 The desktop runtime uses `<profile>/machine/logs/runtime.jsonl`. File retention is
-8 MiB plus three generations. An empty adjacent SQLite lock supplies OS-released
+8 MiB plus three generations; at the `trace` level, which writes far more, it is
+8 MiB plus sixteen generations so a long diagnosed run keeps its beginning. An empty adjacent SQLite lock supplies OS-released
 writer exclusion; it contains no log records. Each output queue is at most 1 MiB
 and one record at most 8 KiB; a quarter of each queue is reserved for warnings
 and above. A critical-event flood can still exhaust that reserve. A normal close has a two-second drain allowance;

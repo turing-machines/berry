@@ -87,6 +87,10 @@ function stderr(line: string): Promise<void> {
 
 // Files and stderr have independent queues: a blocked collector cannot stop
 // the local diagnostic file, and a full disk cannot stop collector output.
+// Trace is a diagnostic mode that writes far more records; it keeps sixteen
+// generations so that a long diagnosed run keeps its beginning.
+export const logRetention = (level?: string) => /(?:^|[\s,=])trace\b/.test(level ?? '') ? {generations: 16} : {}
+
 export class NodeLogging implements LogSink {
   readonly log: Logger
   readonly #terminal: LogQueue
@@ -101,7 +105,7 @@ export class NodeLogging implements LogSink {
 
   constructor(options: Readonly<{service: string; level?: string; file?: string; artifactId?: string}>) {
     this.#terminal = new LogQueue(stderr)
-    this.#file = options.file ? new LogFile(options.file) : undefined
+    this.#file = options.file ? new LogFile(options.file, logRetention(options.level)) : undefined
     this.#disk = this.#file ? new LogQueue(line => this.#file!.write(line)) : undefined
     this.log = new Logger({sink: this, timestamp: () => new Date().toISOString(), monotonic: () => performance.now(),
       ...(options.level === undefined ? {} : {level: options.level})}).with({

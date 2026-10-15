@@ -41,7 +41,7 @@ export type Section = Readonly<{
 export type View = Readonly<{screenshot: Uint8Array; aria: string; url: string; viewport: Readonly<{width: number; height: number}> | null}>
 
 // Console warnings and evaluator retries are not platform errors a user meets.
-const platformErrors = new Set(['pageerror', 'error', 'requestfailed', 'http', 'desktop-process-exit', 'machine-transport'])
+export const platformErrors = new Set(['pageerror', 'error', 'requestfailed', 'http', 'desktop-process-exit', 'machine-transport'])
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 
 export class Steps {

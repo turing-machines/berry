@@ -11,6 +11,7 @@ import {Steps, readSections, readStarted, readSteps} from '../evals/steps.ts'
 import {uxGrader, uxVersion} from '../evals/graders/ux.ts'
 import {serveDashboard} from '../evals/dashboard/server.ts'
 import {refusal} from '../evals/dashboard/guard.ts'
+import {logRetention} from '../adapters/log/node.ts'
 import {guarded} from '../evals/dashboard/iteration.ts'
 
 const screen = new Uint8Array([137, 80, 78, 71, 1, 2, 3])
@@ -289,6 +290,10 @@ test('the review page shows finished and live steps with findings, the previous 
   } finally {await rm(root, {recursive: true, force: true})}
 })
 
+test('the trace level keeps more log generations so a long diagnosed run keeps its beginning', () => {
+  assert.deepEqual([logRetention('trace'), logRetention('info,history=trace'), logRetention('debug'), logRetention(undefined)], [{generations: 16}, {generations: 16}, {}, {}])
+})
+
 test('a review session stops only its own processes, never Windows desktops or processes found by name', () => {
   const own = (pid: number) => pid === 41
   for (const command of ['taskkill /PID 6072 /T /F', 'powershell.exe -Command "Stop-Process -Id 6072"', 'powershell -c "(Get-Process -Id 1).Kill()"',
@@ -341,8 +346,13 @@ test('each scenario works in its own worktree and session: scenarios in parallel
     const evidence = new Evidence(join(directory, 'evidence'), 1_000_000)
     await evidence.json('scenario', {description: 'First use'})
     await evidence.save('desktop/steps/001/screenshot.png', screen, 'image/png')
-    await evidence.json('desktop/steps/001/step', {...step(1, 'Open home'), ...(failed ? {section: 'Home', status: 'failed', error: 'Home is missing'} : {})})
-    await evidence.text('desktop/logs/runtime.jsonl', '{"level":"trace","message":"Opened home"}\n')
+    await evidence.json('desktop/steps/001/step', {...step(1, 'Open home'), ...(failed ? {section: 'Home', status: 'failed', error: 'Home is missing',
+      errors: [{type: 'requestfailed', at: 1, error: 'net::ERR_ABORTED', url: 'http://127.0.0.1:1/hero.mp4'}, {type: 'requestfailed', at: 2, error: 'net::ERR_ABORTED', url: 'http://127.0.0.1:1/hero.mp4'}]} : {})})
+    if (failed) {
+      await evidence.json('desktop/diagnostics', [{type: 'pageerror', at: 9e15, message: 'Renderer failed'}, {type: 'warning', at: 9e15, message: 'Developer noise'}])
+      await evidence.text('desktop/logs/runtime.jsonl.12', '{"severityNumber":17,"scope":"model","name":"model.failed","attributes":{"error":"Connection reset"}}\n')
+    }
+    await evidence.text('desktop/logs/runtime.jsonl', '{"level":"trace","message":"Opened home"}\n' + (failed ? '{"severityNumber":13,"scope":"control","name":"call.retrying"}\n' : ''))
     if (failed) await evidence.json('desktop/sections/01/section', {index: 1, name: 'Home', started: 0, durationMs: 300, status: 'failed', steps: [1], error: 'Home is missing', step: 1})
     await evidence.seal()
     if (findings) await assessed(run, findings)
@@ -418,6 +428,13 @@ test('each scenario works in its own worktree and session: scenarios in parallel
     const failedReport = await readFile((await handoffs()).find(item => item.id === other!.id)!.report!, 'utf8')
     assert.match(failedReport, /## Failed sections\n\nEach journey section starts[\s\S]*- Section 1\. Home failed at step 1\. Open home\.\n  - Screen at the failure: (\S+)\n  - Error:\n\n```\nHome is missing\n```/)
     assert.deepEqual([...await readFile(failedReport.match(/Screen at the failure: (\S+)/)![1]!)], [...screen])
+    // Every platform error goes to the session: during and between the steps, in the logs, and the outcome.
+    assert.match(failedReport, /## Platform errors\n\nEvery error the platform raised[\s\S]*- Step 1\. Open home \(section Home\): 2 errors; screen after the step: \S+\n  - 2 × \{"type":"requestfailed","error":"net::ERR_ABORTED","url":"http:\/\/127\.0\.0\.1:1\/hero\.mp4"\}/)
+    assert.match(failedReport, /- Outside the steps:\n  - \{"type":"pageerror","message":"Renderer failed"\}\n/)
+    assert.doesNotMatch(failedReport, /Developer noise/)
+    assert.match(failedReport, /- Error and fatal records of the logs \(log · scope name — detail\):\n  - runtime\.jsonl · model model\.failed — "Connection reset"/)
+    assert.match(failedReport, /- Warnings in the logs: control call\.retrying × 1/)
+    assert.match(failedReport, /consumer-website-logs\/desktop-logs-runtime\.jsonl\.12|client-navigation-logs\/desktop-logs-runtime\.jsonl\.12/, 'Every rotated generation is copied')
     assert.equal(sessionOf(other!).cwd, join(worktrees, 'client-navigation'))
     assert.notEqual((await settings()).sessions[navigation], uxSession)
     // A model finding is a suggestion: only the one the reviewer accepted goes to the session.

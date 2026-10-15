@@ -47,7 +47,8 @@ export class Diagnostics {
 // bounds, credential detection and integrity. Call after closing the writer.
 export async function collectLogs(evidence: Pick<Evidence, 'save' | 'gap'>, path: string, name: string, required = true) {
   let count = 0
-  for (const suffix of ['.3', '.2', '.1', '']) {
+  // Oldest first: up to sixteen rotated generations, then the current file.
+  for (const suffix of [...Array.from({length: 16}, (_, index) => `.${16 - index}`), '']) {
     const file = path + suffix
     const info = await stat(file).catch(error => {if (error.code !== 'ENOENT') throw error})
     if (!info) continue

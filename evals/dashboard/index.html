@@ -422,12 +422,13 @@ function trialSendView(data, comments) {
   const busy = state.handoffs.some(item => working(item) && item.trials.some(trial => trial.run === data.run && trial.trial === data.trial))
   const open = comments.filter(comment => comment.status === 'open' && !suggested(comment)).length
   const failed = data.sections.filter(section => section.status === 'failed').length
+  const errors = data.steps.reduce((sum, step) => sum + step.errors.length, 0)
   const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`
   return el('div', {class: 'actions'},
     el('button', {class: 'primary', disabled: busy || data.status === 'running', onclick: () => send('/api/handoffs', {trials: [{run: data.run, trial: data.trial}]})},
       'Send this run to Claude Code'),
     el('span', {class: 'meta'}, data.status === 'running' ? 'Available when the run finishes.' : busy ? 'Already handed off.'
-      : `${plural(open, 'comment')} you wrote or accepted${failed ? ` and ${plural(failed, 'failed section')}` : ''} go to the session. Suggestions you have not accepted stay out.`))
+      : `${plural(open, 'comment')} you wrote or accepted${failed ? `, ${plural(failed, 'failed section')}` : ''}, every platform error${errors ? ` (${errors} on the steps)` : ''} and the run's logs go to the session. Suggestions you have not accepted stay out.`))
 }
 
 // A model finding is a suggestion until the reviewer accepts or rejects it.

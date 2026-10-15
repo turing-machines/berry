@@ -5,7 +5,7 @@ import {dirname, join} from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {promisify} from 'node:util'
 import {EvidenceReader, writeJson} from '../evidence.ts'
-import {readSections, readSteps} from '../steps.ts'
+import {platformErrors, readSections, readSteps, type RecordedStep} from '../steps.ts'
 import {alive, identity, type ProcessIdentity} from '../nightly/process.ts'
 import {environment, signalTree, startProcess, type Start} from './processes.ts'
 import type {Dashboard, Trial} from './server.ts'
@@ -20,8 +20,8 @@ import {inProgress} from '../runner.ts'
 // scenario resumes, so it keeps the context of earlier fixes; different
 // scenarios work in parallel. A handoff covers trials of one scenario: it waits
 // for each trial's model review (evals/dashboard/reviews.ts), and one report
-// lists the failed sections and the open comments of those trials step by step
-// with the screens. Model findings are suggestions: only those the reviewer
+// lists the failed sections, the platform errors and the open comments of
+// those trials step by step with the screens. Model findings are suggestions: only those the reviewer
 // accepted go into a report; automatic mode, where no reviewer decides, hands
 // off the undecided ones as hypotheses. The session brings its worktree up to
 // date with main, fixes, rebuilds, runs the journey again into the same runs
@@ -70,6 +70,10 @@ const worktreeOf = (repository: string) => async (scenario: string) => {
   return path
 }
 const active = new Set(['assessing', 'queued', 'working', 'paused'])
+// A run's platform logs, including every rotated generation.
+const logFile = /(?:^|\/)logs\/[^/]+\.jsonl(?:\.\d+)?$/
+type Platform = Readonly<{outcome: string | undefined; steps: readonly RecordedStep[]; outside: ReadonlyMap<string, number>; logged: ReadonlyMap<string, number>; warnings: ReadonlyMap<string, number>}>
+const erred = (platform: Platform) => !!platform.outcome || platform.steps.length > 0 || platform.outside.size > 0 || platform.logged.size > 0
 const defaults: Settings = {auto: false, remaining: 0, limit: 3, since: '', sessions: {}}
 
 export class Iterations {
@@ -196,6 +200,33 @@ export class Iterations {
     return (await this.handoffs()).find(item => item.id === id)!
   }
   #directory(handoff: Pick<Handoff, 'id'>) {return join(this.#dashboard.root, 'handoffs', handoff.id)}
+  // Every platform error of a trial: its outcome when it did not pass, the
+  // errors during each step and between steps, and the error and fatal records
+  // of its logs, with a count of their warnings.
+  async #platform(trial: Trial, reader: EvidenceReader, steps: readonly RecordedStep[]): Promise<Platform> {
+    const count = (counted: Map<string, number>, key: string) => counted.set(key, (counted.get(key) ?? 0) + 1)
+    const failure = reader.index.entries.find(entry => /(?:^|\/)failure$/.test(entry.name))
+    const message = failure ? (await reader.json<{message?: string}>(failure.name).catch(() => ({message: undefined}))).message : undefined
+    const outside = new Map<string, number>()
+    const diagnostics = reader.index.entries.find(entry => /(?:^|\/)diagnostics$/.test(entry.name))
+    if (diagnostics) for (const item of await reader.json<Record<string, unknown>[]>(diagnostics.name).catch(() => [])) {
+      const at = typeof item.at === 'number' ? item.at : NaN
+      if (!platformErrors.has(String(item.type)) || steps.some(step => at >= step.started && at <= step.started + step.durationMs)) continue
+      const {at: _at, ...kind} = item
+      count(outside, JSON.stringify(kind))
+    }
+    const logged = new Map<string, number>(), warnings = new Map<string, number>()
+    for (const entry of reader.index.entries.filter(entry => logFile.test(entry.name)))
+      for (const line of Buffer.from(await reader.bytes(entry.name)).toString().split('\n')) {
+        let record: {severityNumber?: number; scope?: string; name?: string; attributes?: Record<string, unknown>}
+        try {record = JSON.parse(line)} catch {continue}
+        const severity = record.severityNumber ?? 0, name = `${record.scope ?? ''} ${record.name ?? ''}`.trim()
+        const detail = record.attributes?.error ?? record.attributes?.message
+        if (severity >= 17) count(logged, `${entry.name.split('/').at(-1)!.replace(/\.\d+$/, '')} · ${name}${detail === undefined ? '' : ` — ${JSON.stringify(detail).slice(0, 240)}`}`)
+        else if (severity >= 13) count(warnings, name)
+      }
+    return {outcome: trial.status !== 'pass' ? `${trial.status}${message ? `: ${message}` : ''}` : undefined, steps: steps.filter(step => step.errors.length), outside, logged, warnings}
+  }
   async #prepare(handoff: Handoff): Promise<Handoff> {
     const comments = await this.#dashboard.comments(), notes: string[] = []
     for (const selected of handoff.trials) {
@@ -230,9 +261,12 @@ export class Iterations {
       && (handoff.mode === 'auto' || comment.origin !== 'model' || comment.author === 'user'))
     const trials = await Promise.all(handoff.trials.map(async selected => {
       const trial = await this.#dashboard.locate(selected.run, selected.trial), reader = await EvidenceReader.open(join(trial.directory, 'evidence'))
-      return {selected, trial, reader, failed: (await readSections(reader)).filter(section => section.status === 'failed')}
+      const steps = await readSteps(reader)
+      return {selected, trial, reader, steps, platform: await this.#platform(trial, reader, steps),
+        failed: (await readSections(reader)).filter(section => section.status === 'failed')}
     }))
-    if (!open.length && !trials.some(item => item.failed.length)) return undefined
+    // Every platform error of a run is a requirement of that run as well.
+    if (!open.length && !trials.some(item => item.failed.length || erred(item.platform))) return undefined
     const directory = this.#directory(handoff)
     const marks = new Set(await readdir(join(this.#dashboard.root, 'marks')).catch(() => [] as string[]))
     const percent = (value: number) => `${Math.round(value * 1000) / 10}%`
@@ -259,11 +293,10 @@ export class Iterations {
       `${this.#dashboard.root}/$(date +%Y%m%d-%H%M)-${scenarioName(handoff.scenario)}`)
     const reruns = commands.map(command => `   \`${command}\``)
     const blocks: string[] = []
-    for (const {selected, trial, reader, failed} of trials) {
-      const steps = await readSteps(reader)
+    for (const {selected, trial, reader, steps, platform, failed} of trials) {
       const {description} = reader.index.entries.some(entry => entry.name === 'scenario') ? await reader.json<{description: string}>('scenario') : {description: ''}
       const own = open.filter(comment => comment.run === selected.run && comment.trial === selected.trial)
-      if (!own.length && !failed.length) continue
+      if (!own.length && !failed.length && !erred(platform)) continue
       const save = async (evidence: string | undefined, name: string) => {
         if (!evidence) return 'none'
         const path = join(directory, `${scenarioName(selected.scenario)}-${name}.png`)
@@ -279,8 +312,26 @@ export class Iterations {
             `  - Screen at the failure: ${await save(step ? step.screenshot : section.screenshot, step ? `step-${String(step.index).padStart(3, '0')}` : `section-${String(section.index).padStart(2, '0')}`)}`,
             '  - Error:', '', '```', section.error!.slice(0, 4000), '```'].join('\n')
         })))
+      const listing = (counted: ReadonlyMap<string, number>) => [...counted].map(([key, count]) => `  - ${count > 1 ? `${count} × ` : ''}${key}`)
+      if (erred(platform)) parts.push('', '## Platform errors', '',
+        'Every error the platform raised in this run: its outcome, failed requests, HTTP errors, page errors, transport failures and process exits during and between the steps, and the error records of its logs. Each one is a requirement: find its cause in the platform logs below and fix it. When one is no defect, such as a request the browser cancelled itself, say so with the evidence in your summary.',
+        ...(platform.outcome ? ['', `- Run outcome: ${platform.outcome}`] : []),
+        ...await Promise.all(platform.steps.map(async step => {
+          // The same error repeated on one step is listed once with its count.
+          const counted = new Map<string, number>()
+          for (const error of step.errors) {
+            const {at: _at, ...kind} = error as Record<string, unknown>
+            const key = JSON.stringify(kind)
+            counted.set(key, (counted.get(key) ?? 0) + 1)
+          }
+          return ['', `- Step ${step.index}. ${step.name}${step.section !== undefined ? ` (section ${step.section})` : ''}: ${step.errors.length} error${step.errors.length === 1 ? '' : 's'}; screen after the step: ${await save(step.screenshot, `step-${String(step.index).padStart(3, '0')}`)}`,
+            ...listing(counted)].join('\n')
+        })),
+        ...(platform.outside.size ? ['', '- Outside the steps:', ...listing(platform.outside)] : []),
+        ...(platform.logged.size ? ['', '- Error and fatal records of the logs (log · scope name — detail):', ...listing(platform.logged)] : []),
+        ...(platform.warnings.size ? ['', `- Warnings in the logs: ${[...platform.warnings].sort((a, b) => b[1] - a[1]).slice(0, 20).map(([name, count]) => `${name} × ${count}`).join(', ')}`] : []))
       // The platform's own logs of the run, as files the session reads when it needs them.
-      const logs = reader.index.entries.filter(entry => /(?:^|\/)logs\/[^/]+\.jsonl(?:\.\d)?$/.test(entry.name))
+      const logs = reader.index.entries.filter(entry => logFile.test(entry.name))
       if (logs.length) {
         const level = (JSON.parse(await readFile(join(trial.directory, 'manifest.json'), 'utf8').catch(() => '{}')) as {logLevel?: string}).logLevel ?? 'unknown'
         const files: string[] = []
@@ -310,7 +361,7 @@ export class Iterations {
       '## What to do', '',
       `This checkout is the worktree of ${scenarioName(handoff.scenario)} on branch \`${branch(handoff.scenario)}\`. Work only here; the main checkout at ${this.#repository} is touched only by the final merge.`, '',
       '1. Bring the worktree up to date: commit anything an earlier handoff left uncommitted, then `git rebase main`, resolving conflicts so both sides keep their intent.',
-      '2. Read every failed section and every item below, and look at its screen. For a comment with marked areas, look at its marked screen: the red boxes show exactly what it is about. Fix the product following AGENTS.md and the governing subsystem documents.',
+      '2. Read every failed section, every platform error and every item below, and look at its screen. For a comment with marked areas, look at its marked screen: the red boxes show exactly what it is about. Fix the product following AGENTS.md and the governing subsystem documents.',
       '3. Run the affected tests, then rebuild the desktop distribution: `npm run desktop:build -- win32 x64`. Stop only processes you started yourself: the desktops of other runs and sessions use the same evaluation directories and runtime artifacts, so a matching path or name does not make a process yours.',
       '4. Run the journeys again so the reviewer sees the new screens:', ...reruns,
       ...unlisted.map(scenario => `   Neither a suite nor the live journeys of the review page list ${scenario}; say that this journey could not be run again.`),
