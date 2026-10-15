@@ -548,4 +548,10 @@ test('packaged assets allow only their origin and safe static paths', async t =>
     assert.equal(response.status, expected)
     await response.text()
   }
+  // Only content-addressed exports may be retained by the renderer's cache.
+  assert.equal(page.headers.get('cache-control'), 'no-store')
+  writeFileSync(join(directory, 'index-0123456789abcdef0123456789abcdef.js'), 'export {}')
+  const bundle = await fetch(assets.url + '/index-0123456789abcdef0123456789abcdef.js', { signal: AbortSignal.timeout(2000) })
+  assert.equal(bundle.headers.get('cache-control'), 'public, max-age=31536000, immutable')
+  await bundle.text()
 })
