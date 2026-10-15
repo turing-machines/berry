@@ -1,4 +1,4 @@
-node_modules/
+node_modules
 components/computer/runtime/
 components/audio/runtime/
 __pycache__/
