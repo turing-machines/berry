@@ -48,6 +48,10 @@
   .panel > h4 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
   details summary { cursor: pointer; }
   .step { display: grid; grid-template-columns: minmax(0, 3fr) minmax(300px, 2fr); gap: 16px; }
+  .section-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 24px 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  .section-head h3 { margin: 0; font-size: 16px; }
+  .section-head .error-line, .section-head a { flex-basis: 100%; }
+  .section-shot { max-width: 60%; border: 1px solid var(--line); border-radius: 6px; }
   .shot img { width: 100%; border: 1px solid var(--line); border-radius: 6px; display: block; background: #fff; pointer-events: none; }
   .canvas { position: relative; cursor: crosshair; user-select: none; touch-action: none; }
   .canvas.fixed { cursor: default; }
@@ -143,7 +147,7 @@ function buildView(build) {
   const rebuilding = build.rebuild?.state === 'running'
   return el('div', {class: 'actions'},
     el('span', {class: build.outdated ? 'meta warn' : 'meta'}, !build.at ? 'The main checkout has no desktop build; desktop scenarios cannot run.'
-      : build.outdated ? `The desktop build (${when(build.at)}) is older than main (${when(build.committed)}): runs would mix a new harness with an old application.`
+      : build.outdated ? `${build.changed.count} source ${build.changed.count === 1 ? 'file' : 'files'} changed after the desktop build (${when(build.at)}), the latest ${build.changed.newest.path} at ${when(build.changed.newest.at)}: runs would mix a new harness with an old application.`
       : `Runs use the desktop build of the main checkout, built ${when(build.at)}.`),
     el('button', {class: build.outdated || !build.at ? 'primary' : '', disabled: rebuilding,
       title: 'npm run desktop:build -- win32 x64 in the main checkout, with its uncommitted changes',
@@ -247,11 +251,13 @@ async function refresh() {
       state.run = newest.run; state.trial = newest.trial; state.previous = {}
     }
     const next = state.run ? await api(`/api/trial?run=${encodeURIComponent(state.run)}&trial=${encodeURIComponent(state.trial)}`) : null
-    // A trial's steps only grow. While it collects its evidence they move from the
-    // native session into the trial one by one; keep the longer list already shown.
+    // A trial's steps and sections only grow. While it collects its evidence they move
+    // from the native session into the trial one by one; keep the longer lists already shown.
     if (next && next.status === 'running' && next.phase && next.phase !== 'running') next.collecting = true
-    if (next && state.data && next.run === state.data.run && next.trial === state.data.trial && next.status === 'running'
-      && next.steps.length < state.data.steps.length) next.steps = state.data.steps
+    if (next && state.data && next.run === state.data.run && next.trial === state.data.trial && next.status === 'running') {
+      if (next.steps.length < state.data.steps.length) next.steps = state.data.steps
+      if (next.sections.length < state.data.sections.length) next.sections = state.data.sections
+    }
     state.data = next
     state.comments = await api('/api/comments')
     state.handoffs = await api('/api/handoffs')
@@ -313,6 +319,7 @@ function trialView(data) {
   const totalMs = data.steps.reduce((sum, step) => sum + step.durationMs, 0)
   const errors = data.steps.reduce((sum, step) => sum + step.errors.length, 0)
   const unplaced = data.findings.filter(finding => !finding.step)
+  const undecided = data.findings.filter(finding => finding.step && !decided(finding, finding.step, comments)).length
   return [
     el('h2', {}, scenarioName(scenario)),
     el('p', {class: 'description'}, data.description),
@@ -321,21 +328,24 @@ function trialView(data) {
       data.live && el('span', {class: 'chip warn'}, 'live'),
       data.collecting && el('span', {class: 'chip warn'}, 'collecting evidence'),
       el('span', {class: 'chip'}, `${data.steps.length} steps`),
+      data.sections.length ? el('span', {class: `chip ${data.sections.some(section => section.status === 'failed') ? 'bad' : 'ok'}`},
+        `${data.sections.filter(section => section.status === 'passed').length} of ${data.sections.length} sections passed`) : null,
       el('span', {class: 'chip'}, `${seconds(totalMs)} in steps`),
       el('span', {class: `chip ${data.steps.some(step => step.durationMs > 1000) ? 'warn' : ''}`}, `${data.steps.filter(step => step.durationMs > 1000).length} steps over 1 s`),
       el('span', {class: `chip ${errors ? 'bad' : ''}`}, `${errors} platform errors`),
-      el('span', {class: 'chip'}, `${data.findings.length} findings`),
-      el('span', {class: 'chip'}, `${comments.filter(comment => comment.status === 'open').length} open comments`),
+      el('span', {class: `chip ${undecided ? 'warn' : ''}`}, `${undecided} suggestions to decide`),
+      el('span', {class: 'chip'}, `${comments.filter(comment => comment.status === 'open' && !suggested(comment)).length} open comments`),
       el('span', {class: 'chip'}, when(data.started))),
     data.grades.length ? el('div', {class: 'panel'}, el('details', {},
       el('summary', {}, 'Graders: ', data.grades.map(grade => el('span', {class: tone(grade.status)}, `${grade.id} ${grade.status}  `))),
       el('ul', {class: 'list'}, data.grades.map(grade => el('li', {class: 'item'}, el('strong', {}, `${grade.id} · ${grade.status}${grade.required ? '' : ' · advisory'}`),
         el('div', {}, grade.explanation),
         Object.keys(grade.metrics).length ? el('div', {class: 'meta'}, Object.entries(grade.metrics).map(([key, value]) => `${key} ${value}`).join(' · ')) : null))))) : null,
+    reviewView(data),
     trialSendView(data, comments),
     unplaced.length ? el('div', {class: 'panel'}, el('h4', {}, 'Findings without a step'),
       el('ul', {class: 'list'}, unplaced.map(finding => el('li', {class: 'item'}, finding.summary, el('div', {class: 'meta'}, finding.grader))))) : null,
-    data.steps.length ? data.steps.map(step => stepView(data, step, comments.filter(comment => comment.step === step.name)))
+    data.steps.length || data.sections.length ? journeyView(data, comments)
       : el('p', {class: 'empty'}, data.status !== 'running' ? 'This trial recorded no steps.'
         : data.phase === 'running' ? 'Waiting for the first step…' : 'Collecting the run’s evidence…'),
   ]
@@ -402,14 +412,41 @@ function messageView(scenario, handoff) {
       el('span', {class: 'meta'}, working(handoff) ? 'It starts after the current work.' : 'It continues the same session.')))
 }
 
+// What a handoff of this run sends: the reviewer's open comments, the
+// suggestions they accepted and the failed sections. Other suggestions stay out.
 function trialSendView(data, comments) {
   const busy = state.handoffs.some(item => working(item) && item.trials.some(trial => trial.run === data.run && trial.trial === data.trial))
-  const open = comments.filter(comment => comment.status === 'open').length
+  const open = comments.filter(comment => comment.status === 'open' && !suggested(comment)).length
+  const failed = data.sections.filter(section => section.status === 'failed').length
+  const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`
   return el('div', {class: 'actions'},
     el('button', {class: 'primary', disabled: busy || data.status === 'running', onclick: () => send('/api/handoffs', {trials: [{run: data.run, trial: data.trial}]})},
       'Send this run to Claude Code'),
     el('span', {class: 'meta'}, data.status === 'running' ? 'Available when the run finishes.' : busy ? 'Already handed off.'
-      : `${open} open comment${open === 1 ? '' : 's'} and the model's findings go into the report.`))
+      : `${plural(open, 'comment')} you wrote or accepted${failed ? ` and ${plural(failed, 'failed section')}` : ''} go to the session. Suggestions you have not accepted stay out.`))
+}
+
+// A model finding is a suggestion until the reviewer accepts or rejects it.
+// Automatic mode hands undecided ones off as comments of the agent; such a
+// comment is shown once the session answered it.
+const suggested = comment => comment.origin === 'model' && comment.author !== 'user'
+// A decision is the reviewer's comment on the suggestion; removing it undoes the decision.
+const undecide = comment => (!comment.replies.length || confirm('Undo this decision? The replies to it are removed with it.'))
+  && remove(`/api/comments?id=${encodeURIComponent(comment.id)}`)
+const decided = (finding, step, comments) => comments.some(comment => comment.origin === 'model' && comment.author === 'user'
+  && comment.step === step && comment.text.startsWith(finding.summary))
+
+// The model review starts when the run finishes; its suggestions then appear on the steps.
+function reviewView(data) {
+  const review = data.review ?? {state: 'none'}
+  const again = el('button', {class: 'link', onclick: () => send('/api/reviews', {run: data.run, trial: data.trial})}, 'Review again')
+  if (review.state === 'none') return null
+  return el('div', {class: 'actions'},
+    review.state === 'waiting' ? el('span', {class: 'meta warn'}, 'The model review starts in a moment.')
+      : review.state === 'reviewing' ? el('span', {class: 'meta warn'}, `The model is reviewing the screens… (since ${when(review.at)})`)
+      : review.state === 'failed' ? [el('span', {class: 'meta bad'}, 'The model review failed.'), again]
+      : [el('span', {class: 'meta ok'}, 'Reviewed by the model: accept or reject its suggestions on the steps.'), again],
+    review.state === 'failed' && review.error ? el('pre', {class: 'item bad error-line'}, review.error) : null)
 }
 
 // Areas are fractions of the screen; a drag on this run's screen adds one.
@@ -506,13 +543,46 @@ async function markedScreen(source, regions) {
   return canvas.toDataURL('image/png')
 }
 
+// Steps in order under their journey sections. A section that recorded no step
+// is shown before the next one.
+function journeyView(data, comments) {
+  const nodes = [], shown = new Set()
+  const header = name => {
+    const at = data.sections.find(section => section.name === name)?.index ?? Infinity
+    for (const section of data.sections) if (!shown.has(section.name) && section.index < at) {shown.add(section.name); nodes.push(sectionView(data, section.name))}
+    shown.add(name); nodes.push(sectionView(data, name))
+  }
+  let current = null
+  for (const step of data.steps) {
+    if (step.section && step.section !== current) header(step.section)
+    current = step.section
+    nodes.push(stepView(data, step, comments.filter(comment => comment.step === step.name)))
+  }
+  for (const section of data.sections) if (!shown.has(section.name)) nodes.push(sectionView(data, section.name))
+  return nodes
+}
+
+// A failed section names where it stopped; a failure outside a step shows the screen at that moment.
+function sectionView(data, name) {
+  const section = data.sections.find(item => item.name === name)
+  const status = section?.status ?? (data.status === 'running' ? 'running' : 'unfinished')
+  return el('div', {class: 'section-head'},
+    el('h3', {}, section ? `${section.index}. ${name}` : name),
+    el('span', {class: `chip ${status === 'passed' ? 'ok' : status === 'running' ? 'warn' : 'bad'}`},
+      status === 'failed' && section.step ? `failed at step ${section.step}` : status),
+    section ? el('span', {class: 'meta'}, seconds(section.durationMs)) : null,
+    section?.status === 'failed' && !section.step ? el('div', {class: 'item bad error-line'}, section.error) : null,
+    section?.screenshot ? el('a', {href: section.screenshot, target: '_blank'}, el('img', {class: 'section-shot', src: section.screenshot, alt: `Screen when ${name} failed`, loading: 'lazy'}))
+      : section?.capture ? el('p', {class: 'empty'}, `No screenshot: ${section.capture}`) : null)
+}
+
 function stepView(data, step, comments) {
   const showPrevious = state.previous[step.name] && step.previous
   const image = showPrevious ? step.previous.screenshot : step.screenshot
   const shown = showPrevious ? {run: step.previous.run, trial: step.previous.trial} : {run: data.run, trial: data.trial}
-  const undecided = data.findings.filter(finding => finding.step === step.name
-    && !comments.some(comment => comment.origin === 'model' && comment.text.startsWith(finding.summary)))
-  const visible = comments.filter(comment => comment.status !== 'rejected')
+  const undecided = data.findings.filter(finding => finding.step === step.name && !decided(finding, step.name, comments))
+  const visible = comments.filter(comment => comment.status !== 'rejected' && !(suggested(comment) && !comment.replies.length))
+  const rejected = comments.filter(comment => comment.status === 'rejected' && comment.origin === 'model' && comment.author === 'user')
   const numbers = new Map(visible.map((comment, index) => [comment.id, index + 1]))
   const pending = showPrevious ? [] : state.pending[step.name] ?? []
   const key = `new:${step.name}`
@@ -556,13 +626,16 @@ function stepView(data, step, comments) {
         step.errors.length ? el('span', {class: 'chip bad'}, `${step.errors.length} errors`) : null),
       step.error ? el('div', {class: 'item bad error-line'}, step.error) : null,
       step.errors.length ? [el('h4', {}, 'Platform errors'), el('ul', {class: 'list'}, step.errors.map(error => el('li', {class: 'item error-line'}, describeError(error))))] : null,
-      // A finding that became a comment (accepted, rejected or handed off) is shown as that comment.
-      undecided.length ? [el('h4', {}, 'Model findings'), el('ul', {class: 'list'}, undecided.map(finding => {
+      // An accepted suggestion is shown as the reviewer's comment; a rejected one disappears.
+      undecided.length ? [el('h4', {}, 'Model suggestions · not accepted'), el('ul', {class: 'list'}, undecided.map(finding => {
         const decide = status => post({scenario: data.scenario, step: step.name, run: data.run, trial: data.trial, text: finding.summary, origin: 'model', status})
         return el('li', {class: 'item'}, finding.summary,
           finding.also.length ? el('div', {class: 'meta'}, `Also on steps ${finding.also.join(', ')}`) : null,
           el('div', {class: 'actions'}, el('button', {class: 'primary', onclick: () => decide('open')}, 'Accept as a task'), el('button', {onclick: () => decide('rejected')}, 'Reject')))
       }))] : null,
+      rejected.length ? el('details', {class: 'meta'}, el('summary', {}, `${rejected.length} rejected suggestion${rejected.length === 1 ? '' : 's'}`),
+        el('ul', {class: 'list'}, rejected.map(comment => el('li', {class: 'item'}, comment.text,
+          el('div', {class: 'actions'}, el('button', {class: 'link', onclick: () => undecide(comment)}, 'Undo reject')))))) : null,
       el('h4', {}, 'Comments'),
       visible.length ? el('ul', {class: 'list'}, visible.map(comment => commentView(comment, numbers.get(comment.id))))
         : el('p', {class: 'empty'}, 'No comments on this step.'),
@@ -598,6 +671,8 @@ function commentView(comment, number) {
       el('span', {}, `${comment.origin === 'model' ? 'from model · ' : ''}${comment.author} · ${when(comment.at)}${comment.run ? ' · ' + comment.run : ''}`),
       el('button', {class: 'link', onclick: () => post({ref: comment.id, status: comment.status === 'open' ? 'resolved' : 'open'})},
         comment.status === 'open' ? 'Resolve' : 'Reopen'),
+      comment.origin === 'model' && comment.author === 'user' ? el('button', {class: 'link', title: 'Make it a suggestion you have not decided on again',
+        onclick: () => undecide(comment)}, 'Undo accept') : null,
       el('button', {class: 'link', onclick: () => {if (confirm('Delete this comment with its replies and marked areas?')) remove(`/api/comments?id=${encodeURIComponent(comment.id)}`)}}, 'Delete'),
       state.replying === comment.id ? null : el('button', {class: 'link', onclick: open}, 'Reply')),
     comment.replies.map(item => el('div', {class: 'reply'}, item.author === 'agent' ? markdown(item.text) : item.text, el('div', {class: 'meta'}, `${item.author} · ${when(item.at)}`))),

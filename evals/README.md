@@ -1197,6 +1197,20 @@ failure. Names are unique within a journey and stable across runs. A failed
 screen capture stays in the step record and creates no evidence gap.
 `client-ux` version 12 records its actions as steps.
 
+A journey divides its steps into independent sections so that one run reviews
+all of it: `const section = session.sections(start)` returns the runner, and
+`await section(name, body)` resolves whether that section passed. `start`
+returns the application to the journey's starting screen before every section
+but the first, whatever the section before it did, so each section prepares
+its own preconditions from there. A failure ends only its own section: it is
+recorded with the failed step, or with the screen at that moment when it
+happened outside a step, and the next section runs. The journey fails when it
+ends if any section failed; cancellation still ends it at once. The review
+page groups steps under their sections, the model review is told that the
+return to the starting screen is not a user action, and a handoff lists each
+failed section as a requirement even without comments. `client-ux` version 16
+runs in six sections.
+
 The advisory `ux` grader asks a model through OpenRouter (`BERRY_UX_MODEL`,
 default `anthropic/claude-opus-5.5`) to review each step's screen and then the
 whole flow, with every screen in order, for visual defects, unnecessary
@@ -1220,8 +1234,11 @@ npm run eval -- dashboard ~/berry-ux
 The dashboard serves a loopback page (default port 4848) over a directory of
 runs: each trial's steps with screens, durations, platform errors and findings,
 the same step in the scenario's previous trial, and a running desktop trial's
-steps as they complete. Reviewers comment on any step, accept a finding as a
-task or reject it. Dragging on a step's screen marks one or more areas for the
+steps as they complete. The model review of a finished trial that recorded
+steps starts as soon as the trial ends (two at a time); a failed review waits
+for **Review again**. Its findings are suggestions: none is accepted until a
+reviewer accepts it as a task or rejects it, and either decision can be undone.
+Reviewers comment on any step. Dragging on a step's screen marks one or more areas for the
 next comment; the page keeps that screen with the numbered areas drawn on it as
 `<runs>/marks/<comment id>.png`, and reports name the areas and that image.
 Comments are appended to `<runs>/comments.jsonl` and belong to the run and step
@@ -1238,10 +1255,14 @@ started from main) and its own session there, which every handoff of that
 scenario resumes (`claude --resume <id>` opens it). Different scenarios work in
 parallel; one scenario takes its handoffs in order. **Send this run** hands off
 one trial, **Send all** the newest finished trial of every scenario, one handoff
-per scenario. A trial without a current model review gets one first; its
-findings become the agent's open comments, and the report lists every open
-comment of those trials step by step with the screens and marked screens, under
-the same audience and design standard as the review. The session runs `claude
+per scenario. A handoff waits for a review still in progress and reviews a
+trial that has none. Its report lists the failed sections, the reviewer's open
+comments and the suggestions they accepted, step by step with the screens and
+marked screens, and copies the run's platform logs for the session to read when
+it needs them, under the same audience and design standard as the review.
+Suggestions nobody accepted stay out, except in automatic mode, which has no
+reviewer and hands them off as hypotheses. Runs started from the page and the
+reruns a report asks for log at the trace level (`BERRY_LOG=trace`). The session runs `claude
 -p --permission-mode auto` in the worktree: it rebases onto main, fixes,
 rebuilds the desktop, runs the journey again into the same runs directory,
 replies to every comment, commits and fast-forwards main, and reports a branch

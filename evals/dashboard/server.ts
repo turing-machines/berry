@@ -6,10 +6,11 @@ import {join} from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {EvidenceReader, replace} from '../evidence.ts'
 import {alive, type ProcessIdentity} from '../nightly/process.ts'
-import {readSteps, type RecordedStep} from '../steps.ts'
+import {readSections, readSteps, type RecordedStep} from '../steps.ts'
 import type {Assessment} from '../report.ts'
 import {Iterations} from './iteration.ts'
 import {Scenarios} from './scenarios.ts'
+import {Reviews} from './reviews.ts'
 
 // A local review page over a directory of evaluation runs. It shows each
 // trial's recorded steps, the graders' findings on them and the reviewers'
@@ -114,14 +115,19 @@ export class Dashboard {
     const live = await EvidenceReader.open(join(location.directory, 'evidence')).catch(() => undefined)
     return {reader: live, steps: live ? await readSteps(live).catch(() => []) : [], live: true, phase}
   }
+  // The trial's latest assessment.
+  async assessment(trial: Trial): Promise<Assessment | undefined> {
+    const assessments = await readdir(join(trial.directory, 'assessments')).catch(() => [] as string[])
+    return (await Promise.all(assessments.filter(file => file.endsWith('.json')).map(file => json<Assessment>(join(trial.directory, 'assessments', file)))))
+      .filter(item => item !== undefined).sort((a, b) => b.at.localeCompare(a.at))[0]
+  }
   async trial(run: string, id: string) {
     const trial = await this.locate(run, id)
-    const {steps, live, phase} = await this.#evidence(trial)
+    const {reader, steps, live, phase} = await this.#evidence(trial)
+    const sections = reader ? await readSections(reader).catch(() => []) : []
     const own = await EvidenceReader.open(join(trial.directory, 'evidence')).catch(() => undefined)
     const scenario = own?.index.entries.some(entry => entry.name === 'scenario') ? await own.json<{description: string}>('scenario') : undefined
-    const assessments = await readdir(join(trial.directory, 'assessments')).catch(() => [] as string[])
-    const latest = (await Promise.all(assessments.filter(file => file.endsWith('.json')).map(file => json<Assessment>(join(trial.directory, 'assessments', file)))))
-      .filter(item => item !== undefined).sort((a, b) => b.at.localeCompare(a.at))[0]
+    const latest = await this.assessment(trial)
     const previous = await this.#previous(trial, steps.map(step => step.name))
     const url = (evidence: string) => `/api/evidence?run=${encodeURIComponent(run)}&trial=${encodeURIComponent(id)}&name=${encodeURIComponent(evidence)}${live ? '&live=1' : ''}`
     // A finding seen on several steps is shown on the first and lists the rest.
@@ -132,7 +138,9 @@ export class Dashboard {
     return {run, trial: id, scenario: trial.scenario, description: scenario?.description ?? '', status: trial.status, started: trial.started, live, phase: phase ?? null,
       grades: (latest?.grades ?? []).map(grade => ({id: grade.id, version: grade.version, status: grade.status, required: grade.required, explanation: grade.explanation, metrics: grade.metrics ?? {}})),
       findings,
-      steps: steps.map(step => ({index: step.index, name: step.name, durationMs: step.durationMs, status: step.status, error: step.error ?? null,
+      sections: sections.map(section => ({index: section.index, name: section.name, status: section.status, durationMs: section.durationMs,
+        error: section.error ?? null, step: section.step ?? null, capture: section.capture ?? null, screenshot: section.screenshot ? url(section.screenshot) : null})),
+      steps: steps.map(step => ({index: step.index, name: step.name, section: step.section ?? null, durationMs: step.durationMs, status: step.status, error: step.error ?? null,
         capture: step.capture ?? null, errors: step.errors, url: step.url ?? null,
         screenshot: step.screenshot ? url(step.screenshot) : null, previous: previous.get(step.name) ?? null}))}
   }
@@ -270,9 +278,10 @@ export function openChrome(url: string): void {
 // A page polls the run list every three seconds and follows a new run itself.
 // When no page has polled for ten seconds, a new run opens the page in Chrome.
 export async function serveDashboard(root: string, port: number, options: Readonly<{open?: (url: string) => void; scanMs?: number; repository?: string
-  iterations?: ConstructorParameters<typeof Iterations>[3]; scenarios?: ConstructorParameters<typeof Scenarios>[2]}> = {}): Promise<{url: string; close(): Promise<void>}> {
+  iterations?: ConstructorParameters<typeof Iterations>[4]; scenarios?: ConstructorParameters<typeof Scenarios>[2]}> = {}): Promise<{url: string; close(): Promise<void>}> {
   const dashboard = new Dashboard(root), open = options.open ?? openChrome, repository = options.repository ?? process.cwd()
   const scenarios = new Scenarios(dashboard, repository, options.scenarios)
+  const reviews = new Reviews(dashboard, repository, options.iterations)
   let iterations: Iterations | undefined
   const known = new Set((await dashboard.runs()).map(run => run.id))
   let watched = 0
@@ -293,7 +302,8 @@ export async function serveDashboard(root: string, port: number, options: Readon
       if (request.method === 'GET' && url.pathname === '/api/runs')
         return send(200, await Promise.all((await dashboard.runs()).map(async run => ({id: run.id, started: run.started, status: run.status,
           trials: (await dashboard.trials(run)).map(trial => ({id: trial.id, scenario: trial.scenario, status: trial.status}))}))))
-      if (request.method === 'GET' && url.pathname === '/api/trial') return send(200, await dashboard.trial(query('run'), query('trial')))
+      if (request.method === 'GET' && url.pathname === '/api/trial')
+        return send(200, {...await dashboard.trial(query('run'), query('trial')), review: await reviews.state(await dashboard.locate(query('run'), query('trial')))})
       if (request.method === 'GET' && url.pathname === '/api/evidence') {
         const {mediaType, bytes} = await dashboard.evidence(query('run'), query('trial'), query('name'), query('live') === '1')
         return send(200, bytes, mediaType)
@@ -307,6 +317,11 @@ export async function serveDashboard(root: string, port: number, options: Readon
       if (request.method === 'GET' && url.pathname === '/api/scenarios') return send(200, {build: await scenarios.build(), scenarios: await scenarios.list()})
       if (request.method === 'GET' && url.pathname === '/api/launch-log') return send(200, await scenarios.log(query('run')), 'text/plain; charset=utf-8')
       if (request.method === 'POST' && url.pathname === '/api/build') return send(200, await scenarios.rebuild())
+      if (request.method === 'POST' && url.pathname === '/api/reviews') {
+        const {run, trial} = (await body(request)) as {run?: unknown; trial?: unknown}
+        await reviews.start(await dashboard.locate(String(run), String(trial)))
+        return send(200, await reviews.state(await dashboard.locate(String(run), String(trial))))
+      }
       if (request.method === 'POST' && url.pathname === '/api/scenarios') {
         if (!request.headers['content-type']?.startsWith('application/json')) return send(415, {error: 'Send JSON'})
         return send(200, await scenarios.run((await body(request) as {scenario?: unknown}).scenario))
@@ -367,7 +382,7 @@ export async function serveDashboard(root: string, port: number, options: Readon
   await new Promise<void>((resolve, reject) => {server.once('error', reject); server.listen(port, '127.0.0.1', resolve)})
   const address = server.address(), listening = typeof address === 'object' && address ? address.port : port
   const url = `http://localhost:${listening}/`
-  iterations = new Iterations(dashboard, repository, url, options.iterations)
+  iterations = new Iterations(dashboard, repository, url, reviews, options.iterations)
   let scanning = false
   const scan = setInterval(async () => {
     if (scanning) return
@@ -376,6 +391,7 @@ export async function serveDashboard(root: string, port: number, options: Readon
       const added = (await dashboard.runs()).filter(run => !known.has(run.id))
       for (const run of added) known.add(run.id)
       if (added.length && Date.now() - watched > 10000) {watched = Date.now(); open(url)}
+      await reviews.tick()
       await iterations.tick()
     } catch (error) {console.log(JSON.stringify({dashboard: url, scan: error instanceof Error ? error.message : String(error)}))}
     finally {scanning = false}

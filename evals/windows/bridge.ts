@@ -33,5 +33,6 @@ try {
   const journey = await import(pathToFileURL(join(config.source, module)).href)
   if (command.connection) await session.connectRemote(command.connection)
   await journey.default(session, command.input)
+  session.throwIfFailed()
 } catch (error) {failure = error; process.exitCode = 1}
 finally {clearInterval(cancellation); await session.finish(failure)}

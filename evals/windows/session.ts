@@ -108,10 +108,13 @@ export class DesktopSession {
       const screenshot = await desktopScreenshot(page, this.signal, this.deadline,
         error => this.#diagnose({type: 'screenshot-retry', at: Date.now(), error: this.#redactor.error(error)}))
       return {screenshot, aria: await page.ariaSnapshot({mode: 'ai', timeout: 5000}), url: page.url(), viewport: page.viewportSize()}
-    }, () => this.#diagnostics)
+    }, () => this.#diagnostics, this.signal)
   }
-  // One user-visible action of a journey, recorded for review. See evals/steps.ts.
+  // One user-visible action of a journey, recorded for review, and independent
+  // parts of a journey. See evals/steps.ts.
   step<T>(name: string, action: () => Promise<T>): Promise<T> {return this.#steps.run(name, action)}
+  sections(start: () => Promise<void>) {return this.#steps.sections(start)}
+  throwIfFailed() {this.#steps.throwIfFailed()}
   cancel() {this.#cancellation.abort(new Error('Desktop evaluation interrupted'))}
   // Both artifacts were pinned by prepareDesktop. A release-pair trial deploys
   // them to one isolated installation path; cached artifacts stay immutable.

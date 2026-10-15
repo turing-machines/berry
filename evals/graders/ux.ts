@@ -1,7 +1,7 @@
 import OpenAI from 'openai'
 import type {Grade, Grader} from '../scenario.ts'
 import type {EvidenceReader} from '../evidence.ts'
-import {readSteps, type RecordedStep} from '../steps.ts'
+import {readSections, readSteps, type RecordedSection, type RecordedStep} from '../steps.ts'
 import {consumerAudience, designStandard} from '../audience.ts'
 
 // A model reviews a recorded journey for the product's mainstream audience:
@@ -9,7 +9,7 @@ import {consumerAudience, designStandard} from '../audience.ts'
 // person to accept or reject; they never decide the trial. The prompts below,
 // the model and the token use are retained with each assessment through this
 // source. The review reaches the model through OpenRouter's OpenAI-compatible API.
-export const uxVersion = '3'
+export const uxVersion = '4'
 type Request = (body: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming, signal: AbortSignal) => Promise<OpenAI.Chat.Completions.ChatCompletion>
 
 const categories = {
@@ -70,6 +70,24 @@ const groupFormat: OpenAI.ResponseFormatJSONSchema = {type: 'json_schema', json_
     properties: {ids: {type: 'array', items: {type: 'integer'}}, summary: {type: 'string'}}}}}},
 }}
 
+// Steps in order under their journey sections. Between sections the evaluation
+// returns the application to its starting screen; a reviewer must not take that
+// for a user action.
+const sectioned = 'The journey has independent sections. Before each section but the first, the evaluation returns the application to its starting screen; that change is not a user action, so do not report it. A failed step ends only its own section.'
+const outline = (steps: readonly RecordedStep[], sections: readonly RecordedSection[], line: (step: RecordedStep) => string) => {
+  const lines: string[] = []
+  let current: string | undefined
+  for (const step of steps) {
+    if (step.section !== undefined && step.section !== current) {
+      const section = sections.find(item => item.name === step.section)
+      lines.push(`Section ${section?.index ?? '?'}. ${step.section}${section ? ` (${section.status})` : ''}:`)
+    }
+    current = step.section
+    lines.push((current !== undefined ? '  ' : '') + line(step))
+  }
+  return lines.join('\n')
+}
+
 const clip = (text: string, limit: number) => text.length > limit ? text.slice(0, limit) + '\n[truncated]' : text
 const image = async (evidence: EvidenceReader, name: string): Promise<OpenAI.Chat.Completions.ChatCompletionContentPartImage> =>
   ({type: 'image_url', image_url: {url: 'data:image/png;base64,' + Buffer.from(await evidence.bytes(name)).toString('base64')}})
@@ -86,8 +104,9 @@ export function uxGrader(options: Readonly<{model?: string; request?: Request}> 
       const request = options.request ?? (key ? (body, signal) => new OpenAI({apiKey: key, baseURL: 'https://openrouter.ai/api/v1',
         organization: null, project: null, timeout: 300000, logLevel: 'off'}).chat.completions.create(body, {signal}) : undefined)
       if (!request) return {status: 'inconclusive', explanation: 'The model judge needs OPENROUTER_API_KEY. Regrade this trial with `npm run eval -- assess <trial-directory>`.', evidence: records}
-      const {description} = await evidence.json<{description: string}>('scenario')
-      const outline = steps.map(step => `${step.index}. ${step.name} (${(step.durationMs / 1000).toFixed(1)} s)`).join('\n')
+      const {description} = await evidence.json<{description: string}>('scenario'), sections = await readSections(evidence)
+      const journey = [`Scenario: ${description}`, ...(sections.length ? [sectioned] : [])].join('\n\n')
+      const overview = outline(steps, sections, step => `${step.index}. ${step.name} (${(step.durationMs / 1000).toFixed(1)} s)`)
       const usage = {input: 0, output: 0}
       const ask = async (messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[], format: OpenAI.ResponseFormatJSONSchema, limit: number, signal: AbortSignal) => {
         const completion = await request({model, max_tokens: limit, response_format: format, messages}, signal)
@@ -99,13 +118,13 @@ export function uxGrader(options: Readonly<{model?: string; request?: Request}> 
       type Report = {category: keyof typeof categories; summary: string; steps: readonly RecordedStep[]}
       const review = async (step: RecordedStep, previous: RecordedStep | undefined, signal: AbortSignal): Promise<Report[]> => {
         const content: OpenAI.Chat.Completions.ChatCompletionContentPart[] = [{type: 'text', text: [
-          `Scenario: ${description}`, `Journey steps:\n${outline}`, `This step: ${step.index}. ${step.name}`,
+          journey, `Journey steps:\n${overview}`, `This step: ${step.index}. ${step.name}${step.section !== undefined ? ` (section ${step.section})` : ''}`,
           `Status: ${step.status}${step.error ? ` (${clip(step.error, 1000)})` : ''}`,
           `Duration until the expected result: ${step.durationMs} ms`,
           `Platform errors during the step: ${clip(JSON.stringify(step.errors), 4000)}`,
           `Accessibility tree of the screen:\n${step.aria ? clip(Buffer.from(await evidence.bytes(step.aria)).toString(), 15000) : step.capture ?? 'unavailable'}`,
         ].join('\n\n')}]
-        if (previous?.screenshot) content.push({type: 'text', text: 'Screen before this step:'}, await image(evidence, previous.screenshot))
+        if (previous?.screenshot && previous.section === step.section) content.push({type: 'text', text: 'Screen before this step:'}, await image(evidence, previous.screenshot))
         if (step.screenshot) content.push({type: 'text', text: 'Screen after this step:'}, await image(evidence, step.screenshot))
         const reported = (await ask([{role: 'system', content: system}, {role: 'user', content}], format, 2048, signal))?.findings
         if (!Array.isArray(reported)) throw new Error(`The model returned no findings for step ${step.index}`)
@@ -127,8 +146,8 @@ export function uxGrader(options: Readonly<{model?: string; request?: Request}> 
       }))
       // The flow review sees every screen in order; a request takes at most 90 images.
       const shown = steps.filter(step => step.screenshot), every = Math.ceil(shown.length / 90)
-      const flow: OpenAI.Chat.Completions.ChatCompletionContentPart[] = [{type: 'text', text: [`Scenario: ${description}`,
-        `Journey steps:\n${steps.map(step => `${step.index}. ${step.name} (${(step.durationMs / 1000).toFixed(1)} s, ${step.status}${step.errors.length ? `, ${step.errors.length} platform errors` : ''})`).join('\n')}`].join('\n\n')}]
+      const flow: OpenAI.Chat.Completions.ChatCompletionContentPart[] = [{type: 'text', text: [journey,
+        `Journey steps:\n${outline(steps, sections, step => `${step.index}. ${step.name} (${(step.durationMs / 1000).toFixed(1)} s, ${step.status}${step.errors.length ? `, ${step.errors.length} platform errors` : ''})`)}`].join('\n\n')}]
       for (const step of shown.filter((_, index) => index % every === 0)) flow.push({type: 'text', text: `Screen after step ${step.index}. ${step.name}:`}, await image(evidence, step.screenshot!))
       const flowed = (await ask([{role: 'system', content: flowSystem}, {role: 'user', content: flow}], flowFormat, 8000, signal))?.findings
       if (!Array.isArray(flowed)) throw new Error('The model returned no findings for the flow')

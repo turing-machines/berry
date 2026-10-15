@@ -1,7 +1,5 @@
-import {execFile} from 'node:child_process'
 import {appendFile, mkdir, readFile, readdir, stat} from 'node:fs/promises'
 import {join} from 'node:path'
-import {promisify} from 'node:util'
 import {alive, identity, type ProcessIdentity} from '../nightly/process.ts'
 import {environment, startProcess, type Start} from './processes.ts'
 import type {Dashboard} from './server.ts'
@@ -10,16 +8,21 @@ import type {Dashboard} from './server.ts'
 // repository's controlled suites. A run starts like `npm run eval -- suite`,
 // against the main checkout's desktop distribution, into the runs directory.
 // Different scenarios run in parallel; one scenario runs once at a time. A run
-// takes its harness from the main checkout, so a distribution built before the
-// latest application commit is reported as outdated and can be rebuilt there
-// (`npm run desktop:build`); runs and a rebuild never overlap. Launches and
-// builds are appended to `<root>/launches/launches.jsonl`.
+// takes its harness from the main checkout, so a distribution built before one
+// of its source files last changed is reported as outdated and can be rebuilt
+// there (`npm run desktop:build`); runs and a rebuild never overlap. A run logs
+// at the trace level, so its platform logs hold everything a review may need.
+// Launches and builds are appended to `<root>/launches/launches.jsonl`.
 
 export type Scenario = Readonly<{scenario: string; name: string; suite: string; desktop: boolean; steps: boolean}>
 type Launch = Readonly<{run: string; scenario: string; at: string; process?: ProcessIdentity}>
 const building = '(desktop build)'
-// Sources packaged into the desktop distribution.
-const packaged = ['clients', 'server', 'machine', 'components', 'composition', 'adapters', 'bundles', 'assemblies', 'native', 'utils', 'package.json', 'package-lock.json']
+// Files the desktop distribution is built from, without dependencies and build
+// outputs. The build takes the working tree, so a commit of content it already
+// had changes no file and does not make it outdated.
+const sources = ['clients', 'server', 'machine', 'components', 'composition', 'adapters', 'bundles', 'assemblies', 'native', 'utils',
+  'examples/machines', 'distribution.yaml', 'package.json', 'package-lock.json']
+const outputs = new Set(['node_modules', 'release', 'generated', 'dist', 'runtime', '.build-cache'])
 type LaunchState = Readonly<{run: string; at: string; state: 'starting' | 'running' | 'failed' | 'finished'; status?: string}>
 
 const distribution = 'clients/desktop/release/win-unpacked'
@@ -31,6 +34,7 @@ export class Scenarios {
   readonly #start: Start
   readonly #identify: (pid: number) => Promise<ProcessIdentity | undefined>
   readonly #alive: (process: ProcessIdentity) => Promise<boolean>
+  #changed: {at: number; since: string; value: Promise<{count: number; newest: {path: string; at: string} | null}>} | undefined
   constructor(dashboard: Dashboard, repository: string, options: Readonly<{start?: Start; identify?: (pid: number) => Promise<ProcessIdentity | undefined>
     alive?: (process: ProcessIdentity) => Promise<boolean>}> = {}) {
     this.#dashboard = dashboard; this.#repository = repository; this.#start = options.start ?? startProcess
@@ -72,13 +76,33 @@ export class Scenarios {
   async #built(): Promise<string | null> {
     return stat(join(this.#repository, distribution, 'resources', 'app.asar')).then(info => info.mtime.toISOString(), () => null)
   }
-  // The main checkout's desktop distribution: when it was built, whether an
-  // application commit is newer, and the latest rebuild.
+  // Source files changed after `since`, and the newest; the page asks every
+  // few seconds, so one walk serves ten seconds.
+  #sourcesChanged(since: string) {
+    if (this.#changed?.since === since && Date.now() - this.#changed.at < 10000) return this.#changed.value
+    const value = (async () => {
+      const after = Date.parse(since)
+      let count = 0, newest: {path: string; at: string} | null = null
+      const visit = async (path: string): Promise<void> => {
+        const info = await stat(join(this.#repository, path)).catch(() => undefined)
+        if (info?.isDirectory()) {for (const entry of await readdir(join(this.#repository, path))) if (!outputs.has(entry)) await visit(`${path}/${entry}`)}
+        else if (info && info.mtimeMs > after && !path.endsWith('.test.ts')) {
+          count++
+          if (!newest || info.mtime.toISOString() > newest.at) newest = {path, at: info.mtime.toISOString()}
+        }
+      }
+      for (const path of sources) await visit(path)
+      return {count, newest}
+    })()
+    this.#changed = {at: Date.now(), since, value}
+    return value
+  }
+  // The main checkout's desktop distribution: when it was built, the source
+  // files changed since, and the latest rebuild.
   async build() {
     const at = await this.#built(), latest = (await this.#launches()).filter(launch => launch.scenario === building).at(-1)
-    const committed = await promisify(execFile)('git', ['-C', this.#repository, 'log', '-1', '--format=%cI', '--', ...packaged], {timeout: 30000})
-      .then(({stdout}) => stdout.trim() ? new Date(stdout.trim()).toISOString() : null, () => null)
-    return {at, outdated: !!at && !!committed && committed > at, committed, rebuild: latest ? await this.#state(latest) : null}
+    const changed = at ? await this.#sourcesChanged(at) : {count: 0, newest: null}
+    return {at, outdated: changed.count > 0, changed, rebuild: latest ? await this.#state(latest) : null}
   }
   async #busy(): Promise<string | undefined> {
     for (const launch of await this.#launches()) if (['starting', 'running'].includes((await this.#state(launch)).state))
@@ -90,12 +114,12 @@ export class Scenarios {
     if (busy) throw new Error(`${busy}; rebuild when it ends`)
     return this.#launch(building, 'desktop-build', () => ['scripts/desktop-build.ts', 'win32', 'x64'])
   }
-  async #launch(scenario: string, name: string, args: (run: string) => readonly string[]): Promise<{run: string}> {
+  async #launch(scenario: string, name: string, args: (run: string) => readonly string[], variables: NodeJS.ProcessEnv = {}): Promise<{run: string}> {
     const at = new Date(), local = new Date(at.getTime() - at.getTimezoneOffset() * 60000)
     const run = `${local.toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-')}-${name}`, directory = join(this.#dashboard.root, 'launches')
     await mkdir(directory, {recursive: true})
     const pid = this.#start(process.execPath, args(run),
-      {cwd: this.#repository, output: join(directory, `${run}.log`), log: join(directory, `${run}.err`), environment: environment()})
+      {cwd: this.#repository, output: join(directory, `${run}.log`), log: join(directory, `${run}.err`), environment: {...environment(), ...variables}})
     const owner = await this.#identify(pid)
     await appendFile(join(directory, 'launches.jsonl'), JSON.stringify({run, scenario, at: at.toISOString(), ...(owner ? {process: owner} : {})}) + '\n', {mode: 0o600})
     return {run}
@@ -122,6 +146,6 @@ export class Scenarios {
     const rebuild = (await this.#launches()).filter(launch => launch.scenario === building).at(-1)
     if (rebuild && (await this.#state(rebuild)).state === 'running') throw new Error('The desktop is being rebuilt; run when it ends')
     return this.#launch(entry.scenario, entry.name, run => ['--env-file-if-exists=.env', 'scripts/eval.ts', 'suite', entry.suite, '--cases', entry.scenario,
-      ...(entry.desktop ? ['--desktop', distribution] : []), '--output', join(this.#dashboard.root, run)])
+      ...(entry.desktop ? ['--desktop', distribution] : []), '--output', join(this.#dashboard.root, run)], {BERRY_LOG: 'trace'})
   }
 }

@@ -5,21 +5,23 @@ import {dirname, join} from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {promisify} from 'node:util'
 import {EvidenceReader, writeJson} from '../evidence.ts'
-import {readSteps} from '../steps.ts'
+import {readSections, readSteps} from '../steps.ts'
 import {alive, identity, type ProcessIdentity} from '../nightly/process.ts'
 import {environment, signalTree, startProcess, type Start} from './processes.ts'
 import type {Dashboard, Trial} from './server.ts'
 import {consumerAudience, designStandard} from '../audience.ts'
-import {uxVersion} from '../graders/ux.ts'
+import type {Reviews} from './reviews.ts'
 
 // Reviewed trials are handed to Claude Code, one scenario at a time per
 // scenario. Each scenario has its own worktree (branch `review/<scenario>`,
 // started from main) and its own session there, which every handoff of that
 // scenario resumes, so it keeps the context of earlier fixes; different
-// scenarios work in parallel. A handoff covers trials of one scenario: trials
-// without a current model review get one first, its findings become open
-// comments of the agent, and one report lists every open comment of those
-// trials step by step with the screens. The session brings its worktree up to
+// scenarios work in parallel. A handoff covers trials of one scenario: it waits
+// for each trial's model review (evals/dashboard/reviews.ts), and one report
+// lists the failed sections and the open comments of those trials step by step
+// with the screens. Model findings are suggestions: only those the reviewer
+// accepted go into a report; automatic mode, where no reviewer decides, hands
+// off the undecided ones as hypotheses. The session brings its worktree up to
 // date with main, fixes, rebuilds, runs the journey again into the same runs
 // directory, replies to each comment and fast-forwards main with its commit.
 // A reviewer can pause, resume or stop a handoff; automatic mode hands off each
@@ -69,10 +71,11 @@ export class Iterations {
   readonly #dashboard: Dashboard
   readonly #repository: string
   readonly #url: string
+  readonly #reviews: Reviews
   readonly #with: Collaborators
   #writes: Promise<unknown> = Promise.resolve()
-  constructor(dashboard: Dashboard, repository: string, url: string, options: Partial<Collaborators> = {}) {
-    this.#dashboard = dashboard; this.#repository = repository; this.#url = url
+  constructor(dashboard: Dashboard, repository: string, url: string, reviews: Reviews, options: Partial<Collaborators> = {}) {
+    this.#dashboard = dashboard; this.#repository = repository; this.#url = url; this.#reviews = reviews
     this.#with = {start: startProcess, identify: pid => identity(pid).catch(() => undefined), alive, signal: signalTree,
       sessions: openSessions, worktree: worktreeOf(repository), ...options}
   }
@@ -139,16 +142,8 @@ export class Iterations {
       const handoff: Handoff = {id: randomUUID(), at: new Date().toISOString(), mode, scenario, status: 'assessing',
         trials: own.map(trial => ({run: trial.run, trial: trial.id, scenario}))}
       await mkdir(this.#directory(handoff), {recursive: true})
-      // Trials without a review by the current model review get one before the report.
       const assessing: ProcessIdentity[] = []
-      for (const trial of own) {
-        const judge = (await this.#dashboard.trial(trial.run, trial.id)).grades.find(grade => grade.id === 'ux')
-        if (judge?.metrics.steps && judge.version === uxVersion) continue
-        const name = `assess-${trial.run}-${trial.id}`
-        const process = await this.#with.identify(this.#with.start(globalThis.process.execPath, ['--env-file-if-exists=.env', 'scripts/eval.ts', 'assess', trial.directory],
-          {cwd: this.#repository, output: join(this.#directory(handoff), name + '.json'), log: join(this.#directory(handoff), name + '.log'), environment: environment()}))
-        if (process) assessing.push(process)
-      }
+      for (const trial of own) {const process = await this.#reviews.ensure(trial); if (process) assessing.push(process)}
       // The periodic tick alone moves a handoff on, so two callers never prepare
       // or start one handoff twice.
       await this.#record({...handoff, assessing})
@@ -200,18 +195,19 @@ export class Iterations {
     for (const selected of handoff.trials) {
       const view = await this.#dashboard.trial(selected.run, selected.trial), judge = view.grades.find(grade => grade.id === 'ux')
       if (!judge?.metrics.steps) notes.push(`The model review of ${scenarioName(selected.scenario)} (${selected.run}) did not complete: ${judge?.explanation ?? 'no review'}`)
-      // A finding the reviewer has seen on this run keeps its decision; a new one becomes an open comment.
+      if (handoff.mode !== 'auto') continue
+      // Without a reviewer, an undecided finding becomes an open comment of the agent.
       for (const finding of view.findings) {
         if (!finding.step) continue
         const text = finding.also.length ? `${finding.summary} Also seen on steps ${finding.also.join(', ')}.` : finding.summary
         if (!comments.some(comment => comment.origin === 'model' && comment.run === selected.run && comment.trial === selected.trial
-          && comment.step === finding.step && comment.text === text))
+          && comment.step === finding.step && comment.text.startsWith(finding.summary)))
           await this.#dashboard.comment({author: 'agent', origin: 'model', scenario: selected.scenario, step: finding.step, run: selected.run, trial: selected.trial, text})
       }
     }
     const report = await this.#report(handoff, notes)
     if (!report) {
-      const entry = {id: handoff.id, status: 'empty' as const, summary: ['No open comments in the selected scenarios.', ...notes].join(' ')}
+      const entry = {id: handoff.id, status: 'empty' as const, summary: ['No open comments or failed sections in the selected scenarios.', ...notes].join(' ')}
       await this.#record(entry)
       return {...handoff, ...entry}
     }
@@ -221,9 +217,16 @@ export class Iterations {
   }
   async #report(handoff: Handoff, notes: readonly string[]): Promise<string | undefined> {
     // Comments belong to the run they were written on; a later run starts without them.
+    // A finding the reviewer did not accept is a suggestion, not a comment of the report.
+    // A failed journey section is a requirement of its run as well.
     const open = (await this.#dashboard.comments()).filter(comment => comment.status === 'open'
-      && handoff.trials.some(item => item.run === comment.run && item.trial === comment.trial))
-    if (!open.length) return undefined
+      && handoff.trials.some(item => item.run === comment.run && item.trial === comment.trial)
+      && (handoff.mode === 'auto' || comment.origin !== 'model' || comment.author === 'user'))
+    const trials = await Promise.all(handoff.trials.map(async selected => {
+      const trial = await this.#dashboard.locate(selected.run, selected.trial), reader = await EvidenceReader.open(join(trial.directory, 'evidence'))
+      return {selected, trial, reader, failed: (await readSections(reader)).filter(section => section.status === 'failed')}
+    }))
+    if (!open.length && !trials.some(item => item.failed.length)) return undefined
     const directory = this.#directory(handoff)
     const marks = new Set(await readdir(join(this.#dashboard.root, 'marks')).catch(() => [] as string[]))
     const percent = (value: number) => `${Math.round(value * 1000) / 10}%`
@@ -253,28 +256,49 @@ export class Iterations {
         suites.set('evals/suites/' + file, [...suites.get('evals/suites/' + file) ?? [], scenario])
     }
     for (const {scenario} of handoff.trials) if (![...suites.values()].flat().includes(scenario)) unlisted.push(scenario)
-    const reruns = [...suites].map(([suite, scenarios]) => `   \`npm run eval -- suite ${suite} --cases ${scenarios.join(',')} --desktop clients/desktop/release/win-unpacked --output ${this.#dashboard.root}/$(date +%Y%m%d-%H%M)-${scenarioName(handoff.scenario)}\``)
-    const sections: string[] = []
-    for (const selected of handoff.trials) {
-      const trial = await this.#dashboard.locate(selected.run, selected.trial)
-      const reader = await EvidenceReader.open(join(trial.directory, 'evidence')), steps = await readSteps(reader)
+    const reruns = [...suites].map(([suite, scenarios]) => `   \`BERRY_LOG=trace npm run eval -- suite ${suite} --cases ${scenarios.join(',')} --desktop clients/desktop/release/win-unpacked --output ${this.#dashboard.root}/$(date +%Y%m%d-%H%M)-${scenarioName(handoff.scenario)}\``)
+    const blocks: string[] = []
+    for (const {selected, trial, reader, failed} of trials) {
+      const steps = await readSteps(reader)
       const {description} = reader.index.entries.some(entry => entry.name === 'scenario') ? await reader.json<{description: string}>('scenario') : {description: ''}
       const own = open.filter(comment => comment.run === selected.run && comment.trial === selected.trial)
-      if (!own.length) continue
+      if (!own.length && !failed.length) continue
+      const save = async (evidence: string | undefined, name: string) => {
+        if (!evidence) return 'none'
+        const path = join(directory, `${scenarioName(selected.scenario)}-${name}.png`)
+        await writeFile(path, await reader.bytes(evidence))
+        return path
+      }
       const parts = [`# ${scenarioName(selected.scenario)}`, '', `Run ${selected.run}, trial ${selected.trial}. Scenario: ${description}`]
+      if (failed.length) parts.push('', '## Failed sections', '',
+        'Each journey section starts from the application\'s starting screen, and a failure ends only its own section. A failed section is a requirement: find whether the product or the journey is wrong, fix the cause, and make the section pass.',
+        ...await Promise.all(failed.map(async section => {
+          const step = steps.find(item => item.index === section.step)
+          return ['', `- Section ${section.index}. ${section.name} failed ${step ? `at step ${step.index}. ${step.name}` : 'outside its steps'}.`,
+            `  - Screen at the failure: ${await save(step ? step.screenshot : section.screenshot, step ? `step-${String(step.index).padStart(3, '0')}` : `section-${String(section.index).padStart(2, '0')}`)}`,
+            '  - Error:', '', '```', section.error!.slice(0, 4000), '```'].join('\n')
+        })))
+      // The platform's own logs of the run, as files the session reads when it needs them.
+      const logs = reader.index.entries.filter(entry => /(?:^|\/)logs\/[^/]+\.jsonl(?:\.\d)?$/.test(entry.name))
+      if (logs.length) {
+        const level = (JSON.parse(await readFile(join(trial.directory, 'manifest.json'), 'utf8').catch(() => '{}')) as {logLevel?: string}).logLevel ?? 'unknown'
+        const files: string[] = []
+        for (const entry of logs) {
+          const path = join(directory, `${scenarioName(selected.scenario)}-logs`, entry.name.replaceAll('/', '-'))
+          await mkdir(dirname(path), {recursive: true})
+          await writeFile(path, await reader.bytes(entry.name))
+          files.push(`- ${path} (${entry.bytes} bytes)`)
+        }
+        parts.push('', '## Platform logs', '', `JSON lines of this run at log level ${level}: the desktop shell (desktop), the machine runtime (runtime), the evaluation's view of the desktop (observer) and the trial worker (worker). Read them when a failed section, an error or a slow step needs the platform's side of it.`, '', ...files)
+      }
       for (const step of steps) {
         const comments = own.filter(comment => comment.step === step.name)
         if (!comments.length) continue
-        let screen = 'none'
-        if (step.screenshot) {
-          screen = join(directory, `${scenarioName(selected.scenario)}-step-${String(step.index).padStart(3, '0')}.png`)
-          await writeFile(screen, await reader.bytes(step.screenshot))
-        }
-        parts.push('', `## Step ${step.index}. ${step.name}`, '', `Screen after the step: ${screen}`,
+        parts.push('', `## Step ${step.index}. ${step.name}`, '', `Screen after the step: ${await save(step.screenshot, `step-${String(step.index).padStart(3, '0')}`)}`,
           `Duration until the expected result: ${step.durationMs} ms; status ${step.status}${step.error ? ` (${step.error})` : ''}`,
           `Platform errors: ${step.errors.length ? JSON.stringify(step.errors) : 'none'}`, '', ...listed(comments))
       }
-      sections.push(parts.join('\n'))
+      blocks.push(parts.join('\n'))
     }
     const report = join(directory, 'report.md')
     await writeFile(report, [`# UX review: ${handoff.trials.map(item => scenarioName(item.scenario)).join(', ')}`, '',
@@ -285,14 +309,14 @@ export class Iterations {
       '## What to do', '',
       `This checkout is the worktree of ${scenarioName(handoff.scenario)} on branch \`${branch(handoff.scenario)}\`. Work only here; the main checkout at ${this.#repository} is touched only by the final merge.`, '',
       '1. Bring the worktree up to date: commit anything an earlier handoff left uncommitted, then `git rebase main`, resolving conflicts so both sides keep their intent.',
-      '2. Read every item below and look at its step\'s screen. For a comment with marked areas, look at its marked screen: the red boxes show exactly what it is about. Fix the product following AGENTS.md and the governing subsystem documents.',
+      '2. Read every failed section and every item below, and look at its screen. For a comment with marked areas, look at its marked screen: the red boxes show exactly what it is about. Fix the product following AGENTS.md and the governing subsystem documents.',
       '3. Run the affected tests, then rebuild the desktop distribution: `npm run desktop:build -- win32 x64`.',
       '4. Run the journeys again so the reviewer sees the new screens:', ...reruns,
       ...unlisted.map(scenario => `   No controlled suite lists ${scenario}; say that this journey could not be run again.`),
       `5. Reply to every item with what changed, or why nothing changed: \`curl -s -X POST ${this.#url}api/comments -H 'content-type: application/json' -d '{"ref": "<comment id>", "author": "agent", "text": "<reply>"}'\`. Do not resolve items; the reviewer resolves them on the new runs.`,
       `6. When the checks, the build and the rerun pass, commit on this branch with a sentence-case message and no co-author line, run \`git rebase main\` again (rerun the affected checks if main changed), and fast-forward main: \`git -C ${this.#repository} merge --ff-only ${branch(handoff.scenario)}\`. If git refuses, for example because the main checkout has uncommitted changes in the same files, do not force anything: say that the branch waits to be merged.`,
       '7. End with a short summary of what changed, whether main has it, and what remains.',
-      ...(notes.length ? ['', ...notes] : []), '', ...sections, ''].join('\n'))
+      ...(notes.length ? ['', ...notes] : []), '', ...blocks, ''].join('\n'))
     return report
   }
   // Different scenarios work in parallel; one scenario takes its handoffs in order.

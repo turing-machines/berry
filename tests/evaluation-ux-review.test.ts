@@ -1,13 +1,13 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {request} from 'node:http'
-import {mkdir, mkdtemp, readFile, readdir, rm, writeFile} from 'node:fs/promises'
+import {mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {randomUUID} from 'node:crypto'
 import {join} from 'node:path'
 import type OpenAI from 'openai'
 import {Evidence, EvidenceReader, replace} from '../evals/evidence.ts'
-import {Steps, readSteps} from '../evals/steps.ts'
+import {Steps, readSections, readSteps} from '../evals/steps.ts'
 import {uxGrader, uxVersion} from '../evals/graders/ux.ts'
 import {serveDashboard} from '../evals/dashboard/server.ts'
 
@@ -39,6 +39,66 @@ test('a journey step records its screen, duration and platform errors, and keeps
     assert.equal(recorded[2]!.capture, 'The window is hidden')
     // A failed observation stays in the step record; it is not a gap of the trial.
     assert.deepEqual(reader.index.gaps, [])
+  } finally {await rm(directory, {recursive: true, force: true})}
+})
+
+test('a journey section contains its failure, starts from the starting screen and fails the journey when it ends', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-sections-'))
+  try {
+    const evidence = new Evidence(join(directory, 'evidence'), 1_000_000), cancellation = new AbortController()
+    const steps = new Steps(evidence, view, () => [], cancellation.signal), starts: number[] = []
+    let ran = 0
+    const section = steps.sections(async () => {starts.push(ran); if (starts.length === 3) throw new Error('The home button is missing')})
+    assert.equal(await section('Ask', () => steps.run('Open home', async () => {ran++})), true)
+    assert.equal(await section('Install', async () => {
+      await steps.run('Choose a file', async () => {ran++})
+      await steps.run('Install', async () => {throw new Error('Install is disabled')})
+      await steps.run('Never reached', async () => {})
+    }), false)
+    assert.equal(await section('Read', async () => {await steps.run('Open history', async () => {ran++}); assert.fail('Rows are not virtualized')}), false)
+    assert.equal(await section('Draw', async () => {ran++}), false, 'A section that cannot reach the starting screen does not run')
+    assert.equal(await section('Attach', () => steps.run('Attach files', async () => {ran++})), true)
+    assert.deepEqual([starts, ran], [[1, 2, 3, 3], 4], 'Every section but the first starts from the starting screen, whatever the one before it did')
+    await assert.rejects(section('Attach', async () => {}), /unique name/)
+    assert.throws(() => steps.throwIfFailed(), /3 of 5 journey sections failed: Install \(step 3: Install is disabled\); Read \(Rows are not virtualized\); Draw \(Could not return to the starting screen: The home button is missing\)/)
+    // Cancellation still ends the journey.
+    cancellation.abort()
+    await assert.rejects(section('Cancelled', async () => {throw new Error('Target closed')}), /Target closed/)
+    await evidence.seal()
+    const reader = await EvidenceReader.open(join(directory, 'evidence')), sections = await readSections(reader)
+    assert.deepEqual(sections.map(item => [item.index, item.name, item.status, item.steps, item.step ?? null]), [[1, 'Ask', 'passed', [1], null],
+      [2, 'Install', 'failed', [2, 3], 3], [3, 'Read', 'failed', [4], null], [4, 'Draw', 'failed', [], null], [5, 'Attach', 'passed', [5], null], [6, 'Cancelled', 'failed', [], null]])
+    assert.deepEqual((await readSteps(reader)).map(item => [item.name, item.section]),
+      [['Open home', 'Ask'], ['Choose a file', 'Install'], ['Install', 'Install'], ['Open history', 'Read'], ['Attach files', 'Attach']])
+    // A failure outside a step keeps the screen at that moment; a failed step already has its own.
+    assert.deepEqual(sections.map(item => item.screenshot ?? null), [null, null, 'sections/03/screenshot.png', 'sections/04/screenshot.png', null, 'sections/06/screenshot.png'])
+  } finally {await rm(directory, {recursive: true, force: true})}
+})
+
+test('the model reviewer sees the journey sections and does not take the return to the starting screen for a user action', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-ux-sections-'))
+  try {
+    const evidence = new Evidence(join(directory, 'evidence'), 1_000_000)
+    await evidence.json('scenario', {description: 'First use of the desktop client'})
+    for (const [index, name, section] of [[1, 'Open home', 'Ask'], [2, 'Open history', 'Read']] as const) {
+      await evidence.save(`desktop/steps/00${index}/screenshot.png`, screen, 'image/png')
+      await evidence.json(`desktop/steps/00${index}/step`, {...step(index, name), section})
+      await evidence.json(`desktop/sections/0${index}/section`, {index, name: section, started: 0, durationMs: 300, status: index === 1 ? 'passed' : 'failed', steps: [index], error: 'Missing', step: index})
+    }
+    await evidence.seal()
+    const bodies: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming[] = []
+    await uxGrader({request: async body => {
+      bodies.push(body)
+      return {choices: [{message: {role: 'assistant', content: JSON.stringify({findings: [], groups: []})}}], usage: {prompt_tokens: 1, completion_tokens: 1}}as unknown as OpenAI.Chat.Completions.ChatCompletion
+    }}).assess(await EvidenceReader.open(join(directory, 'evidence')), AbortSignal.timeout(5000))
+    const text = (body: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming) => JSON.stringify(body.messages[1])
+    const second = bodies.find(body => text(body).includes('This step: 2. Open history (section Read)'))!
+    for (const body of [second, bodies.find(body => body.response_format?.type === 'json_schema' && body.response_format.json_schema.name === 'flow')!]) {
+      assert.match(text(body), /returns the application to its starting screen; that change is not a user action/)
+      assert.match(text(body), /Section 1\. Ask \(passed\):\\n  1\. Open home[^\\]*\\nSection 2\. Read \(failed\):\\n  2\. Open history/)
+    }
+    assert.equal((second.messages[1]!.content as OpenAI.Chat.Completions.ChatCompletionContentPart[]).filter(part => part.type === 'image_url').length, 1,
+      'The screen before a section is not the screen before its first step')
   } finally {await rm(directory, {recursive: true, force: true})}
 })
 
@@ -146,7 +206,8 @@ test('the review page shows finished and live steps with findings, the previous 
     await progress.json('desktop/location', {directory: native})
     await writeFile(join(running, 'lifecycle.jsonl'), JSON.stringify({phase: 'running'}) + '\n')
     const session = new Evidence(join(native, 'evidence'), 1_000_000)
-    await new Steps(session, view, () => []).run('Open home', async () => {})
+    const recorder = new Steps(session, view, () => [])
+    await recorder.sections(async () => {})('Home', () => recorder.run('Open home', async () => {}))
     // A run that is still preparing its desktop has no start or trials yet.
     await mkdir(join(root, 'run-3'))
     await writeFile(join(root, 'run-3', 'experiment.json'), JSON.stringify({status: 'preparing-desktop'}))
@@ -163,6 +224,8 @@ test('the review page shows finished and live steps with findings, the previous 
       assert.deepEqual(JSON.parse((await call(dashboard.url + 'api/evidence?run=run-1&trial=001&name=scenario')).body.toString()), {description: 'First use'})
       const live = JSON.parse((await call(dashboard.url + 'api/trial?run=run-2&trial=001')).body.toString())
       assert.equal(live.live, true)
+      assert.deepEqual([live.steps[0].section, live.sections.map((item: {name: string; status: string}) => [item.name, item.status])], ['Home', [['Home', 'passed']]])
+      assert.deepEqual([old.steps[0].section, old.sections], [null, []])
       assert.equal(live.description, 'First use')
       assert.deepEqual(live.steps[0].previous, {run: 'run-1', trial: '001', screenshot: old.steps[0].screenshot})
       assert.equal(old.steps[0].previous, null)
@@ -243,15 +306,17 @@ test('each scenario works in its own worktree and session: scenarios in parallel
     at: new Date().toISOString(), status: 'pass', grades: [{id: 'ux', version: uxVersion, required: false, status: findings.length ? 'inconclusive' : 'pass', explanation: 'Reviewed',
       evidence: ['desktop/steps/001/step'], metrics: {steps: 1}, findings: findings.map(summary => ({summary, layer: 'client', confidence: 'hypothesis', evidence: ['desktop/steps/001/step']}))}]}))
   // A run becomes visible with its experiment record, so that is written last.
-  const trial = async (run: string, scenario: string, started: string, findings?: readonly string[]) => {
+  const trial = async (run: string, scenario: string, started: string, findings?: readonly string[], failed = false) => {
     const directory = join(root, run, 'trials', '001')
     await mkdir(join(directory, 'assessments'), {recursive: true})
-    await writeFile(join(directory, 'manifest.json'), JSON.stringify({scenario, started}))
+    await writeFile(join(directory, 'manifest.json'), JSON.stringify({scenario, started, logLevel: 'trace'}))
     await writeFile(join(directory, 'report.json'), JSON.stringify({status: 'pass'}))
     const evidence = new Evidence(join(directory, 'evidence'), 1_000_000)
     await evidence.json('scenario', {description: 'First use'})
     await evidence.save('desktop/steps/001/screenshot.png', screen, 'image/png')
-    await evidence.json('desktop/steps/001/step', step(1, 'Open home'))
+    await evidence.json('desktop/steps/001/step', {...step(1, 'Open home'), ...(failed ? {section: 'Home', status: 'failed', error: 'Home is missing'} : {})})
+    await evidence.text('desktop/logs/runtime.jsonl', '{"level":"trace","message":"Opened home"}\n')
+    if (failed) await evidence.json('desktop/sections/01/section', {index: 1, name: 'Home', started: 0, durationMs: 300, status: 'failed', steps: [1], error: 'Home is missing', step: 1})
     await evidence.seal()
     if (findings) await assessed(run, findings)
     await writeFile(join(root, run, 'experiment.json'), JSON.stringify({started, status: 'pass'}))
@@ -303,6 +368,10 @@ test('each scenario works in its own worktree and session: scenarios in parallel
     assert.match(report, /Boxes as fractions of that screen \(left, top, width, height\): 1\) 10%, 20%, 30%, 10%/)
     assert.match(report, /worktree of client-ux on branch `review\/client-ux`[\s\S]*git rebase main[\s\S]*--output [^\s]+\/\$\(date \+%Y%m%d-%H%M\)-client-ux[\s\S]*merge --ff-only review\/client-ux/)
     assert.deepEqual([...await readFile(report.match(/Screen after the step: (\S+)/)![1]!)], [...screen])
+    // The run's platform logs are files the session may read; reruns log at the trace level.
+    const log = report.match(/## Platform logs\n\nJSON lines of this run at log level trace[^\n]*\n\n- (\S+) \(42 bytes\)/)![1]!
+    assert.equal(await readFile(log, 'utf8'), '{"level":"trace","message":"Opened home"}\n')
+    assert.match(report, /`BERRY_LOG=trace npm run eval -- suite evals\/suites\/client\.json --cases evals\/scenarios\/client-ux\.ts /)
     await writeFile(first.output, JSON.stringify({type: 'assistant', message: {content: [{type: 'tool_use', name: 'Bash', input: {description: 'Rebuild the desktop'}}]}}) + '\n')
     assert.equal((await handoffs()).find(item => item.id === review!.id)!.activity, 'Bash: Rebuild the desktop')
 
@@ -313,12 +382,19 @@ test('each scenario works in its own worktree and session: scenarios in parallel
     assert.deepEqual([await status(review!.id), signals.at(-1)], ['working', [first.pid, 'SIGCONT']])
 
     // Another scenario works at the same time in its own worktree and session; the same scenario waits.
-    await trial('run-2', navigation, '2026-01-02T10:00:00.000Z', ['Visual defect: the tabs overlap.'])
+    // A failed journey section is a requirement even without comments.
+    await trial('run-2', navigation, '2026-01-02T10:00:00.000Z', [], true)
     const [other] = JSON.parse((await send({trials: [{run: 'run-2', trial: '001'}]})).body.toString()) as Handoff[]
     await until(async () => await status(other!.id) === 'working')
+    const failedReport = await readFile((await handoffs()).find(item => item.id === other!.id)!.report!, 'utf8')
+    assert.match(failedReport, /## Failed sections\n\nEach journey section starts[\s\S]*- Section 1\. Home failed at step 1\. Open home\.\n  - Screen at the failure: (\S+)\n  - Error:\n\n```\nHome is missing\n```/)
+    assert.deepEqual([...await readFile(failedReport.match(/Screen at the failure: (\S+)/)![1]!)], [...screen])
     assert.equal(sessionOf(other!).cwd, join(worktrees, 'client-navigation'))
     assert.notEqual((await settings()).sessions[navigation], uxSession)
-    await trial('run-3', ux, '2026-01-03T10:00:00.000Z', ['Technical detail shown: the header shows an identifier.'])
+    // A model finding is a suggestion: only the one the reviewer accepted goes to the session.
+    await trial('run-3', ux, '2026-01-03T10:00:00.000Z', ['Technical detail shown: the header shows an identifier.', 'Visual defect: the logo is blurry.'])
+    await call(dashboard.url + 'api/comments', {method: 'POST', type: json, body: {author: 'user', origin: 'model', status: 'open', scenario: ux, step: 'Open home', run: 'run-3', trial: '001',
+      text: 'Technical detail shown: the header shows an identifier.'}})
     const [next] = JSON.parse((await send({trials: [{run: 'run-3', trial: '001'}]})).body.toString()) as Handoff[]
     await until(async () => await status(next!.id) === 'queued')
     await new Promise(resolve => setTimeout(resolve, 100))
@@ -328,7 +404,8 @@ test('each scenario works in its own worktree and session: scenarios in parallel
     await until(async () => await status(next!.id) === 'working')
     assert.deepEqual(sessionOf(next!).args.slice(0, 5), ['-p', '--permission-mode', 'auto', '--resume', uxSession], 'The scenario session continues')
     const nextReport = await readFile((await handoffs()).find(item => item.id === next!.id)!.report!, 'utf8')
-    assert.match(nextReport, /\(model finding, written on run run-3\): Technical detail shown: the header shows an identifier\./)
+    assert.match(nextReport, /\(model finding the reviewer accepted, written on run run-3\): Technical detail shown: the header shows an identifier\./)
+    assert.doesNotMatch(nextReport, /the logo is blurry/, 'An undecided suggestion stays out')
     assert.doesNotMatch(nextReport, /The welcome text is too long/, 'A comment on run-1 does not move to run-3')
 
     // Stop ends the session's tree and stays the outcome.
@@ -352,7 +429,10 @@ test('each scenario works in its own worktree and session: scenarios in parallel
     assert.deepEqual([enabled.auto, enabled.remaining], [true, 3])
     await trial('run-4', navigation, new Date(Date.now() + 1000).toISOString(), ['Visual defect: the send button overlaps the field.'])
     await until(async () => (await handoffs()).some(item => item.mode === 'auto' && item.status === 'queued'))
-    assert.deepEqual((await handoffs()).find(item => item.mode === 'auto')!.trials.map(item => item.run), ['run-4'])
+    const automatic = (await handoffs()).find(item => item.mode === 'auto')!
+    assert.deepEqual(automatic.trials.map(item => item.run), ['run-4'])
+    assert.match(await readFile(automatic.report!, 'utf8'), /\(model finding, written on run run-4\): Visual defect: the send button overlaps the field\./,
+      'Without a reviewer, automatic mode hands undecided suggestions off as hypotheses')
     assert.equal((await settings()).remaining, 2)
   } finally {
     if (saved === undefined) delete process.env.ANTHROPIC_API_KEY
@@ -362,16 +442,74 @@ test('each scenario works in its own worktree and session: scenarios in parallel
   }
 })
 
+test('a finished trial gets its model review at once, and a handoff waits for it instead of starting another', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-review-auto-')), repository = await mkdtemp(join(tmpdir(), 'berry-review-repository-'))
+  const started: {args: readonly string[]; log: string; pid: number}[] = [], running = new Set<number>()
+  let pid = 700
+  const ux = 'evals/scenarios/client-ux.ts', json = 'application/json'
+  const trial = async (run: string, steps: boolean) => {
+    const directory = join(root, run, 'trials', '001')
+    await mkdir(directory, {recursive: true})
+    await writeFile(join(directory, 'manifest.json'), JSON.stringify({scenario: ux, started: '2026-01-01T10:00:00.000Z'}))
+    await writeFile(join(directory, 'report.json'), JSON.stringify({status: 'pass'}))
+    const evidence = new Evidence(join(directory, 'evidence'), 1_000_000)
+    await evidence.json('scenario', {description: 'First use'})
+    if (steps) await evidence.json('desktop/steps/001/step', step(1, 'Open home'))
+    await evidence.seal()
+    await writeFile(join(root, run, 'experiment.json'), JSON.stringify({started: '2026-01-01T10:00:00.000Z', status: 'pass'}))
+  }
+  const dashboard = await serveDashboard(root, 0, {open: () => {}, scanMs: 20, repository, iterations: {
+    start: (_command, args, options) => {started.push({args, log: options.log, pid: ++pid}); running.add(pid); return pid},
+    identify: async id => ({pid: id, boot: 'boot', start: String(id)}), alive: async process => running.has(process.pid),
+    signal: async () => {}, sessions: async () => [], worktree: async () => repository}})
+  const reviews = () => started.filter(item => item.args.includes('assess'))
+  const review = async (run: string) => (JSON.parse((await call(dashboard.url + `api/trial?run=${run}&trial=001`)).body.toString()) as {review: {state: string; error?: string}}).review
+  const until = async (done: () => Promise<boolean> | boolean) => {
+    for (let i = 0; i < 500; i++) {if (await done()) return; await new Promise(resolve => setTimeout(resolve, 20))}
+    assert.fail('The expected review state did not arrive')
+  }
+  try {
+    await trial('run-1', true); await trial('run-2', false)
+    await until(() => reviews().length === 1)
+    assert.deepEqual(reviews()[0]!.args.slice(1), ['scripts/eval.ts', 'assess', join(root, 'run-1', 'trials', '001')])
+    assert.equal((await review('run-1')).state, 'reviewing')
+    assert.equal((await review('run-2')).state, 'none', 'A trial without steps has nothing to review')
+    // A handoff waits for the review in progress.
+    await call(dashboard.url + 'api/comments', {method: 'POST', type: json, body: {author: 'user', scenario: ux, step: 'Open home', run: 'run-1', trial: '001', text: 'Too slow.'}})
+    const [handoff] = JSON.parse((await call(dashboard.url + 'api/handoffs', {method: 'POST', type: json, body: {trials: [{run: 'run-1', trial: '001'}]}})).body.toString()) as
+      {status: string; assessing: {pid: number}[]}[]
+    assert.deepEqual([handoff!.status, handoff!.assessing.map(item => item.pid), reviews().length], ['assessing', [reviews()[0]!.pid], 1])
+    // A review that ends without a result failed; it is not retried by itself.
+    await writeFile(reviews()[0]!.log, 'OpenRouter refused the request\n')
+    running.delete(reviews()[0]!.pid)
+    await until(async () => (await review('run-1')).state === 'failed')
+    assert.match((await review('run-1')).error!, /OpenRouter refused the request/)
+    await new Promise(resolve => setTimeout(resolve, 100))
+    assert.equal(reviews().length, 1)
+    // The page starts it again; a completed review is shown as reviewed.
+    assert.equal((await call(dashboard.url + 'api/reviews', {method: 'POST', type: json, body: {run: 'run-1', trial: '001'}})).status, 200)
+    assert.deepEqual([reviews().length, (await review('run-1')).state], [2, 'reviewing'])
+    await mkdir(join(root, 'run-1', 'trials', '001', 'assessments'), {recursive: true})
+    await writeFile(join(root, 'run-1', 'trials', '001', 'assessments', 'review.json'), JSON.stringify({at: new Date().toISOString(), status: 'pass', grades: [
+      {id: 'ux', version: uxVersion, required: false, status: 'pass', explanation: 'Reviewed', evidence: [], metrics: {steps: 1}, findings: []}]}))
+    running.delete(reviews()[1]!.pid)
+    assert.equal((await review('run-1')).state, 'reviewed')
+  } finally {
+    await dashboard.close()
+    for (const directory of [root, repository]) await rm(directory, {recursive: true, force: true})
+  }
+})
+
 test('the scenario manager lists every suite scenario and runs one scenario once at a time on the main desktop build', async () => {
   const root = await mkdtemp(join(tmpdir(), 'berry-review-scenarios-')), repository = await mkdtemp(join(tmpdir(), 'berry-review-repository-'))
-  const started: {command: string; args: readonly string[]; cwd: string}[] = [], running = new Set<number>()
+  const started: {command: string; args: readonly string[]; cwd: string; log: string | undefined}[] = [], running = new Set<number>()
   let pid = 500
   const dashboard = await serveDashboard(root, 0, {open: () => {}, scanMs: 1000, repository, scenarios: {
-    start: (command, args, options) => {started.push({command, args, cwd: options.cwd}); running.add(++pid); return pid},
+    start: (command, args, options) => {started.push({command, args, cwd: options.cwd, log: options.environment.BERRY_LOG}); running.add(++pid); return pid},
     identify: async id => ({pid: id, boot: 'boot', start: String(id)}), alive: async process => running.has(process.pid)}})
   const json = 'application/json'
   const catalog = async () => JSON.parse((await call(dashboard.url + 'api/scenarios')).body.toString()) as
-    {build: {at: string | null; outdated: boolean; rebuild: {run: string; state: string} | null}; scenarios: {scenario: string; name: string; suite: string; desktop: boolean; steps: boolean; launch: {run: string; state: string; status?: string} | null}[]}
+    {build: {at: string | null; outdated: boolean; changed: {count: number; newest: {path: string} | null}; rebuild: {run: string; state: string} | null}; scenarios: {scenario: string; name: string; suite: string; desktop: boolean; steps: boolean; launch: {run: string; state: string; status?: string} | null}[]}
   const run = (scenario: string) => call(dashboard.url + 'api/scenarios', {method: 'POST', type: json, body: {scenario}})
   try {
     await mkdir(join(repository, 'evals/suites'), {recursive: true}); await mkdir(join(repository, 'evals/scenarios')); await mkdir(join(repository, 'evals/journeys'))
@@ -386,11 +524,19 @@ test('the scenario manager lists every suite scenario and runs one scenario once
     assert.equal((await run('evals/scenarios/client-ux.ts')).status, 400, 'A desktop scenario needs a desktop build')
     await mkdir(join(repository, 'clients/desktop/release/win-unpacked/resources'), {recursive: true})
     await writeFile(join(repository, 'clients/desktop/release/win-unpacked/resources/app.asar'), 'package')
-    assert.ok((await catalog()).build.at)
+    // A source file changed after the build makes it outdated; dependencies, outputs and tests do not.
+    const later = new Date(Date.now() + 3600000)
+    for (const path of ['machine/core.ts', 'clients/app/node_modules/library.js', 'clients/app/dist/bundle.js', 'machine/core.test.ts']) {
+      await mkdir(join(repository, path, '..'), {recursive: true}); await writeFile(join(repository, path), ''); await utimes(join(repository, path), later, later)
+    }
+    const built = (await catalog()).build
+    assert.ok(built.at)
+    assert.deepEqual([built.outdated, built.changed.count, built.changed.newest?.path], [true, 1, 'machine/core.ts'])
     const {run: id} = JSON.parse((await run('evals/scenarios/client-ux.ts')).body.toString()) as {run: string}
     assert.match(id, /^\d{8}-\d{6}-client-ux$/)
     assert.deepEqual([started[0]!.command, started[0]!.cwd, started[0]!.args.slice(1)], [process.execPath, repository,
       ['scripts/eval.ts', 'suite', 'evals/suites/client.json', '--cases', 'evals/scenarios/client-ux.ts', '--desktop', 'clients/desktop/release/win-unpacked', '--output', join(root, id)]])
+    assert.equal(started[0]!.log, 'trace', 'A run logs everything a review may need')
     assert.equal((await catalog()).scenarios[0]!.launch!.state, 'starting')
     assert.equal((await run('evals/scenarios/client-ux.ts')).status, 400, 'One scenario runs once at a time')
     assert.equal((await run('evals/scenarios/finite.ts')).status, 200, 'Different scenarios run in parallel')
