@@ -140,7 +140,7 @@ export class Dashboard {
     // A finding seen on several steps is shown on the first and lists the rest.
     const findings = (latest?.grades ?? []).flatMap(grade => (grade.findings ?? []).map(finding => {
       const seen = steps.filter(step => finding.evidence.includes(step.record))
-      return {grader: grade.id, summary: finding.summary, step: seen[0]?.name ?? null, also: seen.slice(1).map(step => step.index)}
+      return {grader: grade.id, summary: finding.summary, step: seen[0]?.name ?? null, steps: seen.map(step => step.index), also: seen.slice(1).map(step => step.index)}
     }))
     return {run, trial: id, scenario: trial.scenario, description: scenario?.description ?? '', status: trial.status, started: trial.started, live, phase: phase ?? null,
       grades: (latest?.grades ?? []).map(grade => ({id: grade.id, version: grade.version, status: grade.status, required: grade.required, explanation: grade.explanation, metrics: grade.metrics ?? {}})),

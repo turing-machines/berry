@@ -9,7 +9,7 @@ import {consumerAudience, designStandard} from '../audience.ts'
 // person to accept or reject; they never decide the trial. The prompts below,
 // the model and the token use are retained with each assessment through this
 // source. The review reaches the model through OpenRouter's OpenAI-compatible API.
-export const uxVersion = '4'
+export const uxVersion = '5'
 type Request = (body: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming, signal: AbortSignal) => Promise<OpenAI.Chat.Completions.ChatCompletion>
 
 const categories = {
@@ -33,7 +33,7 @@ ${designStandard}
 
 ${consumerAudience}
 
-A person performed the step through the real interface; you see the screen before and after it. Report every problem this audience would meet on this screen:
+A person performed the step through the real interface; you see the screen before and after it. Judge only this step: what its screens show and how long this step itself took. A separate review of the whole flow judges what spans several steps, such as a long overall wait; do not report it here. Report every problem this audience would meet on this screen:
 ${kinds}
 
 ${sample} Return an empty list when the step would satisfy this audience.`
@@ -106,7 +106,8 @@ export function uxGrader(options: Readonly<{model?: string; request?: Request}> 
       if (!request) return {status: 'inconclusive', explanation: 'The model judge needs OPENROUTER_API_KEY. Regrade this trial with `npm run eval -- assess <trial-directory>`.', evidence: records}
       const {description} = await evidence.json<{description: string}>('scenario'), sections = await readSections(evidence)
       const journey = [`Scenario: ${description}`, ...(sections.length ? [sectioned] : [])].join('\n\n')
-      const overview = outline(steps, sections, step => `${step.index}. ${step.name} (${(step.durationMs / 1000).toFixed(1)} s)`)
+      // The steps around this one name its place in the journey; their durations belong to the flow review.
+      const overview = outline(steps, sections, step => `${step.index}. ${step.name}`)
       const usage = {input: 0, output: 0}
       const ask = async (messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[], format: OpenAI.ResponseFormatJSONSchema, limit: number, signal: AbortSignal) => {
         const completion = await request({model, max_tokens: limit, response_format: format, messages}, signal)

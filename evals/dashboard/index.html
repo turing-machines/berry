@@ -323,6 +323,7 @@ function trialView(data) {
   const totalMs = data.steps.reduce((sum, step) => sum + step.durationMs, 0)
   const errors = data.steps.reduce((sum, step) => sum + step.errors.length, 0)
   const unplaced = data.findings.filter(finding => !finding.step)
+  const across = data.findings.filter(finding => finding.step && finding.also.length && !decided(finding, finding.step, comments))
   const undecided = data.findings.filter(finding => finding.step && !decided(finding, finding.step, comments)).length
   return [
     el('h2', {}, scenarioName(scenario)),
@@ -347,6 +348,9 @@ function trialView(data) {
         Object.keys(grade.metrics).length ? el('div', {class: 'meta'}, Object.entries(grade.metrics).map(([key, value]) => `${key} ${value}`).join(' · ')) : null))))) : null,
     reviewView(data),
     trialSendView(data, comments),
+    // A problem across several steps, such as a long wait, belongs to none of their screens alone.
+    across.length ? el('div', {class: 'panel'}, el('h4', {}, 'Model suggestions across several steps · not accepted'),
+      el('ul', {class: 'list'}, across.map(finding => [el('div', {class: 'meta'}, `Steps ${finding.steps.join(', ')}`), suggestionView(data, finding)]))) : null,
     unplaced.length ? el('div', {class: 'panel'}, el('h4', {}, 'Findings without a step'),
       el('ul', {class: 'list'}, unplaced.map(finding => el('li', {class: 'item'}, finding.summary, el('div', {class: 'meta'}, finding.grader))))) : null,
     data.steps.length || data.sections.length || data.current ? journeyView(data, comments)
@@ -442,6 +446,15 @@ const undecide = comment => (!comment.replies.length || confirm('Undo this decis
   && remove(`/api/comments?id=${encodeURIComponent(comment.id)}`)
 const decided = (finding, step, comments) => comments.some(comment => comment.origin === 'model' && comment.author === 'user'
   && comment.step === step && comment.text.startsWith(finding.summary))
+
+// A suggestion and the reviewer's decision on it. One about several steps is
+// accepted with those steps named, so the session sees all of them.
+function suggestionView(data, finding) {
+  const text = finding.steps.length > 1 ? `${finding.summary} Seen on steps ${finding.steps.join(', ')}.` : finding.summary
+  const decide = status => post({scenario: data.scenario, step: finding.step, run: data.run, trial: data.trial, text, origin: 'model', status})
+  return el('li', {class: 'item'}, finding.summary,
+    el('div', {class: 'actions'}, el('button', {class: 'primary', onclick: () => decide('open')}, 'Accept as a task'), el('button', {onclick: () => decide('rejected')}, 'Reject')))
+}
 
 // The model review starts when the run finishes; its suggestions then appear on the steps.
 function reviewView(data) {
@@ -609,7 +622,7 @@ function stepView(data, step, comments) {
   const showPrevious = state.previous[step.name] && step.previous
   const image = showPrevious ? step.previous.screenshot : step.screenshot
   const shown = showPrevious ? {run: step.previous.run, trial: step.previous.trial} : {run: data.run, trial: data.trial}
-  const undecided = data.findings.filter(finding => finding.step === step.name && !decided(finding, step.name, comments))
+  const undecided = data.findings.filter(finding => finding.step === step.name && !finding.also.length && !decided(finding, step.name, comments))
   const visible = comments.filter(comment => comment.status !== 'rejected' && !(suggested(comment) && !comment.replies.length))
   const rejected = comments.filter(comment => comment.status === 'rejected' && comment.origin === 'model' && comment.author === 'user')
   const numbers = new Map(visible.map((comment, index) => [comment.id, index + 1]))
@@ -656,12 +669,7 @@ function stepView(data, step, comments) {
       step.error ? el('div', {class: 'item bad error-line'}, step.error) : null,
       step.errors.length ? [el('h4', {}, 'Platform errors'), el('ul', {class: 'list'}, step.errors.map(error => el('li', {class: 'item error-line'}, describeError(error))))] : null,
       // An accepted suggestion is shown as the reviewer's comment; a rejected one disappears.
-      undecided.length ? [el('h4', {}, 'Model suggestions · not accepted'), el('ul', {class: 'list'}, undecided.map(finding => {
-        const decide = status => post({scenario: data.scenario, step: step.name, run: data.run, trial: data.trial, text: finding.summary, origin: 'model', status})
-        return el('li', {class: 'item'}, finding.summary,
-          finding.also.length ? el('div', {class: 'meta'}, `Also on steps ${finding.also.join(', ')}`) : null,
-          el('div', {class: 'actions'}, el('button', {class: 'primary', onclick: () => decide('open')}, 'Accept as a task'), el('button', {onclick: () => decide('rejected')}, 'Reject')))
-      }))] : null,
+      undecided.length ? [el('h4', {}, 'Model suggestions · not accepted'), el('ul', {class: 'list'}, undecided.map(finding => suggestionView(data, finding)))] : null,
       rejected.length ? el('details', {class: 'meta'}, el('summary', {}, `${rejected.length} rejected suggestion${rejected.length === 1 ? '' : 's'}`),
         el('ul', {class: 'list'}, rejected.map(comment => el('li', {class: 'item'}, comment.text,
           el('div', {class: 'actions'}, el('button', {class: 'link', onclick: () => undecide(comment)}, 'Undo reject')))))) : null,

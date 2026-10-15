@@ -232,7 +232,7 @@ test('the review page shows finished and live steps with findings, the previous 
         [['run-3', 'preparing-desktop', true, undefined], ['run-2', 'running', true, 'running'], ['run-1', 'pass', false, 'pass'], ['run-0', 'interrupted', false, undefined]])
       const old = JSON.parse((await call(dashboard.url + 'api/trial?run=run-1&trial=001')).body.toString())
       assert.equal(old.live, false)
-      assert.deepEqual(old.findings, [{grader: 'ux', summary: 'Visual defect: The send button overlaps the field.', step: 'Open home', also: []}])
+      assert.deepEqual(old.findings, [{grader: 'ux', summary: 'Visual defect: The send button overlaps the field.', step: 'Open home', steps: [1], also: []}])
       assert.deepEqual([...(await call(dashboard.url + old.steps[0].screenshot.slice(1))).body], [...screen])
       assert.deepEqual(JSON.parse((await call(dashboard.url + 'api/evidence?run=run-1&trial=001&name=scenario')).body.toString()), {description: 'First use'})
       const live = JSON.parse((await call(dashboard.url + 'api/trial?run=run-2&trial=001')).body.toString())
