@@ -90,10 +90,10 @@ completed before exercising their manifest-pinned distributions.
 
 The final artifact identity is
 `d602a051aca3c8e6e1b9754f7273ba9c31b8203e05219dd96779273d143b4169`.
-[Desktop startup stress](desktop-startup-stress.ts) uses DesktopDriver and
+The former desktop startup stress scenario, since removed, used DesktopDriver and
 DesktopSession with a dedicated Windows profile/backend and Windows Job Object.
-It restores an exact canonical fixture before opening that profile, then
-measures the packaged backend, not the evaluator's source implementation.
+It restored an exact canonical fixture before opening that profile, then
+measured the packaged backend, not the evaluator's source implementation.
 These two runs use shared-payload fixtures; the large unique-payload workload
 above was measured on Linux/WSL.
 

@@ -8,24 +8,16 @@ of the products below, not a comparative performance benchmark.
 
 ## What went wrong here
 
-At `05fcc24e`, with concurrent uncommitted work preserved, a bounded inventory
-found 112 immediate task directories under `artifacts/` and 778 executable
-scripts directly inside them (`.py`, `.ps1`, `.mjs`, `.ts`, `.sh`, `.js`, `.cjs`).
-It excluded nested snapshots and dependencies. These are file counts, not 778
-distinct mechanisms or a measurement of money spent.
-
 The shared runner already had isolated trials, source capture, original History,
 separate graders, Windows process ownership and reassessment. The missing part
-was the everyday path between those mechanisms. Representative task scripts in
-`artifacts/agent-builder-iteration-2026-10-11/` separately captured source,
-built a distribution, checked packaged files, ran acceptance, searched the tray,
+was the everyday path between those mechanisms. Representative task scripts
+separately captured source, built a distribution, checked packaged files, ran acceptance, searched the tray,
 delivered, and inspected the running version. Similar scripts occur in the
 workspace, Gen UI, Reset and video tasks. Rewriting this glue for each change
 made each release another programming task.
 
-A concrete repeated setup failure appears in
-`artifacts/routing-production-2026-10-11/result.json`: all ten requested trials
-failed with the same unavailable `berry/ffmpeg@2` selection. The installed
+A concrete repeated setup failure appeared in the 2026-10-11 routing
+production run: all ten requested trials failed with the same unavailable `berry/ffmpeg@2` selection. The installed
 FFmpeg implementation's internal revision was mistaken for the distribution's
 published package suffix (`berry/ffmpeg@1`). An earlier October 10 routing report
 records the same mistake. These are setup failures, not agent-quality results;
@@ -88,9 +80,7 @@ why no new dependency or service subscription is introduced here.
    under its existing rules. A test never needs to quit the installed app.
    Built, tested, installed and running are distinct facts.
 
-`artifacts/` is output, not an alternate source tree for active automation.
-Historical scripts remain original evidence; do not delete them or failed
-records to improve a count. Disposable caches remain governed by the existing
+Disposable caches remain governed by the existing
 host storage policy. Do not delete evidence or enlarge thermal/CPU limits to
 make a run appear faster.
 

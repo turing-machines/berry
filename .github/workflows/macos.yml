@@ -78,7 +78,6 @@ jobs:
             tests/acp.test.ts tests/host-computer.test.ts tests/host-options-ownership.test.ts \
             tests/server-process.test.ts tests/webrtc-native-selection.test.ts tests/webrtc-gathering.test.ts \
             tests/webrtc-macos-identity.test.ts tests/webrtc-macos-build.test.ts \
-            tests/macos-smoke-program.test.ts \
             tests/macos-audio.test.ts tests/audio-capture.test.ts tests/audio-recording.test.ts
       - name: Check all maintained platform tests on the actual native filesystem
         if: inputs.verification == 'full'
@@ -99,10 +98,10 @@ jobs:
       - name: Archive the exact development application
         if: github.event_name != 'workflow_dispatch' || inputs.package_application
         run: |
-          mkdir -p artifacts/macos
-          ditto -c -k --sequesterRsrc --keepParent clients/desktop/release/${{ matrix.output }}/Berry.app artifacts/macos/berry-macos-${{ matrix.arch }}.zip
-          cp clients/desktop/release/${{ matrix.output }}/berry-package.json artifacts/macos/
-          shasum -a 256 artifacts/macos/berry-macos-${{ matrix.arch }}.zip > artifacts/macos/archive.sha256
+          mkdir -p ci-output/macos
+          ditto -c -k --sequesterRsrc --keepParent clients/desktop/release/${{ matrix.output }}/Berry.app ci-output/macos/berry-macos-${{ matrix.arch }}.zip
+          cp clients/desktop/release/${{ matrix.output }}/berry-package.json ci-output/macos/
+          shasum -a 256 ci-output/macos/berry-macos-${{ matrix.arch }}.zip > ci-output/macos/archive.sha256
       - name: Exercise the packaged shell, runtime, files, PTY and window lifetime
         if: github.event_name != 'workflow_dispatch' || inputs.package_application
         run: node scripts/macos-smoke.mjs clients/desktop/release/${{ matrix.output }}/Berry.app
@@ -113,7 +112,7 @@ jobs:
         if: always() && (github.event_name != 'workflow_dispatch' || inputs.package_application)
         with:
           name: macos-${{ matrix.arch }}-${{ github.sha }}
-          path: artifacts/macos/
+          path: ci-output/macos/
           if-no-files-found: warn
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -121,9 +120,9 @@ jobs:
         with:
           name: macos-${{ matrix.arch }}-${{ github.sha }}-diagnostics
           path: |
-            artifacts/tests/*/run.json
-            artifacts/tests/*/tests.tap
-            artifacts/tests/*/stderr.log
+            ${{ runner.temp }}/berry-tests/*/run.json
+            ${{ runner.temp }}/berry-tests/*/tests.tap
+            ${{ runner.temp }}/berry-tests/*/stderr.log
             ${{ runner.temp }}/berry-macos-smoke-*/report.json
             ${{ runner.temp }}/berry-macos-smoke-*/window.png
             ${{ runner.temp }}/berry-macos-smoke-*/*.log

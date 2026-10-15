@@ -1,8 +1,0 @@
-{
-  "description": "Regression for retained command text bypassing the common activity consumer, plus actual ACP conversation presentation.",
-  "tests": ["tests/activity-report.test.ts", "tests/activity.test.ts", "tests/client-history.test.ts", "tests/client-boundaries.test.ts", "tests/harness-sessions.test.ts"],
-  "cases": [
-    {"scenario": "evals/scenarios/activity-presentation.ts"},
-    {"scenario": "evals/scenarios/acp-conversation.ts"}
-  ]
-}

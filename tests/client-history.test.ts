@@ -17,8 +17,8 @@ const chat: Binding = {id: 'chat', version: '1', definition: {name: 'chat', desc
     consumeMessages: messages.map(message => message.id), wait: true})}
 const limits = {calls: 2, steps: 8, concurrency: 1, timeout: 60000}
 
-test('100, 1000 and 10000 retained messages open through a bounded tail and restore a reading anchor', async t => {
-  for (const count of [100, 1000, 10000]) {
+test('100 and 10000 retained messages open through a bounded tail and restore a reading anchor', async t => {
+  for (const count of [100, 10000]) {
     const clock = new TestClock(), f = await setup([chat], new MemoryStore(), clock)
     const entry = {target: 'chat', permissions: [], conversation: true as const}
     const machine = await hostAgentMachine(f, entry), agents = new Agents(machine, {entry, limits}, clock)

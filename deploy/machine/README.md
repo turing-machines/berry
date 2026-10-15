@@ -71,9 +71,7 @@ declares no anonymous volumes or automatic restarts. SIGTERM invokes the ordinar
 machine shutdown; the outer owner must independently confirm complete container
 termination and storage release. A lost heartbeat never proves either fact.
 
-`evals/scenarios/hosted-runtime.ts` exercises a preloaded exact image on a verified
-Linux host with runsc and cgroup v2. See `evals/README.md` for the finite isolated
-trial. The artifact alone does not provide Fleet supervision, network/edge
+The artifact alone does not provide Fleet supervision, network/edge
 authorization, a hosted user journey, off-host recovery or measured capacity.
 Optional browser, Python/audio and external-provider facilities require their
 own host capability and acceptance profiles.

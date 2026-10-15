@@ -1,9 +1,0 @@
-{
-  "description": "Shared consumer presentation: bounded answer previews, exact code copy, line gutters, reported unified diffs and terminal output, ordinary call details; actual Windows ACP and native conversations with isolated data and no paid inference.",
-  "tests": ["tests/client-rendering.test.ts", "tests/client-prose.test.ts", "tests/message-content.test.ts", "tests/activity-report.test.ts", "tests/activity.test.ts", "tests/client-boundaries.test.ts", "tests/server-call-details.test.ts"],
-  "cases": [
-    {"scenario": "evals/scenarios/consumer-presentation.ts"},
-    {"scenario": "evals/scenarios/acp-conversation.ts"},
-    {"scenario": "evals/scenarios/conversation-feed.ts"}
-  ]
-}

@@ -76,10 +76,9 @@ The installer checks final source hashes before copying the executable to
 `%LOCALAPPDATA%\Programs\BerryTemperature\BerryTemperature.exe`. It creates
 Desktop and Start Menu shortcuts named **Температура Berry**, then verifies the
 installed, running application. Build identities, previews, sensor witnesses and
-installed/running receipts are retained under
-`artifacts/temperature-widget-2026-10-10/`. A relevant later source change requires
-another actual executable build. `--output-dir` keeps a new qualification separate
-from historical receipts. The installer closes only an earlier copy of this
+installed/running receipts are written to `--output-dir` (default:
+`berry-temperature-widget` in the OS temporary directory). A relevant later source
+change requires another actual executable build. The installer closes only an earlier copy of this
 widget through its normal window-close handler, preserving history/settings.
 This is a separate Windows utility; it does not
 replace, restart or rebuild the user's Berry application.
@@ -96,5 +95,4 @@ fields or malformed JSON. The revision-8 build includes a regression check for
 `InvalidDataException`; earlier running widgets could show a WinForms exception
 when a required policy field was removed during delivery. A schema/code update
 requires rebuilding and replacing the executable; changing values in the current
-schema is read on the next tick. Current evidence is in
-`artifacts/thermal-policy-105-2026-10-11/widget/`.
+schema is read on the next tick.

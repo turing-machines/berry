@@ -20,8 +20,8 @@ instructions take precedence over older records. Recorded completion is evidence
 of its exact scope, not a claim about the current working tree or installation.
 
 Keep this entrypoint below 16 KiB so scoped instructions also fit the loading
-budget. Put task receipts in their artifact directory and relevant reference
-documentation, not a growing preamble here. Locate relevant reference sections
+budget. Put task receipts in relevant reference documentation, not a growing
+preamble here. Locate relevant reference sections
 with `rg -n` and read those sections; do not load the entire chronology for an
 unrelated task.
 

@@ -12,8 +12,7 @@ The captured client contains 174 source files: one app entry, 22 model/projectio
 modules, 51 shared presentation modules, 48 platform modules, eight shared
 client modules, ten desktop modules, six authored-catalog modules, two CLI
 modules and 26 tooling modules. These are inventory categories, not proof of
-semantic review. `artifacts/client-foundation-audit-2026-10-11/inventory.json`
-records individual source digests and examination status. The isolated branch
+semantic review. The isolated branch
 includes the preceding feed/window work and concurrent source changes. The
 original main worktree and its index were left untouched.
 
@@ -136,7 +135,7 @@ The corrected focused run passes all 52 checks, including reconnection, lost
 input acknowledgements, native continuation, draft preservation, account affinity
 and failed preference writes. Both root and app TypeScript checks pass.
 These are source checks only. Packaged, Android and complete audit acceptance
-remain open. Evidence is in `artifacts/client-foundation-audit-2026-10-11/`.
+remain open.
 
 ## Presentation foundation and platform contracts
 
@@ -406,7 +405,6 @@ The integration preserved concurrent Stop/partial-response behavior, all 2,695
 captured unrelated files and the existing index. Both TypeScript projects, the
 553-source dependency graph and 43 combined client/audio checks pass. Android
 export also passes; this is bundling evidence, not physical-device acceptance.
-The merge receipt is `artifacts/client-foundation-audit-2026-10-11/integration/`.
 This is working-tree integration, not a claim that main contains a merge commit.
 
 The combined manifest refactor exposed stale public-agent identities in fixtures
@@ -462,9 +460,7 @@ verified original conversation records, calls, values, preparations, grants and
 Usage preservation. This audit independently verified the current installation,
 selected executable/renderer/runtime bytes and the same running main/backend
 processes. It performed no second installation, restart or user-state mutation.
-`final-built.json`, `final-running.json`, `final-inventory.json` and
-`completion-audit.json` under `artifacts/client-foundation-audit-2026-10-11/`
-record the separate source/build/install/run identities and closed release gates.
+Source, build, install and run identities were recorded separately.
 Main contains the integrated working-tree changes; unrelated work and the index
 remain preserved, and no formal merge commit is claimed. Physical Android/iOS,
 WAN behavior, paid-model quality and hardware safety remain outside this audit.

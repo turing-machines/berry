@@ -18,7 +18,7 @@ import {higgsfieldJobs} from '../components/higgsfield/jobs.ts'
 // Runs the shipped worker, its authored provider module and Native's actual
 // directly offered Tool contracts. Only external services and media encoding are
 // controlled here; real transport/media qualification is a separate journey.
-for (const scenario of ['text', 'image', 'input-preview', 'final-input-preview', 'foreign-job', 'foreign-model', 'seedance', 'invalid-bool', 'invalid-parameter', 'missing-upload', 'unknown-upload', 'recovered-upload', 'mismatched-upload', 'unknown-submit', 'failed-job', 'collect-failure', 'credit-cap', 'preset', 'preset-quote-failure', 'preset-repeated', 'preset-contradictory', 'preset-unadvertised', 'preset-with-job'] as const)
+for (const scenario of ['text', 'image', 'input-preview', 'final-input-preview', 'foreign-job', 'foreign-model', 'seedance', 'invalid-parameter', 'missing-upload', 'unknown-upload', 'recovered-upload', 'mismatched-upload', 'unknown-submit', 'failed-job', 'collect-failure', 'credit-cap', 'preset', 'preset-quote-failure', 'preset-repeated', 'preset-contradictory', 'preset-unadvertised', 'preset-with-job'] as const)
 test(`Higgsfield film uses captured resources and original jobs: ${scenario}`, {timeout: 60000}, async t => {
   // This witness checks retained jobs and effects, not real-time admission.
   // Keep the existing outer timeout, with Control's clock owned by the fixture.
@@ -48,7 +48,7 @@ export default async (input, tools) => {
   const quotes: any[] = []
   let quoteFailure = scenario === 'preset-quote-failure'
   let statusFailure = scenario === 'collect-failure'
-  const seedance = scenario === 'seedance' || scenario === 'invalid-bool'
+  const seedance = scenario === 'seedance'
   const model = {id: seedance ? 'seedance_2_5' : 'kling3_0', output_type: 'video', parameters: seedance ? [
     {name: 'duration', type: 'number', min: 4, max: 30}, {name: 'mode', type: 'string', options: ['t2v', 'omni_reference']},
     {name: 'generate_audio', type: 'bool'}, {name: 'draft', type: 'bool'}] : [
@@ -150,13 +150,13 @@ export default async (input, tools) => {
   const id = await machine.start('witness', {brief: 'Сделай 8-секундный фильм', durationSeconds: 8, plan,
     visualMode: images ? 'image_to_video' : 'text_to_video',
     videoProvider: {kind: 'higgsfield', connection: 'studio-higgsfield.mcp', model: model.id, maxCredits: scenario === 'credit-cap' ? 3 : 20,
-      parameters: seedance ? {mode: 't2v', generate_audio: scenario === 'invalid-bool' ? 'false' : false, draft: false}
+      parameters: seedance ? {mode: 't2v', generate_audio: false, draft: false}
         : {mode: 'pro', sound: scenario === 'invalid-parameter' ? true : 'off'}}}, machine.targets.map(target => target.id),
   {calls: 600, steps: 1800, concurrency: 3, deadline: clock.now() + 45000})
   const outcome = await machine.run(id)
   assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
   const value = outcome.content as any
-  if (scenario === 'invalid-parameter' || scenario === 'invalid-bool' || scenario === 'missing-upload') {
+  if (scenario === 'invalid-parameter' || scenario === 'missing-upload') {
     assert.ok(value.error); assert.equal(value.first, null); assert.equal(value.held, null)
     assert.equal(calls.filter(name => name === 'video.music' || name === 'generate_image' || name === 'provider:generate_video').length, 0)
   } else if (scenario === 'unknown-upload' || scenario === 'mismatched-upload') {

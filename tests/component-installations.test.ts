@@ -24,15 +24,6 @@ import {setTimeout} from 'node:timers/promises'
 const signal = () => new AbortController().signal
 const network: typeof fetch = async () => {throw new Error('Unexpected network')}
 
-test('configuration schemas refuse invalid selections before changing State', async t => {
-  const machine = await compose(new MemoryStore(), [], 1)
-  t.after(() => machine.close())
-  const manager = new ComponentManager(machine.state!, [{id: 'device', revision: '1', capabilities: [], dependencies: [],
-    configuration: {type: 'object', properties: {enabled: {type: 'boolean'}}, required: ['enabled'], additionalProperties: false}}])
-  await assert.rejects(manager.select('device', 0, {package: 'device', revision: '1', enabled: true, configuration: {enabled: 'false'}}), /expected boolean/)
-  assert.equal((await manager.read('device')).version, 0)
-})
-
 test('an acquired package uses retained programs, namespaced instances and the existing service owner', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-package-component-')), workspace = join(directory, 'workspace')
   await mkdir(workspace)

@@ -35,5 +35,4 @@ experiments. The regular user's grants and selected packages are independent.
 The reference is intentionally a bounded policy example. Its source-version
 watermark is not a universal relevance detector, and a simple two-note live trial
 cannot establish general reflection quality. `tests/background-agents.test.ts`
-checks mechanics with controlled judgment; `agent-reflection-live` evaluates the
-same package with a real configured model and a finite estimated allowance.
+checks mechanics with controlled judgment.

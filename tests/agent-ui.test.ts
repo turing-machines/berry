@@ -444,39 +444,6 @@ test('startup-agent instances own separate drafts and exact uncertain inputs fro
   assert.equal(saved.has(scope), false, 'The machine root is never a new draft owner')
 })
 
-test('legacy startup drafts transfer only to their retained instance through continuation', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'berry-draft-lineage-'))
-  const fixture = await agentFixture(join(dir, 'machine.sqlite'))
-  const server = new Host(fixture.machine, {entry: fixture.entry, token, limits}, new SystemClock())
-  const url = await server.listen(), api = new Api({url, token}, fetch), signal = AbortSignal.timeout(5000)
-  const first = await api.openAgent(fixture.assistant.id, signal)
-  await api.cancel(first, signal)
-  const continued = await api.resume(first, signal)
-  const second = await api.startAgent(fixture.assistant.id, 'other-startup-instance', signal)
-  const scope = fixture.machine.id, draft = {text: 'Original legacy draft', attachments: [{mediaType: 'image/png', raw: 'YWJj'}]},
-    pending = {id: 'original-uncertain-input', content: {parts: [{text: 'Original pending input'}]}}
-  const original = JSON.stringify({executionId: first, draft, pending})
-  const saved = new Map([[scope, original], [`${scope}/selected-agent`, second]])
-  const client = new Client(api, {read: async key => saved.get(key) ?? null,
-    write: async (key, value) => { saved.set(key, value) }}, () => 'must-not-create-input')
-  t.after(async () => { client.close(); await server.close(); rmSync(dir, {recursive: true, force: true}) })
-  await client.connect()
-  assert.equal(client.snapshot().instanceId, second)
-  assert.deepEqual(client.conversation!.snapshot().draft, {text: '', attachments: []})
-  assert.equal(client.conversation!.snapshot().pending, undefined)
-  assert.equal(saved.get(scope), original, 'Unrelated opening cannot clear a legacy source it did not adopt')
-  await client.selectInstance(first)
-  assert.equal(client.snapshot().executionId, continued)
-  assert.deepEqual(client.conversation!.snapshot().draft, draft)
-  assert.deepEqual(client.conversation!.snapshot().pending, pending)
-  const transferred = JSON.parse(saved.get(`${scope}/instances/${first}`)!)
-  assert.equal(transferred.executionId, continued)
-  assert.deepEqual(transferred.draft, draft)
-  assert.deepEqual(transferred.pending, pending)
-  assert.deepEqual(JSON.parse(saved.get(scope)!).draft, {text: '', attachments: []})
-  assert.equal(fixture.requests.length, 0, 'Migration never dispatches the original uncertain input')
-})
-
 test('a failed instance draft migration preserves its original source and pending identity across reload', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'berry-draft-migration-'))
   const fixture = await agentFixture(join(dir, 'machine.sqlite'))

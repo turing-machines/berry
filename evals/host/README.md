@@ -262,8 +262,7 @@ flush. One diagnostic worker consumes a bounded queue of sixteen observations;
 when it falls behind, oldest diagnostic rows are dropped and the count is exposed
 in subsequent samples. Sensor timestamps are never refreshed by this handoff.
 The worker flushes every retained row; a sudden power loss may still lose the final in-flight sample. Only
-this dedicated directory's JSONL files are rotated. Evidence copied into an
-evaluation artifact directory is not part of that retention policy.
+this dedicated directory's JSONL files are rotated.
 
 There is no boot trigger or 24/7 polling. A failed host heartbeat stops the Windows
 task after 15 seconds unless the opened widget still owns a fresh process lease;
@@ -287,10 +286,7 @@ collector is qualified only for this Lenovo WMI implementation. Do not install i
 on a different host and interpret a missing sensor as permission to run.
 
 Policy/retention/Docker refusal checks run through
-`npm test -- tests/workload-host.test.ts`. Dated real Linux cgroup/container and
-Windows lifetime/fault receipts are in `artifacts/thermal-host-2026-10-10/`.
-The CPU policy correction, recorded-trace replay and Windows parity/lifetime
-checks are in `artifacts/thermal-policy-correction-2026-10-10/`. The original
+`npm test -- tests/workload-host.test.ts`. The original
 80 C cancellation evidence remains unchanged; replaying its recorded temperatures
 does not predict the temperatures or result of a new physical run.
 The correction passed 14 policy/retention/container checks, both typechecks and
@@ -300,12 +296,10 @@ cancellation decisions; actual idle Windows children survived brief 80/85/97 C
 fixtures and were closed, including detached descendants, by the sustained 95 C
 fixture after 30 seconds. These are synthetic receipts, not hardware heat trials.
 The full root suite has not been rerun as part of this correction.
-The later user-requested relaxation is retained separately in
-`artifacts/thermal-tuning-followup-2026-10-10/`: immediate 100 C cancellation became
+The later user-requested relaxation changed immediate 100 C cancellation into
 15 seconds of confirmed heat, with immediate 103 C and sustained 95 C protection;
 IO pressure no longer cuts CPU, and fractional quotas allow shared slots. This
-policy reported `policyRevision: 4` in host receipts. Historical artifacts retain
-their original policy and outcomes. Recorded-trace comparisons do not establish
+policy reported `policyRevision: 4` in host receipts. Recorded-trace comparisons do not establish
 how a cancelled workload would have heated the laptop had it continued.
 Seventeen Python checks passed, and thirteen synthetic temperature traces matched
 the compiled Windows helper. Idle Windows descendants survived a brief 102 C
@@ -314,9 +308,7 @@ The focused root check passed both typechecks and the 499-file architecture chec
 The subsequent explicit user correction removes all CPU-temperature cancellation
 at or below 100 C, including the earlier 95 C/30-second rule. Revision 5 retains
 the 15-second window strictly above 100 C and immediate cancellation at 103 C.
-Admission/backoff, sensor freshness and GPU rules remain independent. The bounded
-boundary, Linux/Windows parity and lifetime evidence is retained separately in
-`artifacts/thermal-cpu-100-2026-10-10/`.
+Admission/backoff, sensor freshness and GPU rules remain independent.
 Twenty policy/client/retention/container checks and the focused root check passed.
 Twelve synthetic traces matched the Windows helper, including an hour at 100 C
 without CPU cancellation. An actual idle child completed normally after 38 seconds
@@ -335,10 +327,7 @@ Revision 6 follows the user's explicit choice to reduce CPU load and continue
 work instead of cancelling on heat. It replaces both critical CPU cancellations
 with quota reduction and permits serial queue progress at a warm idle host.
 Sensor validation, the independent GPU limit, explicit cancellation, operation
-deadlines and descendant cleanup remain in force. Its bounded synthetic and
-Windows lifetime evidence is retained in `artifacts/thermal-continue-2026-10-10/`.
-The earlier study and small one/two-CPU measurements remain in
-`artifacts/thermal-harness-study-2026-10-10/`. Neither software guard nor a passing
+deadlines and descendant cleanup remain in force. Neither software guard nor a passing
 short trial establishes repair of the laptop's BSOD/hardware cause.
 
 Revision 11 (2026-10-12) removes the GPU threshold and its cancellations from
@@ -416,7 +405,7 @@ their old passing receipts do not certify an artifact that was removed.
 Captured inputs, original test reports, machine History,
 profiles, model stores, installed dependencies, `C:\Berry` and Docker volumes
 remain outside automatic cleanup. Output retention is not deletion of an entire
-source capture or an age-based sweep of the `artifacts/` tree.
+source capture.
 
 Linux free space and Windows free space are different measurements. This host's
 non-sparse ext4.vhdx retains its allocation after deletion and online TRIM.
@@ -425,8 +414,7 @@ after Ubuntu has stopped. It never stops WSL itself and is not scheduled.
 The Windows copy and desktop shortcut can be used after ending active work.
 Microsoft documents that [compact vdisk requires a detached or read-only VHD](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/compact-vdisk).
 Do not replace offline compaction with zero-filling or undocumented sparse-file
-changes on this laptop. Cleanup/installation evidence is retained under
-`artifacts/disk-cleanup-2026-10-11/`.
+changes on this laptop.
 
 ## Primary-source basis
 

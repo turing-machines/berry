@@ -97,5 +97,4 @@ without silently upgrading accepted work.
 
 Qualification: `evals/suites/history-recall.json` exercises automatic indexing,
 search, original verification, navigation and continuation through the packaged
-UI. `history-recall-live` separately exercises real Home against a controlled
-earlier conversation. Neither journey invokes a publication or indexing routine.
+UI. It invokes no publication or indexing routine.

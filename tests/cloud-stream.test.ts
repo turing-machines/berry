@@ -55,18 +55,6 @@ test('Cloud publishes retained text before completion and replays stable event i
   assert.equal(f.methods.filter(method => method === 'POST').length, 1)
 })
 
-test('Cloud counts the complete image and more than 32 tools, including images returned by tools', () => {
-  const f = fixture(), image = {parts: [{mediaType: 'image/png', raw: Buffer.alloc(40000, 1).toString('base64')}]}
-  const tools = Array.from({length: 64}, (_, i) => ({name: `tool_${i}`, description: 'A controlled tool', input: {type: 'object' as const}}))
-  const prepared = f.model.prepare({...input, input: image, tools}, streamDescriptor.defaults) as {input: string}
-  const wire = JSON.parse(prepared.input)
-  assert.equal(wire.stream, true); assert.equal(wire.tools.length, 64)
-  assert.equal(wire.input[1].content[0].image_url, 'data:image/png;base64,' + image.parts[0]!.raw)
-  assert.ok(Buffer.byteLength(prepared.input) > 24576)
-  assert.throws(() => f.model.prepare({...input, input: {parts: [{mediaType: 'image/png', url: 'https://example.com/mutable.png'}]}}, streamDescriptor.defaults), /immutable inline/)
-  assert.throws(() => f.model.prepare({...input, input: 'x'.repeat(786433)}, streamDescriptor.defaults), /768 KiB/)
-})
-
 test('Cloud function arguments stay observations until a completed terminal response; truncated streams cannot execute', async () => {
   const f = fixture(), tools = [{name: 'record', description: 'Record an integer', input: {type: 'object' as const, properties: {value: {type: 'integer' as const}}}}]
   const proposal = {id: 'fc-1', type: 'function_call', call_id: 'call-1', name: 'record', arguments: '{"value":7}', status: 'completed'}

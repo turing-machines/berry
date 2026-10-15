@@ -1,7 +1,0 @@
-{
-  "description": "Development timing capture, session correlation, overlapping intervals, private exports and retained qualification. Harness-only; no desktop build or live model request.",
-  "tests": [
-    "tests/development-time.test.ts"
-  ],
-  "cases": [{"scenario": "evals/fixtures/lifecycle.ts"}]
-}

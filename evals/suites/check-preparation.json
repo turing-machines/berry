@@ -1,5 +1,0 @@
-{
-  "description": "Direct guarded preparation with unchanged ACP artifacts, check selection and compiler ownership. Harness-only; no desktop build or paid inference.",
-  "tests": ["tests/test-selection.test.ts", "tests/acp-bridge-release.test.ts", "tests/check-inputs.test.ts"],
-  "cases": [{"scenario": "evals/fixtures/lifecycle.ts"}]
-}

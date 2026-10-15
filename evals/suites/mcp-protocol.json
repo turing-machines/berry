@@ -1,51 +1,44 @@
 {
-  "description": "Complete MCP architecture-audit acceptance: official 2026/legacy protocol, HTTP and Services stdio lifetime, freshness/subscriptions, schema envelopes, media/retained evidence, exact OAuth custody, ACP delegation, packaged authorization and restoration. Controlled peers, no paid inference; optional capabilities remain explicitly negotiated.",
+  "description": "MCP and model providers: protocol, tasks, resources, OAuth, browser resource and provider SDK wires.",
   "tests": [
-    "tests/acp-deadline.test.ts",
-    "tests/acp-mcp.test.ts",
-    "tests/acp.test.ts",
     "tests/anthropic-dialect.test.ts",
-    "tests/assistant-permissions.test.ts",
+    "tests/browser.test.ts",
+    "tests/browser-host-lifetime.test.ts",
     "tests/browser-observations.test.ts",
     "tests/browser-resource.test.ts",
-    "tests/browser.test.ts",
-    "tests/component-contracts.test.ts",
-    "tests/component-process-dependencies.test.ts",
-    "tests/content-loading.test.ts",
+    "components/openrouter/generation.test.ts",
+    "tests/generation-feedback.test.ts",
     "tests/higgsfield.test.ts",
-    "tests/mcp-app.test.ts",
+    "tests/higgsfield-jobs.test.ts",
+    "tests/mcp.test.ts",
     "tests/mcp-content.test.ts",
     "tests/mcp-lifecycle.test.ts",
     "tests/mcp-protocol.test.ts",
     "tests/mcp-recovery.test.ts",
     "tests/mcp-schema.test.ts",
     "tests/mcp-tasks.test.ts",
-    "tests/mcp.test.ts",
-    "tests/message-content.test.ts",
-    "tests/oauth-discovery.test.ts",
+    "tests/media.test.ts",
+    "tests/media-components.test.ts",
+    "tests/minimax.test.ts",
+    "tests/model-sdk.test.ts",
     "tests/oauth.test.ts",
+    "tests/oauth-discovery.test.ts",
     "tests/resource-call-journey.test.ts",
-    "tests/runtime-compatibility.test.ts",
     "tests/schema-document.test.ts",
-    "tests/service-connections.test.ts",
-    "tests/service-opening-ownership.test.ts",
-    "tests/services-resident.test.ts",
-    "tests/ui-authority.test.ts",
-    "tests/ui-direct.test.ts",
-    "tests/workflow-authority.test.ts"
+    "tests/video-review.test.ts",
+    "tests/video-studio-async.test.ts",
+    "tests/video-studio-higgsfield.test.ts",
+    "tests/video-studio-restoration.test.ts",
+    "tests/web.test.ts",
+    "tests/web-download.test.ts",
+    "tests/web-upload.test.ts"
   ],
   "cases": [
     {
       "scenario": "evals/scenarios/mcp-connections.ts"
     },
     {
-      "scenario": "evals/scenarios/resource-authorization.ts"
-    },
-    {
-      "scenario": "evals/scenarios/acp-conversation.ts"
-    },
-    {
-      "scenario": "evals/scenarios/agent-permissions.ts"
+      "scenario": "evals/scenarios/resource-discovery.ts"
     },
     {
       "scenario": "evals/scenarios/ui-protocols.ts"

@@ -172,3 +172,79 @@ export default async function(input, tools) { return tools['${write ? "machine.s
     assert.deepEqual((await machine.run(id)).content, observed.content)
   }
 })
+
+test('State batch admits all compared names in one durable transition and restores the same versions', async t => {
+  const history = await History.open(new MemoryStore(), () => 'batch'), state = new State(history)
+  t.after(() => history.close())
+  const writes = ['receipt', 'allowance', 'head'].map(key => ({namespace:'ui', key, version:0, value:key}))
+  const before = history.revision, saved = await state.setBatch(writes)
+  assert.equal(history.revision, before + 1)
+  assert.equal(new Set(saved.map(value => value.version)).size, 1)
+  await assert.rejects(state.setBatch([{namespace:'ui', key:'new',version:0,value:1}, ...writes]), /conflict/)
+  assert.equal((await state.get('ui','new')).version, 0)
+  await assert.rejects(state.setBatch([writes[0]!, writes[0]!]), /conflict|Duplicate/)
+  assert.deepEqual(state.keys('ui', '', '', 2), ['allowance','head'])
+  assert.deepEqual(state.keys('ui', '', 'head', 2), ['receipt'])
+  const reopened = await History.open(new MemoryStore(), () => 'unused', {bundle:await history.export()})
+  t.after(() => reopened.close())
+  const restored = new State(reopened)
+  assert.deepEqual(await restored.get('ui','receipt'), saved[0])
+  assert.deepEqual(restored.keys('ui','he'), ['head'])
+})
+
+test('lost batch acknowledgement exposes no partial state and reopens all accepted names', async t => {
+  const store = new MemoryStore(), history = await History.open(store, () => 'batch'), state = new State(history)
+  const append = store.append.bind(store)
+  store.append = async (...args) => {await append(...args); throw new Error('Lost acknowledgement')}
+  await assert.rejects(state.setBatch(['a','b'].map(key => ({namespace:'n',key,version:0,value:key}))), /acknowledgement/)
+  await assert.rejects(state.get('n','a'), /reopen/)
+  assert.throws(() => state.keys('n'), /reopen/)
+  const records = await Array.fromAsync(store.read()); await history.close()
+  const reopened = await History.open(new MemoryStore(records), () => 'unused'); t.after(() => reopened.close())
+  const restored = new State(reopened)
+  assert.deepEqual(restored.keys('n'), ['a','b'])
+  assert.equal((await restored.get('n','a')).version, (await restored.get('n','b')).version)
+})
+
+test('State views share accepted History heads instead of admitting independent first writes', async t => {
+  const history = await History.open(new MemoryStore(), () => 'state-ownership')
+  t.after(() => history.close())
+  const first = new State(history), second = new State(history, 1024)
+  const accepted = await first.set('documents', 'one', 0, {text: 'Original'})
+  await assert.rejects(second.set('documents', 'one', 0, {text: 'Overwrite'}), /version conflict/)
+  assert.deepEqual(await second.get('documents', 'one'), accepted)
+  assert.deepEqual(second.keys('documents'), ['one'])
+  assert.equal(second.version('documents'), accepted.version)
+  const next = await second.set('documents', 'one', accepted.version, {text: 'Updated'})
+  assert.deepEqual(await first.get('documents', 'one'), next)
+  assert.deepEqual(await Array.fromAsync(first.versions('documents', 'one')), [next, accepted])
+  assert.deepEqual(await new State(history).get('documents', 'one'), next, 'The accepted journal remains reconstructible')
+})
+
+test('independent State projections recheck key and collection conditions inside the common transaction', async t => {
+  const history = await History.open(new MemoryStore(), () => 'state-conditions')
+  t.after(() => history.close())
+  const writer = new State(history), reviewed = new State(history)
+  const first = await writer.set('configuration', 'selected', 0, 'A')
+  const observed = await reviewed.get('configuration', 'selected')
+  assert.deepEqual(observed, first)
+  const middle = await writer.set('configuration', 'selected', first.version, 'B')
+  await writer.set('configuration', 'selected', middle.version, 'A')
+  for (const condition of [{namespace: 'configuration', key: 'selected', version: observed.version},
+    {namespace: 'configuration', version: first.version}]) {
+    const before = history.revision
+    await assert.rejects(reviewed.set('decisions', 'accepted', 0, true, undefined, [condition]), /version conflict/)
+    assert.equal(history.revision, before)
+  }
+  assert.deepEqual(await writer.get('decisions', 'accepted'), {version: 0, value: null})
+})
+
+test('concurrent State owners cannot append a journal with two incompatible first heads', async t => {
+  const history = await History.open(new MemoryStore(), () => 'state-concurrent')
+  t.after(() => history.close())
+  const owners = [new State(history), new State(history)]
+  const results = await Promise.allSettled(owners.map((owner, index) => owner.set('shared', 'head', 0, index)))
+  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1)
+  assert.equal(results.filter(result => result.status === 'rejected').length, 1)
+  assert.doesNotThrow(() => new State(history))
+})

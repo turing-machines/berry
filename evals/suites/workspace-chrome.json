@@ -1,9 +1,0 @@
-{
-  "description": "Window chrome, focused agent menu and auxiliary workspace, optional manifest welcome, plus feed geometry and scroll continuity. Controlled local machines only.",
-  "tests": ["tests/client.test.ts", "tests/client-history.test.ts", "tests/agent-workspace.test.ts", "tests/client-presentation-resolution.test.ts", "tests/agent-builder-review.test.ts"],
-  "cases": [
-    {"scenario": "evals/scenarios/client-ux.ts"},
-    {"scenario": "evals/scenarios/agent-workspace.ts"},
-    {"scenario": "evals/scenarios/conversation-feed.ts"}
-  ]
-}

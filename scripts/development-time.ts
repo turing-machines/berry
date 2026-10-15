@@ -1,5 +1,5 @@
 import {mkdir, readFile, readdir, writeFile} from 'node:fs/promises'
-import {homedir} from 'node:os'
+import {homedir, tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 import {performance} from 'node:perf_hooks'
 import {timingDirectory} from '../evals/timing.ts'
@@ -11,7 +11,7 @@ import {otelTiming} from '../evals/analysis/otel-time.ts'
 
 const args = process.argv.slice(2), receipts: string[] = []
 let sessionId = process.env.CODEX_THREAD_ID, since = 0, until = Date.now(), codex: string | undefined
-let output = resolve('artifacts/development-time/' + new Date().toISOString().replaceAll(':', '-'))
+let output = resolve(tmpdir(), 'berry-development-time', new Date().toISOString().replaceAll(':', '-'))
 let journal = timingDirectory(), workloads: string | undefined
 for (let index = 0; index < args.length; index += 2) {
   const flag = args[index], value = args[index + 1]

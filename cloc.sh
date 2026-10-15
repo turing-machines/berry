@@ -14,7 +14,7 @@ REPOS=(".")
 # Apply directory exclusions at every depth, including inside the Cloud repo.
 excluded() {
   case "/$1" in
-    */docs/*|*/research/*|*/reports/*|*/artifacts/*|*/.artifacts/*|*/evidence/*) return 0 ;;
+    */docs/*|*/research/*|*/reports/*|*/.artifacts/*|*/evidence/*) return 0 ;;
     */node_modules/*|*/dist/*|*/coverage/*|*/generated/*|*/vendor/*) return 0 ;;
     */.agents/*|*/.codex/*|*/.claude/*|*/.berry/*|*/.state/*|*/.data/*) return 0 ;;
     */fixtures/*.json) return 0 ;;

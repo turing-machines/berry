@@ -1,9 +1,0 @@
-{
-  "description": "Packaged conversation Tool permissions: explicit user choice, live activation, pending revocation, lost acknowledgement and retained conversation context.",
-  "tests": ["tests/conversation-access.test.ts", "tests/assistant-permissions.test.ts", "tests/ui-direct.test.ts", "tests/ui-interaction.test.ts", "tests/client-inline-ui.test.ts"],
-  "cases": [
-    {"scenario": "evals/scenarios/agent-permissions.ts"},
-    {"scenario": "evals/scenarios/presentation-foundation.ts"},
-    {"scenario": "evals/scenarios/desktop-smoke.ts"}
-  ]
-}

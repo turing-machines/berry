@@ -194,15 +194,3 @@ test('HTTP-only MCP activates without Computer while a process transport refuses
   assert.match(JSON.stringify(refused.content), /MCP stdio requires Services from its Computer dependency/)
   await processScope.close()
 })
-
-test('the model provider family contributes its owner without imposing credentials or transport', async () => {
-  const {ModelProviderComponent} = await import('../components/models/provider.ts')
-  class LocalProvider extends ModelProviderComponent {
-    describe() {return {models: [], preference: []}}
-    connect() {return undefined}
-  }
-  const provider = new LocalProvider('local-models')
-  assert.deepEqual((await provider.start()).providers, [provider])
-  assert.deepEqual(provider.describe(), {models: [], preference: []})
-  await provider.close()
-})

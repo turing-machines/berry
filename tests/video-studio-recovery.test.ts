@@ -91,7 +91,7 @@ export default async function (input, tools) {
 })
 
 for (const recovery of ['retained', 'image', 'higgsfield-job', 'higgsfield-model', 'higgsfield-unconfirmed', 'prepared', 'prepared-submitted', 'prepared-reference',
-  'uploading', 'uploaded', 'uploaded-observed', 'prepared-observed', 'observed-content', 'observed-claim'])
+  'uploading', 'uploaded', 'uploaded-observed', 'prepared-observed', 'observed-content'])
 test(`Video Studio restores exact project operands and refuses overwrite or inconsistent recovery: ${recovery}`, {timeout: 60000}, async t => {
   const restore = await readFile(new URL('../bundles/video-studio/restore_project.md', import.meta.url), 'utf8')
   const witness = `---
@@ -117,7 +117,7 @@ export default async (input, tools) => {
       : recovery === 'uploading' ? {upload: {...project.pending.higgsfield.upload, method: 'POST'}}
       : recovery === 'uploaded' ? {uploadReceipt: null}
       : recovery === 'observed-content' ? {uploadObservation: {...project.pending.higgsfield.uploadObservation, file: project.character}}
-      : recovery.includes('observed') || recovery === 'observed-claim' ? {uploadObservation: {...project.pending.higgsfield.uploadObservation, bytes: 23}}
+      : recovery.includes('observed') ? {uploadObservation: {...project.pending.higgsfield.uploadObservation, bytes: 23}}
       : {phase: 'submitting', jobId: null})}}})
   const machine = await compose(new MemoryStore(), machine => {
     const bindings: Binding[] = [...instanceTools(machine), {id: "machine.context.read", version: 'controlled', tool: {

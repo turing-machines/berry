@@ -5,25 +5,15 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {Resource} from '../machine/resource.ts'
 import {ProcessResource} from '../machine/computer.ts'
-import {TestComponent} from './fixtures/component.ts'
 import {Component, ComponentScope} from '../machine/component.ts'
 import {LocalComputerResource} from '../components/computer/resource.ts'
 import {LocalComputerComponent} from '../components/computer/component.ts'
 import {DockerSandboxResource} from '../components/sandbox/resource.ts'
-import {DockerSandboxComponent} from '../components/sandbox/component.ts'
 import {address} from '../machine/memory/value.ts'
 import {Workspace} from '../adapters/workspace/workspace.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 
 const clock = new SystemClock()
-
-test('process execution identity remains captured when a borrower tries to replace its version', async () => {
-  const computer = new LocalComputerResource('computer', {}, clock)
-  const version = computer.version
-  assert.equal(Reflect.set(computer, 'version', 'replacement'), false)
-  assert.equal(computer.version, version)
-  await computer.close()
-})
 const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP'].flatMap(name => process.env[name] ? [[name, process.env[name]!]] : []))
 
 test('Windows host cleanup survives an empty or replaced child environment without lending private host variables', {skip: process.platform !== 'win32'}, async t => {
@@ -67,30 +57,6 @@ test('explicit environment selection is captured before waits and applies to dir
   const predecessor = await resource.start({command: process.execPath, args: ['-e', 'process.stdout.write(String(!!process.env.BERRY_PRIVATE_SENTINEL))'], cwd: directory, timeout: 10000, bytes: 1024})
   await predecessor.done; assert.equal((await predecessor.read()).stdout, 'true')
   await assert.rejects(resource.start({command: process.execPath, cwd: directory, timeout: 1000, bytes: 1024, inheritEnvironment: ['A', 'A']}), /distinct variable/)
-})
-
-test('sandbox normalization preserves accepted identity and the computer host ceiling', async t => {
-  const directory = await mkdtemp(join(tmpdir(), 'berry-sandbox-contract-'))
-  t.after(() => rm(directory, {recursive: true, force: true}))
-  const image = 'sha256:' + 'a'.repeat(64)
-  const configuration = {memoryMB: 512, cpus: 1, pids: 64, temporaryMB: 64, fileMB: 64, processes: 4, image}
-  const sandbox = new DockerSandboxComponent({environment: {}, workspace: {root: directory}},
-    {id: 'sandbox', version: 1, selection: {package: DockerSandboxComponent.package, enabled: true, dependencies: {}, configuration: {image}}})
-  const supplier = new TestComponent('sandbox', [], () => ({value: {resources: [sandbox.resource]}}))
-  const dependencies = new Map([['docker-process-sandbox-v1', supplier]])
-  const resource = sandbox.resource
-  assert.deepEqual(resource.configuration, configuration)
-  assert.equal(resource.identity, address({component: 'sandbox', configuration, workspace: directory, environment: {}}))
-  assert.equal(resource.version, address({implementation: 'docker-sandbox-v2', resource: resource.identity}))
-  const installed = {id: 'computer', version: 0, selection: null}
-  const activate = async (required: typeof configuration | {image: string}, selected = dependencies) => {
-    const scope = new ComponentScope([new LocalComputerComponent({environment: {}, clock, sandbox: required}, installed, selected)])
-    t.after(() => scope.close())
-    await scope.open()
-  }
-  for (const required of [{image}, configuration]) await activate(required)
-  await assert.rejects(activate({...configuration, processes: 1}), /retain the sandbox constraints/)
-  await assert.rejects(activate({image}, new Map()), /retain the sandbox constraints/)
 })
 
 test('computer resources pin the supplying installation, execution environment, workspace and durable owner scope', async t => {

@@ -92,7 +92,7 @@ def maintain(apply=False, projects=()):
 
         try:
             roots = [Path(project).resolve()/suffix for project in projects
-                     for suffix in ('artifacts', 'node_modules/.cache')]
+                     for suffix in ('.tmp', 'node_modules/.cache')]
             report['snapshotBuilds'] = maintain_snapshots(roots, limits, apply)
             report['errors'].extend({'owner': 'snapshot-builds', 'message': str(error)}
                                    for error in report['snapshotBuilds']['errors'])

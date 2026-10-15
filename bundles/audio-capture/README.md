@@ -53,8 +53,4 @@ establishes the named finite operations; it does not establish physical recordin
 coverage or recognition accuracy. Repeated finite calls are not continuous capture.
 
 `tests/audio-capture-composition.test.ts` checks completion, partial/lost/gapped
-capture, ASR failure, unchanged evidence and reopening without dispatch. The
-[native evaluation](../../evals/scenarios/audio-native.ts) checks real ALSA with a
-known software input and the existing local Parakeet service. Its
-[provisioning and scope](../../evals/README.md#native-audio-and-local-asr) are separate
-from physical microphone and continuous-recording acceptance.
+capture, ASR failure, unchanged evidence and reopening without dispatch.

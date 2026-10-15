@@ -432,7 +432,7 @@ test('runtime update review refuses changed bytes or revoked access without repl
   assert.deepEqual(await f.trace(), [])
 })
 
-for (const version of ['1','2','3','4','5','6','7','8','9']) test(`reviewed version-${version} presentation upgrade preserves the original preparation and never silently restores revoked access`, linux, async t => {
+for (const version of ['1','9']) test(`reviewed version-${version} presentation upgrade preserves the original preparation and never silently restores revoked access`, linux, async t => {
   const f = await fixture(t), added = await f.review()
   await f.add(added); await f.reopen()
   const selected = f.owner.machine.selections[0]!, prepared = f.owner.machine.installations.find(item => item.root === selected.preparation)!

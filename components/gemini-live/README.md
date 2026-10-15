@@ -94,9 +94,6 @@ conservative accounting; complete live price estimation remains unqualified.
 peer. It checks native frontmatter/Control execution, one charge across tool
 continuation, exact PCM retention, omitted checkpoint handles, incomplete usage,
 cancellation during setup/response, loss, invalid format and event pressure.
-`evals/scenarios/gemini-live.ts` performs the bounded live provider witness with a
-separate machine/history and independent grading of retained bytes. It does not
-grade speech intelligibility, audio input, playback, TURN/WAN, Windows or call UX.
 
 ## Explicit audio attachments
 
@@ -212,7 +209,7 @@ The OpenAI text profile does not silently acquire Gemini's VAD semantics.
 The version 3 `audio-attachment` witness adds the published call and dictation
 compositions over actual Chromium/libwebrtc. Controlled interruption must preserve
 input, cancel an owned Tool and produce independently decoded 660/880 Hz output.
-Real-provider input is a separate `gemini-audio` scenario. Physical sound,
+Physical sound,
 WAN/TURN, Windows packaging and remote heard positions remain separate gates.
 
 ## Thirty-minute conversation profile

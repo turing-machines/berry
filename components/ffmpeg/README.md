@@ -43,14 +43,3 @@ Limits are per use: 256 MiB per input, configured retained output allowance and
 process timeout. A process cancellation is not successful rendering. Failed
 cleanup remains an error; partial workspace files are not published as a complete
 retained result. This profile is not GPU qualification or artistic acceptance.
-
-The synthetic witness uses no API key:
-
-```sh
-VIDEO_DURATION_SECONDS=13 VIDEO_FFMPEG=/absolute/ffmpeg VIDEO_FFPROBE=/absolute/ffprobe \
-  node scripts/video-studio-run.ts render
-```
-
-It acquires no video-generation or viewer component, performs actual native
-processing through the selected Computer, retains/exports the result and reopens
-the machine to check the original outcome and zero inference usage.

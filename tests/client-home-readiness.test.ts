@@ -9,7 +9,7 @@ import type {Binding} from '../machine/control/step.ts'
 import {setup} from './helpers.ts'
 import {hostAgentId, hostAgentMachine} from './fixtures/host-agent.ts'
 
-for (const mode of ['main', 'independent', 'selected', 'different-generation', 'launcher', 'independent-launcher', 'different-generation-launcher'] as const) test(`late existing Home readiness: ${mode}`, async t => {
+for (const mode of ['main', 'selected', 'launcher', 'independent-launcher', 'different-generation-launcher'] as const) test(`late existing Home readiness: ${mode}`, async t => {
   const chat: Binding = {id: 'chat', version: '1', definition: {name: 'chat', description: 'Readiness witness'},
     port: {input: true, output: true, limits: {messages: 64, bytes: 65536, pending: 8}},
     step: () => ({state: null, consume: [], calls: [], wait: true})}

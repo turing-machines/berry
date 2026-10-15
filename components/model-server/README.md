@@ -130,13 +130,6 @@ lifespan, submits one second of silence and closes it. It proves loading and
 finite computation, not recognition quality. Serialize this heavy test with the
 repository's `eval-laptop` resource lease.
 
-The [native audio evaluation](../../evals/README.md#native-audio-and-local-asr)
-additionally starts this actual service in an isolated trial, feeds known speech
-through real ALSA and the reusable capture/transcription composition, and grades
-retained PCM and transcript independently. It selects CPU inference and exact
-artifacts explicitly. Its single English excerpt is not a representative ASR
-benchmark, hardware acceptance, container installation or a streaming profile.
-
 ## Build and install
 
 Select a process package or a self-contained container package. The process

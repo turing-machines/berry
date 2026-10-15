@@ -29,7 +29,8 @@ clients/desktop/generated/
 # private research and docs stay local
 research/
 docs/
-/artifacts/
+# a short persistent temporary root for trials that must stay beneath the checkout
+/.tmp/
 # a second machine's directory (a federation peer on this host) is machine-lived state too
 .berry-b/
 

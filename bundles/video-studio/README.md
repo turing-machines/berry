@@ -223,12 +223,6 @@ operation recovery, dated model declarations and original billing evidence.
 locality/format/size limits. Neither adds a new foundational Resource subtype or
 puts video-specific policy in `machine/`.
 
-The synthetic render witness uses explicit duration and executable paths; the
-`live` script mode additionally requires explicit Gemini/OpenRouter credentials
-and uses the existing USD 20 trial allowance. `collect` needs only Gemini and an
-explicit retained job. The scripts use disposable machines. `video-studio-inspect`
-observes a stopped trial without starting or resuming work.
-
 Tests cover variable duration, asynchronous conversation, restart, explicit
 project restoration, original-operation collection, predecessor code, independent
 component activation and reuse by unrelated agents. Controlled transport and
@@ -237,7 +231,6 @@ follow-up passed the generic Chromium journey and three isolated Windows trials:
 packaged Reset with an immediately available empty interface, retained MP4
 playback/position restoration, and partial MP3/JPEG review. The playback trials
 use the controlled WSL backend; the Reset trial uses the packaged backend.
-Evidence and the delivery receipt are in `artifacts/instance-interface/`.
 The qualified artifact was delivered to `C:\Berry`; all three installed agents,
 existing instances, credential references and the saved permission ceiling were
 verified. The existing exact Harness 1→6 migration was recorded separately.
@@ -250,11 +243,10 @@ Historical production/UI evidence and original failures remain in
 The image-selection follow-up uses `tests/video-studio-images.test.ts` to check
 all four profiles, exact prompts/reference bytes, refused selections, permission
 boundaries and inert reopen through the actual provider adapters with controlled
-transport. `evals/scenarios/video-studio-images.ts` version 3 passed four real
-classification cases and two real Flare/Sunburst image operations, including
+transport. The live `video-studio-images` witness (version 3, since removed)
+passed four real classification cases and two real Flare/Sunburst image operations, including
 reference conditioning. Trial `/tmp/berry-eval-uZKyVj/trials/001` retains the
-original History and cost; exported evidence lives in
-`artifacts/video-studio-image-routing/`. Its accounted total was USD 0.270427446.
+original History and cost. Its accounted total was USD 0.270427446.
 Earlier Nano quota failures and the original oversized-State failure remain
 separate unknown outcomes. This does not certify routing across every brief,
 artistic superiority or a complete new film.
@@ -272,5 +264,4 @@ remain available. Only the two image resource grants were added; current delegat
 descriptors consequently change while accepted older Targets remain exact.
 Original video/music/processing connections, secret references and Usage were
 preserved. New conversations use the new chain; earlier conversations keep their
-accepted code. See `artifacts/video-studio-image-routing/qualification.json` and
-`agent-verified.json`. Delivery performed no reset or media inference.
+accepted code. Delivery performed no reset or media inference.

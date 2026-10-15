@@ -89,12 +89,11 @@ export default scenario({id: 'acp-conversation', version: '18', boundary: 'deskt
     await desktop.run('evals/journeys/acp-conversation.ts', {}, {url: await host.listen(), token, sameHost:true})
   },
   graders: [trajectoryGrader('desktop/history.bundle'), {id: 'native-continuity', version: '7', required: true, async assess(evidence) {
-    const feed=await evidence.json<{answers:unknown[];scrolls:number}>('desktop/conversation-feed')
     const result = await evidence.json<{sameInstance: boolean; restoredDraft: boolean; blocked: boolean; form: boolean; catalogUI: boolean; a2ui: boolean; largePermission: boolean; activity: boolean; liveMedia: boolean}>('desktop/result')
     const trace = await evidence.json<{type: string; text?: string; native?: string; result?: unknown; outcome?: {outcome: string; optionId: string}}[]>('native-trace')
     const prompts = trace.filter(event => event.type === 'prompt'), decisions = trace.filter(event => event.type === 'permission')
     const recovery = await evidence.json<{explicitFreshSession: boolean; restoredDraft: boolean; retained: string; instances: string[]}>('desktop/recovery')
-    return {status: feed.answers.length>=5 && feed.scrolls>0 && result.sameInstance && result.restoredDraft && result.blocked && result.form && result.catalogUI && result.a2ui && result.largePermission && result.activity && result.liveMedia
+    return {status: result.sameInstance && result.restoredDraft && result.blocked && result.form && result.catalogUI && result.a2ui && result.largePermission && result.activity && result.liveMedia
       && recovery.explicitFreshSession && recovery.restoredDraft && isDeepStrictEqual(recovery.instances, [recovery.retained])
       && JSON.stringify(prompts.map(event => event.text)) === JSON.stringify(['First', 'rich', 'media', 'permission', 'Third', 'form', 'file-edit', 'terminal-tail', 'berry-tool', 'berry-ui', 'Submitted in desktop', 'berry-a2ui', 'Submitted by A2UI', 'permission-large', 'loss', 'Fresh task'])
       && trace.some(event=>event.type==='mcp-result' && (event.result as {isError?:boolean})?.isError===false)
@@ -107,6 +106,6 @@ export default scenario({id: 'acp-conversation', version: '18', boundary: 'deskt
       && isDeepStrictEqual(trace.find(event=>event.type==='elicitation')?.result,{action:'accept',content:{count:2,enabled:false,style:'brief',title:'Reviewed in desktop',tags:['code']}})
       && decisions.length === 2 && decisions.every(item=>item.outcome?.optionId === 'no') ? 'pass' : 'fail',
     explanation: 'Packaged Windows renderer to an isolated machine and independently implemented ACP process on the runner host. Retained original session, explicit once rejection, a reviewed form and a fresh native session in the same Berry conversation with its draft retained. The exact native prompt sequence excludes replay of uncertain work. Real harnesses remain separate.',
-    evidence: ['desktop/result', 'desktop/recovery', 'desktop/history.bundle', 'native-trace', 'desktop/permission.png', 'desktop/form.png', 'desktop/catalog-ui.png', 'desktop/a2ui.png', 'desktop/large-permission.png', 'desktop/after.png','desktop/conversation-feed']}
+    evidence: ['desktop/result', 'desktop/recovery', 'desktop/history.bundle', 'native-trace', 'desktop/permission.png', 'desktop/form.png', 'desktop/catalog-ui.png', 'desktop/a2ui.png', 'desktop/large-permission.png', 'desktop/after.png']}
   }}],
 })

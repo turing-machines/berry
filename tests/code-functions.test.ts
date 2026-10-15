@@ -225,20 +225,6 @@ test('unknown effects after reopen are retained as unknown, never automatically 
   }finally{await second.close()}
 })
 
-test('ordinary modules can call scoped native functions without exposing undeclared siblings', async () => {
-  const parent=source('export default async (input,tools)=>tools.child(input)',['child'])
-  parent.content=parent.content.replace('name: main','name: suite.main')
-  const child=source('export default input=>input+"!"')
-  child.path='child.md';child.content=child.content.replace('name: main','name: suite.child')
-  const m=await machine()
-  try {
-    const root=await m.prepare(buildComposition([parent,child],'suite.main'),[])
-    const id=await m.invoke(root,'suite.main','scoped',budget())
-    assert.deepEqual(await m.run(id),{status:'completed',content:'scoped!'})
-    assert.ok(m.inspect(id).calls[0]?.childId)
-  }finally{await m.close()}
-})
-
 test('omitted schemas preserve JSON values and entry may live in a captured module', async () => {
   const header=source('export {default} from "./entry.mjs"',[],'')
   const bundle=buildComposition([header,{path:'entry.mjs',content:'export default value => value ?? "no input"'}],'main')

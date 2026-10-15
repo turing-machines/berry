@@ -78,20 +78,6 @@ test('all rejection callers join the original cleanup and retain an uncertain re
   assert.equal(closes, 1)
 })
 
-test('adding an already captured object cannot revise its identity or activation', async () => {
-  let starts = 0
-  const recipe = {id: 'original', dependencies: [], start: () => {starts++; return 7}, close: async () => {}}
-  const scope = new ComponentScope([recipe])
-  await scope.open()
-  recipe.id = 'mutated'; recipe.start = () => {throw new Error('Replacement factory')}
-  scope.add([recipe])
-  assert.deepEqual(scope.inspect(), [{id: 'original', dependencies: [], status: 'ready'}])
-  assert.equal(scope.get(recipe), 7)
-  assert.equal(await scope.activate(recipe), 7)
-  await scope.close()
-  assert.equal(starts, 1)
-})
-
 test('rejection withdraws a pending component before its late factory value can be published', async t => {
   const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>()
   let closes = 0
@@ -113,4 +99,73 @@ test('rejection withdraws a pending component before its late factory value can 
   await rejecting
   assert.throws(() => scope.get(component), /unavailable/)
   assert.equal(closes, 1)
+})
+
+test('failed graph opening cannot return a released dependency or activate remaining roots', async () => {
+  const events: string[] = []
+  const owned = new TestComponent('owned', [], () => ({value: {}, close: async () => {events.push('closed')}}))
+  const failed = new TestComponent('failed', [owned], () => {throw new Error('Opening failed')})
+  const remaining = new TestComponent('remaining', [], () => {events.push('unexpected start'); return {value: null}})
+  const scope = new ComponentScope([failed, remaining])
+  await assert.rejects(scope.open(), /Opening failed/)
+  assert.deepEqual(events, ['closed'])
+  await assert.rejects(scope.activate(owned), /closing|abort/i)
+  await assert.rejects(scope.activate(remaining), /closing|abort/i)
+  assert.throws(() => scope.add([new TestComponent('new', [], () => ({value: null}))]), /closing|abort/i)
+  await scope.close()
+  assert.deepEqual(events, ['closed'])
+})
+
+test('failed graph opening joins an independently opening owner before releasing shared dependencies', async () => {
+  const entered = Promise.withResolvers<void>(), returned = Promise.withResolvers<void>()
+  const events: string[] = []
+  const shared = new TestComponent('shared', [], () => ({value: {}, close: async () => {events.push('close shared')}}))
+  const pending = new TestComponent('pending', [shared], async (_, signal) => {
+    entered.resolve()
+    await returned.promise
+    assert.equal(signal.aborted, true)
+    events.push('returned')
+    return {value: {}, close: async () => {events.push('close pending')}}
+  })
+  const failed = new TestComponent('failed', [shared], async () => {await entered.promise; throw new Error('Opening failed')})
+  const scope = new ComponentScope([failed, pending])
+  const activation = scope.activate(pending)
+  let finished = false
+  const opening = assert.rejects(scope.open(), /Opening failed/).then(() => {finished = true})
+  await entered.promise
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(finished, false, 'Failure cannot publish completion while another opening still owns work')
+  assert.deepEqual(events, [], 'A still-opening consumer retains its dependency until cleanup')
+  returned.resolve()
+  await Promise.allSettled([activation, opening])
+  await opening
+  await scope.close()
+  assert.deepEqual(events, ['returned', 'close pending', 'close shared'])
+})
+
+for (const uncertain of [false, true]) test(`component withdrawal joins reentrant release with ${uncertain ? 'uncertain' : 'confirmed'} cleanup`, async () => {
+  let releases = 0, reentrant: Promise<void> | undefined
+  const failure = new Error('Original cleanup acknowledgement was lost')
+  const component = new TestComponent('owned', [], (_, signal) => {
+    signal.addEventListener('abort', () => {
+      reentrant = scope.reject(component)
+      void reentrant.catch(() => {})
+    }, {once: true})
+    return {value: {}, close: async () => {
+      releases++
+      if (uncertain && releases === 1) throw failure
+    }}
+  })
+  const scope = new ComponentScope([component])
+  await scope.open()
+  const withdrawn = scope.reject(component)
+  const results = await Promise.allSettled([withdrawn, reentrant!])
+  const final = await Promise.allSettled([scope.close()])
+  assert.equal(releases, 1, 'An abort listener cannot acquire a second release of the same allocation')
+  assert.equal(reentrant, withdrawn, 'Every release joins the same original acknowledgement')
+  assert.deepEqual(results, uncertain
+    ? [{status: 'rejected', reason: failure}, {status: 'rejected', reason: failure}]
+    : [{status: 'fulfilled', value: undefined}, {status: 'fulfilled', value: undefined}])
+  assert.equal(final[0]!.status, uncertain ? 'rejected' : 'fulfilled')
+  assert.equal(scope.inspect()[0]!.status, uncertain ? 'unknown' : 'failed')
 })

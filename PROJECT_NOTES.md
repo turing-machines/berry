@@ -40,8 +40,7 @@ canonical delivery, its fresh-input continuation contract and concurrent source
 changes; do not restore the older retained Tool spellings. Unfinished ACP/feed
 and website work is outside this desktop. Cache preparation still costs 205 s in
 this cohort; no full-platform or universal native/model-quality pass is claimed.
-Evidence: artifacts/complete-main-delivery-2026-10-14/verified.json and
-preservation.json; docs/MAIN_DESKTOP_DELIVERY_2026_10_14.md.
+Evidence: docs/MAIN_DESKTOP_DELIVERY_2026_10_14.md.
 
 Completed work integration (2026-10-14): main b0350734 records 236 existing
 completed source/evaluation/documentation files plus one integration suite that
@@ -56,8 +55,7 @@ The compatible f9e86ff2 desktop described below remains installed and running.
 All 244 observed concurrent working files were preserved during index-only source
 integration; newer client transcript/feed work, active performance/History worktrees
 and the ongoing live website journey remain separate. No Cloud rollout or new
-model request. Evidence: artifacts/completed-work-integration-2026-10-14/verified.json;
-docs/COMPLETED_WORK_INTEGRATION_2026_10_14.md.
+model request. Evidence: docs/COMPLETED_WORK_INTEGRATION_2026_10_14.md.
 
 Completion discipline: integrate owned qualified changes into main while retaining
 concurrent edits. A private qualification capture is not main integration. For an
@@ -79,8 +77,7 @@ intervening startup/runtime repairs are retained byte-for-byte. Exact History
 The earlier snapshot preceded another session's update and generation change,
 so it is not a same-generation preservation baseline. No Reset, source selection,
 grant mutation or model request by this task. Original fixture, native observation
-and stale-predecessor refusals remain in
-artifacts/tool-category-delivery-2026-10-14/verified.json. Preserve this delivery.
+and stale-predecessor refusals remain recorded. Preserve this delivery.
 
 Hosting recovery delivery (2026-10-14): Services owns restore intent and fresh
 incarnations; drivers return acquired resources or positive termination evidence.
@@ -107,9 +104,8 @@ values, History prefix 28740, eleven preparations, 208 Targets, three instances,
 exact Usage are preserved; final History 28747 has 4,183 values. No Reset, source
 selection or paid production call. Original fixture, live browser-cache, legacy
 recovery and observer failures remain evidence. No physical OS reboot, full-suite
-or universal model-quality pass is claimed. Evidence:
-artifacts/hosting-architecture-2026-10-14/verified.json and preservation.json;
-architecture/research and remaining ingress scope: docs/WEB_RUNTIME.md.
+or universal model-quality pass is claimed. Architecture/research and remaining
+ingress scope: docs/WEB_RUNTIME.md.
 
 Content storage delivery (2026-10-14): History, Memory, bundles and resident
 Control outcomes use shared bounded physical pages with unchanged logical hashes.
@@ -133,8 +129,7 @@ Full regression retains baseline assertion failures and native process crashes;
 no clean full-suite, native stability or universal latency claim. Original
 qualification, wheel timeout and observer failures remain evidence. Preserve
 concurrent source edits and this combined installed lineage. See
-artifacts/content-storage-2026-10-13/verified.json, preservation.json, regression.json
-and docs/CONTENT_STORAGE_REFACTOR_2026_10_13.md.
+docs/CONTENT_STORAGE_REFACTOR_2026_10_13.md.
 
 Desktop installation I/O repair (2026-10-13): `npm run desktop` stages WSL/UNC
 candidates through the existing native Windows evaluation cache and verifies that
@@ -146,7 +141,7 @@ Do not restore direct UNC candidate scans or manually copy installer dependencie
 The same artifact edf01578 took 294.252 s to verify on the former path; the canonical
 command's final read-only preflight takes 11.304 s, including staging and its
 cache-use lease (first probe: 7.534 s). The witness deliberately supplied a mismatched predecessor and refused before stopping
-Berry. See artifacts/desktop-native-io-2026-10-13/verified.json for scope and tests.
+Berry.
 
 MCP main integration completion (2026-10-13): owned lifecycle/authority refactor
 and shared silent-wait guidance are committed and pushed at 1dafa6fc. The model
@@ -172,7 +167,6 @@ controlled, not real media-generation quality. Original narration failures,
 fixture/cache/observer errors and native Node SIGSEGVs remain evidence; no clean
 full-platform or native-stability claim. All 208 recorded concurrent working
 files were preserved during integration. Source/build/installed/running identities:
-artifacts/mcp-main-integration-2026-10-13/verified.json and preservation.json;
 docs/MCP_LAYER_AUDIT_2026_10_12.md.
 
 Feed retention delivery (2026-10-12): the virtual feed retains up to 48 recently
@@ -194,7 +188,7 @@ Usage and calls remain unchanged. A separate fake showcase of all 38 catalog
 components uses this same artifact and remains open (main 30696), with no external
 model requests. Original failed/interrupted cohorts, ResizeObserver notifications
 and accessibility focus warnings remain recorded; no full-platform or warning-free
-claim. Evidence: artifacts/feed-retention-2026-10-12/verified.json.
+claim.
 
 Feed visual repair delivery (2026-10-12): inline catalog documents grow with
 content and no longer expose a separate root scrollbar (including card 02).
@@ -216,8 +210,8 @@ All 4,739 original History values and 18 preparations remain; revision 26357 has
 21 preparations. No Reset or paid inference. Final fake showcase (desktop 35976,
 profile BerryDemos/feed-visual-final-2026-10-12) is left open on card 02 using the
 same final artifact, with 38 catalog types and 16 publications. The 21-frame final
-visual audit, screenshots, original failures and preservation evidence are in
-artifacts/streaming-ui-2026-10-12/visual-repair.json and verified.json.
+visual audit, screenshots, original failures and preservation evidence are
+recorded.
 
 Access and retained-history delivery (2026-10-12): permission continuations append
 to the same mounted conversation; Activity reads its original root's full chain.
@@ -238,7 +232,7 @@ Secret custody and Usage are unchanged. No Reset or paid inference occurred.
 Original fixture/typecheck failures, the initial source-update 409 and startup
 connection refusal remain evidence. Pre-existing opaque renderer UnknownError
 records remain a diagnostic limitation; no clean full-suite or live-model-quality
-claim. See artifacts/access-history-2026-10-12/verified.json and logging-review.json.
+claim.
 
 User trace document retention (2026-10-12): the Higgsfield question failed after
 all four calls completed because a late-supplied UI guide was readable but absent
@@ -258,8 +252,7 @@ failed preparation and missing old guide remain evidence; this task made no
 source selection, Reset or paid call. Original fixture failures, superseded build
 and stopped slow UNC verifier remain recorded. Canonical delivery used the same
 qualified Windows-local artifact and normal launch environment. No full-platform
-or live-provider quality claim. See artifacts/user-trace-2026-10-12/verified.json,
-preservation.json, original-attempts.json and docs/LOGGING.md.
+or live-provider quality claim. See docs/LOGGING.md.
 
 Platform logging delivery (2026-10-12): portable structured metadata logging now
 covers Control, History, models/Usage, components/services/schedules, HTTP,
@@ -284,8 +277,8 @@ when delivering through native npm. Later independent access-card edits remain
 outside this frozen application; do not replace its logging/runtime with an older
 UI candidate. Cloud 1ff70010 is integrated after 482 passes/two skips; local dev
 profile retained. Docker image build was guard-refused, not bypassed or qualified;
-no remote Cloud rollout. Evidence: artifacts/platform-logging-2026-10-12/verified.json,
-delivery-binding-incident.json and docs/LOGGING.md / LOGGING_RESEARCH_2026_10_12.md.
+no remote Cloud rollout. Evidence: docs/LOGGING.md /
+LOGGING_RESEARCH_2026_10_12.md.
 
 Chat layout and compact access delivery (2026-10-12): final artifact
 8bf21a82e047aa049e6b8f65cd35ec8d73c4c01ac0e79ba5cff8b5733f01f8c1
@@ -305,8 +298,8 @@ passes both typechecks, the 561-file architecture check, 20 focused tests and al
 three packaged permissions/feed/client UX journeys. All ten preparations,
 configuration and secret observations are retained; History advances normally
 from 25459 to 25460. Original fixture/setup failures remain evidence, not passes.
-See artifacts/chat-layout-correction-2026-10-12/verified.json. No full-suite pass
-or isolated thermal qualification is claimed by this UI correction.
+No full-suite pass or isolated thermal qualification is claimed by this UI
+correction.
 
 Composition authority refactor completion (2026-10-12): explicit native Tool
 pools and admitted caller/broker authority now share their existing owners.
@@ -329,8 +322,7 @@ An initial WSL component activation failure required a successful isolated probe
 and explicit reopen before Claude/Codex updates; original failed/interrupted
 checks remain evidence, not passing retries. No paid inference, private Cloud,
 protected legacy tree or workload-policy change. See
-artifacts/composition-authority-refactor-2026-10-12/qualification.json and
-completion-audit.json, plus docs/COMPOSITION_AUTHORITY_REFACTOR_2026_10_12.md.
+docs/COMPOSITION_AUTHORITY_REFACTOR_2026_10_12.md.
 
 Settings and feed delivery (2026-10-12): final artifact
 b8167f52caef1527f5e389f3c1c67d07e21dc3f644348114825987d0e6278302
@@ -340,7 +332,7 @@ The final packaged feed and client UX journeys and client typecheck pass. The
 preceding four packaged settings/permissions journeys cover the unchanged UI.
 Only Berry.exe and app.asar differ from the stable 05b2d9da artifact; its compatible
 runtime, captured catalogs and original user preparations are retained. Concurrent
-core work remains in main. Evidence: artifacts/settings-redesign-2026-10-12/verified.json.
+core work remains in main.
 
 Desktop live-profile compatibility finding (2026-10-12): the settings redesign
 combined artifact 98cb9c4bd819e09229262173a0c6ee504588e16625d222d5122ce568c08e9b6e
@@ -351,8 +343,7 @@ The previous runtime with the final redesigned UI is artifact
 05b2d9da272172b5638f21de9e4fc01d0c54c9691baaaa9fdc59e1bf9e52172d.
 Original preparations and program bytes must remain intact; source core changes
 remain in main. Live-profile restoration needs qualification before that core
-can be delivered again. See artifacts/settings-redesign-2026-10-12/
-combined-runtime-incident.json. Running-app replacement remains authorized.
+can be delivered again. Running-app replacement remains authorized.
 
 Desktop replacement authorization (user, 2026-10-12): the user explicitly permits
 stopping and replacing their running Berry application for an authorized update,
@@ -381,7 +372,7 @@ and shared web 931b320f… use qualified source aea15f89. The failed transition 
 an explicit resolution receipt and no pending marker; future hosted machines use
 that artifact. Other machines retain their pinned releases. Twenty focused and
 45 account/release checks pass, plus public browser acceptance. Original failures
-remain in artifacts/grok-default-2026-10-12/verified.json. The later settings desktop
+remain recorded. The later settings desktop
 83e5655f… preserves runtime repair 71d14550… and was not replaced by Cloud recovery.
 Changing EXPO_PUBLIC variables with a reused Metro cache required a separate
 private TMPDIR/clean export; never delete another session's shared cache.
@@ -396,32 +387,7 @@ was rebuilt, installed and verified running, retaining the intervening startup
 repair. Original History revision 25309, ten preparations, configuration, secret
 observations and Usage were retained. The slow WSL inspection attempt was stopped
 without replacing files; canonical delivery completed from the identical verified
-Windows-local package. No full-suite pass is claimed. Evidence:
-artifacts/desktop-replacement-2026-10-12/verified.json.
-
-Verification cost and desktop scope (user, 2026-10-14): use the affected test files
-or a maintained suite during development. Bare `npm test` and `npm run check`
-must not dispatch the whole platform; full regression requires explicit `--all`
-(`eval qualify --check full` remains explicit release-wide scope). Inspect
-`npm run check -- --plan --suite <suite.json>` before expensive work. Do not repeat
-successful unchanged checks or builds merely because a new task/capture started.
-Use `eval plan/qualify --cases <comma-separated-scenario-paths>` to select affected
-journeys before build admission; API-only selections do not require desktop.
-Static check logs and build outputs may be reused only with matching inputs and
-verified content. Behavioral tests still execute when selected; use `eval resume`
-for an unchanged interrupted qualification. A scoped pass is not a full-suite pass.
-
-Desktop builds/journeys are required for affected packaged-client behavior or an
-authorized application delivery, not for every runtime, test, evaluator or docs
-edit. This supersedes broader automatic rebuild requirements below: choose the
-narrowest boundary that proves the change. A retained exact build is valid when
-its actual inputs and outputs are unchanged. Delivery must still verify the final
-source/build/installed/running identities and preserve concurrent fixes and data.
-
-Create new task worktrees from current main after shared harness changes are
-integrated. Working-tree-only edits in another checkout are not inherited. Existing
-tasks may merge the harness commit before their next capture; never patch a frozen
-qualification source or silently upgrade its evaluator while resuming it.
+Windows-local package. No full-suite pass is claimed.
 
 Verification scope (2026-10-12): maintained `eval qualify` suites declare their
 test files and run those with both typechecks, architecture and packaged journeys.
@@ -436,7 +402,7 @@ test sharding. `npm run check -- --all` explicitly selects the full suite.
 Do not start repeated full checks while fixing fixtures. Keep unrelated hosted
 migrations outside a model/configuration task. Resume only unchanged captured
 sources; original failures and native crashes remain evidence, not passing retries.
-Build/process changes are qualified in artifacts/verification-overhead-2026-10-12/verified.json:
+Build/process changes are qualified:
 71 selected tests (including the 36-check Python host witness), both typechecks,
 architecture and two actual packaged Windows journeys pass. The qualification
 excludes concurrent unfinished product drafts and does not install C:\Berry.
@@ -466,8 +432,7 @@ dispatch or Usage change occurred. desktop-select accepts a retained unavailable
 predecessor only for an otherwise checked explicit source update and preserves its
 connections. Old preparations remain exact evidence. Later independent build-entrypoint
 cleanup is preserved outside this frozen application qualification. Controlled model
-output proves UI mechanics, not live generation quality. Evidence:
-artifacts/gen-ui-trace-2026-10-12/verified.json and delivery-binding-incident.json.
+output proves UI mechanics, not live generation quality.
 
 CPU-only thermal control (user, 2026-10-12): GPU temperature is telemetry only.
 It must never stop work, close admission or reduce capacity. Remove the former
@@ -492,8 +457,7 @@ Frozen source 86009d6818f44cc635a21fbb0c49a8ebcd5f9df8c491045298d8884f0c4b2f43
 matches all ten task files and passes both typechecks and the 555-file architecture
 check. Its full check received SIGSEGV in tests/evaluation-nightly.test.ts; only
 this qualification was then stopped through its verified owner, without retry.
-No full-suite pass or smoke-scenario pass is claimed. Exact receipts and original
-failures: artifacts/cpu-only-guard-2026-10-12/verified.json.
+No full-suite pass or smoke-scenario pass is claimed.
 
 Build entrypoints are canonical: use root `ui:build`, `client:build` and
 `desktop:build`. Desktop-package `build:win`/`build:mac`/`build:linux` and app-package
@@ -515,10 +479,10 @@ reads only its two verified native inputs. Read `evals/README.md` for commands a
 limits; use compact status plus the relevant failing log. Existing local workload,
 actual desktop rebuild/delivery, active-work preservation and live-model acceptance
 rules still apply. A build cache hit is not new test evidence or an installation.
-Qualified evidence: artifacts/build-process-2026-10-12/verified.json. The full
-check passed 2,284 tests (12 skips); both packaged scenarios passed. The repeated
-four-stage desktop build took 4.091 s with identical artifact; unchanged qualification
-continuation took 5.645 s without new check/build/trials. No user app was installed.
+The full check passed 2,284 tests (12 skips); both packaged scenarios passed.
+The repeated four-stage desktop build took 4.091 s with identical artifact;
+unchanged qualification continuation took 5.645 s without new check/build/trials.
+No user app was installed.
 
 Routing delivery qualification (2026-10-12): paged discovery compares the full
 permitted work/agent catalog through one authored classifier and Communication
@@ -543,7 +507,6 @@ was interrupted. The isolated release preserves the installed predecessor and
 the ACP terminal correction; concurrent canonical-format work below is separate.
 Paid budget authorization is USD 100; retained aggregate exposure including old
 uncertainty holds is USD 8.390258006, not an invoice. Native quotas remain separate.
-Evidence: artifacts/routing-fixes-2026-10-11/verified.json and analysis.md.
 
 Canonical package and machine source format (2026-10-12): package.yaml declares
 kind/name/version directly. An agent adds title/description/entry and has no agents
@@ -567,8 +530,7 @@ Earlier assertion failures, GPU cancellations and the original native SIGSEGV
 remain evidence. Later independent routing/Builder/model/protocol/evaluator work
 is preserved and outside this candidate. No user installation, runtime stop,
 State mutation or paid inference was performed. Source/build/isolated-running
-verification is not installed-app readiness. See
-artifacts/package-config-2026-10-11/verified.json.
+verification is not installed-app readiness.
 
 Ten-agent routing stress (2026-10-11, quality FAILED): twenty new live-classifier
 cases cover ten distinct public code-worker agents with different tasks and
@@ -588,9 +550,7 @@ subject uses installed source b78f0e7e; a concurrent task delivered artifact 989
 Its route/choice/Communication readers match, but Agents and Control differ; do not
 claim the entire newer artifact was tested. No product/client source, user runtime
 or desktop distribution was changed by this task. Maintained scenarios/analysis:
-evals/scenarios/routing-team.ts and evals/analysis/routing-team.ts. Original failures,
-source identities, bounded thermal evidence and exact results:
-artifacts/routing-team-2026-10-11/verification.json.
+evals/scenarios/routing-team.ts and evals/analysis/routing-team.ts.
 
 Permissions and duplex Gen UI audit (2026-10-11): ConversationPermissions owns
 the existing per-instance State selection and common Control input barrier;
@@ -615,8 +575,7 @@ two reviewed same-instance continuations activate the fixed instructions. Only
 UI capabilities were added; Higgsfield grants, model connections, Claude/Codex
 selections, secrets and Usage were preserved. Current-name Tool discovery is not
 the inventory of exact retained preparation bindings. See
-docs/GEN_UI_ARCHITECTURE_2026_10_11.md and
-artifacts/permission-card-repro-2026-10-11/verified.json for scope and limits.
+docs/GEN_UI_ARCHITECTURE_2026_10_11.md.
 
 Workspace feed and window chrome (2026-10-11, delivery pending): the workspace
 header is removed; one native window bar owns the focused agent title, circular
@@ -642,8 +601,7 @@ in qualification-11/native-crashes.json, not replaced by the passing combined ru
 No user runtime was stopped or installed by this task. Installed artifact 3741cf7d
 still predates these final changes. Later concurrent Gen UI/account changes require
 qualified combined delivery; these results do not certify that later candidate.
-Source/build verification is not installed-app readiness. Exact evidence and
-remaining step: artifacts/workspace-chrome-2026-10-11/verified.json.
+Source/build verification is not installed-app readiness.
 
 Native SIGSEGV investigation (2026-10-11, unresolved): the original packages test
 core and an independent Python/libc core report a fault address differing from
@@ -655,7 +613,6 @@ Evidence points below application logic but does not establish hardware versus
 firmware/WSL/Hyper-V, or a repair. Do not replace this failure with a passing retry,
 claim that changing Node fixes it, or restart accepted work to investigate.
 Maintained bounded witnesses and interpretation: evals/host/NATIVE_RUNTIME.md.
-Original evidence: artifacts/native-runtime-2026-10-11/.
 The user explicitly requires continuation without reboot for now; do not schedule
 offline diagnostics, restart WSL/Windows or activate a different kernel implicitly.
 
@@ -680,12 +637,10 @@ rollback occurred. Both normal Quits used immediate global Control/Usage idle ch
 Repeated PowerShell windows came from the interactive telemetry task; its action is
 now hidden, verified over 45 seconds with zero visible collector windows. Hidden
 launcher source is installed; an existing workload host was not restarted and loads
-code only on normal retirement. Original failures and identities remain in
-artifacts/permissions-production-2026-10-11/verified.json and the preceding
-artifacts/permissions-live-2026-10-11/delivery/console-final-verified.json.
+code only on normal retirement. Original failures and identities remain recorded.
 
 Testing process (2026-10-11): use maintained `evals/` and `scripts/` owners for
-active automation; `artifacts/` holds outputs and original evidence, not new
+active automation, not new
 task-specific build, verification or lifecycle programs. Do not erase historical
 scripts or failures. Use targeted tests during edits, then the shared
 `npm run eval -- qualify <suite.json>` path for final source/check/build/scenario
@@ -723,8 +678,7 @@ site development is running with the simplified UI and must not be interrupted.
 Later independent e47afe0b changes remain on main and are outside this artifact;
 do not replace this delivered task with an older candidate. Earlier failed checks
 and the intentionally superseded build remain evidence; no full-suite pass or
-elimination of model errors is claimed. See
-artifacts/agent-builder-iteration-2026-10-11/qualification.json.
+elimination of model errors is claimed.
 
 Agent Builder review delivery (2026-10-11): the Builder package now owns an
 instance-scoped Development review interface for stages, exact candidates,
@@ -750,9 +704,7 @@ Usage remained unchanged or were recovered. Ordinary reviewed preparations then
 restored all selected agents with their original code and permissions; Builder
 was subsequently selected with its new UI and the same permissions. The opened
 empty Builder instance ends in /execution/16713. No paid inference, Target alias,
-History rewrite or automatic rollback was performed. See
-artifacts/agent-builder-review-2026-10-11/qualification.json for the incident,
-original failures, exact source/build/installed/running identities and screenshots.
+History rewrite or automatic rollback was performed.
 
 Architecture-audit verification authorization (user, 2026-10-11): the user now
 explicitly requires necessary tests to run automatically without permission
@@ -760,8 +712,7 @@ questions, including further attempts after interrupted checks in this task.
 This supersedes the task's earlier one-run approval limits. Continue using the
 existing workload guard and preserve interrupted evidence, installed limits,
 accepted peer work and the user's runtime. It does not authorize bypassing the
-guard, paid operations or replacing the user's app. See
-artifacts/platform-architecture-research-2026-10-11/automatic-verification-authorization.json.
+guard, paid operations or replacing the user's app.
 
 Disk maintenance (2026-10-11): C: reached zero free bytes, causing the sensor
 collector's WriteAllText IOException and missing temperatures in the still-live
@@ -773,7 +724,7 @@ revision 9 leaves the eight-CPU/105 C workload behavior unchanged and waits for
 old owners to retire normally. The installed `berry-storage.timer` runs bounded
 hourly maintenance; Windows preparation shares a kernel cache lock and refreshes
 last-use time. Evaluation leases/active processes protect caches. See the host
-README and artifacts/disk-cleanup-2026-10-11/. Linux deletion and online TRIM do
+README. Linux deletion and online TRIM do
 not themselves shrink this non-sparse WSL VHD; the prepared Windows compaction
 shortcut refuses a running Ubuntu and never stops accepted work automatically.
 No desktop-client sources or installed Berry distribution changed in this task.
@@ -805,8 +756,7 @@ results do not qualify their accounting/account-recovery changes. All eight
 production paths changed by this audit still exactly match that main revision. No paid inference, Cloud implementation,
 user installation, runtime restart or workload-policy change was performed by
 this audit. Source/build/isolated-running evidence is not installed-app readiness.
-See artifacts/platform-architecture-research-2026-10-11/qualification.json and
-completion-audit.json. Finite shared temperature evidence does not establish
+Finite shared temperature evidence does not establish
 isolated heat attribution, hardware safety or a BSOD repair.
 
 Mandatory desktop completion rule (user, 2026-10-10): if a task changes the
@@ -838,7 +788,7 @@ without restarting its process or accepted work. Growth remains 0.5 CPU per ten
 seconds subject to the existing resource-pressure checks; eight is the ceiling,
 not a fixed reservation or evidence of sustained eight-CPU thermal stability.
 All 23 focused checks pass. Numeric configuration reload required no desktop or
-widget source change. See artifacts/thermal-capacity-8-2026-10-11/verified.json.
+widget source change.
 
 Shared workload policy and 105 C correction (2026-10-11): all numeric host
 policy parameters now live in evals/host/limits.json; installed Linux and Windows
@@ -860,8 +810,6 @@ the older running widget; its original failure is retained. The shared reader no
 retains accepted settings for InvalidDataException and malformed updates. The
 actual final widget was rebuilt, installed and verified running with SHA-256
 fddf4b694d654db54dbd9678ffb208547c9d9661bcc42451f394edde547eb306.
-Current evidence: artifacts/thermal-policy-105-2026-10-11/; the preceding capacity
-candidate and original baseline remain in artifacts/thermal-capacity-2026-10-11/.
 This task did not rebuild or replace C:\Berry; unrelated desktop work is separate.
 
 Thermal continuation correction (2026-10-10): the user explicitly chose to reduce
@@ -873,8 +821,7 @@ never replay the original operation as a thermal response. Thermal admission is
 serial, not closed: an idle warm host can start one queued job instead of keeping
 the queue blocked until a cold baseline. Existing peers keep their place. Sensor
 freshness, the independent GPU limit, explicit cancellation and operation
-deadlines remain separate. The bounded synthetic verification and installed/
-running revision receipts belong in artifacts/thermal-continue-2026-10-10/.
+deadlines remain separate.
 Do not confuse a source update with activation in an older running host, and do
 not terminate existing jobs or discard its accepted queue to activate a policy.
 Earlier dated cancellation records below describe their original policies.
@@ -893,9 +840,9 @@ without a host or widget it stops. There is no boot/autostart trigger. Unknown o
 stale values stay missing; the cache is bounded to 30 minutes and sensor journals
 retain the existing seven-day/64 MiB budget. The elevated collector source was
 updated without restarting the active task; its next invocation loads the update.
-The original installer/check failures remain in artifacts/temperature-widget-2026-10-10/.
-See that directory's verified.json and the widget README for source/build/delivery
-identities, lifecycle and controls. This utility does not qualify BSOD repair.
+The original installer/check failures remain recorded. See the widget README for
+source/build/delivery identities, lifecycle and controls. This utility does not
+qualify BSOD repair.
 
 Explicit ownership and current-form audit (2026-10-10): opening must not infer
 public agents from technical entries, rewrite pinned assembly source, replace
@@ -912,8 +859,7 @@ remain intact. Source gates pass 69 and 72 focused tests plus 11 Recall tests;
 ten counterexamples fail on predecessor sources. Integration over f5e0c5bc passes
 both typechecks, the 511-file architecture check and 24 tests. Original setup and
 fixture failures are retained. Source commit 304d8328 equals the qualified merged
-tree; unrelated dirty work remains separate. See artifacts/current-form-2026-10-10/,
-artifacts/retained-forms-2026-10-10/ and artifacts/architecture-integration-2026-10-10/.
+tree; unrelated dirty work remains separate.
 The earlier thermally cancelled full suite was not replayed and remains unqualified.
 No live runtime, Cloud implementation, deployment or paid inference was changed.
 
@@ -933,7 +879,7 @@ controls fail on the predecessor. Initial fixture/setup failures are retained.
 No live runtime, Cloud implementation or paid operation was exercised. The prior
 thermally cancelled full check was not replayed. Automatic historical agent and
 credential conversions remain a separate open audit gate. See the entity audit
-follow-up and artifacts/utils-drift-2026-10-10/qualification.json.
+follow-up.
 
 Architecture refactor correction (2026-10-10): the user requires one canonical
 implementation while developing the platform from scratch. Refactor in place and
@@ -963,8 +909,7 @@ The integration run passed 30 of 32 checks; its two obsolete expectations were
 corrected to distinguish a missing resource's explicit refusal from unavailable
 program code. Both corrected checks and the offline desktop writer-exclusion
 witness pass. The original failing run remains in the qualification evidence.
-See docs/ENTITY_ARCHITECTURE_AUDIT_2026_10_10.md and
-artifacts/entity-audit-2026-10-10/qualification.json for exact source and limits.
+See docs/ENTITY_ARCHITECTURE_AUDIT_2026_10_10.md.
 
 Captured UI catalogs (2026-10-10): the canonical json-render validator, parser
 and renderer now consume immutable catalog artifacts. UIHost owns current and
@@ -988,8 +933,7 @@ The user confirmed Reset is being repaired in another task. The isolated candida
 fe45b82dc66a1a56eb88b874164ce68d7c3052c676ba4a73b350f6104fdc5a82 predates that
 repair: qualify a combined release rather than replacing intervening work with it.
 Existing conversations retain accepted instructions. New assistant instructions
-require an explicitly selected new preparation and a new conversation. Evidence:
-artifacts/agent-workspace-delivery-2026-10-10/capture-verified.json. The bounded
+require an explicitly selected new preparation and a new conversation. The bounded
 shared-host journal contains 949 samples at 70–102 C with baseline/cooldown and
 concurrent workload evidence; this is not isolated heat attribution or sustained
 thermal qualification. This task has not changed or restarted the user's runtime.
@@ -1010,9 +954,8 @@ Windows candidate passes 63 checks and the packaged UI journey. Integration with
 the subsequent utility refactor passes both typechecks and 65 focused checks.
 Delivery is not qualified: the new exact show_ui Target differs for retained Assistant
 and Claude Code preparations. Do not alias those Targets or silently replace
-their accepted programs. See artifacts/agent-workspace-delivery-2026-10-10/ for
-the original failed checks, frozen-source evidence and catalog compatibility
-comparison. The user runtime has not been stopped or updated by this correction.
+their accepted programs. The user runtime has not been stopped or updated by
+this correction.
 
 Delegated agent workspace (2026-10-10): Agents projects Communication's original
 public message openings alongside launcher/Development opens. Authenticated call
@@ -1034,9 +977,8 @@ Earlier compiler/fixture/cycle failures remain retained. Controlled fixtures use
 no paid inference. Original History showed a 19.029-second first acknowledgment,
 including a 9.482-second post-routing model call, and an 8.471-second queue wait
 for the first development generation. This does not measure a new live speedup.
-See artifacts/agent-workspace-2026-10-10/verified.json and analysis.md for original
-read-only evidence and finite thermal records. No Windows artifact was delivered
-by this task; accepted conversations retain their original code/subscriptions.
+No Windows artifact was delivered by this task; accepted conversations retain
+their original code/subscriptions.
 The separate earlier active-work delivery interruption remains in the audit below.
 
 Platform architecture audit (2026-10-10): checkpoint `59caa7ab`; refactor
@@ -1063,8 +1005,6 @@ inspect existing global Control calls and Usage outstanding work, not only visib
 instances; observation failure does not authorize an automatic rollback restart.
 The conservative task guard now refuses the original snapshot. Atomic runtime
 admission handoff remains an open gate in Updates, not a new registry/manager.
-See `artifacts/platform-audit-2026-10-10/qualification.json`, original delivery
-failure, read-only incident inspection and finite thermal evidence.
 
 Attachment routing corrections (2026-10-10): Retained Files revision 2 adds the
 separately granted `inspect_file` operation over existing scoped Content, with
@@ -1086,8 +1026,7 @@ Codex/Claude also passed the original pixel-font cases. Earlier Luna/Sol pixel
 OCR errors, a spending refusal, intermediate fixture failures and AB's checksum
 refusal remain retained; ordinary printed-text success does not repair arbitrary
 model recognition. The original full check had three failures before correction.
-See `artifacts/routing-attachment-fixes-2026-10-10/verified.json` and its finite
-thermal evidence. This is source qualification, not a new Windows delivery or
+This is source qualification, not a new Windows delivery or
 macOS qualification. Saved selections/grants and existing conversations were not
 changed; new file consumers require ordinary component/grant/preparation updates.
 
@@ -1110,8 +1049,8 @@ remains configured, not probed. The full root check passed both typechecks and
 the 504-file architecture check, then the host cancelled it at sustained critical
 temperature after 338 completed top-level tests. It is not a green full suite and
 was not automatically replayed. Original evidence-redaction and delivery-checker
-failures, rollback, successful qualification and preservation receipts remain in
-`artifacts/resource-discovery-completion-2026-10-10/`. No paid generation or Cloud
+failures, rollback, successful qualification and preservation receipts remain
+recorded. No paid generation or Cloud
 deployment is qualified by this work. New conversations use the new preparations;
 existing instances keep their original programs and captured permissions.
 
@@ -1134,8 +1073,7 @@ automatically or claim production readiness. The candidate was not delivered.
 Another task installed `d5d1c537623bf1227ea95a0b26ade6d370a8926c6a73b987731e4f8c78be4b58`
 while qualification was running; preserve that intervening work before any later
 delivery. Original failures, unsealed SQLite evidence, diagnostic-only recovery,
-full feed review and cleanup are retained in
-`artifacts/harness-completion-2026-10-10/qualification.json`.
+full feed review and cleanup are retained.
 
 Harness opening and continuity correction (2026-10-10): Control execution status
 is authoritative even when no new Port output arrives; the shared Conversation
@@ -1166,16 +1104,14 @@ and a host-attachment timeout remain recorded. Later full checks were thermally
 interrupted; both typechecks, architecture and focused ownership/client checks
 passed. Thermal cancellations and incomplete trials remain failures. Short passing
 runs do not qualify hardware safety, and Windows-launched WSL owners are outside
-proven parent-cgroup containment. See
-`artifacts/harness-opening-2026-10-10/qualification.json` and both ACP READMEs.
+proven parent-cgroup containment. See both ACP READMEs.
 
 Laptop thermal measurements (2026-10-10): the user requires timestamped CPU
 temperature and workload evidence during local testing. Record bounded test/eval
 sessions, with a short baseline and cooldown; do not leave a 24/7 collector.
 Retain explicit missing/stale sensor states rather than zero-degree readings.
 Low CPU utilization alone does not authorize increasing load on this laptop.
-The diagnostic collector and initial one/two-CPU pilot are in
-`artifacts/thermal-harness-study-2026-10-10/`; these short trials do not qualify
+The short initial one/two-CPU pilot trials do not qualify
 sustained thermal safety. The configured host now automatically guards ordinary
 Berry/Cloud npm test, check, eval and build commands; see `evals/host/README.md`.
 It owns aggregate OS CPU/memory limits, session-only temperature evidence and
@@ -1183,8 +1119,8 @@ bounded cleanup. Use `npm run workload -- <command>` for other direct heavy
 commands and `npm run workload:status` for a read-only status. Do not bypass the
 host or replay a thermally cancelled evaluation automatically. Windows/device
 leases remain required; GPU/privileged containers and unmanaged model servers
-are not qualified by CPU containment. Verification evidence is retained in
-`artifacts/thermal-host-2026-10-10/`; this does not establish BSOD root-cause repair.
+are not qualified by CPU containment. The verification does not establish BSOD
+root-cause repair.
 The guarded root check passed both typechecks and the 499-file architecture check,
 then was cancelled at an observed 80 C (exit 125) after 322 completed top-level
 checks. It is not a green full suite. The user's subsequent correction rejects
@@ -1194,7 +1130,7 @@ or 100 C immediately; see the host README for hysteresis and evidence limits.
 These provisional settings are not measured BSOD temperatures or OEM guidance.
 The correction passed focused root checks (14 policy checks, both typechecks,
 499-file architecture check), a 180-sample decision replay, and Windows synthetic
-parity/lifetime witnesses; see `artifacts/thermal-policy-correction-2026-10-10/`.
+parity/lifetime witnesses.
 These results do not establish that a full suite passes under a new physical load.
 Validate policy changes with recorded/synthetic traces and bounded checks, not
 by heating this laptop until a crash or replaying uncertain evaluation effects.
@@ -1208,8 +1144,7 @@ mean Linux workload CPU was only 0.192 CPU; Windows VM/kernel work is a separate
 accounting scope. A focused 107-test run passed in 91 seconds with temperature
 p95 78 C and peak 91 C. The aggregate Linux ceiling remains three CPUs; neither
 an optimal throughput setting nor extra thermal headroom is established. Compare
-fixed workloads and queue time separately before increasing capacity. See
-`artifacts/thermal-tuning-2026-10-10/findings.json` and its retained journals.
+fixed workloads and queue time separately before increasing capacity.
 
 Thermal usability follow-up (2026-10-10): the user explicitly requested weaker
 restrictions and rejected a six-second critical-temperature confirmation window.
@@ -1223,8 +1158,7 @@ raising the three-CPU Linux budget. Keep Windows/device leases and cancellation
 semantics. A temperature drop after an earlier cancellation does not prove that
 the same work would have cooled had it continued. The newer recorded period had
 eight cancellations in five episodes, and reached 103 C even with no active
-guarded job. See `artifacts/thermal-tuning-followup-2026-10-10/` for the original
-journal, comparative graph and bounded validation. Earlier dated settings and
+guarded job. Earlier dated settings and
 evidence above describe their own runs, not the current installed policy.
 
 CPU cancellation boundary correction (2026-10-10): the user explicitly requires
@@ -1233,8 +1167,7 @@ of duration. Policy revision 5 removes the former 95 C/30-second cancellation an
 starts its 15-second timer only strictly above 100 C; returning to 100 C resets it.
 The immediate 103 C condition, admission/backoff, sensor freshness and independent
 GPU rule remain. Linux and Windows must use the same CPU boundary. Earlier dated
-records retain their original results; see `artifacts/thermal-cpu-100-2026-10-10/`
-for this correction and its actual installed/running revision evidence.
+records retain their original results.
 The updated workload client waits before submitting to an older running policy,
 allowing that service to drain accepted work and retire without interruption.
 Nested commands already admitted to its cgroup retain their existing reservation.
@@ -1264,8 +1197,7 @@ configuration, permissions, secret references and Usage were preserved. The
 browser handoff was followed by the isolated observer; real OS browser launch,
 provider login, hosted relay and mobile callbacks are not qualified. Later full
 Linux checks retain Node SIGSEGV and isolated-checkout setup failures; focused
-passing checks do not establish native-fault repair or a fully green suite. See
-`artifacts/resource-foundation-2026-10-10/verified.json` and original logs.
+passing checks do not establish native-fault repair or a fully green suite.
 
 Machine work context and routing (2026-10-10): observable machine state projects
 Installations, Control and History; do not add a mutable routing-context registry.
@@ -1287,8 +1219,8 @@ Assistant/Agent Builder and Claude Code/Codex restart/readers passed in isolated
 Linux profiles. Only eight of twenty generation connections passed the complete
 strict routing matrix; retain schema, loop, deadline, direct-clarification and
 HTTP failures. Media catalog presence and pending Voice Call are not execution
-qualification. See `artifacts/machine-routing-live-2026-10-10/verified.json` and
-Messaging for frozen revisions, thermal interruptions and exact coverage.
+qualification. See Messaging for frozen revisions, thermal interruptions and
+exact coverage.
 
 Real recipient follow-up (2026-10-10): routing remains a Tool; correct direct
 answers or necessary clarification do not require a classifier call. The new
@@ -1299,8 +1231,8 @@ automatically replay the pending classification. Read-only inspection preserved
 History byte-for-byte. A controlled regression fixed dropped initial native
 invocation input using the existing conversation queue. Discovered conversation
 version 6 requires ordinary review; prior preparations stay exact. Upgrade checks
-from versions 1–5, root typecheck and architecture check pass. See
-`artifacts/routing-journeys-2026-10-10/verified.json` and Messaging for full limits.
+from versions 1–5, root typecheck and architecture check pass. See Messaging
+for full limits.
 
 Agent description path correction (2026-10-10): agents are a root section,
 `$.machine.agents`, with no software nesting or alias. Templates owns the
@@ -1336,10 +1268,9 @@ was delivered to `C:\Berry`. Its final UI-only delivery preserved all 208 curren
 Targets, eight preparations, four conversations, 28 models, settings, grants,
 secret references and Usage. No inference ran on the user machine. The renderer
 was rebuilt from qualified predecessor sources with one presentation correction;
-its runtime is byte-identical to the 21-test Windows candidate. Read
-`artifacts/routing-release-2026-10-10/verified.json` and Messaging for distinct
-frozen revisions, original failures and thermal records. This does not qualify
-all models, macOS or separate native attachment/permission work.
+its runtime is byte-identical to the 21-test Windows candidate. Read Messaging
+for distinct frozen revisions, original failures and thermal records. This does
+not qualify all models, macOS or separate native attachment/permission work.
 
 Machine vocabulary and prompt correction (2026-10-09): Assistant, Agent Builder
 and Video Studio are agents, not applications. Application means classical
@@ -1356,7 +1287,7 @@ passed isolated Windows reader and desktop checks; its summary measured 1,531
 bytes. Delivery timed out after ten minutes waiting for another live Windows UI
 evaluation's lease, before any user-machine mutation. The installed predecessor
 remains `b892d009d3fe0062b56aa23f9c7fa06a63b6f5b3b941b48f897a43779e562d02`.
-See `artifacts/machine-summary-2026-10-09/verified.json`; later delivery must retain
+Later delivery must retain
 the corrected reader and assistant prompt, and must not replace intervening work.
 
 Machine description follow-up (2026-10-09): `get_machine` projects existing
@@ -1382,9 +1313,9 @@ UI Target check. All three retained conversations accept input with their old
 Targets and permissions; the separate Video Studio selection/ceiling changes
 were preserved. The older-artifact delivery guard correctly refused replacement.
 The feature's final root check had 1,772 passes, nine skips and six SIGSEGV file
-failures; both typechecks and the 493-file architecture check passed. See
-`artifacts/machine-description-2026-10-09/verified.json`; do not treat the first
-candidate as accepted or overwrite these records with an inferred success.
+failures; both typechecks and the 493-file architecture check passed. Do not
+treat the first candidate as accepted or overwrite these records with an
+inferred success.
 
 Video Studio image routing (2026-10-09): the authored prepare_image → choose_image
 → generate_image chain selects four Sunburst/Flare final/draft presets using
@@ -1404,8 +1335,7 @@ agents, four exact retained preparations, existing instances, keys and Usage.
 Two explicitly needed image grants were added. Current delegation descriptors
 therefore change; verify retained accepted Targets independently of current-name
 selection. Existing conversations keep their original code. Original failures,
-native fault limits and delivery evidence remain in
-`artifacts/video-studio-image-routing/qualification.json`. Read the bundle and
+native fault limits and delivery evidence remain recorded. Read the bundle and
 OpenRouter READMEs for limits.
 
 OpenRouter media catalog follow-up (2026-10-09): seven image models and Seedance
@@ -1447,7 +1377,7 @@ or replay an uncertain upload. The isolated Windows 100 MiB MP4 journey passed
 draft reload, sending, playback, digest-equal export and cumulative-limit refusal.
 Artifact `8510be39ab8ca2b0b8746247bda0b643a0410851902963910702576954d5d04a`
 was delivered to `C:\Berry`, preserving machine configuration, instances and
-Usage. See `artifacts/attachments-100mib/verified.json`, Clients and Media.
+Usage. See Clients and Media.
 The direct-machine witness does not qualify the separately owned Cloud relay's
 8 MiB profile. The full check had 1,784 passes, two failures and seven skips;
 the affected files passed separately. Do not describe that run as fully green.
@@ -1462,7 +1392,7 @@ file reads cannot dispatch/retry work. Video Studio uses this contract with a
 packaged default view and finite State reader, without a new viewer service.
 Read UI Presentation for the authority, refresh allowance and persistence bounds.
 The qualified artifact `e32943cccf4b1c59e1b667c6faaf0daf2e4102fe99dfd9217ab8065bf93e4b60`
-was delivered to `C:\Berry`; see `artifacts/instance-interface/verified.json`.
+was delivered to `C:\Berry`.
 Later deliveries must retain these shared client/backend changes. Existing
 instances keep their original declarations; updating a selected package does not
 rewrite them. The new Video Studio instance uses its newly selected preparation.

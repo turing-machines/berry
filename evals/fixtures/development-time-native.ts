@@ -16,7 +16,7 @@ import {nativeAppServerTurn} from './development-time-app-server.ts'
 
 // Actual Codex -> official Collector, with a controlled loopback provider.
 // No external inference, credentials, tools or production profiles are used.
-const directory = resolve(process.argv[2] ?? 'artifacts/development-time-native')
+const directory = resolve(process.argv[2] ?? join(tmpdir(), 'berry-development-time-native'))
 const mode = process.argv[3] ?? 'refusal'
 const surface = process.argv[4] ?? 'exec'
 assert.ok(['exec', 'app-server'].includes(surface), 'Unknown native surface')

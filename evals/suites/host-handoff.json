@@ -1,22 +1,39 @@
 {
-  "description": "Atomic idle admission and ordered Host cleanup, with account discovery independent of sign-in. Control races, recovery, HTTP authority, retained records and actual packaged lifecycle/account journeys; no paid inference or fleet activation.",
+  "description": "Cloud account and host handoff: account authorization, Cloud model adapters and host channels.",
   "tests": [
-    "tests/desktop.test.ts",
-    "tests/desktop-update.test.ts",
+    "tests/account-authorization.test.ts",
+    "tests/browser-account.test.ts",
+    "tests/cloud-account.test.ts",
+    "tests/cloud-call-defaults.test.ts",
+    "tests/cloud-chat.test.ts",
+    "tests/cloud-classification.test.ts",
+    "tests/cloud-generation.test.ts",
+    "tests/cloud-generation-recovery.test.ts",
+    "tests/cloud-mail.test.ts",
+    "tests/cloud-model-policy.test.ts",
+    "tests/cloud-responses.test.ts",
+    "tests/cloud-stream.test.ts",
+    "tests/host-channel-ownership.test.ts",
+    "tests/host-delegation-compatibility.test.ts",
     "tests/host-handoff.test.ts",
     "tests/host-opening.test.ts",
-    "tests/host-channel-ownership.test.ts",
-    "tests/control.test.ts",
-    "tests/control-dispatch-lifetime.test.ts",
-    "tests/control-recovery.test.ts",
-    "tests/http-authority.test.ts",
-    "tests/ports-http.test.ts",
-    "tests/runtime-compatibility.test.ts",
-    "tests/cloud-account.test.ts"
+    "tests/host-options-ownership.test.ts",
+    "tests/model-binding-identity.test.ts",
+    "tests/model-catalog.test.ts",
+    "tests/model-defaults.test.ts",
+    "tests/model-session.test.ts",
+    "tests/openrouter-routing.test.ts",
+    "tests/request-configuration.test.ts"
   ],
   "cases": [
-    {"scenario": "evals/scenarios/host-handoff.ts"},
-    {"scenario": "evals/scenarios/cloud-account.ts"},
-    {"scenario": "evals/scenarios/desktop-smoke.ts"}
+    {
+      "scenario": "evals/scenarios/cloud-account.ts"
+    },
+    {
+      "scenario": "evals/scenarios/host-handoff.ts"
+    },
+    {
+      "scenario": "evals/scenarios/cloud-assistant.ts"
+    }
   ]
 }

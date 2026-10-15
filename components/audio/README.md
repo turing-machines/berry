@@ -216,13 +216,8 @@ only one and removes it while retaining accepted work. Configuration tests cover
 host conditions and one portable installation name.
 
 The packaged Windows management journey checks real enumeration and device UI
-refresh without recording. `evals/scenarios/audio-native.ts` checks exact known
-speech through real ALSA and local Parakeet, with independently graded retained
-bytes and text. It uses a private file PCM, not a physical microphone. The Python
+refresh without recording. The Python
 lifecycle witness injects PCM state/return failures into the real helper algorithm.
-The explicit `audio-device` Windows evaluation exercises a selected physical
-microphone, concurrent-use refusal, cancellation with a late native receipt and
-isolated backend loss. It does not disable the host device or change OS privacy.
 Known native endpoint invalidation withdraws the Device reference; explicit
 rediscovery supplies a new instance. Unknown failures and XRUN do not establish
 physical removal. The WASAPI algorithm also has controlled COM fault witnesses
@@ -230,7 +225,6 @@ for start, release, stop, invalidation, packet limits and tail drain.
 `tests/audio-recording.test.ts` covers task-scoped intermediate retention,
 independent implementation, explicit stop and uncertain interruption. Native
 fixtures check one acquisition across segments and bounded output queues.
-`evals/scenarios/audio-recording.ts` checks the corresponding Windows path.
 Physical unplug, privacy revocation, representative ASR quality, Linux hardware,
 macOS, unattended recording and synchronized media require separate witnesses.
 The dated results and exact artifact identities belong to the

@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
 import {mkdir, open, rm, writeFile} from 'node:fs/promises'
-import {resolve} from 'node:path'
+import {join, resolve} from 'node:path'
+import {tmpdir} from 'node:os'
 import {performance} from 'node:perf_hooks'
 import {typecheckCommand} from '../../scripts/check-inputs.ts'
 
 // Run through npm run workload in a prepared task checkout. Every comparison
 // checks the actual project; the temporary included source is owned exclusively.
-const directory = resolve(process.argv[2] ?? 'artifacts/typecheck-performance-' + Date.now())
+const directory = resolve(process.argv[2] ?? join(tmpdir(), 'berry-typecheck-performance-' + Date.now()))
 await mkdir(directory, {recursive: false})
 const fixture = 'tests/typecheck-performance-control-' + process.pid + '.ts'
 const info = '.build-cache/checks/performance-' + process.pid + '.tsbuildinfo'

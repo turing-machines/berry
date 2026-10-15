@@ -15,12 +15,13 @@ do not echo the entire document. Use `eval status <directory>` when full current
 state is needed. Error previews are bounded; the original report is unchanged.
 
 Use maintained commands and case files. Keep executable automation in `evals/`
-or `scripts/`; task artifact directories hold results, logs and captured source.
+or `scripts/`.
 
-`evals/suites/activity-presentation.json` verifies text-only retained activity and
-current ACP command patches through the shared report/Code consumers. It checks
-default folding, complete copy, bounded headings, reload and immutable History in
-the actual Windows package, then exercises the ordinary ACP conversation.
+The `activity-presentation` journey in `evals/suites/client-foundation.json`
+verifies text-only retained activity and current ACP command patches through the
+shared report/Code consumers. It checks default folding, complete copy, bounded
+headings, reload and immutable History in the actual Windows package;
+`evals/suites/acp-lifecycle.json` exercises the ordinary ACP conversation.
 The [industry review and process decisions](RESEARCH.md) explain the current
 changes and their limits. Historical evidence is preserved.
 
@@ -30,7 +31,8 @@ index and destination receipt remain. Machine History, credentials, logs, source
 and failure reports stay retained. `berry-storage.timer` also sweeps completed
 trial caches, deletes WSL crash dumps without compression, and retires unused
 builds every five minutes; exact artifact leases protect active evaluations.
-See [storage maintenance](host/README.md) and `evals/suites/storage-maintenance.json`.
+See [storage maintenance](host/README.md) and the `storage-maintenance` journey in
+`evals/suites/desktop-delivery.json`.
 
 | Need | Command |
 | --- | --- |
@@ -175,8 +177,9 @@ runtime outside `app.asar`. Each completed distribution gets its own full manife
 and retains independent writable files. Both stages use the existing bounded
 build receipts and output-writer leases. This still builds the actual final
 distribution; it never certifies an older runtime. Other platforms retain Electron
-Builder's complete resource/signing transaction. The focused qualification suite
-is `evals/suites/desktop-package.json`.
+Builder's complete resource/signing transaction. Its assembly and build-cache
+tests are in `evals/suites/verification.json`; `evals/suites/desktop-delivery.json`
+exercises actual packaged startup and restart.
 Build workers copy restored trees with Node's synchronous clone/copy primitive,
 avoiding a worker round trip for every filesystem entry. Content verification,
 independent writable copies and output ownership are unchanged.
@@ -261,26 +264,12 @@ backoff remain the workload host's separate decision.
 
 ## Interaction ownership
 
-`interaction-observation.ts` runs the shipped Assistant with live Grok 4.7 (default), Luna or Opus
-against a public worker whose grants exceed the reader's. It checks active and
-completed status without exposing the worker's private input. Input requires
-`model` (`configured`, `luna` or `opus`; default `configured`) and `budgetUSD` up to one dollar; `preflight:true`
-constructs the same owners without inference.
-
-`interaction-interruption.ts` uses real parent and worker models with controlled
-resource/status barriers. It checks one original async call through Stop and new
-input, then one completion. `agent-builder-interruption.ts` uses the unmodified
-shipped Builder and actual isolated workspace Tools to build, independently
-verify and install a small agent across the same interruption. It also checks
-the delivered behavior after reopening. Both require an explicit `budgetUSD`;
-the latter permits up to two dollars. Rejected proposals remain evidence and
-are not counted as admitted workers. Cancellation-related unknown Usage remains
-unknown; a functional grade is not a zero-charge assertion.
-
-`evals/suites/interaction.json` is the controlled final check/build/desktop gate.
-Its actual Stop button journey checks retained partial output, background work,
-drafts and reload. It also exercises the existing workspace and live permission
-admission paths. This suite does not replace the separately budgeted live runs.
+The actual Stop button journey, `response-interruption` in
+`evals/suites/client-foundation.json`, checks retained partial output, background
+work, drafts and reload. That suite's `agent-workspace` journey and the
+`agent-permissions` journey in `evals/suites/gen-ui-actions.json` exercise the
+existing workspace and live permission admission paths. These controlled
+journeys are not live model evaluations.
 
 ## Ten-agent routing stress
 
@@ -297,269 +286,33 @@ Add `"phase":"start"` to separately route ten initial tasks through the same
 mechanism. This reveals agents omitted from the classifier's candidate page.
 These are **controlled callers and code workers with a live classifier**; they
 do not measure Assistant context formulation, native harness behavior or the
-packaged renderer. Use `routing-journeys.ts` for those public-agent/live model
-paths. Keep the exact installed source snapshot when qualifying an installed app.
+packaged renderer. Keep the exact installed source snapshot when qualifying an
+installed app.
 
 Run live cases with the ordinary `eval run` command and explicit private provider
 credentials. The scenario bounds both request count and conservative classifier
 exposure, retains all quality failures, and stops on provider/evaluator errors.
 The separate `evals/suites/routing-team.json` contains only the no-inference
-preflight. `evals/analysis/routing-team.ts` reads original evidence and final closed
-Usage without reopening a runnable machine or repeating a failed operation.
+preflight.
 
 `npm run eval:semantic-routing` runs both live ten-agent phases through that
 same maintained runner. Each input has one admitted `route_request`; semantic
 choices may span several bounded comparisons, while exact literal execution
 delivery needs no classifier. Analysis groups comparisons by their original
 routing Call rather than assuming one model call per request. The controlled
-`routing-release.json` suite adds actual packaged Gen UI/workspace and distribution
-journeys; use `eval qualify` to run the full source check before rebuilding it.
-
-## Live conversation permission cards
-
-`evals/scenarios/agent-permissions-live.ts` exercises the actual Assistant,
-Agent Builder or Video Studio package against real OpenRouter inference and the
-packaged desktop renderer. Supply an input JSON with `subject` equal to
-`assistant`, `agent-builder` or `video-studio`, and an explicit `budgetUSD` up to
-`"2"`. Run each subject through `npm run eval -- run ... --input <input.json>
---desktop <verified-distribution> --resource eval-laptop`. This is a paid live
-evaluation, separate from the controlled `agent-permissions` suite.
-
-The fixed Russian conversation asks about Higgsfield without requesting UI. It
-checks a neutral greeting, immediate status card, connection request without
-self-grant, refusal, a false textual grant claim, actual checkbox grant, and checkbox revocation followed by
-reload. The original agent must retain the NOCTURNE context and observe the new
-grant in the same conversation. Missing rendered controls fail even if prose
-mentions permission settings. Model replies are never injected. Provider sign-in
-observations and unrelated external operations are controlled; no Higgsfield
-media operation is authorized. This qualifies model choice of the UI and live
-permission handling, not Higgsfield transport health or generated media quality.
-Original History, public answers, screenshots, provider request identities and
-Usage accounting remain trial evidence, including failures. Stop on evaluator
-errors; a corrected source requires a new retained trial and final desktop build.
-
-Set `journey:"duplex"` for the five-step form → agent → same-surface update
-scenario. The real model must bind input delivery, receive an unpredictable
-submitted value, replace the original surface, preserve that result on reload,
-and read the accepted action through `machine.ui.inspect`. Local-only confirmation is a
-failure. `model:"configured"` (default), `model:"luna"`, `model:"haiku"` and `model:"opus"` select explicit chat models;
-the public package's classification dependencies remain available. The grader
-also checks that the requested chat model actually ran. Each trial has its own
-finite budget and retains failed model behavior rather than retrying it invisibly.
-
-## Live native MCP workflow
-
-`mcp-model-live.ts` runs the shipped Assistant or an independent nested Code/Model
-workflow with the configured live model. Input requires `budgetUSD` up to `"2"`;
-`nested:true` selects the independent workflow, and `preflight:true` uses no model.
-Only OpenRouter is live: the MCP peer uses the full 39-operation public Tool
-selection retained in the 2026-10-13 trace, staggered preparation replies and
-controlled delayed job results. `protocol:"tasks"` selects an unrelated server
-with one standard task-augmented Tool. It checks direct operation admission, one
-effect, no duplicate metadata calls, unchanged-status silence, original Port
-attachments and batch joins. The task profile also bounds model calls independently
-of protocol polls. The nested workflow forwards its declared output Port.
-Grading reads the root Port's public answers and the admitted inference output
-connections: internal Tool-decision prose remains original evidence, but must not
-be published or streamed as a user answer. Explicit Tool publications remain
-connected. Ordinary and nested cases allow at most seven model decisions; Tasks
-allows three. The fixture verifies its complete protocol path before paid dispatch.
-This qualifies model decisions, not real provider availability or generated media.
-Original failed trials remain evidence when instructions or grading change.
-
-## Higgsfield tool probes
-
-`higgsfield-tools` is an opt-in, finite API witness on a fresh ordinary machine.
-Supply the official CLI export through `HIGGSFIELD_CLI_SECRET`, never scenario
-input, and include its values in the runner's private redaction set. Keep other
-refresh owners closed. This scenario uses no language model, but provider media
-operations can still spend website credits; inspect existing project spending
-and every exact quote before supplying a paid probe.
-
-The scenario writes `catalog.json` and `ready.json` in its trial directory. Supply
-`policy.json` with at most 32 explicit provider Tool names. It updates only this
-isolated machine, reopens it and admits a finite code routine. Each successive
-`probes/NNN.request.json` contains `{id, tool, input}`; `tool` is `higgsfield.mcp`
-or `web.download`. Use the returned catalog token and exact described schemas.
-Optional `expect: "refused"` marks a deliberate negative probe. Each request has
-one retained intent and a corresponding result; a failed or uncertain effect is
-never submitted again. A terminal `{finish: true}` checks all original receipts,
-calls and file bytes after reopening. There are at most 120 probes and one hour.
-
-Place explicit `ffmpeg` and `ffprobe` executables in `trial/decoder` before a
-download probe. Every retained media file is hashed and completely decoded. The
-report preserves unexpected refusals even when later discovery succeeds. Its
-transport grader does not establish semantic media quality, invoice settlement,
-all provider Tools, Marketplace execution or the user's desktop preparation.
-The workload guard retains session-only temperature evidence; the scenario adds
-a twenty-second baseline and cooldown.
-
-## Original video reference
-
-`video-studio-reference-live` is an opt-in paid Windows journey through the
-packaged machine and standard Conversation UI. It imports one explicitly pinned
-original file, restores the attachment draft, sends the supplied request, asks
-for status during asynchronous production, decodes the resulting film, and
-restarts the isolated application to verify saved playback without generation.
-It checks the actual sampled JPEG delivered to planning against retained bytes.
-Version 2 also checks each retained image selection against the actual model and
-quality used by the provider. A finished-film request must exercise final profiles.
-The file is external trial input; never commit a user's media or credential.
-
-Version 3 accepts an explicit `higgsfield: {model, parameters, maxCredits}` video
-selection and `HIGGSFIELD_CLI_SECRET` through the private observer channel. The
-journey supplies that decision in the same conversation before attaching the
-unchanged original reference and sending the exact creative request. It verifies
-that every generated shot used the selected Higgsfield model and original unique
-job, with retained uploads/downloads and a bounded total credit quote. Other media
-and language models still use the separately bounded USD resources. This option
-cannot be combined with the historical `retainedMediaRoot` fixture.
-
-Run `npm run eval -- run evals/scenarios/video-studio-reference-live.ts --input
-INPUT.json --desktop clients/desktop/release/win-unpacked --resource windows-ui`.
-The input contains `reference: {path, filename, bytes, sha256}`, absolute Windows
-`ffmpeg` and `ffprobe` paths, `request`, `durationSeconds`, and `budgetUSD` (at most
-`"50"` for this finite witness). `sha256` includes the `sha256:` prefix. Provide
-`OPENROUTER_API_KEY` and `GEMINI_API_KEY` in the runner environment. The observer
-places them in the isolated machine's ordinary Secrets custody with exact
-destinations; the desktop does not inherit these environment credentials.
-The packaged `assemblies/assistant/machine.yaml`, prepared connections and existing
-Usage owner determine models, authorization and estimated spending admission.
-Optional `retainedMediaRoot` pins the frozen `video-tools-predecessor.bundle`
-component and its original `video.*` bindings instead of Gemini Media. This
-qualifies an existing installation's resource combination with isolated custody;
-it neither migrates the user's machine nor aliases an accepted Target.
-
-One trial submits one original production request. A failure is retained and is
-not automatically resubmitted. Inspect its History and Usage before authorizing
-another paid trial; an unknown outcome is not a zero charge. An evaluation or
-network interruption can leave provider work incomplete. The live witness does
-not certify artistic similarity, motion, soundtrack quality or a hard invoice
-cap. `video-studio-processing` separately controls generation while exercising
-native Windows processing. `client-attachments`, `video-studio-async`,
-`video-studio-catalog` and `video-studio-client` cover shared platform mechanisms
-without requiring live media generation.
-
-`video-studio-reference-recovery` is a separate paid recovery witness. Its input
-adds `source: {path, sha256, call}` identifying a sealed original History bundle
-and the exact failed clip call. The fixture requires a recorded machine spending
-refusal before dispatch, a complete first edit, and the matching pending revision.
-It retains the original failure, imports exact Content through ordinary admission,
-and asks `restore_project` to restore the project with only that refused pending
-intent cleared. A new explicit revision request must replace one scene while
-preserving the soundtrack, other scenes and first edit. The journey checks the
-final version, asynchronous status, playback and restoration after restart.
-This does not establish automatic recovery for arbitrary or uncertain failures.
-Choose its `budgetUSD` from the remaining total project allowance after inspecting
-original Usage; the new isolated machine does not inherit prior spending counters.
-The original failed trial remains failed, and the two trials' costs remain separate
-evidence for the operator to account together.
-
-`video-studio-reference-review` accepts the same pinned reference and a completed
-project's sealed `source: {path, sha256}` History. It restores that exact project
-through the conversation, switches between retained edits and verifies the latest
-edit and playback position after restart. Only the restoration conversation uses
-inference; media generation is forbidden by the witness. This permits UI acceptance
-without paying to recreate finished footage. The observer waits for the page-owned
-Refresh to finish before using its bridge; concurrent observer reads can themselves
-create an unconfirmed pending action and are not evidence of a production defect.
-
-## Account-funded voice
-
-`cloud-gemini-conversation` runs the unchanged `berry/cloud-call` bundle against
-an explicitly isolated Cloud fixture. The machine receives only that account's
-enrollment credential; provider and TURN issuer keys belong to the fixture.
-Model discovery, included relay issuance and usage settlement use the ordinary
-public Cloud contracts. One original operation is allowed, with no inference
-replay after a failure. A local USD threshold of zero verifies that account quota
-remains a separate funding route, not a fabricated zero-price provider tariff.
-
-Start the private Cloud repository's `node scripts/test.ts --gemini-call` with
-`BERRY_CLOUD_GEMINI_CALL_INPUT` naming its private relay configuration. The runner
-prints the nonsecret scenario input path and a separate private credential-file
-path. Supply only that file's credential through `BERRY_CLOUD_ENROLLMENT_KEY` to
-`node scripts/eval.ts run evals/scenarios/cloud-gemini-conversation.ts --input FILE
---browser-directory /absolute/qualified-playwright-cache`.
-The explicit browser cache is mounted read-only in the isolated evaluator;
-the temporary profile does not inherit the operator's browser installation.
-For a release witness, set `TMPDIR` to a private persistent directory outside
-`node_modules` before starting the runner. Node refuses TypeScript execution
-inside `node_modules`, and ordinary `/tmp` evidence may disappear on host restart.
-Do not use the parent environment's complete model-key set. The explicit relay
-endpoints and expected candidate address are observations to verify; the machine
-obtains actual credentials from its admitted account. Retain the complete trial
-and fixture's original private SQL dump, including failures.
-
-`cloud-gemini-conversation-live` is a separate opt-in entrypoint for the fixture's
-`--gemini-call-live` mode. It sends one independently retained speech clip at
-predeclared offsets within a maximum thirty-minute use. The controlled entrypoint
-cannot enable live inference through its input. Inspect source, fixture policy
-and finite supplier allocation before running it; paid inference is never a
-routine test prerequisite. Cleanup, decoded browser output, retained original
-input, reported customer tokens and the unresolved supplier monetary reserve
-are separate evidence. A passing headless trial does not establish physical
-acoustics, an independent WAN route, production prices or invoice reconciliation.
-
-## Complete desktop Reset cycle
-
-`reset-cycle` exercises the packaged Windows client through email sign-in, a real
-Home reply, Reset, another reply, closing and reopening the same profile without
-environment credentials, and a third reply. An explicit sign-out and sign-in then
-must restore that conversation and the same machine enrollment. Reset must retain
-the human session, component selections, permissions and Secrets references while
-erasing the old conversation. Supply `OPENROUTER_API_KEY` through the runner's
-credential channel, never scenario input. `{"localDevelopment": true}` selects the
-local Dev Cloud preset and creates a separate random test account; otherwise the
-journey uses the controlled account fixture. Neither option uses the user's Berry
-profile. Original pre-reset and final History, Usage and screenshots are retained.
-`cloud-account` separately tests Cloud interruption, refused machine credentials,
-human session revocation, password reset and preservation of other machines.
-
-## Account mail reliability
-
-`evals/scenarios/cloud-mail-agent.ts` uses the private Cloud repository's
-`node scripts/test.ts --mail-agent` peer. That runner creates an isolated
-PostgreSQL database and prints the `mailInput` path. Pass it to the ordinary
-`npm run eval -- run evals/scenarios/cloud-mail-agent.ts --input PATH` command.
-Acquire the shared `eval-laptop` lease before starting the peer and hold it through
-the trial and peer shutdown; starting a five-minute peer before waiting for the
-lease can exhaust its lifetime. Do not acquire the same lease again in the nested
-trial. The peer exposes only an ephemeral loopback credential handshake, exercises
-real account/enrollment/mail/Ledger owners, and controls only the upstream mail
-transport. No real messages or inference are sent.
-
-The ordinary native responder admits one received message, replies once, and
-retains the same invocation through reconstruction. A second enrolled machine
-reads independently and is denied sending by the actual Cloud route. Full machine
-History and original peer evidence are retained; success is neither real-provider
-delivery nor model quality. The peer retains a private SQL dump at shutdown.
-`node scripts/mail-restore-check.ts RECORD_DIRECTORY` in Cloud restores that dump
-into an isolated PostgreSQL container without networking or Cloud workers and
-checks original dispatch claims, message ordinals and encrypted content. This
-local witness does not qualify off-host backup or disaster recovery.
-
-The packaged `account-mail` journey also exercises the explicit delivery-activity
-view, including an accepted submission followed by a complaint. This shared UI
-uses a controlled account peer; the SQL and native-agent paths have separate
-acceptance records.
+packaged Gen UI and workspace journeys are in `evals/suites/gen-ui-actions.json`
+and `evals/suites/client-foundation.json`.
 
 ## Ordinary background agents
 
 `evals/suites/agent-schedules.json` qualifies durable activation/management,
 current authority, exact command and occurrence receipts, SIGKILL recovery,
 compute backpressure and both native reference packages. It includes the full
-64-schedule controlled-clock capacity case and actual packaged management,
-conversation-feed and client-UX journeys. The management journey compiles the
+64-schedule controlled-clock capacity case and the actual packaged management
+journey. The management journey compiles the
 reference packages from the packaged runtime's `bundles` directory and checks
 lost acknowledgement, an existing instance's recorded timer provenance and
 SQLite reopen without repeated effects. No production profile is used.
-
-The separate `evals/scenarios/agent-reflection-live.ts` requires input such as
-`{"budgetUSD":"0.50"}` and the configured OpenRouter credential. It checks a
-quiet note and an actionable deadline, explicit notification, and no further
-inference after unchanged-data restart. Its finite budget is an estimate, not
-a provider invoice cap. `preflight:true` verifies compilation and an empty
-zero-inference path only; that intentionally cannot pass the live quality grader.
 
 ## Other platform witnesses
 
@@ -573,121 +326,6 @@ assets inside the isolated trial and retains original History and screenshots.
 This controlled witness neither replaces `acp-conversation`'s packaged Windows
 journey nor qualifies native Codex/Claude, macOS or native mobile behavior.
 
-`harness-native` version 4 explicitly borrows an observed Codex or Claude Code
-executable and its own native sign-in. A normally prepared conversation grants
-only one additional Berry Tool, `computer.read_text`. The native runtime must call it
-directly through its admitted schema on scoped MCP to obtain a random file marker, then recall that marker after
-Berry reconstruction without another Tool call. Segmented replies remain ordered.
-Only a once permission naming that exact read and fixture may be answered.
-Input names `profile`, `executable` and `nativeHome`. The API isolation resource
-mounts only the selected runtime locations and its native profile; it does not
-copy credential contents or expose the whole home. Host API credentials are
-omitted. Use `npm run eval -- run evals/scenarios/harness-native.ts --input FILE`.
-`harness-resource` exercises the same direct interface in a completed Windows
-distribution. Its input selects `title`, `location`, and the exact `executable`;
-Windows-native CLI uses explicit `nativeHome` to borrow its existing sign-in.
-The journey grants only `computer.read_text` through Add's **Berry tools** review,
-checks two warm text turns and one independent file observation, then restarts
-the isolated desktop and verifies recall without a repeated resource call.
-It inspects every retained/virtualized message row, including permission answers.
-Use `npm run eval -- run evals/scenarios/harness-resource.ts --input FILE --desktop DISTRIBUTION`.
-The separate controlled OAuth witness qualifies shared provider custody,
-rotation and revocation; this desktop journey does not log into a real supplier.
-With `scopes: true`, two concurrent native conversations share that workspace and
-account but receive different captured catalogs: one file reader and one word
-counter. Each must complete exactly its own Control call with independently
-chosen arguments and results. This checks delegation separation, not OS isolation.
-
-`routing-journeys` exercises the shipped Assistant, Agent Builder and Video Studio
-alongside one or both discovered native harnesses. Input accepts `harnesses`, an
-array of distinct `profile`/`executable`/`nativeHome` selections, plus exact `ffmpeg`
-and `ffprobe` paths. Its `modelProviders: ["openrouter", "gemini"]` explicitly
-admits only those provider credentials for the Berry agents; omission retains the
-native evaluator's no-host-credentials default. Native authentication still
-belongs to each selected account. The seventeen-case two-harness journey checks
-original delivery, fresh recipient replies, contextual continuation, switching
-between projects and restart, and compares permitted work through both existing
-readers. Ordinary self answers do not require a routing Tool call. These discussion
-cases do not qualify media generation, agent implementation or other operating
-systems. Use an isolated machine and retain any uncertain operation without replay.
-
-Set `attachments: true` on the same `routing-journeys` input for attachment
-acceptance through the original Assistant/classifier/Communication path. It runs
-two cases per recipient: a new discussion with an inline PNG, then continuation
-after machine restart with a different PNG, a retained text document over 4 MiB
-and a retained binary file. Optional `attachmentSubjects` selects distinct
-`agent-builder`, `video-studio`, `codex` and `claude` entries available in that
-trial. Both native profiles must be explicitly selected to cover all four.
-Case IDs are `<subject>-attachment-start` and `<subject>-attachment-restart`;
-the restart case requires its original start in the same trial.
-
-Version 7 uses a retained raster of ordinary printed digits for the document
-image. Set `pixelImages: true` to keep the original 3×5 pixel-font challenge.
-The same exact content assertions apply to both. The original pixel cases found
-OCR failures in Luna and Sol even when unchanged image bytes reached the model;
-success on printed text must not be reported as repair of those model failures.
-
-The recipient must return an independently generated number visible only in
-image pixels, the document's hidden first-line marker, the binary's first sixteen
-bytes and its SHA-256.
-Expected answers are evaluator evidence, never request text, filenames or agent
-instructions. Every delivered structured value must match the original, and
-retained file hashes must survive reopening. Reopening itself must dispatch no
-inference or calls. Delivery and content observation have separate `checks` in
-the result; merely receiving a file descriptor cannot pass observation. Missing
-reader/model support is a failed acceptance case, not a skipped or successful
-one. A dependent case whose original project was never delivered is blocked and
-cannot make the trial pass. This API witness does not qualify the file-picker UI,
-every MIME format, media generation or another machine's file permissions.
-
-`machine-routing` checks every selected catalog generation connection against the
-shipped Assistant body, classifier and routing Tool. Public deterministic peers
-provide independently inspectable delivery receipts. Optional `connections`
-selects distinct catalog IDs; each connection has four cases, 24 provider requests
-and a 180-second deadline. Temperature is omitted, output is capped at 8,192
-tokens, and low effort is used only where supported. This is a routing compatibility
-matrix, not recipient-quality acceptance. Keep original per-connection failures.
-
-`routing-desktop` runs three real Agent Builder discussions through the packaged
-Assistant UI: separate projects and return to the first after desktop restart.
-It checks original delivery, fresh replies, visible output and matching permitted
-work from machine.catalog.read and Communication. Use an exact completed `--desktop`
-distribution. The scenario receives only the OpenRouter credential and does not
-run native accounts, implementation work or media generation.
-
-`harness-upgrade` takes an exact `title`, `location`, `executable`, completed
-`previous` distribution and `previousIdentity` manifest digest. It creates a live
-conversation on that predecessor and switches the isolated desktop profile to
-the candidate. Exact preparation, accepted Targets, original calls, messages,
-draft, Berry account and native contextual recall must survive. The predecessor
-must support ordinary harness Add. This does not update the native CLI itself,
-import external history or rewrite an accepted conversation to newer source.
-
-`harness-discovery` version 2 runs the actual packaged Windows Agents journey
-against explicitly selected WSL installations. Input contains `location`,
-`titles` (`Codex`, `Claude Code`), `previous` (a completed predecessor distribution)
-and `previousIdentity` (its manifest SHA-256). It prepares Home and Builder on
-that predecessor without inference, reproduces their loss after adding the first
-harness, then checks exact restoration on the candidate and direct Add and open
-for the second harness. Run with a completed `--desktop` distribution; the
-ordinary Windows UI lease remains exclusive. The subject borrows the user's
-already authorized native account, while Berry profile, workspace, History and
-account peer are isolated. No API key is supplied. Earlier failed trials remain
-retained; no prompt is retried after uncertain native completion.
-
-`harness-workflows` selects one exact discovered `title`, `location` and
-`executable`. The live packaged-client journey independently checks UTF-8 file
-effects, continuation and drafts after restart, declared attachment support, an
-actual delayed command stopped through the client, and refusal to
-enter the same native session after an unconfirmed cancellation. Only active
-one-operation permissions whose full description contains the isolated fixture
-scope may be accepted. Native protocol records remain in the full History;
-JSON checkpoints retain references and effect observations, avoiding a second
-copy of provider authentication metadata. Version 2 checks the exact selected ACP
-binding and separates metadata inspection from prompts. A supported text attachment
-contains an independently chosen marker; an unsupported audio attachment must be
-refused before inference. Native response segments are collected through turn idle.
-
 For a Windows native-account witness, the operator may explicitly provide
 `nativeHome` as an absolute Windows account directory. `DesktopDriver` carries
 that declared home through every launch so discovery borrows the selected native
@@ -697,29 +335,9 @@ the trial directory. This deliberately borrows the native account and settings;
 it does not copy credentials or establish filesystem isolation. Omission keeps
 the ordinary isolated home. WSL native homes belong to their own host scope.
 
-`harness-lifecycle` takes `candidates` with those same exact installation fields
-and optional `nativeHome`. It checks independent conversations, original messages,
-attachment references and drafts through explicit launcher removal and re-add.
-Version 2 requires an observed profile without audio support and sends only an
-unsupported audio attachment, whose original outcome must be refused. Metadata
-inspection can launch the native process; inference is not admitted. These lifecycle checks and controlled ACP permission
-tests do not replace real native work, native authentication or update acceptance.
-
-`harness-sessions` checks native inventory, exact selected-session opening,
-inert imported history and same-instance continuation in the packaged UI with
-an independent controlled ACP peer. Run `evals/suites/harness-sessions.json`
-for its selected checks and three desktop journeys.
-
-`harness-sessions-live` exercises the visible Home composer with the shipped
-model and actual WSL Codex/Claude accounts. It lists conversations, chooses a
-current numbered entry, recalls an original native marker, restarts Berry and
-reopens the same conversation. Input requires a finite `budgetUSD` and accepts
-`profiles`, `location`, `nativeHome` and previously created `seeds`. Reuse retained
-seeds by exact native ID; titles can change after continuation. Run with a completed
-`--desktop` distribution and `OPENROUTER_API_KEY`. The Berry machine/profile stays
-isolated; native account quotas are separate from Home's catalog USD estimate.
-Keep original failed or financially unknown trials; this live case is never
-resumed automatically. A passing pair does not qualify arbitrary old histories.
+Native session inventory, exact selected-session opening and same-instance
+continuation are covered by `tests/harness-sessions.test.ts` in
+`evals/suites/acp-lifecycle.json`.
 
 `evals/scenarios/acp-conversation.ts` exercises the packaged Windows Conversation
 against an isolated machine and an independently implemented ACP process on the
@@ -738,7 +356,7 @@ consent and refusal after uncertain loss. The desktop CI verify job runs this
 controlled witness and retains its source, History and screenshots. It does not
 borrow native credentials or qualify native mobile/Windows callbacks. On a host
 with unexplained resets, run common suites/builds on isolated CI runners instead
-of repeating local load. Set `TMPDIR` to a durable artifact directory when local
+of repeating local load. Set `TMPDIR` to a durable directory when local
 trial evidence must survive a host restart.
 
 Manual desktop CI accepts `checks=all|verify|client|windows`. `verify` runs the
@@ -757,164 +375,6 @@ not live semantic relevance, automatic History indexing or desktop acceptance.
 Version 2 also checks preparation connections, unchanged indexing without model
 calls, one changed passage, and incomplete-space refusal before query inference.
 
-`recall-quality` uses preregistered bilingual source/query fixtures with an
-explicit independently deployed local TEI pipeline. Its operator-side helper is
-`evals/fixtures/recall-tei.ts`; it holds the existing host lease, mounts exact
-cached weights read-only, bounds CPU/RAM and removes its own container. No legacy
-service is reused or started. Positive retrieval, deliberately rotated accepted
-vectors and original retained-source checks are graded separately. Unrelated
-queries do not become calibrated absence claims. This small workload is not a
-general model benchmark. See the dated Recall record in Capability composition.
-
-`recall-client` is the independent packaged Windows journey: distribution capture,
-explicit corpus/provider mapping and grants, publication, word search, incremental
-indexing, semantic search, lost invocation acknowledgement and current removal.
-Run with an exact built artifact via the ordinary evaluator's `--desktop` option.
-The same original invocation request resolves an uncertain receipt; restoring
-the view never creates new model work. Controlled provider responses qualify the
-product route, not relevance. No user's machine or accepted agent is a fixture.
-
-`embeddings` version 1 is a controlled finite catalog/SDK witness. Run
-`npm run eval -- run evals/scenarios/embeddings.ts`. It uses synthetic TEI data,
-isolated History/Usage and the official SDK with controlled transport; it requires
-no model download, container, physical device or production profile. The grader
-checks original requests, retained vector space, ordering, revision refusal,
-invalid raw output and one uncertain dispatch without replay. Installation and
-native-consumer integration have separate tests. This is not a live quality,
-persisted index, server attestation or desktop acceptance gate.
-
-`longmemeval-retrieval` is an independent, model-free algorithm baseline over
-all 500 official cleaned LongMemEval Small full histories, including 30
-abstention cases. It downloads one 277,383,467-byte hash-pinned dataset into the
-private trial and keeps benchmark answers/labels outside the projector/ranker.
-Three original/date/round arms use the same top-sixteen 2048-byte span bounds.
-A completed pass measures no Home answer quality, dense retrieval or production
-authority/lifecycle behavior. The retained rankings can be reassessed at common
-byte caps without another search or model request:
-
-```sh
-npm run eval -- run evals/scenarios/longmemeval-retrieval.ts --output /absolute/new-directory
-node evals/analysis/longmemeval.ts /absolute/closed/trials/001 /absolute/new-receipt.json
-```
-
-The analysis verifies the sealed result and original dataset hashes, preserves
-the original assessment, and writes an exclusive new receipt. It stops each
-ranking before the first span exceeding the allowance. Equal byte caps are not
-equal actual context sizes or model-token budgets. Method and observed limits:
-`docs/HISTORY_RETRIEVAL_RESEARCH_2026_10_14.md`.
-
-`cloud-gateway-egress` version 2 qualifies one explicit HTTPS account/device endpoint
-from two ordinary isolated gVisor machines. Run the private Cloud's
-`node scripts/test.ts --host-egress` with `BERRY_CLOUD_HOST_INPUT` containing the
-reviewed SSH paths, preloaded `image` and `caddyImage` SHA-256 identities, public
-`volumeProgram` and unused private `subnet`. The isolated image must install the
-ordinary Vault package and trust the fixture's public certificate through normal
-Node TLS configuration. Input `certificate` and `certificateKey` are private
-operator file paths; only the public certificate belongs in the image. The fixture
-passes the key over its pinned SSH stdin and never records it as public evidence.
-Acquire `eval-laptop` before starting
-the finite peer and hold it through grading and shutdown; do not acquire it again
-in the nested scenario. Pass the emitted `input.json` to this scenario's `--input`.
-The grader requires actual scoped Gateway/Ledger outcomes, shared local/hosted
-quota, GET-only recovery after lost acknowledgement, selected network denials,
-TLS identity refusal and independent policy-loss fencing with retained disks and
-both Histories. Actual Auth verifies fixture accounts through an in-memory email
-sink. Each ordinary machine then signs in through its own account channel and
-stores its own session-bound enrollment in Vault. A lost enrollment acknowledgement
-must resume the exact proposal; wrong-owner login, mixed human/device authority
-and logout revocation have independent observations. Default and unknown gateway
-profiles must refuse account routes. CA trust, initial placement, the Vault-only
-assembly, local enrollment and supplier output remain controlled. This is neither
-public deployment, signup/recovery UX, a production Assistant profile, live
-inference, general Internet egress nor packaged client or density acceptance.
-
-`cloud-host-relay` version 4 composes the private Cloud relay, authenticated
-edge, two ordinary gVisor machines and actual isolated Fleet/session rows. In a frozen Cloud copy,
-run `node scripts/test.ts --host-relay` with `BERRY_CLOUD_HOST_INPUT` naming the
-reviewed SSH paths, private machine image, public volume helper and an unused
-private `subnet` such as `10.239.62.0/24`. Pass its emitted `input.json` to
-`npm run eval -- run evals/scenarios/cloud-host-relay.ts --input /path/to/input.json
---resource eval-laptop`. No remote effect starts before that scenario's one POST.
-The image must provide fresh writable custody through the ordinary hosted base.
-Optional `publicIngress: {origin, port, configurationSha256}` selects a separately
-installed public HTTPS route and one finite fixture-owned SSH forward. The grader
-then also requires explicit CORS/refusals, stripped private context, propagated
-cancellation and one original POST despite an unread acknowledgement. See the
-private Cloud's `docs/HOSTING.md` for the deployment boundary; this option does
-not certify permanent edge operation or complete hosted account initialization.
-The bounded fixture retains its private database and remote roots; the grader
-requires cross-account refusal, continued SSE, actual session revocation,
-control-loss fencing, retained original History and independent physical cleanup.
-Actual Auth signup, controlled in-memory verification delivery and sign-in issue
-the signed test sessions. AccountApi creates each account on Free and accepts
-its original hosted-machine request twice after an unread acknowledgement. The
-grader requires one retained machine definition and one Free period per owner;
-there is no operator creation or initial desired-state write in this path. The actual remote coordinator probes each original API
-and publishes initial readiness through mTLS; the grader requires those exact
-authenticated publications. The finite worker uses supervised restart with at
-most two starts; its independent expiry watcher outlives that allowance. An
-explicit stop configured to use SIGKILL prevents replacement during the loss
-witness and permits no coordinator cleanup. Read-only probes share one private
-SSH command connection; uncertain commands are never replayed. The transport
-uses pinned SSH connections and private TLS; this is not public ingress deployment,
-real email, shared client UX, ongoing API health, provider egress or
-density acceptance. Prepare the fixture after the shared evaluation resource is
-available; its finite waiting lifetime does not renew while another trial runs.
-The witness kills its original coordinator before removing control contact, so
-the independent host expiry process must stop both runtimes without coordinator
-cleanup. The original disks remain retained and detached.
-
-`code-conversation` checks an ordinary packaged deterministic agent in the
-Windows Conversation UI. It prepares with no Tool grants, sends two messages
-across an isolated desktop restart, and retains the original instance, transcript
-and draft. Use a freshly built `--desktop` distribution and
-`OPENROUTER_API_KEY=fixture-no-inference` only to prepare the idle default Home.
-The witness performs no inference and qualifies no external harness or native
-permission flow. Run with `--resource eval-laptop`.
-
-`cloud-private-network` grades two separate ordinary machines on the published
-private gVisor host network profile. Its explicit input pins a preloaded machine
-image, reviewed SSH identity/known-hosts paths, a private IPv4 `/24`, and the
-published Cloud host program as base64 with `runtimeSha256`. The program is
-retained as evidence, independently of the parent source snapshot; no private
-Cloud source import enters the machine. Run with `--resource eval-laptop`.
-The finite remote root owns its network, nftables tables, bounded disks,
-containers and independent expiry unit. It checks selected TCP/DNS/IPv6 denials,
-canonical authenticated owner reads and policy-loss fencing, retaining both full
-Histories. It does not qualify public egress, hostile packet fuzzing, rate-pressure
-fairness, account edge access, Fleet transport integration or resident density.
-The scenario accepts no live provider credential and performs no inference.
-Version 2 additionally projects distinct hosted account/directory identities and
-checks the ordinary account channel, read-only bind and in-container write refusal.
-Both machines must remain signed out with no workspace access receipt. Its
-configured account gateway has no upstream in this scenario; human login,
-enrollment through hosted egress and shared-client opening are not qualified.
-
-`cloud-host-worker` version 4 grades the separately prepared private Cloud host
-fixture. In a frozen Berry Cloud source copy, run `node scripts/test.ts --host`
-with `BERRY_CLOUD_HOST_INPUT` pointing to reviewed SSH identity/known-hosts paths,
-the preloaded machine image digest and the public volume utility path. Its own
-PostgreSQL database and remote evaluation root are retained independently of the
-parent source snapshot. Pass the emitted `input.json` to `npm run eval -- run
-evals/scenarios/cloud-host-worker.ts --input /path/to/input.json --resource eval-laptop`.
-The finite peer pins source/driver/helper identities and starts no effects until
-the scenario's one request. Original reports and complete machine History are
-graded separately. The fixture independently queries Docker, loop mappings and
-mount state after both releases, including expiry by a separate systemd process.
-The fixture uses a real isolated mTLS control listener, verifies certificate
-admission and revocation, and retains Cloud capacity until trusted reconciliation
-of the original stop receipt. Version 4 copies the exact qualified Linux Node
-binary and six host files into its remote trial root, then supervises the actual
-host coordinator separately from expiry. Its mTLS connection reaches the isolated
-control listener through a pinned SSH reverse connection. The independent grader
-requires no database credential in the remote process environment, two runtimes
-on the retained disk, refused control after revocation and exact physical cleanup.
-This does not certify automated certificate issuance/rotation or general WAN
-deployment topology.
-This qualifies an offline host lifecycle, not a hosted account UI, network
-isolation, off-host recovery, reboot/daemon-hang recovery or profitable density.
-Use persistent private trial storage; regrading performs no external effects.
-
 `cloud-auth-mail` is an explicitly selected live Cloud notification witness.
 Its input specifies the public staging `origin`, an already reserved isolated
 `dev-witness-...` or `dev-berry-...` recipient `address`, its receiving `webhook`,
@@ -928,13 +388,8 @@ unavailable content; it never retries notification requests. Test sessions are
 closed, and the dormant test identity remains; no account activation, quota,
 enrollment or inference is requested. Full notification links stay in private
 trial evidence. Regrading performs no network operations. Use a short persistent
-temporary root, for example `TMPDIR=$PWD/artifacts/e`, to retain records across
+temporary root, for example `TMPDIR=$PWD/.tmp`, to retain records across
 host restarts without exceeding Chromium's Unix socket path limit.
-
-`cloud-recovery` is the read-only post-deployment counterpart. Supply `origin`,
-`chromium` and the reviewed `scriptSha256`; it matches the deployed asset bytes
-and checks missing, rejected and invalid reset links. It makes only GET requests
-and needs no provider or user credentials.
 
 `mail-component-upgrade` seeds only its isolated Windows machine with the exact
 Resend 2 and Account Mail 1 descriptors retained from `f4f19e68`, then chooses
@@ -956,22 +411,6 @@ replays a webhook or changes provider settings; regrading never contacts Resend.
 Full letter evidence remains in the private trial. Sending, all customer account
 permissions and long-term provider retention are separate acceptance boundaries.
 
-`connection-update` configures a search credential in an isolated Windows profile,
-prepares the same installed code against that connection, and uses Agent options
-to continue the original Home. It checks the draft, original execution, permissions,
-single instance identity and restart, with no inference or search dispatch. Use a
-completed `--desktop` distribution and `--resource eval-laptop`, with
-`OPENROUTER_API_KEY=fixture-no-inference`. Only that fixture variable is imported.
-The native transcript and stale-review witness is `tests/agent-connection-update.test.ts`.
-
-`evals/scenarios/account-mail.ts` verifies Account → Email against a controlled
-HTTP peer in an isolated Windows profile. It checks rename/aliases, clipboard,
-Read/Send permissions, revocation, conflicting edits and exact pending-request
-recovery after restart. Use a completed `--desktop` distribution and
-`--resource eval-laptop`, with `OPENROUTER_API_KEY=fixture-no-inference`.
-The fixture never sends email or calls models. PostgreSQL ownership and actual
-delivery are separate acceptance boundaries.
-
 `presentation-foundation` version 3 changes the declared availability and format
 of an already selected interface, then removes its declaration and local route.
 It retains the actual launch/mount observations and full controlled History.
@@ -984,9 +423,7 @@ physical mobile behavior.
 
 `client-ux` version 5 adds reviewed installation of a bundle with an unavailable
 Tool, retained explicit access, visible setup state and refusal under the current
-machine ceiling without executing work. `configured-agents` version 3 reads
-pending declarations from the ordinary machine observation and removes them at
-their actual selection version, checking that restart does not resurrect them.
+machine ceiling without executing work.
 `tests/pending-installations.test.ts` separately qualifies later preparation,
 removal races, stale reviews and lost durable acknowledgements. These are generic
 installation prerequisites; they do not qualify ACP discovery/adoption or an
@@ -1051,18 +488,6 @@ failure. This is host-local UDP relay evidence, not WAN/NAT, TCP/TLS or a physic
 audio test. Retain sealed trial evidence and source snapshots outside volatile
 `/tmp`; regrading never starts coturn, audio or model inference.
 
-`gemini-audio` uses the same isolated Chromium/WebRTC driver and one real Gemini
-session, with the published dictation prompt and at most ten seconds of input.
-It imports only the existing Gemini credential. Provision the documented Google
-sample into `node_modules/.cache/berry-live-input/source.pcm` from
-`https://storage.googleapis.com/generativeai-downloads/data/hello_are_you_there.pcm`,
-then resample mono PCM16 from 16 kHz to 48 kHz as `speech.pcm` beside it. The trial
-retains the resampled bytes and hash. The filename is not a reference transcript.
-Run with the same Chromium input and `--resource eval-laptop`. Matching provider
-input/output transcripts qualify the live protocol path, not independent
-recognition accuracy. Original unknown cost remains unknown. Assessing a retained
-trial never replays inference. Physical audio and WAN remain outside this witness.
-
 `gemini-conversation` runs the published `berry/gemini-call@1` manifest with
 Chromium/native WebRTC and the official SDK against a controlled checkpoint peer.
 Input `{ "chromium": "/absolute/cached/chrome", "milliseconds": 1800000 }`
@@ -1072,10 +497,14 @@ of received input. The grader requires one original model/audio call, the exact
 input sample allowance, observed continuation, joined cleanup and separate
 unknown/provisional accounting. It uses a USD 5 estimated fixture threshold and
 no provider credential. Run with `--resource eval-laptop` in a persistent private
-trial root, for example `TMPDIR=$PWD/artifacts/e`.
+trial root, for example `TMPDIR=$PWD/.tmp`.
 
 `gemini-conversation-live` version 3 uses that same published composition with
-the real configured Gemini credential and the speech sample described above.
+the real configured Gemini credential and a retained speech sample. Provision the
+documented Google sample into `node_modules/.cache/berry-live-input/source.pcm` from
+`https://storage.googleapis.com/generativeai-downloads/data/hello_are_you_there.pcm`,
+then resample mono PCM16 from 16 kHz to 48 kHz as `speech.pcm` beside it. The trial
+retains the resampled bytes and hash. The filename is not a reference transcript.
 Its default duration is 15,000 ms; explicit `milliseconds` can request up to
 1,800,000. An observed GoAway requires a checkpoint continuation. Elapsed time
 alone does not prove the provider requested replacement; a trial without GoAway
@@ -1092,24 +521,6 @@ megabytes of original PCM and History, with a 768-MiB evidence allowance. Avoid
 competing timing/heavy workloads during qualification. Synthetic sample playback
 does not qualify physical sound or independent recognition quality; real checkpoint
 continuation does not prove lossless context or complete invoice reconciliation.
-
-`gemini-call-windows` uses the manifest-pinned desktop's actual
-`examples/machines/gemini-call/machine.yaml` through the normal machine boot and account boundary.
-Run it with `--desktop <distribution> --resource eval-laptop`. Default input
-`{"speech":"/absolute/retained/mono-48000-speech.pcm"}` substitutes only synthetic
-browser input and mutes the isolated renderer. It starts the public Voice Call
-agent, explicitly connects, waits for a real Gemini reply and presses End audio.
-It requires a configured Gemini credential and a USD 1 estimated fixture budget.
-The desktop bridge verifies that the selected assembly equals the packaged bytes;
-an explicit assembly cannot be combined with a model-evaluation profile.
-
-Input `{"physical":true}` is a participant-assisted alternative. Use it only
-when the participant is ready: the evaluator leaves Connect audio and End audio
-to that person and never automatically acquires a microphone. No synthetic media
-flags apply. The retained labels describe the selected browser track, not
-attested equipment identity. Its automatic grade observes IO, a retained reply
-and release; intelligibility, echo and actual hearing still require a separate
-participant report. This mode does not touch the user's installed profile.
 
 `cloud-account` version 8 checks mandatory client sign-in, the packaged round account control and email
 registration/sign-in/profile/sign-out/reset cycle against a controlled HTTP peer
@@ -1214,18 +625,6 @@ counts and full machine History. Use the same fixture credential and `--desktop`
 as `preinstalled`. It verifies a claimed OS presentation attempt, not toast
 visibility, and performs no inference or external correspondence.
 
-`evals/scenarios/audio-device.ts` records short fragments from an explicitly
-authorized physical Windows microphone in a separate profile. Supply `--desktop`
-and an input JSON object containing the exact native `endpoint` ID; the scenario
-never selects a default or substitutes another microphone. It checks bounded
-capture, contention, cancellation with the original late stop/drain receipt,
-isolated backend loss without capture replay, retained results, and stale Device
-references after restart. PCM and full History remain private local evidence.
-The grader reads cancellation and dispatch counts from History. It does not
-change OS privacy, disable a device, invoke ASR or certify gap-free acoustic
-coverage. Physical unplug, privacy revocation and Linux hardware are separate
-acceptance gates. `audio-native` remains the software-input/real-Parakeet witness.
-
 `evals/scenarios/realtime-audio.ts` checks the optional WebRTC transport in a
 separate Linux machine with an independent Chromium peer and synthetic duplex
 audio. Its input names `chromium`, an already provisioned executable under the
@@ -1237,48 +636,6 @@ The browser process is muted; this does not qualify physical audio, TURN/WAN,
 Windows/macOS, network impairment or agent integration. See
 [`components/webrtc/README.md`](../components/webrtc/README.md) for the owner/API
 and packaging boundary.
-
-`evals/scenarios/gemini-live.ts` opens one isolated machine and the optional Gemini
-Live component using `GEMINI_API_KEY` (or `GOOGLE_API_KEY`). It sends one bounded
-native prompt, executes a declared observation Tool through Control, and retains
-actual 24 kHz PCM, the provider transcript, original SDK events and full History.
-Run with `--resource eval-laptop`. The grader independently checks the Tool path,
-PCM sample counts, joined cleanup and usage evidence. The observed provider
-totals can exceed their modality breakdown: this must remain unpriced and stop
-later dispatch under the threshold. That is not successful price estimation.
-Regrading does not contact the provider. No microphone, speaker, WebRTC bridge,
-physical audio quality, Windows UI or user's existing profile participates.
-See [`components/gemini-live/README.md`](../components/gemini-live/README.md).
-
-`evals/scenarios/audio-recording.ts` uses the same explicit endpoint input and
-isolated Windows setup. It records twenty seconds through one native owner,
-checks intermediate retained segments before completion, sends an explicit stop
-to a second use, and interrupts a third by terminating only its isolated backend.
-The grader compares public output with complete History, native owner identities
-and original outcomes. No inference or audio upload participates. Reported gaps
-remain; this does not certify lossless audio, ASR quality or unattended recording.
-
-`evals/scenarios/binding-upgrade.ts` starts a manifest-pinned predecessor and then
-the candidate in the same isolated Windows profile. Its input names `previous`
-(the completed predecessor distribution) and `previousIdentity` (its manifest
-SHA-256). Both releases must support isolated profiles. It prepares real default
-agents with a controlled non-provider credential while audio is disabled, opens
-their instances without sending a message, adopts the captured bindings in the
-candidate, then enables and disables audio through ordinary reviewed selections.
-The grader compares exact preparations, selections, instances and permissions,
-and requires zero inference/capture calls. This is a named release-pair witness,
-not arbitrary migration or physical microphone acceptance. Cached distributions
-are immutable; DesktopSession uses the existing differential deployment helper
-to update one trial-owned installation while closed. Changing the installation
-path would also change Computer's environment scope and would test relocation.
-
-`evals/scenarios/call-ports.ts` checks `machine.call.read` and `machine.call.send` inside the actual
-packaged Windows machine. A native child publishes before completion, waits for
-one explicit input, and returns its observed value. The original execution and
-Port must remain unchanged after restarting the isolated machine. It needs no
-provider credential, model call or physical device. Linux controlled tests cover
-foreign/sibling refusals and uncertain sends separately; this witness does not
-certify component upgrades against existing agent preparations.
 
 `evals/scenarios/client-navigation.ts` checks Home as the pinned startup conversation:
 no Close or replacement action, no duplicate taskbar entry, retained draft on
@@ -1337,16 +694,6 @@ session custody, profile changes, purchase recovery and model access; it does no
 certify live packaged payment or billed inference. Public Cloud client bytes are
 captured with source snapshots; private server files remain excluded.
 
-`evals/scenarios/account-mail.ts` exercises Account → Email in an isolated packaged
-Windows machine. It checks read-only opening, reserved-address labeling, rename
-and retained aliases, real clipboard copying, drafts after refusal and concurrent
-edits, independent machine Read/Send permissions, revocation, and exact pending
-request recovery after restarting the machine. Its controlled HTTP peer neither
-sends mail nor runs models. Use `OPENROUTER_API_KEY=fixture-no-inference`, a completed
-`--desktop` distribution and `--resource eval-laptop`. Cloud's real PostgreSQL tests
-separately verify tenant ownership, address uniqueness and transactional revisions.
-Neither test boundary establishes live mail delivery or receiving-domain cutover.
-
 `evals/scenarios/mcp-connections.ts` checks resident and dynamic MCP on a packaged Windows
 host with MCP settings selected through component administration: activation loads
 schemas before agent calls, resident processes return after restart, denied authority
@@ -1374,20 +721,6 @@ Host shutdown and a fresh owner on the same port. It reports storage opening,
 execution replay, reset completion and total reset separately. This is a contract
 witness on the runner's filesystem, not installed desktop startup, power-loss
 durability, append throughput or arbitrary application quality.
-
-`evals/scenarios/desktop-startup-stress.ts` takes `fixture` (an absolute path to
-the retained canonical `history` evidence from a single-execution stress trial)
-and `records` (10000–100000), plus the usual `--desktop` distribution argument.
-Use `kind: "trajectory"` with the model trajectory fixture; the default `ports`
-uses the original message-only fixture. Trajectory records include five commits
-per model exchange plus three lifecycle commits; pass the requested round count.
-It seeds only an unopened isolated Windows profile, measures the packaged
-backend through DesktopSession, and resets through Settings → Reset machine →
-Erase and restart. Success requires the new generation and an enabled composer
-Send button for an unsent draft. It retains histories before and after reset.
-Use an explicitly controlled OpenRouter credential: these completed fixtures and
-the idle startup make no model request. The [audit](scenarios/startup-stress.md)
-separates these native Windows measurements from the contract timings above.
 
 `evals/scenarios/trajectory-stress.ts` measures the model storage path at 10000
 or 100000 records (`records` input). It retains real OpenRouter-prepared request
@@ -1467,80 +800,6 @@ after a crash. The Windows desktop driver owns its descendants through a Job
 Object; ordinary detached descendants are included. Generic ProcessDriver alone
 is not Windows crash containment; use DesktopDriver for native product journeys.
 
-## Native audio and local ASR
-
-The same `audio-native` scenario accepts `"recording": true`. It repeats the
-known excerpt twice in one ALSA file input, configures one segment per excerpt,
-and invokes `berry/audio-recording` with two finite ASR calls. The grader checks
-exact retained bytes and ASR inputs, ordered output text, original outcomes,
-one recording dispatch, model revisions, per-excerpt WER and unchanged observations
-after reopening. The supplied excerpt must contain a whole number of seconds
-from 1 through 14. Its null-backed PCM can produce faster than wall time, so this
-does not prove physical or real-time capture/ASR overlap. Controlled composition
-tests separately hold capture open and reverse ASR completion order. Both modes
-share provisioning, service supervision, evidence collection and the same grader;
-no second local model service or evaluation lifecycle is introduced.
-
-`evals/scenarios/audio-native.ts` is a Linux contract/integration witness. It
-starts the existing local model service with Parakeet, configures one private
-ALSA file PCM backed by the null plugin, and invokes the ordinary
-`berry/audio-capture` composition. No host microphone is opened. Capture bytes,
-model revision, original outcomes, all calls, reopened observations, Usage and
-full History remain available to an independent grader. The grader compares
-retained source/captured PCM directly and computes normalized word error rate
-from the actual transcription outcome; its threshold is 0.15 on the supplied
-excerpt only. This is not a representative ASR benchmark, device fault test,
-component installation journey or Windows/macOS product acceptance.
-
-Provision dependencies explicitly before the run. The input is:
-
-```json
-{"provision":"/absolute/real/node_modules/.berry-audio-eval"}
-```
-
-The directory must live under this worktree's real `node_modules` directory,
-which the existing isolation already mounts read-only. Do not broaden the mount
-to a user home, arbitrary model cache or an existing machine. Required layout:
-
-| Path | Required content |
-| --- | --- |
-| `runtime/` | A complete Python 3.12 installation accessible inside the existing dependency mount. A symlink to an otherwise hidden user installation is insufficient. |
-| `venv/bin/python` | A venv based on that runtime, with `components/model-server/service/requirements.txt`. For CPU evaluation, install the pinned CPU Torch 2.8.0 wheel explicitly before the remaining requirements; no CUDA packages are needed. |
-| `models/parakeet.nemo` | Exact published artifact selected by `components/model-server/service/models.json`. |
-| `models/tokenizer.model` | Tokenizer from the pinned nano-parakeet source revision in the requirements. |
-| `artifacts.json` | `{weights: {url, sha256}, tokenizer: {url, sha256}}`, with actual SHA-256 digests; additional provenance is retained unchanged. The service validates both artifacts before loading. |
-| `speech.pcm` | Explicit known speech, signed little-endian PCM16 mono at 16000 Hz, from 1 to 240000 samples. |
-| `speech.json` | `{source, source_sha256, pcm_sha256, samples, reference, scope}`: original source URL and hash, PCM hash/count, reference transcript and the limited evaluation scope. |
-
-The 2026-10-05 trial used Python 3.12.14, Torch 2.8.0+cpu, the service's pinned
-requirements, CPU with two threads and no quantization. Its model artifact was
-NVIDIA Parakeet TDT 0.6B v3 at revision
-`541d1f99c6b0c3cd0b11a95167540bb8edefd82b`, weights SHA-256
-`3cbdc85877e668ca7b82d0d56770eb1fac76691f55d6b97545e8d61ca588d10d`.
-The tokenizer SHA-256 was
-`eacec2b0a77f336d4a2ca4a25a7047575d3c2b74de47e997f4c205126ed3135e`.
-Its source was `samples/jfk.wav` at ggml-org/whisper.cpp commit
-`60c0be6ac8fa71b1a2ae2dd938a31a34a508e774`; all 176000 PCM samples were used.
-The source WAV SHA-256 was
-`59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e`, and decoded
-PCM SHA-256 was `a29462b8ebd467318000e683b9117ade46230d3255ed2024e7db894abd9b38c9`.
-Exact URLs, source reference and installed dependency versions are retained in
-the trial's `source`, `artifacts` and `runtime` evidence. Transitive dependencies
-are observed, not claimed to be fully locked by the service requirements.
-
-```sh
-npm run eval -- run evals/scenarios/audio-native.ts --input /tmp/audio-case.json --resource eval-laptop
-npm run eval -- assess /tmp/berry-eval-<experiment>/trials/001 --scenario evals/scenarios/audio-native.ts
-```
-
-The scenario never downloads dependencies or contacts an existing model server.
-Its own ProcessDriver owns the local service and cleanup. Linux must supply
-`libasound.so.2`, its file/null plugins and `/usr/bin/python3` for the capture
-helper. Remove only the dedicated temporary provisioning directory after the
-last trial if no longer needed; the sealed evidence remains independently
-gradable without Python or the large model checkpoint. Regrading never runs
-capture or inference again.
-
 ## Ownership and reproducibility
 
 The [presentation application stress scenario](scenarios/presentations/README.md)
@@ -1607,8 +866,8 @@ include it in the variant identity. Programmatic `runTrial`/`runExperiment`
 callers can set `logLevel`. Explicit logging-overhead subjects retain their own
 `off`/`info`/`debug` selections.
 
-Every `npm test` invocation prints a unique directory under `artifacts/tests/`
-(`BERRY_TEST_LOG_ROOT` overrides the parent). It retains `tests.tap`, `stderr.log`
+Every `npm test` invocation prints a unique directory under `berry-tests/` in
+the OS temporary directory (`BERRY_TEST_LOG_ROOT` overrides the parent). It retains `tests.tap`, `stderr.log`
 and `run.json`: source commit/dirty observation, arguments, level, exit code or
 signal and transcript completeness. Each transcript is limited to 32 MiB;
 overflow keeps draining the process and is recorded, never silently called a
@@ -1728,16 +987,6 @@ changed variant. Do not combine different revisions into five consecutive passes
 
 ## Add a scenario
 
-`evals/scenarios/model-reception.ts` is a live contract diagnostic for one retained
-OpenRouter stream request. Its JSON input contains `connection`, `requestFile`
-(an exact private prepared-request file), `requestHash` (SHA-256 of those bytes),
-and optional `streamTimeout` with `first_data_ms`/`idle_ms`. It saves the complete
-input as private binary evidence, records reception timing and the model result,
-and never dispatches proposed Tools. Timeout overrides are explicit trial input;
-the wire body remains unchanged. This tests reception, not authored agent quality
-or the desktop product gate. Keep input/evidence private like full History, use
-the shared `--resource eval-laptop` lease and preserve the failed source trial.
-
 The model-feedback scenario exercises the unchanged shipped routing, task review,
 builder delivery classifier and UI selection routines with 26 complete
 contrastive inputs:
@@ -1844,12 +1093,6 @@ process replacement, and removal of terminal services from the taskbar across
 reload/restart. Services and History retain the old records. This is a controlled
 mechanism/UI witness, not a claim that arbitrary model-directed cleanup succeeds.
 
-`evals/scenarios/configured-agents.ts` uses an isolated profile with no supplied
-provider credentials. It checks that pending public declarations appear in Home
-and All agents, preserve setup diagnostics, and support explicit removal without
-reappearing after restart. It complements client-navigation's prepared-agent
-journey; neither runs paid inference.
-
 Build with `npm run desktop:build -- win32 x64` in the worktree; this builds but
 does not deploy or stop the user's application. A desktop trial uses a completed
 distribution with `.berry-desktop-files.json` and its pinned capability declaration.
@@ -1894,7 +1137,7 @@ WSL snapshot's Unix symlinks. Playwright's installed version must match its
 snapshotted lockfile. Shared dependency directories are read-only during trials.
 
 For WSL desktop journeys that construct source-side worker threads, place trial
-snapshots beneath the checkout with `TMPDIR=$PWD/artifacts/e` (create that ignored
+snapshots beneath the checkout with `TMPDIR=$PWD/.tmp` (create that ignored
 directory first). The Windows bridge's module hooks do not propagate into workers
 that explicitly clear `execArgv`; those workers need ordinary ancestor dependency
 resolution. A snapshot under `/tmp` can therefore fail to load QuickJS even when
@@ -1994,37 +1237,7 @@ and permissions, and relaunches without ambient credentials before resetting.
 A visible shell with a setup screen fails this gate. It proves retained setup
 and local preparation, not provider network availability or inference quality.
 
-## Hosted runtime artifact
-
-`hosted-runtime` version 1 runs the ordinary machine in two successive isolated
-runsc containers on an explicitly selected Linux administrator SSH connection.
-Build `deploy/machine/Dockerfile` and load that exact image on the host first.
-The JSON input supplies `image` (the host daemon's immutable image ID),
-`host` (`root@hostname`), `identity` and `knownHosts` (absolute local paths). The
-key is read by SSH, never copied into the snapshot, record or remote container.
-Strict host-key checking is mandatory. Run with `--resource eval-laptop`.
-The explicit `ssh` infrastructure resource requires `modelMode: none` and binds
-only those two validated files into evaluation isolation. Provider environment
-and ambient SSH agents are omitted; changed file identities refuse admission.
-Ordinary agent scenarios and reassessment receive no SSH resource. The fixture
-passes `-F /dev/null`, so host SSH configuration cannot introduce other identities
-or proxy commands. This capability belongs to a trusted infrastructure evaluator,
-not to the machine under test or a model-directed routine.
-
-The trial provisions its own 256 MiB ext4 filesystem through the existing public
-`scripts/workspace-volume.py`. It verifies a real finite machine execution,
-retained History and identity after stop/release/reopen, an unauthenticated
-refusal, disk exhaustion, a read-only code tree and termination of a live child
-process. No provider credentials or inference, account, payment, email, customer
-state or public network route participates. The remote record and detached disk
-remain under `/var/lib/berry-evaluations/<trial>`; cleanup removes only confirmed
-stopped container identities. Unconfirmed cleanup remains an explicit failure.
-The evaluator retains full History, source identity and original host readings.
-Regrading does not contact the host. Offline sandbox acceptance does not qualify
-networked tenant execution, Fleet fencing, browser compatibility, pressure/load
-limits, backups, cross-host migration or a commercial hosting service.
-
-### Native TURN TLS trust
+## Native TURN TLS trust
 
 `webrtc-native-tls` version 1 is a model-free dependency witness using the ordinary
 isolated trial and a disposable native process. Input pins the SDK entry, native
@@ -2065,7 +1278,7 @@ manifest-pinned distribution; do not replace a shared native dependency. See the
 [Windows source candidate guide](../components/webrtc/native-build/README.md#windows-cross-build-and-qualification-2026-10-07)
 for exact artifacts, original controls and evidence limits.
 
-### Shared-client audio participation
+## Shared-client audio participation
 
 `evals/scenarios/client-audio.ts` builds the actual shared web client in its isolated
 trial and uses normal account admission against a controlled account service.
@@ -2082,8 +1295,8 @@ an evaluator-visible dependency directory. Use a persistent temporary root to
 retain source snapshots and original unsuccessful trials:
 
 ```sh
-mkdir -p artifacts/e
-TMPDIR="$PWD/artifacts/e" npm run eval -- run evals/scenarios/client-audio.ts \
+mkdir -p .tmp
+TMPDIR="$PWD/.tmp" npm run eval -- run evals/scenarios/client-audio.ts \
   --input /path/to/client-audio.json --resource eval-laptop
 ```
 
@@ -2188,38 +1401,16 @@ received Opus bytes remain evidence. The independent grade checks decoded
 duration, low-energy windows and tone coherence, plus ordinary connection cleanup.
 No model inference or physical microphone is used. This detects playout pacing
 faults that RTP counters miss; physical speech quality remains a separate
-participant-assisted `gemini-call-windows` acceptance.
+participant-assisted acceptance.
 
-### Resource access foundation
+## Resource access foundation
 
-`resource-foundation` composes a real Native routine, evaluation-only Component,
-Control, Usage, scoped State and Content with the public Cloud client. Start the
-isolated peer with Cloud's `node scripts/test.ts --resource-agent`, then pass its
-private `input.json` to `npm run eval -- run evals/scenarios/resource-foundation.ts
---input <input.json>`. The peer has a finite lifetime and the scenario joins its
-cleanup. Never substitute an existing account or machine database. The supplier
-is controlled; no provider credentials or paid inference participate.
-
-The witness uploads 100 MiB, loses the original dispatch response and recovers
-read-only through ordinary Control. Its grader independently checks the exact
-9 MiB output, both native charged quantities, one supplier effect and the
-machine's external-funding receipt. Reopening retained work makes no Cloud
-request. A foreign enrollment is refused and Cloud payload expiry cannot erase
-the machine's retained Content. A passing grade does not install a concrete
-vendor adapter or establish artistic quality.
-
-`resource-authorization` version 2 requires a packaged Windows desktop and the
-registered default Chrome browser. The fixture prepares only the trial's fresh
-browser profile; the actual UI button reaches it through Electron's
-`shell.openExternal` and the Windows URL association. No CDP interception replaces
-that handoff. The controlled provider records the browser and one code exchange;
-restart, Reset and disconnect verify ordinary configuration and Secrets custody.
-Real-provider compatibility, hosted browser sessions and mobile callbacks remain
-separate boundaries. Both scenarios permit reassessment of retained evidence
-without repeating external operations.
-
-`resource-discovery` reuses that controlled authorization journey with an
-ordinary conversation granted only `machine.catalog.read`. It checks current public
+`resource-discovery` runs the controlled authorization journey
+(`evals/journeys/resource-authorization.ts`) with an ordinary conversation
+granted only `machine.catalog.read`. That journey requires a packaged Windows
+desktop and the registered default Chrome browser; the actual UI button reaches
+the trial's fresh browser profile through Electron's `shell.openExternal` and the
+Windows URL association. The scenario checks current public
 connection observations before login, after login, after restart, after Reset
 and after disconnect. The original conversation survives login/reopening;
 Reset retains its configured agent and creates fresh work. Every recorded call

@@ -91,7 +91,7 @@ export default async function(input, tools, context) {
   }
 })
 
-for (const resetState of [false, true]) for (const instructions of ['Offer AgentPermissions directly in the feed.', 'Offer AgentPermissions in {{env.place}}.']) {
+for (const resetState of [false, true]) for (const instructions of ['Offer AgentPermissions directly in the feed.']) {
   test('an explicit model source update preserves History and permissions; resetState=' + resetState + ': ' + instructions, async t => {
     const requests: any[] = [], clock = new SystemClock(), code = new JavaScript()
     const catalog = models([new OpenRouterComponent()], {openrouter: 'fixture'}, async (_url, init) => {

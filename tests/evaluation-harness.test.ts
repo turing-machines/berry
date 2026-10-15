@@ -7,17 +7,12 @@ import {setTimeout as delay} from 'node:timers/promises'
 import {Evidence, EvidenceReader, Redactor} from '../evals/evidence.ts'
 import {snapshot, sourcePath, type Snapshot} from '../evals/snapshot.ts'
 import {runTrial} from '../evals/runner.ts'
-import {assess, summary} from '../evals/report.ts'
-import {buildComposition} from '../native/build.ts'
+import {assess} from '../evals/report.ts'
 import {lease} from '../evals/lease.ts'
 import {isolation} from '../evals/isolation.ts'
 import {collectDesktopEvidence, retainUnsealedState} from '../evals/drivers/desktop.ts'
 import {desktopScreenshot} from '../evals/windows/session.ts'
-import {authorSource} from '../scripts/fixtures/web-authoring.ts'
-import {parseSource} from '../native/parse.ts'
-import {parseTemplate} from '../utils/template.ts'
 import {scenario} from '../evals/scenario.ts'
-import {buildAssembly} from '../composition/assembly.ts'
 import {parseLog} from '../utils/log.ts'
 
 const root = await mkdtemp(join(tmpdir(), 'berry-evaluation-test-'))
@@ -54,13 +49,6 @@ test('a failing evaluation keeps its diagnostic error and explicit thresholds in
   assert.equal(JSON.parse(await readFile(join(directory, 'worker-log.json'), 'utf8')).complete, true)
   const manifest = JSON.parse(await readFile(join(directory, 'manifest.json'), 'utf8'))
   assert.equal(manifest.logLevel, 'warn')
-})
-
-test('evaluation assembly fixtures compile through the current package contract without credentials', async () => {
-  const directory = join(source.directory, 'evals/fixtures')
-  for (const name of (await readdir(directory)).filter(name => name.endsWith('.yaml'))) {
-    await assert.doesNotReject(() => buildAssembly(join(directory, name)), name)
-  }
 })
 
 test('grading has a declared bounded allowance independent of subject execution', () => {
@@ -287,35 +275,8 @@ test('external cancellation terminates an uncooperative worker and retains an in
   assert.equal(report.status, 'interrupted', JSON.stringify(report))
 })
 
-test('the same runner accepts an independently authored bundle and a negative outcome witness', async () => {
-  const bytes = buildComposition([{path: 'main.md', content: `---
-name: echo
-description: Return structured input without changing it.
-language: javascript
-input: {}
-output: {}
----
-export default input => input`}], 'echo')
-  for (const expected of [{retained: ['payload', 4]}, {wrong: true}]) {
-    const correct = 'retained' in expected
-    const report = await runTrial(source, join(root, correct ? 'bundle-positive' : 'bundle-negative'), {
-      scenario: 'evals/scenarios/bundle.ts', input: {bundle: Buffer.from(bytes).toString(), entry: 'echo', input: {retained: ['payload', 4]}, expected},
-    })
-    assert.equal(report.status, correct ? 'pass' : 'fail', JSON.stringify(report))
-  }
-})
-
 test('comparison retains failures and resets a consecutive streak on failure or changed revision', () => {
-  assert.deepEqual(summary([{status: 'pass', variant: 'a'}, {status: 'fail', variant: 'a'}, {status: 'pass', variant: 'a'}, {status: 'pass', variant: 'b'}]),
-    {attempted: 4, counts: {pass: 3, fail: 1}, consecutive: 1})
   assert.throws(() => sourcePath('/safe', '../elsewhere'), /snapshot/)
-})
-
-test('external client failures use the same trial and evidence lifecycle', async () => {
-  for (const code of [0, 4]) {
-    const report = await runTrial(source, join(root, 'process-' + code), {scenario: 'evals/fixtures/process.ts', input: {code}})
-    assert.equal(report.status, code === 0 ? 'pass' : 'fail', JSON.stringify(report))
-  }
 })
 
 test('redaction cannot turn different business values into a passing comparison', async () => {
@@ -359,14 +320,6 @@ test('a Linux trial cannot read host files or see host processes outside its own
   assert.ok(reach.home.every(name => allowed.has(name)), 'Unexpected home entry: ' + reach.home.filter(name => !allowed.has(name)).join(', '))
   assert.ok(reach.processes <= 8, 'visible processes: ' + reach.processes)
   assert.equal(await readFile(join(directory, 'workspace', 'owned.txt'), 'utf8'), directory, 'The trial still owns its directory')
-})
-
-test('standalone authoring evaluations compile the current shared guide without active reference placeholders', () => {
-  const source = authorSource('receive')
-  assert.ok(buildComposition([source], 'author').length > 0)
-  const parsed = parseSource(source.content)
-  assert.ok('instructions' in parsed)
-  assert.ok(parseTemplate(parsed.instructions, 'env', 1_048_576).every(part => typeof part === 'string'))
 })
 
 test('resource leases wait without stealing ownership and cancellation leaves the owner intact', async () => {

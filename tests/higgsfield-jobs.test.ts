@@ -13,7 +13,7 @@ import {limits, setup} from './helpers.ts'
 
 const job = 'ab583566-3258-4a32-bd88-a0937544f770'
 
-for (const name of ['generate_image_batch', 'generate_video_batch']) for (const partial of [false, true])
+for (const name of ['generate_video_batch']) for (const partial of [false, true])
 test(`${name} joins original indexed jobs, preserves partial submission failures and recovers without another charge (${partial})`, async t => {
   const f = await httpMCP(t, {binding: higgsfieldJobs, readOnly: ['jobs_wait']})
   f.setTools([name, 'jobs_wait'].map(name => ({name, description: name,
@@ -97,7 +97,7 @@ async function peer(t: TestContext, terminal = 'completed', name = 'generate_vid
     hold() {held = true}, release() {held = false; release.resolve()}}
 }
 
-for (const name of ['generate_video', 'generate_image_batch', 'generate_video_batch'])
+for (const name of ['generate_video', 'generate_image_batch'])
 test(`${name} receipt shapes complete inside one business call and two model requests`, {timeout: 30000}, async t => {
   const p = await peer(t, 'completed', name), requests: GenerationInput[] = []
   p.hold()

@@ -1,24 +1,18 @@
 {
-  "description": "Ordinary background agents: exact schedule receipts and authority, fresh/same-instance activation, deterministic silence, explicit notification and packaged management with SQLite restart.",
+  "description": "Schedules and background agents.",
   "tests": [
-    "tests/schedules.test.ts",
-    "tests/schedule-authority.test.ts",
     "tests/agent-schedules.test.ts",
     "tests/background-agents.test.ts",
-    "tests/javascript.test.ts",
-    "tests/async-step.test.ts",
-    "tests/hosting.test.ts",
-    "tests/server.test.ts",
     "tests/instance-input.test.ts",
-    "tests/communication.test.ts",
-    "tests/model-session.test.ts",
-    "tests/client.test.ts",
-    "tests/agent-builder-flow.test.ts"
+    "tests/schedule-authority.test.ts",
+    "tests/schedules.test.ts"
   ],
   "cases": [
-    {"scenario": "evals/scenarios/agent-schedules-capacity.ts"},
-    {"scenario": "evals/scenarios/agent-schedules.ts"},
-    {"scenario": "evals/scenarios/conversation-feed.ts"},
-    {"scenario": "evals/scenarios/client-ux.ts"}
+    {
+      "scenario": "evals/scenarios/agent-schedules.ts"
+    },
+    {
+      "scenario": "evals/scenarios/agent-schedules-capacity.ts"
+    }
   ]
 }

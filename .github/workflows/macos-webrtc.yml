@@ -27,7 +27,9 @@ jobs:
       PYTHONDONTWRITEBYTECODE: '1'
     steps:
       - name: Select the private preparation directory
-        run: printf 'BERRY_NATIVE_PREPARED=%s/berry-webrtc-native\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+        run: |
+          printf 'BERRY_NATIVE_PREPARED=%s/berry-webrtc-native\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          printf 'BERRY_TEST_LOG_ROOT=%s/berry-tests\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: {persist-credentials: false}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
@@ -104,7 +106,7 @@ jobs:
             ${{ runner.temp }}/berry-webrtc-native/tls/trials/*/evidence/**
             ${{ runner.temp }}/berry-webrtc-native/macos-preparation-logs/*.log
             ${{ runner.temp }}/berry-webrtc-native/macos-build-logs/*.log
-            artifacts/tests/*/run.json
-            artifacts/tests/*/tests.tap
-            artifacts/tests/*/stderr.log
+            ${{ runner.temp }}/berry-tests/*/run.json
+            ${{ runner.temp }}/berry-tests/*/tests.tap
+            ${{ runner.temp }}/berry-tests/*/stderr.log
           retention-days: 14

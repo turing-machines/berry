@@ -152,12 +152,10 @@ unchanged action identity, missing action binding and changed renderer refusal.
 `npm run test:catalog:ui` exercises real shadcn controls, tab visibility, a table,
 form state, isolated origin, hostile text, drafts, browser restart and lost-reply
 recovery with one durable effect and no agent installation.
-`tests/ui-response.test.ts` and `npm run test:response:ui` cover direct native
-output, inert partial previews, cancellation/refusal, captured grants, changed
-renderer refusal, action deduplication and historical reopening.
-`scripts/ui-live.ts catalog` exercises the shipped DeepSeek assistant authoring
-and operating this format. These checks do not replace the separate installed
-desktop photo-diary product gate.
+`tests/ui-response.test.ts` covers direct native output, inert partial previews,
+cancellation/refusal, captured grants, changed renderer refusal, action
+deduplication and historical reopening. These checks do not replace the separate
+installed desktop photo-diary product gate.
 
 Upstream: [catalog and registry](https://json-render.dev/docs/catalog),
 [shadcn components](https://json-render.dev/docs/api/shadcn),

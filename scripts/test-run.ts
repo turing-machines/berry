@@ -1,6 +1,7 @@
 import {spawn, spawnSync} from 'node:child_process'
 import {mkdir, open} from 'node:fs/promises'
 import {join, resolve} from 'node:path'
+import {tmpdir} from 'node:os'
 import {randomUUID} from 'node:crypto'
 import type {Readable, Writable} from 'node:stream'
 import {once} from 'node:events'
@@ -28,7 +29,7 @@ async function runTestProcess(args: string[], environment: NodeJS.ProcessEnv, ou
     ...(mode === 'compact' ? ['--test-reporter=' + fileURLToPath(new URL('./test-reporter.ts', import.meta.url)), '--test-reporter-destination=stderr'] : []), ...args]
   const level = environment.BERRY_LOG ?? 'debug'
   new Logger({sink: {write() {}}, level, timestamp: () => '', monotonic: () => 0})
-  const directory = join(resolve(environment.BERRY_TEST_LOG_ROOT ?? 'artifacts/tests'), new Date().toISOString().replaceAll(':', '-') + '-' + randomUUID())
+  const directory = join(resolve(environment.BERRY_TEST_LOG_ROOT ?? join(tmpdir(), 'berry-tests')), new Date().toISOString().replaceAll(':', '-') + '-' + randomUUID())
   await mkdir(directory, {recursive: true, mode: 0o700})
   const revision = spawnSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}), workingStatus = spawnSync('git', ['status', '--porcelain'], {encoding: 'utf8'})
   const report = {started: new Date().toISOString(), cwd: process.cwd(), node: process.version, args: command, level, timing: timingContext(environment),
