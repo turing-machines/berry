@@ -1275,7 +1275,14 @@ session's answer, or one the reviewer answered after it, remains. What remains
 goes back to the same session, at most twice in a row; blocked comments wait
 for the reviewer, and the Work panel shows both. A message to the session
 carries the reviewer's answers to its replies. The session runs `claude -p
---permission-mode auto` in the worktree: it rebases onto main, fixes, rebuilds
+--permission-mode auto` in the worktree. A review's goal is the platform, not
+only its screens: each problem is evidence of a missing or wrong primitive,
+which the session derives, names in the LLM-era canon and refactors the
+platform to, instead of adding special cases; the product those primitives
+produce is held to the consumer standard. Every turn first loads the person's
+first-principles skill `kill-the-class` (`~/.claude/skills`), and the report
+names `grow-the-mechanism` and `rewrite-from-the-laws` for growing a mechanism
+and re-deriving a module. The session rebases onto main, fixes, rebuilds
 the desktop, asks the page to run the journey again, replies to every comment,
 commits and fast-forwards main, and reports a branch that waits when main
 cannot take it. The page runs a session's journey from the session's worktree,

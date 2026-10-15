@@ -79,6 +79,9 @@ const worktreeOf = (repository: string) => async (scenario: string) => {
   return path
 }
 const active = new Set(['assessing', 'queued', 'working', 'paused'])
+// Reviews derive the platform's primitives, so every session turn starts from the
+// person's first-principles skill (~/.claude/skills/kill-the-class).
+const method = 'First load the kill-the-class skill with the Skill tool and work by it: each problem is evidence of a missing or wrong platform primitive, so derive the primitive and refactor the platform to it instead of adding code.'
 // A run's platform logs, including every rotated generation.
 const logFile = /(?:^|\/)logs\/[^/]+\.jsonl(?:\.\d+)?$/
 type Platform = Readonly<{outcome: string | undefined; steps: readonly RecordedStep[]; outside: ReadonlyMap<string, number>; logged: ReadonlyMap<string, number>; warnings: ReadonlyMap<string, number>}>
@@ -447,29 +450,32 @@ export class Iterations {
       blocks.push(parts.join('\n'))
     }
     const report = join(directory, 'report.md')
-    await writeFile(report, [`# UX review: ${handoff.trials.map(item => scenarioName(item.scenario)).join(', ')}`, '',
+    await writeFile(report, [`# Review: ${handoff.trials.map(item => scenarioName(item.scenario)).join(', ')}`, '',
       ...(handoff.note ? ['## Reviewer\'s note', '', 'The reviewer\'s guidance for this run as a whole. Read it first and follow it: it sets the priorities, and where it conflicts with another item below or with your own judgement, the note wins.', '',
         ...handoff.note.split('\n').map(line => '> ' + line), ''] : []),
       '## Goal', '',
-      `Berry must be a consumer-grade product. ${consumerAudience}`, '',
+      'These iterations derive the platform, not only its screens. Every problem a run shows, a confusing screen, an error, a slow or failed step or a goal not reached, is evidence about the platform: find the primitive or abstraction it shows to be missing or wrong, and refactor the platform to it, instead of adding code for this case. Iteration by iteration, Berry converges on a correct, agnostic architecture whose few primitives express everything the platform can do in the canon of the LLM and agent era: shape and name them after MCP, OpenAI, Anthropic, Google Gemini and ADK, A2A and AG-UI, as AGENTS.md requires, and coin no name the canon already has.', '',
+      'Work by the kill-the-class skill: widen to the whole dataflow, state the violated invariant, and change the representation so the class cannot recur; a real fix usually deletes code. When a need has no home yet, grow an existing mechanism before building a new one (the grow-the-mechanism skill); when a module has become scar tissue, re-derive it from its laws (the rewrite-from-the-laws skill). Refactor the platform whenever the right primitive needs it. A special case, flag, parallel path, or a branch for one scenario, provider or screen is a patch, not a fix: patches turn the architecture into mush.', '',
+      `What those primitives produce must be a consumer-grade product. ${consumerAudience}`, '',
       `${designStandard} Fix the product the way they would: remove what they would remove, redo what they would redo. Prefer removing, hiding, merging and simplifying over adding controls, settings or explanations; let the product decide what it can decide itself; use plain words everywhere. Keep safety, authority and data guarantees; when one needs the person\'s decision, ask for it once, in plain words.`, '',
       'Reviewer comments are requirements. Model findings are hypotheses: change the product only for a real problem this audience meets.', '',
       '## Definition of done', '',
       'Your work is done only when all of these hold. Until then, keep fixing; a summary that explains a remaining problem does not end the work.', '',
       '- The rerun of every journey below reaches every goal and passes every section, with no platform error at all.',
       '- Every reviewer comment and accepted suggestion is fixed in the product, and your latest reply on it has the resolution "fixed" and says what changed.',
+      '- Each fix lives in the right primitive: the platform gained no special case, flag or parallel path for this scenario, provider or screen, and what the right primitive replaced is deleted, with no alias or fallback left behind.',
       '- Main has your commit, and the affected checks and the desktop build pass.', '',
       'There is no "not a defect": an error the browser, a provider or the network causes is still one a person meets in this product, so change the product until the run is clean (for example, deliver media in a form the browser streams without cancelling, or let a call survive a provider failure). Improve the system, not only this run: fix the cause where it lives, in the mechanism, rule or component that let it happen, so the same class of problem cannot recur, and add a test that would have caught it.', '',
       'Only what this checkout cannot change may remain: a missing external account, credential or payment, or a decision only the person can make. Reply on each such item with the resolution "blocked", saying what the person must provide or decide, and name it under Blocked in your summary with its evidence and the exact step that remains. Work that needs more code, a new mechanism or more time is not blocked: do it. When you finish, the review page checks your rerun and your replies against this list: what remains goes back to you, and blocked items wait for the reviewer\'s decision.', '',
       '## What to do', '',
       `This checkout is the worktree of ${scenarioName(handoff.scenario)} on branch \`${branch(handoff.scenario)}\`. Work only here; the main checkout at ${this.#repository} is touched only by the final merge.`, '',
       '1. Bring the worktree up to date: commit anything an earlier handoff left uncommitted, then `git rebase main`, resolving conflicts so both sides keep their intent.',
-      `2. ${handoff.note ? 'Follow the reviewer\'s note above. ' : ''}First study each run as a whole: the goals it did not reach and why, its failed sections, every platform error, its trajectory and its platform logs; find the root cause before changing anything. Then read every item below and look at its screen. For a comment with marked areas, look at its marked screen: the red boxes show exactly what it is about. Fix the product following AGENTS.md and the governing subsystem documents.`,
+      `2. ${handoff.note ? 'Follow the reviewer\'s note above. ' : ''}First study each run as a whole: the goals it did not reach and why, its failed sections, every platform error, its trajectory and its platform logs; find the root cause before changing anything. Then read every item below and look at its screen. For a comment with marked areas, look at its marked screen: the red boxes show exactly what it is about. Derive each fix from the platform's primitives following AGENTS.md, MANIFESTO.md and the governing subsystem documents, and refactor the platform where a primitive is missing or wrong.`,
       '3. Run the affected tests, then rebuild the desktop distribution: `npm run desktop:build -- win32 x64`. Stop only processes you started yourself: the desktops of other runs and sessions use the same evaluation directories and runtime artifacts, so a matching path or name does not make a process yours.',
       ...rerun,
       `5. Reply to every item with its resolution: "fixed" with what changed and the evidence, or "blocked" only for what this checkout cannot change, with what the person must provide or decide: \`curl -s -X POST ${this.#url}api/comments -H 'content-type: application/json' -d '{"ref": "<comment id>", "author": "agent", "resolution": "fixed", "text": "<reply>"}'\`. A reply without a resolution is refused. Your latest reply counts: when the reviewer answers after it, act on the answer and reply again. Do not resolve items; the reviewer resolves them on the new runs.`,
       `6. When the checks, the build and the rerun pass, commit on this branch with a sentence-case message and no co-author line, run \`git rebase main\` again (rerun the affected checks if main changed), and fast-forward main: \`git -C ${this.#repository} merge --ff-only ${branch(handoff.scenario)}\`. If git refuses, for example because the main checkout has uncommitted changes in the same files, do not force anything: say that the branch waits to be merged.`,
-      '7. End with a summary in three parts: Fixed (each item, what changed and the evidence), Blocked (only items this checkout cannot change, with their evidence and the remaining step), and the rerun that shows the result and whether main has it.',
+      '7. End with a summary in four parts: Platform (each invariant you enforced, the primitive you derived, reused or refactored, its name in the canon, and the code it let you delete), Fixed (each item, what changed and the evidence), Blocked (only items this checkout cannot change, with their evidence and the remaining step), and the rerun that shows the result and whether main has it.',
       ...(notes.length ? ['', ...notes] : []), '', ...blocks, ''].join('\n'))
     return report
   }
@@ -487,10 +493,10 @@ export class Iterations {
         const worktree = handoff.worktree ?? await this.#with.worktree(scenario)
         const process = await this.#with.identify(this.#with.start('claude', ['-p', '--permission-mode', 'auto',
           ...(known ? ['--resume', session] : ['--session-id', session, '-n', `Berry UX · ${scenarioName(scenario)}`]),
-          '--settings', guarded(this.#repository, this.#url), '--output-format', 'stream-json', '--verbose', handoff.mode === 'message'
+          '--settings', guarded(this.#repository, this.#url), '--output-format', 'stream-json', '--verbose', `${method} ${handoff.mode === 'message'
             ? handoff.round ? `Your last work is not done yet; what remains is in ${handoff.report}. Read it and act on it.`
               : `The reviewer sent you a message about your last handoff; it is in ${handoff.report}. Read it and act on it.`
-            : `Take the UX review in ${handoff.report} into work. It lists the problems found on each step and what to do.`],
+            : `Take the review in ${handoff.report} into work. It lists the problems found on each step and what to do.`}`],
         {cwd: worktree, output: join(this.#directory(handoff), 'session.jsonl'), log: join(this.#directory(handoff), 'session.log'), environment: environment()}))
         if (!known) await this.#save({...settings, sessions: {...settings.sessions, [scenario]: session}})
         await this.#record({id: handoff.id, status: 'working', session, worktree, ...(process ? {process} : {})})

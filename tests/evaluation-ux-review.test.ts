@@ -422,10 +422,15 @@ test('each scenario works in its own worktree and session: scenarios in parallel
     assert.deepEqual(first.args.slice(0, 7), ['-p', '--permission-mode', 'auto', '--session-id', uxSession, '-n', 'Berry UX · client-ux'])
     const report = await readFile((await handoffs()).find(item => item.id === review!.id)!.report!, 'utf8')
     // The reviewer's note about the run comes first and takes precedence.
-    assert.match(report, /^# UX review: client-ux\n\n## Reviewer's note\n\n[^\n]*the note wins\.\n\n> Keep the welcome calm\.\n> Nothing else matters today\.\n\n## Goal/)
+    assert.match(report, /^# Review: client-ux\n\n## Reviewer's note\n\n[^\n]*the note wins\.\n\n> Keep the welcome calm\.\n> Nothing else matters today\.\n\n## Goal/)
     assert.match(report, /2\. Follow the reviewer's note above\. First study each run/)
+    // A review is platform work too: every session turn starts from the first-principles skill.
+    assert.match(first.args.at(-1)!, /^First load the kill-the-class skill with the Skill tool[^\n]* Take the review in \S+report\.md into work\./)
+    assert.match(report, /## Goal\n\nThese iterations derive the platform, not only its screens\.[^\n]*in the canon of the LLM and agent era[^\n]*\n\nWork by the kill-the-class skill:[^\n]*grow-the-mechanism[^\n]*rewrite-from-the-laws[^\n]*patches turn the architecture into mush\./)
+    assert.match(report, /- Each fix lives in the right primitive:/)
+    assert.match(report, /7\. End with a summary in four parts: Platform \(each invariant you enforced, the primitive you derived/)
     assert.match((await send({trials: [{run: 'run-1', trial: '001'}], note: 7})).body.toString(), /A note is text of at most 20000 characters/)
-    assert.match(report, /## Goal\n\nBerry must be a consumer-grade product\. The audience is mainstream, non-technical people[\s\S]*the world's best Apple designers would[\s\S]*remove what they would remove, redo what they would redo/)
+    assert.match(report, /What those primitives produce must be a consumer-grade product\. The audience is mainstream, non-technical people[\s\S]*the world's best Apple designers would[\s\S]*remove what they would remove, redo what they would redo/)
     assert.match(report, /Reviewer:\n- Comment `[0-9a-f-]{36}` \(reviewer, written on run run-1\): The welcome text is too long\./)
     assert.match(report, new RegExp(`Marked screen: ${join(root, 'marks')}/[0-9a-f-]{36}\\.png is the screen of run run-1 with one red box numbered 1; the comment is about what is inside it\\.`))
     assert.match(report, /Boxes as fractions of that screen \(left, top, width, height\): 1\) 10%, 20%, 30%, 10%/)
@@ -506,7 +511,7 @@ test('each scenario works in its own worktree and session: scenarios in parallel
     await until(async () => await status(message!.id) === 'working')
     const followed = sessionOf(message!)
     assert.deepEqual([followed.cwd, followed.args.slice(3, 5)], [join(worktrees, 'client-ux'), ['--resume', uxSession]])
-    assert.match(followed.args.at(-1)!, /The reviewer sent you a message about your last handoff; it is in \S+message\.md/)
+    assert.match(followed.args.at(-1)!, /^First load the kill-the-class skill with the Skill tool[^\n]* The reviewer sent you a message about your last handoff; it is in \S+message\.md/)
     const sent = await readFile((await handoffs()).find(item => item.id === message!.id)!.report!, 'utf8')
     assert.match(sent, /Make the welcome even shorter\./)
     assert.match(sent, new RegExp(`Its report, with the goal and the rules[^\\n]*${(await handoffs()).find(item => item.id === review!.id)!.report!.replaceAll('/', '\\/')}`))
@@ -650,7 +655,7 @@ test('finished work is checked against the definition of done and what remains g
     const second = (await handoffs()).find(item => item.round === 1)!
     assert.match(await readFile(second.report!, 'utf8'), /^# Not done yet\n\nThe review page checked your work against the definition of done in \S+report\.md\. These remain:\n\n- The rerun run-2 did not pass/)
     await until(async () => (await handoffs()).find(item => item.id === second.id)!.status === 'working')
-    assert.match(session().args.at(-1)!, /Your last work is not done yet; what remains is in \S+message\.md/)
+    assert.match(session().args.at(-1)!, /^First load the kill-the-class skill with the Skill tool[^\n]* Your last work is not done yet; what remains is in \S+message\.md/)
     // A fixed comment is closed; a blocked one waits for the reviewer instead of going back.
     await comment({author: 'agent', ref: welcome.id, resolution: 'fixed', text: 'Shortened it to one line.'})
     await comment({author: 'agent', ref: notify.id, resolution: 'blocked', text: 'A notification would also pop up from background evaluation runs; decide how to tell them apart.'})
