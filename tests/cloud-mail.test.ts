@@ -22,7 +22,7 @@ async function fixture(t: TestContext) {
   const accountId = randomUUID(), enrollmentId = randomUUID(), mailboxId = randomUUID(), machineId = randomUUID(), secret = randomBytes(32).toString('base64url')
   const box = {id: mailboxId, accountId, domain: 'mail.example.test', handle: 'owned-mail', address: 'owned-mail@mail.example.test', aliases: [], isDefault: true, revision: '1', createdAt: new Date().toISOString()}
   const access = {mailboxId, machineId, mode: 'read-send' as const, revision: '1'}
-  const profile = {profile: 'berry-cloud-mail-v1' as const, revision: 'sha256:' + 'a'.repeat(64), service: 'mail', meter: 'sha256:' + 'b'.repeat(64), domain: box.domain,
+  const profile = {profile: 'berry-cloud-mail-v1' as const, revision: 'sha256:' + 'a'.repeat(64), service: 'mail', domain: box.domain,
     expiresAt: new Date(Date.now()+60_000).toISOString(), maximumRecipients: 10, maximumTextBytes: 16_384}
   let posts = 0, reads = 0, revoked = false, lose = false, credentialReads = 0
   const requests = new Map<string, {id: string; periodId: string; serviceRevision: string; input: string}>()
@@ -57,7 +57,7 @@ async function fixture(t: TestContext) {
       'berry-cloud-chat-v1', request.id, request.periodId, request.serviceRevision, request.input,
     ])).digest('hex')
     return {contract: 'berry-cloud-operation-v1', enrollmentId, id: request.id, requestHash, phase: 'settled', periodId: '33333333-3333-3333-3333-333333333333',
-      lines: [{meter: profile.meter, unit: 'message', reserved: '1', charged: '1'}], after: 4, hasMore: false,
+      credits: null, after: 4, hasMore: false,
       observations: [{sequence: 1, kind: 'transport', providerId: null, detail: {status: 200, format: 'json'}, bodyBase64: ''},
         {sequence: 2, kind: 'chunk', providerId: null, detail: {}, bodyBase64: Buffer.from(JSON.stringify({id: providerId})).toString('base64')},
         {sequence: 3, kind: 'identity', providerId, detail: {}, bodyBase64: ''},

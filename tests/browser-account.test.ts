@@ -37,8 +37,8 @@ function fixture() {
     assert.equal(headers.get('x-berry-session-id'), sessionId)
     if (changed) return Response.json({error: 'session changed'}, {status: 401})
     if (path === '/api/auth/sign-out') {if (lostSignout) throw new TypeError('unknown signout'); signedIn = false; return Response.json({success: true})}
-    if (path === '/api/account') return Response.json({account: {id}, quotas: [], periods: []})
-    if (path === '/api/catalog') return Response.json({offers: [], meters: {}, checkout: [], next: null})
+    if (path === '/api/account') return Response.json({account: {id}, credits: {available: '0', reserved: '0', charged: '0'}, periods: []})
+    if (path === '/api/catalog') return Response.json({offers: [], checkout: [], next: null})
     if (path === '/api/billing') return Response.json({purchases: [], mode: 'test', embedded: true})
     if (path === '/api/account/export') return Response.json({contract: 'berry-account-export-v1', accountId: id, section: new URL(String(url)).searchParams.get('section'), items: [], next: null})
     if (path === '/api/account/closure') {if (lost) throw new TypeError('unknown closure outcome'); return Response.json({closure: method === 'DELETE' ? null : {id: data.id}})}

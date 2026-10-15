@@ -2,7 +2,10 @@
 
 The installed provider supplies model resources to the existing ModelCatalog.
 `models.yaml` owns IDs, capabilities, schemas, defaults and dated accounting
-declarations. The credential remains `model:<installation>`. Catalog additions
+declarations. The credential remains `model:<installation>`. Without a selected
+key, each model the signed-in Berry account opens keeps its connection and runs
+through Cloud on account credits, with the same dialect
+([account models](../../composition/CLOUD_ACCOUNT.md#models-and-shared-funding)). Catalog additions
 do not grant an existing agent new connections or select a different model for
 it. Existing text descriptors and preference order remain unchanged. Claude
 Opus 5.5 already has request and stream connections.

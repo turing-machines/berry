@@ -2,11 +2,14 @@
 
 `berry/gemini-live@1` revision 6 is an optional model provider. It supplies
 `SessionResource` for `gemini-3.8-live` through the official `@google/genai@2.27.0`
-SDK. It is not installed by default. The selected credential uses the existing
+SDK. The shared Assistant installs it. The selected credential uses the existing
 Secrets owner and `model:<installation ID>` destination; one-time environment
 import accepts `GEMINI_API_KEY` or `GOOGLE_API_KEY`. A selected secret never falls
 back to another key. ModelCatalog retains the exact descriptor and credential
 revision, and checks the original access before every admitted continuation.
+Without a selected key, `gemini-live-conversation` reaches Cloud Live when the
+signed-in account opens it, paid in credits under Cloud's per-use bounds
+([account models](../../composition/CLOUD_ACCOUNT.md#models-and-shared-funding)).
 
 The original `audio` profile accepts text and produces **retained speech**, with the
 provider's output transcript. This is not a text-only model. It does not open a

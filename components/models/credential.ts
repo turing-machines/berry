@@ -22,6 +22,8 @@ export class ModelCredential {
     this.#secret = (configuration as {secret?: string}).secret
     this.#custody = host?.secrets
   }
+  /** The installation names its own key; a host-supplied key is not one. */
+  get configured(): boolean {return this.#secret !== undefined}
   async open(): Promise<void> {
     if (this.#closed) throw new Error('Model credential owner is closed')
     if (this.#secret !== undefined) {

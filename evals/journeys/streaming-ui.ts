@@ -26,7 +26,7 @@ export default async function run(session:DesktopSession){
   const vault=new SecretVault('vault',join(session.profile,'streaming-vault')),secrets=new Secrets(f.machine.state!,vault.storeIdentity)
   secrets.admit('vault','Isolated streaming vault',vault)
   const access=new ComponentAccess(f.machine,f.clock,'streaming-account')
-  const account=new CloudAccount({clock:f.clock,machineId:f.machine.id,state:access.state,content:access.content,
+  const account=new CloudAccount({clock:f.clock,machineId:f.machine.id,state:access.state,
     stores:()=>secrets.snapshot(),credentials:secrets.manage('Streaming account',[{name:'STREAMING_ACCOUNT',destination:'cloud:streaming-account'}])},
     {id:'streaming-account',origin:peer.origin,secret:'STREAMING_ACCOUNT'})
   const token=randomBytes(32).toString('hex'),errors:string[]=[]

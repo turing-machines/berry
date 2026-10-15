@@ -142,7 +142,7 @@ Local implementations need neither API keys nor an authorization callback.
 
 Keep supported choices in the component's existing configuration schema. Use
 ordinary `oneOf` alternatives with clear descriptions such as “Your provider
-account”, “Berry account quota” and “Run on this machine” only when the component
+account”, “Berry account credits” and “Run on this machine” only when the component
 actually implements those modes. The shared configuration form already renders
 these descriptions and validates the saved choice against the package schema.
 Do not add a second machine-wide payer selection or infer a mode from available
@@ -151,7 +151,12 @@ keys, URL locality, package names or a failed request.
 Provider-key fields retain ordinary Secrets references; OAuth fields use managed
 custody and the component's declared connection view. A funded implementation
 uses `ComponentHost.accountConnection`, the public Cloud client and explicit
-`Tool.metering` account-quota metadata (or its existing model descriptor).
+`Tool.metering` account-quota metadata (or its existing model descriptor). Model
+providers read the models the Berry account opens from
+`ComponentHost.accountModels()`: an installation's selected key is the user's
+provider account for every model; without one, models Cloud opens keep their
+connections and run on account credits. A missing or failing selected key never
+falls back to Cloud.
 Control and Usage own machine admission; Cloud Catalog/Ledger own service access
 and charging. An owned deployment uses the existing Services and process/container
 driver; an external endpoint remains borrowed. These are independent choices,

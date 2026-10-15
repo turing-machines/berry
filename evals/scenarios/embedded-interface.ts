@@ -35,7 +35,7 @@ export default scenario({
     secrets.admit('vault', 'Isolated embedding vault', vault)
     context.defer('account-vault', async () => {await vault.close()})
     const access = new ComponentAccess(fixture.machine, clock, 'embedding-account')
-    const account = new CloudAccount({clock, machineId: fixture.machine.id, state: access.state, content: access.content,
+    const account = new CloudAccount({clock, machineId: fixture.machine.id, state: access.state,
       stores: () => secrets.snapshot(), credentials: secrets.manage('Embedding account', [{name: 'EMBEDDING_ACCOUNT', destination: 'cloud:embedding-account'}])},
     {id: 'embedding-account', origin: peer.origin, secret: 'EMBEDDING_ACCOUNT'})
     context.defer('account', () => account.close())

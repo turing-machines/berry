@@ -30,7 +30,6 @@ import {ModelCatalog} from '../../machine/models/catalog.ts'
 import {buildComposition} from '../../native/build.ts'
 import {packageBundle} from '../../machine/package.ts'
 import {Agents} from '../../machine/agents.ts'
-import {address} from '../../machine/memory/value.ts'
 import {Api} from '../../clients/shared/api.ts'
 
 export default scenario({id: 'acp-client-projection', version: '15', boundary: 'contract', modelMode: 'controlled', timeoutMs: 300000,
@@ -82,8 +81,8 @@ export default scenario({id: 'acp-client-projection', version: '15', boundary: '
     const vault = new SecretVault('vault', join(context.directory, 'vault')), secrets = new Secrets(machine.state!, vault.storeIdentity)
     secrets.admit('vault', 'Evaluation Vault', vault)
     const ceiling = new MachinePermissions(machine.state!); await ceiling.initialize(permissions)
-    const account = new CloudAccount({clock, machineId: machine.id, permissions: ceiling,
-      namespace: 'component:' + address(['cloud', 'account']).slice(7), state: new ComponentAccess(machine, clock, 'cloud').state,
+    const account = new CloudAccount({clock, machineId: machine.id,
+      state: new ComponentAccess(machine, clock, 'cloud').state,
       stores: () => secrets.snapshot(), credentials: secrets.manage('ACP evaluation', [{name: 'BERRY_CLOUD', destination: 'cloud:cloud'}])},
     {id: 'cloud', origin: service.origin, secret: 'BERRY_CLOUD'})
     await account.start()

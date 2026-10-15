@@ -8,7 +8,7 @@ import {History} from '../../machine/history/history.ts'
 import {State} from '../../machine/history/state.ts'
 import {isObject} from '../../utils/object.ts'
 
-type Account = {phase: string; busy: boolean; feedback: string; message: string; accountId: string; enrollmentId: string; machineId: string; quotas: {charged: string; available: string; reserved: string}[]}
+type Account = {phase: string; busy: boolean; feedback: string; message: string; accountId: string; enrollmentId: string; machineId: string; credits: {charged: string; available: string; reserved: string}; models: {reopenRequired: boolean}}
 function accountEvidence(value: Account) {
   const {secret, ...observation} = value as Account & {secret: string}
   assert.equal(secret, 'BERRY_CLOUD')
@@ -88,12 +88,16 @@ export default async function run(session: DesktopSession, input: {origin: strin
   await session.evidence.json('account-before', accountEvidence(connected))
   assert.equal(connected.phase, 'connected'); assert.equal(connected.enrollmentId, before.enrollmentId)
   stage = 'model activation'
-  await page.getByRole('button', {name: 'Account menu', exact: true}).click()
-  await page.getByRole('button', {name: 'Manage account', exact: true}).click()
-  await page.getByText('Connection details', {exact: true}).click()
-  await page.getByRole('button', {name: 'Apply Cloud models', exact: true}).click()
+  // The idle machine reopens by itself to reach the models the account opens
+  // through its own model connections; no grant or button is involved.
+  for (;;) {
+    try {
+      const value = await read()
+      if (value.phase === 'connected' && !value.models.reopenRequired) break
+    } catch (error) {if (!(error instanceof Error) || !error.message.includes('transport failed')) throw error}
+    await delay(250, undefined, {signal: session.signal}); await session.attachLocal(false)
+  }
   page = session.page
-  await expect(page.getByRole('button', {name: 'Apply Cloud models', exact: true})).toHaveCount(0)
   await page.getByRole('button', {name: 'Home', exact: true}).click()
   await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
   await session.attachLocal(false)
@@ -104,8 +108,8 @@ export default async function run(session: DesktopSession, input: {origin: strin
   await expect(page.getByText(/Development supplier received:/).last()).toBeVisible({timeout: 60000})
   await session.evidence.save('reply.png', await page.screenshot(), 'image/png')
   await session.api.resource('account', session.signal, {action: 'refresh'})
-  const charged = await session.wait(read, value => value.quotas.some(quota => BigInt(quota.charged) > 0n))
-  assert.equal(charged.quotas[0]!.reserved, '0')
+  const charged = await session.wait(read, value => BigInt(value.credits.charged) > 0n)
+  assert.equal(charged.credits.reserved, '0')
   await session.evidence.json('account-after', accountEvidence(charged))
   stage = 'retained restart'
   await session.close(); await session.launch()
@@ -116,7 +120,7 @@ export default async function run(session: DesktopSession, input: {origin: strin
   assert.equal(retained.accountId, charged.accountId); assert.equal(retained.enrollmentId, charged.enrollmentId)
   assert.equal(retained.machineId, before.machineId)
   await session.api.resource('account', session.signal, {action: 'refresh'})
-  assert.deepEqual((await read()).quotas, charged.quotas)
+  assert.deepEqual((await read()).credits, charged.credits)
   await expect(session.page.getByText(/Development supplier received:/).last()).toBeVisible()
   if (input.hosted) {
     stage = 'hosted entry'

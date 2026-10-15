@@ -159,8 +159,10 @@ function readAssemblyDefinition(value: Json): AssemblyDefinition {
 
 function readModelPolicy(value: unknown, retained = false): NonNullable<MachineConfig['models']> {
   // Previously accepted assembly content stays byte-for-byte intact. Extract
-  // only its selection order; active components now own every model description.
+  // only its selection order; active components now own every model description
+  // and route each through the user's key or Cloud.
   if (retained && isObject(value) && 'models' in value) return {preference: readModelInventory(value).preference}
+  if (retained && isObject(value) && 'account' in value) return readModelPreference({preference: value.preference})
   return readModelPreference(value)
 }
 
@@ -423,12 +425,7 @@ export async function openAssembly(path: string | Store, source: Uint8Array | As
   const machine = await open(path, true)
   try {
     const started = lifecycle.time()
-    // A new account-backed installation waits for its initial model authority.
-    // No deferred application grants are frozen before those exact profiles exist.
-    const awaitingAccount = managed && !!content.modelPolicy.account?.length && !machine.selections.length
-      && !assembly.catalog.resources().some(resource => resource.descriptor.operation === 'generation'
-        && resource.descriptor.tools && !resource.unavailable && assembly.grants.includes(resource.descriptor.connection))
-    if (!awaitingAccount) assembly = await initializeAssembly(machine, assembly, content, managed)
+    assembly = await initializeAssembly(machine, assembly, content, managed)
     lifecycle.emit('info', 'assembly.initialized', {machineId: machine.id, outcome: 'completed', durationMs: lifecycle.elapsed(started), count: machine.selections.length})
     return { machine, assembly }
   } catch (error) {

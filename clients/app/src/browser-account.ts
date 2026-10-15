@@ -140,7 +140,7 @@ export class BrowserAccount extends ObservableState<BrowserAccountSnapshot> {
     const sameAccount = previous.origin === this.#origin && previous.accountId === account.id
     const observedMachines = sameAccount ? previous.hosting?.data ?? null : null
     const value = readAccount({...this.#empty('connected'), message: 'Your account is connected.', accountId: account.id, email: current.profile.email,
-      profile: current.profile, verifiedAt: new Date().toISOString(), quotas: data.quotas, periods: data.periods,
+      profile: current.profile, verifiedAt: new Date().toISOString(), credits: data.credits, periods: data.periods,
       catalog: sameAccount ? previous.catalog : null, billing: sameAccount ? previous.billing : null,
       pendingPurchase: pending, pendingSubscription, hosting: {data: observedMachines, fresh: false, message: '', pending: hosting}})
     this.#publish({value, connected: true, authenticated: true, signingOut: false})

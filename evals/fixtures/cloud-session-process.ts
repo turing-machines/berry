@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto'
 import {readFile, mkdir, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {CloudGeminiLiveResource, cloudSessionDescriptor} from '../../components/gemini-live/cloud.ts'
+import {geminiLiveDescriptor} from '../../components/gemini-live/component.ts'
 import {readModelProfile} from '@berry/cloud-client/gateway'
 import {cloudSubmission} from '../../adapters/models/cloud-operation.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
@@ -32,14 +33,14 @@ if (speech && (!speech.length || speech.length > 480000 || speech.length % 2)) t
 const clock = new SystemClock(), memory = new Memory(), history = await History.open(new MemoryStore(), () => 'isolated-cloud-session'), state = new State(history)
 const values: Json[] = []
 const usage = new Usage(state, 0, '0'), callId = randomUUID(), observed: (Message & Update)[] = []
-const descriptor = cloudSessionDescriptor('cloud', profile, input.origin, new Date().toISOString())
+const descriptor = cloudSessionDescriptor(geminiLiveDescriptor('gemini-live', 'conversation'), profile, input.origin + '/api/device/models', new Date().toISOString())
 const model = new CloudGeminiLiveResource(descriptor, profile, {origin: input.origin, enrollmentId: input.enrollmentId,
   credential: async () => input.credential}, clock, {async admit(bytes) {
     const bundle = importBundle(bytes), admitted = [...bundle.memory.closure(bundle.root)].map(ref => bundle.memory.get(ref)); memory.prepare(admitted).publish(); values.push(...admitted)
     await history.admit(bytes); return bundle.root
   }, async retain(value) {values.push(value); const root = memory.put(value); await history.retain(value); return root},
   async export(root) {return exportBundle(memory, root)}, async value(root) {return memory.get(root)}},
-  {identity: address({origin: input.origin, enrollment: input.enrollmentId, profile: profile.revision})}, true)
+  {identity: address({origin: input.origin, enrollment: input.enrollmentId, profile: profile.revision})})
 let sequence = 0, generation = 0, released = 0
 const catalog = new ModelCatalog([model], [], usage, async (scope, signal) => new AudioAttachment(scope, {
   done: new Promise(() => {}), get generation() {return generation}, async writable() {}, async drain() {},

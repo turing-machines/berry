@@ -6,7 +6,7 @@ import type {ModelProfile} from '@berry/cloud-client/gateway'
 import type {TurnDiscovery} from '@berry/cloud-client/turn'
 
 /** Controlled HTTP peer for the packaged UI. This is not Better Auth acceptance. */
-export async function accountService(options: {models?: readonly ModelProfile[]; preference?: readonly string[]; relayProfiles?: TurnDiscovery['profiles']} = {}) {
+export async function accountService(options: {models?: readonly ModelProfile[]; relayProfiles?: TurnDiscovery['profiles']} = {}) {
   const accountId = randomUUID(), subject = randomUUID(), email = 'person@example.invalid'
   const mail = new MailDirectoryPeer(accountId)
   const state = {name: '', password: '', registered: false, verified: false, session: '', key: '', enrollment: null as Record<string, unknown> | null,
@@ -64,7 +64,7 @@ export async function accountService(options: {models?: readonly ModelProfile[];
     if (url.pathname === '/api/device/models') {
       if (!device()) {reply({}, 401); return}
       state.modelDiscoveries++
-      reply({contract: 'berry-cloud-models-v1', enrollmentId: state.enrollment!.id, accountId, observedAt: new Date().toISOString(), models: options.models ?? [], preference: options.preference ?? []}); return
+      reply({contract: 'berry-cloud-models-v1', enrollmentId: state.enrollment!.id, accountId, observedAt: new Date().toISOString(), models: options.models ?? []}); return
     }
     if (url.pathname === '/api/device/relay') {
       if (!device()) {reply({}, 401); return}
@@ -91,8 +91,8 @@ export async function accountService(options: {models?: readonly ModelProfile[];
     }
     if (url.pathname === '/api/auth/update-user') {state.name = input.name; reply({status: true}); return}
     if (url.pathname === '/api/account') {reply(request.method === 'POST' ? {id: accountId} : {account: {id: accountId},
-      quotas: [{unit: 'tokens', available: '100000', reserved: '0', charged: '0'}], periods: []}); return}
-    if (url.pathname === '/api/catalog') {reply({offers: [], meters: {}, checkout: [], next: null}); return}
+      credits: {available: '1000000000', reserved: '0', charged: '0'}, periods: []}); return}
+    if (url.pathname === '/api/catalog') {reply({offers: [], checkout: [], next: null}); return}
     if (url.pathname === '/api/billing') {reply({mode: 'test', purchases: [], embedded: false}); return}
     if (url.pathname === '/api/local-machines') {
       const machine = {id: input.id as string, accountId, kind: 'local' as const}

@@ -10,18 +10,16 @@ import {SecretAdministration} from '../composition/secret-resource.ts'
 import type {SecretsSnapshot} from '../machine/secrets.ts'
 import {hostedDeclaration} from '../composition/hosted-assembly.ts'
 import {readFile} from 'node:fs/promises'
-import {profile} from './fixtures/cloud-model.ts'
-import {classificationProfile} from './fixtures/cloud-classification.ts'
 
-test('hosted composition accepts the public Responses profiles without widening admitted output ceilings', async () => {
+test('the hosted Assistant keeps its authored model connections, which reach Cloud at runtime, and leaves out local devices', async () => {
   const source = await readFile('assemblies/assistant/machine.yaml', 'utf8')
-  const models = [
-    {...profile, profile: 'berry-cloud-responses-request-v1', outputTokens: 16384, revision: 'sha256:' + 'a'.repeat(64)},
-    {...profile, profile: 'berry-cloud-responses-stream-v1', outputTokens: 16384, revision: 'sha256:' + 'b'.repeat(64)}, classificationProfile]
-  const value = JSON.parse(hostedDeclaration(source, models))
-  assert.ok(value.permissions.includes('berry-cloud-' + 'a'.repeat(64)))
-  assert.ok(value.permissions.includes('berry-cloud-' + 'b'.repeat(64)))
-  assert.throws(() => hostedDeclaration(source, [{...models[0], outputTokens: 4096}, models[1], models[2]]), /Assistant needs/)
+  const value = JSON.parse(hostedDeclaration(source))
+  assert.ok(value.packages['berry/openrouter'] && value.packages['berry/gemini-live'])
+  assert.ok(!value.packages['berry/anthropic'] && !value.packages['berry/windows-audio'] && !value.packages['berry/cloud-call'])
+  assert.deepEqual(value.models, JSON.parse(JSON.stringify((await import('yaml')).parse(source).models)), 'Roles and preference stay authored')
+  assert.ok(value.permissions.includes('openrouter-nano-banana-pro') && value.permissions.includes('openrouter-gpt-6-luna'))
+  assert.ok(!value.permissions.some((id: string) => /^(anthropic-|windows-audio\.|alsa-audio\.|webrtc-audio\.)/.test(id)))
+  assert.ok(value.permissions.includes('@models.generation.stream'), 'Role references resolve when the hosted assembly is built')
 })
 
 test('the hosted base supplies ordinary persistent custody without starting work or granting a human session', async t => {

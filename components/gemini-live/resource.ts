@@ -288,7 +288,7 @@ class GeminiUse implements ModelSession {
     })
     try {
       let reason = await live.done.promise
-      const drain = audio.finish && !this.#activeTurn && ['cloud-quota', 'cloud-response-limit', 'cloud-duration'].includes(reason)
+      const drain = audio.finish && !this.#activeTurn && ['cloud-credits', 'cloud-response-limit', 'cloud-duration'].includes(reason)
       if (!drain) live.stop.abort()
       await this.#inputTask
       if (this.#failure) throw this.#failure

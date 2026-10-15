@@ -17,7 +17,7 @@ export default async function run(session:DesktopSession) {
   Object.assign(peer.state,{registered:true,verified:true,password:'controlled-ui-password',name:'UI evaluator'})
   const secrets=new Secrets(f.machine.state!,vault.storeIdentity);secrets.admit('vault','Evaluation vault',vault)
   const access=new ComponentAccess(f.machine,f.clock,'input-account')
-  const account=new CloudAccount({clock:f.clock,machineId:f.machine.id,state:access.state,content:access.content,
+  const account=new CloudAccount({clock:f.clock,machineId:f.machine.id,state:access.state,
     stores:()=>secrets.snapshot(),credentials:secrets.manage('Input account',[{name:'INPUT_ACCOUNT',destination:'cloud:input-account'}])},
     {id:'input-account',origin:peer.origin,secret:'INPUT_ACCOUNT'})
   const host=new Host(f.machine,{token,executionId:id,entrySelection:{id:'assistant',agent:'assistant'},limits:f.limits,clientOrigin:new URL(session.page.url()).origin},f.clock,[f.ui.resource,account])

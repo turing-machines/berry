@@ -21,12 +21,11 @@ import {readModelProfile, type SessionProfile} from '@berry/cloud-client/gateway
 import type {TurnDiscovery} from '@berry/cloud-client/turn'
 
 const signal = () => AbortSignal.timeout(20000)
-const live: SessionProfile = {profile: 'berry-cloud-gemini-live-v1', reservation: 'bounded-session-tokens-v1',
-  revision: address('fresh-default-live-profile'), service: 'voice', model: 'gemini-3.8-live', meter: address('fresh-default-live-meter'),
-  contextTokens: 131072, outputTokens: 1024, maxDurationSeconds: 1800, maxTurns: 256, tools: false,
-  minimumCustomerTokens: '1', maximumCustomerTokens: '100000', maximumCompanyTokens: '200000', expiresAt: '2099-01-01T00:00:00.000Z'}
+const live: SessionProfile = {profile: 'berry-cloud-gemini-live-v1', revision: address('fresh-default-live-profile'), service: 'voice',
+  model: 'gemini-3.8-live', rates: {input: '1', output: '1'}, contextTokens: 131072, outputTokens: 1024, maxDurationSeconds: 1800, maxTurns: 256,
+  tools: false, minimumCredits: '1', maximumCredits: '100000', expiresAt: '2099-01-01T00:00:00.000Z'}
 const relay: TurnDiscovery['profiles'][number] = {profile: 'berry-cloud-turn-v1', revision: address('fresh-default-turn-profile'),
-  service: 'relay', meter: address('fresh-default-turn-meter'), maxSeconds: 1860, expiresAt: '2099-01-01T00:00:00.000Z'}
+  service: 'relay', maxSeconds: 1860, expiresAt: '2099-01-01T00:00:00.000Z'}
 
 async function fixture(t: TestContext, origin?: string) {
   const directory = await mkdtemp(join(tmpdir(), 'berry-cloud-call-defaults-')), workspace = join(directory, 'workspace')
@@ -78,7 +77,6 @@ test('voice-only setup keeps voice inert until ordinary sign-in and separate exa
   // This witness deliberately supplies voice alone. Text-account first-run
   // readiness is qualified separately; voice still requires explicit grants.
   const authored = parse(await readFile(resolve('assemblies/assistant/machine.yaml'), 'utf8'))
-  delete authored.models.account
   const declaration = join(f.directory, 'voice-only.yaml')
   await writeFile(declaration, stringify(authored))
   const bytes = await buildAssembly(declaration)
@@ -105,7 +103,6 @@ test('voice-only setup keeps voice inert until ordinary sign-in and separate exa
   await f.close(); opened = await f.open(bytes)
   const permissions = new MachinePermissions(opened.machine.state!), before = await permissions.read()
   assert.ok(before.permissions.includes('webrtc-audio.open_audio') && before.permissions.includes("machine.call.cancel"))
-  assert.ok(!before.permissions.some(id => id.includes(live.revision.slice(7))))
   const signed = await f.account().send({action: 'signin', email: peer.email, password: peer.state.password}, signal()) as any
   assert.equal(signed.phase, 'connected', JSON.stringify({message: signed.message, feedback: signed.feedback, errors: peer.state.errors,
     paths: f.outbound.map(url => new URL(url).pathname), enrollment: peer.state.enrollment})); assert.equal(signed.models.available, 1)
@@ -113,11 +110,7 @@ test('voice-only setup keeps voice inert until ordinary sign-in and separate exa
   assert.deepEqual(await permissions.read(), before, 'Commercial discovery cannot grant a model or native authority')
   assert.ok(opened.machine.pendingInstallations.some(item => item.selection.id === 'berry/cloud-call'))
   assert.equal(peer.state.relayDiscoveries, 0, 'Failed activation is not silently retried during account sign-in')
-  const applied = await f.account().send({action: 'apply-models', review: signed.models.review}, signal())
-  assert.deepEqual(applied, {applied: signed.models.review})
   const selectedPermissions = await permissions.read()
-  assert.equal(selectedPermissions.permissions.length, before.permissions.length + 1)
-  assert.ok(selectedPermissions.permissions.includes(`berry-cloud-${address(peer.origin).slice(7)}-${live.revision.slice(7)}`))
   await f.close(); opened = await f.open(bytes)
   const after = await f.components(), ready = after.activation.bindings.find((item: any) => item.id === 'webrtc-audio')
   assert.equal(ready.status, 'ready')
@@ -125,7 +118,7 @@ test('voice-only setup keeps voice inert until ordinary sign-in and separate exa
   const pending = opened.machine.pendingInstallations.find(item => item.selection.id === 'berry/cloud-call')!
   assert.ok(pending); assert.match(pending.reason, /outside the supplied permissions/)
   const voice = opened.assembly.catalog.resources().find(resource => resource.descriptor.interaction === 'session')!
-  assert.ok(voice); assert.equal(voice.descriptor.funding, 'account-quota')
+  assert.ok(voice); assert.equal(voice.descriptor.funding, 'account-quota'); assert.equal(voice.descriptor.connection, 'gemini-live-conversation')
   assert.ok(!pending.selection.permissions!.includes(voice.descriptor.connection), 'Applying machine models cannot silently widen a saved agent grant')
   const agents = new Agents(opened.machine, {limits: opened.assembly.limits}, new SystemClock())
   const token = 'controlled-pending-call-review-token', server = new Server(opened.machine, agents, {token, limits: opened.assembly.limits}, new SystemClock())
@@ -153,15 +146,13 @@ test('voice-only setup keeps voice inert until ordinary sign-in and separate exa
 
 test('fresh voice defaults never add selections, authority or limits to an existing predecessor machine', async t => {
   const f = await fixture(t), current = parse(await readFile(resolve('assemblies/assistant/machine.yaml'), 'utf8'))
-  // The captured predecessor predates the explicit first-account model policy.
-  delete current.models.account
   const oldLimits = {calls: 1024, steps: 3072, concurrency: 2, timeout: 86400000}
   const predecessor = {...current, limits: oldLimits,
     // cancel_call is also a Builder capability; only voice-specific authority
     // is absent here. Reopening still must retain the entire original grant set.
     permissions: current.permissions.filter((id: string) => id !== 'webrtc-audio.open_audio'),
     capabilities: current.capabilities.filter((id: string) => id !== 'webrtc-audio.open_audio'),
-    packages: Object.fromEntries(Object.entries(current.packages).filter(([name]) => !['berry/webrtc-audio', 'berry/cloud-call'].includes(name)))}
+    packages: Object.fromEntries(Object.entries(current.packages).filter(([name]) => !['berry/webrtc-audio', 'berry/gemini-live', 'berry/cloud-call'].includes(name)))}
   const file = join(f.directory, 'predecessor.yaml')
   await writeFile(file, stringify(predecessor))
   let opened = await f.open(await buildAssembly(file))

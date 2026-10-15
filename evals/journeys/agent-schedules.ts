@@ -26,7 +26,7 @@ export default async function run(session: DesktopSession) {
     const secrets = new Secrets(f.machine.state!, vault.storeIdentity)
     secrets.admit('vault', 'Background evaluation vault', vault)
     const access = new ComponentAccess(f.machine, f.clock, 'background-account')
-    account = new CloudAccount({clock: f.clock, machineId: f.machine.id, state: access.state, content: access.content,
+    account = new CloudAccount({clock: f.clock, machineId: f.machine.id, state: access.state,
       stores: () => secrets.snapshot(), credentials: secrets.manage('Background account', [{name: 'BACKGROUND_ACCOUNT', destination: 'cloud:background-account'}])},
     {id: 'background-account', origin: peer.origin, secret: 'BACKGROUND_ACCOUNT'})
     await account.start()

@@ -13,7 +13,6 @@ import {ComponentAccess} from '../../composition/component-access.ts'
 import {SecretVault} from '../../components/secrets/vault.ts'
 import {Secrets} from '../../machine/secrets.ts'
 import {MachinePermissions} from '../../machine/permissions.ts'
-import {address} from '../../machine/memory/value.ts'
 import assert from 'node:assert/strict'
 import {unexpectedConversationDiagnostics} from './desktop.ts'
 
@@ -31,8 +30,8 @@ export default scenario({
     context.defer('account-vault', async () => {await vault.close()})
     const permissions = new MachinePermissions(fixture.machine.state!)
     await permissions.initialize([modelDefaults.generation.request])
-    const account = new CloudAccount({clock, machineId: fixture.machine.id, permissions,
-      namespace: 'component:' + address(['cloud', 'account']).slice(7), state: new ComponentAccess(fixture.machine, clock, 'cloud').state,
+    const account = new CloudAccount({clock, machineId: fixture.machine.id,
+      state: new ComponentAccess(fixture.machine, clock, 'cloud').state,
       stores: () => secrets.snapshot(), credentials: secrets.manage('Desktop evaluation', [{name: 'BERRY_CLOUD', destination: 'cloud:cloud'}])},
     {id: 'cloud', origin: peer.origin, secret: 'BERRY_CLOUD'})
     const token = randomBytes(32).toString('hex')

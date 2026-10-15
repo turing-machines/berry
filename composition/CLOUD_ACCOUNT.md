@@ -78,14 +78,15 @@ and Cloud directory machine ID through a read-only file named by
 `BERRY_HOSTED_ACCOUNT`; no credential belongs in that file or environment value.
 The published decoder lives in `@berry/cloud-client/machines`.
 
-Initial hosted model discovery can finish the unstarted configuration as soon
-as an already granted model becomes available. Additional unselected offers in
-the same catalog neither block that opening nor acquire permissions. Existing
-executions keep their preparations; this initial opening never upgrades accepted
-work. The published finite profile advertises its supported output ceiling and
-optional reasoning choices, independently of the model's default response size.
-Both shipped agents must prepare against those capabilities in the hosted process
-test, including when the catalog also contains older unselected profiles.
+Initial hosted model discovery reopens the unstarted machine once the models
+Cloud opens are saved; its components then reach the Assistant's authored model
+connections through the account. Offers for models no component describes
+neither block that opening nor acquire permissions. Existing executions keep
+their preparations; this initial opening never upgrades accepted work. The
+published finite profile advertises its supported output ceiling and optional
+reasoning choices, independently of the model's default response size. Both
+shipped agents must prepare against those capabilities in the hosted process
+test.
 
 Request routing is part of the application contract: the Cloud edge and host
 relay carry execution history, instance settings, bundle inspection, messages and
@@ -230,7 +231,7 @@ selection is not automatically enabled by migration.
 Cloud owns the catalog, commercial grants, provider keys and billing. Plans and
 add-ons are data. Checkout IDs are retained before dispatch; uncertain responses
 resume the original purchase. Opening a payment or receiving its completion callback
-does not grant quota: only reconciled funding can do that. Payment observations
+does not grant credits: only reconciled funding can do that. Payment observations
 poll at five-second intervals for at most twelve attempts per unchanged state.
 
 Subscription changes use that same account channel. The shared application sends
@@ -271,49 +272,59 @@ contract is implemented. Plan access and allowance display remain shared.
 
 ## Models and shared funding
 
-Sign-in refreshes available models. **Refresh available models** requests another observation. Cloud publishes only configured
-profiles eligible under the account's current service grants. This observation
-reserves nothing. Select **Apply Cloud models** to reopen the machine with changed model availability; normal
-opening uses the saved catalog without a network discovery request. The existing
-machine permission ceiling still controls which models a bundle may select.
+One subscription pays for every model Cloud opens, in credits (retail nano-USD;
+one displayed credit is one US cent). The account owns discovery and custody;
+model components own descriptions and protocols. The account does not supply
+model connections of its own.
 
-The account connection implements `ModelProvider` and supplies `adapters/models/cloud.ts` generation resources
-through the ordinary model catalog. Profiles are finite text request/reply, with
-explicitly advertised client function tools and local final-output validation.
-They do not advertise streaming, media, classification or vendor reasoning controls.
-Requests are limited to 128 messages, 32 tools and 24 KiB of complete input.
-Preparation keeps the full request; overflow refuses before dispatch rather than
-silently truncating context. Model prices are unknown in the machine catalog:
-flat plan allowances are not invented per-token retail rates.
+Sign-in, **Refresh account** and **Refresh available models** save Cloud's
+current discovery in account State; discovery reserves and grants nothing. A
+machine with no saved discovery, or one saved under a retired Cloud contract,
+discovers once after its session is verified; otherwise opening uses the saved
+observation without network IO. A changed set applies when the machine reopens:
+an idle host reopens by itself, and the account view offers **Reopen with
+current Cloud models** while work is in progress. Failed discovery is reported
+in the model status and leaves account access unchanged.
+
+`ComponentHost.accountModels()` hands each model component the saved, unexpired
+profiles for that opening, a Gateway client bound to account custody, each
+profile's route identity (origin, connection, enrollment, account, profile) and
+Live access. A component that holds no key of its own describes each model
+Cloud opens under its existing connection, such as `openrouter-grok-4.7` or
+`gemini-live-conversation`: Cloud's bounds apply, `funding` is `account-quota`
+and no local tariff is recorded. A profile matches a component model by
+supplier model id and operation; two offers for one model route nothing.
+OpenRouter carries Chat, classification and media; Gemini Live carries its
+qualified conversation profile. An installation with its own selected key uses
+it for every model; a missing or failing selected key never falls back to
+Cloud. Authored roles and agent permissions therefore name the same
+connections on both routes, and the machine permission ceiling is unchanged.
+
+Cloud Chat uses the connection's dialect for tool schemas and text decoding,
+exactly as on the user's own key. Requests carry text and immutable inline
+images within 512 messages and 768 KiB; tool results reach the model as text,
+with omitted media noted. Routing, plugins and stream options are Cloud
+supplier policy. Overflow refuses before dispatch rather than truncating.
 
 Machine History retains exact prepared input and Control's globally scoped call
 ID. That ID deterministically names one Cloud operation. `periodId: "current"`
-asks Ledger to select a compatible funded period once under its account lock;
+asks Ledger to select the active plan period once under its account lock;
 renewal cannot move an accepted operation to another period. The same Cloud
-Ledger and supplier exposure reservation serve local and hosted enrollments.
-The current supplier profile conservatively reserves its verified full context
-ceiling plus the requested output bound. Practical tighter bounds remain a gate.
+Ledger serves local and hosted enrollments.
 
 Submission sends one POST. Lost acknowledgement allows only reads of that
 operation. Recovery after process loss uses the original input and GET only;
 missing, partial, unavailable or malformed output leaves the call unresolved.
 A complete supplier error records its evidence without automatic regeneration.
-Complete responses retain ordered original supplier observations and the billing
+Complete responses retain ordered original supplier observations and the credit
 receipt independently from the finite model continuation. Only complete validated
 proposals reach the ordinary machine Tool admission checks.
 
-Account/origin/enrollment/profile determine the resource identity. Current key
-rotation preserves it; every outbound request rechecks common Secrets custody.
-Disconnect, pending rotation or missing access cannot use a previously cached key.
-The bounded State catalog keeps up to 512 exact historical profiles, with at most
-256 currently advertised. Growth beyond that bound refuses the update. Removed
-profiles cannot be selected for new preparation but preserve their original
-read-only recovery binding; they are never replaced with a newer model.
-This preserves the model call's recovery interface, not the availability of every
-bundle that depended on that model. Existing installation rebinding can still
-refuse an unavailable execution dependency; a newer profile cannot replace an
-accepted bundle's original dependency. The process-loss witness below uses a
-host Step and the real model binding, not a packaged assistant journey.
+The route identity survives key rotation; every outbound request rechecks common
+Secrets custody. Disconnect, pending rotation or missing access cannot use a
+previously cached key. A connection has one description per opening: when Cloud
+changes or withdraws a profile, calls prepared under the earlier revision keep
+their retained evidence but are not recovered through the new revision.
 
 ## Evidence
 

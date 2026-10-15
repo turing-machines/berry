@@ -9,7 +9,7 @@ import {tmpdir} from 'node:os'
 import {receipt, answer, enrollmentId} from './fixtures/cloud-model.ts'
 import type {ChatSubmission} from '@berry/cloud-client/gateway'
 
-test('machine process loss recovers an archived Cloud model from retained History through GET only', {timeout: 30000}, async t => {
+test('machine process loss recovers a Cloud model call from retained History through GET only', {timeout: 30000}, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-cloud-generation-'))
   t.after(() => rm(directory, {recursive: true, force: true}))
   let accepted = Promise.withResolvers<void>(), posts = 0, gets = 0, absent = false

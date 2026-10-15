@@ -7,6 +7,7 @@ import type {SecretResolver, SecretKeyProtection, ManagedCredentials} from '../m
 import type {Clock} from '../machine/control/clock.ts'
 import type {SandboxConfiguration} from './sandbox/contract.ts'
 import type {BindingContext} from './contracts.ts'
+import type {AccountModels} from './models/account.ts'
 
 // Foundational host facilities and an installation-scoped secret resolver.
 // Explicit managed credential fields may also receive narrowly scoped mutation.
@@ -16,6 +17,9 @@ export type ComponentHost = Readonly<{
   // sessions and provider keys never enter installed capability components.
   accountConnection?(): Promise<Readonly<{identity: string; origin: string; accountId: string; enrollmentId: string;
     credential(signal: AbortSignal): Promise<string>}> | undefined>
+  // Cloud models the account opens, as saved at opening. Model components
+  // route a supplier model through it only when they hold no key of their own.
+  accountModels?(): AccountModels | undefined
   workspace?: Workspace
   secrets?: SecretResolver
   credentials?: ManagedCredentials

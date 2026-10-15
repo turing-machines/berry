@@ -283,14 +283,14 @@ export async function runAudioAttachment(context: TrialContext, credential?: str
       })
     })
     // The buffered predecessor is an explicit negative control for this grader.
-    const selected = funded ? cloudSessionDescriptor('cloud', funded.profile, funded.account.origin, new Date().toISOString())
+    const selected = funded ? cloudSessionDescriptor(geminiLiveDescriptor('gemini-live', 'conversation'), funded.profile, funded.account.origin + '/api/device/models', new Date().toISOString())
       : geminiLiveDescriptor('gemini-live', conversation ? 'conversation' : live ? 'live' : context.input.profile === 'duplex' ? 'duplex' : 'stream')
     const descriptor = live && !conversation ? {...selected, session: {...selected.session, max_responses: real ? 1 : 2}} : selected
     const usage = new Usage(state, history.revision, funded ? '0' : conversation && (!real || duration! > 1200000) ? '5' : '1', context.log)
     const content = {admit: (bytes: Uint8Array) => machine.admit(bytes), retain: (value: Json) => machine.retain(value),
       export: (root: string) => machine.export(root), value: (root: string) => machine.value(root)}
     const model = funded ? new CloudGeminiLiveResource(descriptor, funded.profile, funded.account, clock, content,
-      {identity: 'isolated-funded-call'}, true) : new GeminiLiveResource(descriptor, credential ?? 'controlled-no-secret', clock, content,
+      {identity: 'isolated-funded-call'}) : new GeminiLiveResource(descriptor, credential ?? 'controlled-no-secret', clock, content,
       {identity: real ? 'isolated-live-credential' : 'controlled-peer'}, real ? undefined : `http://127.0.0.1:${(peer.address() as {port: number}).port}`)
     const catalog = new ModelCatalog([model], [], usage, audioAttachments(machine, [transport.resource]))
     const grants = ['rtc.open_audio', descriptor.connection, "machine.call.read", "machine.call.send", 'negotiate', ...(live ? ["machine.call.cancel", 'lookup'] : [])]

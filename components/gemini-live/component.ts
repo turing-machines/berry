@@ -10,6 +10,10 @@ import {type ModelDescriptor, type SessionDescriptor} from '../../machine/models
 import type {Clock} from '../../machine/control/clock.ts'
 import {address} from '../../machine/memory/value.ts'
 import {GeminiLiveResource} from './resource.ts'
+import {CloudGeminiLiveResource, cloudSessionDescriptor} from './cloud.ts'
+import {accountProfile, type AccountModels} from '../models/account.ts'
+import type {SessionProfile} from '@berry/cloud-client/gateway'
+import type {ModelInventory} from '../../machine/models/provider.ts'
 
 const descriptions = readFileSync(new URL('./models.yaml', import.meta.url), 'utf8')
 export function geminiLiveDescriptor(provider: string, connection = 'audio'): SessionDescriptor {
@@ -22,16 +26,39 @@ export class GeminiLiveComponent extends ModelProviderComponent {
   static readonly package = componentDescriptor(new URL("./package.yaml", import.meta.url))
   readonly #credential: ModelCredential
   readonly #content: ComponentContent | undefined
+  readonly #account: ComponentHost['accountModels']
+  #models: ModelInventory
+  #cloud: {profile: SessionProfile; funding: AccountModels} | undefined
   constructor(host?: ComponentHost, installation?: ComponentRecord) {
     super(installation?.id ?? GeminiLiveComponent.package.id)
     this.#credential = new ModelCredential(this.id, host, installation)
     this.#content = host?.access?.content
+    this.#account = host?.accountModels
+    this.#models = readProviderDescriptions(this.id, descriptions)
   }
-  override async start() {await this.#credential.open(); return {providers: [this]}}
-  describe() {return readProviderDescriptions(this.id, descriptions)}
+  override async start() {
+    await this.#credential.open()
+    // Cloud Live serves the conversation profile it was qualified with, paid in
+    // credits, when this installation holds no key of its own.
+    const funding = this.#credential.configured ? undefined : this.#account?.(), conversation = this.id + '-conversation'
+    const base = this.#models.models.find(model => model.connection === conversation) as SessionDescriptor | undefined
+    const profile = base && accountProfile(funding, 'berry-cloud-gemini-live-v1', base.id)
+    if (funding && base && profile) {
+      this.#cloud = {profile, funding}
+      this.#models = {...this.#models, models: this.#models.models.map(model => model === base
+        ? cloudSessionDescriptor(base, profile, funding.source, funding.observedAt) : model)}
+    }
+    return {providers: [this]}
+  }
+  describe() {return this.#models}
   connect(descriptor: ModelDescriptor, credential: string | undefined, _send: typeof fetch, clock: Clock) {
     if (descriptor.provider !== this.id || descriptor.operation !== 'generation' || descriptor.interaction !== 'session'
       || descriptor.id !== 'gemini-3.8-live' || !['retained', 'stream'].includes(descriptor.output_audio?.delivery ?? '')) throw new Error('Unsupported Gemini Live descriptor')
+    if (this.#cloud && descriptor.funding === 'account-quota') {
+      if (!this.#content?.retain) return undefined
+      return new CloudGeminiLiveResource(descriptor, this.#cloud.profile, this.#cloud.funding.live, clock, this.#content,
+        this.#cloud.funding.access(this.#cloud.profile))
+    }
     const selected = this.#credential.resolve(credential)
     if (descriptor.session.continuation && !this.#content?.retain) return undefined
     return selected && this.#content ? new GeminiLiveResource(descriptor, selected.value, clock, this.#content,

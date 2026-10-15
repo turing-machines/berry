@@ -30,13 +30,13 @@ import {RealtimeAudioResource, realtimeAudioBinding, type RealtimeAudioConnectio
 import {audioAttachments} from '../composition/realtime-audio.ts'
 import type {Machine} from '../machine/machine.ts'
 
-const profile: SessionProfile = {profile: 'berry-cloud-gemini-live-v1', reservation: 'reported-session-tokens-v1',
-  revision: address('controlled-live'), model: 'gemini-3.8-live', service: 'live', meter: address('native-token'),
+const profile: SessionProfile = {profile: 'berry-cloud-gemini-live-v1', revision: address('controlled-live'), model: 'gemini-3.8-live',
+  service: 'live', rates: {input: '1', output: '1'}, minimumCredits: '7', maximumCredits: '700',
   contextTokens: 131072, outputTokens: 2048, maxDurationSeconds: 30, maxTurns: 8, tools: true, expiresAt: '2099-01-01T00:00:00Z'}
 const enrollmentId = '018a6a10-59ac-4000-8000-000000000001', credential = 'controlled_'.padEnd(43, 'x')
 const clock = new SystemClock()
 
-async function fixture(t: TestContext, loss = false, limit = false, finalSpeech = false, terminal: 'quota' | 'duration' | 'response-limit' = 'quota', inspectAfter?: Promise<void>) {
+async function fixture(t: TestContext, loss = false, limit = false, finalSpeech = false, terminal: 'credits' | 'duration' | 'response-limit' = 'credits', inspectAfter?: Promise<void>) {
   const inspected = Promise.withResolvers<void>()
   let inspections = 0
   const http = createServer(async (_request, response) => {
@@ -48,9 +48,9 @@ async function fixture(t: TestContext, loss = false, limit = false, finalSpeech 
     response.end(JSON.stringify({contract: 'berry-cloud-operation-v1', enrollmentId, id: original.id,
       requestHash: 'sha256:' + createHash('sha256').update(JSON.stringify(['berry-cloud-chat-v1', original.id, original.periodId, original.serviceRevision, original.input])).digest('hex'),
       periodId: enrollmentId, phase: 'settled',
-      lines: [{meter: profile.meter, unit: 'token', reserved: '7', charged: '7'}],
-      coverage: {policy: 'bounded-session-tokens-v1', meter: profile.meter, reported: '10', charged: '7',
-        unreported: 'company', through: 1, initiallyReserved: '7', companyCovered: '3', maximumCompanyTokens: '133120', companyLimitExceeded: false},
+      credits: {reserved: '7', charged: '7'},
+      coverage: {policy: 'bounded-session-credits-v1', usage: {input: '6', output: '4'}, reported: '10', charged: '7',
+        unreported: 'company', through: 1, initiallyReserved: '7', companyCovered: '3', companyHeadroom: '133120', companyLimitExceeded: false},
       after: 0, hasMore: false, observations: []}))
   })
   const ws = new WebSocketServer({server: http})
@@ -97,9 +97,9 @@ async function fixture(t: TestContext, loss = false, limit = false, finalSpeech 
   http.listen(0, '127.0.0.1'); await once(http, 'listening')
   t.after(async () => {for (const socket of ws.clients) socket.terminate(); await new Promise<void>(resolve => ws.close(() => resolve())); await new Promise<void>(resolve => http.close(() => resolve()))})
   const port = http.address(); assert.ok(port && typeof port === 'object')
-  const origin = `http://127.0.0.1:${port.port}`, descriptor = cloudSessionDescriptor('cloud', profile, origin, '2026-10-08')
+  const origin = `http://127.0.0.1:${port.port}`, descriptor = cloudSessionDescriptor(geminiLiveDescriptor('gemini-live', 'conversation'), profile, origin + '/api/device/models', '2026-10-08')
   const resource = new CloudGeminiLiveResource(descriptor, profile, {origin, enrollmentId, credential: async () => credential}, clock, content,
-    {identity: address({origin, enrollmentId, profile: profile.revision})}, true)
+    {identity: address({origin, enrollmentId, profile: profile.revision})})
   return {resource, descriptor, retained, received, submissions, content, origin, inspected: inspected.promise, get inspections() {return inspections}, get headers() {return headers}, get connections() {return connections}, get input() {return input}}
 }
 
@@ -148,7 +148,7 @@ test('Cloud session loss retains the original operation and never opens a replac
 })
 
 
-test('an observed Cloud quota limit stops capture cleanly without fabricating missing input acknowledgments', async t => {
+test('an observed Cloud credit limit stops capture cleanly without fabricating missing input acknowledgments', async t => {
   const f = await fixture(t, false, true), signal = AbortSignal.timeout(10000)
   const use = await f.resource.open(f.resource.prepare({instructions: '', tools: []}, f.descriptor.defaults), signal, {callId: 'limited-use'})
   let captured = 0
@@ -163,7 +163,7 @@ test('an observed Cloud quota limit stops capture cleanly without fabricating mi
     async authorize() {}, async emit() {return true}, receive: stopped => new Promise((_resolve, reject) => stopped.addEventListener('abort', () => reject(stopped.reason), {once: true})),
   })
   assert.equal(result.isError, false)
-  assert.equal((result.content as any).reason, 'cloud-quota')
+  assert.equal((result.content as any).reason, 'cloud-credits')
   assert.ok(captured < 640); assert.equal(f.connections, 1)
   assert.ok((result.content as any).observation.input_acknowledged <= f.input)
   const release = await use.close()
@@ -207,7 +207,7 @@ test('the shipped Cloud call prepares only against an explicitly granted account
 
 for (const ending of ['input', 'drain', 'end', 'loss', 'timeout', 'duration', 'response-limit'] as const) test(`the shipped call joins actual Cloud and audio owners after ${ending}`, async t => {
   const cutObserved = Promise.withResolvers<void>()
-  const f = await fixture(t, false, ending !== 'input', true, ending === 'duration' || ending === 'response-limit' ? ending : 'quota',
+  const f = await fixture(t, false, ending !== 'input', true, ending === 'duration' || ending === 'response-limit' ? ending : 'credits',
     ending === 'end' ? cutObserved.promise : undefined), runtime = new JavaScript(), store = new MemoryStore()
   let machine: Machine, usage: Usage, frames = 0, writes = 0, releases = 0, opens = 0, drains = 0
   const outputCredit = Promise.withResolvers<void>()
@@ -249,7 +249,7 @@ for (const ending of ['input', 'drain', 'end', 'loss', 'timeout', 'duration', 'r
   const resource = new CloudGeminiLiveResource(f.descriptor, profile, {origin: f.origin, enrollmentId, credential: async () => credential},
     ending === 'timeout' ? {now: () => clock.now(), wait: (milliseconds, signal) =>
       clock.wait(milliseconds === Math.ceil(f.descriptor.output_audio!.max_buffer_samples! / 24) + 2000 ? 10 : milliseconds, signal)} : clock,
-    content, {identity: 'controlled-account-call'}, true)
+    content, {identity: 'controlled-account-call'})
   const catalog = new ModelCatalog([resource], [], {bind: (...args) => usage.bind(...args), observe: (...args) => usage.observe(...args)},
     (scope, signal) => audioAttachments(machine, [audio])(scope, signal))
   const grants = ['webrtc-audio.open_audio', "machine.call.read", "machine.call.send", "machine.call.cancel", f.descriptor.connection]

@@ -7,7 +7,7 @@ import type {Binding} from '../../machine/control/step.ts'
 
 const [mode, path, origin, previous, account, key] = process.argv.slice(2)
 if (!['start', 'resume'].includes(mode!) || !path || !origin || !account || !key || !process.send) throw new Error('Missing Cloud recovery witness arguments')
-const model = resource(fetch, {origin, identity: account, credential: async () => key, active: mode === 'start'})
+const model = resource(fetch, {origin, identity: account, credential: async () => key})
 const catalog = new ModelCatalog([model])
 const main: Binding = {id: 'main', version: 'cloud-recovery-witness-v1', definition: {name: 'main', description: 'Retain and reconcile one real Cloud model binding.'},
   step: ({state, results, memory}) => state === null ? {state: true, consume: [], calls: [{target: descriptor.connection,

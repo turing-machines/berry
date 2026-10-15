@@ -10,36 +10,38 @@ import type {Clock} from '../../machine/control/clock.ts'
 import type {Tool, ToolResult} from '../../machine/control/tool.ts'
 import {immutable, type Json} from '../../machine/memory/value.ts'
 import {hasKeys, isObject} from '../../utils/object.ts'
-import {readRetry, waitForRetry} from './retry.ts'
-import {cloudSubmission} from './cloud-operation.ts'
+import {readRetry, waitForRetry} from '../../adapters/models/retry.ts'
+import {cloudSubmission} from '../../adapters/models/cloud-operation.ts'
 
 type Prepared = {serviceRevision: string; input: string; retry?: Json}
 
-/** A Classification resource funded through the same account as Cloud generation. */
+/** The component's classification model, funded by the account's Cloud
+ * profile: Cloud bounds apply and credits replace the local tariff. */
+export function cloudClassification(base: ClassificationDescriptor, profile: ClassificationProfile, source: string, observedAt: string): ClassificationDescriptor {
+  return {...base, version: profile.revision, context_length: Math.min(base.context_length, profile.contextTokens),
+    max_input_tokens: Math.min(base.max_input_tokens ?? base.context_length, profile.inputTokens),
+    pricing: null, funding: 'account-quota', source, observed_at: observedAt}
+}
+
+/** Classification through Cloud, paid in the same account credits as generation. */
 export class CloudClassification extends ClassificationResource {
-  readonly definition: ToolDefinition = {name: 'classify', description: 'Answer typed questions about complete state using the account allowance and retained Cloud operation.',
+  readonly definition: ToolDefinition = {name: 'classify', description: 'Answer typed questions about complete state through the retained Cloud operation, paid in account credits.',
     input: {type: 'object'}, output: {type: 'object'}}
   readonly #profile: ClassificationProfile
   readonly #client: GatewayClient
   readonly #clock: Clock
-  readonly #active: boolean
-  constructor(descriptor: ClassificationDescriptor, profile: ClassificationProfile, client: GatewayClient, clock: Clock, access: ModelAccess, active: boolean) {
+  constructor(descriptor: ClassificationDescriptor, profile: ClassificationProfile, client: GatewayClient, clock: Clock, access: ModelAccess) {
     super(descriptor, access)
-    this.#profile = profile; this.#client = client; this.#clock = clock; this.#active = active
-  }
-  override get unavailable() {
-    return this.#active ? undefined : 'This Cloud classification profile is retained for recovery. Refresh Cloud models and reopen the machine to select an available profile.'
+    this.#profile = profile; this.#client = client; this.#clock = clock
   }
   override get admission(): Json {
     return {...textInputPolicy, request_maximum: textInputCapacity(this.#profile.inputTokens),
-      question_maximum: textInputCapacity(this.#profile.contextTokens), funding: 'current-account-period',
-      reservation: {input: this.#profile.inputTokens, output: this.#profile.outputTokens, basis: this.#profile.reservation === 'estimated-tokens-v1'
-        ? 'server-estimated-input-with-bounded-company-coverage' : 'verified-full-native-ceilings'},
+      question_maximum: textInputCapacity(this.#profile.contextTokens), funding: 'account-credits', rates: this.#profile.rates,
+      admission: 'estimated-credits-v1', tokens: {input: this.#profile.inputTokens, output: this.#profile.outputTokens},
       includes: 'Complete shared state, instructions and every criterion. Local byte capacity is a planning estimate, never billing authority.',
       recovery: 'Read the original Cloud operation; missing output never permits another classification.'}
   }
   prepare(input: ClassificationInput, settings: Readonly<Record<string, Json>>): Json {
-    if (this.unavailable) throw new Error(this.unavailable)
     validateValue(settings, this.descriptor.settings)
     if (Object.keys(settings).length) throw new Error('Cloud classification does not accept generation settings')
     const questions = readQuestions(input.questions), payload = immutable({state: input.state, questions}) as Record<string, Json>
@@ -87,7 +89,8 @@ export class CloudClassification extends ClassificationResource {
     if (!replay.success) return {isError: true, content: {error: 'Cloud retained a complete supplier error. No replacement classification was sent.', evidence}}
     try {
       const body: unknown = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(replay.body))
-      if (!isObject(body) || body.model !== this.#profile.model || body.id !== replay.providerId || !isObject(body.usage)
+      // Cloud verified the serving model; a dated snapshot may differ from the requested id.
+      if (!isObject(body) || typeof body.model !== 'string' || body.id !== replay.providerId || !isObject(body.usage)
         || ![body.usage.input_tokens, body.usage.output_tokens].every(n => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0)) return undefined
       const result = readClassification({answers: body.answers, usage: body.usage,
         metadata: {model: body.model, id: body.id, provider: body.provider ?? null, cloud: evidence}}, questions)

@@ -9,11 +9,6 @@ models:
       request: openrouter-gpt-6-luna
       stream: openrouter-gpt-6-luna-stream
     classification: openrouter-jev
-  # First sign-in may resolve these authored roles to this account's exact profiles.
-  account:
-    - '@models.generation.stream'
-    - '@models.generation.request'
-    - '@models.classification'
   preference:
     - '@models.generation.stream'
     - '@models.generation.request'
@@ -288,6 +283,8 @@ packages:
     version: "2"
   berry/openrouter:
     version: "2"
+  berry/gemini-live:
+    version: "1"
   berry/webrtc-audio:
     version: "1"
     config:

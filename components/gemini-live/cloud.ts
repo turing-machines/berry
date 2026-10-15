@@ -8,20 +8,18 @@ import {encode, type Json} from '../../machine/memory/value.ts'
 import type {ComponentContent} from '../contracts.ts'
 import {cloudSubmission} from '../../adapters/models/cloud-operation.ts'
 import {hasKeys, isObject} from '../../utils/object.ts'
-import {geminiLiveDescriptor} from './component.ts'
 import {GeminiLiveResource} from './resource.ts'
 import type {GeminiConnectionFactory, GeminiMessage} from './connection.ts'
 
 export type CloudLiveAccess = Readonly<{origin: string; enrollmentId: string; credential(signal: AbortSignal): Promise<string>}>
 
-/** Project the published funded limits onto the same YAML-defined Gemini protocol. */
-export function cloudSessionDescriptor(provider: string, profile: SessionProfile, origin: string, observedAt: string): SessionDescriptor {
-  const base = geminiLiveDescriptor(provider, 'conversation')
+/** The component's session profile, funded by the account's Cloud profile.
+ * Cloud bounds each use in credits; the local budget does not apply. */
+export function cloudSessionDescriptor(base: SessionDescriptor, profile: SessionProfile, source: string, observedAt: string): SessionDescriptor {
   const {budget: _budget, ...session} = base.session
-  return {...base, connection: `${provider}-${profile.revision.slice(7)}`, version: profile.revision,
-    id: profile.model, context_length: profile.contextTokens, max_output_tokens: profile.outputTokens,
+  return {...base, version: profile.revision, context_length: profile.contextTokens, max_output_tokens: profile.outputTokens,
     funding: 'account-quota', tools: profile.tools, tool_choice: profile.tools ? ['auto', 'none'] : [], pricing: null,
-    source: origin + '/api/device/models', observed_at: observedAt,
+    source, observed_at: observedAt,
     // Supplier input/inference retains its original deadline. Local cleanup may
     // drain the existing 2 MiB PCM ring (under 44 seconds) after a complete turn.
     session: {...session, max_duration_ms: (profile.maxDurationSeconds + 60) * 1000, max_responses: profile.maxTurns},
@@ -31,29 +29,20 @@ export function cloudSessionDescriptor(provider: string, profile: SessionProfile
       max_output_tokens: {type: 'integer', minimum: 1, maximum: profile.outputTokens}}}}
 }
 
-/** Same Gemini semantics and media owner; Cloud owns the actual supplier context and funding. */
+/** Same Gemini semantics and media owner; Cloud owns the actual supplier context and credits. */
 export class CloudGeminiLiveResource extends GeminiLiveResource {
   readonly #profile: SessionProfile
-  readonly #active: boolean
   constructor(descriptor: SessionDescriptor, profile: SessionProfile, account: CloudLiveAccess,
-    clock: Clock, content: ComponentContent, access: ModelAccess, active: boolean) {
+    clock: Clock, content: ComponentContent, access: ModelAccess) {
     super(descriptor, cloudConnection(account, profile), clock, content, access)
-    this.#profile = profile; this.#active = active
-  }
-  override get unavailable() {
-    return this.#active ? undefined : 'This Cloud session profile is unavailable. Restore the original access or explicitly select a current profile; sessions are never replayed.'
+    this.#profile = profile
   }
   override get admission(): Json {
-    return {funding: 'current-account-period', inputReservation: this.#profile.reservation ?? 'reported-session-tokens-v1',
-      maximumTokens: (this.#profile.contextTokens + this.#profile.outputTokens) * this.#profile.maxTurns,
-      ...(this.#profile.reservation === 'bounded-session-tokens-v1' ? {
-        minimumCustomerTokens: this.#profile.minimumCustomerTokens!, maximumCustomerTokens: this.#profile.maximumCustomerTokens!,
-        maximumCompanyTokens: this.#profile.maximumCompanyTokens!,
-      } : {}),
+    return {funding: 'account-credits', admission: 'bounded-session-credits-v1', rates: this.#profile.rates,
+      minimumCredits: this.#profile.minimumCredits, maximumCredits: this.#profile.maximumCredits,
       unreported: 'company', recovery: 'Inspect the original operation; no reconnection or replay after loss.'}
   }
   override prepare(input: SessionInput, settings: Readonly<Record<string, Json>>): Json {
-    if (this.unavailable) throw new Error(this.unavailable)
     if (input.tools.length && !this.#profile.tools) throw new Error('This Cloud profile does not admit tools')
     return super.prepare(input, settings)
   }
@@ -121,7 +110,7 @@ function cloudConnection(account: CloudLiveAccess, profile: SessionProfile): Gem
           finally {stop.abort(); await opened.then(connection => connection.close(), () => {}); await received}
           try {
             const page = await new GatewayClient(account.origin, account.enrollmentId, account.credential).inspect(request, 0, AbortSignal.timeout(3000))
-            financial = {phase: page.phase, lines: page.lines as unknown as Json, coverage: page.coverage as unknown as Json ?? null}
+            financial = {phase: page.phase, credits: page.credits as unknown as Json, coverage: page.coverage as unknown as Json ?? null}
           } catch { /* Read-only observation cannot invent a settlement or authorize another dispatch. */ }
         })()
       },
@@ -135,7 +124,7 @@ function readMessage(value: unknown): GeminiMessage | 'closed' {
   if (value.kind === 'closed' && hasKeys(value, ['kind'])) return 'closed'
   if (value.kind === 'ready' && hasKeys(value, ['kind', 'generation']) && integer(value.generation) && Number(value.generation) <= 4
     || value.kind === 'submitted' && hasKeys(value, ['kind', 'id']) && integer(value.id)
-    || value.kind === 'ended' && hasKeys(value, ['kind', 'reason']) && ['duration', 'quota', 'response-limit'].includes(String(value.reason))
+    || value.kind === 'ended' && hasKeys(value, ['kind', 'reason']) && ['duration', 'credits', 'response-limit'].includes(String(value.reason))
     || value.kind === 'failure' && hasKeys(value, ['kind', 'reason']) && typeof value.reason === 'string' && value.reason.length <= 1024
     || ['event', 'retired'].includes(String(value.kind)) && hasKeys(value, ['kind', 'id', 'generation', 'value'])
       && integer(value.id) && integer(value.generation) && Number(value.generation) <= 4 && isObject(value.value)) return value as GeminiMessage

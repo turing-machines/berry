@@ -19,7 +19,7 @@ export default async function run(session: DesktopSession) {
   const vault = new SecretVault('vault', join(session.profile, 'state-vault')), secrets = new Secrets(f.machine.state!, vault.storeIdentity)
   secrets.admit('vault', 'State restart fixture vault', vault)
   const access = new ComponentAccess(f.machine, f.clock, 'state-account')
-  const account = new CloudAccount({clock: f.clock, machineId: f.machine.id, state: access.state, content: access.content,
+  const account = new CloudAccount({clock: f.clock, machineId: f.machine.id, state: access.state,
     stores: () => secrets.snapshot(), credentials: secrets.manage('State restart account', [{name: 'STATE_ACCOUNT', destination: 'cloud:state-account'}])},
   {id: 'state-account', origin: peer.origin, secret: 'STATE_ACCOUNT'})
   const token = randomBytes(32).toString('hex')

@@ -44,15 +44,16 @@ function allowed(from: string, to: string): boolean {
       'machine/components.ts', 'machine/agents.ts', 'machine/agent-welcome.ts', 'machine/secrets.ts', 'machine/ui/input.ts', 'machine/ui/interaction.ts', 'machine/retrieval.ts'].includes(to) || from === 'server/account.ts' && ['@berry/cloud-client/mailboxes', '@berry/cloud-client/machines'].includes(to)
   if (from.startsWith('clients/app/') && to === 'machine/secret-names.ts') return true
   if (from === 'clients/app/src/browser-account.ts' && to === '@berry/cloud-client/machines') return true
-  if (['composition/cloud-account.ts', 'composition/hosted-assembly.ts', 'adapters/models/cloud.ts', 'adapters/models/cloud-classification.ts', 'adapters/models/cloud-operation.ts', 'components/mail/cloud.ts', 'components/mail/cloud-component.ts', 'components/gemini-live/cloud.ts'].includes(from) && to === '@berry/cloud-client/gateway') return true
+  if (['composition/cloud-account.ts', 'adapters/models/cloud-operation.ts', 'components/models/account.ts', 'components/openrouter/component.ts', 'components/openrouter/cloud-generation.ts',
+    'components/openrouter/cloud-classification.ts', 'components/openrouter/cloud-media.ts', 'components/mail/cloud.ts', 'components/mail/cloud-component.ts',
+    'components/gemini-live/cloud.ts', 'components/gemini-live/component.ts'].includes(from) && to === '@berry/cloud-client/gateway') return true
   if (['composition/cloud-account.ts', 'composition/serve.ts', 'composition/components.ts', 'composition/host-pool-server.ts'].includes(from) && to === '@berry/cloud-client/machines') return true
   if (from === 'composition/cloud-account.ts' && to === '@berry/cloud-client') return true
   if (from === 'components/gemini-live/cloud.ts' && to === '@berry/cloud-client/live') return true
   if (from === 'components/webrtc/component.ts' && to === '@berry/cloud-client/turn') return true
-  if (from === 'adapters/models/cloud.ts' && to === '@berry/cloud-client/chat') return true
-  if (from === 'adapters/models/cloud.ts' && to === '@berry/cloud-client/responses') return true
-  if (from === 'adapters/models/cloud-classification.ts' && to === '@berry/cloud-client/classification') return true
-  if (from === 'adapters/models/cloud-media.ts' && ['@berry/cloud-client/gateway', '@berry/cloud-client/files'].includes(to)) return true
+  if (from === 'components/openrouter/cloud-generation.ts' && to === '@berry/cloud-client/chat') return true
+  if (from === 'components/openrouter/cloud-classification.ts' && to === '@berry/cloud-client/classification') return true
+  if (from === 'components/openrouter/cloud-media.ts' && to === '@berry/cloud-client/files') return true
   if (['composition/cloud-account.ts', 'server/account.ts', 'clients/app/src/components/account-mail.tsx', 'components/mail/cloud.ts'].includes(from)
     && to === '@berry/cloud-client/mailboxes') return true
   if (from === 'machine/resource.ts') return false
@@ -117,7 +118,7 @@ function allowed(from: string, to: string): boolean {
   if (from.startsWith('components/') && ['components/mcp/connections.ts', 'components/mcp/authorization.ts'].includes(to)) return true
   if (from.startsWith('components/')) return to.startsWith('node:') || to.startsWith('adapters/') || to.startsWith('server/')
     || to.startsWith('components/' + from.split('/')[1] + '/')
-    || ['components/contracts.ts', 'components/host.ts', 'components/descriptor.ts', 'components/profile.ts', 'components/models/provider.ts', 'components/models/credential.ts', 'components/models/descriptions.ts'].includes(to)
+    || ['components/contracts.ts', 'components/host.ts', 'components/descriptor.ts', 'components/profile.ts', 'components/models/provider.ts', 'components/models/credential.ts', 'components/models/descriptions.ts', 'components/models/account.ts'].includes(to)
     || from === 'components/host.ts' && to === 'components/sandbox/contract.ts'
     || from.startsWith('components/openrouter/') && ['components/anthropic/dialect.ts', 'components/anthropic/output.ts'].includes(to)
     || from.startsWith('components/openrouter/') && ['openai', '@typesafe-ai/sdk'].includes(to)

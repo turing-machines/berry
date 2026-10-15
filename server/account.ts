@@ -18,8 +18,10 @@ export type HostingSettings = Readonly<{
 
 export type Purchase = {id: string; product: string; kind: string; offerRevision: string; phase: string; blocking: boolean; cancelRequested: boolean;
   fulfillment: {state: string} | null}
+/** Credits are retail nano-USD; one displayed credit is one cent. */
 export type Offer = {product: string; revision: string; offer: {kind: string; name: string; price: {amountMinor: string; currency: string; intervalMonths: number} | null;
-  grants: {meter: string; amount: string}[]}}
+  credits: string; services: string[]}}
+export type Credits = {available: string; reserved: string; charged: string}
 export type SubscriptionChange = {id: string; subscriptionId: string; expected: string; change: 'plan' | 'cancel' | 'keep'; priceId?: string}
 export type Subscription = {id: string; status: string; expected: string; observedAt: string; offerRevision: string | null;
   product: string | null; kind: string | null; periodEnd: string | null; cancelAtPeriodEnd: boolean; manageable: boolean}
@@ -42,10 +44,10 @@ export type Account = {contract: 'berry-cloud-account-v1'; origin: string; phase
   // A saved, unexpired sign-in whose session is being confirmed in the background.
   verifying?: true;
   feedback?: 'info' | 'success' | 'error'; accountId?: string | null; email?: string | null; verifiedAt?: string | null; profile?: {name: string; email: string} | null;
-  quotas?: {unit: string; available: string; reserved: string; charged: string}[];
-  models?: {available: number; applied: number; reopenRequired: boolean};
+  credits?: Credits | null;
+  models?: {available: number; applied: number; reopenRequired: boolean; failure: string | null};
   periods?: {offerRevision: string; startsAt: string; endsAt: string}[];
-  catalog?: {offers: Offer[]; meters: Record<string, {unit: string}>; checkout: {offerRevision: string; priceId: string}[]; next: string | null} | null;
+  catalog?: {offers: Offer[]; checkout: {offerRevision: string; priceId: string}[]; next: string | null} | null;
   billing?: {mode: string | null; embedded?: boolean; portal?: boolean; purchases: Purchase[]; subscriptions?: Subscription[];
     closure?: AccountClosure | null;
     changes?: {id: string; subscriptionId: string; phase: string; detail: string | null}[]} | null;
@@ -85,21 +87,22 @@ export function readAccount(value: unknown): Account {
   if (item.models !== undefined) {
     const models = record(item.models, 'account model status')
     if (![models.available, models.applied].every(value => Number.isSafeInteger(value) && Number(value) >= 0)
-      || typeof models.reopenRequired !== 'boolean') throw new Error('Invalid account model status')
+      || typeof models.reopenRequired !== 'boolean' || models.failure !== null && typeof models.failure !== 'string') throw new Error('Invalid account model status')
   }
-  for (const [key, fields] of [['quotas', ['unit', 'available', 'reserved', 'charged']], ['periods', ['offerRevision', 'startsAt', 'endsAt']]] as const) {
-    const values = item[key]
-    if (values !== undefined && (!Array.isArray(values) || values.some(value => !value || fields.some(field => typeof value[field] !== 'string')))) throw new Error('Invalid account balances')
+  if (item.credits != null) {
+    const credits = record(item.credits, 'account credits')
+    if (!['available', 'reserved', 'charged'].every(key => typeof credits[key] === 'string' && /^(0|[1-9][0-9]{0,30})$/.test(credits[key] as string))) throw new Error('Invalid account credits')
   }
+  if (item.periods !== undefined && (!Array.isArray(item.periods)
+    || item.periods.some(value => !value || ['offerRevision', 'startsAt', 'endsAt'].some(field => typeof value[field] !== 'string')))) throw new Error('Invalid account periods')
   if (item.catalog != null) {
     const catalog = record(item.catalog, 'account catalog')
     if (!Array.isArray(catalog.offers) || !Array.isArray(catalog.checkout) || catalog.next !== null && typeof catalog.next !== 'string') throw new Error('Invalid account catalog')
-    const meters = record(catalog.meters, 'account meters')
-    for (const meter of Object.values(meters)) if (typeof record(meter, 'meter').unit !== 'string') throw new Error('Invalid meter unit')
     for (const value of catalog.offers) {
       const entry = record(value, 'account offer'), offer = record(entry.offer, 'account offer details')
-      if (![entry.product, entry.revision, offer.kind, offer.name].every(value => typeof value === 'string') || !Array.isArray(offer.grants)
-        || offer.grants.some(grant => !grant || typeof grant.meter !== 'string' || typeof grant.amount !== 'string')) throw new Error('Invalid account offer')
+      if (![entry.product, entry.revision, offer.kind, offer.name, offer.credits].every(value => typeof value === 'string')
+        || !/^(0|[1-9][0-9]{0,30})$/.test(offer.credits as string) || !Array.isArray(offer.services)
+        || offer.services.some(service => typeof service !== 'string')) throw new Error('Invalid account offer')
       if (offer.price !== null) {
         const price = record(offer.price, 'offer price')
         if (typeof price.amountMinor !== 'string' || typeof price.currency !== 'string' || !Number.isSafeInteger(price.intervalMonths)) throw new Error('Invalid offer price')

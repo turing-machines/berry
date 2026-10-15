@@ -46,7 +46,7 @@ import type {Services} from '../machine/services.ts'
 import type {Schedules} from '../machine/schedules.ts'
 import type {ComponentHost, ComponentSource, ComponentType} from '../components/host.ts'
 import {readContributions, contributionNames, matchesContribution, overlappingContribution} from '../components/descriptor.ts'
-import {CloudAccount, openCloudAccount, initializeAccountModels} from './cloud-account.ts'
+import {CloudAccount, openCloudAccount} from './cloud-account.ts'
 import type {HostedAccount} from '@berry/cloud-client/machines'
 import type {InstalledComponentView} from '../machine/ui/components.ts'
 import {readModelInventory, type ModelProvider} from '../machine/models/provider.ts'
@@ -325,7 +325,7 @@ export class HostComponents implements MachineComponents {
 
   async #construct(attachment: ComponentAttachment, id: string, plan: ReadonlyMap<string, ComponentPlan>, instances: Map<string, Component<ComponentContribution>>, machine: Machine, grants: readonly string[], implementations: Map<string, {module: ComponentModule; opening: Promise<ComponentConstructor>}>, secrets: Secrets,
     construct: (id: string) => Promise<Component<ComponentContribution>>, scope: ComponentScope,
-    accountConnection?: ComponentHost['accountConnection'], services?: ComponentHost['services']): Promise<Component<ComponentContribution>> {
+    account?: CloudAccount, services?: ComponentHost['services']): Promise<Component<ComponentContribution>> {
     if (instances.has(id)) return instances.get(id)!
     const entry = plan.get(id)
     if (!entry?.available || !entry.record.selection) throw new Error('Component dependency is unavailable: ' + id)
@@ -344,7 +344,7 @@ export class HostComponents implements MachineComponents {
     attachment.signal.throwIfAborted()
     const component = new Type({...this.#context!, ...(selected.package.contracts?.includes('secret-store-v1') && this.#options?.keyProtection ? {keyProtection: this.#options.keyProtection} : {}), secrets: secrets.consumer(entry.record),
       ...(selected.package.credentials?.some(field => field.managed) ? {credentials: secrets.managed(entry.record)} : {}),
-      ...(accountConnection ? {accountConnection} : {}), permissions: grants, ...(services ? {services} : {}), access: new ComponentAccess(machine, this.#clock, id, grants)}, entry.record, dependencies)
+      ...(account ? {accountConnection: account.accountConnection.bind(account), accountModels: account.accountModels.bind(account)} : {}), permissions: grants, ...(services ? {services} : {}), access: new ComponentAccess(machine, this.#clock, id, grants)}, entry.record, dependencies)
     const expected = new Set(dependencies.values())
     if (component.id !== id || component.dependencies.length !== expected.size || component.dependencies.some(dependency => !expected.has(dependency as Component<ComponentContribution>))) {
       await component.close()
@@ -383,7 +383,6 @@ export class HostComponents implements MachineComponents {
     const wants = (names: readonly string[]) => configuration.capabilities === undefined || names.some(name => configuration.capabilities!.includes(name))
     const connectionScopes = (id: string) => this.#scoped(id).filter(([name]) => wants([name]))
     attachment.signal.throwIfAborted()
-    const initialGrants = grants
     const authority = new MachinePermissions(machine.state!)
     const permissions = await authority.initialize(grants)
     attachment.signal.throwIfAborted()
@@ -419,10 +418,7 @@ export class HostComponents implements MachineComponents {
     attachment.signal.throwIfAborted()
     let account: Awaited<ReturnType<typeof openCloudAccount>> | undefined
     let accountFailure: string | undefined
-    try {account = await openCloudAccount(machine, secrets, manager, this.#clock, authority, this.#options?.hostedAccount,
-      this.#options?.accountModelsAvailable, configuration.models?.account ? async (profiles, connection, conditions) => {
-        await initializeAccountModels(machine, configuration.models!.account!, initialGrants, this.activeProviders(machine), profiles, connection, conditions)
-      } : undefined)}
+    try {account = await openCloudAccount(machine, secrets, manager, this.#clock, this.#options?.hostedAccount, this.#options?.accountModelsAvailable)}
     catch (error) {accountFailure = error instanceof Error ? error.message : 'Account access could not be opened'}
     if (account) attachment.own(account)
     attachment.signal.throwIfAborted()
@@ -456,7 +452,7 @@ export class HostComponents implements MachineComponents {
         let opening = constructing.get(id)
         if (!opening) {
           opening = this.#construct(attachment, id, plan, instances, machine, grants, implementations, secrets, construct, scope,
-            account?.accountConnection.bind(account), services)
+            account, services)
           constructing.set(id, opening)
         }
         return opening
@@ -464,7 +460,7 @@ export class HostComponents implements MachineComponents {
       const contributions: AdmittedContribution[] = []
       let publishContribution: ((item: AdmittedContribution) => void) | undefined
       const channelNames = new Set(['account', 'configuration', 'components', 'secrets', 'ui', 'services', 'schedules', 'notifications', 'observations'])
-      const driverNames = new Set(['http']), providerNames = new Set<string>(account ? [account.id] : []), bindingNames = new Set(internalNames), environmentNames = new Set<string>()
+      const driverNames = new Set(['http']), providerNames = new Set<string>(), bindingNames = new Set(internalNames), environmentNames = new Set<string>()
       const activated = new Set<string>()
       const activate = async (registration: ComponentRegistration, live = false) => {
         attachment.signal.throwIfAborted()
@@ -818,7 +814,7 @@ export class HostComponents implements MachineComponents {
           }
         }))}
       attachment.capture(held)
-      if (account) {held.providers = [...held.providers, account]; held.channels.push(account)}
+      if (account) held.channels.push(account)
       else {
         const read = async () => ({contract: 'berry-cloud-account-v1', phase: 'unavailable', message: accountFailure ?? 'Account unavailable', busy: false})
         held.channels.push({name: 'account', read, send: async () => {throw new Error(accountFailure)}, subscribe: async function* () {yield await read()}})

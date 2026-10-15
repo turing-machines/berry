@@ -17,7 +17,7 @@ export async function builderReviewServer(clientOrigin: string, runtime?: CodeRu
   const vault = new SecretVault('vault', join(f.directory, 'review-vault')), secrets = new Secrets(f.machine.state!, vault.storeIdentity)
   secrets.admit('vault', 'Review evaluation vault', vault)
   const access = new ComponentAccess(f.machine, clock, 'review-account')
-  const account = new CloudAccount({clock, machineId:f.machine.id, state:access.state, content:access.content,
+  const account = new CloudAccount({clock, machineId:f.machine.id, state:access.state,
     stores:() => secrets.snapshot(), credentials:secrets.manage('Review account', [{name:'REVIEW_ACCOUNT',destination:'cloud:review-account'}])},
   {id:'review-account',origin:peer.origin,secret:'REVIEW_ACCOUNT'})
   await account.start()

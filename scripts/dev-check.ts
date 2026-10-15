@@ -69,8 +69,8 @@ try {
   await writeFile(join(directory, 'result.json'), JSON.stringify(result))
   if (result.consecutive !== 1) throw new Error('Local Cloud desktop acceptance did not pass; inspect retained evaluation evidence')
   const evidence = await EvidenceReader.open(join(result.directory, 'trials/001/evidence'))
-  type Quota = {unit: string; available: string; reserved: string; charged: string}
-  const before = await evidence.json<{email: string; accountId: string; enrollmentId: string; quotas: Quota[]; periods: unknown}>('desktop/account-after')
+  type Credits = {available: string; reserved: string; charged: string}
+  const before = await evidence.json<{email: string; accountId: string; enrollmentId: string; credits: Credits; periods: unknown}>('desktop/account-after')
   child.kill('SIGTERM'); assert.equal(await exit, 0)
   child = launch(); exit = observe()
   const reopened = await readiness()
@@ -81,15 +81,15 @@ try {
   const token = login.headers.get('set-auth-token'); assert.ok(token); await login.body?.cancel()
   const headers = {authorization: 'Bearer ' + token}
   const accountResponse = await fetch(ready.origin + '/api/account', {headers, signal: cancellation.signal}); assert.equal(accountResponse.status, 200)
-  const account = await accountResponse.json() as {account: {id: string}; quotas: Quota[]; periods: unknown}
+  const account = await accountResponse.json() as {account: {id: string}; credits: Credits; periods: unknown}
   assert.equal(account.account.id, before.accountId)
-  assert.deepEqual(account.quotas.map(({unit, available, reserved, charged}) => ({unit, available, reserved, charged})), before.quotas)
+  assert.deepEqual(account.credits, before.credits)
   assert.deepEqual(account.periods, before.periods, 'Restart must not issue another Free period')
   const enrollments = await (await fetch(ready.origin + '/api/enrollments', {headers, signal: cancellation.signal})).json() as {id: string}[]
   assert.ok(enrollments.some(enrollment => enrollment.id === before.enrollmentId))
   await writeFile(join(directory, 'restart.json'), JSON.stringify({passed: true, cloudSource: identity, accountId: before.accountId,
-    enrollmentId: before.enrollmentId, quotas: account.quotas, periods: account.periods}), {mode: 0o600})
-  console.log('PASS: desktop → machine → local Cloud → controlled supplier → quota settlement and retained restart')
+    enrollmentId: before.enrollmentId, credits: account.credits, periods: account.periods}), {mode: 0o600})
+  console.log('PASS: desktop → machine → local Cloud → controlled supplier → credit settlement and retained restart')
 } finally {
   if (child.exitCode === null) child.kill('SIGTERM')
   await exit; await writeFile(join(directory, 'cloud.log'), diagnostics, {mode: 0o600})

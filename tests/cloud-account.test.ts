@@ -22,81 +22,51 @@ import {SystemClock} from '../adapters/clock/system.ts'
 import {Host} from '../composition/host.ts'
 import {Api} from '../clients/shared/api.ts'
 import {readAccount} from '../server/account.ts'
-import {profile} from './fixtures/cloud-model.ts'
-import type {ModelProfile} from '@berry/cloud-client/gateway'
-import {modelBindingVersion} from '../machine/models/resource.ts'
-import {MachinePermissions} from '../machine/permissions.ts'
-import {CloudClassification} from '../adapters/models/cloud-classification.ts'
-import {CloudGeneration} from '../adapters/models/cloud.ts'
-import {CloudMedia} from '../adapters/models/cloud-media.ts'
+import {profile, descriptor} from './fixtures/cloud-model.ts'
+import type {GenerationProfile, ModelProfile, SessionProfile} from '@berry/cloud-client/gateway'
+import {GeminiLiveComponent} from '../components/gemini-live/component.ts'
 import {CloudGeminiLiveResource} from '../components/gemini-live/cloud.ts'
-import {classificationProfile, classificationInput} from './fixtures/cloud-classification.ts'
+import {MachinePermissions} from '../machine/permissions.ts'
+import {CloudGeneration} from '../components/openrouter/cloud-generation.ts'
+import {plainDialect} from '../adapters/models/dialect.ts'
+import {classificationProfile} from './fixtures/cloud-classification.ts'
 import {hostedDeclaration} from '../composition/hosted-assembly.ts'
 import {buildAssembly} from '../composition/assembly.ts'
 
-test('Cloud discovery admits classification through the existing model provider and preserves it for recovery', async t => {
+test('Cloud discovery saves the models the account opens and offers them to components for one opening', async t => {
   const f = await fixture(t)
   f.state.models = [profile, classificationProfile]
-  await f.login(); await f.send({action: 'models'}); await f.reopen()
-  const descriptor = f.channel().describe().models.find(model => model.operation === 'classification')!
-  assert.equal(descriptor.interaction, 'request'); assert.deepEqual(descriptor.output_modalities, ['decisions'])
-  const model = f.channel().connect(descriptor, undefined, fetch, f.host.clock)
-  assert.ok(model instanceof CloudClassification)
-  const prepared = model.prepare(classificationInput, {})
-  await model.authorize()
-  f.state.models = [profile]; await f.send({action: 'models'}); await f.reopen()
-  const archivedDescriptor = f.channel().describe().models.find(model => model.operation === 'classification')!
-  const archived = f.channel().connect(archivedDescriptor, undefined, fetch, f.host.clock)
-  assert.ok(archived instanceof CloudClassification)
-  assert.equal(archived.identity, model.identity)
-  assert.ok(prepared); assert.match(archived.unavailable!, /retained for recovery/)
-})
-
-test('Cloud media profiles hold one stable connection per operation and are never a text preference', async t => {
-  const f = await fixture(t)
-  const media = (operation: 'image-generation' | 'video-generation', fill: string, model: string): ModelProfile => ({profile: 'berry-cloud-media-v1',
-    revision: 'sha256:' + fill.repeat(64), service: operation === 'image-generation' ? 'application-images' : 'application-video', model,
-    meter: 'sha256:' + 'e'.repeat(64), operation, settings: {type: 'object', properties: {aspect_ratio: {enum: ['1:1', '16:9']}}},
-    defaults: {aspect_ratio: '1:1'}, expiresAt: '2099-01-01T00:00:00.000Z'})
-  f.state.models = [profile, media('image-generation', '1', 'fixture/image'), media('image-generation', '2', 'fixture/image-later'),
-    media('video-generation', '3', 'fixture/video')]
-  await f.login(); await f.send({action: 'models'}); await f.reopen()
-  const inventory = f.channel().describe(), described = inventory.models.filter(model => model.operation.endsWith('-generation'))
-  assert.deepEqual(described.map(model => [model.connection.replace(/^.*-(image|video)$/, '$1'), model.id]), [['image', 'fixture/image'], ['video', 'fixture/video']])
-  assert.ok(described.every(model => !inventory.preference.includes(model.connection)), 'Media never becomes a text model preference')
-  const image = f.channel().connect(described[0]!, undefined, fetch, f.host.clock)
-  assert.ok(image instanceof CloudMedia); assert.equal(image.definition.name, described[0]!.connection)
-  assert.throws(() => image.prepare({prompt: 'x', settings: {aspect_ratio: '4:5'}}, described[0]!.defaults))
-})
-
-test('Cloud model selection requires the reviewed profile and permission versions and preserves existing authority', async t => {
-  const f = await fixture(t)
-  f.state.models = [{...profile, profile: 'berry-cloud-responses-stream-v1'}]
+  assert.equal(f.channel().accountModels(), undefined, 'A signed-out machine routes nothing through Cloud')
   await f.login()
-  const observe = () => f.channel().read(signal()) as Promise<{models: {review: string; selectionRequired: boolean; reopenRequired: boolean}}>
-  const view = await observe(), before = await f.host.permissions.read()
-  assert.ok('review' in view.models && 'selectionRequired' in view.models)
-  assert.deepEqual(before.permissions, ['existing-local-capability'], 'Discovery grants nothing')
-  assert.equal(view.models.selectionRequired, true)
-  await f.host.permissions.select(before.version, [...before.permissions, 'independent-capability'])
-  await assert.rejects(f.send({action: 'apply-models', review: view.models.review!}), /models or machine permissions changed/)
-  assert.equal((await f.host.permissions.read()).permissions.length, 2)
-  const reviewed = await observe()
-  assert.ok('review' in reviewed.models)
-  const applied = await f.channel().send({action: 'apply-models', review: reviewed.models.review!}, signal())
-  assert.deepEqual(applied, {applied: reviewed.models.review})
-  assert.deepEqual((await f.host.permissions.read()).permissions, ['existing-local-capability', 'independent-capability', `cloud-${profile.revision.slice(7)}`])
+  assert.deepEqual((await f.permissions.read()).permissions, ['existing-local-capability'], 'Discovery grants nothing')
+  const signed = await f.read()
+  assert.equal(signed.models!.available, 2); assert.equal(signed.models!.reopenRequired, true); assert.equal(signed.models!.failure, null)
+  assert.equal(f.channel().accountModels(), undefined, 'Saved models apply on the next opening')
   await f.reopen()
-  const descriptor = f.channel().describe().models[0]!
-  assert.equal(descriptor.interaction, 'stream'); assert.deepEqual(descriptor.input_modalities, ['text', 'image'])
-  const read = await observe()
-  assert.ok('review' in read.models)
-  assert.equal(read.models.reopenRequired, false)
-  f.state.models = []
+  const opened = f.channel().accountModels()!
+  assert.deepEqual(opened.profiles, [profile, classificationProfile]); assert.equal((await f.read()).models!.reopenRequired, false)
+  assert.equal(opened.access(profile).identity, opened.access(profile).identity)
+  assert.notEqual(opened.access(profile).identity, opened.access(classificationProfile).identity)
+  f.state.models = [{...profile, expiresAt: '2020-01-01T00:00:00.000Z', revision: 'sha256:' + 'e'.repeat(64)}, classificationProfile]
   await f.send({action: 'models'})
-  await assert.rejects(f.send({action: 'apply-models', review: read.models.review!}), /models or machine permissions changed/)
-  assert.equal((await f.host.permissions.read()).permissions.length, 3, 'Removal cannot rewrite earlier grants')
+  assert.deepEqual(f.channel().accountModels()!.profiles, [profile, classificationProfile], 'The opened routes stay fixed')
+  assert.equal((await f.read()).models!.reopenRequired, true)
+  await f.reopen()
+  assert.deepEqual(f.channel().accountModels()!.profiles, [classificationProfile], 'An expired offer routes nothing')
 })
+
+test('a saved discovery under a retired Cloud contract is replaced by the next discovery, never a startup failure', async t => {
+  const f = await fixture(t)
+  await f.login(); await f.reopen()
+  const saved = await f.host.state.get('account', 'models')
+  assert.ok(saved.value && typeof saved.value === 'object' && !Array.isArray(saved.value))
+  await f.host.state.set('account', 'models', saved.version, {...saved.value, profiles: [{...profile, meter: 'sha256:' + 'b'.repeat(64)}]})
+  const reopened = await f.reopen()
+  assert.equal(reopened.models!.observedAt, null); assert.equal(f.channel().accountModels(), undefined)
+  await f.send({action: 'models'}); await f.reopen()
+  assert.deepEqual(f.channel().accountModels()!.profiles, [profile])
+})
+
 import {HostingPeer} from './fixtures/hosting.ts'
 import {MailDirectoryPeer} from './fixtures/mail-directory.ts'
 import type {Account} from '../clients/app/src/account.ts'
@@ -117,7 +87,7 @@ test('mail delivery observation is read-only, bounded and tied to the selected m
 
 const signal = () => AbortSignal.timeout(10000)
 type View = {phase: string; message: string; feedback: string; busy: boolean; access: {until: number} | null; verifying?: true; profile: {name: string; email: string} | null; enrollmentId: string; revision: string | null; accountId: string | null;
-  models: {available: number; applied: number; reopenRequired: boolean}; mail: Account['mail']; hosting: Account['hosting']}
+  models: {observedAt: string | null; available: number; applied: number; reopenRequired: boolean; failure: string | null}; mail: Account['mail']; hosting: Account['hosting']}
 type Credential = {id: string; machineId: string; accountId: string; revision: string; expiresAt: string; revokedAt: string | null; sessionBound: boolean}
 
 async function fixture(t: {after(fn: () => Promise<void>): void}, hosted = false) {
@@ -212,7 +182,7 @@ async function fixture(t: {after(fn: () => Promise<void>): void}, hosted = false
       if (result.drop) {res.destroy(); return}
       reply(result.body, result.status); return
     }
-    if (url.pathname === '/api/catalog') {reply({offers: [], meters: {}, checkout: [], next: null}); return}
+    if (url.pathname === '/api/catalog') {reply({offers: [], checkout: [], next: null}); return}
     if (url.pathname === '/api/billing') {reply({purchases: [], mode: 'test', portal: false}); return}
     if (url.pathname === '/api/account/export') {reply({contract: 'berry-account-export-v1', accountId: state.accountId,
       section: url.searchParams.get('section'), items: [], next: null}); return}
@@ -232,7 +202,7 @@ async function fixture(t: {after(fn: () => Promise<void>): void}, hosted = false
       reply({id: input.id, phase: 'prepared'}); return
     }
     if (url.pathname === '/api/account') {
-      reply(req.method === 'POST' ? {id: state.accountId} : {account: {id: state.accountId}, quotas: [{unit: 'tokens', available: '100', reserved: '0', charged: '0'}]}); return
+      reply(req.method === 'POST' ? {id: state.accountId} : {account: {id: state.accountId}, credits: {available: '1000000000', reserved: '0', charged: '0'}}); return
     }
     if (url.pathname === '/api/local-machines') {
       if (state.machineId) assert.equal(input.id, state.machineId)
@@ -270,7 +240,7 @@ async function fixture(t: {after(fn: () => Promise<void>): void}, hosted = false
   const custody = secrets.manage('Cloud fixture', [{name: 'BERRY_CLOUD', destination: 'cloud:cloud'}])
   const permissions = new MachinePermissions(machine.state!)
   await permissions.initialize(['existing-local-capability'])
-  const host = {clock, machineId: machine.id, content: new ComponentAccess(machine, clock, 'cloud').content, permissions, namespace: 'component:' + address(['cloud', 'account']).slice(7), state: new ComponentAccess(machine, clock, 'cloud').state, stores: () => secrets.snapshot(), credentials: {
+  const host = {clock, machineId: machine.id, state: new ComponentAccess(machine, clock, 'cloud').state, stores: () => secrets.snapshot(), credentials: {
     ...custody, async replace(...args: Parameters<typeof custody.replace>) {if (state.failWrite) throw new Error('Controlled custody interruption'); return custody.replace(...args)},
   }}
   let component = new CloudAccount(host, record); await component.start()
@@ -288,7 +258,7 @@ async function fixture(t: {after(fn: () => Promise<void>): void}, hosted = false
     throw new Error('Saved session verification did not settle')
   }
   t.after(async () => {await component.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); store.close(); await machine.close(); await rm(directory, {recursive: true, force: true})})
-  return {read, send, login, reopen, verified, state, mail, hosting, store, secrets, history, host, record, machine, channel: () => component}
+  return {read, send, login, reopen, verified, state, mail, hosting, store, secrets, history, host, permissions, record, machine, channel: () => component}
 }
 
 test('desktop browser sign-in retains its proof on the machine and opens the original account through ordinary custody', async t => {
@@ -372,15 +342,13 @@ test('hosted sign-in loss, replacement and restart cannot repeat an uncertain ex
 test('the ordinary hosted process makes every shipped agent available after sign-in and restart', {timeout: 90000}, async t => {
   const f = await fixture(t, true), root = await mkdtemp(join(tmpdir(), 'berry-hosted-entry-'))
   const state = join(root, 'machine.sqlite'), workspace = join(root, 'workspace'), bundle = join(root, 'hosted.bundle')
+  // Cloud opens the Assistant's authored models; its OpenRouter component reaches them.
   const models: ModelProfile[] = [
-    {...profile, profile: 'berry-cloud-chat-request-v1', outputTokens: 131072, contextTokens: 500000, reasoningEfforts: ['low', 'medium', 'high', 'xhigh'], revision: 'sha256:' + 'a'.repeat(64)},
-    {...profile, profile: 'berry-cloud-chat-stream-v1', outputTokens: 131072, contextTokens: 500000, reasoningEfforts: ['low', 'medium', 'high', 'xhigh'], revision: 'sha256:' + 'b'.repeat(64)}, classificationProfile]
-  // Production keeps older profiles for existing work. Their presence must not
-  // block the three granted defaults or silently enlarge machine permissions.
-  const extra = {...profile, revision: 'sha256:' + 'e'.repeat(64)}
-  f.state.models = [...models, extra]; f.state.externalCustody = state + '.secrets'
+    {...profile, profile: 'berry-cloud-chat-request-v1', model: 'x-ai/grok-4.7', outputTokens: 131072, contextTokens: 500000, reasoningEfforts: ['low', 'medium', 'high', 'xhigh'], revision: 'sha256:' + 'a'.repeat(64)},
+    {...profile, profile: 'berry-cloud-chat-stream-v1', model: 'x-ai/grok-4.7', outputTokens: 131072, contextTokens: 500000, reasoningEfforts: ['low', 'medium', 'high', 'xhigh'], revision: 'sha256:' + 'b'.repeat(64)}, classificationProfile]
+  f.state.models = models; f.state.externalCustody = state + '.secrets'
   await mkdir(workspace)
-  await writeFile(join(root, 'hosted.yaml'), hostedDeclaration(await readFile(new URL('../assemblies/assistant/machine.yaml', import.meta.url), 'utf8'), models))
+  await writeFile(join(root, 'hosted.yaml'), hostedDeclaration(await readFile(new URL('../assemblies/assistant/machine.yaml', import.meta.url), 'utf8')))
   await writeFile(bundle, await buildAssembly(join(root, 'hosted.yaml')))
   await writeFile(join(root, 'account.json'), JSON.stringify(f.record.hosted))
   const token = 'isolated-hosted-administration-' + randomUUID()
@@ -431,7 +399,7 @@ test('the ordinary hosted process makes every shipped agent available after sign
   let connected = readAccount(await opened.resource('account', signal()))
   // The saved sign-in is confirmed in the background after restart.
   for (let attempt = 0; connected.verifying && attempt < 500; attempt++) {await delay(10); connected = readAccount(await opened.resource('account', signal()))}
-  assert.ok(connected.access); assert.equal(connected.models?.applied, 4)
+  assert.ok(connected.access); assert.equal(connected.models?.applied, 3)
   const retained = ready.executionId
   await first.close()
   const second = launch()
@@ -442,19 +410,15 @@ test('the ordinary hosted process makes every shipped agent available after sign
   assert.deepEqual(f.state.errors, [])
 })
 
-test('first model discovery cannot activate the hosted setup outside its saved permission ceiling', async t => {
+test('first model discovery asks the hosted host to reopen without widening its saved permissions', async t => {
   const f = await fixture(t, true)
   let available = 0
   Object.assign(f.host, {modelsAvailable: () => {available++}})
-  const original = await f.host.permissions.read()
+  const original = await f.permissions.read()
   await f.login()
-  assert.equal(available, 0); assert.deepEqual(await f.host.permissions.read(), original)
-  const current = await f.channel().read(signal())
-  assert.equal(current.models.selectionRequired, true)
-  await f.send({action: 'apply-models', review: current.models.review!})
-  await f.send({action: 'models'})
-  assert.equal(available, 1)
-  assert.ok((await f.host.permissions.read()).permissions.includes('existing-local-capability'))
+  assert.equal(available, 1); assert.deepEqual(await f.permissions.read(), original)
+  await f.reopen(); await f.send({action: 'models'})
+  assert.equal(available, 1, 'Unchanged models need no reopening')
 })
 
 test('hosted affinity grants no session and enrolls the original directory machine through ordinary custody', async t => {
@@ -560,7 +524,7 @@ test('the built-in hosted account retains its exact projection and custody acros
   const f = await fixture(t, true)
   await f.channel().close()
   const manager = new ComponentManager(f.machine.state!, [])
-  const account = await openCloudAccount(f.machine, f.secrets, manager, f.host.clock, f.host.permissions, f.record.hosted)
+  const account = await openCloudAccount(f.machine, f.secrets, manager, f.host.clock, f.record.hosted)
   t.after(() => account.close())
   const first = await account.read(signal())
   assert.ok('hosted' in first)
@@ -577,7 +541,7 @@ test('the built-in hosted account retains its exact projection and custody acros
   const secrets = new Secrets(restored.state!, f.store.storeIdentity)
   secrets.admit('vault', 'Fixture Vault', f.store)
   const selections = new ComponentManager(restored.state!, [])
-  const open = (projection = f.record.hosted) => openCloudAccount(restored, secrets, selections, f.host.clock, undefined, projection)
+  const open = (projection = f.record.hosted) => openCloudAccount(restored, secrets, selections, f.host.clock, projection)
   for (const change of [{machineId: randomUUID()}, {accountId: randomUUID()}, {origin: 'https://different.example.test'}]) {
     await assert.rejects(open({...f.record.hosted!, ...change}), /original hosted account projection/)
   }
@@ -597,7 +561,7 @@ test('a host projection cannot adopt an existing ordinary account configuration'
   const f = await fixture(t, true), manager = new ComponentManager(f.machine.state!, [])
   const local = await openCloudAccount(f.machine, f.secrets, manager, f.host.clock)
   t.after(() => local.close())
-  await assert.rejects(openCloudAccount(f.machine, f.secrets, manager, f.host.clock, undefined, f.record.hosted), /cannot adopt/)
+  await assert.rejects(openCloudAccount(f.machine, f.secrets, manager, f.host.clock, f.record.hosted), /cannot adopt/)
   assert.equal((await f.machine.state!.get('machine.cloud-account', 'hosted')).value, null)
 })
 
@@ -712,7 +676,7 @@ test('the built-in account exists without an installed Cloud package or provider
   const channel = components.channels(machine).find(channel => channel.name === 'account')
   assert.ok(channel)
   assert.equal((await channel.read(signal()) as View).phase, 'signed-out')
-  assert.deepEqual(components.activeProviders(machine).map(provider => provider.describe().models), [[]])
+  assert.deepEqual(components.activeProviders(machine), [], 'The account supplies no model provider of its own')
 })
 
 test('migration cannot enable a disabled Cloud selection or discard its custody', async t => {
@@ -728,9 +692,9 @@ test('migration cannot enable a disabled Cloud selection or discard its custody'
   assert.equal((await f.machine.state!.get('machine.cloud-account', 'configuration')).value, null)
 })
 
-test('migration preserves original State, custody, enrollment and accepted model bindings without an installation', async t => {
+test('migration preserves original State, custody, enrollment and Cloud route identities without an installation', async t => {
   const f = await fixture(t); await f.login(); await f.reopen()
-  const old = f.channel(), model = old.describe().models[0]!, binding = modelBindingVersion(old.connect(model, undefined, fetch, f.host.clock))
+  const old = f.channel(), opened = old.accountModels()!, route = opened.access(opened.profiles[0]!).identity
   const before = await f.read(), custody = await f.store.read('BERRY_CLOUD')
   const pkg = {id: 'berry-cloud', revision: '1', dependencies: [], capabilities: [], configuration: {type: 'object' as const, additionalProperties: true}}
   const manager = new ComponentManager(f.machine.state!, [pkg])
@@ -740,7 +704,7 @@ test('migration preserves original State, custody, enrollment and accepted model
   t.after(() => migrated.close())
   assert.equal((await manager.read('cloud')).selection, null)
   assert.equal((await migrated.read(signal()) as View).enrollmentId, before.enrollmentId)
-  assert.equal(modelBindingVersion(migrated.connect(model, undefined, fetch, f.host.clock)), binding)
+  assert.equal(migrated.accountModels()!.access(opened.profiles[0]!).identity, route)
   assert.deepEqual(await f.store.read('BERRY_CLOUD'), custody)
   await migrated.close()
   const reopened = await openCloudAccount(f.machine, f.secrets, manager, f.host.clock)
@@ -757,7 +721,7 @@ test('server selection fences old access, isolates origin custody and restores o
   const account = await openCloudAccount(f.machine, f.secrets, manager, f.host.clock)
   t.after(() => account.close())
   const before = await account.read(signal()), initial = await f.machine.state!.get('machine.cloud-account', 'configuration')
-  const originalModel = account.describe().models[0]!, binding = modelBindingVersion(account.connect(originalModel, undefined, fetch, f.host.clock))
+  const original = account.accountModels()!, route = original.access(original.profiles[0]!).identity
   assert.ok(before.server?.choices.some(choice => choice.origin === 'http://127.0.0.1:8788'))
   const change = {action: 'select-server', origin: 'http://127.0.0.1:8788', version: before.server!.version}
   assert.equal((await account.send(change, signal()) as Account).feedback, 'error', 'A signed-in connection cannot be redirected')
@@ -780,7 +744,7 @@ test('server selection fences old access, isolates origin custody and restores o
   const development = await dev.read(signal())
   assert.equal(development.origin, change.origin); assert.equal(development.phase, 'signed-out')
   assert.notEqual(development.enrollmentId, before.enrollmentId)
-  assert.equal(development.pendingPurchase, null); assert.deepEqual(dev.describe().models, [])
+  assert.equal(development.pendingPurchase, null); assert.equal(dev.accountModels(), undefined)
   assert.deepEqual(await f.store.read('BERRY_CLOUD'), custody, 'No original credential is copied or erased')
   await dev.send({action: 'select-server', origin: f.record.origin, version: development.server!.version}, signal())
   await dev.close()
@@ -789,7 +753,7 @@ test('server selection fences old access, isolates origin custody and restores o
   const returned = await restored.read(signal())
   assert.equal(returned.enrollmentId, before.enrollmentId); assert.equal(returned.accountId, before.accountId)
   assert.deepEqual(returned.pendingPurchase, purchase)
-  assert.equal(modelBindingVersion(restored.connect(originalModel, undefined, fetch, f.host.clock)), binding)
+  assert.equal(restored.accountModels()!.access(original.profiles[0]!).identity, route)
   assert.deepEqual(await f.store.read('BERRY_CLOUD'), custody)
 })
 
@@ -1082,61 +1046,51 @@ test('failed durable proposal storage refuses dispatch without forgetting the wo
   assert.equal(f.state.grants, 1)
 })
 
-test('model discovery is explicit, scoped and retained across reopening without replacing accepted resources', async t => {
+test('model discovery is explicit, scoped and retained across reopening without replacing the opened routes', async t => {
   const f = await fixture(t)
-  assert.deepEqual(f.channel().describe().models, [])
+  assert.equal(f.channel().accountModels(), undefined)
   await f.login()
   assert.equal(f.state.discoveries, 1)
   const saved = await f.send({action: 'models'})
-  assert.equal(saved.models.available, 1); assert.equal(saved.models.applied, 0); assert.equal(saved.models.reopenRequired, true)
-  assert.deepEqual(f.channel().describe().models, [], 'Refresh cannot mutate the current host inventory')
-  await f.reopen()
-  assert.equal(f.state.discoveries, 2, 'Opening and reading a machine must work without discovery IO')
-  const first = f.channel().describe().models[0]!
-  assert.equal(first.pricing, null); assert.equal(first.provider, 'cloud')
-  const send: typeof fetch = async () => {throw new Error('Construction and authorization perform no provider HTTP')}
-  const resource = f.channel().connect(first, undefined, send, f.host.clock)
-  await resource.authorize()
-  const binding = modelBindingVersion(resource)
+  assert.equal(saved.models!.available, 1); assert.equal(saved.models!.applied, 0); assert.equal(saved.models!.reopenRequired, true)
+  assert.equal(f.channel().accountModels(), undefined, 'Refresh cannot mutate the current host inventory')
+  await f.reopen(); await f.verified()
+  assert.equal(f.state.discoveries, 2, 'Opening and reading a machine with saved models performs no discovery IO')
+  const first = f.channel().accountModels()!.profiles[0]!, access = f.channel().accountModels()!.access(first)
+  await access.authorize!()
   await f.send({action: 'rotate'})
-  assert.equal(modelBindingVersion(f.channel().connect(first, undefined, send, f.host.clock)), binding)
-  await resource.authorize()
+  assert.equal(f.channel().accountModels()!.access(first).identity, access.identity, 'Key rotation keeps the route identity')
+  await access.authorize!()
   f.state.models = []
   await f.send({action: 'models'}); await f.reopen()
-  const archived = f.channel().connect(f.channel().describe().models[0]!, undefined, send, f.host.clock)
-  assert.equal(modelBindingVersion(archived), binding)
-  assert.match(archived.unavailable!, /retained for recovery/)
-  await archived.authorize()
+  assert.deepEqual(f.channel().accountModels()!.profiles, [])
+  const later = f.channel().accountModels()!.access(first)
+  assert.equal(later.identity, access.identity); await later.authorize!()
   f.state.discoveryAccount = randomUUID()
-  const refused = await f.send({action: 'models'})
-  assert.match(refused.message, /different account/)
-  assert.equal(refused.models.available, 0)
+  const phase = (await f.read()).phase, refused = await f.send({action: 'models'})
+  assert.match(refused.message, /different account/); assert.equal(refused.phase, phase, 'A failed discovery leaves account access unchanged')
+  assert.equal(refused.models!.available, 0)
   await f.send({action: 'disconnect'})
-  await assert.rejects(archived.authorize(), /original Cloud account connection/)
+  await assert.rejects(later.authorize!(), /original Cloud account connection/)
   const retained = JSON.stringify(await Array.fromAsync(f.history.read()))
   assert.ok(retained.includes(profile.revision))
   assert.ok(!retained.includes(f.state.machineKey))
 })
 
-test('changed discovery bytes cannot overwrite a saved profile and pending rotation denies model credentials', async t => {
+test('pending rotation denies Cloud route credentials and a closed owner retains no access', async t => {
   const f = await fixture(t)
-  await f.login(); await f.send({action: 'models'}); await f.reopen()
-  const first = f.channel().describe().models[0]!
-  const resource = f.channel().connect(first, undefined, fetch, f.host.clock)
-  f.state.models = [{...profile, model: 'replacement/model'}]
-  const refused = await f.send({action: 'models'})
-  assert.match(refused.message, /revision changed/)
-  await f.reopen()
-  assert.deepEqual(f.channel().describe().models[0], first)
+  await f.login(); await f.reopen()
+  const opened = f.channel().accountModels()!, first = opened.profiles[0]! as GenerationProfile, earlier = opened.access(first)
   f.state.drop = 'enroll'
   await f.send({action: 'rotate'})
-  const current = f.channel().connect(first, undefined, fetch, f.host.clock)
-  assert.ok(current instanceof CloudGeneration)
-  await assert.rejects(current.authorize(), /original Cloud account connection/)
-  assert.equal(await current.recover(current.prepare({instructions: 'Reply', tools: [], turns: []}, first.defaults), {id: 'machine/call/1/0', signal: signal()}), undefined)
+  const current = f.channel().accountModels()!.access(first)
+  await assert.rejects(current.authorize!(), /original Cloud account connection/)
+  const generation = new CloudGeneration(descriptor, first, f.channel().accountModels()!.gateway(fetch), current, plainDialect)
+  assert.equal(await generation.recover(generation.prepare({instructions: 'Reply', tools: [], turns: []}, descriptor.defaults), {id: 'machine/call/1/0', signal: signal()}), undefined)
   await f.send({action: 'resume'})
-  await current.authorize()
-  await assert.rejects(resource.authorize(), /abort/i, 'Closed owners cannot retain credential access')
+  await current.authorize!()
+  await f.reopen()
+  await assert.rejects(earlier.authorize!(), /abort/i, 'Closed owners cannot retain credential access')
 })
 
 
@@ -1199,28 +1153,26 @@ test('hosted observations refuse wrong ownership, retain uncertain effects and h
 })
 
 
-test('Cloud Live discovery retains its funded session profile without a provider key or a finite-generation alias', async t => {
+test('Cloud Live reaches the Gemini Live conversation connection through the account without a provider key', async t => {
   const f = await fixture(t)
-  const live = {profile: 'berry-cloud-gemini-live-v1', reservation: 'reported-session-tokens-v1',
-    revision: address('cloud-live-discovery'), service: 'voice', model: 'gemini-3.8-live', meter: profile.meter,
-    contextTokens: 131072, outputTokens: 2048, maxDurationSeconds: 1800, maxTurns: 256, tools: true, expiresAt: profile.expiresAt} as const
+  const live: SessionProfile = {profile: 'berry-cloud-gemini-live-v1', revision: address('cloud-live-discovery'), service: 'voice', model: 'gemini-3.8-live',
+    rates: {input: '1', output: '4'}, minimumCredits: '1000', maximumCredits: '1000000', contextTokens: 131072, outputTokens: 2048,
+    maxDurationSeconds: 1800, maxTurns: 256, tools: true, expiresAt: profile.expiresAt}
   f.state.models = [profile, live]
-  await f.login(); await f.send({action: 'models'}); await f.reopen()
-  const selected = f.channel().describe().models.find(model => model.interaction === 'session')!
-  assert.equal(selected.funding, 'account-quota'); assert.equal(selected.pricing, null)
-  assert.equal(selected.provider, 'cloud')
-  const model = f.channel().connect(selected, undefined, fetch, f.host.clock)
+  await f.login(); await f.reopen()
+  const component = async () => {
+    const value = new GeminiLiveComponent({clock: f.host.clock, environment: {}, accountModels: () => f.channel().accountModels(),
+      access: new ComponentAccess(f.machine, f.host.clock, 'gemini-live')})
+    await value.start(); return value
+  }
+  const voice = await component(), selected = voice.describe().models.find(model => model.connection === 'gemini-live-conversation')!
+  assert.equal(selected.funding, 'account-quota'); assert.equal(selected.pricing, null); assert.equal(selected.version, live.revision)
+  const model = voice.connect(selected, undefined, fetch, f.host.clock)
   assert.ok(model instanceof CloudGeminiLiveResource)
-  assert.ok(!(model instanceof CloudGeneration))
-  const prepared = model.prepare({instructions: 'Answer briefly.', tools: []}, selected.defaults)
-  assert.ok(prepared)
-  assert.throws(() => f.channel().connect(selected, 'personal-provider-key', fetch, f.host.clock), /managed account custody/)
-  const identity = model.identity
+  assert.match(JSON.stringify(model.admission), /bounded-session-credits-v1/)
+  assert.ok(model.prepare({instructions: 'Answer briefly.', tools: []}, selected.defaults))
   f.state.models = [profile]
   await f.send({action: 'models'}); await f.reopen()
-  const retained = f.channel().describe().models.find(model => model.interaction === 'session')!
-  const unavailable = f.channel().connect(retained, undefined, fetch, f.host.clock)
-  assert.equal(unavailable.identity, identity); assert.match(unavailable.unavailable!, /unavailable/)
-  assert.ok(unavailable instanceof CloudGeminiLiveResource)
-  assert.throws(() => unavailable.prepare({instructions: '', tools: []}, retained.defaults), /unavailable/)
+  const withdrawn = (await component()).describe().models.find(model => model.connection === 'gemini-live-conversation')!
+  assert.equal(withdrawn.funding, undefined, 'A withdrawn Cloud offer leaves the component\'s own description')
 })

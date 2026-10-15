@@ -1,10 +1,10 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {resource, receipt, answer, descriptor, profile, enrollmentId} from './fixtures/cloud-model.ts'
-import {CloudGeneration} from '../adapters/models/cloud.ts'
+import {CloudGeneration} from '../components/openrouter/cloud-generation.ts'
+import {plainDialect} from '../adapters/models/dialect.ts'
 import {GatewayClient} from '@berry/cloud-client/gateway'
 import type {ChatSubmission} from '@berry/cloud-client/gateway'
-import {ModelCatalog} from '../machine/models/catalog.ts'
 import {modelBindingVersion} from '../machine/models/resource.ts'
 import type {GenerationResult, GenerationInput} from '../machine/models/generation.ts'
 
@@ -18,7 +18,7 @@ test('Cloud generation retains authored reasoning and large responses only under
     settings: {type: 'object', properties: {max_output_tokens: {type: 'integer', minimum: 1, maximum: published.outputTokens},
       effort: {enum: published.reasoningEfforts}}, required: ['max_output_tokens'], additionalProperties: false}}, published,
     new GatewayClient('https://cloud.example', enrollmentId, async () => {throw new Error('Preparation cannot request credentials')}),
-    {identity: 'controlled-cloud-account'}, true)
+    {identity: 'controlled-cloud-account'}, plainDialect)
   const prepared = model.prepare(input, {max_output_tokens: 65536, effort: 'low'}) as {input: string}
   const body = JSON.parse(prepared.input)
   assert.equal(body.max_tokens, 65536); assert.deepEqual(body.reasoning, {effort: 'low'}); assert.equal(body.stream, true)
@@ -47,25 +47,22 @@ test('Cloud preparation is pure, explicit, bounded and rejects unsupported media
   assert.equal(body.response_format, undefined, 'Full final schema remains local; this profile advertises no vendor grammar')
   assert.throws(() => model.prepare(input, {...descriptor.defaults, reasoning: 'high'}), /Unknown|Unexpected|allowed|additional/i)
   assert.throws(() => model.prepare({...input, input: {parts: [{mediaType: 'image/png', raw: 'eA=='}]}}, descriptor.defaults), /text input only/)
-  assert.throws(() => model.prepare({...input, input: 'x'.repeat(24576)}, descriptor.defaults), /24 KiB/)
+  assert.throws(() => model.prepare({...input, input: 'x'.repeat(786432)}, descriptor.defaults), /768 KiB/)
 })
 
-test('lost submission acknowledgement reads the original output; rotation and archival preserve GET-only recovery', async () => {
+test('lost submission acknowledgement reads the original output; key rotation preserves GET-only recovery', async () => {
   const f = fixture(), prepared = f.model.prepare(input, descriptor.defaults)
   const result = await f.model.execute(prepared, call()), content = result.content as GenerationResult
   assert.equal(result.isError, false); assert.equal(content.text, answer.choices[0]!.message.content)
   assert.deepEqual(content.usage, {...answer.usage, total_tokens: 16})
   assert.equal(f.accepted.periodId, 'current'); assert.equal(f.accepted.input, (prepared as {input: string}).input)
   assert.deepEqual(f.requests.map(r => r.method), ['POST', 'GET'])
-  assert.match(JSON.stringify(content.metadata), /8292/)
+  assert.match(JSON.stringify(content.metadata), /"reserved":"24576"/)
   assert.ok(JSON.stringify(content.metadata).includes(Buffer.from(JSON.stringify(answer)).toString('base64')))
   f.key = 'y'.repeat(43)
-  const archived = resource(f.send, {active: false, credential: async () => 'y'.repeat(43)})
-  assert.equal(modelBindingVersion(archived), modelBindingVersion(f.model))
-  const catalog = new ModelCatalog([archived])
-  assert.throws(() => catalog.resolve({provider: 'cloud', id: descriptor.id}, {operation: 'generation', tools: false, structured_output: false}), /retained for recovery/)
-  assert.equal(catalog.describe(new Set([descriptor.connection])).models[0]!.unavailable, archived.unavailable)
-  assert.deepEqual(await archived.recover(prepared, call()), result)
+  const rotated = resource(f.send, {credential: async () => 'y'.repeat(43)})
+  assert.equal(modelBindingVersion(rotated), modelBindingVersion(f.model))
+  assert.deepEqual(await rotated.recover(prepared, call()), result)
   assert.deepEqual(f.requests.map(r => r.method), ['POST', 'GET', 'GET'])
   assert.equal(f.requests.at(-1)!.key, 'Bearer ' + 'y'.repeat(43))
 })
@@ -78,7 +75,7 @@ test('absent, incomplete, malformed and mismatched output cannot become proposal
   f.absent = false
   for (const state of ['incomplete', 'pending'] as const) {f.state = state; assert.equal(await f.model.recover(prepared, call()), undefined)}
   f.state = 'complete'
-  for (const body of [null, {...answer, model: 'different/model'}, {...answer, choices: []}, {...answer, choices: [{finish_reason: 'tool_calls', message: {role: 'assistant', content: null, tool_calls: []}}]}]) {
+  for (const body of [null, {...answer, id: 'different-generation'}, {...answer, choices: []}, {...answer, choices: [{finish_reason: 'tool_calls', message: {role: 'assistant', content: null, tool_calls: []}}]}]) {
     f.body = body; assert.equal(await f.model.recover(prepared, call()), undefined)
   }
   const originalError = {error: {message: 'Original supplier rejection'}}

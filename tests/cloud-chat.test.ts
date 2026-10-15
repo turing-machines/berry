@@ -1,13 +1,14 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {GatewayClient, type ChatSubmission, type GenerationProfile} from '@berry/cloud-client/gateway'
-import {CloudGeneration} from '../adapters/models/cloud.ts'
+import {CloudGeneration} from '../components/openrouter/cloud-generation.ts'
+import {plainDialect} from '../adapters/models/dialect.ts'
 import {descriptor, profile, receipt, enrollmentId} from './fixtures/cloud-model.ts'
 import type {GenerationInput, GenerationResult} from '../machine/models/generation.ts'
 import {validateValue, type ToolDefinition} from '../machine/control/tool-definition.ts'
 
 const request: GenerationInput = {instructions: 'Preserve original observations.', input: 'An ordinary question', turns: [], tools: []}
-const selected: GenerationProfile = {...profile, profile: 'berry-cloud-chat-stream-v1', reservation: 'estimated-tokens-v1'}
+const selected: GenerationProfile = {...profile, profile: 'berry-cloud-chat-stream-v1'}
 const described = {...descriptor, interaction: 'stream' as const, input_modalities: ['text', 'image'],
   port: {input: false, output: true, limits: {messages: 16384, bytes: 2097152, pending: 1}}}
 const frame = (delta: unknown, reason: string | null = null) => `data: ${JSON.stringify({id: 'gen-controlled', model: profile.model,
@@ -15,14 +16,14 @@ const frame = (delta: unknown, reason: string | null = null) => `data: ${JSON.st
 
 test('Cloud Chat prepares the complete tool catalog and immutable image parts without vendor credentials or IO', () => {
   const client = new GatewayClient('https://cloud.example', enrollmentId, async () => {throw new Error('Preparation cannot read credentials')})
-  const model = new CloudGeneration(described, selected, client, {identity: 'fixture-account'}, true)
+  const model = new CloudGeneration(described, selected, client, {identity: 'fixture-account'}, plainDialect)
   const tools = Array.from({length: 64}, (_, index) => ({name: 'tool_' + index, description: 'An explicitly granted tool.', input: {type: 'object' as const}}))
   const prepared = model.prepare({...request, instructions: 'x'.repeat(30000), tools,
     input: {parts: [{text: 'Describe the attached image.'}, {mediaType: 'image/png', raw: 'eA=='}]}}, descriptor.defaults) as {input: string}
   const body = JSON.parse(prepared.input)
   assert.equal(body.stream, true); assert.equal(body.tools.length, 64)
   assert.deepEqual(body.messages[1].content[1], {type: 'image_url', image_url: {url: 'data:image/png;base64,eA==', detail: 'auto'}})
-  assert.match(JSON.stringify(model.admission), /server-estimated/)
+  assert.match(JSON.stringify(model.admission), /estimated-credits-v1/)
   assert.throws(() => model.prepare({...request, input: {parts: [{mediaType: 'image/png', url: 'https://external.example/image.png'}]}}, descriptor.defaults), /immutable/)
 })
 
@@ -37,13 +38,13 @@ test('Cloud Chat streams text, retains native function continuation and recovers
     methods.push(init!.method!)
     if (init!.method === 'POST') {accepted = JSON.parse(String(init!.body)); throw new Error('Lost HTTP acknowledgement')}
     const base = receipt(accepted!)
-    return Response.json({...base, phase: 'settled', lines: [{...base.lines[0], charged: '10'}], observations: [
+    return Response.json({...base, phase: 'settled', credits: {reserved: base.credits!.reserved, charged: '10'}, observations: [
       {...base.observations[0], detail: {status: 200, format: 'sse'}},
       {...base.observations[1], bodyBase64: Buffer.from(complete ? source : source.slice(0, -14)).toString('base64')},
       {...base.observations[2], detail: {replayComplete: complete, success: complete}},
     ]})
   })
-  const model = new CloudGeneration(described, selected, client, {identity: 'fixture-account'}, true)
+  const model = new CloudGeneration(described, selected, client, {identity: 'fixture-account'}, plainDialect)
   const tools = [{name: 'record', description: 'Record a value.', input: {type: 'object' as const, properties: {value: {type: 'integer' as const}}, required: ['value']}}]
   const prepared = model.prepare({...request, tools}, descriptor.defaults)
   const call = {id: 'cloud-chat-call', signal: AbortSignal.timeout(10000), port: {
@@ -81,7 +82,7 @@ test('length-limited Chat function proposals remain incomplete and never execute
     return Response.json({...base, observations: [{...base.observations[0], detail: {status: 200, format: 'sse'}},
       {...base.observations[1], bodyBase64: Buffer.from(source).toString('base64')}, base.observations[2]]})
   })
-  const model = new CloudGeneration(described, selected, client, {identity: 'fixture-account'}, true)
+  const model = new CloudGeneration(described, selected, client, {identity: 'fixture-account'}, plainDialect)
   const prepared = model.prepare(request, descriptor.defaults)
   const result = (await model.execute(prepared, {id: 'unfinished-call', signal: AbortSignal.timeout(10000), port: {
     emit: async () => 1, emitBatch: async () => [],
@@ -91,8 +92,9 @@ test('length-limited Chat function proposals remain incomplete and never execute
   assert.ok(JSON.stringify(result.metadata).includes(Buffer.from(source).toString('base64')))
 })
 
-test('Chat retains root schema alternatives through a reversible envelope and preserves original native continuation', async () => {
-  let accepted: ChatSubmission | undefined, encoded: unknown = {input: {path: 'note.txt', replacement: 'Retained.'}}
+test('Chat declares tools in the connection dialect, as on the user\'s own key, and preserves original native continuation', async () => {
+  let accepted: ChatSubmission | undefined
+  const encoded = {path: 'note.txt', replacement: 'Retained.'}
   const tool: ToolDefinition = {name: "computer_edit_text", description: 'Apply one explicitly selected edit.', input: {type: 'object', properties: {path: {type: 'string'}, replacement: {type: 'string'}, remove: {const: true}},
     required: ['path'], oneOf: [{type: 'object', required: ['replacement']}, {type: 'object', required: ['remove']}], additionalProperties: false}}
   const client = new GatewayClient('https://cloud.example', enrollmentId, async () => 'x'.repeat(43), async (_url, init) => {
@@ -100,17 +102,13 @@ test('Chat retains root schema alternatives through a reversible envelope and pr
     return Response.json(receipt(accepted!, {id: 'gen-controlled', model: profile.model, choices: [{finish_reason: 'tool_calls', message: {role: 'assistant', content: null,
       tool_calls: [{id: 'edit-1', type: 'function', function: {name: "computer_edit_text", arguments: JSON.stringify(encoded)}}]}}], usage: {prompt_tokens: 1, completion_tokens: 1}}))
   })
-  const model = new CloudGeneration(descriptor, {...selected, profile: 'berry-cloud-chat-request-v1'}, client, {identity: 'fixture'}, true)
-  const prepared = model.prepare({...request, tools: [tool]}, descriptor.defaults) as {input: string; tools: ToolDefinition[]; toolCodec: string}
+  const model = new CloudGeneration(descriptor, {...selected, profile: 'berry-cloud-chat-request-v1'}, client, {identity: 'fixture'}, plainDialect)
+  const prepared = model.prepare({...request, tools: [tool]}, descriptor.defaults) as {input: string; tools: ToolDefinition[]}
   const parameters = JSON.parse(prepared.input).tools[0].function.parameters
-  assert.equal(prepared.toolCodec, 'object-root-v1'); assert.equal(parameters.oneOf, undefined)
-  assert.deepEqual(parameters.properties.input, tool.input); assert.deepEqual(prepared.tools, [tool])
+  assert.deepEqual(parameters, plainDialect.tool(tool.input!).schema); assert.deepEqual(prepared.tools, [tool])
   const call = {id: 'root-schema-call', signal: AbortSignal.timeout(10000)}
   const result = (await model.execute(prepared, call)).content as GenerationResult
   assert.deepEqual(result.calls[0]!.args, {path: 'note.txt', replacement: 'Retained.'})
   validateValue(result.calls[0]!.args, tool.input!)
-  assert.ok(JSON.stringify(result.continuation).includes('\\"input\\"'))
-  encoded = {path: 'note.txt', replacement: 'Missing envelope'}
-  const invalid = (await model.recover(prepared, call))!.content as GenerationResult
-  assert.match(invalid.calls[0]!.error!, /under input/); assert.equal(invalid.calls[0]!.args, undefined)
+  assert.ok(JSON.stringify(result.continuation).includes('note.txt'))
 })

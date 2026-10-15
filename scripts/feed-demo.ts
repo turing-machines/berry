@@ -49,7 +49,7 @@ const fixture = await feedDemo({token, ...(clientOrigin === undefined ? {} : {cl
   const clock = new SystemClock()
   const access = new ComponentAccess(machine, clock, 'demo-account'), secrets = new Secrets(machine.state!, vault.storeIdentity)
   secrets.admit('vault', 'Isolated demonstration vault', vault)
-  account = new CloudAccount({clock, machineId: machine.id, state: access.state, content: access.content,
+  account = new CloudAccount({clock, machineId: machine.id, state: access.state,
     stores: () => secrets.snapshot(), credentials: secrets.manage('Demo account', [{name: 'DEMO_ACCOUNT', destination: 'cloud:demo-account'}])},
     {id: 'demo-account', origin: peer.origin, secret: 'DEMO_ACCOUNT'})
   await account.start()

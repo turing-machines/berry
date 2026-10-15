@@ -30,7 +30,7 @@ export default scenario({id: 'client-attachments', version: '1', boundary: 'desk
     secrets.admit('vault', 'Attachment evaluation vault', vault)
     context.defer('vault', async () => {await vault.close()})
     const access = new ComponentAccess(f.machine, clock, 'attachment-account')
-    const account = new CloudAccount({clock, machineId: f.machine.id, state: access.state, content: access.content,
+    const account = new CloudAccount({clock, machineId: f.machine.id, state: access.state,
       stores: () => secrets.snapshot(), credentials: secrets.manage('Attachment account', [{name: 'ATTACHMENT_ACCOUNT', destination: 'cloud:attachment-account'}])},
     {id: 'attachment-account', origin: peer.origin, secret: 'ATTACHMENT_ACCOUNT'})
     context.defer('account', () => account.close())

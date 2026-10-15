@@ -24,7 +24,7 @@ Object.assign(peer.state, {registered: true, verified: true, password: 'controll
 const access = new ComponentAccess(fixture.machine, fixture.clock, 'input-account')
 const secrets = new Secrets(fixture.machine.state!, vault.storeIdentity)
 secrets.admit('vault', 'Input evaluation vault', vault)
-const account = new CloudAccount({clock: fixture.clock, machineId: fixture.machine.id, state: access.state, content: access.content,
+const account = new CloudAccount({clock: fixture.clock, machineId: fixture.machine.id, state: access.state,
   stores: () => secrets.snapshot(), credentials: secrets.manage('Input account', [{name: 'INPUT_ACCOUNT', destination: 'cloud:input-account'}])},
   {id: 'input-account', origin: peer.origin, secret: 'INPUT_ACCOUNT'})
 await account.start()

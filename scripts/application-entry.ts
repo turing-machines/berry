@@ -40,8 +40,8 @@ try {
       if (path === '/api/auth/providers') return send({providers: []})
       if (path === '/api/auth/sign-out') {signedIn = false; return send({success: true})}
       if (path === '/api/auth/update-user') {profile = request.postDataJSON().name; return send({success: true})}
-      if (path === '/api/account') return send({account: {id: accountId}, quotas: [], periods: []})
-      if (path === '/api/catalog') {await catalog.promise; return send({offers: [], meters: {}, checkout: [], next: null})}
+      if (path === '/api/account') return send({account: {id: accountId}, credits: {available: '0', reserved: '0', charged: '0'}, periods: []})
+      if (path === '/api/catalog') {await catalog.promise; return send({offers: [], checkout: [], next: null})}
       if (path === '/api/billing') {await billing.promise; return send(fail ? {error: 'controlled outage'} : {purchases: [], mode: 'test', embedded: true}, fail ? 503 : 200)}
       if (path === '/api/application') {await opening.promise; return send(fail ? {error: 'controlled unavailable'} : detail, fail ? 503 : 200)}
       if (path === `/api/hosted-machines/${machineId}`) return send(detail)

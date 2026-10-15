@@ -2,13 +2,13 @@ import {GatewayClient, GatewayFailure, type MediaProfile} from '@berry/cloud-cli
 import type {FileReference} from '@berry/cloud-client/files'
 import {MediaGenerationResource, type ModelAccess} from '../../machine/models/resource.ts'
 import type {MediaGenerationDescriptor} from '../../machine/models/descriptor.ts'
-import {mediaReferences, readMediaInput} from '../../machine/models/media.ts'
+import {mediaInput, mediaReferences, readMediaInput} from '../../machine/models/media.ts'
 import type {ToolDefinition} from '../../machine/control/tool-definition.ts'
 import type {Tool, ToolResult} from '../../machine/control/tool.ts'
 import {immutable, type Json} from '../../machine/memory/value.ts'
 import {fileBytes, fileLimits, readFile, retainFile} from '../../machine/files.ts'
 import {hasKeys, isObject} from '../../utils/object.ts'
-import {cloudSubmission} from './cloud-operation.ts'
+import {cloudSubmission} from '../../adapters/models/cloud-operation.ts'
 
 type Call = Parameters<Tool['execute']>[1]
 type Prepared = Readonly<{serviceRevision: string; prompt: string; settings: Readonly<Record<string, Json>>
@@ -20,7 +20,15 @@ function fileId(operation: string, index: number): string {
   return cloudSubmission(operation + '/file/' + index, {serviceRevision: '', input: ''}).id
 }
 
-/** Image or video generation funded by the account allowance. Reference
+/** The component's media model, funded by the account's Cloud profile. Cloud
+ * admits and prices exactly the settings it publishes. */
+export function cloudMedia(base: MediaGenerationDescriptor, profile: MediaProfile, source: string, observedAt: string): MediaGenerationDescriptor {
+  const settings = {type: 'object', properties: profile.settings.properties, additionalProperties: false} as MediaGenerationDescriptor['settings']
+  return {...base, version: profile.revision, settings, defaults: profile.defaults, input: mediaInput(profile.operation, settings),
+    pricing: null, funding: 'account-quota', source, observed_at: observedAt}
+}
+
+/** Image or video generation through Cloud, paid in account credits. Reference
  * images are uploaded as the operation's declared inputs; the generated file
  * is retained in this machine's Content. Recovery reads the original operation. */
 export class CloudMedia extends MediaGenerationResource {
@@ -28,17 +36,15 @@ export class CloudMedia extends MediaGenerationResource {
   readonly #profile: MediaProfile
   readonly #client: GatewayClient
   readonly #retain: ((value: Json) => Promise<string>) | undefined
-  readonly #active: boolean
   constructor(descriptor: MediaGenerationDescriptor, profile: MediaProfile, client: GatewayClient,
-    retain: ((value: Json) => Promise<string>) | undefined, access: ModelAccess, active: boolean) {
+    retain: ((value: Json) => Promise<string>) | undefined, access: ModelAccess) {
     super(descriptor, access)
-    this.#profile = profile; this.#client = client; this.#retain = retain; this.#active = active
-    this.definition = {name: descriptor.connection, description: `Generate retained ${descriptor.output_modalities.join('/')} with ${descriptor.id} from the account allowance. References must be admitted Content files. Recovery reads the original operation; it never repeats a submission.`,
+    this.#profile = profile; this.#client = client; this.#retain = retain
+    this.definition = {name: descriptor.connection, description: `Generate retained ${descriptor.output_modalities.join('/')} with ${descriptor.id}, paid in account credits. References must be admitted Content files. Recovery reads the original operation; it never repeats a submission.`,
       input: descriptor.input, output: {type: 'object'}}
   }
   override get unavailable() {
-    if (!this.#retain) return 'Cloud media generation requires the existing Content owner'
-    return this.#active ? undefined : 'This Cloud media profile is retained for recovery. Refresh Cloud models and reopen the machine to select an available profile.'
+    return this.#retain ? undefined : 'Cloud media generation requires the existing Content owner'
   }
   prepare(input: Json, settings: Readonly<Record<string, Json>>): Json {
     if (this.unavailable) throw new Error(this.unavailable)

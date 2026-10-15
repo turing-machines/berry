@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash, randomBytes} from 'node:crypto'
 import {GatewayClient, type ChatSubmission, type MediaProfile, type OperationPage} from '@berry/cloud-client/gateway'
-import {CloudMedia} from '../adapters/models/cloud-media.ts'
+import {CloudMedia} from '../components/openrouter/cloud-media.ts'
 import type {MediaGenerationDescriptor} from '../machine/models/descriptor.ts'
 import {mediaInput} from '../machine/models/media.ts'
 import {address, type Json} from '../machine/memory/value.ts'
@@ -10,12 +10,12 @@ import {fileBytes, readFile, retainFile} from '../machine/files.ts'
 import {enrollmentId} from './fixtures/cloud-model.ts'
 
 const profile: MediaProfile = {profile: 'berry-cloud-media-v1', revision: 'sha256:' + 'c'.repeat(64), service: 'application-images',
-  model: 'google/gemini-3-pro-image', meter: 'sha256:' + 'd'.repeat(64), operation: 'image-generation',
+  model: 'google/gemini-3-pro-image', rates: {image: '1000'}, operation: 'image-generation',
   settings: {type: 'object', properties: {aspect_ratio: {enum: ['1:1', '16:9']}}}, defaults: {aspect_ratio: '1:1'}, expiresAt: '2099-01-01T00:00:00.000Z'}
 const settings = {...profile.settings, additionalProperties: false} as MediaGenerationDescriptor['settings']
-const descriptor: MediaGenerationDescriptor = {connection: 'berry-cloud-image', version: profile.revision, provider: 'berry-cloud', id: profile.model,
+const descriptor: MediaGenerationDescriptor = {connection: 'openrouter-nano-banana-pro', version: profile.revision, provider: 'openrouter', id: profile.model,
   operation: 'image-generation', input_modalities: ['text', 'image'], output_modalities: ['image'], interaction: 'request',
-  settings, defaults: profile.defaults, input: mediaInput('image-generation', settings), pricing: null, source: 'controlled:cloud', observed_at: '2026-10-15'}
+  settings, defaults: profile.defaults, input: mediaInput('image-generation', settings), pricing: null, funding: 'account-quota', source: 'controlled:cloud', observed_at: '2026-10-15'}
 
 // Content as the machine retains it: base64 chunks and a manifest, by address.
 function content() {
@@ -38,7 +38,7 @@ function cloud(output: Buffer) {
     return {contract: 'berry-cloud-operation-v1', enrollmentId, id: request.id,
       requestHash: 'sha256:' + createHash('sha256').update(JSON.stringify(['berry-cloud-chat-v1', request.id, request.periodId, request.serviceRevision, request.input])).digest('hex'),
       periodId: 'cf0e6d98-3ba5-4a42-8b8a-79ddc08f69e3', phase: complete ? 'dispatched' : 'reserved',
-      lines: [{meter: profile.meter, unit: 'image', reserved: '1', charged: null}], after: observations.at(-1)?.sequence ?? 0, hasMore: false, observations}
+      credits: {reserved: '1000', charged: null}, after: observations.at(-1)?.sequence ?? 0, hasMore: false, observations}
   }
   const ready = () => inputs.every(file => uploaded.get(file.id)?.byteLength === file.bytes)
   const send: typeof fetch = async (url, init) => {
@@ -72,8 +72,8 @@ test('Cloud media uploads its reference, retains the generated file and recovers
   const {file: reference} = await retainFile(store.retain, (async function* () {yield image})(), {mediaType: 'image/png', filename: 'reference.png'})
   const fake = cloud(output)
   const model = new CloudMedia(descriptor, profile, new GatewayClient('https://cloud.example', enrollmentId, async () => 'x'.repeat(43), fake.send),
-    store.retain, {identity: 'controlled-cloud-account'}, true)
-  assert.equal(model.definition.name, 'berry-cloud-image')
+    store.retain, {identity: 'controlled-cloud-account'})
+  assert.equal(model.definition.name, 'openrouter-nano-banana-pro')
   const prepared = model.prepare({prompt: 'A lighthouse at dusk', reference, settings: {aspect_ratio: '16:9'}}, descriptor.defaults)
   const call = {id: 'machine/call/7/0', signal: AbortSignal.timeout(10_000), memory: store.memory} as Parameters<CloudMedia['execute']>[1]
   const result = await model.execute(prepared, call)
@@ -98,9 +98,9 @@ test('Cloud media uploads its reference, retains the generated file and recovers
 test('Cloud media refuses invalid inputs before any request and is unavailable without Content', () => {
   const fake = cloud(Buffer.alloc(1))
   const client = new GatewayClient('https://cloud.example', enrollmentId, async () => 'x'.repeat(43), fake.send)
-  const model = new CloudMedia(descriptor, profile, client, async () => 'unused', {identity: 'controlled'}, true)
+  const model = new CloudMedia(descriptor, profile, client, async () => 'unused', {identity: 'controlled'})
   assert.throws(() => model.prepare({prompt: ''}, descriptor.defaults), /prompt/)
   assert.throws(() => model.prepare({prompt: 'x', settings: {aspect_ratio: '4:5'}}, descriptor.defaults))
-  assert.match(new CloudMedia(descriptor, profile, client, undefined, {identity: 'controlled'}, true).unavailable!, /Content/)
+  assert.match(new CloudMedia(descriptor, profile, client, undefined, {identity: 'controlled'}).unavailable!, /Content/)
   assert.equal(fake.accepted.length, 0)
 })

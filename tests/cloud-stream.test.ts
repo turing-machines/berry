@@ -1,7 +1,8 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {GatewayClient, type ChatSubmission, type Observation} from '@berry/cloud-client/gateway'
-import {CloudGeneration} from '../adapters/models/cloud.ts'
+import {CloudGeneration} from '../components/openrouter/cloud-generation.ts'
+import {plainDialect} from '../adapters/models/dialect.ts'
 import {descriptor, enrollmentId, profile, receipt} from './fixtures/cloud-model.ts'
 import type {GenerationInput, GenerationResult} from '../machine/models/generation.ts'
 import type {Message} from '../machine/ports/port.ts'
@@ -9,17 +10,16 @@ import type {Message} from '../machine/ports/port.ts'
 const input: GenerationInput = {instructions: 'Preserve the complete input.', input: 'Show the result.', tools: [], turns: []}
 const streamDescriptor = {...descriptor, interaction: 'stream' as const, input_modalities: ['text', 'image'],
   port: {input: false, output: true, limits: {messages: 16384, bytes: 2097152, pending: 1}}}
-const message = {id: 'msg-1', type: 'message', role: 'assistant', status: 'completed', content: [{type: 'output_text', text: 'Caf\u00e9 \ud83c\udf53', annotations: []}]}
-const answer = {id: 'gen-controlled', model: profile.model, status: 'completed', output: [message],
-  usage: {input_tokens: 12, output_tokens: 4, total_tokens: 16, input_tokens_details: {cached_tokens: 5}}}
-function stream(output: unknown = answer, deltas: Record<string, unknown>[] = [{type: 'response.output_text.delta', item_id: message.id, output_index: 0, content_index: 0, delta: 'Caf\u00e9 \ud83c\udf53'}]) {
-  return Buffer.from([{type: 'response.created', response: {id: answer.id}}, ...deltas, {type: 'response.completed', response: output}]
-    .map((event, sequence_number) => `data: ${JSON.stringify({...event, sequence_number})}\n\n`).join(''))
+const frame = (delta: unknown, reason: string | null = null, usage?: unknown) => `data: ${JSON.stringify({id: 'gen-controlled', model: profile.model,
+  choices: [{index: 0, delta, finish_reason: reason}], ...(usage ? {usage} : {})})}\n\n`
+const usage = {prompt_tokens: 12, completion_tokens: 4, total_tokens: 16, prompt_tokens_details: {cached_tokens: 5}}
+function stream(frames = [frame({role: 'assistant', content: 'Caf\u00e9 \ud83c\udf53'}), frame({}, 'stop', usage)]) {
+  return Buffer.from(frames.join('') + 'data: [DONE]\n\n')
 }
 function fixture() {
   let accepted: ChatSubmission, bytes: Buffer = stream(), truncated = false, delivered = 0
   const methods: string[] = [], messages = new Map<string, unknown>(), attempts: string[] = []
-  const model = new CloudGeneration(streamDescriptor, {...profile, profile: 'berry-cloud-responses-stream-v1'},
+  const model = new CloudGeneration(streamDescriptor, {...profile, profile: 'berry-cloud-chat-stream-v1'},
     new GatewayClient('https://cloud.example', enrollmentId, async () => 'x'.repeat(43), async (url, init) => {
       methods.push(init!.method!)
       if (init!.method === 'POST') {accepted = JSON.parse(String(init!.body)); throw new Error('Lost acknowledgement')}
@@ -28,11 +28,11 @@ function fixture() {
         {sequence: 1, kind: 'transport', providerId: null, detail: {status: 200, format: 'sse'}, bodyBase64: ''},
         ...[bytes.subarray(0, Math.floor(bytes.length / 2)), bytes.subarray(Math.floor(bytes.length / 2))].map((chunk, i) =>
           ({sequence: i + 2, kind: 'chunk' as const, providerId: null, detail: {}, bodyBase64: chunk.toString('base64')})),
-        {sequence: 4, kind: 'result', providerId: answer.id, detail: {replayComplete: !truncated, success: !truncated}, bodyBase64: ''},
+        {sequence: 4, kind: 'result', providerId: 'gen-controlled', detail: {replayComplete: !truncated, success: !truncated}, bodyBase64: ''},
       ]
       const items = observations.slice(after, after + 1); delivered = items.at(-1)?.sequence ?? after
       return Response.json({...page, after: delivered, hasMore: delivered < observations.length, observations: items})
-    }), {identity: 'controlled-stream-account'}, true)
+    }), {identity: 'controlled-stream-account'}, plainDialect)
   const call = {id: 'stream/machine/call/1', signal: AbortSignal.timeout(10000), port: {
     async emit(value: {id?: string}) {
       assert.ok(delivered < 4, 'Text is published before terminal journal delivery')
@@ -48,8 +48,9 @@ function fixture() {
 test('Cloud publishes retained text before completion and replays stable event identities without another POST', async () => {
   const f = fixture(), prepared = f.model.prepare(input, streamDescriptor.defaults)
   const first = await f.model.execute(prepared, f.call), result = first.content as GenerationResult
-  assert.equal(result.text, 'Caf\u00e9 \ud83c\udf53'); assert.equal(result.status, 'completed'); assert.deepEqual(result.continuation, answer.output)
-  assert.equal(f.messages.size, 1); assert.deepEqual(f.attempts, [f.call.id + '/responses/1'])
+  assert.equal(result.text, 'Caf\u00e9 \ud83c\udf53'); assert.equal(result.status, 'completed')
+  assert.deepEqual(result.continuation, {role: 'assistant', content: 'Caf\u00e9 \ud83c\udf53'})
+  assert.equal(f.messages.size, 1); assert.deepEqual(f.attempts, [f.call.id + '/chat/0'])
   assert.deepEqual(await f.model.recover(prepared, f.call), first)
   assert.equal(f.messages.size, 1); assert.equal(f.attempts.length, 2)
   assert.equal(f.methods.filter(method => method === 'POST').length, 1)
@@ -57,14 +58,13 @@ test('Cloud publishes retained text before completion and replays stable event i
 
 test('Cloud function arguments stay observations until a completed terminal response; truncated streams cannot execute', async () => {
   const f = fixture(), tools = [{name: 'record', description: 'Record an integer', input: {type: 'object' as const, properties: {value: {type: 'integer' as const}}}}]
-  const proposal = {id: 'fc-1', type: 'function_call', call_id: 'call-1', name: 'record', arguments: '{"value":7}', status: 'completed'}
-  const delta = {type: 'response.function_call_arguments.delta', item_id: proposal.id, output_index: 0}
-  f.bytes = stream({...answer, output: [proposal]}, [{...delta, delta: '{"value":'}, {...delta, delta: '7}'}])
+  f.bytes = stream([frame({role: 'assistant', tool_calls: [{index: 0, type: 'function', id: 'call-1', function: {name: 'record', arguments: '{"value":'}}]}),
+    frame({tool_calls: [{index: 0, function: {arguments: '7}'}}]}, 'tool_calls', usage)])
   const prepared = f.model.prepare({...input, tools}, streamDescriptor.defaults)
   const result = (await f.model.execute(prepared, f.call)).content as GenerationResult
   assert.equal(result.status, 'tool_calls'); assert.deepEqual(result.calls[0]!.args, {value: 7}); assert.equal(f.messages.size, 0)
   const next = JSON.parse((f.model.prepare({...input, tools, turns: [{response: result, results: [{id: 'call-1', outcome: {status: 'completed', content: {parts: [{mediaType: 'image/png', raw: 'AQ==' }]}}}]}]}, streamDescriptor.defaults) as {input: string}).input)
-  assert.equal(next.input.at(-1).type, 'function_call_output'); assert.equal(next.input.at(-1).output[0].type, 'input_image')
+  assert.equal(next.messages.at(-1).role, 'tool'); assert.match(next.messages.at(-1).content, /Media omitted from model context/)
   f.truncated = true
   assert.equal(await f.model.recover(prepared, f.call), undefined)
   assert.equal(f.methods.filter(method => method === 'POST').length, 1)

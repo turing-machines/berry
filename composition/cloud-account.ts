@@ -1,7 +1,5 @@
-import {describeModels} from './models.ts'
-import type {StateCondition} from '../machine/history/state.ts'
 import {createHash, randomBytes, randomUUID} from 'node:crypto'
-import {GatewayClient, readModelProfile, type MediaProfile, type ModelProfile} from '@berry/cloud-client/gateway'
+import {GatewayClient, readModelProfile, type ModelProfile} from '@berry/cloud-client/gateway'
 import {NativeLogin} from '@berry/cloud-client'
 import {cloudServers, defaultCloud} from '../server/account.ts'
 import {readMachine, readMachinePage, readHosting, readHostedMachine, readHostedAccount, readHostedConnection} from '@berry/cloud-client/machines'
@@ -9,23 +7,16 @@ import type {HostedAccount, HostedMachine, HostingOffer, Machine as CloudMachine
 import {readMailDirectory, readMailbox, readMailboxAccess, readMailActivity, type MailActivity, type MailDirectory} from '@berry/cloud-client/mailboxes'
 import type {CredentialStoreSelection, ManagedCredential, ManagedCredentials, SecretsSnapshot} from '../machine/secrets.ts'
 import {address, encode, type Json} from '../machine/memory/value.ts'
-import {readModelInventory, type ModelInventory, type ModelProvider} from '../machine/models/provider.ts'
-import type {ModelDescriptor, GenerationDescriptor, MediaGenerationDescriptor, SessionDescriptor} from '../machine/models/descriptor.ts'
-import {mediaInput} from '../machine/models/media.ts'
 import type {Clock} from '../machine/control/clock.ts'
-import {CloudGeneration} from '../adapters/models/cloud.ts'
-import {CloudClassification} from '../adapters/models/cloud-classification.ts'
-import {CloudMedia} from '../adapters/models/cloud-media.ts'
-import {CloudGeminiLiveResource, cloudSessionDescriptor} from '../components/gemini-live/cloud.ts'
+import type {AccountModels} from '../components/models/account.ts'
 import type {HostChannel} from '../server/channel.ts'
-import type {ComponentState, ComponentContent} from '../components/contracts.ts'
+import type {ComponentState} from '../components/contracts.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
 import {errorDiagnostic} from '../utils/error.ts'
 import {transportError} from '../adapters/models/transport.ts'
 import type {Machine} from '../machine/machine.ts'
 import type {Secrets} from '../machine/secrets.ts'
 import type {ComponentManager} from '../machine/components.ts'
-import {MachinePermissions} from '../machine/permissions.ts'
 import type {State, StateWrite} from '../machine/history/state.ts'
 
 /** Account affinity survives a machine reset; custody remains with Secrets. */
@@ -74,25 +65,11 @@ export async function retainCloudAccount(state: State): Promise<readonly Omit<St
   return [...entries.values()]
 }
 
-export type CloudAccountHost = Readonly<{clock: Clock; machineId: string; state: ComponentState; content?: ComponentContent;
-  credentials: ManagedCredentials; stores(): Promise<SecretsSnapshot>; permissions?: MachinePermissions; namespace?: string;
+export type CloudAccountHost = Readonly<{clock: Clock; machineId: string; state: ComponentState;
+  credentials: ManagedCredentials; stores(): Promise<SecretsSnapshot>;
+  // Changed Cloud models apply when the machine reopens; the host decides when.
   modelsAvailable?(): void;
-  initializeModels?(profiles: readonly ModelProfile[], connection: string, conditions: readonly StateCondition[]): Promise<void>;
   server?: {read(): Promise<{version: number; origin: string}>; select(origin: string, version: number, signal: AbortSignal): Promise<void>}}>
-// Media has one stable connection per operation (berry-cloud-image,
-// berry-cloud-video), so agents can name it; text profiles stay revision-scoped.
-function connectionOf(id: string, profile: ModelProfile): string {
-  return id + '-' + (profile.profile === 'berry-cloud-media-v1' ? profile.operation === 'image-generation' ? 'image' : 'video' : profile.revision.slice(7))
-}
-// The first currently offered profile of each media operation holds its connection.
-function offered(profiles: readonly ModelProfile[], active: readonly string[]): ModelProfile[] {
-  const held = new Set<string>()
-  return profiles.filter(profile => {
-    if (profile.profile !== 'berry-cloud-media-v1') return true
-    if (!active.includes(profile.revision) || held.has(profile.operation)) return false
-    held.add(profile.operation); return true
-  }).sort((a, b) => a.profile === 'berry-cloud-media-v1' && b.profile === 'berry-cloud-media-v1' ? active.indexOf(a.revision) - active.indexOf(b.revision) : 0)
-}
 
 export type CloudAccountConfiguration = Readonly<{id: string; origin: string; secret: string; hosted?: HostedAccount}>
 
@@ -105,7 +82,7 @@ function accountOrigin(value: unknown): string {
 }
 
 export async function openCloudAccount(machine: Machine, secrets: Secrets, manager: ComponentManager, clock: Clock,
-  permissions = new MachinePermissions(machine.state!), projection?: HostedAccount, modelsAvailable?: () => void, initializeModels?: CloudAccountHost['initializeModels']): Promise<CloudAccount> {
+  projection?: HostedAccount, modelsAvailable?: () => void): Promise<CloudAccount> {
   const state = machine.state!, namespace = 'machine.cloud-account'
   let selected = await state.get(namespace, 'configuration')
   const retained = await state.get(namespace, 'hosted')
@@ -138,8 +115,8 @@ export async function openCloudAccount(machine: Machine, secrets: Secrets, manag
     || typeof config.id !== 'string' || typeof config.origin !== 'string' || typeof config.secret !== 'string' || typeof config.namespace !== 'string') throw new Error('Invalid retained account configuration')
   if (hosted && (config.origin !== hosted.origin || config.namespace !== namespace || config.predecessor !== null)) throw new Error('Hosted account configuration differs from its retained projection')
   const scope = config.namespace
-  const account = new CloudAccount({clock, machineId: machine.id, permissions, namespace: scope,
-    ...(modelsAvailable ? {modelsAvailable} : {}), ...(initializeModels ? {initializeModels} : {}), credentials: secrets.manage('Berry Account', [{name: config.secret, destination: `cloud:${config.id}`}]),
+  const account = new CloudAccount({clock, machineId: machine.id,
+    ...(modelsAvailable ? {modelsAvailable} : {}), credentials: secrets.manage('Berry Account', [{name: config.secret, destination: `cloud:${config.id}`}]),
     server: {
       async read() {
         const current = await state.get(namespace, 'configuration')
@@ -164,7 +141,6 @@ export async function openCloudAccount(machine: Machine, secrets: Secrets, manag
         ], signal, [{namespace, key: nextKey, version: next.version}])
       },
     },
-    content: {admit: machine.admit.bind(machine), retain: machine.retain.bind(machine), export: machine.export.bind(machine), value: machine.value.bind(machine)},
     stores: () => secrets.snapshot(), state: {get: (_collection, key) => state.get(scope, key),
       set: (_collection, key, version, value, signal) => state.set(scope, key, version, value, signal),
       keys: (_collection, filter, after, limit) => state.keys(scope, filter, after, limit)}}, {id: config.id, origin: config.origin, secret: config.secret, ...(hosted ? {hosted} : {})})
@@ -213,7 +189,7 @@ async function responseBody(response: Response, maximum = 262144): Promise<unkno
 }
 
 /** Built-in account access. State owns affinity; Secrets owns all credentials. */
-export class CloudAccount implements HostChannel, ModelProvider {
+export class CloudAccount implements HostChannel {
   readonly id: string
   readonly #host: CloudAccountHost
   readonly #origin: string
@@ -227,7 +203,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
   #message = 'Refresh to verify the saved connection with Cloud.'
   #connectionFailure: Json = null
   #feedback: 'info' | 'success' | 'error' = 'info'
-  #quotas: Json = []
+  #credits: Json = null
   #verifiedAt: string | null = null
   #profile: Json = null
   #catalog: Json = null
@@ -239,8 +215,13 @@ export class CloudAccount implements HostChannel, ModelProvider {
   #hostingMessage = ''
   #mailFresh = false
   #mailMessage = ''
-  #inventory: ModelInventory = readModelInventory({models: [], preference: []})
   #models: Models | undefined
+  // Active profile revisions the machine opened with; components described
+  // these. A different saved observation applies on the next opening.
+  #opened = ''
+  #discovered = false
+  #discovering: Promise<void> | undefined
+  #modelsFailure: string | null = null
   #scope: Identity | undefined
   // A short-lived observation of the human session, never another credential
   // or durable login flag. Restart and custody changes require fresh evidence.
@@ -264,34 +245,20 @@ export class CloudAccount implements HostChannel, ModelProvider {
   async start(): Promise<void> {
     this.#scope = (await this.#identity()).value
     this.#models = (await this.#readModels(this.#scope)).value
-    const media = (profile: MediaProfile): MediaGenerationDescriptor => {
-      const settings = {type: 'object', properties: profile.settings.properties, additionalProperties: false} as MediaGenerationDescriptor['settings']
-      return {connection: connectionOf(this.id, profile), version: profile.revision, provider: this.id, id: profile.model,
-        operation: profile.operation, input_modalities: ['text', 'image'], output_modalities: [profile.operation === 'image-generation' ? 'image' : 'video'],
-        interaction: 'request', settings, defaults: profile.defaults, input: mediaInput(profile.operation, settings),
-        pricing: null, source: this.#origin + '/api/device/models', observed_at: this.#models!.observedAt!}
-    }
-    this.#inventory = readModelInventory({models: offered(this.#models.profiles, this.#models.active).map(profile => profile.profile === 'berry-cloud-gemini-live-v1'
-      ? cloudSessionDescriptor(this.id, profile, this.#origin, this.#models!.observedAt!) : profile.profile === 'berry-cloud-media-v1' ? media(profile) : ({
-      connection: connectionOf(this.id, profile), version: profile.revision, provider: this.id, id: profile.model,
-      ...(profile.profile === 'berry-cloud-classification-v1' ? {
-        operation: 'classification', input_modalities: ['text'], output_modalities: ['decisions'], interaction: 'request',
-        context_length: profile.contextTokens, max_input_tokens: profile.inputTokens,
-        settings: {type: 'object', properties: {}, additionalProperties: false}, defaults: {},
-      } : {operation: 'generation', input_modalities: ['berry-cloud-responses-request-v1', 'berry-cloud-responses-stream-v1', 'berry-cloud-chat-request-v1', 'berry-cloud-chat-stream-v1'].includes(profile.profile) ? ['text', 'image'] : ['text'], output_modalities: ['text'],
-      interaction: ['berry-cloud-responses-stream-v1', 'berry-cloud-chat-stream-v1'].includes(profile.profile) ? 'stream' : 'request',
-      ...(['berry-cloud-responses-stream-v1', 'berry-cloud-chat-stream-v1'].includes(profile.profile) ? {port: {input: false, output: true, limits: {messages: 16384, bytes: 2097152, pending: 1}}} : {}),
-      context_length: profile.contextTokens, max_output_tokens: profile.outputTokens, tools: profile.tools,
-      tool_choice: profile.tools ? ['auto', 'none'] : [], structured_output: profile.structuredOutput,
-      settings: {type: 'object', properties: {max_output_tokens: {type: 'integer', minimum: 1, maximum: profile.outputTokens},
-        temperature: {type: 'number', minimum: 0, maximum: 2},
-        ...(profile.reasoningEfforts ? {effort: {enum: profile.reasoningEfforts}} : {})}, required: ['max_output_tokens'], additionalProperties: false},
-      defaults: {max_output_tokens: Math.min(4096, profile.outputTokens)}}), pricing: null,
-      source: this.#origin + '/api/device/models', observed_at: this.#models!.observedAt!,
-    })), preference: this.#models.active.filter(revision => this.#models!.profiles.find(profile => profile.revision === revision)?.profile !== 'berry-cloud-media-v1')
-      .map(revision => `${this.id}-${revision.slice(7)}`)}, this.id)
+    this.#opened = encode(this.#models.active)
   }
-  describe() {return this.#inventory}
+  /** The saved Cloud models components route through, fixed for this opening. */
+  accountModels(): AccountModels | undefined {
+    const scope = this.#scope, models = this.#models
+    if (!scope?.accountId || !models?.observedAt) return undefined
+    const now = this.#host.clock.now()
+    return {source: this.#origin + '/api/device/models', observedAt: models.observedAt,
+      profiles: models.profiles.filter(profile => models.active.includes(profile.revision) && Date.parse(profile.expiresAt) > now),
+      gateway: send => this.#gateway(scope, send),
+      access: profile => ({identity: address({origin: this.#origin, connection: scope.id, enrollmentId: scope.enrollmentId,
+        accountId: scope.accountId, profile: profile.revision}), authorize: async () => {await this.#device(scope, this.#stop.signal)}}),
+      live: {origin: this.#origin, enrollmentId: scope.enrollmentId, credential: signal => this.#device(scope, signal)}}
+  }
   async accountConnection() {
     const scope = (await this.#identity()).value
     if (!scope.accountId) return undefined
@@ -299,44 +266,23 @@ export class CloudAccount implements HostChannel, ModelProvider {
       origin: this.#origin, accountId: scope.accountId, enrollmentId: scope.enrollmentId,
       credential: (signal: AbortSignal) => this.#device(scope, signal)}
   }
-  connect(descriptor: GenerationDescriptor, credential: string | undefined, send: typeof fetch, clock: Clock): CloudGeneration
-  connect(descriptor: ModelDescriptor, credential: string | undefined, send: typeof fetch, clock: Clock): CloudGeneration | CloudClassification | CloudGeminiLiveResource | CloudMedia
-  connect(descriptor: ModelDescriptor, credential: string | undefined, send: typeof fetch, clock: Clock): CloudGeneration | CloudClassification | CloudGeminiLiveResource | CloudMedia {
-    const original = this.#inventory.models.find(model => model.connection === descriptor.connection)
-    if (!this.#scope || !this.#models || encode(original) !== encode(descriptor)
-      || credential !== undefined) throw new ConnectionRefusal('Cloud models require the original saved profile and managed account custody')
-    const profile = this.#models.profiles.find(profile => profile.revision === descriptor.version)!
-    const scope = this.#scope
-    const access = {identity: address({origin: this.#origin, connection: scope.id, enrollmentId: scope.enrollmentId,
-      accountId: scope.accountId, profile: profile.revision}), authorize: async () => {await this.#device(scope, this.#stop.signal)}}
-    const active = this.#models.active.includes(profile.revision) && Date.parse(profile.expiresAt) > this.#host.clock.now()
-    if (profile.profile === 'berry-cloud-gemini-live-v1' && descriptor.interaction === 'session') {
-      if (!this.#host.content?.retain) throw new ConnectionRefusal('Cloud Live requires the existing Content owner')
-      return new CloudGeminiLiveResource(descriptor as SessionDescriptor, profile, {origin: this.#origin, enrollmentId: scope.enrollmentId,
-        credential: signal => this.#device(scope, signal)}, clock, this.#host.content, access, active)
-    }
-    if (profile.profile === 'berry-cloud-media-v1' && (descriptor.operation === 'image-generation' || descriptor.operation === 'video-generation')) {
-      return new CloudMedia(descriptor as MediaGenerationDescriptor, profile, this.#gateway(scope, send), this.#host.content?.retain, access, active)
-    }
-    if (profile.profile === 'berry-cloud-classification-v1' && descriptor.operation === 'classification') {
-      return new CloudClassification(descriptor, profile, this.#gateway(scope, send), clock, access, active)
-    }
-    if (profile.profile !== 'berry-cloud-classification-v1' && profile.profile !== 'berry-cloud-gemini-live-v1' && profile.profile !== 'berry-cloud-media-v1' && descriptor.operation === 'generation') {
-      return new CloudGeneration(descriptor as GenerationDescriptor, profile, this.#gateway(scope, send), access, active)
-    }
-    throw new ConnectionRefusal('Cloud operation does not match its retained profile')
-  }
   async #readModels(identity: Identity): Promise<{value: Models; version: number}> {
     const found = await this.#host.state.get('account', 'models')
-    if (found.value === null) return {version: found.version, value: {connection: identity.id, accountId: identity.accountId,
+    const none = {version: found.version, value: {connection: identity.id, accountId: identity.accountId,
       enrollmentId: identity.enrollmentId, observedAt: null, profiles: [], active: []}}
+    if (found.value === null) return none
     const value = found.value
     if (!isObject(value) || !hasKeys(value, ['connection', 'accountId', 'enrollmentId', 'observedAt', 'profiles', 'active'])
       || value.connection !== identity.id || value.accountId !== identity.accountId || value.enrollmentId !== identity.enrollmentId
       || typeof value.observedAt !== 'string' || !Number.isFinite(Date.parse(value.observedAt)) || !Array.isArray(value.profiles)
       || value.profiles.length > 512 || !Array.isArray(value.active) || value.active.length > 256) throw new ConnectionRefusal('The saved model catalog does not match this account connection')
-    const profiles = value.profiles.map(readModelProfile), revisions = new Set(profiles.map(profile => profile.revision))
-    if (revisions.size !== profiles.length || new Set(value.active).size !== value.active.length || value.active.some(revision => typeof revision !== 'string' || !revisions.has(revision))) throw new ConnectionRefusal('The saved Cloud model identities are invalid')
+    // A saved observation is a cache of discovery. One made under a retired
+    // Cloud contract describes nothing current; the next discovery replaces it.
+    let profiles: ModelProfile[]
+    try {profiles = value.profiles.map(readModelProfile)} catch {return none}
+    const revisions = new Set(profiles.map(profile => profile.revision))
+    if (revisions.size !== profiles.length || new Set(value.active).size !== value.active.length
+      || value.active.some(revision => typeof revision !== 'string' || !revisions.has(revision))) throw new ConnectionRefusal('The saved Cloud model identities are invalid')
     return {version: found.version, value: {connection: identity.id, accountId: identity.accountId,
       enrollmentId: identity.enrollmentId, observedAt: value.observedAt, profiles, active: value.active as string[]}}
   }
@@ -354,50 +300,22 @@ export class CloudAccount implements HostChannel, ModelProvider {
     return new GatewayClient(this.#origin, scope.enrollmentId, signal => this.#device(scope, signal),
       (input, init) => send(input, {...init, signal: AbortSignal.any([this.#stop.signal, ...(init?.signal ? [init.signal] : [])])}))
   }
-  async #refreshModels() {
-    const identity = (await this.#identity()).value
-    const observed = await this.#gateway(identity).models(this.#stop.signal)
-    if (observed.accountId !== identity.accountId) throw new ConnectionRefusal('Cloud model discovery belongs to a different account')
-    const saved = await this.#readModels(identity), profiles = new Map(saved.value.profiles.map(profile => [profile.revision, profile]))
-    for (const profile of observed.models) {
-      const original = profiles.get(profile.revision)
-      if (original && encode(original) !== encode(profile)) throw new ConnectionRefusal('An existing Cloud model revision changed; its original profile was retained')
-      profiles.set(profile.revision, profile)
+  // Saves the current discovery. Changed models apply on the next opening;
+  // a failure is reported without disturbing account access.
+  #refreshModels(): Promise<void> {return this.#discovering ??= this.#discover().finally(() => {this.#discovering = undefined})}
+  async #discover(): Promise<void> {
+    try {
+      const identity = (await this.#identity()).value
+      const observed = await this.#gateway(identity).models(this.#stop.signal)
+      if (observed.accountId !== identity.accountId) throw new ConnectionRefusal('Cloud model discovery belongs to a different account')
+      const saved = await this.#readModels(identity), active = observed.models.map(profile => profile.revision)
+      await this.#host.state.set('account', 'models', saved.version, {connection: identity.id, accountId: identity.accountId,
+        enrollmentId: identity.enrollmentId, observedAt: observed.observedAt, profiles: observed.models, active})
+      this.#modelsFailure = null; this.#discovered = true
+      if (encode(active) !== this.#opened) this.#host.modelsAvailable?.()
+    } catch (error) {
+      this.#modelsFailure = error instanceof CloudFailure || error instanceof ConnectionRefusal ? error.message : 'Cloud models could not be observed. Refresh to try again.'
     }
-    if (profiles.size > 512) throw new ConnectionRefusal('The retained model catalog is full. Original recovery profiles were preserved; no catalog change was saved.')
-    await this.#host.state.set('account', 'models', saved.version, {connection: identity.id, accountId: identity.accountId,
-      enrollmentId: identity.enrollmentId, observedAt: observed.observedAt, profiles: [...profiles.values()], active: observed.models.map(profile => profile.revision)})
-    this.#message = observed.models.length ? 'Cloud models saved. Reopen the machine to apply changed model availability; existing work keeps its original connections.'
-      : 'No Cloud models are currently available for this account. Existing model requests retain their original recovery access.'
-    // Finish the already-authorized initial setup when a usable model appears.
-    // Other catalog offers must neither block those grants nor acquire authority.
-    const selected = await this.#readModels(identity)
-    if (this.#host.initializeModels) await this.#host.initializeModels(observed.models.filter(profile => observed.preference?.includes(profile.revision)
-      || profile.profile === 'berry-cloud-media-v1'), this.id,
-      [{namespace: this.#host.namespace!, key: 'models', version: selected.version}])
-    const review = await this.#modelReview(identity)
-    if (this.#host.modelsAvailable && !this.#inventory.models.length
-      && review?.connections.some(id => review.permissions.permissions.includes(id))) this.#host.modelsAvailable()
-  }
-  async #modelReview(identity: Identity) {
-    if (!this.#host.permissions || !this.#host.namespace) return undefined
-    const saved = await this.#readModels(identity), permissions = await this.#host.permissions.read()
-    const active = offered(saved.value.profiles, saved.value.active).filter(profile => saved.value.active.includes(profile.revision) && Date.parse(profile.expiresAt) > this.#host.clock.now())
-    const connections = active.map(profile => connectionOf(this.id, profile))
-    return {review: address({connection: identity.id, account: identity.accountId, modelsVersion: saved.version, permissionsVersion: permissions.version, connections}),
-      modelsVersion: saved.version, permissions, connections, required: connections.some(id => !permissions.permissions.includes(id))}
-  }
-  async #applyModels(input: Record<string, Json>, signal: AbortSignal) {
-    if (!hasKeys(input, ['action', 'review']) || typeof input.review !== 'string') throw new ConnectionRefusal('Apply the model selection shown in the current account view')
-    const identity = await this.#identity()
-    await this.#device(identity.value, signal)
-    const current = await this.#modelReview(identity.value)
-    if (!current || input.review !== current.review || !current.connections.length) throw new ConnectionRefusal('Available models or machine permissions changed. Review the current account view before applying models.')
-    if (current.required) await this.#host.permissions!.select(current.permissions.version,
-      [...new Set([...current.permissions.permissions, ...current.connections])], signal,
-      [{namespace: this.#host.namespace!, key: 'models', version: current.modelsVersion},
-        {namespace: this.#host.namespace!, key: 'identity', version: identity.version}])
-    this.#message = 'Cloud model access is selected for new work. Reopen the machine to apply it; existing work retains its original permissions and connections.'
   }
   async #identity(): Promise<{value: Identity; version: number}> {
     const state = this.#host.state
@@ -723,7 +641,6 @@ export class CloudAccount implements HostChannel, ModelProvider {
       || typeof result.user.id !== 'string' || typeof result.user.email !== 'string' || result.user.emailVerified !== true)
       throw new ConnectionRefusal('Application sign-in was not confirmed. Start a fresh attempt; the previous code cannot be reused.')
     await this.#accept({token, subject: result.user.id, email: result.user.email}, pending.observed, pending.selected)
-    if (this.#phase === 'connected') await this.#refreshModels()
     return this.read(signal)
   }
   async #authenticate(input: Record<string, Json>) {
@@ -767,7 +684,6 @@ export class CloudAccount implements HostChannel, ModelProvider {
       if (!token || !/^[^\s]{1,4096}$/.test(token) || !isObject(result) || !isObject(result.user)
         || typeof result.user.id !== 'string' || typeof result.user.email !== 'string' || result.user.emailVerified !== true) throw new CloudFailure(0)
       await this.#accept({token, subject: result.user.id, email: result.user.email}, held?.observed ?? null, selected!)
-      if (this.#phase === 'connected') await this.#refreshModels()
     } else {
       this.#phase = 'signed-out'
       this.#message = action === 'reset' ? 'If this account exists, a password reset email is on its way.' : 'Check your email for the verification link, then sign in here.'
@@ -805,7 +721,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
         if (this.#nativeLogin !== login) return
         await this.#assertServer()
         this.#busy = true
-        try {await this.#accept(session, held?.observed ?? null, selected); if (this.#phase === 'connected') await this.#refreshModels(); this.#feedback = 'success'}
+        try {await this.#accept(session, held?.observed ?? null, selected); this.#feedback = 'success'}
         finally {this.#busy = false}
       } catch {
         if (this.#nativeLogin === login && !this.#stop.signal.aborted) {
@@ -927,21 +843,23 @@ export class CloudAccount implements HostChannel, ModelProvider {
   }
   async #refresh() {
     const held = await this.#load()
-    if (!held?.value.session) {this.#phase = 'signed-out'; this.#quotas = []; this.#message = 'Sign in to connect this local machine.'; return}
+    if (!held?.value.session) {this.#phase = 'signed-out'; this.#credits = null; this.#message = 'Sign in to connect this local machine.'; return}
     if (held.value.disconnecting) {this.#phase = 'disconnecting'; this.#message = 'Remote logout is not yet confirmed. Resume disconnect.'; return}
     if (held.value.pending || !held.value.credential) {this.#phase = 'pending'; this.#message = 'Resume the saved connection operation.'; return}
     const result = await this.#request('/api/account', held.value.session), identity = (await this.#identity()).value
-    if (!isObject(result) || !isObject(result.account) || result.account.id !== identity.accountId || !Array.isArray(result.quotas)) throw new ConnectionRefusal('Cloud account observation does not match this connection')
+    if (!isObject(result) || !isObject(result.account) || result.account.id !== identity.accountId || !isObject(result.credits)
+      || !['available', 'reserved', 'charged'].every(key => typeof (result.credits as Record<string, Json>)[key] === 'string')) throw new ConnectionRefusal('Cloud account observation does not match this connection')
     const device = await this.#request('/api/device', held.value.credential.secret)
     if (!isObject(device) || device.accountId !== identity.accountId || device.id !== identity.enrollmentId || device.machineId !== identity.machineId) throw new ConnectionRefusal('Machine access could not be confirmed')
-    this.#quotas = result.quotas.flatMap(item => isObject(item) && ['unit', 'available', 'reserved', 'charged'].every(key => typeof item[key] === 'string')
-      ? [{unit: item.unit as string, available: item.available as string, reserved: item.reserved as string, charged: item.charged as string}] : [])
-    this.#phase = 'connected'; this.#message = 'Account and machine access verified. Allowances are shared across your account.'
+    const {available, reserved, charged} = result.credits as {available: string; reserved: string; charged: string}
+    this.#credits = {available, reserved, charged}
+    this.#phase = 'connected'; this.#message = 'Account and machine access verified. Credits are shared across your account.'
     this.#verifiedAt = new Date().toISOString()
     this.#periods = Array.isArray(result.periods) ? result.periods : []
     await this.#checkSession(held, true)
     this.#catalog = await this.#request('/api/catalog', held.value.session) as Json
     this.#billing = await this.#request('/api/billing', held.value.session) as Json
+    await this.#refreshModels()
   }
   async #disconnect() {
     this.#accessEpoch++; this.#access = undefined
@@ -951,7 +869,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
     if (!held.value.disconnecting) {await this.#save({...held.value, disconnecting: true}, held.observed); held = (await this.#load())!}
     if (held.value.session) try {await this.#request('/api/auth/sign-out', held.value.session, 'POST', {})} catch (error) {if (!(error instanceof CloudFailure) || error.status !== 401) throw error}
     await this.#save({...held.value, session: null, credential: null, pending: null, disconnecting: false}, held.observed)
-    this.#phase = 'signed-out'; this.#quotas = []; this.#message = 'You are signed out. Your conversations and local machine are still here.'
+    this.#phase = 'signed-out'; this.#credits = null; this.#message = 'You are signed out. Your conversations and local machine are still here.'
     this.#profile = null; this.#catalog = null; this.#billing = null
     this.#hosting = null; this.#hostingFresh = false; this.#hostingMessage = ''
     this.#mail = null; this.#mailFresh = false; this.#mailMessage = ''
@@ -963,13 +881,12 @@ export class CloudAccount implements HostChannel, ModelProvider {
     const server = selected ? {...selected, choices: cloudServers, reopenRequired: changed} : undefined
     if (server?.reopenRequired) {
       this.#accessEpoch++; this.#access = undefined
-      const models: {observedAt: string | null; available: number; applied: number; reopenRequired: boolean;
-        review?: string; selectionRequired?: boolean; connections?: string[]} = {observedAt: null, available: 0, applied: 0, reopenRequired: true}
+      const models = {observedAt: null, available: 0, applied: 0, reopenRequired: true, failure: null}
       return {contract: 'berry-cloud-account-v1', origin: this.#origin, machineId: this.#host.machineId,
         server, phase: 'server-changed', message: 'Cloud server saved. Reopen this machine to connect to the selected server.',
         feedback: this.#feedback, busy: this.#busy, access: null, email: null, accountId: null, enrollmentId: null,
         expiresAt: null, revision: null, verifiedAt: null, profile: null, catalog: null, billing: null, mail: null, hosting: null,
-        periods: [], pendingPurchase: null, quotas: [], models}
+        periods: [], pendingPurchase: null, credits: null, models}
     }
     const identity = (await this.#identity()).value
     let phase = this.#phase, message = this.#message, credential: Key | null = null
@@ -994,6 +911,10 @@ export class CloudAccount implements HostChannel, ModelProvider {
         if (this.#access && this.#access.until > this.#host.clock.now()) {
           try {await this.#checkSession(held)} catch (error) {refused(error)}
         } else this.#verifying = this.#checkSession(held).catch(refused).finally(() => {this.#verifying = undefined})
+        // Opening uses the saved observation. Only a machine that has none, or
+        // one under a retired Cloud contract, discovers once after verification.
+        if (!this.#discovered && this.#models?.observedAt === null && held.value.credential && !held.value.pending)
+          void (this.#verifying ?? Promise.resolve()).then(() => this.#access ? this.#refreshModels() : undefined)
       }
       phase = this.#phase; message = this.#message
       if (!this.#busy && (!held || !held.value.session)) {
@@ -1005,7 +926,6 @@ export class CloudAccount implements HostChannel, ModelProvider {
       if (!this.#busy && held?.value.pending && phase !== 'expired') phase = 'pending'
     } catch {this.#access = undefined; phase = 'unavailable'; message = 'Credential custody is unavailable. Restore the original credential store, then retry signing in.'}
     const models = (await this.#readModels(identity)).value
-    const review = await this.#modelReview(identity)
     const pendingPurchase = (await this.#host.state.get('account', 'purchase')).value
     const pendingSubscription = phase === 'connected' ? (await this.#host.state.get('account', `subscription-change/${identity.accountId}`)).value : null
     const pendingHosting = (await this.#host.state.get('account', 'hosting-request')).value
@@ -1020,14 +940,13 @@ export class CloudAccount implements HostChannel, ModelProvider {
         && Date.parse(credential.expiresAt) > this.#host.clock.now() ? {verifying: true} : {}),
       expiresAt: credential?.expiresAt ?? null, revision: credential?.revision ?? null, verifiedAt: this.#verifiedAt,
       models: {observedAt: models.observedAt, available: models.active.length, applied: this.#models?.active.length ?? 0,
-        ...(review ? {review: review.review, selectionRequired: review.required, connections: review.connections} : {}),
-        reopenRequired: review?.required === true || encode(models.active) !== encode(this.#models?.active ?? [])},
+        reopenRequired: encode(models.active) !== this.#opened, failure: this.#modelsFailure},
       profile: this.#access && this.#access.until > this.#host.clock.now() ? this.#profile : null, catalog: phase === 'connected' ? this.#catalog : null,
       billing: phase === 'connected' ? this.#billing : null,
       hosting: phase === 'connected' ? {data: this.#hosting, fresh: this.#hostingFresh, message: this.#hostingMessage, pending: pendingHosting} : null,
       mail: phase === 'connected' ? {data: this.#mail, fresh: this.#mailFresh, message: this.#mailMessage, pending: pendingMail} : null,
       periods: phase === 'connected' ? this.#periods : [], pendingPurchase, pendingSubscription,
-      quotas: phase === 'connected' ? this.#quotas : []}
+      credits: phase === 'connected' ? this.#credits : null}
   }
   async send(input: Json, signal: AbortSignal): Promise<Json> {
     signal.throwIfAborted(); this.#stop.signal.throwIfAborted()
@@ -1085,11 +1004,6 @@ export class CloudAccount implements HostChannel, ModelProvider {
       this.#busy = true
       try {return await this.#hostedSignIn(input, signal)} finally {this.#busy = false}
     }
-    if (input.action === 'apply-models') {
-      this.#busy = true
-      try {await this.#applyModels(input, signal); return {applied: input.review!}}
-      finally {this.#busy = false}
-    }
     if (input.action === 'payment') {
       if (!hasKeys(input, ['action', 'id']) || !uuid(input.id)) throw new ConnectionRefusal('Select the original purchase')
       const held = await this.#load()
@@ -1127,14 +1041,20 @@ export class CloudAccount implements HostChannel, ModelProvider {
         if (held) await this.#checkSession(held, true)
       }
       else if (input.action === 'refresh') await this.#refresh()
-      else if (input.action === 'models') await this.#refreshModels()
+      else if (input.action === 'models') {
+        await this.#refreshModels()
+        if (this.#modelsFailure) throw new ConnectionRefusal(this.#modelsFailure)
+        this.#message = encode((await this.#readModels((await this.#identity()).value)).value.active) === this.#opened ? 'Cloud models are up to date.'
+          : 'Cloud models changed. They apply when this machine reopens; work in progress keeps its connections.'
+      }
       else await this.#resume(input.action === 'rotate')
       this.#feedback = 'success'
     } catch (error) {if (error instanceof CloudFailure && error.sessionExpired) this.#access = undefined
       this.#feedback = 'error'; this.#phase = error instanceof CloudFailure && error.sessionExpired ? 'expired'
       : error instanceof CloudFailure && error.status === 401 ? 'pending'
       : ['signin', 'signup', 'verify', 'reset'].includes(input.action) && ['signed-out', 'expired'].includes(this.#phase) ? this.#phase
-      : ['session', 'refresh', 'models'].includes(input.action) ? 'unavailable'
+      : input.action === 'models' ? previousPhase
+      : ['session', 'refresh'].includes(input.action) ? 'unavailable'
       : previousPhase === 'connected' && (['profile', 'checkout', 'cancel-checkout', 'catalog', 'subscription', 'billing-refresh'].includes(input.action) || input.action.startsWith('mail-') || input.action.startsWith('machines-')) ? 'connected' : 'pending'
       this.#message = error instanceof CloudFailure || error instanceof ConnectionRefusal ? error.message : input.action.startsWith('machines-')
         ? 'Machine request could not be confirmed. Refresh the inventory or resume the exact saved request.' : input.action.startsWith('mail-')
@@ -1154,37 +1074,4 @@ export class CloudAccount implements HostChannel, ModelProvider {
     if (selected && selected.origin !== this.#origin) throw new ConnectionRefusal('Reopen the machine to use its selected Cloud server. The previous connection has not been redirected.')
   }
   async close() {this.#signIn = undefined; this.#nativeLogin?.close(); this.#nativeLogin = undefined; this.#stop.abort()}
-}
-
-/** The captured machine declaration authorizes initial account model roles.
- * Resolve their exact identities once, before any application has been selected.
- * Catalog refresh never changes an existing machine or its accepted work. */
-export async function initializeAccountModels(machine: Machine, configured: readonly string[], defaults: readonly string[],
-  providers: readonly ModelProvider[], profiles: readonly ModelProfile[], connection: string, conditions: readonly StateCondition[]): Promise<void> {
-  if (machine.selections.length || machine.installations.length || machine.executions.length) return
-  const state = machine.state!, source = await state.get('machine.configuration', 'source')
-  const selectionVersion = state.version('selected.installations'), installationVersion = state.version('installations')
-  const authority = new MachinePermissions(state), selected = await authority.read()
-  if (selected.permissions.length !== defaults.length || defaults.some(id => !selected.permissions.includes(id))) return
-  const descriptions = describeModels(providers).models
-  const connections: string[] = []
-  for (const id of configured) {
-    const descriptor = descriptions.find(model => model.connection === id)
-    if (!descriptor || !defaults.includes(id)) return
-    const kind = descriptor.operation === 'classification' ? 'berry-cloud-classification-v1'
-      : descriptor.operation === 'generation' && descriptor.interaction === 'request' ? 'berry-cloud-chat-request-v1'
-      : descriptor.operation === 'generation' && descriptor.interaction === 'stream' ? 'berry-cloud-chat-stream-v1' : undefined
-    if (!kind) return
-    const matches = profiles.filter(profile => profile.profile === kind)
-    // An ambiguous catalog needs an explicit selection, never first-match routing.
-    if (matches.length !== 1) return
-    connections.push(connection + '-' + matches[0]!.revision.slice(7))
-  }
-  // A subscription includes every offered media operation from the start.
-  for (const profile of offered(profiles, profiles.map(profile => profile.revision)))
-    if (profile.profile === 'berry-cloud-media-v1') connections.push(connectionOf(connection, profile))
-  if (!connections.length) return
-  await authority.select(selected.version, [...new Set([...defaults, ...connections])], undefined,
-    [...conditions, {namespace: 'machine.configuration', key: 'source', version: source.version},
-      {namespace: 'selected.installations', version: selectionVersion}, {namespace: 'installations', version: installationVersion}])
 }

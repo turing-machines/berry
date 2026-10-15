@@ -6,7 +6,7 @@ import {hostedConnection, type Connection} from '../../clients/shared/connection
 import {scenario} from '../scenario.ts'
 import {button, manage, observePayment, signIn, testCard, toolTurn} from '../fixtures/commercial-journey.ts'
 
-type Account = {account: {id: string}; quotas: {unit: string; charged: string; reserved: string; available: string}[]}
+type Account = {account: {id: string}; credits: {charged: string; reserved: string; available: string}}
 export default scenario({id: 'cloud-commercial-live', version: '1', boundary: 'api', modelMode: 'live', timeoutMs: 900000,
   evidenceBytes: 67108864, description: 'One new public account uses Free, real hosted Tools, actual sandbox Checkout, paid consumption and subscription management through the deployed shared application.',
   async run(context) {
@@ -58,8 +58,8 @@ export default scenario({id: 'cloud-commercial-live', version: '1', boundary: 'a
       accountId = value.account.id
       return value
     }
-    const tokens = (value: Account) => value.quotas.filter(q => q.unit === 'token')
-    const charged = (value: Account) => tokens(value).reduce((sum, q) => sum + BigInt(q.charged), 0n)
+    const credits = (value: Account) => value.credits
+    const charged = (value: Account) => BigInt(value.credits.charged)
     const billing = async () => {
       const response = await profile.request.get(apiOrigin + '/api/billing', {timeout: 15000, maxRetries: 0})
       assert.equal(response.status(), 200)
@@ -131,12 +131,12 @@ export default scenario({id: 'cloud-commercial-live', version: '1', boundary: 'a
     const admitted = await admission
     const value = await admitted.json(); accountId = value.account?.id ?? value.id
     await button(page, 'Account menu').waitFor({timeout: 120000})
-    const free = await account(); assert.equal(tokens(free).length, 1)
-    assert.equal(tokens(free)[0]!.available, '100000'); assert.equal(charged(free), 0n)
+    const free = await account()
+    assert.equal(credits(free).available, '1000000000'); assert.equal(charged(free), 0n)
     await save('account-free', free); checks.push('free-funded-once')
     await until(async () => {await connecting; return !!api}, 'Fresh hosted machine did not become accessible', 150000)
     await toolTurn(page, api!, context.signal, 23, save, 'free')
-    await until(async () => charged(await account()) > 0n && tokens(await account()).every(q => q.reserved === '0'), 'Free usage did not settle')
+    await until(async () => charged(await account()) > 0n && credits(await account()).reserved === '0', 'Free usage did not settle')
     await save('account-free-used', await account()); checks.push('free-real-tool-and-settlement')
     } else {
       await signIn(page, email, password)
@@ -152,23 +152,23 @@ export default scenario({id: 'cloud-commercial-live', version: '1', boundary: 'a
         await context.evidence.save('checkout-before-submit.png', await page.screenshot({timeout: 5000}), 'image/png')
       }))
     }
-    await until(async () => tokens(await account()).some(q => q.available === '1000000'), 'Original sandbox payment did not fund Personal')
+    await until(async () => credits(await account()).available === '19000000000', 'Original sandbox payment did not fund Personal')
     await save('billing-paid', await billing()); checks.push('actual-checkout-funded')
     const paidBefore = await account()
     await toolTurn(page, api!, context.signal, 29, save, 'paid')
-    await until(async () => charged(await account()) > charged(paidBefore) && tokens(await account()).every(q => q.reserved === '0'), 'Paid usage did not settle')
+    await until(async () => charged(await account()) > charged(paidBefore) && credits(await account()).reserved === '0', 'Paid usage did not settle')
     const paid = await account(); await save('account-paid-used', paid); checks.push('paid-real-tool-and-settlement')
     await manage(page)
     for (const name of ['Plus', 'Power', 'Personal']) {
       await button(page, `Switch to ${name} at renewal`).click(); await button(page, 'Confirm subscription change').click()
       await page.getByText(new RegExp(`^${name} renews `)).waitFor({timeout: 60000})
-      assert.deepEqual(tokens(await account()), tokens(paid), 'A future plan selection cannot refill current tokens')
+      assert.deepEqual(credits(await account()), credits(paid), 'A future plan selection cannot refill current credits')
       checks.push('select-' + name.toLowerCase())
     }
     await button(page, 'Cancel subscription').click(); await button(page, 'Confirm subscription change').click()
     await button(page, 'Keep subscription').waitFor({timeout: 60000}); checks.push('cancel-renewal')
     await page.reload({waitUntil: 'domcontentloaded'}); await manage(page)
-    await button(page, 'Keep subscription').waitFor(); assert.deepEqual(tokens(await account()), tokens(paid))
+    await button(page, 'Keep subscription').waitFor(); assert.deepEqual(credits(await account()), credits(paid))
     checks.push('reload-retains-paid-access-and-cancellation')
     await button(page, 'Keep subscription').click(); await button(page, 'Confirm subscription change').click()
     await button(page, 'Cancel subscription').waitFor({timeout: 60000}); checks.push('undo-cancellation')

@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {GatewayClient, type ChatSubmission, readModelProfile} from '@berry/cloud-client/gateway'
-import {CloudClassification} from '../adapters/models/cloud-classification.ts'
+import {CloudClassification} from '../components/openrouter/cloud-classification.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import type {ClassificationResult} from '../machine/models/classification.ts'
 import {classificationRequests} from '../machine/context/classification.ts'
@@ -18,7 +18,7 @@ function fixture() {
     if (missing) return new Response(null, {status: 404})
     return Response.json(receipt(accepted, body, state))
   })
-  const model = (active = true) => new CloudClassification(classificationDescriptor, classificationProfile, client, new SystemClock(), {identity: 'original-account'}, active)
+  const model = (identity = 'original-account') => new CloudClassification(classificationDescriptor, classificationProfile, client, new SystemClock(), {identity})
   const call = {id: 'classification/machine/call/1', signal: AbortSignal.timeout(10000)}
   return {model, call, methods, get accepted() {return accepted}, set body(value: unknown) {body = value}, set state(value: typeof state) {state = value}, set missing(value: boolean) {missing = value}}
 }
@@ -30,17 +30,15 @@ test('Cloud classification retains exact questions, distributions, native usage 
   assert.deepEqual(JSON.parse(f.accepted.input), classificationInput)
   assert.equal(f.accepted.serviceRevision, classificationProfile.revision)
   assert.ok(JSON.stringify(content.metadata).includes('bodyBase64'))
-  const archived = f.model(false)
-  assert.throws(() => archived.prepare(classificationInput, {}), /retained for recovery/)
-  assert.deepEqual(await archived.recover(prepared, f.call), result)
+  assert.deepEqual(await f.model('rotated-key').recover(prepared, f.call), result)
   assert.equal(f.methods.filter(method => method === 'POST').length, 1)
 })
 
-test('invalid distributions, changed models, missing usage and partial results never become classification answers', async () => {
+test('invalid distributions, mismatched operations, missing usage and partial results never become classification answers', async () => {
   const f = fixture(), model = f.model(), prepared = model.prepare(classificationInput, {})
   await model.execute(prepared, f.call)
   for (const body of [
-    {...classificationAnswer, model: 'another-model'},
+    {...classificationAnswer, id: 'another-operation'},
     {...classificationAnswer, usage: {output_tokens: 3}},
     {...classificationAnswer, answers: {...classificationAnswer.answers, route: {...classificationAnswer.answers.route, probabilities: {self: 0.9, task: 0.9}}}},
     {...classificationAnswer, answers: {...classificationAnswer.answers, urgency: {...classificationAnswer.answers.urgency, legend: {'0': 'Invented', '1': 'High'}}}},

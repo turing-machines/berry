@@ -28,7 +28,7 @@ export async function runWorkspace(session: DesktopSession, children: boolean) {
   const vault = new SecretVault('vault', join(session.profile, 'workspace-vault')), secrets = new Secrets(f.machine.state!, vault.storeIdentity)
   secrets.admit('vault', 'Isolated workspace vault', vault)
   const access = new ComponentAccess(f.machine, f.clock, 'workspace-account')
-  const account = new CloudAccount({clock: f.clock, machineId: f.machine.id, state: access.state, content: access.content,
+  const account = new CloudAccount({clock: f.clock, machineId: f.machine.id, state: access.state,
     stores: () => secrets.snapshot(), credentials: secrets.manage('Workspace account', [{name: 'WORKSPACE_ACCOUNT', destination: 'cloud:workspace-account'}])},
   {id: 'workspace-account', origin: peer.origin, secret: 'WORKSPACE_ACCOUNT'})
   const token = randomBytes(32).toString('hex'), host = new Host(f.machine, {token, entry: f.entry, executionId: 'home' in f ? f.home : f.id,

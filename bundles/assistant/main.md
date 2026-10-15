@@ -16,8 +16,6 @@ model:
 permissions:
   - openrouter-nano-banana-pro
   - openrouter-seedance-2.5
-  - berry-cloud-image
-  - berry-cloud-video
 tools:
   - machine.catalog.read
   - load

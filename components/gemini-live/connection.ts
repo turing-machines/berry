@@ -5,7 +5,7 @@ import type {Json} from '../../machine/memory/value.ts'
 export type GeminiMessage = {kind: 'ready'; generation: number} | {kind: 'submitted'; id: number}
   | {kind: 'event' | 'retired'; id: number; generation: number; value: Json}
   | {kind: 'failure'; reason: string}
-  | {kind: 'ended'; reason: 'duration' | 'quota' | 'response-limit'}
+  | {kind: 'ended'; reason: 'duration' | 'credits' | 'response-limit'}
 export type GeminiCallbacks = Readonly<{message(value: GeminiMessage): void; drain(): Promise<void>; failed(): void; closed(): void}>
 /** One actual SDK worker or authenticated Cloud peer. No reconnection or durable ownership. */
 export type GeminiConnection = Readonly<{kind: 'sdk-worker' | 'cloud'; inputWindow: number; observation?: Json; send(value: Json): void; close(): Promise<void>}>
