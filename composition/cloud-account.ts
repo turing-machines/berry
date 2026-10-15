@@ -229,6 +229,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
   // or durable login flag. Restart and custody changes require fresh evidence.
   #access: {version: string; until: number} | undefined
   #checking: Promise<void> | undefined
+  #verifying: Promise<void> | undefined
   #checkAfter = 0
   #accessEpoch = 0
   #signIn: {state: string; verifier: string; until: number; observed: ManagedCredential | null; selected: CredentialStoreSelection} | undefined
@@ -946,12 +947,18 @@ export class CloudAccount implements HostChannel, ModelProvider {
       const held = await this.#load(); credential = held?.value.credential ?? null
       if (!held?.value.session || held.value.disconnecting || this.#access?.version !== held.observed.version) this.#access = undefined
       if (!this.#busy && held?.value.session && !held.value.disconnecting && this.#phase !== 'expired'
-        && (this.#phase === 'unavailable' || !this.#access || this.#access.until <= this.#host.clock.now() + 15000) && this.#checkAfter <= this.#host.clock.now()) {
-        try {await this.#checkSession(held)}
-        catch (error) {
+        && (this.#phase === 'unavailable' || !this.#access || this.#access.until <= this.#host.clock.now() + 15000) && this.#checkAfter <= this.#host.clock.now()
+        && !this.#verifying) {
+        const refused = (error: unknown) => {
           this.#phase = error instanceof CloudFailure && error.sessionExpired ? 'expired' : 'unavailable'
           this.#message = error instanceof CloudFailure ? error.message : 'Your saved session could not be verified. Retry when account access returns.'
         }
+        // Renewing a current lease keeps it while confirming. Without one, the
+        // saved sign-in opens the local machine at once and the session is
+        // confirmed in the background; a refusal or expiry locks the client again.
+        if (this.#access && this.#access.until > this.#host.clock.now()) {
+          try {await this.#checkSession(held)} catch (error) {refused(error)}
+        } else this.#verifying = this.#checkSession(held).catch(refused).finally(() => {this.#verifying = undefined})
       }
       phase = this.#phase; message = this.#message
       if (!this.#busy && (!held || !held.value.session)) {
@@ -974,6 +981,8 @@ export class CloudAccount implements HostChannel, ModelProvider {
       phase, message, feedback: this.#feedback, busy: this.#busy, email: identity.email, accountId: identity.accountId, enrollmentId: identity.enrollmentId,
       connectionFailure: this.#connectionFailure,
       access: this.#access && this.#access.until > this.#host.clock.now() ? {until: this.#access.until} : null,
+      ...(this.#verifying && !(this.#access && this.#access.until > this.#host.clock.now()) && credential
+        && Date.parse(credential.expiresAt) > this.#host.clock.now() ? {verifying: true} : {}),
       expiresAt: credential?.expiresAt ?? null, revision: credential?.revision ?? null, verifiedAt: this.#verifiedAt,
       models: {observedAt: models.observedAt, available: models.active.length, applied: this.#models?.active.length ?? 0,
         ...(review ? {review: review.review, selectionRequired: review.required, connections: review.connections} : {}),

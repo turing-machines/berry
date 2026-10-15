@@ -98,7 +98,7 @@ test('mail delivery observation is read-only, bounded and tied to the selected m
 })
 
 const signal = () => AbortSignal.timeout(10000)
-type View = {phase: string; message: string; feedback: string; busy: boolean; access: {until: number} | null; profile: {name: string; email: string} | null; enrollmentId: string; revision: string | null; accountId: string | null;
+type View = {phase: string; message: string; feedback: string; busy: boolean; access: {until: number} | null; verifying?: true; profile: {name: string; email: string} | null; enrollmentId: string; revision: string | null; accountId: string | null;
   models: {available: number; applied: number; reopenRequired: boolean}; mail: Account['mail']; hosting: Account['hosting']}
 type Credential = {id: string; machineId: string; accountId: string; revision: string; expiresAt: string; revokedAt: string | null; sessionBound: boolean}
 
@@ -264,8 +264,13 @@ async function fixture(t: {after(fn: () => Promise<void>): void}, hosted = false
   const send = (input: Json) => component.send(input, signal()) as Promise<View>
   const login = () => send({action: 'signin', email: 'fixture@example.invalid', password: 'controlled-password'})
   const reopen = async () => {await component.close(); component = new CloudAccount(host, record); await component.start(); return read()}
+  // A saved sign-in is confirmed in the background; observe its settled view.
+  const verified = async () => {
+    for (let attempt = 0; attempt < 500; attempt++) {const value = await read(); if (!value.verifying) return value; await delay(10)}
+    throw new Error('Saved session verification did not settle')
+  }
   t.after(async () => {await component.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); store.close(); await machine.close(); await rm(directory, {recursive: true, force: true})})
-  return {read, send, login, reopen, state, mail, hosting, store, secrets, history, host, record, machine, channel: () => component}
+  return {read, send, login, reopen, verified, state, mail, hosting, store, secrets, history, host, record, machine, channel: () => component}
 }
 
 test('desktop browser sign-in retains its proof on the machine and opens the original account through ordinary custody', async t => {
@@ -405,7 +410,9 @@ test('the ordinary hosted process makes every shipped agent available after sign
   assert.ok(info.agents.every(agent => agent.available))
   assert.ok(ready.executionId, 'The shared Assistant must supply editable Home: ' + JSON.stringify(info))
   assert.equal(info.machineId, initial.machineId); assert.equal(f.state.exchanges, 1); assert.equal(f.state.grants, 1)
-  const connected = readAccount(await opened.resource('account', signal()))
+  let connected = readAccount(await opened.resource('account', signal()))
+  // The saved sign-in is confirmed in the background after restart.
+  for (let attempt = 0; connected.verifying && attempt < 500; attempt++) {await delay(10); connected = readAccount(await opened.resource('account', signal()))}
   assert.ok(connected.access); assert.equal(connected.models?.applied, 4)
   const authority = await opened.resource('components', signal()) as {permissions: {selected: {permissions: string[]}}}
   assert.ok(!authority.permissions.selected.permissions.includes('berry-cloud-' + extra.revision.slice(7)))
@@ -561,7 +568,8 @@ test('the built-in hosted account retains its exact projection and custody acros
   await assert.rejects(openCloudAccount(restored, secrets, selections, f.host.clock), /original hosted account projection/)
   const next = await open()
   t.after(() => next.close())
-  const current = await next.read(signal())
+  let current = await next.read(signal())
+  for (let attempt = 0; 'verifying' in current && current.verifying && attempt < 500; attempt++) {await delay(10); current = await next.read(signal())}
   assert.ok('hosted' in current)
   assert.equal(current.enrollmentId, signed.enrollmentId); assert.ok(current.access)
   assert.notEqual(current.machineId, first.machineId, 'Internal reset identity is independent of the directory machine')
@@ -856,11 +864,15 @@ test('client access requires a current verified human session after every restar
   const signedIn = await f.login()
   assert.ok(signedIn.access && signedIn.access.until <= Date.now() + 60000)
   const checks = f.state.sessionChecks
-  assert.ok((await f.reopen()).access)
+  const reopened = await f.reopen()
+  assert.equal(reopened.access, null, 'A restart grants no verified lease before Cloud confirms the session')
+  assert.equal(reopened.verifying, true, 'The saved sign-in opens the local machine while it is confirmed')
+  assert.ok((await f.verified()).access)
   assert.ok(f.state.sessionChecks > checks, 'Restart must verify the saved session')
   f.state.expires = true
-  const revoked = await f.reopen()
-  assert.equal(revoked.access, null); assert.equal(revoked.phase, 'expired')
+  await f.reopen()
+  const revoked = await f.verified()
+  assert.equal(revoked.access, null); assert.equal(revoked.phase, 'expired'); assert.equal(revoked.verifying, undefined)
   assert.equal(revoked.enrollmentId, signedIn.enrollmentId)
   assert.ok(JSON.parse((await f.store.read('BERRY_CLOUD'))!.value).session, 'Lost access retains original custody for explicit recovery')
   assert.ok(!JSON.stringify(revoked).includes(f.state.active))
@@ -916,7 +928,8 @@ test('temporary Cloud loss preserves only the original verified lease and recove
   now = original.access!.until + 1
   assert.equal((await f.read()).access, null, 'An outage cannot extend access beyond its original deadline')
   f.state.unavailable = ''; now += 10001
-  const recovered = await f.read()
+  await f.read()
+  const recovered = await f.verified()
   assert.equal(recovered.phase, 'saved'); assert.ok(recovered.access)
   assert.equal((await f.send({action: 'refresh'})).phase, 'connected')
   assert.deepEqual(await f.store.read('BERRY_CLOUD'), secret)

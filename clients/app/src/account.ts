@@ -58,7 +58,7 @@ export function useAccount(api: Api | undefined, enabled: boolean) {
   }, [api, enabled, observation.connected, value?.phase, value?.busy, value?.access?.until, working, act])
   useBillingRefresh(value, enabled && observation.connected, act, billingRefresh)
   return {...observation, scope: 'machine' as const, act, error: error || observation.error, working, signingOut,
-    authenticated: enabled && !signingOut && !!value?.access && value.access.until > Date.now(),
+    authenticated: enabled && !signingOut && (!!value?.access && value.access.until > Date.now() || value?.verifying === true),
     disabled: working || !observation.connected || !!value?.busy}
 }
 export type AccountController = Omit<ReturnType<typeof useAccount>, 'scope'> & {scope: 'machine' | 'browser'; canSelectServer?: boolean;

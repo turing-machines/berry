@@ -39,6 +39,8 @@ export type Account = {contract: 'berry-cloud-account-v1'; origin: string; phase
   hosted?: HostedAccount;
   machineId?: string; server?: {version: number; origin: string; reopenRequired: boolean; choices: {label: string; origin: string}[]};
   access: {until: number} | null;
+  // A saved, unexpired sign-in whose session is being confirmed in the background.
+  verifying?: true;
   feedback?: 'info' | 'success' | 'error'; accountId?: string | null; email?: string | null; verifiedAt?: string | null; profile?: {name: string; email: string} | null;
   quotas?: {unit: string; available: string; reserved: string; charged: string}[];
   models?: {available: number; applied: number; reopenRequired: boolean};
@@ -66,6 +68,8 @@ export function readAccount(value: unknown): Account {
     if (!Number.isSafeInteger(access.until) || Number(access.until) <= 0 || typeof item.machineId !== 'string' || !item.machineId)
       throw new Error('Invalid account verification')
   }
+  if (item.verifying !== undefined && (item.verifying !== true || item.access !== null || typeof item.machineId !== 'string' || !item.machineId))
+    throw new Error('Invalid account verification')
   if (item.server !== undefined) {
     const server = record(item.server, 'Cloud server')
     if (!Number.isSafeInteger(server.version) || Number(server.version) < 0 || typeof server.origin !== 'string'
