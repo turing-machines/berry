@@ -1,7 +1,7 @@
 import {metrics} from '../ui/tokens.ts'
 import {useRef, useState, useSyncExternalStore} from 'react'
 import {ActivityIndicator, KeyboardAvoidingView, Platform, Text, View} from 'react-native'
-import {conversationWorking, type Conversation} from '../conversation.ts'
+import type {Conversation} from '../conversation.ts'
 import {readConversationConfigure, readConversationRestart} from '../../../../machine/ports/settings.ts'
 import type {Environment} from '../platform/contracts.ts'
 import type {Api} from '../../../shared/api.ts'
@@ -56,15 +56,13 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
       role:'user' as const,content:pending.content,provisional:true}] : [],
   ].sort((a,b)=>a.position-b.position)
   const feedState = {...state, messages}
-  // The reply starts with the person's message: one being sent, or an accepted
-  // one the running conversation has not yet taken up, is already being worked on.
-  const working = (conversationWorking(state) || state.sending
-    || state.execution?.status === 'running' && messages.at(-1)?.role === 'user') && !conversation.hasNewer
+  // The conversation shows work exactly while it owes the person something: a
+  // message being sent, or a running execution that has not said it waits or
+  // only prepares. Running already covers an accepted message not yet taken up
+  // and background work reporting here, such as a build that outlives its reply.
+  const working = (state.sending || state.execution?.status === 'running' && state.activity !== 'preparing' && state.activity !== 'waiting')
+    && !conversation.hasNewer
   const since = messages.findLast(message => message.role === 'user')?.at
-  // Background work that reports its progress here is work too: an Agent
-  // Builder build runs for many minutes after its reply; without this its
-  // account stood still while the build went on.
-  const owed = !conversation.hasNewer && state.execution?.status === 'running' && state.activity !== 'preparing' && state.activity !== 'waiting'
   // A virtualizer index can lag a replaced history window. Rows find their
   // neighbour by identity, never by index arithmetic against another array.
   const previous = new Map(messages.map((message, index) => [message.id, messages[index - 1]]))
@@ -88,7 +86,7 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
         transcript: message.transcript?.reference, ordinal: message.transcript ? String(message.transcript.ordinal) : undefined}}} style={{marginBottom: message.role === 'activity' ? 2 : 8, minWidth: 0}}>
         {!!message.at && (!previous.get(message.id) || day(previous.get(message.id)!.at) !== day(message.at)) && <Text style={{textAlign: 'center', color: color.muted, fontSize: 12, marginVertical: 16}}>{day(message.at)}</Text>}
         <FeedEntry mine={message.role === 'user'} at={message.role === 'activity' || message.provisional || !message.at ? undefined : message.at} status={message.id===pending?.id ? state.sending ? 'Sending…' : 'Delivery unconfirmed' : undefined} text={!message.provisional && (message.role === 'user' || message.role === 'assistant') ? message.inert && typeof message.content === 'string' ? message.content : messageContent(message.content, message.role === 'user').text : undefined}>
-        {message.role === 'progress' ? <Progress lines={message.content} working={(working || owed) && message.id === last && !state.preview} since={since} />
+        {message.role === 'progress' ? <Progress lines={message.content} working={working && message.id === last && !state.preview} since={since} />
           : message.role === 'activity' ? <ActivityReport report={message.content} />
           : message.role === 'history' ? <Text style={{color: color.secondary, fontSize: 12}}>{message.notice}</Text>
           : message.role === 'navigation' ? <WorkNavigation api={api} conversation={conversation} messageId={message.id} navigation={message.content} onInstance={onInstance} />
