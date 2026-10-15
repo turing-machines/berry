@@ -1,6 +1,5 @@
-import {utf8Length} from '../../utils/utf8.ts'
 import { History } from '../history/history.ts'
-import { encode, immutable, type Json } from '../memory/value.ts'
+import { immutable, type Json } from '../memory/value.ts'
 import {readOutcome} from './call.ts'
 import type {PortRecord} from '../ports/port.ts'
 import { Execution, executionStatus, type ExecutionView } from './execution.ts'
@@ -108,35 +107,41 @@ export class Executions {
       start = starts[Math.max(0, index - (around === undefined ? 23 : 12))] ?? 0
       end = around === undefined ? before : starts[Math.min(starts.length, index + 13)] ?? total
     }
-    const loaded = new Map<number, Json>()
+    // Canonical sizes come from the History index: finding the window and the
+    // page reads nothing, then only the page's values are read concurrently.
+    const size = (position: number) => this.#history.size(items[position]!.record.content)
     if (after === undefined && end > start) {
       // A single turn may stream many records. Bound the whole visible window,
       // not just each HTTP page; an indivisible original record stays intact.
       const minimum = start, maximum = end, anchor = Math.min(end - 1, around ?? end - 1)
-      let left = anchor, right = anchor + 1, budget = 0
-      const take = async (position: number, maximumBytes: number) => {
-        const content = await this.#history.value(items[position]!.record.content)
-        const size = utf8Length(encode(content))
-        if (loaded.size && budget + size > maximumBytes) return false
-        loaded.set(position, content); budget += size; return true
+      let left = anchor, right = anchor + 1, count = 1, budget = size(anchor)
+      const take = (position: number, maximumBytes: number) => {
+        const bytes = size(position)
+        if (budget + bytes > maximumBytes) return false
+        budget += bytes; count++; return true
       }
-      await take(anchor, 4_194_304)
-      while (left > minimum && loaded.size < (around === undefined ? 512 : 256)
-        && await take(left - 1, around === undefined ? 4_194_304 : 2_097_152)) left--
-      while (right < maximum && loaded.size < 512 && await take(right, 4_194_304)) right++
+      while (left > minimum && count < (around === undefined ? 512 : 256) && take(left - 1, around === undefined ? 4_194_304 : 2_097_152)) left--
+      while (right < maximum && count < 512 && take(right, 4_194_304)) right++
       start = left; end = right
     }
     const partial = start > 0 && items[start]?.record.direction !== 'input' && items[start]?.executionId === items[start - 1]?.executionId
-    const records = []
+    const selected: number[] = []
     let cursor = start, bytes = 0
-    while (cursor < end && records.length < limit) {
-      const item = items[cursor]!, content = loaded.get(cursor) ?? await this.#history.value(item.record.content)
-      const size = utf8Length(encode(content))
+    while (cursor < end && selected.length < limit) {
+      const bytesAt = size(cursor)
       // One original record is indivisible and retains its admitted allowance.
-      if (records.length && bytes + size > 1_048_576) break
-      records.push({...item.record, content, at: item.at, executionId: item.executionId, position: cursor})
-      bytes += size; cursor++
+      if (selected.length && bytes + bytesAt > 1_048_576) break
+      selected.push(cursor); bytes += bytesAt; cursor++
     }
+    const contents: Json[] = new Array(selected.length)
+    let next = 0
+    await Promise.all(Array.from({length: Math.min(16, selected.length)}, async () => {
+      while (next < selected.length) {const index = next++; contents[index] = await this.#history.value(items[selected[index]!]!.record.content)}
+    }))
+    const records = selected.map((position, index) => {
+      const item = items[position]!
+      return {...item.record, content: contents[index]!, at: item.at, executionId: item.executionId, position}
+    })
     return immutable({start, end, total, partial, records, cursor, more: cursor < end})
   }
   all(): readonly ExecutionView[] { return this.#ids.map(id => this.view(id)) }
