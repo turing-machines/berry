@@ -24,23 +24,27 @@ import {Reviews} from './reviews.ts'
 
 // Fractions of the screen, so an area does not depend on the displayed size.
 export type Region = Readonly<{x: number; y: number; width: number; height: number}>
+// An agent's reply says how it left the item: fixed in the product, or
+// blocked on what only the person can change.
+export type Resolution = 'fixed' | 'blocked'
 export type CommentEntry = Readonly<{
   id: string; at: string; author: 'user' | 'agent'
   ref?: string
   scenario?: string; step?: string; run?: string; trial?: string
   text?: string; origin?: 'model'; regions?: readonly Region[]
-  status?: 'open' | 'resolved' | 'rejected'
+  status?: 'open' | 'resolved' | 'rejected'; resolution?: Resolution
 }>
+export type Reply = Readonly<{at: string; author: 'user' | 'agent'; text: string; resolution?: Resolution}>
 export type Comment = Readonly<{
   id: string; at: string; author: 'user' | 'agent'; scenario: string; step: string; run?: string; trial?: string
   text: string; origin?: 'model'; regions?: readonly Region[]; status: 'open' | 'resolved' | 'rejected'
-  replies: readonly Readonly<{at: string; author: 'user' | 'agent'; text: string}>[]
+  replies: readonly Reply[]
 }>
 
 // A comment is an entry without `ref`; later entries with `ref` add a reply,
 // a status change or both.
 export function foldComments(entries: readonly CommentEntry[]): Comment[] {
-  const comments = new Map<string, Comment & {replies: {at: string; author: 'user' | 'agent'; text: string}[]}>()
+  const comments = new Map<string, Comment & {replies: Reply[]}>()
   for (const entry of entries) {
     if (!entry.ref) {
       comments.set(entry.id, {id: entry.id, at: entry.at, author: entry.author, scenario: entry.scenario!, step: entry.step!,
@@ -50,7 +54,7 @@ export function foldComments(entries: readonly CommentEntry[]): Comment[] {
     }
     const comment = comments.get(entry.ref)
     if (!comment) continue
-    if (entry.text) comment.replies.push({at: entry.at, author: entry.author, text: entry.text})
+    if (entry.text) comment.replies.push({at: entry.at, author: entry.author, text: entry.text, ...(entry.resolution ? {resolution: entry.resolution} : {})})
     if (entry.status) comments.set(comment.id, {...comment, status: entry.status})
   }
   return [...comments.values()]
@@ -233,6 +237,11 @@ export class Dashboard {
       if (status !== undefined && !['open', 'resolved', 'rejected'].includes(status as string)) throw new Error('Invalid comment status')
       if (value.origin !== undefined && value.origin !== 'model') throw new Error('Invalid comment origin')
       const ref = text('ref', 64), scenario = text('scenario', 300), step = text('step', 300), body = text('text', 10000)
+      const settled = value.resolution
+      if (settled !== undefined && (!['fixed', 'blocked'].includes(settled as string) || !ref || value.author !== 'agent' || !body))
+        throw new Error('Only an agent reply with text has a resolution: fixed or blocked')
+      if (ref && body && value.author === 'agent' && settled === undefined)
+        throw new Error('An agent reply says how it left the item: "resolution": "fixed" when the product is fixed, or "blocked" when only the person can change what remains')
       const comments = await this.comments()
       if (ref ? !comments.some(comment => comment.id === ref) || !body && !status : !scenario || !step || !body)
         throw new Error(ref ? 'A reply names an existing comment and carries text or a status' : 'A comment needs a scenario, a step and text')
@@ -248,6 +257,7 @@ export class Dashboard {
       const entry = {id: randomUUID(), at: new Date().toISOString(), author: value.author as 'user' | 'agent',
         ...(ref ? {ref} : {scenario, step, run: text('run', 128), trial: text('trial', 128)}),
         text: body, ...(value.origin ? {origin: 'model' as const} : {}), ...(status ? {status: status as CommentEntry['status']} : {}),
+        ...(settled ? {resolution: settled as Resolution} : {}),
         ...(regions ? {regions: (regions as Region[]).map(({x, y, width, height}) => ({x, y, width, height}))} : {})}
       if (image) {
         await mkdir(join(this.root, 'marks'), {recursive: true})
@@ -324,6 +334,7 @@ export async function serveDashboard(root: string, port: number, options: Readon
       }
       if (request.method === 'GET' && url.pathname === '/api/scenarios') return send(200, {build: await scenarios.build(), scenarios: await scenarios.list()})
       if (request.method === 'GET' && url.pathname === '/api/launch-log') return send(200, await scenarios.log(query('run')), 'text/plain; charset=utf-8')
+      if (request.method === 'GET' && url.pathname === '/api/launch') return send(200, await scenarios.state(query('run')))
       if (request.method === 'POST' && url.pathname === '/api/build') return send(200, await scenarios.rebuild())
       if (request.method === 'POST' && url.pathname === '/api/reviews') {
         const {run, trial} = (await body(request)) as {run?: unknown; trial?: unknown}
@@ -332,7 +343,9 @@ export async function serveDashboard(root: string, port: number, options: Readon
       }
       if (request.method === 'POST' && url.pathname === '/api/scenarios') {
         if (!request.headers['content-type']?.startsWith('application/json')) return send(415, {error: 'Send JSON'})
-        return send(200, await scenarios.run((await body(request) as {scenario?: unknown}).scenario))
+        // `checkout` is a review session's worktree; the main checkout otherwise.
+        const value = await body(request) as {scenario?: unknown; checkout?: unknown}
+        return send(200, await scenarios.run(value.scenario, value.checkout ?? undefined))
       }
       // `{action: 'stop', run}` stops a running run; `{action: 'delete', runs}` deletes finished runs.
       if (request.method === 'POST' && url.pathname === '/api/runs') {

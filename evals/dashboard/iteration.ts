@@ -8,10 +8,10 @@ import {EvidenceReader, writeJson} from '../evidence.ts'
 import {platformErrors, readSections, readSteps, sectionComment, type RecordedStep} from '../steps.ts'
 import {alive, identity, type ProcessIdentity} from '../nightly/process.ts'
 import {environment, signalTree, startProcess, type Start} from './processes.ts'
-import type {Dashboard, Trial} from './server.ts'
+import type {Comment, Dashboard, Resolution, Trial} from './server.ts'
 import {consumerAudience, designStandard} from '../audience.ts'
 import type {Reviews} from './reviews.ts'
-import type {Scenarios} from './scenarios.ts'
+import {reviewCheckout, type Scenarios} from './scenarios.ts'
 import {inProgress} from '../runner.ts'
 
 // Reviewed trials are handed to Claude Code, one scenario at a time per
@@ -26,9 +26,12 @@ import {inProgress} from '../runner.ts'
 // accepted go into a report; automatic mode, where no reviewer decides, hands
 // off the undecided ones as hypotheses. A finished session's work is checked
 // against the report's definition of done once its rerun ends: whatever remains
-// goes back to the same session, at most twice in a row, then to the reviewer. The session brings its worktree up to
-// date with main, fixes, rebuilds, runs the journey again into the same runs
-// directory, replies to each comment and fast-forwards main with its commit.
+// goes back to the same session, at most twice in a row, then to the reviewer;
+// an item the session is blocked on waits for the reviewer. The session brings its worktree up to
+// date with main, fixes, rebuilds, has the page run the journey again from its
+// worktree into the same runs directory (the page owns that run, so it goes on
+// when the session is paused or stopped), replies to each comment and
+// fast-forwards main with its commit.
 // A reviewer can pause, resume or stop a handoff; automatic mode hands off each
 // newly finished run, for a set number of runs. Handoffs are appended to
 // `<root>/handoffs.jsonl`; settings live in `<root>/settings.json`.
@@ -39,8 +42,9 @@ export type Handoff = Readonly<{
   status: 'assessing' | 'queued' | 'working' | 'paused' | 'done' | 'failed' | 'stopped' | 'empty'
   assessing?: readonly ProcessIdentity[]; process?: ProcessIdentity; session?: string; worktree?: string
   report?: string; message?: string; note?: string; summary?: string; costUSD?: number
-  // A finished session's work is checked once its rerun ends; `open` lists what remains.
-  checked?: boolean; open?: readonly string[]; round?: number
+  // A finished session's work is checked once its rerun ends: `open` lists what
+  // remains for the session, `blocked` what waits for the reviewer's decision.
+  checked?: boolean; open?: readonly string[]; blocked?: readonly string[]; round?: number
 }>
 export type Settings = Readonly<{auto: boolean; remaining: number; limit: number; since: string; sessions: Readonly<Record<string, string>>}>
 type Collaborators = Readonly<{
@@ -59,13 +63,13 @@ const openSessions = async () => {
 }
 export const scenarioName = (path: string) => path.split('/').pop()!.replace(/\.ts$/, '')
 // A session runs with the process guard (evals/dashboard/guard.ts) as a Claude Code hook.
-export const guarded = (repository: string) => JSON.stringify({hooks: {PreToolUse: [{matcher: 'Bash', hooks: [{type: 'command',
-  command: `"${process.execPath}" "${join(repository, 'evals/dashboard/guard.ts')}"`}]}]}})
+export const guarded = (repository: string, page: string) => JSON.stringify({hooks: {PreToolUse: [{matcher: 'Bash', hooks: [{type: 'command',
+  command: `"${process.execPath}" "${join(repository, 'evals/dashboard/guard.ts')}" "${page}"`}]}]}})
 const branch = (scenario: string) => `review/${scenarioName(scenario)}`
 // A scenario's worktree sits beside the main checkout and, like the other
 // worktrees, shares its installed dependencies.
 const worktreeOf = (repository: string) => async (scenario: string) => {
-  const path = join(dirname(repository), `berry-review-${scenarioName(scenario)}`)
+  const path = reviewCheckout(repository, scenario)
   if (existsSync(path)) return path
   const git = (...args: string[]) => promisify(execFile)('git', ['-C', repository, ...args], {timeout: 120000})
   const exists = await git('rev-parse', '--verify', '--quiet', `refs/heads/${branch(scenario)}`).then(() => true, () => false)
@@ -80,6 +84,14 @@ const logFile = /(?:^|\/)logs\/[^/]+\.jsonl(?:\.\d+)?$/
 type Platform = Readonly<{outcome: string | undefined; steps: readonly RecordedStep[]; outside: ReadonlyMap<string, number>; logged: ReadonlyMap<string, number>; warnings: ReadonlyMap<string, number>}>
 const erred = (platform: Platform) => !!platform.outcome || platform.steps.length > 0 || platform.outside.size > 0 || platform.logged.size > 0
 const defaults: Settings = {auto: false, remaining: 0, limit: 3, since: '', sessions: {}}
+// The latest reply decides how a comment stands: the agent's resolution, or
+// nothing while the agent owes an answer, also when the reviewer answered after it.
+const resolution = (comment: Comment): Resolution | undefined => {
+  const last = comment.replies.at(-1)
+  return last?.author === 'agent' ? last.resolution : undefined
+}
+// The reviewer's answer that follows an agent's reply.
+const answered = (comment: Comment) => comment.replies.at(-1)?.author === 'user' && comment.replies.some(reply => reply.author === 'agent')
 
 export class Iterations {
   readonly #dashboard: Dashboard
@@ -132,7 +144,7 @@ export class Iterations {
     const settings = await this.settings(), scenarios = new Set([...Object.keys(settings.sessions), ...(await this.handoffs()).filter(item => item.worktree).map(item => item.scenario)])
     const git = (...args: string[]) => promisify(execFile)('git', ['-C', this.#repository, ...args], {timeout: 30000}).then(({stdout}) => stdout.trim(), () => undefined)
     return Promise.all([...scenarios].map(async scenario => {
-      const worktree = join(dirname(this.#repository), `berry-review-${scenarioName(scenario)}`), exists = existsSync(worktree)
+      const worktree = reviewCheckout(this.#repository, scenario), exists = existsSync(worktree)
       return {scenario, branch: branch(scenario), session: settings.sessions[scenario] ?? null, worktree: exists ? worktree : null,
         unmerged: exists ? Number(await git('rev-list', '--count', `main..${branch(scenario)}`) ?? 0) : 0}
     }))
@@ -178,11 +190,20 @@ export class Iterations {
     const handoff: Handoff = {id: randomUUID(), at: new Date().toISOString(), mode: 'message', scenario: previous.scenario, trials: previous.trials,
       status: 'queued', session: previous.session, worktree: previous.worktree ?? this.#repository, message: text.trim()}
     const report = join(this.#directory(handoff), 'message.md')
+    // The reviewer's answers to the session's replies go with the message.
+    const answers = (await this.#dashboard.comments()).filter(comment => comment.status === 'open' && answered(comment)
+      && handoff.trials.some(item => item.run === comment.run && item.trial === comment.trial))
     await mkdir(this.#directory(handoff), {recursive: true})
     await writeFile(report, ['# Message from the reviewer', '',
       `About your handoff of ${handoff.trials.map(trial => `${scenarioName(trial.scenario)} (${trial.run})`).join(', ')}.`,
       ...(previous.report ? [`Its report, with the goal and the rules for checks, rebuild, rerun, replies and merging, is ${previous.report}; they still apply.`] : []), '',
-      '## Message', '', handoff.message!, ''].join('\n'))
+      '## Message', '', handoff.message!, '',
+      ...(answers.length ? ['## The reviewer answered your replies', '', 'Act on each answer and reply again with its resolution.', '',
+        ...answers.map(comment => {
+          const agent = comment.replies.findLast(reply => reply.author === 'agent')!
+          return [`- Comment \`${comment.id}\` on step "${comment.step}": ${comment.text}`, `  - Your reply (${agent.resolution ?? 'no resolution'}): ${agent.text}`,
+            `  - The reviewer: ${comment.replies.at(-1)!.text}`].join('\n')
+        }), ''] : [])].join('\n'))
     const queued = {...handoff, report}
     await this.#record(queued)
     return queued
@@ -209,8 +230,9 @@ export class Iterations {
   }
   #directory(handoff: Pick<Handoff, 'id'>) {return join(this.#dashboard.root, 'handoffs', handoff.id)}
   // A session's work is done when its rerun reaches every goal, passes every
-  // section without a platform error, and every requirement has its reply.
-  // What remains goes back to the session, at most twice in a row.
+  // section without a platform error, and the session's latest reply on every
+  // requirement says it is fixed. What remains goes back to the session, at
+  // most twice in a row; a requirement it is blocked on waits for the reviewer.
   async #check(handoff: Handoff) {
     const reruns: Trial[] = []
     for (const run of await this.#dashboard.runs()) for (const trial of await this.#dashboard.trials(run))
@@ -233,11 +255,16 @@ export class Iterations {
       if (platform.outside.size) open.push(`${sum(platform.outside)} platform errors outside the steps ${where}, such as ${clip([...platform.outside.keys()][0]!)}`)
       if (platform.logged.size) open.push(`${sum(platform.logged)} error records in the platform logs ${where}, such as ${clip([...platform.logged.keys()][0]!)}`)
     }
+    const blocked: string[] = []
     for (const comment of (await this.#dashboard.comments()).filter(comment => comment.status === 'open'
       && handoff.trials.some(item => item.run === comment.run && item.trial === comment.trial)
-      && (handoff.mode === 'auto' || comment.origin !== 'model' || comment.author === 'user') && !comment.replies.some(reply => reply.author === 'agent')))
-      open.push(`Comment ${comment.id} on step "${comment.step}" has no reply: ${clip(comment.text, 200)}`)
-    await this.#record({id: handoff.id, checked: true, open})
+      && (handoff.mode === 'auto' || comment.origin !== 'model' || comment.author === 'user'))) {
+      const settled = resolution(comment), about = `Comment ${comment.id} on step "${comment.step}"`, last = comment.replies.at(-1)
+      if (settled === 'blocked') blocked.push(`${about}: ${clip(comment.text, 200)} — blocked: ${clip(last!.text, 400)}`)
+      else if (!settled) open.push(answered(comment) ? `${about}: the reviewer answered your reply: ${clip(last!.text, 400)}`
+        : `${about} has no reply saying it is fixed or blocked: ${clip(comment.text, 200)}`)
+    }
+    await this.#record({id: handoff.id, checked: true, open, blocked})
     const round = handoff.round ?? 0
     if (!open.length || round >= 2 || !handoff.session) return
     const report = (await this.handoffs()).filter(item => item.session === handoff.session && item.mode !== 'message' && item.report).at(-1)?.report
@@ -247,7 +274,7 @@ export class Iterations {
     await mkdir(this.#directory(next), {recursive: true})
     await writeFile(path, ['# Not done yet', '',
       `The review page checked your work against the definition of done${report ? ` in ${report}` : ''}. These remain:`, '', ...open.map(item => `- ${item}`), '',
-      'Fix each one, run the journey again and reply to every comment; the work is done only when a rerun is clean. Only an item this checkout cannot change may remain, under Blocked in your summary with its evidence and the remaining step.', ''].join('\n'))
+      'Fix each one, run the journey again and reply to every comment with its resolution; the work is done only when a rerun is clean and every comment is fixed. Only an item this checkout cannot change may remain: reply on it with the resolution "blocked" and name it under Blocked in your summary with its evidence and the remaining step.', ''].join('\n'))
     await this.#record({...next, report: path})
   }
   // Every platform error of a trial: its outcome when it did not pass, the
@@ -330,7 +357,7 @@ export class Iterations {
           : `  - The reviewer marked ${regions.length === 1 ? 'one area' : `${regions.length} areas`} on the screen of run ${comment.run ?? 'unknown'}; no marked screen was saved.`,
           `  - Boxes as fractions of that screen (left, top, width, height): ${regions
             .map((region, index) => `${index + 1}) ${percent(region.x)}, ${percent(region.y)}, ${percent(region.width)}, ${percent(region.height)}`).join('; ')}`] : []),
-        ...comment.replies.map(reply => `  - Reply (${reply.author === 'user' ? 'reviewer' : 'agent'}): ${reply.text}`)].join('\n')
+        ...comment.replies.map(reply => `  - Reply (${reply.author === 'user' ? 'reviewer' : `agent${reply.resolution ? `, ${reply.resolution}` : ''}`}): ${reply.text}`)].join('\n')
     }
     // Requirements first, then hypotheses.
     const listed = (comments: readonly (typeof open)[number][]) => {
@@ -338,10 +365,11 @@ export class Iterations {
       return [...(reviewer.length ? ['Reviewer:', ...reviewer.map(item)] : []), ...(reviewer.length && model.length ? [''] : []),
         ...(model.length ? ['Model findings (hypotheses):', ...model.map(item)] : [])]
     }
-    // One rerun per suite runs all of its selected journeys with one desktop preparation.
-    const {commands, unlisted} = await this.#scenarios.reruns(handoff.trials.map(item => item.scenario),
-      `${this.#dashboard.root}/$(date +%Y%m%d-%H%M)-${scenarioName(handoff.scenario)}`)
-    const reruns = commands.map(command => `   \`${command}\``)
+    // The review page runs the journey, so the run goes on when the session is paused or stopped.
+    const rerun = await this.#scenarios.listed(handoff.scenario)
+      ? [`4. Run the journey again through the review page, which owns the run: it goes on when this session is paused or stopped, and the session guard refuses journey runs started here. The page runs it from this worktree, with its harness and the desktop you built here, at the trace log level: \`curl -s -X POST ${this.#url}api/scenarios -H 'content-type: application/json' -d "{\\"scenario\\": \\"${handoff.scenario}\\", \\"checkout\\": \\"$PWD\\"}"\` answers with the run's id; the run writes ${this.#dashboard.root}/<run>.`,
+        `   Wait for its end: \`until curl -s '${this.#url}api/launch?run=<run>' | grep -qE '"state":"(finished|failed)"'; do sleep 30; done\`. A run that failed to start leaves its output at ${this.#url}api/launch-log?run=<run>. To check another journey, run it the same way with its scenario.`]
+      : [`4. The review page cannot run ${handoff.scenario}: neither a suite nor its live journeys list it. Say that this journey could not be run again.`]
     const blocks: string[] = []
     for (const {selected, trial, reader, steps, platform, failed} of trials) {
       const {description} = reader.index.entries.some(entry => entry.name === 'scenario') ? await reader.json<{description: string}>('scenario') : {description: ''}
@@ -429,18 +457,17 @@ export class Iterations {
       '## Definition of done', '',
       'Your work is done only when all of these hold. Until then, keep fixing; a summary that explains a remaining problem does not end the work.', '',
       '- The rerun of every journey below reaches every goal and passes every section, with no platform error at all.',
-      '- Every reviewer comment and accepted suggestion is fixed in the product and has your reply saying what changed.',
+      '- Every reviewer comment and accepted suggestion is fixed in the product, and your latest reply on it has the resolution "fixed" and says what changed.',
       '- Main has your commit, and the affected checks and the desktop build pass.', '',
       'There is no "not a defect": an error the browser, a provider or the network causes is still one a person meets in this product, so change the product until the run is clean (for example, deliver media in a form the browser streams without cancelling, or let a call survive a provider failure). Improve the system, not only this run: fix the cause where it lives, in the mechanism, rule or component that let it happen, so the same class of problem cannot recur, and add a test that would have caught it.', '',
-      'Only what this checkout cannot change may remain: a missing external account, credential or payment, or a decision only the person can make. Name each one under Blocked in your summary, with its evidence and the exact step that remains. When you finish, the review page checks your rerun and the replies against this list and sends you whatever remains.', '',
+      'Only what this checkout cannot change may remain: a missing external account, credential or payment, or a decision only the person can make. Reply on each such item with the resolution "blocked", saying what the person must provide or decide, and name it under Blocked in your summary with its evidence and the exact step that remains. Work that needs more code, a new mechanism or more time is not blocked: do it. When you finish, the review page checks your rerun and your replies against this list: what remains goes back to you, and blocked items wait for the reviewer\'s decision.', '',
       '## What to do', '',
       `This checkout is the worktree of ${scenarioName(handoff.scenario)} on branch \`${branch(handoff.scenario)}\`. Work only here; the main checkout at ${this.#repository} is touched only by the final merge.`, '',
       '1. Bring the worktree up to date: commit anything an earlier handoff left uncommitted, then `git rebase main`, resolving conflicts so both sides keep their intent.',
       `2. ${handoff.note ? 'Follow the reviewer\'s note above. ' : ''}First study each run as a whole: the goals it did not reach and why, its failed sections, every platform error, its trajectory and its platform logs; find the root cause before changing anything. Then read every item below and look at its screen. For a comment with marked areas, look at its marked screen: the red boxes show exactly what it is about. Fix the product following AGENTS.md and the governing subsystem documents.`,
       '3. Run the affected tests, then rebuild the desktop distribution: `npm run desktop:build -- win32 x64`. Stop only processes you started yourself: the desktops of other runs and sessions use the same evaluation directories and runtime artifacts, so a matching path or name does not make a process yours.',
-      '4. Run the journeys again so the reviewer sees the new screens:', ...reruns,
-      ...unlisted.map(scenario => `   Neither a suite nor the live journeys of the review page list ${scenario}; say that this journey could not be run again.`),
-      `5. Reply to every item with what changed; an item this checkout cannot change gets a reply saying why and goes under Blocked: \`curl -s -X POST ${this.#url}api/comments -H 'content-type: application/json' -d '{"ref": "<comment id>", "author": "agent", "text": "<reply>"}'\`. Do not resolve items; the reviewer resolves them on the new runs.`,
+      ...rerun,
+      `5. Reply to every item with its resolution: "fixed" with what changed and the evidence, or "blocked" only for what this checkout cannot change, with what the person must provide or decide: \`curl -s -X POST ${this.#url}api/comments -H 'content-type: application/json' -d '{"ref": "<comment id>", "author": "agent", "resolution": "fixed", "text": "<reply>"}'\`. A reply without a resolution is refused. Your latest reply counts: when the reviewer answers after it, act on the answer and reply again. Do not resolve items; the reviewer resolves them on the new runs.`,
       `6. When the checks, the build and the rerun pass, commit on this branch with a sentence-case message and no co-author line, run \`git rebase main\` again (rerun the affected checks if main changed), and fast-forward main: \`git -C ${this.#repository} merge --ff-only ${branch(handoff.scenario)}\`. If git refuses, for example because the main checkout has uncommitted changes in the same files, do not force anything: say that the branch waits to be merged.`,
       '7. End with a summary in three parts: Fixed (each item, what changed and the evidence), Blocked (only items this checkout cannot change, with their evidence and the remaining step), and the rerun that shows the result and whether main has it.',
       ...(notes.length ? ['', ...notes] : []), '', ...blocks, ''].join('\n'))
@@ -460,7 +487,7 @@ export class Iterations {
         const worktree = handoff.worktree ?? await this.#with.worktree(scenario)
         const process = await this.#with.identify(this.#with.start('claude', ['-p', '--permission-mode', 'auto',
           ...(known ? ['--resume', session] : ['--session-id', session, '-n', `Berry UX · ${scenarioName(scenario)}`]),
-          '--settings', guarded(this.#repository), '--output-format', 'stream-json', '--verbose', handoff.mode === 'message'
+          '--settings', guarded(this.#repository, this.#url), '--output-format', 'stream-json', '--verbose', handoff.mode === 'message'
             ? handoff.round ? `Your last work is not done yet; what remains is in ${handoff.report}. Read it and act on it.`
               : `The reviewer sent you a message about your last handoff; it is in ${handoff.report}. Read it and act on it.`
             : `Take the UX review in ${handoff.report} into work. It lists the problems found on each step and what to do.`],

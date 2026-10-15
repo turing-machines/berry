@@ -328,7 +328,6 @@ function trialView(data) {
   const totalMs = data.steps.reduce((sum, step) => sum + step.durationMs, 0)
   const errors = data.steps.reduce((sum, step) => sum + step.errors.length, 0)
   const unplaced = data.findings.filter(finding => !finding.step)
-  const across = data.findings.filter(finding => finding.step && finding.also.length && !decided(finding, finding.step, comments))
   const undecided = data.findings.filter(finding => finding.step && !decided(finding, finding.step, comments)).length
   return [
     el('h2', {}, scenarioName(scenario)),
@@ -353,9 +352,6 @@ function trialView(data) {
         Object.keys(grade.metrics).length ? el('div', {class: 'meta'}, Object.entries(grade.metrics).map(([key, value]) => `${key} ${value}`).join(' · ')) : null))))) : null,
     reviewView(data),
     trialSendView(data, comments),
-    // A problem across several steps, such as a long wait, belongs to none of their screens alone.
-    across.length ? el('div', {class: 'panel'}, el('h4', {}, 'Model suggestions across several steps · not accepted'),
-      el('ul', {class: 'list'}, across.map(finding => [el('div', {class: 'meta'}, `Steps ${finding.steps.join(', ')}`), suggestionView(data, finding)]))) : null,
     unplaced.length ? el('div', {class: 'panel'}, el('h4', {}, 'Findings without a step'),
       el('ul', {class: 'list'}, unplaced.map(finding => el('li', {class: 'item'}, finding.summary, el('div', {class: 'meta'}, finding.grader))))) : null,
     data.steps.length || data.sections.length || data.current ? journeyView(data, comments)
@@ -399,10 +395,14 @@ function workView() {
         control(item, 'stop', 'Cancel'))),
       // The finished work checked against the report's definition of done.
       last?.checked === false ? el('div', {class: 'meta warn'}, 'Checking the result against the report once its rerun ends…')
-        : last?.open?.length ? el('div', {class: 'item bad'}, el('strong', {}, `Not done: ${last.open.length} item${last.open.length === 1 ? '' : 's'} remain`),
-          queued.length || current ? ' · sent back to the session' : (last.round ?? 0) >= 2 ? ' · needs you after two automatic rounds' : null,
-          el('ul', {class: 'list'}, last.open.map(item => el('li', {class: 'meta'}, item))))
-        : last?.checked ? el('div', {class: 'meta ok'}, 'Done: the rerun is clean and every item has its reply.') : null,
+        : last?.checked ? [
+          last.open?.length ? el('div', {class: 'item bad'}, el('strong', {}, `Not done: ${last.open.length} item${last.open.length === 1 ? '' : 's'} remain`),
+            queued.length || current ? ' · sent back to the session' : (last.round ?? 0) >= 2 ? ' · needs you after two automatic rounds' : null,
+            el('ul', {class: 'list'}, last.open.map(item => el('li', {class: 'meta'}, item)))) : null,
+          last.blocked?.length ? el('div', {class: 'item'}, el('strong', {class: 'warn'}, `Waits for your decision: ${last.blocked.length} item${last.blocked.length === 1 ? '' : 's'}`),
+            el('div', {class: 'meta'}, 'The session says only you can change these. Resolve a comment, or answer it and send the session a message: your answers go with it.'),
+            el('ul', {class: 'list'}, last.blocked.map(item => el('li', {class: 'meta'}, item)))) : null,
+          last.open?.length || last.blocked?.length ? null : el('div', {class: 'meta ok'}, 'Done: the rerun is clean and every item is fixed.')] : null,
       last ? el('details', {}, el('summary', {}, `Last: ${last.status} · ${when(last.at)}${last.costUSD !== undefined ? ` · $${last.costUSD.toFixed(2)}` : ''}`),
         last.summary ? el('div', {class: 'reply'}, markdown(last.summary)) : null,
         last.report ? el('div', {class: 'meta'}, el('a', {href: `/api/report?id=${encodeURIComponent(last.id)}`, target: '_blank'}, 'Report')) : null) : null,
@@ -466,15 +466,17 @@ const suggested = comment => comment.origin === 'model' && comment.author !== 'u
 // A decision is the reviewer's comment on the suggestion; removing it undoes the decision.
 const undecide = comment => (!comment.replies.length || confirm('Undo this decision? The replies to it are removed with it.'))
   && remove(`/api/comments?id=${encodeURIComponent(comment.id)}`)
-const decided = (finding, step, comments) => comments.some(comment => comment.origin === 'model' && comment.author === 'user'
-  && comment.step === step && comment.text.startsWith(finding.summary))
+const decides = (finding, comment) => comment.origin === 'model' && comment.author === 'user' && comment.step === finding.step && comment.text.startsWith(finding.summary)
+const decided = (finding, step, comments) => comments.some(comment => comment.step === step && decides(finding, comment))
+const seenOn = steps => steps.length > 1 ? el('div', {class: 'meta'}, `Seen on steps ${steps.join(', ')}`) : null
 
-// A suggestion and the reviewer's decision on it. One about several steps is
-// accepted with those steps named, so the session sees all of them.
+// A suggestion and the reviewer's decision on it. One seen on several steps is
+// shown on each of them; the decision is one comment on its first step, named
+// with all of them, so it applies to every one and the session sees them all.
 function suggestionView(data, finding) {
   const text = finding.steps.length > 1 ? `${finding.summary} Seen on steps ${finding.steps.join(', ')}.` : finding.summary
   const decide = status => post({scenario: data.scenario, step: finding.step, run: data.run, trial: data.trial, text, origin: 'model', status})
-  return el('li', {class: 'item'}, finding.summary,
+  return el('li', {class: 'item'}, finding.summary, seenOn(finding.steps),
     el('div', {class: 'actions'}, el('button', {class: 'primary', onclick: () => decide('open')}, 'Accept as a task'), el('button', {onclick: () => decide('rejected')}, 'Reject')))
 }
 
@@ -644,9 +646,13 @@ function stepView(data, step, comments) {
   const showPrevious = state.previous[step.name] && step.previous
   const image = showPrevious ? step.previous.screenshot : step.screenshot
   const shown = showPrevious ? {run: step.previous.run, trial: step.previous.trial} : {run: data.run, trial: data.trial}
-  const undecided = data.findings.filter(finding => finding.step === step.name && !finding.also.length && !decided(finding, step.name, comments))
-  const visible = comments.filter(comment => comment.status !== 'rejected' && !(suggested(comment) && !comment.replies.length))
-  const rejected = comments.filter(comment => comment.status === 'rejected' && comment.origin === 'model' && comment.author === 'user')
+  // Every suggestion seen on this step, and the decisions on those first seen on an earlier step.
+  const trial = state.comments.filter(comment => comment.run === data.run && comment.trial === data.trial)
+  const covering = data.findings.filter(finding => finding.steps.includes(step.index))
+  const undecided = covering.filter(finding => !decided(finding, finding.step, trial))
+  const shared = trial.filter(comment => comment.step !== step.name && covering.some(finding => decides(finding, comment)))
+  const visible = [...comments, ...shared].filter(comment => comment.status !== 'rejected' && !(suggested(comment) && !comment.replies.length))
+  const rejected = [...comments, ...shared].filter(comment => comment.status === 'rejected' && comment.origin === 'model' && comment.author === 'user')
   const numbers = new Map(visible.map((comment, index) => [comment.id, index + 1]))
   const pending = showPrevious ? [] : state.pending[step.name] ?? []
   const key = `new:${step.name}`
@@ -734,7 +740,8 @@ function commentView(comment, number) {
         onclick: () => undecide(comment)}, 'Undo accept') : null,
       el('button', {class: 'link', onclick: () => {if (confirm('Delete this comment with its replies and marked areas?')) remove(`/api/comments?id=${encodeURIComponent(comment.id)}`)}}, 'Delete'),
       state.replying === comment.id ? null : el('button', {class: 'link', onclick: open}, 'Reply')),
-    comment.replies.map(item => el('div', {class: 'reply'}, item.author === 'agent' ? markdown(item.text) : item.text, el('div', {class: 'meta'}, `${item.author} · ${when(item.at)}`))),
+    comment.replies.map(item => el('div', {class: 'reply'}, item.author === 'agent' ? markdown(item.text) : item.text, el('div', {class: 'meta'},
+      item.resolution ? el('span', {class: item.resolution === 'fixed' ? 'ok' : 'warn'}, item.resolution) : null, `${item.author} · ${when(item.at)}`))),
     // A reply field opens only on request, so it never stands in for a new comment.
     state.replying === comment.id ? el('div', {class: 'actions'},
       el('input', {type: 'text', 'data-key': key, placeholder: `Reply to this comment`, value: state.drafts[key] ?? '',

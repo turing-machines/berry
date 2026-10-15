@@ -4,7 +4,7 @@ import {request} from 'node:http'
 import {mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {randomUUID} from 'node:crypto'
-import {join} from 'node:path'
+import {basename, dirname, join} from 'node:path'
 import type OpenAI from 'openai'
 import {Evidence, EvidenceReader, replace} from '../evals/evidence.ts'
 import {Steps, readSections, readStarted, readSteps, sectionComment} from '../evals/steps.ts'
@@ -255,11 +255,14 @@ test('the review page shows finished and live steps with findings, the previous 
       const [comment] = JSON.parse((await call(dashboard.url + 'api/comments', {method: 'POST', type: json,
         body: {author: 'user', scenario, step: 'Open home', run: 'run-1', trial: '001', text: 'The welcome text is too long.'}})).body.toString())
       assert.equal(comment.status, 'open')
-      await call(dashboard.url + 'api/comments', {method: 'POST', type: json, body: {author: 'agent', ref: comment.id, text: 'Shortened in the next build.'}})
+      // An agent's reply says whether it fixed the item or is blocked; only an agent reply has a resolution.
+      for (const invalid of [{author: 'agent'}, {author: 'agent', resolution: 'explained'}, {author: 'user', resolution: 'fixed'}])
+        assert.equal((await call(dashboard.url + 'api/comments', {method: 'POST', type: json, body: {ref: comment.id, text: 'Shortened in the next build.', ...invalid}})).status, 400)
+      await call(dashboard.url + 'api/comments', {method: 'POST', type: json, body: {author: 'agent', ref: comment.id, resolution: 'fixed', text: 'Shortened in the next build.'}})
       await call(dashboard.url + 'api/comments', {method: 'POST', type: json, body: {author: 'user', ref: comment.id, status: 'resolved'}})
       const [folded] = JSON.parse((await call(dashboard.url + 'api/comments')).body.toString())
       assert.equal(folded.status, 'resolved')
-      assert.deepEqual(folded.replies.map((reply: {author: string; text: string}) => [reply.author, reply.text]), [['agent', 'Shortened in the next build.']])
+      assert.deepEqual(folded.replies, [{at: folded.replies[0].at, author: 'agent', text: 'Shortened in the next build.', resolution: 'fixed'}])
 
       // Marked areas keep the screen they were drawn on.
       const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2])
@@ -304,9 +307,17 @@ test('a review session stops only its own processes, never Windows desktops or p
   assert.match(refusal('kill 42', own) ?? '', /Process 42 is not one this session started/)
   assert.match(refusal('pgrep node | xargs kill', own) ?? '', /Name the process IDs/)
   assert.match(refusal('kill -- -41', own) ?? '', /Name the process IDs/, 'A process group is not one process')
-  for (const command of ['kill 41', 'kill -9 41', 'kill -s TERM 41', 'sleep 1 & kill $!', 'kill %1', 'kill -0 42', 'npm test; echo done', 'node -e "process.kill(1)"'])
+  // Journey runs belong to the review page, so they go on when the session stops.
+  for (const command of ['BERRY_LOG=trace npm run eval -- run evals/scenarios/consumer-website.ts --output x', 'npm run eval -- suite evals/suites/client.json',
+    'node --env-file-if-exists=.env scripts/eval.ts run evals/scenarios/client-ux.ts'])
+    assert.match(refusal(command, own) ?? '', /Journey runs belong to the review page/, command)
+  for (const command of ['kill 41', 'kill -9 41', 'kill -s TERM 41', 'sleep 1 & kill $!', 'kill %1', 'kill -0 42', 'npm test; echo done', 'node -e "process.kill(1)"',
+    'npm run eval -- status x', 'npm run eval -- assess x'])
     assert.equal(refusal(command, own), undefined, command)
-  assert.deepEqual(JSON.parse(guarded('/repo')).hooks.PreToolUse[0].hooks[0].command, `"${process.execPath}" "/repo/evals/dashboard/guard.ts"`)
+  assert.deepEqual(JSON.parse(guarded('/repo', 'http://localhost:4848/')).hooks.PreToolUse[0].hooks[0].command,
+    `"${process.execPath}" "/repo/evals/dashboard/guard.ts" "http://localhost:4848/"`)
+  assert.ok(refusal('npm run eval -- run evals/scenarios/x.ts', own, undefined, 'http://localhost:9/')!.includes(
+    `\`curl -s -X POST http://localhost:9/api/scenarios -H 'content-type: application/json' -d "{\\"scenario\\": \\"<scenario path>\\", \\"checkout\\": \\"$PWD\\"}"\``))
   // Process IDs read from a file are checked like written ones.
   const files: Record<string, string> = {'/tmp/own.pid': '41\n', '/tmp/other.pid': '42\n'}
   assert.equal(refusal('kill $(cat /tmp/own.pid)', own, path => files[path]), undefined)
@@ -407,7 +418,7 @@ test('each scenario works in its own worktree and session: scenarios in parallel
     await until(async () => await status(review!.id) === 'working')
     const first = sessionOf(review!), uxSession = (await settings()).sessions[ux]!
     assert.deepEqual([first.cwd, first.key], [join(worktrees, 'client-ux'), undefined])
-    assert.equal(first.args[first.args.indexOf('--settings') + 1], guarded(repository), 'Every session runs with the process guard')
+    assert.equal(first.args[first.args.indexOf('--settings') + 1], guarded(repository, dashboard.url), 'Every session runs with the process guard')
     assert.deepEqual(first.args.slice(0, 7), ['-p', '--permission-mode', 'auto', '--session-id', uxSession, '-n', 'Berry UX · client-ux'])
     const report = await readFile((await handoffs()).find(item => item.id === review!.id)!.report!, 'utf8')
     // The reviewer's note about the run comes first and takes precedence.
@@ -418,12 +429,14 @@ test('each scenario works in its own worktree and session: scenarios in parallel
     assert.match(report, /Reviewer:\n- Comment `[0-9a-f-]{36}` \(reviewer, written on run run-1\): The welcome text is too long\./)
     assert.match(report, new RegExp(`Marked screen: ${join(root, 'marks')}/[0-9a-f-]{36}\\.png is the screen of run run-1 with one red box numbered 1; the comment is about what is inside it\\.`))
     assert.match(report, /Boxes as fractions of that screen \(left, top, width, height\): 1\) 10%, 20%, 30%, 10%/)
-    assert.match(report, /worktree of client-ux on branch `review\/client-ux`[\s\S]*git rebase main[\s\S]*--output [^\s]+\/\$\(date \+%Y%m%d-%H%M\)-client-ux[\s\S]*merge --ff-only review\/client-ux/)
+    assert.match(report, /worktree of client-ux on branch `review\/client-ux`[\s\S]*git rebase main[\s\S]*Run the journey again through the review page[\s\S]*merge --ff-only review\/client-ux/)
     assert.deepEqual([...await readFile(report.match(/Screen after the step: (\S+)/)![1]!)], [...screen])
     // The run's platform logs are files the session may read; reruns log at the trace level.
     const log = report.match(/## Platform logs\n\nJSON lines of this run at log level trace[^\n]*\n\n- (\S+) \(42 bytes\)/)![1]!
     assert.equal(await readFile(log, 'utf8'), '{"level":"trace","message":"Opened home"}\n')
-    assert.match(report, /`BERRY_LOG=trace npm run eval -- suite evals\/suites\/client\.json --cases evals\/scenarios\/client-ux\.ts /)
+    assert.ok(report.includes(`\`curl -s -X POST ${dashboard.url}api/scenarios -H 'content-type: application/json' -d "{\\"scenario\\": \\"evals/scenarios/client-ux.ts\\", \\"checkout\\": \\"$PWD\\"}"\``))
+    assert.ok(report.includes(`\`until curl -s '${dashboard.url}api/launch?run=<run>' | grep -qE '"state":"(finished|failed)"'; do sleep 30; done\``))
+    assert.doesNotMatch(report, /npm run eval -- (?:run|suite)/)
     assert.match(report, /Stop only processes you started yourself/)
     await writeFile(first.output, JSON.stringify({type: 'assistant', message: {content: [{type: 'tool_use', name: 'Bash', input: {description: 'Rebuild the desktop'}}]}}) + '\n')
     assert.equal((await handoffs()).find(item => item.id === review!.id)!.activity, 'Bash: Rebuild the desktop')
@@ -469,7 +482,7 @@ test('each scenario works in its own worktree and session: scenarios in parallel
     assert.equal(await status(next!.id), 'queued', 'One scenario takes its handoffs in order')
     // Finished work with a clean rerun and a reply to every comment is done.
     const welcome = (JSON.parse((await call(dashboard.url + 'api/comments')).body.toString()) as {id: string; text: string}[]).find(item => item.text === 'The welcome text is too long.')!
-    await call(dashboard.url + 'api/comments', {method: 'POST', type: json, body: {ref: welcome.id, author: 'agent', text: 'Shortened it to one line.'}})
+    await call(dashboard.url + 'api/comments', {method: 'POST', type: json, body: {ref: welcome.id, author: 'agent', resolution: 'fixed', text: 'Shortened it to one line.'}})
     await trial('run-1-rerun', ux, new Date().toISOString(), [])
     await finish(first, 'Shortened the welcome text.')
     await until(async () => await status(review!.id) === 'done')
@@ -596,8 +609,9 @@ test('finished work is checked against the definition of done and what remains g
     start: (command, args, options) => {started.push({command, args, output: options.output, pid: ++pid}); running.add(pid); return pid},
     identify: async id => ({pid: id, boot: 'boot', start: String(id)}), alive: async process => running.has(process.pid),
     signal: async () => {}, sessions: async () => [], worktree: async () => repository}})
-  type Handoff = {id: string; mode: string; status: string; checked?: boolean; open?: string[]; round?: number; report?: string}
+  type Handoff = {id: string; mode: string; status: string; checked?: boolean; open?: string[]; blocked?: string[]; round?: number; report?: string}
   const handoffs = async () => JSON.parse((await call(dashboard.url + 'api/handoffs')).body.toString()) as Handoff[]
+  const comment = async (body: Record<string, unknown>) => JSON.parse((await call(dashboard.url + 'api/comments', {method: 'POST', type: json, body})).body.toString()) as {id: string; text: string}[]
   const until = async (done: () => Promise<boolean>) => {
     for (let i = 0; i < 500; i++) {if (await done()) return; await new Promise(resolve => setTimeout(resolve, 20))}
     assert.fail('The expected check did not arrive')
@@ -612,32 +626,56 @@ test('finished work is checked against the definition of done and what remains g
     await mkdir(join(repository, 'evals/suites'), {recursive: true})
     await writeFile(join(repository, 'evals/suites/client.json'), JSON.stringify({cases: [{scenario: ux}]}))
     await run('run-1', '2026-01-01T10:00:00.000Z', 'fail', true)
+    const at = {scenario: ux, step: 'Open home', run: 'run-1', trial: '001'}
+    await comment({author: 'user', ...at, text: 'The welcome text is too long.'})
+    const comments = await comment({author: 'user', ...at, text: 'Tell me when the site is ready.'})
+    const [welcome, notify] = [comments.find(item => item.text.startsWith('The welcome'))!, comments.find(item => item.text.startsWith('Tell me'))!]
     const [first] = JSON.parse((await call(dashboard.url + 'api/handoffs', {method: 'POST', type: json, body: {trials: [{run: 'run-1', trial: '001'}]}})).body.toString()) as Handoff[]
     await until(async () => (await handoffs()).find(item => item.id === first!.id)!.status === 'working')
     const report = await readFile((await handoffs()).find(item => item.id === first!.id)!.report!, 'utf8')
     assert.match(report, /## Definition of done\n\nYour work is done only when all of these hold\.[\s\S]*There is no "not a defect"[\s\S]*Improve the system, not only this run/)
+    assert.match(report, /Work that needs more code, a new mechanism or more time is not blocked: do it\./)
+    assert.match(report, /"author": "agent", "resolution": "fixed", "text": "<reply>"/)
     assert.doesNotMatch(report, /say so with the evidence/)
-    // A rerun that still shows the error is not done: the same session gets what remains.
+    // A rerun that still shows the error is not done, nor is a comment without
+    // a resolution: the same session gets what remains.
     await finish('run-2', true)
     await until(async () => (await handoffs()).some(item => item.mode === 'message' && item.round === 1))
     const checked = (await handoffs()).find(item => item.id === first!.id)!
     assert.equal(checked.checked, true)
     assert.ok(checked.open!.some(item => /^The rerun run-2 did not pass: fail/.test(item)))
     assert.ok(checked.open!.some(item => /^Step 1\. Open home raised 1 platform error in the rerun run-2, such as .*hero\.mp4/.test(item)))
+    assert.ok(checked.open!.includes(`Comment ${welcome.id} on step "Open home" has no reply saying it is fixed or blocked: The welcome text is too long.`))
+    assert.deepEqual(checked.blocked, [])
     const second = (await handoffs()).find(item => item.round === 1)!
     assert.match(await readFile(second.report!, 'utf8'), /^# Not done yet\n\nThe review page checked your work against the definition of done in \S+report\.md\. These remain:\n\n- The rerun run-2 did not pass/)
     await until(async () => (await handoffs()).find(item => item.id === second.id)!.status === 'working')
     assert.match(session().args.at(-1)!, /Your last work is not done yet; what remains is in \S+message\.md/)
+    // A fixed comment is closed; a blocked one waits for the reviewer instead of going back.
+    await comment({author: 'agent', ref: welcome.id, resolution: 'fixed', text: 'Shortened it to one line.'})
+    await comment({author: 'agent', ref: notify.id, resolution: 'blocked', text: 'A notification would also pop up from background evaluation runs; decide how to tell them apart.'})
     // A second round, then the reviewer decides.
     await finish('run-3', true)
     await until(async () => (await handoffs()).some(item => item.round === 2))
     const third = (await handoffs()).find(item => item.round === 2)!
+    const secondChecked = (await handoffs()).find(item => item.id === second.id)!
+    assert.ok(!secondChecked.open!.some(item => item.startsWith('Comment ')))
+    assert.deepEqual(secondChecked.blocked, [`Comment ${notify.id} on step "Open home": Tell me when the site is ready. — blocked: A notification would also pop up from background evaluation runs; decide how to tell them apart.`])
     await until(async () => (await handoffs()).find(item => item.id === third.id)!.status === 'working')
     await finish('run-4', true)
     await until(async () => (await handoffs()).find(item => item.id === third.id)!.checked === true)
     await new Promise(resolve => setTimeout(resolve, 100))
     assert.ok(!(await handoffs()).some(item => (item.round ?? 0) > 2), 'At most two automatic rounds')
     assert.ok((await handoffs()).find(item => item.id === third.id)!.open!.length > 0)
+    // The reviewer's answer reopens a blocked comment, and a message carries it.
+    await comment({author: 'user', ref: notify.id, text: 'Notify only from the installed app.'})
+    const message = JSON.parse((await call(dashboard.url + 'api/handoffs', {method: 'POST', type: json, body: {follow: third.id, text: 'See my answer.'}})).body.toString()) as Handoff
+    assert.match(await readFile(message.report!, 'utf8'), new RegExp(`## The reviewer answered your replies\n\nAct on each answer[^\n]*\n\n- Comment \`${notify.id}\` on step "Open home": Tell me when the site is ready\.\n  - Your reply \\(blocked\\): A notification[^\n]*\n  - The reviewer: Notify only from the installed app\.`))
+    await until(async () => (await handoffs()).find(item => item.id === message.id)!.status === 'working')
+    await finish('run-5', false)
+    await until(async () => (await handoffs()).find(item => item.id === message.id)!.checked === true)
+    const last = (await handoffs()).find(item => item.id === message.id)!
+    assert.deepEqual([last.open, last.blocked], [[`Comment ${notify.id} on step "Open home": the reviewer answered your reply: Notify only from the installed app.`], []])
   } finally {
     await dashboard.close()
     for (const directory of [root, repository]) await rm(directory, {recursive: true, force: true})
@@ -653,7 +691,7 @@ test('the scenario manager lists every suite scenario and runs one scenario once
     identify: async id => ({pid: id, boot: 'boot', start: String(id)}), alive: async process => running.has(process.pid)}})
   const json = 'application/json'
   const catalog = async () => JSON.parse((await call(dashboard.url + 'api/scenarios')).body.toString()) as
-    {build: {at: string | null; outdated: boolean; changed: {count: number; newest: {path: string} | null}; rebuild: {run: string; state: string} | null}; scenarios: {scenario: string; name: string; suite: string | null; desktop: boolean; steps: boolean; live: boolean; launch: {run: string; state: string; status?: string} | null}[]}
+    {build: {at: string | null; outdated: boolean; changed: {count: number; newest: {path: string} | null}; rebuild: {run: string; state: string} | null}; scenarios: {scenario: string; name: string; suite: string | null; desktop: boolean; steps: boolean; live: boolean; launch: {run: string; at: string; state: string; status?: string} | null}[]}
   const run = (scenario: string) => call(dashboard.url + 'api/scenarios', {method: 'POST', type: json, body: {scenario}})
   try {
     await mkdir(join(repository, 'evals/suites'), {recursive: true}); await mkdir(join(repository, 'evals/scenarios')); await mkdir(join(repository, 'evals/journeys'))
@@ -699,10 +737,25 @@ test('the scenario manager lists every suite scenario and runs one scenario once
     assert.deepEqual([(await catalog()).scenarios[0]!.launch!.state, (await catalog()).scenarios[0]!.launch!.status], ['finished', 'pass'])
     assert.equal((await run('evals/scenarios/client-ux.ts')).status, 200)
     assert.equal((await run('evals/scenarios/unknown.ts')).status, 400)
+    // A review session's run starts from its worktree with the desktop built there, and the page owns it.
+    const worktree = join(dirname(repository), `berry-review-${basename(repository)}`)
+    await writeFile(join(repository, 'evals/scenarios/consumer-tracker.ts'), "scenario({boundary: 'desktop', modelMode: 'live', run: () => desktop.run('evals/journeys/consumer-website.ts')})")
+    const fromWorktree = (checkout: string) => call(dashboard.url + 'api/scenarios', {method: 'POST', type: json, body: {scenario: 'evals/scenarios/consumer-tracker.ts', checkout}})
+    for (const checkout of ['/tmp', join(dirname(repository), 'elsewhere'), worktree])
+      assert.equal((await fromWorktree(checkout)).status, 400, `${checkout} is not a review worktree with a desktop build`)
+    await mkdir(join(worktree, 'clients/desktop/release/win-unpacked/resources'), {recursive: true})
+    await writeFile(join(worktree, 'clients/desktop/release/win-unpacked/resources/app.asar'), 'package')
+    const {run: reviewed} = JSON.parse((await fromWorktree(worktree)).body.toString()) as {run: string}, reviewing = pid
+    assert.deepEqual([started.at(-1)!.cwd, started.at(-1)!.args[0], started.at(-1)!.log], [worktree, `--env-file-if-exists=${join(repository, '.env')}`, 'trace'])
+    assert.deepEqual(JSON.parse((await call(dashboard.url + `api/launch?run=${reviewed}`)).body.toString()),
+      {run: reviewed, at: (await catalog()).scenarios.find(item => item.name === 'consumer-tracker')!.launch!.at, state: 'starting', checkout: worktree})
+    assert.equal((await call(dashboard.url + 'api/launch?run=unknown')).status, 400)
 
     // A rebuild waits for running scenarios, and runs wait for a rebuild.
     assert.equal((await call(dashboard.url + 'api/build', {method: 'POST', type: json, body: {}})).status, 400, 'Scenarios are still running')
     running.clear()
+    // A worktree's run uses its own desktop, so a rebuild of the main checkout does not wait for it.
+    running.add(reviewing)
     for (const name of await readdir(root)) if (/-(client-ux|finite)$/.test(name)) await rm(join(root, name), {recursive: true, force: true})
     const {run: build} = JSON.parse((await call(dashboard.url + 'api/build', {method: 'POST', type: json, body: {}})).body.toString()) as {run: string}
     assert.match(build, /^\d{8}-\d{6}-desktop-build$/)
@@ -716,6 +769,6 @@ test('the scenario manager lists every suite scenario and runs one scenario once
     assert.ok(!(await catalog()).scenarios.some(item => item.name === 'desktop-build'), 'A rebuild is not a scenario')
   } finally {
     await dashboard.close()
-    for (const directory of [root, repository]) await rm(directory, {recursive: true, force: true})
+    for (const directory of [root, repository, join(dirname(repository), `berry-review-${basename(repository)}`)]) await rm(directory, {recursive: true, force: true})
   }
 })

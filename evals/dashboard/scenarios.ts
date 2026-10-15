@@ -1,5 +1,6 @@
+import {existsSync} from 'node:fs'
 import {appendFile, mkdir, readFile, readdir, stat} from 'node:fs/promises'
-import {join} from 'node:path'
+import {basename, dirname, join} from 'node:path'
 import {alive, identity, type ProcessIdentity} from '../nightly/process.ts'
 import {environment, startProcess, type Start} from './processes.ts'
 import type {Dashboard} from './server.ts'
@@ -16,10 +17,14 @@ import {inProgress} from '../runner.ts'
 // of its source files last changed is reported as outdated and can be rebuilt
 // there (`npm run desktop:build`); runs and a rebuild never overlap. A run logs
 // at the trace level, so its platform logs hold everything a review may need.
-// Launches and builds are appended to `<root>/launches/launches.jsonl`.
+// A review session runs its journeys here too, from its own worktree with the
+// desktop it built there: the page owns the run, so it goes on when the
+// session is paused or stopped. Launches and builds are appended to
+// `<root>/launches/launches.jsonl`.
 
 export type Scenario = Readonly<{scenario: string; name: string; suite: string | null; desktop: boolean; steps: boolean; live: boolean}>
-type Launch = Readonly<{run: string; scenario: string; at: string; process?: ProcessIdentity}>
+// `checkout` is the review worktree a launch ran from, when it was not the main checkout.
+type Launch = Readonly<{run: string; scenario: string; at: string; process?: ProcessIdentity; checkout?: string}>
 const building = '(desktop build)'
 // Files the desktop distribution is built from, without dependencies and build
 // outputs. The build takes the working tree, so a commit of content it already
@@ -27,7 +32,9 @@ const building = '(desktop build)'
 const sources = ['clients', 'server', 'machine', 'components', 'composition', 'adapters', 'bundles', 'assemblies', 'native', 'utils',
   'examples/machines', 'distribution.yaml', 'package.json', 'package-lock.json']
 const outputs = new Set(['node_modules', 'release', 'generated', 'dist', 'runtime', '.build-cache'])
-type LaunchState = Readonly<{run: string; at: string; state: 'starting' | 'running' | 'failed' | 'finished'; status?: string}>
+type LaunchState = Readonly<{run: string; at: string; state: 'starting' | 'running' | 'failed' | 'finished'; status?: string; checkout?: string}>
+// A scenario's review worktree sits beside the main checkout.
+export const reviewCheckout = (repository: string, scenario: string) => join(dirname(repository), `berry-review-${scenario.split('/').pop()!.replace(/\.ts$/, '')}`)
 
 const distribution = 'clients/desktop/release/win-unpacked'
 // The evaluation command that runs scenarios of one suite, or one live scenario.
@@ -68,20 +75,8 @@ export class Scenarios {
     }
     return [...found.values()].sort((a, b) => a.name.localeCompare(b.name))
   }
-  // The commands that run scenarios again, as a person types them: one per
-  // suite for its controlled scenarios and one per live scenario; and the
-  // scenarios no command runs.
-  async reruns(scenarios: readonly string[], output: string): Promise<{commands: string[]; unlisted: string[]}> {
-    const catalog = await this.#catalog(), suites = new Map<string, Scenario[]>(), commands: string[] = [], unlisted: string[] = []
-    for (const scenario of new Set(scenarios)) {
-      const entry = catalog.find(item => item.scenario === scenario)
-      if (!entry) unlisted.push(scenario)
-      else if (entry.live) commands.push(`BERRY_LOG=trace npm run eval -- ${command(entry, [scenario], output).join(' ')}`)
-      else suites.set(entry.suite!, [...suites.get(entry.suite!) ?? [], entry])
-    }
-    return {commands: [...[...suites.values()].map(entries => `BERRY_LOG=trace npm run eval -- ${command({...entries[0]!, desktop: entries.some(entry => entry.desktop)},
-      entries.map(entry => entry.scenario), output).join(' ')}`), ...commands], unlisted}
-  }
+  // Whether the page can run a scenario.
+  async listed(scenario: string): Promise<boolean> {return (await this.#catalog()).some(item => item.scenario === scenario)}
   async #launches(): Promise<Launch[]> {
     const text = await readFile(join(this.#dashboard.root, 'launches', 'launches.jsonl'), 'utf8').catch(error => {if (error.code === 'ENOENT') return ''; throw error})
     return text.split('\n').filter(Boolean).map(line => JSON.parse(line) as Launch)
@@ -94,12 +89,17 @@ export class Scenarios {
       const built = await this.#built()
       return {run: launch.run, at: launch.at, state: built && built > launch.at ? 'finished' : 'failed'}
     }
-    const run = (await this.#dashboard.runs()).find(item => item.id === launch.run)
-    if (run) return {run: launch.run, at: launch.at, state: inProgress(run.status) ? 'running' : 'finished', status: run.status}
-    return {run: launch.run, at: launch.at, state: launch.process && await this.#alive(launch.process) ? 'starting' : 'failed'}
+    const run = (await this.#dashboard.runs()).find(item => item.id === launch.run), from = launch.checkout ? {checkout: launch.checkout} : {}
+    if (run) return {run: launch.run, at: launch.at, state: inProgress(run.status) ? 'running' : 'finished', status: run.status, ...from}
+    return {run: launch.run, at: launch.at, state: launch.process && await this.#alive(launch.process) ? 'starting' : 'failed', ...from}
   }
-  async #built(): Promise<string | null> {
-    return stat(join(this.#repository, distribution, 'resources', 'app.asar')).then(info => info.mtime.toISOString(), () => null)
+  async state(run: string): Promise<LaunchState> {
+    const launch = (await this.#launches()).find(item => item.run === run)
+    if (!launch) throw new Error('Unknown launch')
+    return this.#state(launch)
+  }
+  async #built(checkout = this.#repository): Promise<string | null> {
+    return stat(join(checkout, distribution, 'resources', 'app.asar')).then(info => info.mtime.toISOString(), () => null)
   }
   // Source files changed after `since`, and the newest; the page asks every
   // few seconds, so one walk serves ten seconds.
@@ -129,8 +129,9 @@ export class Scenarios {
     const changed = at ? await this.#sourcesChanged(at) : {count: 0, newest: null}
     return {at, outdated: changed.count > 0, changed, rebuild: latest ? await this.#state(latest) : null}
   }
+  // A rebuild of the main checkout waits for the runs that use its distribution.
   async #busy(): Promise<string | undefined> {
-    for (const launch of await this.#launches()) if (['starting', 'running'].includes((await this.#state(launch)).state))
+    for (const launch of await this.#launches()) if (!launch.checkout && ['starting', 'running'].includes((await this.#state(launch)).state))
       return launch.scenario === building ? 'The desktop is being rebuilt' : `${launch.run} is running`
     return undefined
   }
@@ -139,14 +140,15 @@ export class Scenarios {
     if (busy) throw new Error(`${busy}; rebuild when it ends`)
     return this.#launch(building, 'desktop-build', () => ['scripts/desktop-build.ts', 'win32', 'x64'])
   }
-  async #launch(scenario: string, name: string, args: (run: string) => readonly string[], variables: NodeJS.ProcessEnv = {}): Promise<{run: string}> {
+  async #launch(scenario: string, name: string, args: (run: string) => readonly string[], variables: NodeJS.ProcessEnv = {}, checkout = this.#repository): Promise<{run: string}> {
     const at = new Date(), local = new Date(at.getTime() - at.getTimezoneOffset() * 60000)
     const run = `${local.toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-')}-${name}`, directory = join(this.#dashboard.root, 'launches')
     await mkdir(directory, {recursive: true})
     const pid = this.#start(process.execPath, args(run),
-      {cwd: this.#repository, output: join(directory, `${run}.log`), log: join(directory, `${run}.err`), environment: {...environment(), ...variables}})
+      {cwd: checkout, output: join(directory, `${run}.log`), log: join(directory, `${run}.err`), environment: {...environment(), ...variables}})
     const owner = await this.#identify(pid)
-    await appendFile(join(directory, 'launches.jsonl'), JSON.stringify({run, scenario, at: at.toISOString(), ...(owner ? {process: owner} : {})}) + '\n', {mode: 0o600})
+    await appendFile(join(directory, 'launches.jsonl'), JSON.stringify({run, scenario, at: at.toISOString(), ...(owner ? {process: owner} : {}),
+      ...(checkout !== this.#repository ? {checkout} : {})}) + '\n', {mode: 0o600})
     return {run}
   }
   // What a launch wrote before its run could record itself.
@@ -162,15 +164,20 @@ export class Scenarios {
       return {...scenario, launch: latest ? await this.#state(latest) : null}
     }))
   }
-  async run(scenario: unknown): Promise<{run: string}> {
+  // A scenario runs from the main checkout, or from a review worktree with the
+  // harness, journeys and desktop distribution of that worktree. Credentials
+  // come from the main checkout's credential file.
+  async run(scenario: unknown, checkout: unknown = this.#repository): Promise<{run: string}> {
     const entry = (await this.#catalog()).find(item => item.scenario === scenario)
     if (!entry) throw new Error('Unknown scenario')
+    if (checkout !== this.#repository && (typeof checkout !== 'string' || dirname(checkout) !== dirname(this.#repository)
+      || !basename(checkout).startsWith('berry-review-') || !existsSync(checkout))) throw new Error('A scenario runs from the main checkout or a review worktree beside it')
     const previous = (await this.#launches()).filter(launch => launch.scenario === entry.scenario).at(-1)
-    if (previous && ['starting', 'running'].includes((await this.#state(previous)).state)) throw new Error(`${entry.name} is already running`)
-    if (entry.desktop && !await this.#built()) throw new Error(`No desktop distribution is built in ${this.#repository}`)
+    if (previous && ['starting', 'running'].includes((await this.#state(previous)).state)) throw new Error(`${entry.name} is already running; run it when ${previous.run} ends`)
+    if (entry.desktop && !await this.#built(checkout)) throw new Error(`No desktop distribution is built in ${checkout}`)
     const rebuild = (await this.#launches()).filter(launch => launch.scenario === building).at(-1)
-    if (rebuild && (await this.#state(rebuild)).state === 'running') throw new Error('The desktop is being rebuilt; run when it ends')
-    return this.#launch(entry.scenario, entry.name, run => ['--env-file-if-exists=.env', 'scripts/eval.ts', ...command(entry, [entry.scenario], join(this.#dashboard.root, run))],
-      {BERRY_LOG: 'trace'})
+    if (checkout === this.#repository && rebuild && (await this.#state(rebuild)).state === 'running') throw new Error('The desktop is being rebuilt; run when it ends')
+    return this.#launch(entry.scenario, entry.name, run => [`--env-file-if-exists=${join(this.#repository, '.env')}`, 'scripts/eval.ts',
+      ...command(entry, [entry.scenario], join(this.#dashboard.root, run))], {BERRY_LOG: 'trace'}, checkout)
   }
 }

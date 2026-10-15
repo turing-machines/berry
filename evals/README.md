@@ -1263,25 +1263,37 @@ it needs them, under the same audience and design standard as the review.
 Suggestions nobody accepted stay out, except in automatic mode, which has no
 reviewer and hands them off as hypotheses. The report states a definition of
 done: the rerun reaches every goal and passes every section with no platform
-error, every requirement is fixed and answered, and main has the commit; an
-error the browser or a provider causes is still to be removed by changing the
-product, and the cause is fixed where it lives with a test. Only what the
-checkout cannot change may remain, under Blocked. When a session finishes, the
-page waits for its rerun to end, checks it against that definition and the
-replies, and sends whatever remains back to the same session, at most twice in
-a row; the Work panel shows what remains. Runs started from the page and the
-reruns a report asks for log at the trace level (`BERRY_LOG=trace`). The session runs `claude
--p --permission-mode auto` in the worktree: it rebases onto main, fixes,
-rebuilds the desktop, runs the journey again into the same runs directory,
-replies to every comment, commits and fast-forwards main, and reports a branch
-that waits when main cannot take it. It uses the person's Claude Code login (an
+error, every requirement is fixed, and main has the commit; an error the
+browser or a provider causes is still to be removed by changing the product,
+and the cause is fixed where it lives with a test. A session's reply on a
+comment carries a resolution, `fixed` or `blocked`, and the page refuses an
+agent reply without one; `blocked` is only for what the checkout cannot change,
+an external account, credential or payment or the person's decision. When a
+session finishes, the page waits for its rerun to end and checks it against
+that definition and the latest reply on each comment: a comment without the
+session's answer, or one the reviewer answered after it, remains. What remains
+goes back to the same session, at most twice in a row; blocked comments wait
+for the reviewer, and the Work panel shows both. A message to the session
+carries the reviewer's answers to its replies. The session runs `claude -p
+--permission-mode auto` in the worktree: it rebases onto main, fixes, rebuilds
+the desktop, asks the page to run the journey again, replies to every comment,
+commits and fast-forwards main, and reports a branch that waits when main
+cannot take it. The page runs a session's journey from the session's worktree,
+with that worktree's harness and desktop distribution and the main checkout's
+credential file, as its own systemd service (`POST /api/scenarios` with
+`checkout`; `GET /api/launch?run=` reports its state), so pausing or stopping
+the session leaves the run going; a rebuild of the main checkout does not wait
+for such a run. Runs started from the page log at the trace level
+(`BERRY_LOG=trace`). It uses the person's Claude Code login (an
 evaluation `ANTHROPIC_API_KEY` and other credentials stay out of its
 environment) and runs as a systemd user service, so it outlives the page. A
 Claude Code hook (`evals/dashboard/guard.ts`) checks its shell commands: it
 refuses terminating Windows processes, whose evaluation desktops other runs
 share, and stopping processes by name, group or service, and allows `kill` only
-for processes in the session's own service. A process the session's own script
-kills is beyond what a command check sees.
+for processes in the session's own service. It also refuses journey runs
+(`npm run eval -- run` or `suite`) started by the session, which the page runs
+instead. A process the session's own script kills is beyond what a command
+check sees.
 
 The **Work** panel shows each scenario's current handoff, its queue, the
 session's current action, the worktree's commits not yet in main and the
