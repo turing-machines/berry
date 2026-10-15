@@ -17,12 +17,13 @@ async function configuration(path: string) {
   const bytes = await readFile(path)
   if (bytes.length > 16_384) throw new Error('Pool configuration exceeds 16384 bytes')
   const config: unknown = JSON.parse(bytes.toString('utf8'))
-  if (!isObject(config) || !hasKeys(config, ['endpoint', 'root', 'artifacts', 'codeWorkers', 'codeQueue'], ['bind', 'clientOrigin', 'storageWorkers', 'leaseMs', 'idleMs'])
+  if (!isObject(config) || !hasKeys(config, ['endpoint', 'root', 'artifacts', 'codeWorkers', 'codeQueue'], ['bind', 'clientOrigin', 'storageWorkers', 'leaseMs', 'idleMs', 'residentLimit'])
     || typeof config.endpoint !== 'string' || !isAbsolute(config.endpoint) || typeof config.root !== 'string' || !isObject(config.artifacts)
     || typeof config.codeWorkers !== 'number' || typeof config.codeQueue !== 'number'
     || config.storageWorkers !== undefined && typeof config.storageWorkers !== 'number'
     || config.leaseMs !== undefined && typeof config.leaseMs !== 'number'
     || config.idleMs !== undefined && typeof config.idleMs !== 'number'
+    || config.residentLimit !== undefined && typeof config.residentLimit !== 'number'
     || config.bind !== undefined && config.bind !== 'loopback' && config.bind !== 'all-ipv4'
     || config.clientOrigin !== undefined && typeof config.clientOrigin !== 'string') throw new Error('Invalid pool configuration')
   const {artifacts: inputs, ...settings} = config as Configuration
@@ -48,6 +49,7 @@ try {
     ...(config.storageWorkers === undefined ? {} : {storageWorkers: config.storageWorkers}),
     ...(config.leaseMs === undefined ? {} : {leaseMs: config.leaseMs}),
     ...(config.idleMs === undefined ? {} : {idleMs: config.idleMs}),
+    ...(config.residentLimit === undefined ? {} : {residentLimit: config.residentLimit}),
     ...(config.bind ? {bind: config.bind} : {}), ...(config.clientOrigin ? {clientOrigin: config.clientOrigin} : {}),
     components: {...constraints, environment: {PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8'}}}, logging.log)
   const stopped = Promise.withResolvers<void>(), stop = () => {stopped.resolve()}

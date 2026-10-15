@@ -42,7 +42,7 @@ function groupProcesses(t: TestContext, observe?: (message: any, worker: ChildPr
   return groups
 }
 
-async function fixture(t: TestContext, options: {resident?: boolean; workers?: number; storageWorkers?: number; vault?: boolean; idleMs?: number; schedules?: boolean; waiting?: boolean} = {}) {
+async function fixture(t: TestContext, options: {resident?: boolean; workers?: number; storageWorkers?: number; vault?: boolean; idleMs?: number; schedules?: boolean; waiting?: boolean; residentLimit?: number} = {}) {
   const root = await mkdtemp(join(tmpdir(), 'berry-host-pool-')), source = join(root, 'echo')
   let owned: HostPool | ResidentHosts | undefined
   const children: (() => Promise<void>)[] = []
@@ -60,7 +60,7 @@ async function fixture(t: TestContext, options: {resident?: boolean; workers?: n
     + (options.vault ? ', berry/vault: {version: "1"}' : '') + '}\nentry: test/echo\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 2, timeout: 10000}\n')
   const bundle = await buildAssembly(declaration)
   const pool = options.resident ? new ResidentHosts(root, options.workers ?? 1, 32, undefined, options.workers ?? 1)
-    : new HostPool(root, options.workers ?? 1, 32, undefined, options.storageWorkers ?? options.workers ?? 1, options.idleMs ?? 0)
+    : new HostPool(root, options.workers ?? 1, 32, undefined, options.storageWorkers ?? options.workers ?? 1, options.idleMs ?? 0, options.residentLimit)
   owned = pool
   const configuration = async (name: string) => {
     const workspace = join(root, name)
@@ -588,6 +588,25 @@ test('idle kernel reclamation releases its writer and evaluator without ending t
   assert.equal(ended, true)
   await peer.close()
   assert.equal((await f.pool.statistics()).artifacts.count, 0)
+})
+
+test('the resident bound returns the least recently used idle machine to sleep before another kernel starts', async t => {
+  const f = await fixture(t, {idleMs: 60_000, residentLimit: 2})
+  assert.ok(f.pool instanceof HostPool)
+  const machines = []
+  for (const name of ['bound-first', 'bound-second', 'bound-third']) {
+    const start = await f.configuration(name)
+    machines.push(await client(f.pool.open(name, start), start.token))
+  }
+  const [first, second, third] = machines as [Awaited<ReturnType<typeof client>>, Awaited<ReturnType<typeof client>>, Awaited<ReturnType<typeof client>>]
+  let statistics = await f.pool.statistics()
+  assert.equal(statistics.resident, 2); assert.equal(statistics.sleeping, 1, 'The earliest idle machine slept for the third')
+  assert.equal((await third.request('/machine')).machineId, third.machineId)
+  assert.equal((await first.request('/machine')).machineId, first.machineId, 'A sleeping machine wakes with its original identity')
+  statistics = await f.pool.statistics()
+  assert.equal(statistics.resident, 2); assert.equal(statistics.sleeping, 1)
+  assert.equal((await second.request('/machine')).machineId, second.machineId)
+  assert.equal((await f.pool.statistics()).resident, 2)
 })
 
 test('shared ingress wakes one idle activation for concurrent requests and keeps peer identities independent', async t => {
