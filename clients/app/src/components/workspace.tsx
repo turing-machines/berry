@@ -74,13 +74,18 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
   }, [dedicated, place])
   const [settingsTab, setSettingsTab] = useState<'general' | 'components' | 'secrets'>('general')
   const settingsScroll = useRef<ScrollView>(null)
-  const components = useResource(api, 'components', observes('components'), readComponents)
+  // The focused conversation loads first; data for views out of focus follows
+  // it once per machine generation, without resubscribing on every switch.
+  const [settled, setSettled] = useState(false)
+  useEffect(() => {setSettled(false)}, [state.machineId, state.generation])
+  useEffect(() => {if (state.status === 'connected' && state.selecting === false) setSettled(true)}, [state.status, state.selecting])
+  const components = useResource(api, 'components', settled && observes('components'), readComponents)
   const componentView = selectedComponent ? resolveComponentView(components.value?.activation.views ?? [], selectedComponent) : undefined
   const pendingAgents: PendingAgent[] = (state.pending ?? []).flatMap(item => item.agents.map(agent =>
     ({...agent, pending: true as const, available: false as const, installation: item.id, version: item.version, reason: item.reason})))
   const [surface, setSurface] = useState<SurfaceReference>()
   const [selectedOffer, setSelectedOffer] = useState<OfferReference>()
-  const surfaces = useResource(api, 'ui', !dedicated && observes('ui'), readUI)
+  const surfaces = useResource(api, 'ui', settled && !dedicated && observes('ui'), readUI)
   const offer = selectedOffer ? resolveOffer(surfaces.value?.offers ?? [], selectedOffer) : undefined
   const openInterface = (offer: InterfaceOffer) => {
     setSurface(undefined); setSelectedOffer(offerReference(offer)); setPlace('surface')
@@ -103,14 +108,14 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
     setPlace(!dedicated && next.instanceId === next.home?.instanceId ? 'home' : 'instance')
   }
   const [serviceId, setServiceId] = useState<string>()
-  const services = useResource(api, 'services', observes('services'), readServices)
+  const services = useResource(api, 'services', settled && observes('services'), readServices)
   useEffect(() => {
     if (place === 'service' && services.connected && services.value?.items.some(item => item.id === serviceId && !serviceHasView(item))) {
       setServiceId(undefined); setResourceTab('tools'); setPlace('resources')
     }
   }, [place, serviceId, services.value, services.connected])
-  const schedules = useResource(api, 'schedules', !dedicated && observes('schedules'), readSchedules)
-  const notifications = useNotifications(api, environment, !dedicated && observes('notifications'))
+  const schedules = useResource(api, 'schedules', settled && !dedicated && observes('schedules'), readSchedules)
+  const notifications = useNotifications(api, environment, settled && !dedicated && observes('notifications'))
   const hasAccount = !dedicated
   const [confirmReset, setConfirmReset] = useState(false)
   useEffect(() => {
