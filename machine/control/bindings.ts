@@ -35,10 +35,21 @@ export class Bindings {
   readonly #contracts = new Map<string, Target>()
   readonly #names = new Map<string, Set<string>>()
   readonly #preparing = new Map<string, number>()
+  readonly #watchers = new Set<() => void>()
   #revision = 0
   #targets: readonly Target[] | undefined
   constructor(bindings: readonly Binding[]) { this.prepare(bindings)() }
   get revision(): number {return this.#revision}
+  // Admission waits on this instead of sampling: an arriving or released
+  // implementation can make a planned call dispatchable.
+  watch(notify: () => void): () => void {
+    this.#watchers.add(notify)
+    return () => {this.#watchers.delete(notify)}
+  }
+  #changed(): void {
+    this.#revision++
+    for (const notify of [...this.#watchers]) notify()
+  }
   has(id: string): boolean { return this.#names.has(id) }
   // Accepted descriptions can be used to plan a call before its implementation
   // arrives. Ambiguous historical names never select a version; an exact Target
@@ -53,7 +64,7 @@ export class Bindings {
   #declare(target: Target, key = address(target)): void {
     if (this.#contracts.has(key)) return
     this.#contracts.set(key, target)
-    this.#revision++
+    this.#changed()
     const names = this.#names.get(target.id) ?? new Set<string>()
     names.add(key); this.#names.set(target.id, names)
   }
@@ -64,7 +75,7 @@ export class Bindings {
     const captured = targets.map(contract), keys = [...new Set(captured.map(target => address(target)))]
     for (const target of captured) this.#declare(target)
     for (const key of keys) this.#preparing.set(key, (this.#preparing.get(key) ?? 0) + 1)
-    if (keys.length) this.#revision++
+    if (keys.length) this.#changed()
     let released = false
     return () => {
       if (released) return
@@ -74,7 +85,7 @@ export class Bindings {
         if (remaining) this.#preparing.set(key, remaining)
         else this.#preparing.delete(key)
       }
-      if (keys.length) this.#revision++
+      if (keys.length) this.#changed()
     }
   }
   get(target: string | Target): Configured | undefined {
@@ -130,7 +141,7 @@ export class Bindings {
         if (!retained && current && current !== key) throw new Error('Stale binding publication')
       }
       for (const [key, binding] of added) {
-        if (!this.#bindings.has(key)) {this.#bindings.set(key, binding); this.#revision++}
+        if (!this.#bindings.has(key)) {this.#bindings.set(key, binding); this.#changed()}
         this.#declare(binding.target, key)
         if (!this.#selected.has(binding.target.id)) {
           this.#selected.set(binding.target.id, key)

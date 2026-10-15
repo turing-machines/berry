@@ -10,7 +10,10 @@ import {Reset, retainMachineSetup} from './reset.ts'
 import {usageResource} from './usage.ts'
 import {hostConfiguration} from './host-configuration.ts'
 import {NodeLogging} from '../adapters/log/node.ts'
+import {shareEgress} from '../adapters/http/egress.ts'
 import {logError} from '../utils/log.ts'
+
+shareEgress()
 
 const [directory, origin] = process.argv.slice(2)
 if (!directory || !origin || !process.send) throw new Error('Desktop host requires a parent IPC channel')

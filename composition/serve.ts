@@ -7,6 +7,9 @@ import {hostConfiguration} from './host-configuration.ts'
 import {readHostedAccount} from '@berry/cloud-client/machines'
 import {NodeLogging} from '../adapters/log/node.ts'
 import {logError} from '../utils/log.ts'
+import {shareEgress} from '../adapters/http/egress.ts'
+
+shareEgress()
 
 const args = process.argv.slice(2)
 const bundleIndex = args.indexOf('--bundle')
