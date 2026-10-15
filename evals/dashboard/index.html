@@ -363,7 +363,9 @@ const waiting = {assessing: 'The model is reviewing the screens…', queued: 'Wa
 function workView() {
   const scenarios = [...new Set([...state.lanes.map(lane => lane.scenario), ...state.handoffs.map(item => item.scenario)])]
   if (!scenarios.length) return el('div', {class: 'panel'}, el('h4', {}, 'Work'), el('p', {class: 'empty'}, 'Nothing handed off yet.'))
-  return el('div', {class: 'panel'}, el('h4', {}, 'Work'), el('ul', {class: 'list'}, scenarios.sort().map(scenario => {
+  // Newest work first: a scenario's place is the time of its latest handoff.
+  const latest = scenario => state.handoffs.filter(item => item.scenario === scenario).reduce((at, item) => item.at > at ? item.at : at, '')
+  return el('div', {class: 'panel'}, el('h4', {}, 'Work'), el('ul', {class: 'list'}, scenarios.sort((a, b) => latest(b).localeCompare(latest(a)) || a.localeCompare(b)).map(scenario => {
     const lane = state.lanes.find(item => item.scenario === scenario)
     const handoffs = state.handoffs.filter(item => item.scenario === scenario).sort((a, b) => b.at.localeCompare(a.at))
     const current = handoffs.find(item => ['working', 'paused', 'assessing'].includes(item.status))
