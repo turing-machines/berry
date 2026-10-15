@@ -83,6 +83,38 @@ so it is not a same-generation preservation baseline. No Reset, source selection
 grant mutation or model request by this task. Original fixture, native observation
 and stale-predecessor refusals remain recorded. Preserve this delivery.
 
+User scenario and context delivery (2026-10-14): shared Context now owns
+classification preparation as well as generation planning. It factors exact
+repeated text losslessly before the selected adapter's unchanged admission check;
+every question receives the complete represented state. No semantic summary,
+model substitution, larger allowance or partial-state verdict is introduced.
+The original 88,217-byte state becomes 59,900 bytes with exact reconstruction.
+Native recovery preserves accepted requests; actual Jev accepts the observed
+completed work and rejects a required-failure control. Irreducible full input
+still refuses before inference. Catalog refreshes also respect their original
+connection lifetime, and task guidance batches same-file edits under one version.
+The retained website trial generated six images and one video once, reached a
+working Russian site, and passed automatic video playback, desktop/mobile layout
+and restart observation. Its isolated app was then stopped; do not claim its URL
+is currently running. Original failed edit/review calls remain in History.
+Final source 639f7d1e / capture d2ff3a69 passes both typechecks, 592-file
+architecture, 117 selected tests with one skip and three actual Windows journeys.
+Desktop 1b6da4c330ac39c8169e2738719a8ac709efc60e40a2cc783da73aa741963805
+is rebuilt, installed in C:\Berry and verified running (desktop 30596/runtime 17228).
+Only eight manifest entries differ from concurrent startup delivery 362d5a95;
+none are removed. Preserve that combined delivery and independent main drafts.
+Reviewed Assistant activation retains instance /execution/28761, all 114 public
+permissions and continuation /execution/28766. The current generation 28752 was
+already reset externally before this delivery; all its 286 baseline values and
+History prefix 28763 remain, now 302 values/revision 28767, six preparations.
+All 211 original Targets remain exact; twelve additions equal reviewed package
+bindings. Credentials, workspace and exact Usage are unchanged. This task made
+no Reset or paid production dispatch. Isolated model trials cost USD 1.702006590
+estimated, no outstanding/unknown model charges; media account quota is separate.
+Original setup, observer, classifier and native SIGSEGV failures remain evidence;
+no clean full-suite or universal model-quality claim. Evidence:
+docs/CONTEXT.md and docs/MODEL_ADMISSION.md.
+
 Hosting recovery delivery (2026-10-14): Services owns restore intent and fresh
 incarnations; drivers return acquired resources or positive termination evidence.
 The recoverable boolean is removed. Computer captures local host/kernel boot
@@ -135,6 +167,101 @@ qualification, wheel timeout and observer failures remain evidence. Preserve
 concurrent source edits and this combined installed lineage. See
 docs/CONTENT_STORAGE_REFACTOR_2026_10_13.md.
 
+Full website trace follow-up delivery (2026-10-14): Higgsfield's existing owner
+joins indexed batch jobs as well as single receipts, preserving original IDs,
+partial failures, recovery and Content/Port delivery. Common MCP projection keeps
+verbatim structured documents and removes exact repeated text; the four original
+guides lose 69,051 duplicate characters. Assistant guidance selects separately
+granted download/export capabilities, omits forbidden fields and avoids redundant
+polling and screenshots. Retired browser callbacks respect their original mount;
+uncaught renderer logs retain safe asset/position metadata. Native titlebar width,
+short taskbar spacing and canonical unavailable-interface disclosure are repaired.
+Final source 3eadbea4 / capture 455fa746 passes both typechecks, 586-file
+architecture, 111 selected checks and four actual Windows packaged journeys.
+Final desktop f9c95fcb1c42529f483137e47e69b4b35568d90b5f38a99579915d86bb2b2e9c
+is rebuilt, installed and verified running in C:\Berry (main 28360/runtime 27444).
+Exactly eight manifest entries differ from 1df9076f; all other delivered inputs
+remain identical. A reviewed Assistant update retains instance /execution/28131
+and all 114 grants, continuing at /execution/28717; Builder/Video Studio remain
+unchanged. All 4,082 pre-delivery values, five original preparations, original
+Targets, credentials and exact Usage remain; six preparations and 4,114 values
+are present, History 28711 to 28718. Original trace prefixes are retained too.
+No Reset or paid production dispatch. The interrupted qualification across a WSL
+boot change and all original failures remain evidence. The user's local website
+was already unreachable with its original service marked unknown before delivery
+(revision 28710); its exact record remains unchanged and no uncertain process was
+replayed. Do not claim that website is running. Original unlocated TypeError cause
+is not proven; no full-suite, warning-free or live-media-quality claim. Evidence:
+docs/USER_FULL_TRACE_2026_10_13.md. Preserve this delivery.
+
+Generated UI input delivery (2026-10-13): the user's saved selection/text was
+refused after an approved source update because input used the first root's
+internal grants. Publications now retain their exact inputExecutionId; UIActions
+reads that original History ceiling for native/direct/inline/attached UI, and
+Control retains current permission checks and receipt-first recovery. Delegated
+revisions preserve authority; old publications never gain current grants. Known
+local input refusal is failed, not an unknown external result. Native question
+budgets use the publishing continuation. Shared radio/checkbox choices wrap and
+have visible controls; failed delivery remains visible with the saved answer.
+Final source 71b6f07c / capture 39dc5ba6 passes both typechecks, 586-file architecture,
+92 scoped tests and four actual Windows desktop journeys. Rebuilt desktop
+1df9076fe55bf5d5870db4911277e4a4ff5b3e99adb64753747a040616ecd8e1
+is installed and verified running in C:\Berry (main 38280). Seven runtime files
+and shell/renderer change; all other c327204c manifest entries are unchanged.
+Both instance/continuation IDs, all 2,570 values, History 28122, thirteen
+preparations, exact Targets, configuration, credentials and Usage are unchanged.
+No source selection, Reset or paid production call. Original failed /28116 and
+its saved answer remain; no automatic replay. Original fixture/dependency and
+observer failures remain evidence. No full-suite, mobile-hardware or real-media
+quality claim. See docs/GEN_UI_ACTIONS_2026_10_13.md. Preserve this delivery.
+
+Ordinary background agents delivery (2026-10-13): existing Schedules owns durable
+bounded wake intent; ordinary Agent/Control/Port/State/Notifications own identity,
+admission, execution, evidence and explicit communication. History → Scheduled
+supports fresh or existing instances, one-shot/repeat, edit, Pause/Resume and
+Activity. Reflection and inventory examples are packaged ordinary agents; idle
+or unchanged evidence spends no inference. Final source df143df7 / capture
+a624279a passes both typechecks, 584-file architecture, 216 scoped tests and four
+scenarios including three actual packaged Windows journeys. Actual final desktop
+c327204c7d2fbfc98192afc68da14ee6ab3369daffbe7fca2f64cecfa28a2ccf
+is rebuilt, installed in C:\Berry and verified running (desktop 41976/runtime 24656).
+It preserves delivered 0063268f Tool/MCP/native/UI inputs; 28 manifest entries
+change, none are removed. Existing main b44b010f dynamic-grant startup repair is
+included after a retained restart refusal. Reviewed Assistant/Builder source
+updates preserve 114/106 grants, metadata/connections, both original instance IDs,
+all 1,536 original values and eleven preparations; thirteen preparations remain,
+History 28023→28033. Credentials and Usage financial fields are unchanged; no Reset
+or paid production call. Expanded regression has twenty failures reproduced on
+the original predecessor; the one task fixture is corrected and in the final
+cohort. No clean full-suite claim. Six isolated Grok requests cost USD 0.019738
+estimated, zero pending/unknown/unpriced; local timers require the runtime to run.
+Original failures and exact source/build/install/running identities are retained.
+Architecture/research: docs/AGENT_SERVICES_2026_10_13.md. Preserve this
+combined delivered runtime and concurrent source changes in future deliveries.
+
+MCP completion delivery (2026-10-13): provider-agnostic catalog joining,
+MCP Tasks receipt recovery, original Content/Port attachments and Native public
+answer ownership are integrated in main (7ae123ab). The final desktop artifact
+0cc737279b0de91bd3051917fd7e74255314a621483f325d22683e2bc4d18267 is
+rebuilt, installed and verified running in C:\Berry. It preserves the intervening
+5f691af9 UI and 6c46c0c4 native-session deliveries. Final captured source 3fdec409
+passes both typechecks, 581-file architecture, 30 access/publication checks and
+two packaged UI journeys. Unchanged MCP/Native inputs retain 300 passing scoped
+checks, packaged MCP/workspace/client journeys and three live Grok cases (direct,
+nested grants and negotiated Tasks); media suppliers were controlled. No full-suite
+or real media-provider quality claim. Closing shared ConversationAccess retires
+transport state while retaining its last confirmed permission receipt; both race
+orderings are tested. Canonical desktop delivery launches its updater from the
+candidate outside the installation; 18 delivery checks and actual replacement pass.
+Reviewed updates preserve the same Assistant instance /execution/27164, all
+114/106/29 Assistant/Builder/Video Studio grants, all 3,232 original values, six
+preparations, credentials and exact Usage. History advances 27459 to 27471.
+The former exact MCP binding's failed segment /execution/27458 remains recorded;
+source continuation /execution/27464 restores the original instance without aliases,
+Reset or paid dispatch. Original qualification, startup and updater failures remain
+recorded. Later unrelated main drafts remain outside
+this frozen application; preserve this installed runtime in future deliveries.
+
 Desktop installation I/O repair (2026-10-13): `npm run desktop` stages WSL/UNC
 candidates through the existing native Windows evaluation cache and verifies that
 local artifact once before stop. A cache hit reads the foreign source manifest
@@ -146,6 +273,53 @@ The same artifact edf01578 took 294.252 s to verify on the former path; the cano
 command's final read-only preflight takes 11.304 s, including staging and its
 cache-use lease (first probe: 7.534 s). The witness deliberately supplied a mismatched predecessor and refused before stopping
 Berry.
+
+Workload policy recheck (2026-10-13): source, installed and running host now match
+a20602a1. Unrestricted local Docker run/create retain their live parent and exact
+cancellation owner; returning to Guarded reaches the same containers. The owner
+reasserts cgroup limits every 100 ms after systemd scope creation and discards old
+capacity decisions across mode changes. Frozen nightly spawn/taskset workers
+retain the installed Windows dispatch binding without overwriting explicit test
+bindings or leaking filtered credentials. Scheduling retains the last accepted
+mode on malformed input. Fifty-four Python checks and the three focused Node
+tests pass, as do the scoped root typecheck and 572-file architecture check.
+Real private Linux/Docker switching takes 81/61 ms and native Windows 54/72/78 ms;
+original processes survive, queued/missing-sensor work admits and exact container
+cancellation preserves peers. The installed Docker path also passes. At 01:26 UTC
+the user's mode is still Unrestricted since 00:30, queue is zero, all four Linux
+capacity controls are unlimited, and no old Windows helper is observed. Native
+widget/helper sources still match rebuilt f5c13124/05af9afb; no client rebuild is
+needed for this Python/Node-only follow-up. No unrelated work was stopped or user
+mode toggled. Original fixture/receipt failures remain evidence. This is local
+workload qualification, not remote-service control, rewriting frozen scenarios'
+own locks, a hard real-time guarantee or a full-platform pass.
+
+Workload modes delivery (2026-10-13): the user-requested Guarded/Unrestricted
+switch is installed in the native temperature widget. All current workload owners
+read the shared per-user selection live. Unrestricted admits queued work without
+sensor/resource checks, removes host capacity ceilings and scheduling waits, and
+allows Windows creation without fresh temperature readings. Respect that selection;
+do not add a separate telemetry refusal. Cancellation, deadlines, exact ownership
+and artifact writer exclusion remain. Installed host dispatch now selects the
+qualified Windows helper even for frozen harnesses and their filtered workers;
+their original executables and evaluated Berry packages remain unchanged. Exact
+qualified host compatibility permits submission during code handover without
+waiting for unrelated work to finish; a stale receipt cannot authorize later code.
+Actual rebuilt widget f5c13124 is installed and verified running. Source/installed
+host a7503739 uses qualified resident aebe6486 until natural retirement; no forced
+restart or interruption of another session was used. Both original typechecks,
+architecture and 49 selected tests
+(including 50 Python checks), 18 compiled widget checks, three native UI cases and
+live Linux/Windows switching witnesses pass on the recorded scoped source. Original
+failures remain evidence; no full-platform pass or hard real-time guarantee.
+The compatibility follow-up passes both typechecks, architecture, 51 Python checks,
+focused dispatch/mode tests and an actual packaged desktop journey from frozen
+source. Native switching takes 71/119/80 ms in the recorded fixture and preserves
+the running child, cancellation, deadlines and missing-sensor admission. One
+expanded test cohort has a retained native Node SIGSEGV; the unchanged failed file
+passes separately, with no clean aggregate or native-stability claim. At 01:08 UTC
+Unrestricted remains selected since 00:30 UTC, queue is zero and all observed
+Windows helpers use installed 05af9afb. The user's Berry application was not replaced.
 
 MCP main integration completion (2026-10-13): owned lifecycle/authority refactor
 and shared silent-wait guidance are committed and pushed at 1dafa6fc. The model
@@ -194,6 +368,40 @@ model requests. Original failed/interrupted cohorts, ResizeObserver notification
 and accessibility focus warnings remain recorded; no full-platform or warning-free
 claim.
 
+MCP layer follow-up completion (2026-10-12): Services owns exclusive lifetime-bound
+IO, fresh acquisition and exact incarnation cleanup. MCP refresh does not reconnect;
+shutdown releases its exact transport use without a second Services management stop.
+Native captures ready permitted operations before inference, including undeclared
+provider grants in nested workflows. Owned implementation is integrated in main.
+Final source a4478f5d at 64a3a32c passes 169 selected tests, both typechecks and the
+576-file architecture check. Four actual Windows cases pass across retained cohorts;
+the docked-session fixture correction changes no product. Original failed cohorts,
+model quality failures and native Node SIGSEGVs remain; no full-platform or native
+stability repair is claimed. Actual Grok Assistant uses six model requests and one
+visible answer, versus eleven/eleven originally; the independent nested workflow
+passes too. Controlled MCP uses four original public schemas; no real media-quality
+claim. Eight trials total USD 1.275418 estimated, no pending/unknown Usage.
+Actual rebuilt desktop 756fd9c63ea9e0a5e8d0c30ce59e1349fd8929c153bb0e277c9a434155f00155
+is installed and verified running (desktop 38972/runtime 38856). It preserves the
+intervening 4b314f0e frontend byte-for-byte; only fifteen runtime files changed.
+Do not replace its runtime with an older UI/native-session candidate. Five original
+selections were reviewed; Assistant/Builder/Video Studio updated, Codex/Claude
+already matched. Both public instance IDs remain, with 114/106 grants and idle
+continuations execution/26392 and execution/26396. All 5,331 original values and
+28 preparations remain; current preparations 31, History 26387 to 26400. Metadata,
+connections, configuration, custody bytes, secret observations and Usage are retained.
+Higgsfield reconnects ready with 156 catalog Tools and the original 39 permitted names.
+Original unavailable preparation/terminal segments and verifier errors remain.
+No Reset, paid production dispatch or protected legacy change. Evidence:
+docs/MCP_LAYER_AUDIT_2026_10_12.md.
+
+Crash storage policy (user, 2026-10-12): delete memory dumps; do not compress or
+retain them. This supersedes historical instructions below to preserve crash/core
+bytes. Keep textual failure reports and analysis. `berry-storage.timer` deletes
+recognized Windows WSL dumps and old archives after five minutes, alongside its
+existing bounded cache cleanup; no compression path remains. See
+`evals/host/README.md`.
+
 Feed visual repair delivery (2026-10-12): inline catalog documents grow with
 content and no longer expose a separate root scrollbar (including card 02).
 Canonical Media renders SVG as images and fits video to its viewer. Bound form
@@ -216,6 +424,32 @@ profile BerryDemos/feed-visual-final-2026-10-12) is left open on card 02 using t
 same final artifact, with 38 catalog types and 16 publications. The 21-frame final
 visual audit, screenshots, original failures and preservation evidence are
 recorded.
+
+MCP lifecycle refactor delivery (2026-10-12): component activation now connects
+and discovers MCP before agent use. Native Tool catalogs retain original JSON
+Schema and admitted workflow authority across nested calls/restart; receipt-only
+waits no longer spend model turns. Computer/Services own resident stdio and IO.
+The old MCP discovery/token/string-call facade, direct launcher and mcp.http.v1
+profile are removed without aliases. MCP is now explicitly package revision 5.
+The actual retained v4 descriptor refused candidate replacement; reviewed
+disable/replace/enable preserves its configuration/dependencies and original
+History. Final capture 50a3b58c at 943abf38 retains the qualified MCP implementation
+(416 selected tests, six packaged cases) and final client (16 tests, three cases);
+the v5 upgrade passes 70 checks and three packaged cases, both typechecks and
+567-file architecture. Actual rebuilt desktop
+5ab66f4bba718090d37da97cc9f8ad828bc92d153afda6e373b0df3e1a772f57 is installed
+and verified running after final restart (desktop 28308, backend 31620), retaining
+the intervening 6f71f79b scrolling release. Five reviewed source updates retain
+all metadata/grants/connections; Assistant and Builder retain their instance IDs
+and 106 grants each, continuing at execution/26322 and execution/26326. Original
+unavailable-binding segments remain. All 4,366 original values, ten preparations,
+configuration, secret custody bytes and exact Usage are retained; History advances
+26315 to 26336. Higgsfield reconnects ready with 156 catalog Tools and the same
+39 permitted names. No paid inference/generation or Reset. Earlier native SIGSEGVs,
+fixture/admission/delivery verification failures and pre-existing opaque renderer
+UnknownError records remain evidence; no full-platform or native-crash-repair
+claim. Concurrent unfinished main permission/UI work remains outside this capture.
+See docs/MCP_LIFECYCLE_REFACTOR_2026_10_12.md.
 
 Access and retained-history delivery (2026-10-12): permission continuations append
 to the same mounted conversation; Activity reads its original root's full chain.
@@ -257,6 +491,89 @@ source selection, Reset or paid call. Original fixture failures, superseded buil
 and stopped slow UNC verifier remain recorded. Canonical delivery used the same
 qualified Windows-local artifact and normal launch environment. No full-platform
 or live-provider quality claim. See docs/LOGGING.md.
+
+Workflow authority completion (2026-10-12): granted external Tools are inherited
+automatically throughout native model/code workflows and imported routines. One
+captured reader serves the import closure; actual Control caller authority gates
+discovery and execution. Optional allow arrays only narrow descendants. Authored
+load_tool declarations and allow: granted opt-ins are removed and rejected, with
+no legacy compiler, Target alias or History conversion. Async Tool recovery keeps
+the original caller snapshot; cancellation/deadline is checked after historical
+authority reads and before effects. Final source 733ff717 / capture 582fa4dd passes
+both typechecks, the 566-file architecture check and 338 tests across 38 selected
+files. Four actual packaged scenarios pass across retained cohorts. The original
+permissions fixture error remains; a fixture-only correction passes four focused
+checks, root typecheck and the same-artifact desktop journey. No clean aggregate
+qualification or full-platform pass is claimed.
+Desktop 4061849d4df7c69600fe87ed77aa5f93e06c31f519cd858acab5fb15badec620
+is rebuilt, installed and verified after restart. Exactly nineteen owned runtime
+files change from 40e77b47; all other manifest entries, including shell/renderer,
+Cloud and logging inputs, are identical. Five reviewed source updates preserve
+105/106/29/14/14 grants and connections for Assistant, Builder, Video Studio,
+Claude and Codex. All five are available after restart. The latest generation
+25475, original instance execution/25484, all 1,323 original values and five
+preparations remain; History advances from 25509 to 25525 and ten preparations.
+Secret observations, sealed-key/vault fingerprints and Usage are unchanged.
+An external Reset preceded delivery; no earlier generation was restored. Normal
+Windows launch environment is retained. Independent unfinished document-retention
+and step-admission diagnostics in main are preserved outside this capture. No paid
+inference or arbitrary-provider media-workflow support is claimed.
+
+Responsive Tool grants delivery (2026-10-12): the shared conversation chooser
+uses the existing wide Dialog; canonical PermissionList lays out one, two or
+three columns from its actual containing width. Narrow panes retain one column.
+Search, selection, details and scrolling still have one shared implementation.
+Captured source b20f02bc passes both typechecks, 566-file architecture, fourteen
+focused tests and all three packaged chat-layout journeys, including measured
+1180/820/390 px layouts and persistent choices through both entry points.
+Actual desktop 40e77b471893bec5cb0cf39fa6ba5c9a8a1a2be4b58fc9872d3205d371e64493
+is rebuilt, installed and verified running. The intervening Cloud delivery
+3e82b561 and previous logging are retained byte-for-byte; only shell/app.asar
+and npm's regenerated hidden Cloud-client lock receipt differ. All thirteen
+preparations, configuration, secret observations and Usage remain; History is
+25475 before and after delivery. Original npm-ci SIGSEGV evidence is retained;
+canonical resume reused passed checks. The first UI-only candidate also passed,
+then was superseded to include the delivered Cloud changes. No full-platform,
+paid-model or hardware-repair claim.
+
+Desktop evaluation concurrency (2026-10-12): independent desktop experiments,
+qualifications and development checks no longer reserve windows-desktop or
+eval-laptop implicitly. Nightly admission reserves its prepared campaign alone.
+Each desktop experiment holds a unique cache-use lease, preserving cache retention
+without excluding other applications. Keep explicit resource leases for genuinely
+shared devices/accounts, cache writer exclusion and the existing CPU workload
+guard; do not restore blanket desktop/laptop queues for isolated tests.
+Frozen source a0c76fae passes both typechecks, the 566-file architecture check and
+sixty selected tests, including overlapping ownership and independent cancellation.
+Two actual Windows experiments on f44d22d5 pass with 43.397 seconds of overlap
+while another owner holds the legacy desktop mutex. Final rebuilt 62029863 passes
+two packaged journeys; it is a verified evaluation artifact, not a user install.
+The independently delivered shared chooser f44d22d5 is still installed and verified
+running. The original Enter-input fixture failure and initial snapshot failure
+remain evidence. Concurrent diagnostics/product drafts are preserved outside this
+capture; no full-platform pass is claimed. See
+scripts/evaluation-concurrency.ts for the maintained native witness.
+
+Shared Tool chooser delivery (2026-10-12): cards show only contextual suggested
+Tools; All tools and the agent menu open one workspace-owned
+ConversationAccessHost, reusing ConversationAccessView and PermissionList.
+No second full list, search or permission owner lives in a card. Navigation
+revalidates the original publication and machine generation and grants nothing.
+Final desktop f44d22d59c8cf4ce91cfb63382e749b8fd45fe33aed7c27c6f0b3f7108abb516
+is rebuilt, installed and verified running, preserving logging release 2326964d.
+Captured source 85df38cb passes both typechecks, 566-file architecture, fourteen
+focused checks and three packaged permissions/feed/client UX journeys. A final
+fixture-only capture ce303d5b passes the permissions journey with visible light
+and dark cards, shared search, scroll and retained choices. The original blank
+theme snapshot and parallel Enter-input failure remain evidence; the fixture
+now waits for visible controls and clicks the enabled Send button once.
+The user's no-queue instruction authorized an isolated parallel Windows trial;
+the peer lease and workload guard remained intact. Actual delivery preserved all
+thirteen preparations, configuration, secret observations and Usage; History
+advanced from 25474 to 25475. The original Higgsfield document is unchanged and
+uses the new card/chooser bridge. Completion observation at 04:03 UTC confirms
+the same installed artifact and running shell/backend. No full-suite or live
+model quality claim.
 
 Platform logging delivery (2026-10-12): portable structured metadata logging now
 covers Control, History, models/Usage, components/services/schedules, HTTP,
@@ -348,6 +665,30 @@ The previous runtime with the final redesigned UI is artifact
 Original preparations and program bytes must remain intact; source core changes
 remain in main. Live-profile restoration needs qualification before that core
 can be delivered again. Running-app replacement remains authorized.
+
+Verification cost and desktop scope (user, 2026-10-14): use the affected test files
+or a maintained suite during development. Bare `npm test` and `npm run check`
+must not dispatch the whole platform; full regression requires explicit `--all`
+(`eval qualify --check full` remains explicit release-wide scope). Inspect
+`npm run check -- --plan --suite <suite.json>` before expensive work. Do not repeat
+successful unchanged checks or builds merely because a new task/capture started.
+Use `eval plan/qualify --cases <comma-separated-scenario-paths>` to select affected
+journeys before build admission; API-only selections do not require desktop.
+Static check logs and build outputs may be reused only with matching inputs and
+verified content. Behavioral tests still execute when selected; use `eval resume`
+for an unchanged interrupted qualification. A scoped pass is not a full-suite pass.
+
+Desktop builds/journeys are required for affected packaged-client behavior or an
+authorized application delivery, not for every runtime, test, evaluator or docs
+edit. This supersedes broader automatic rebuild requirements below: choose the
+narrowest boundary that proves the change. A retained exact build is valid when
+its actual inputs and outputs are unchanged. Delivery must still verify the final
+source/build/installed/running identities and preserve concurrent fixes and data.
+
+Create new task worktrees from current main after shared harness changes are
+integrated. Working-tree-only edits in another checkout are not inherited. Existing
+tasks may merge the harness commit before their next capture; never patch a frozen
+qualification source or silently upgrade its evaluator while resuming it.
 
 Desktop replacement authorization (user, 2026-10-12): the user explicitly permits
 stopping and replacing their running Berry application for an authorized update,
