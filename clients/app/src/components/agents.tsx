@@ -1,6 +1,6 @@
 import {Notice} from '../ui/notice.tsx'
 import {useState, type ReactNode} from 'react'
-import {Text, View, useWindowDimensions} from 'react-native'
+import {Text, View} from 'react-native'
 import type {Agent, Api, PendingAgent} from '../../../shared/api.ts'
 import type {Snapshot} from '../client.ts'
 import {useTheme} from '../ui/theme.tsx'
@@ -9,7 +9,8 @@ import {BundleInstall} from './bundle-install.tsx'
 import type {Environment} from '../platform/contracts.ts'
 import {AgentUpdate} from './agent-update.tsx'
 import {PendingAgentSetup} from './pending-agent-setup.tsx'
-import {AgentIcon, CollectionPage, CollectionSearch, CollectionEmpty, Details, StatusLabel, displayName, listText} from '../ui/collection.tsx'
+import {CollectionGrid, CollectionPage, CollectionSearch, CollectionEmpty, Details, StatusLabel, displayName, listText} from '../ui/collection.tsx'
+import {AgentIcon} from './agent-icon.tsx'
 import type {InterfaceOffer} from './surface.tsx'
 import {DiscoveredAgents} from './discovered-agents.tsx'
 
@@ -19,7 +20,7 @@ export function Agents({api, environment, state, pendingAgents, offers, renderOf
   open(id: string): void; launch(id: string): void; remove(id: string): Promise<void>; refresh(): Promise<void>; configure(required?: readonly string[]): void; initialAgent?: string | undefined
   apply?(id?: string): Promise<void>
 }) {
-  const {color} = useTheme(), {width} = useWindowDimensions()
+  const {color} = useTheme()
   const [search, setSearch] = useState(''), [selected, setSelected] = useState<string | undefined>(initialAgent)
   const [confirmRemove, setConfirmRemove] = useState(false), [removing, setRemoving] = useState(false)
   const [error, setError] = useState('')
@@ -42,7 +43,7 @@ export function Agents({api, environment, state, pendingAgents, offers, renderOf
     return <CollectionPage title={pending.title} description={pending.description}>
       <View style={{alignItems: 'flex-start'}}><Button label="Back to agents" icon="arrow-back" onPress={() => navigate()} /></View>
       <View style={{padding: 24, gap: 16, borderRadius: 18, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
-        <View style={{flexDirection: 'row', alignItems: 'center', gap: 12}}><AgentIcon name={pending.title} /><StatusLabel label="Needs setup" attention /></View>
+        <View style={{flexDirection: 'row', alignItems: 'center', gap: 12}}><AgentIcon name={pending.title} icons={pending.icons} /><StatusLabel label="Needs setup" attention /></View>
         <Text style={{color: color.secondary, fontSize: 15, lineHeight: 23}}>This agent is configured on your machine. Review its required connections and access to finish setup.</Text>
         <PendingAgentSetup key={`${pending.installation}:${pending.version}`} api={api} pending={pending} connected={!!connected} updated={refresh} />
         <View style={{alignItems: 'flex-start'}}><Button label="Open component settings" icon="settings-outline" onPress={configure} /></View>
@@ -75,7 +76,7 @@ export function Agents({api, environment, state, pendingAgents, offers, renderOf
       <View style={{alignItems: 'flex-start'}}><Button label="Back to agents" icon="arrow-back" onPress={() => navigate()} /></View>
       <View style={{padding: 24, gap: 18, borderRadius: 18, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
         <View style={{flexDirection: 'row', alignItems: 'center', gap: 12}}>
-          <AgentIcon name={displayName(agent)} /><StatusLabel label={agent.available ? agent.reason ? 'Some tools need attention' : 'Ready to use' : 'Needs setup'} attention={!agent.available || !!agent.reason} />
+          <AgentIcon name={displayName(agent)} icons={agent.icons} /><StatusLabel label={agent.available ? agent.reason ? 'Some tools need attention' : 'Ready to use' : 'Needs setup'} attention={!agent.available || !!agent.reason} />
         </View>
         {(!agent.available || !!agent.reason) && <>
           <Text style={{color: color.secondary, lineHeight: 22}}>{agent.available
@@ -120,10 +121,10 @@ export function Agents({api, environment, state, pendingAgents, offers, renderOf
     .filter(offer => (offer.title + ' ' + offer.fallback).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
   return <CollectionPage title="All agents" description="Your agents and their setup." actions={<BundleInstall api={api} state={state} environment={environment} refresh={refresh} open={open} configure={configure} />}>
     {listed.length > 4 && <CollectionSearch label="Search agents" value={search} onChange={setSearch} />}
-    <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 16}}>
-      {matching.map(item => <View key={item.id} testID={`agent-${item.id}`} style={{width: width >= 1000 ? '48%' : '100%', flexGrow: 1, padding: 24, gap: 16, borderRadius: 20, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
+    <CollectionGrid>
+      {matching.map(item => <View key={item.id} testID={`agent-${item.id}`} style={{flexGrow: 1, padding: 24, gap: 16, borderRadius: 20, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
         <View style={{flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12}}>
-          <AgentIcon name={displayName(item)} />
+          <AgentIcon name={displayName(item)} icons={item.icons} />
           <Button label={`Manage ${item.title ?? item.name}`} icon="ellipsis-horizontal" compact onPress={() => navigate(item.id)} />
         </View>
         <View style={{gap: 8, flexGrow: 1}}>
@@ -137,7 +138,7 @@ export function Agents({api, environment, state, pendingAgents, offers, renderOf
           {!('pending' in item) && !item.conversation && !offers.some(offer => offer.target === item.target) && <Text style={{color: color.muted, fontSize: 12}}>Available through its supported interfaces</Text>}
         </View>
       </View>)}
-    </View>
+    </CollectionGrid>
     {standalone.map(offer => <View key={`${offer.selection?.id}/${offer.root}/${offer.name}`} style={{padding: 24, gap: 12, borderRadius: 20, backgroundColor: color.surface, borderWidth: 1, borderColor: color.border}}>
       <Text style={{color: color.ink, fontSize: 18, fontWeight: '600'}}>{offer.title}</Text>
       <Text style={{color: color.secondary, lineHeight: 22}}>{offer.fallback}</Text>

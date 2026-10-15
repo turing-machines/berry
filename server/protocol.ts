@@ -4,6 +4,7 @@ import type {ExecutionDetails} from '../machine/control/execution.ts'
 import type {Installation, InstallationSelection, InstallationReview, CompositionDescription, CompositionRequirements} from '../machine/installations.ts'
 import type {PackageDefinition, AgentDeclarations} from '../machine/package.ts'
 import {isAgentWelcome, type AgentWelcome} from '../machine/agent-welcome.ts'
+import {isIcons, type Icon} from '../machine/icon.ts'
 import type {PortRecord} from '../machine/ports/port.ts'
 import type {UpdateReview} from '../machine/updates.ts'
 
@@ -17,17 +18,17 @@ export type ExecutionStatus = Readonly<{id: string; instanceId: string; status: 
   port?: Readonly<{input: boolean; output: boolean}>;
   calls: readonly Readonly<{id: string; target: Target | null}>[]; previousExecutionId?: string}>
 export type Agent = Readonly<{id: string; target: string; name: string; title?: string; description: string;
-  welcome?: AgentWelcome;
+  welcome?: AgentWelcome; icons?: readonly Icon[];
   conversation: boolean; acceptsEmptyInput?: boolean; available: boolean; preparing?: true; reason?: string;
   executionId?: string; instanceId?: string; selection?: InstallationSelection}>
 export type Instance = Readonly<{id: string; target: string; name: string; title?: string; description: string;
-  welcome?: AgentWelcome;
+  welcome?: AgentWelcome; icons?: readonly Icon[];
   agentId?: string; executionId: string; conversation: boolean; available: boolean; preparing?: true; reason?: string;
   startedAt: number; updatedAt: number; revision: number; preview: string; acceptsInput: boolean;
   status: 'running' | 'idle' | 'terminated' | 'unknown'; outcome: Outcome | null; waitingInput: boolean}>
 export type Home = Readonly<{agentId?: string; installation?: string; instanceId?: string}>
 export type PendingInstallation = Readonly<{id: string; version: number; reason: string;
-  agents: readonly Readonly<{id: string; name: string; title: string; description: string}>[]}>
+  agents: readonly Readonly<{id: string; name: string; title: string; description: string; icons?: readonly Icon[]}>[]}>
 export type PendingAgent = PendingInstallation['agents'][number] & Readonly<{pending: true; available: false; installation: string; version: number; reason: string}>
 export type MachineInfo = Readonly<{machineId: string; generation: number; resettable: boolean; initializing?: true;
   revision?: number; entry?: string; home?: Home; agents: readonly Agent[]; pending?: readonly PendingInstallation[]; executionId?: string; resources?: readonly string[]}>
@@ -87,7 +88,7 @@ function agent(value: unknown): boolean {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const item = value as Record<string, unknown>
   return id(item.id) && id(item.target) && id(item.name) && string(item.description) && optional(item.title, string)
-    && optional(item.welcome, isAgentWelcome)
+    && optional(item.welcome, isAgentWelcome) && optional(item.icons, isIcons)
     && typeof item.conversation === 'boolean' && typeof item.available === 'boolean'
     && optional(item.preparing, value => value === true) && !(item.preparing && item.available)
     && optional(item.acceptsEmptyInput, value => typeof value === 'boolean') && optional(item.reason, string)
@@ -111,7 +112,8 @@ export function readMachineInfo(value: unknown): MachineInfo {
       installations.add(pending.id)
       for (const value of pending.agents) {
         const entry = record(value, 'pending agent')
-        if (![entry.id, entry.name, entry.title].every(id) || !string(entry.description) || identities.has(entry.id as string)) throw new Error('Invalid pending agent')
+        if (![entry.id, entry.name, entry.title].every(id) || !string(entry.description) || !optional(entry.icons, isIcons)
+          || identities.has(entry.id as string)) throw new Error('Invalid pending agent')
         identities.add(entry.id as string)
       }
     }

@@ -18,5 +18,7 @@ export const dark: Colors = Object.freeze({
   bubbleIn: '#2b272c', bubbleInInk: '#eee8ec', bubbleOut: '#2b5278', bubbleOutInk: '#ffffff',
 })
 export type ThemeMode = 'system' | 'light' | 'dark'
-export const metrics = Object.freeze({contentWidth: 760, textSize: 15, textLine: 23,
+// A text line stays within a readable measure; diagrams, tables and code may use
+// the whole conversation width, so an answer is as wide as what it shows.
+export const metrics = Object.freeze({contentWidth: 760, textSize: 15, textLine: 23, textMeasure: 560,
   space: Object.freeze({small: 6, regular: 12, section: 20}), radius: Object.freeze({control: 12, card: 18}), codeSize: 13})

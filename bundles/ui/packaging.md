@@ -31,3 +31,9 @@ Both fields are optional. Use plain text up to 4096 characters and at most eight
 distinct, nonblank suggestions of at most 512 characters. Omitted suggestions
 produce no buttons. A suggestion only fills an empty draft, never sends input.
 Keep the agent name in its public title instead of repeating it in the welcome.
+
+An agent package may ship its icon as the MCP `icons` list:
+`icons: [{src: icon.svg, sizes: ["any"]}, {src: icon-dark.png, theme: dark}]`.
+Each `src` is a PNG, JPEG, WebP or SVG file of at most 64 KiB beside
+`package.yaml`; the build embeds it, so showing it needs no network. Agents,
+the taskbar and installation review show it instead of the title's initials.

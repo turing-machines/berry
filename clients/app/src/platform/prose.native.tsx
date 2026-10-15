@@ -13,7 +13,7 @@ export const Prose = memo(function Prose({text, embedded = false}: {text: string
   const {color} = useTheme(), tree = useMemo(() => parseProse(text), [text])
   const [linkError, setLinkError] = useState(''), [expanded, setExpanded] = useState(false)
   const preview = useMemo(() => prosePreview(tree), [tree])
-  const style = {fontSize: metrics.textSize, lineHeight: metrics.textLine, color: color.ink}
+  const style = {fontSize: metrics.textSize, lineHeight: metrics.textLine, color: color.ink, maxWidth: metrics.textMeasure}
   const render = (items: readonly ProseNode[]): ReactNode => items.map((node, index) => {
     const children = render(node.children), key = index
     switch (node.type) {

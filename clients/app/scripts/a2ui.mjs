@@ -18,7 +18,7 @@ async function open(){
   await page.getByTestId('taskbar').getByRole('button',{name: 'History',exact:true}).click()
   await page.getByRole('button',{name:'Tools',exact:true}).click()
   await page.getByRole('button',{name:'View interface: Declarative notes',exact:true}).click()
-  await page.getByRole('button',{name:'Open interface: Declarative notes',exact:true}).click()
+  await page.getByRole('button',{name:'Open Declarative notes',exact:true}).click()
   return page.frameLocator('iframe[title="Declarative notes"]')
 }
 try{

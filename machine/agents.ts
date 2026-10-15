@@ -268,7 +268,7 @@ export class Agents {
     return [...this.#public()].map(([id, entry]) => {
       const executionId = this.current(id)
       return { id, target: entry.target, name: entry.name, title: entry.title, description: entry.description,
-        ...(entry.welcome === undefined ? {} : {welcome: entry.welcome}),
+        ...(entry.welcome === undefined ? {} : {welcome: entry.welcome}), ...(entry.icons === undefined ? {} : {icons: entry.icons}),
         ...(entry.selection ? {selection: entry.selection} : {}),
         available: entry.available, ...(entry.reason === undefined ? {} : { reason: entry.reason }),
         ...(entry.preparing ? {preparing: entry.preparing} : {}),
@@ -280,7 +280,7 @@ export class Agents {
   pending() {
     return this.#machine.pendingInstallations.map(({selection, agents, reason}) => ({id: selection.id, version: selection.version, reason,
       agents: Object.entries(agents).map(([name, declaration]) => ({id: agentId(selection.id, name), name,
-        title: declaration.title, description: declaration.description}))}))
+        title: declaration.title, description: declaration.description, ...(declaration.icons === undefined ? {} : {icons: declaration.icons})}))}))
   }
 
   #opened(execution: ExecutionView): boolean {
@@ -306,14 +306,14 @@ export class Agents {
       // identify earlier work. A matching package cannot supply public labels.
       const definition = agent ? {name: agent.id, title: agent.title, description: agent.description,
         ...(agent.welcome === undefined ? {} : {welcome: agent.welcome})} : initial.target.definition
-      return {...entry, ...definition, welcome: agent?.welcome, available: prepared.available,
+      return {...entry, ...definition, welcome: agent?.welcome, icons: agent?.icons, available: prepared.available,
         ...(prepared.preparing ? {preparing: prepared.preparing} : {}),
         ...(prepared.reason === undefined ? {} : {reason: prepared.reason})}
     }
     if (origin !== undefined) return
     const configured = this.#configuration.entry?.target === target ? this.#configuration.entry : undefined
     return configured ? {...configured, permissions: initial.permissions, ...initial.target.definition,
-      welcome: undefined, available: this.#machine.hasTarget(initial.target)} : undefined
+      welcome: undefined, icons: undefined, available: this.#machine.hasTarget(initial.target)} : undefined
   }
 
   instance(id: string) {
@@ -339,7 +339,7 @@ export class Agents {
     return immutable({ id, target: initial.target.id, name: definition.name, description: definition.description,
       ...(publicId === undefined ? {} : {agentId: publicId}),
       ...(definition.title === undefined ? {} : {title: definition.title}),
-      ...(entry?.welcome === undefined ? {} : {welcome: entry.welcome}),
+      ...(entry?.welcome === undefined ? {} : {welcome: entry.welcome}), ...(entry?.icons === undefined ? {} : {icons: entry.icons}),
       executionId: execution.id, conversation: entry?.conversation === true,
       ...(preparing ? {preparing: true as const} : {}),
       ...(reason === undefined ? {} : {reason}),
@@ -476,10 +476,10 @@ export class Agents {
     const entry = agent && after.installation.exports.find(item => item.name === agent.entry)
     if (!entry?.conversation) throw new Error('Preparation does not expose the original conversational agent')
     const target = after.installation.bindings.find(item => item.id === entry.target)!
-    // Welcome copy and the package description are presentation, not the
-    // retained conversation's identity or callable contract.
+    // Welcome copy, icons and the package description are presentation, not
+    // the retained conversation's identity or callable contract.
     const metadata = (item: typeof after) => item.package ? {...item.package, content: null, description: null,
-      agents: Object.fromEntries(Object.entries(item.agents).map(([id, {welcome, ...declaration}]) => [id, declaration])),
+      agents: Object.fromEntries(Object.entries(item.agents).map(([id, {welcome, icons, ...declaration}]) => [id, declaration])),
     } : null
     if (!before || address(metadata(before.prepared)) !== address(metadata(after)))
       throw new Error('Conversation updates require the same package identity and public declarations')

@@ -32,7 +32,7 @@ const resize = () => {
   const fit=Math.min(widthFit(), Math.max(0.01, (window.innerHeight - 72) / height)), scale=fit*zoom
   graph.style.maxWidth='none';graph.style.width=`${width*scale}px`;graph.style.height=`${height*scale}px`
   document.getElementById('zoom').textContent=`${Math.round(scale*100)}%`
-  send({status:'ready',height:Math.min(560,Math.max(160,height*widthFit()+72))})
+  send({status:'ready',width:width+24,height:Math.min(560,Math.max(160,height*widthFit()+72))})
 }
 document.getElementById('out').onclick=()=>{zoom=Math.max(0.5,zoom/1.25);resize()}
 document.getElementById('in').onclick=()=>{zoom=Math.min(8,zoom*1.25);resize()}
@@ -80,7 +80,7 @@ const draw=async()=>{
   status.hidden=false
   document.getElementById('controls').hidden=true
   status.textContent = 'This diagram could not be rendered. Open Source to read or copy it.'
-  send({status: 'error', height: 160})
+  send({status: 'error', width: 480, height: 160})
 }
   }
   rendering=false

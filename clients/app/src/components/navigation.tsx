@@ -4,7 +4,8 @@ import {useEffect, useRef, useState} from 'react'
 import {Pressable, ScrollView, Text, View, useWindowDimensions} from 'react-native'
 import {Ionicons} from '@expo/vector-icons'
 
-import {AgentIcon} from '../ui/collection.tsx'
+import {AgentIcon} from './agent-icon.tsx'
+import type {Icon} from '../../../../machine/icon.ts'
 import {useTheme} from '../ui/theme.tsx'
 
 
@@ -30,7 +31,7 @@ export function useTaskbarPosition(storage: Storage) {
   return {position, setPosition, ready, error}
 }
 
-export type OpenView = Readonly<{id: string; title: string; label: string; icon?: IconName; iconLabel?: string; status: string;
+export type OpenView = Readonly<{id: string; title: string; label: string; icon?: IconName; iconLabel?: string; icons?: readonly Icon[] | undefined; status: string;
   attention: boolean; selected: boolean; disabled: boolean; open(): void}>
 
 export function Navigation({position, place, items, navigate, settingsInAccount = false}: {
@@ -75,9 +76,9 @@ export function Navigation({position, place, items, navigate, settingsInAccount 
         aria-current={item.selected ? 'page' : undefined}
         accessibilityHint={item.status} accessibilityState={{selected: item.selected, disabled: item.disabled}} disabled={item.disabled} onPress={item.open}
         style={({pressed}) => ({flexShrink: 0, width: vertical ? '100%' : 56, height: 56, padding: 4, borderRadius: 14,
-          borderWidth: 1, borderColor: item.selected ? color.accent : 'transparent', backgroundColor: item.selected ? color.accentSoft : pressed ? color.fill : 'transparent',
+          backgroundColor: item.selected ? color.accentSoft : pressed ? color.fill : 'transparent',
           flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 3, opacity: item.disabled ? 0.4 : 1})}>
-        <View>{item.icon ? <Ionicons name={item.icon} size={24} color={color.accent} /> : <AgentIcon name={item.iconLabel ?? item.title} small />}
+        <View>{item.icon ? <Ionicons name={item.icon} size={24} color={color.accent} /> : <AgentIcon name={item.iconLabel ?? item.title} icons={item.icons} size={32} />}
           {item.attention && <View style={{position: 'absolute', top: 0, right: -2, width: 7, height: 7, borderRadius: 4, backgroundColor: color.danger}} />}</View>
       </Pressable>)}
     </ScrollView>

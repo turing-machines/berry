@@ -6,18 +6,20 @@ import {validateDefinition, validateValue} from './control/tool-definition.ts'
 
 export type PackageMetadata = Readonly<{name: string; version: string; description?: string}>
 import {isAgentWelcome, type AgentWelcome} from './agent-welcome.ts'
+import {isIcons, type Icon} from './icon.ts'
 export type {AgentWelcome} from './agent-welcome.ts'
-export type AgentDeclaration = Readonly<{title: string; description: string; entry: string; welcome?: AgentWelcome}>
+export type AgentDeclaration = Readonly<{title: string; description: string; entry: string; welcome?: AgentWelcome; icons?: readonly Icon[]}>
 export type AgentDeclarations = Readonly<Record<string, AgentDeclaration>>
 export type PackageDefinition = PackageMetadata & Readonly<{implementation: 'package-v1'; content: Reference; agents?: AgentDeclarations}>
 
 
 export function readAgent(value: unknown, name = 'agent'): AgentDeclaration {
-  if (!isObject(value) || !hasKeys(value, ['title', 'description', 'entry'], ['welcome'])
+  if (!isObject(value) || !hasKeys(value, ['title', 'description', 'entry'], ['welcome', 'icons'])
     || typeof value.title !== 'string' || typeof value.description !== 'string'
     || typeof value.entry !== 'string' || !value.entry || value.entry.length > 128)
     throw new Error('An agent requires a title, a description and a callable export entry')
   if (value.welcome !== undefined && !isAgentWelcome(value.welcome)) throw new Error(`Invalid welcome for agent ${JSON.stringify(name)}`)
+  if (value.icons !== undefined && !isIcons(value.icons)) throw new Error(`Invalid icons for agent ${JSON.stringify(name)}: at most eight embedded PNG, JPEG, WebP or SVG data URIs`)
   try {validateDefinition({name, title: value.title, description: value.description})}
   catch (error) {throw new Error(`Invalid agent ${JSON.stringify(name)}: ${error instanceof Error ? error.message : String(error)}`)}
   return immutable(value) as AgentDeclaration

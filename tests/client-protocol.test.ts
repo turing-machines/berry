@@ -44,6 +44,14 @@ test('pending installation declarations carry a version without claiming an exec
     assert.throws(() => readInstallations({selections: [invalid]}))
 })
 
+test('agent icons reach clients only as embedded images', () => {
+  const icon = {src: 'data:image/png;base64,iVBORw0KGgo=', sizes: ['48x48'], theme: 'dark'}
+  assert.deepEqual(readMachineInfo({...info, agents: [{...agent, icons: [icon]}]}).agents[0]!.icons, [icon])
+  for (const icons of [[], [{src: 'https://example.com/icon.png'}], [{...icon, src: 'data:text/html;base64,PHA+'}], [{...icon, sizes: ['large']}],
+    [{...icon, mimeType: 'image/jpeg'}], [{...icon, theme: 'sepia'}], Array.from({length: 9}, () => icon)])
+    assert.throws(() => readMachineInfo({...info, agents: [{...agent, icons}]}), /agent listing/, JSON.stringify(icons).slice(0, 80))
+})
+
 test('wire readers refuse malformed lifecycle declarations before a client can observe or retry them', async () => {
   const observed = readMachineInfo(info)
   assert.equal(Object.isFrozen(observed.agents[0]), true)

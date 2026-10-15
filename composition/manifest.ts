@@ -20,6 +20,8 @@ export type Manifest = PackageMetadata & Readonly<{
   title?: string
   entry?: string
   welcome?: AgentDeclaration['welcome']
+  /** MCP Icon fields; each src is an image file path relative to this manifest. */
+  icons?: readonly Readonly<{src: string; mimeType?: string; sizes?: readonly string[]; theme?: 'light' | 'dark'}>[]
   requires?: readonly string[]
   exports?: readonly string[]
   imports?: readonly (Readonly<{name: string; export?: string}> & (
@@ -30,14 +32,17 @@ export type Manifest = PackageMetadata & Readonly<{
 }>
 
 export function readManifest(value: unknown): Manifest {
-  if (!isObject(value) || !hasKeys(value, ['kind', 'name', 'version'], ['description', 'title', 'entry', 'welcome', 'requires', 'exports', 'imports', 'resources', 'interfaces', 'component'])
+  if (!isObject(value) || !hasKeys(value, ['kind', 'name', 'version'], ['description', 'title', 'entry', 'welcome', 'icons', 'requires', 'exports', 'imports', 'resources', 'interfaces', 'component'])
     || !['agent', 'library', 'component'].includes(String(value.kind)))
     throw new Error('Invalid package manifest (package.yaml): declare kind, name and version directly; an agent also requires title, description and entry')
   readPackageMetadata({name: value.name, version: value.version, ...(value.description === undefined ? {} : {description: value.description})})
   if (value.kind === 'agent') {
     readAgent({title: value.title, description: value.description, entry: value.entry, ...(value.welcome === undefined ? {} : {welcome: value.welcome})})
     if (typeof value.description !== 'string' || !value.description.trim()) throw new Error('An agent requires a meaningful description')
-  } else if (['title', 'entry', 'welcome'].some(key => key in value)) throw new Error('Only an agent package declares title, entry and welcome')
+    if (value.icons !== undefined && (!Array.isArray(value.icons) || !value.icons.length || value.icons.length > 8 || value.icons.some(icon => !isObject(icon)
+      || !hasKeys(icon, ['src'], ['mimeType', 'sizes', 'theme']) || typeof icon.src !== 'string' || !icon.src.trim() || /^[a-z][a-z0-9+.-]*:/i.test(icon.src))))
+      throw new Error('Manifest icons list one to eight images; each src is an image file path relative to package.yaml')
+  } else if (['title', 'entry', 'welcome', 'icons'].some(key => key in value)) throw new Error('Only an agent package declares title, entry, welcome and icons')
   if ((value.kind === 'component') !== (value.component !== undefined)) throw new Error('Component packages require a component declaration')
   if (value.requires !== undefined && (!Array.isArray(value.requires) || value.requires.length > 128
     || value.requires.some(name => typeof name !== 'string' || !/^[a-zA-Z0-9_.-]{1,128}$/.test(name))

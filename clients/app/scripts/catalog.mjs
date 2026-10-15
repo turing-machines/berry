@@ -16,7 +16,7 @@ async function open(){
   await page.getByTestId('taskbar').getByRole('button',{name: 'History',exact:true}).click()
   await page.getByRole('button',{name:'Tools',exact:true}).click()
   await page.getByRole('button',{name:'View interface: Catalog form',exact:true}).click()
-  await page.getByRole('button',{name:'Open interface: Catalog form',exact:true}).click()
+  await page.getByRole('button',{name:'Open Catalog form',exact:true}).click()
   return page.frameLocator('iframe[title="Catalog form"]')
 }
 try{

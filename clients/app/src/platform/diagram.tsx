@@ -11,7 +11,7 @@ function Preview({source, expanded = false, dismiss}: {source: string; expanded?
   const channel = useMemo(() => crypto.randomUUID(), [source])
   const appearance = useRef({scheme,color});appearance.current={scheme,color}
   const present = useCallback(() => frame.current?.contentWindow?.postMessage({protocol:'berry.diagram.appearance/1',channel,dark:scheme==='dark',color},'*'),[channel,scheme,color])
-  const [document, setDocument] = useState(''), [height, setHeight] = useState(280), [error, setError] = useState('')
+  const [document, setDocument] = useState(''), [height, setHeight] = useState(280), [width, setWidth] = useState(640), [error, setError] = useState('')
   const [documentReady, setDocumentReady] = useState(false)
   useEffect(() => {
     if (visible) return
@@ -36,6 +36,7 @@ function Preview({source, expanded = false, dismiss}: {source: string; expanded?
       setDocumentReady(true)
       clearTimeout(timeout)
       if (typeof event.data.height === 'number' && Number.isFinite(event.data.height)) setHeight(Math.max(160, Math.min(560, event.data.height)))
+      if (typeof event.data.width === 'number' && Number.isFinite(event.data.width)) setWidth(Math.max(240, Math.min(4096, event.data.width)))
     }
     window.addEventListener('message', receive)
     const timeout = setTimeout(() => {if (active) {setDocument(''); setError('The diagram took too long to draw. Its source is available.')}}, 15000)
@@ -50,7 +51,9 @@ function Preview({source, expanded = false, dismiss}: {source: string; expanded?
   }, [source, channel, visible, dismiss])
   useEffect(present,[present])
   if (error) return <p role="status" style={{padding: 16}}>{error}</p>
-  return <div ref={host} style={{minHeight: 160, position: 'relative'}}>
+  // The drawing's natural width sizes its card and widens its answer, up to the
+  // conversation width; a caption wider than the drawing still has no gap.
+  return <div ref={host} style={{minHeight: 160, position: 'relative', ...(expanded ? {} : {width, minWidth: '100%', maxWidth: '100%'})}}>
     {!!document && !documentReady && <p role="status" style={{position: 'absolute', margin: 0, padding: 16}}>Drawing diagram…</p>}
     {document ? <iframe ref={frame} title="Mermaid diagram" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={document} onLoad={present}
     // Before the document installs its gesture handler, let the feed receive
@@ -66,7 +69,7 @@ export function Diagram({source, complete}: {source: string; complete: boolean})
   const {color} = useTheme(), [showSource, setShowSource] = useState(false), [expanded, setExpanded] = useState(false), [message, setMessage] = useState('')
   const dismiss = useCallback(() => setExpanded(false), [])
   const button = {minHeight: 44, padding: '0 12px', font: 'inherit', fontSize: 12, background: 'none', border: 0, cursor: 'pointer', color: color.secondary}
-  return <figure aria-label="Mermaid diagram" style={{margin: '12px 0', border: `1px solid ${color.border}`, borderRadius: 12, overflow: 'hidden', background: color.fill}}>
+  return <figure aria-label="Mermaid diagram" style={{margin: '12px 0', width: 'fit-content', maxWidth: '100%', border: `1px solid ${color.border}`, borderRadius: 12, overflow: 'hidden', background: color.fill}}>
     <figcaption style={{display: 'flex', flexWrap: 'wrap', alignItems: 'center', padding: '0 6px 0 14px', gap: 4, color: color.secondary, fontSize: 12}}>
       <span style={{flex: 1}}>Diagram</span><span role="status">{message}</span>
       <button type="button" style={button} aria-pressed={showSource} onClick={() => setShowSource(!showSource)}>{showSource ? 'Diagram' : 'Source'}</button>

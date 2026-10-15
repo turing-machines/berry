@@ -6,8 +6,9 @@ import type {Environment} from '../platform/contracts.ts'
 import type {InstalledComponentView} from '../../../../machine/ui/components.ts'
 import {useTheme} from '../ui/theme.tsx'
 import {Button} from '../ui/button.tsx'
-import {CollectionPage, CollectionSearch, CollectionEmpty, CollectionIcon, Details, StatusLabel, displayName} from '../ui/collection.tsx'
+import {CollectionGrid, CollectionPage, CollectionSearch, CollectionEmpty, CollectionIcon, Details, StatusLabel, displayName} from '../ui/collection.tsx'
 import {OpenInstanceWindow} from './instance-view.tsx'
+import {AgentIcon} from './agent-icon.tsx'
 import type {ServiceView} from './service.tsx'
 import type {SurfaceView} from './surface.tsx'
 import {serviceHasView} from '../views.ts'
@@ -57,11 +58,11 @@ export function Resources({api, tab, navigate, state, environment, componentView
           <Button label="Needs attention" selected={filter === 'attention'} onPress={() => setFilter('attention')} />
         </View>
       </>}
-      <View style={{gap: 10}}>{matching.map(item => {
+      <CollectionGrid>{matching.map(item => {
         const label = item.title ?? item.name, expanded = details === item.id
-        return <View key={item.id} testID={`instance-${item.id}`} style={card}>
+        return <View key={item.id} testID={`instance-${item.id}`} style={{...card, flexGrow: 1}}>
           <View style={{flexDirection: 'row', alignItems: 'flex-start', gap: 14}}>
-            <CollectionIcon icon={item.conversation ? 'chatbubble-ellipses-outline' : 'document-text-outline'} />
+            {item.icons ? <AgentIcon name={displayName(item)} icons={item.icons} size={44} /> : <CollectionIcon icon={item.conversation ? 'chatbubble-ellipses-outline' : 'document-text-outline'} />}
             <View style={{flex: 1, minWidth: 0, gap: 6}}>
               <Text numberOfLines={2} style={{color: color.ink, fontSize: 15, fontWeight: '600'}}>{item.preview || displayName(item)}</Text>
               <Text style={{color: color.muted, fontSize: 12}}>{item.preview ? displayName(item) + ' · ' : ''}{activityTime(item.updatedAt)}</Text>
@@ -84,7 +85,7 @@ export function Resources({api, tab, navigate, state, environment, componentView
             </Details>
           </View>}
         </View>
-      })}</View>
+      })}</CollectionGrid>
       {!matching.length && <CollectionEmpty icon="chatbubbles-outline" title={items.length ? 'No matching history' : 'No history yet'}
         description={items.length ? 'Try another search or show all history.' : 'Open an agent to get started. You can return to your conversations and results here.'}>
         {items.length ? <Button label="Show all history" onPress={() => {setSearch(''); setFilter('all')}} /> : <Button label="Browse agents" primary onPress={openAgents} />}

@@ -9,6 +9,7 @@ import {useTheme} from '../ui/theme.tsx'
 import {Dialog} from '../platform/dialog'
 import {Button} from '../ui/button.tsx'
 import {Details, StatusLabel, listText} from '../ui/collection.tsx'
+import {AgentIcon} from './agent-icon.tsx'
 import {useResource} from '../resource.ts'
 
 function publishedBundles(value: unknown): readonly string[] {
@@ -69,9 +70,12 @@ export function BundleInstall({api, state, environment, refresh, open, configure
         </View>
       </> : <>
         {!!inspection?.package.description && <Text style={{color: color.ink, fontSize: 16, lineHeight: 23}}>{inspection.package.description}</Text>}
-        {agents.map(([id, agent]) => <View key={id} style={{padding: 12, gap: 6, borderWidth: 1, borderColor: color.border, borderRadius: 12}}>
-          <Text style={{color: color.ink, fontSize: 16, fontWeight: '600'}}>{agent.title}</Text>
-          <Text style={{color: color.secondary, lineHeight: 21}}>{agent.description}</Text>
+        {agents.map(([id, agent]) => <View key={id} style={{padding: 12, gap: 12, flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: color.border, borderRadius: 12}}>
+          <AgentIcon name={agent.title} icons={agent.icons} />
+          <View style={{flex: 1, minWidth: 0, gap: 4}}>
+            <Text style={{color: color.ink, fontSize: 16, fontWeight: '600'}}>{agent.title}</Text>
+            <Text style={{color: color.secondary, lineHeight: 21}}>{agent.description}</Text>
+          </View>
         </View>)}
         {inspection && !agents.length && <Text style={{color: color.secondary, lineHeight: 22}}>This is a reusable library. It adds no agents of its own; your agents can use what it provides.</Text>}
         {needsSetup && <View style={{gap: 6}}>

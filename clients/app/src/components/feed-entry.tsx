@@ -5,6 +5,8 @@ import {setStringAsync} from '../platform/clipboard.ts'
 import {useTheme} from '../ui/theme.tsx'
 
 const Alignment = createContext<'flex-start' | 'flex-end'>('flex-start')
+/** The conversation edge of the enclosing entry: start for answers, end for the person's own input. */
+export const useEdge = () => useContext(Alignment)
 
 // Nested prose, cards and galleries inherit the entry's edge, including previews.
 export function FeedContent({children, gap = 6}: {children: ReactNode; gap?: number}) {
@@ -45,7 +47,7 @@ export function FeedEntry({mine = false, at, text, status, children}: {
   const edge = mine ? 'flex-end' : 'flex-start'
   return <Alignment.Provider value={edge}>
     <View testID="feed-entry" {...{dataSet: {role: mine ? 'user' : 'assistant'}}} style={{width: '100%', minWidth: 0, alignItems: edge, gap: 4}}>
-      <View testID="message-content" style={{width: '80%', minWidth: 0}}>{children}</View>
+      <View testID="message-content" style={{width: '100%', minWidth: 0}}>{children}</View>
       {(at !== undefined || status || text) && <EntryMetadata at={at} text={text} status={status} />}
     </View>
   </Alignment.Provider>

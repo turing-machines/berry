@@ -15,6 +15,7 @@ import {FeedEntry} from './feed-entry.tsx'
 import {Progress} from './progress.tsx'
 import {ActivityReport} from './activity-report.tsx'
 import {Surface} from './surface.tsx'
+import type {SurfaceReference} from '../../../../machine/ui/content.ts'
 import {Button} from '../ui/button.tsx'
 import {ConversationWelcome} from './conversation-welcome.tsx'
 import type {MediaPart} from './attachments.tsx'
@@ -24,11 +25,12 @@ import {WorkNavigation} from './work-navigation.tsx'
 
 const day = (at: number) => new Date(at).toLocaleDateString(undefined, {year: 'numeric', month: 'short', day: 'numeric'})
 
-export function ConversationFeed({conversation, api, environment, onOpen, onInstance, newConversation, manage, readOnly=false}: {
+export function ConversationFeed({conversation, api, environment, onOpen, onPresent, onInstance, newConversation, manage, readOnly=false}: {
   conversation: Conversation; api: Api; environment: Environment
   readOnly?: boolean
   newConversation?: (() => void) | undefined; manage?: (() => void) | undefined
   onOpen(parts: readonly MediaPart[], index: number): void
+  onPresent?: ((source: SurfaceReference, title: string) => void) | undefined
   onInstance?: ((id: string, kind?: 'instance' | 'execution') => void) | undefined
 }) {
   const state = useSyncExternalStore(conversation.subscribe, conversation.snapshot)
@@ -88,6 +90,7 @@ export function ConversationFeed({conversation, api, environment, onOpen, onInst
           : <Message value={message.content} mine={message.role === 'user'} provisional={!!message.provisional} inert={!!message.inert} onOpen={onOpen} api={api} source={message.source}
             renderSurface={(source, index, onReady) => <Surface key={`${state.machineId}/${state.generation}/${message.id}/${index}/${source.surface}/${source.revision}`}
               api={api} source={source} identity={environment.identity} conversation historical={(revisions.get(source.surface) ?? source.revision) > source.revision} onInstance={onInstance} onOpen={onOpen} onReady={onReady}
+              onPresent={onPresent && (title => onPresent(source, title))}
               autoOpen={() => conversation.claimPresentation(message.id, index)} />} />}
         </FeedEntry>
       </View>}

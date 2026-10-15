@@ -39,7 +39,7 @@ function MessageBody({value,mine,provisional,inert=false,onOpen}: {value:Json;mi
     : typeof value === 'string' ? value : JSON.stringify(value), parts: retained?.parts ?? []} : messageContent(value,mine)
   const media = parts.filter((part): part is MediaPart => !('text' in part))
   return <FeedContent>
-    {!!text && <View testID="message-bubble" style={{ maxWidth: '100%', opacity: mine && provisional ? 0.72 : 1, borderRadius: 18, ...(mine ? { borderBottomRightRadius: 5 } : { borderBottomLeftRadius: 5 }),
+    {!!text && <View testID="message-bubble" style={{ maxWidth: mine ? '80%' : '100%', opacity: mine && provisional ? 0.72 : 1, borderRadius: 18, ...(mine ? { borderBottomRightRadius: 5 } : { borderBottomLeftRadius: 5 }),
       paddingHorizontal: 14, paddingVertical: 9, backgroundColor: mine ? color.bubbleOut : color.bubbleIn }}>
       {mine ? <Text selectable style={{ fontSize: 15, lineHeight: 23, color: color.bubbleOutInk }}>{text}</Text> : <Prose text={text} />}
     </View>}

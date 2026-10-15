@@ -17,13 +17,19 @@ import {readResolvedSurface, type ResolvedSurface} from '../../../../server/obse
 import {publicationUnavailable, siteUnavailable} from '../presentation.ts'
 import {formats} from '../platform/site-support'
 import {catalogAction} from '../ui-catalog-actions.ts'
+import {ReferenceChip} from '../ui/reference-chip.tsx'
+import {CollectionIcon} from '../ui/collection.tsx'
+import {AgentChip} from './agent-icon.tsx'
+import type {Icon} from '../../../../machine/icon.ts'
 export type {SurfaceView} from '../../../../server/observations.ts'
 export type {InterfaceOffer} from '../../../../server/presentation.ts'
 
 // History is inert. A captured catalog document without callable actions may
 // render on replay; arbitrary documents still require an explicit opening.
 // This component has no conversation dependency and owns no application state.
-export function Surface({api, source, identity, onInstance, onOpen, autoOpen, onReady, conversation=false, viewport=false, historical=false}: {api: Api; source: SurfaceReference; identity(): string; onInstance?: ((id: string, kind?: 'instance' | 'execution') => void) | undefined; onOpen?: (parts:readonly MediaPart[],index:number) => void; autoOpen?: () => boolean; onReady?:(()=>void)|undefined; conversation?:boolean; viewport?:boolean; historical?:boolean}) {
+export function Surface({api, source, identity, onInstance, onOpen, onPresent, owner, autoOpen, onReady, conversation=false, viewport=false, historical=false}: {api: Api; source: SurfaceReference; identity(): string; onInstance?: ((id: string, kind?: 'instance' | 'execution') => void) | undefined; onOpen?: (parts:readonly MediaPart[],index:number) => void
+  onPresent?: ((title: string) => void) | undefined; owner?: Readonly<{title: string; icons?: readonly Icon[] | undefined; open(): void}> | undefined
+  autoOpen?: () => boolean; onReady?:(()=>void)|undefined; conversation?:boolean; viewport?:boolean; historical?:boolean}) {
   const {color} = useTheme()
   const [opened, setOpened] = useState(false)
   const [height, setHeight] = useState(180)
@@ -164,12 +170,19 @@ export function Surface({api, source, identity, onInstance, onOpen, autoOpen, on
   const input=value?.format==='input'
   const inactive=historical || value?.current===false
   const inline=conversation && (input || value?.format==='json-render' || value?.format==='a2ui')
-  // A workspace owns its viewport and close action; documents in history retain
-  // intrinsic height and explicit opening. Both use the same mount and outbox.
-  return <View testID="conversation-surface" style={{width: '100%', minWidth: 0, gap: 10, ...(viewport ? {flex:1,minHeight:0} : {}), ...(viewport || inline ? {} : {padding: 12,borderWidth: 1,borderColor: color.border,borderRadius: 12})}}>
-    {!viewport && !inline && !input && !value?.url && <Text style={{color: color.ink, fontWeight: '600'}}>{value?.title ?? 'Published interface'}</Text>}
-    {!viewport && !inline && !input && !value?.url && !!value?.fallback && <Text selectable style={{color: color.secondary}}>{value.fallback}</Text>}
-    {!inline && !input && value?.instanceId && onInstance && <Button label="Open attached agent instance" icon="chatbubble-ellipses-outline" onPress={() => onInstance(value.instanceId!)} />}
+  // A conversation shows a publication as its content, without host chrome.
+  // One that is not open there is one card: inline content opens in place, a
+  // document beside the conversation in the side panel. A workspace owns its
+  // viewport and close action. All share one mount and outbox.
+  const closed=!unavailable && !viewport && !input && !!value?.current && !inactive && !opened
+  const beside=!!onPresent && !inline
+  return <View testID="conversation-surface" style={{width: '100%', minWidth: 0, gap: 10, ...(viewport ? {flex:1,minHeight:0} : {}), ...(viewport || conversation ? {} : {padding: 12,borderWidth: 1,borderColor: color.border,borderRadius: 12})}}>
+    {!conversation && !viewport && !input && !value?.url && <Text style={{color: color.ink, fontWeight: '600'}}>{value?.title ?? 'Saved view'}</Text>}
+    {!conversation && !viewport && !input && !value?.url && !!value?.fallback && <Text selectable style={{color: color.secondary}}>{value.fallback}</Text>}
+    {owner && <AgentChip title={owner.title} icons={owner.icons} onPress={owner.open} />}
+    {conversation && closed && value && <View style={{maxWidth: 420}}><ReferenceChip color={color} title={value.title} detail={value.fallback} testID="surface-chip"
+      hint={beside ? 'Opens in the side panel' : 'Shows it here'} icon={<CollectionIcon icon="albums-outline" />}
+      onOpen={() => {if (beside) onPresent?.(value.title); else setOpened(true)}} /></View>}
     {input && value?.current && !inactive && !inputResponse && !opened && <Button label="Answer question" icon="open-outline" onPress={() => setOpened(true)} />}
     {value?.inputRequest && <View style={inline?{paddingHorizontal:14,paddingVertical:12,borderRadius:18,borderBottomLeftRadius:5,backgroundColor:color.bubbleIn}:undefined}><InputRequestView request={value.inputRequest} answer={value.inputResponse?.answer}
       disabled={!opened || inactive || !outbox || pending.length>0}
@@ -205,8 +218,10 @@ export function Surface({api, source, identity, onInstance, onOpen, autoOpen, on
     {!unavailable && value?.url && !outbox && !error && <Text style={{color: color.secondary}}>Preparing interface…</Text>}
     {/* A document may call its bridge immediately on load. Its scoped durable
         outbox must be ready before executing any of that document's scripts. */}
-    {!unavailable && value?.url && outbox && <View style={viewport?{flex:1,minHeight:0}:{height}}><SiteView url={value.url} name={value.title} format={value.format} initial={value.initial} bridge={bridge} onResize={viewport?undefined:setHeight} onReady={onReady} inert={inactive} inline={inline} /></View>}
-    {!unavailable && !viewport && value?.current && !inactive && !inputResponse && !(inline && opened) && (!input || opened) && <Button label={input ? 'Hide answer controls'
-      : opened ? 'Close interface' : `Open interface: ${value.title}`} icon={opened ? 'close-outline' : 'open-outline'} onPress={() => setOpened(!opened)} />}
+    {!unavailable && value?.url && outbox && <View style={viewport?{flex:1,minHeight:0}:conversation && !inline?{height,borderRadius:18,borderBottomLeftRadius:5,overflow:'hidden'}:{height}}>
+      <SiteView url={value.url} name={value.title} format={value.format} initial={value.initial} bridge={bridge} onResize={viewport?undefined:setHeight} onReady={onReady} inert={inactive} inline={inline} /></View>}
+    {input && opened && !inline && value?.current && !inactive && !inputResponse && <Button label="Hide answer controls" icon="close-outline" onPress={() => setOpened(false)} />}
+    {!conversation && closed && value && <Button label={`Open ${value.title}`} icon="open-outline" onPress={() => setOpened(true)} />}
+    {!conversation && !viewport && !input && !unavailable && opened && value?.current && !inactive && <Button label={`Close ${value.title}`} icon="close-outline" onPress={() => setOpened(false)} />}
   </View>
 }

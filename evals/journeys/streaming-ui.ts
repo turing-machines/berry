@@ -113,8 +113,8 @@ export default async function run(session:DesktopSession){
     await session.evidence.save('submitted.png',await page.screenshot(),'image/png')
     const original=(await f.ui.surfaces.list())[0]!
     await page.reload();await startupView(page)
-    await expect(feed.getByRole('button',{name:'Open interface: Inline note',exact:true})).toBeVisible()
-    await feed.getByRole('button',{name:'Open interface: Inline note',exact:true}).click()
+    await expect(feed.getByRole('button',{name:'Open Inline note',exact:true})).toBeVisible()
+    await feed.getByRole('button',{name:'Open Inline note',exact:true}).click()
     await expect(form.getByLabel('Note',{exact:true})).toBeVisible()
     const publications=await f.ui.surfaces.list()
     assert.deepEqual(publications,[original])

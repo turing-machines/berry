@@ -12,6 +12,7 @@ import type { Source } from '../native/compile.ts'
 import { readFrontmatter } from '../native/references.ts'
 import { bundleLimits } from '../machine/memory/bundle.ts'
 import { packageBundle } from '../machine/package.ts'
+import {iconType} from '../machine/icon.ts'
 import {readManifest} from './manifest.ts'
 import { compare } from '../utils/string.ts'
 import {decodeUtf8} from '../utils/utf8.ts'
@@ -171,6 +172,11 @@ export async function buildManifest(path: string, input: BuildInput, external: r
         : content ? await content(item.root) : (() => { throw new Error('Retained content imports require a connected machine') })()
       imports.push({name: item.name, bundle, ...(item.export === undefined ? {} : {export: item.export})})
     }
+    const icons = []
+    for (const {src, ...icon} of manifest.icons ?? []) {
+      const bytes = (await capture.read(filePath(src))).content
+      icons.push({...icon, src: `data:${iconType(bytes, src, icon.mimeType)};base64,${Buffer.from(bytes).toString('base64')}`})
+    }
     const resources = []
     for (const resource of manifest.resources ?? []) resources.push({uri: resource.uri, mimeType: resource.mimeType,
       blob: Buffer.from((await capture.read(filePath(resource.path))).content).toString('base64')})
@@ -187,7 +193,7 @@ export async function buildManifest(path: string, input: BuildInput, external: r
     const result = packageBundle(bytes, {name: manifest.name, version: manifest.version,
       ...(manifest.description === undefined ? {} : {description: manifest.description})}, manifest.kind === 'agent'
       ? {[manifest.name.split('/').at(-1)!]: {title: manifest.title!, description: manifest.description!, entry: manifest.entry!,
-        ...(manifest.welcome === undefined ? {} : {welcome: manifest.welcome})}} : undefined)
+        ...(manifest.welcome === undefined ? {} : {welcome: manifest.welcome}), ...(icons.length ? {icons} : {})}} : undefined)
     built.set(path, result)
     active.delete(path)
     return result

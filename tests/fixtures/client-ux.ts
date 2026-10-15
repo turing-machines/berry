@@ -25,6 +25,11 @@ export const diagramAnswer = '# Diagrams in a conversation\n\n```mermaid\n' + di
   + '```mermaid\n%%{init: {"securityLevel": "loose"}}%%\nflowchart LR\n A["<img src=https://diagram.invalid/leak onerror=window.bad=true>"] --> B[Safe text]\n click B "https://diagram.invalid/navigate"\n```\n\n'
   + '```mermaid\nflowchart TD\n A[Unclosed label\n```\n\n'
   + '```mermaid\nflowchart LR\n A[Still arriving] -->'
+// A package may ship its agent's icon; this one is an embedded SVG notebook.
+export const notesIcon = 'data:image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+  + '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffb648"/><stop offset="1" stop-color="#f26d3d"/></linearGradient></defs>'
+  + '<rect width="64" height="64" rx="15" fill="url(#g)"/><rect x="18" y="13" width="30" height="38" rx="4" fill="#fff8ec"/>'
+  + '<path d="M24 23h18M24 30h18M24 37h12" stroke="#f26d3d" stroke-width="3" stroke-linecap="round"/><path d="M14 19h6M14 27h6M14 35h6M14 43h6" stroke="#8a3a1b" stroke-width="3" stroke-linecap="round"/></svg>').toString('base64')
 export const installableBundle = (missing = false, library = false) => packageBundle(buildComposition([{path: 'main.md', content: `---
 name: portable
 description: A controlled bundle with an ordinary conversation.
@@ -36,7 +41,7 @@ Return a short answer.`}], 'portable', [], missing ? ['missing_capability'] : []
 {name: missing ? 'test/missing' : library ? 'test/library' : 'test/portable', version: '1',
   description: missing ? 'A research agent that uses a search connection.' : library ? 'Shared helpers your agents can use.' : 'Personal notes and a learning companion.'},
 library ? undefined : missing ? {research: {title: 'Research assistant', description: 'Find sources with a connected search tool.', entry: 'portable'}} : {
-  first: {title: 'Personal notes', description: 'Keep a conversation for your notes.', entry: 'portable'},
+  first: {title: 'Personal notes', description: 'Keep a conversation for your notes.', entry: 'portable', icons: [{src: notesIcon, mimeType: 'image/svg+xml', sizes: ['any']}]},
   second: {title: 'Learning companion', description: 'Explore a topic with questions.', entry: 'portable'},
 })
 

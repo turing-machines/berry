@@ -1,8 +1,8 @@
 import type {ReactNode} from 'react'
 import {Pressable, Text, View} from 'react-native'
 
-// The installed Gen UI catalog and native attachment views share this leaf.
-// Opening belongs to the enclosing presentation host, never to model code.
+// The installed Gen UI catalog and the conversation's closed publications share
+// this leaf. Opening belongs to the enclosing presentation host, never to model code.
 export function ReferenceChip({title, detail, icon, onOpen, hint, testID, color}: {
   title: string; detail: string; icon?: ReactNode; onOpen(): void; hint: string; testID?: string
   color: {border: string; fill: string; panel: string; ink: string; secondary: string; muted: string}

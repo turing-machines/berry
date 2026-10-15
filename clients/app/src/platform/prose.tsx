@@ -11,6 +11,7 @@ export const Prose = memo(function Prose({text, embedded = false}: {text: string
   const {color, scheme} = useTheme(), tree = useMemo(() => parseProse(text), [text])
   const [linkError, setLinkError] = useState(''), [expanded, setExpanded] = useState(false)
   const preview = useMemo(() => prosePreview(tree), [tree])
+  const measure = {maxWidth: metrics.textMeasure}
   const openLink = (url: string) => {
     setLinkError('')
     const failed = () => setLinkError('The link could not be opened. Copy its address and try again.')
@@ -22,18 +23,18 @@ export const Prose = memo(function Prose({text, embedded = false}: {text: string
       case 'text': return node.content
       case 'inline': return <span key={key}>{children}</span>
       case 'softbreak': case 'hardbreak': return <br key={key} />
-      case 'paragraph': return node.hidden ? <span key={key}>{children}</span> : <p key={key}>{children}</p>
-      case 'heading': return <div key={key} role="heading" aria-level={Number(node.tag.slice(1))} style={{fontSize: node.tag === 'h1' ? 24 : node.tag === 'h2' ? 20 : 17, fontWeight: 650, lineHeight: 1.35, margin: '18px 0 8px'}}>{children}</div>
+      case 'paragraph': return node.hidden ? <span key={key}>{children}</span> : <p key={key} style={measure}>{children}</p>
+      case 'heading': return <div key={key} role="heading" aria-level={Number(node.tag.slice(1))} style={{...measure, fontSize: node.tag === 'h1' ? 24 : node.tag === 'h2' ? 20 : 17, fontWeight: 650, lineHeight: 1.35, margin: '18px 0 8px'}}>{children}</div>
       case 'strong': return <strong key={key}>{children}</strong>
       case 'em': return <em key={key}>{children}</em>
       case 's': return <s key={key}>{children}</s>
       case 'code_inline': return <code key={key} style={{background: color.fill, padding: '2px 5px', borderRadius: 4, fontSize: '.9em'}}>{node.content}</code>
       case 'fence': case 'code_block': return node.type === 'fence' && node.info.trim().split(/\s/)[0]?.toLowerCase() === 'mermaid'
         ? <Diagram key={key} source={node.content} complete={!!node.closed} /> : <Code key={key} text={node.content} language={node.info.trim().split(/\s/)[0] ?? ''} embedded={embedded} />
-      case 'bullet_list': return <ul key={key}>{children}</ul>
-      case 'ordered_list': return <ol key={key} start={Number(node.attrs.start ?? 1)}>{children}</ol>
+      case 'bullet_list': return <ul key={key} style={measure}>{children}</ul>
+      case 'ordered_list': return <ol key={key} style={measure} start={Number(node.attrs.start ?? 1)}>{children}</ol>
       case 'list_item': return <li key={key}>{children}</li>
-      case 'blockquote': return <blockquote key={key} style={{margin: '12px 0', paddingLeft: 14, borderLeft: `3px solid ${color.border}`, color: color.secondary}}>{children}</blockquote>
+      case 'blockquote': return <blockquote key={key} style={{...measure, margin: '12px 0', paddingLeft: 14, borderLeft: `3px solid ${color.border}`, color: color.secondary}}>{children}</blockquote>
       case 'hr': return <hr key={key} style={{border: 0, borderTop: `1px solid ${color.border}`, margin: '18px 0'}} />
       case 'link': case 'image': {const href = proseLink(node.attrs.href ?? node.attrs.src ?? ''); return href ? <a key={key} href={href} target="_blank" rel="noopener noreferrer"
         onClick={event => {event.preventDefault(); openLink(href)}} style={{color: color.accent}}>{node.type === 'image' ? node.content || 'Open image' : children}</a> : <span key={key}>{node.type === 'image' ? node.content : children}</span>}

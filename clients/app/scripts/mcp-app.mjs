@@ -15,7 +15,7 @@ async function open(){
   await page.goto(config.client)
   await startupView(page)
   await expect(page.locator('iframe')).toHaveCount(0)
-  await page.getByRole('button',{name:'Open interface: MCP notes',exact:true}).click()
+  await page.getByRole('button',{name:'Open MCP notes',exact:true}).click()
   const frame=page.frameLocator('iframe[title="MCP notes"]').frameLocator('iframe[title="MCP App"]')
   await expect(frame.getByRole('button',{name:'Save note',exact:true})).toBeEnabled()
   return frame

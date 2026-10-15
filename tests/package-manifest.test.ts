@@ -187,3 +187,28 @@ test('declarative component manifests retain profile requirements and require re
     profile: 'mcp', definition: {connection: 'docs', tools: ['read']}, service: 'undeclared'}}}}))
   await assert.rejects(buildFile(path), /Invalid component capability declaration/)
 })
+
+test('an agent package embeds its MCP icons from files beside package.yaml and refuses others', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-manifest-icons-'))
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8" fill="#f26d3d"/></svg>'
+  const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex')
+  await writeFile(join(directory, 'icon.svg'), svg)
+  await writeFile(join(directory, 'dark.png'), png)
+  await writeFile(join(directory, 'fake.png'), svg)
+  await writeFile(join(directory, 'main.md'), '---\nname: main\ndescription: Answer.\nlanguage: javascript\n---\nexport default () => "ready"\n')
+  const manifest = (icons: unknown) => writeFile(join(directory, 'package.yaml'), stringify({kind: 'agent', name: 'example/iconic', version: '1',
+    title: 'Iconic', description: 'An agent with its own icon.', entry: 'main', icons}))
+  await manifest([{src: 'icon.svg', sizes: ['any']}, {src: 'dark.png', theme: 'dark'}])
+  const {memory, root} = importBundle(await buildFile(join(directory, 'package.yaml')))
+  const agent = (memory.get(root) as {agents: Record<string, {icons: unknown}>}).agents.iconic
+  assert.deepEqual(agent!.icons, [{sizes: ['any'], src: 'data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64')},
+    {theme: 'dark', src: 'data:image/png;base64,' + png.toString('base64')}])
+  await manifest([{src: 'fake.png'}])
+  await assert.rejects(buildFile(join(directory, 'package.yaml')), /content is not image\/png/)
+  for (const icons of [[{src: 'https://example.com/icon.png'}], [], [{src: 'icon.svg', theme: 'sepia'}]]) {
+    await manifest(icons)
+    await assert.rejects(buildFile(join(directory, 'package.yaml')), /icon/i)
+  }
+  assert.throws(() => readManifest({kind: 'library', ...metadata, icons: [{src: 'icon.svg'}]}), /Only an agent package declares/)
+})

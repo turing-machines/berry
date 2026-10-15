@@ -301,7 +301,7 @@ export default scenario({id: 'acp-client-projection', version: '15', boundary: '
     await page.getByRole('button',{name:'Stop response',exact:true}).waitFor({state:'hidden'})
     // A row restored by the narrow viewport is inert, just like restored
     // history. Follow its explicit opening rather than expecting a new claim.
-    const openForm=page.getByRole('button',{name:'Open interface: Native catalog form',exact:true})
+    const openForm=page.getByRole('button',{name:'Open Native catalog form',exact:true})
     await page.locator('iframe[title="Native catalog form"]').or(openForm).first().waitFor()
     if(await openForm.isVisible())await openForm.click()
     const formFrame=page.frameLocator('iframe[title="Native catalog form"]')

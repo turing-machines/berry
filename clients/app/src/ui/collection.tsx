@@ -1,5 +1,5 @@
 import type {IconName} from './contracts.ts'
-import type {ReactNode} from 'react'
+import {Children, useState, type ReactNode} from 'react'
 import {ScrollView, Text, TextInput, View, useWindowDimensions} from 'react-native'
 import {Ionicons} from '@expo/vector-icons'
 import {useTheme} from './theme.tsx'
@@ -16,6 +16,15 @@ export function CollectionPage({title, description, children, actions}: {title: 
     </View>{actions}</View>
     {children}
   </ScrollView>
+}
+
+// Cards use the width they have: two equal columns when both stay readable.
+export function CollectionGrid({children}: {children: ReactNode}) {
+  const {width: window} = useWindowDimensions(), [width, setWidth] = useState(0), gap = 16
+  const columns = (width || window) >= 720 ? 2 : 1, cell = columns === 1 || !width ? '100%' as const : (width - gap) / 2
+  return <View onLayout={event => setWidth(event.nativeEvent.layout.width)} style={{flexDirection: 'row', flexWrap: 'wrap', gap}}>
+    {Children.map(children, child => <View style={{width: cell}}>{child}</View>)}
+  </View>
 }
 
 export function CollectionSearch({label, value, onChange}: {label: string; value: string; onChange(value: string): void}) {
@@ -60,13 +69,4 @@ export function listText(items: readonly string[]) {
 
 export function displayName({title, name}: {title?: string; name: string}) {
   return title ?? name.replace(/_/g, ' ').replace(/^./, letter => letter.toUpperCase())
-}
-
-export function AgentIcon({name, large = false, small = false, round = false}: {name: string; large?: boolean; small?: boolean; round?: boolean}) {
-  const {color} = useTheme()
-  const initials = name.trim().split(/\s+/).slice(0, 2).map(word => [...word][0]).join('').toLocaleUpperCase()
-  return <View accessible={false} style={{width: large ? 64 : small ? 28 : 42, height: large ? 64 : small ? 28 : 42, borderRadius: round ? 50 : large ? 20 : small ? 9 : 13,
-    backgroundColor: color.accentSoft, alignItems: 'center', justifyContent: 'center', flexShrink: 0}}>
-    <Text style={{color: color.accent, fontSize: large ? 23 : small ? 12 : 16, fontWeight: '600'}}>{initials || 'A'}</Text>
-  </View>
 }

@@ -554,4 +554,8 @@ test('packaged assets allow only their origin and safe static paths', async t =>
   const bundle = await fetch(assets.url + '/index-0123456789abcdef0123456789abcdef.js', { signal: AbortSignal.timeout(2000) })
   assert.equal(bundle.headers.get('cache-control'), 'public, max-age=31536000, immutable')
   await bundle.text()
+  writeFileSync(join(directory, 'diagram-runtime-' + '0'.repeat(64) + '.js'), 'export {}')
+  const diagram = await fetch(assets.url + '/diagram-runtime-' + '0'.repeat(64) + '.js', { signal: AbortSignal.timeout(2000) })
+  assert.equal(diagram.headers.get('cache-control'), 'no-store', 'Diagram documents never wait for a disk cache copy of their runtime')
+  await diagram.text()
 })

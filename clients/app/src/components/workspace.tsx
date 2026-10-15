@@ -138,7 +138,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
       // Home has its own button, so only listed conversations share a numbered title.
       const title = item.title ?? item.name, peers = (state.instances ?? []).filter(other => other.id !== homeId && (other.title ?? other.name) === title)
       const suffix = peers.length > 1 ? ` ${peers.findIndex(other => other.id === item.id) + 1}` : ''
-      return {id: item.id, title: displayName(item) + suffix, iconLabel: displayName(item), label: `Switch to ${title}${suffix}`,
+      return {id: item.id, title: displayName(item) + suffix, iconLabel: displayName(item), icons: item.icons, label: `Switch to ${title}${suffix}`,
         status: instanceStatus(item), attention: !item.available || item.status === 'unknown' || item.outcome?.status === 'failed',
         selected: place === 'instance' && item.id === state.instanceId, disabled: !!state.resetting || !!state.selecting,
         open: () => {void showInstance(client?.selectInstance(item.id))}}
@@ -185,7 +185,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
       {selectedOffer ? surfaces.connected ? <OfferView api={api} offer={offer} identity={environment.identity} />
         : <Text accessibilityRole="alert" style={{padding:20,color:color.secondary}}>{surfaces.error || 'Reconnecting to the interface owner…'}</Text> : surface && <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 24, gap: 12}}>
         <Surface key={`${surface.surface}/${surface.revision}`} api={api} source={surface} identity={environment.identity}
-          {...(attachedInstance ? {onInstance: () => {void showInstance(client.selectInstance(attachedInstance.id))}} : {})} />
+          owner={attachedInstance && {title: displayName(attachedInstance), icons: attachedInstance.icons, open: () => {void showInstance(client.selectInstance(attachedInstance.id))}}} />
       </ScrollView>}
     </WorkArea>} : undefined
   return <View style={{ flex: 1, minHeight: 0, backgroundColor: color.ground }}>

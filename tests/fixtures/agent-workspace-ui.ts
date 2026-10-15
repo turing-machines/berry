@@ -79,7 +79,7 @@ export async function agentWorkspaceUI(page: Page, expect: typeof Expect, finish
   await expect(dock).toHaveCount(0)
   await expect(composer).toHaveValue('Main draft remains here')
   await page.setViewportSize({width: 1180, height: 900})
-  const openSaved = main.getByRole('button', {name: 'Open interface: Site workshop', exact: true})
+  const openSaved = main.getByRole('button', {name: 'Open Site workshop', exact: true})
   if (await openSaved.count()) await openSaved.click()
   await chip.click()
   await expect(peerComposer).toHaveValue('Dock draft remains here')

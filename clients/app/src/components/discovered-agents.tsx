@@ -6,7 +6,8 @@ import {readHarnesses, readHarnessReview, type HarnessReview} from '../../../../
 import {useResource} from '../resource.ts'
 import {useTheme} from '../ui/theme.tsx'
 import {Button} from '../ui/button.tsx'
-import {AgentIcon, Details, StatusLabel} from '../ui/collection.tsx'
+import {Details, StatusLabel} from '../ui/collection.tsx'
+import {AgentIcon} from './agent-icon.tsx'
 
 export function DiscoveredAgents({api, state, search, refresh, open, apply}: {
   api: Api; state: Snapshot; search: string; refresh(): Promise<void>; open(id: string): void; apply?(id?: string): Promise<void>

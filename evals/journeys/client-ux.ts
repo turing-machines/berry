@@ -6,7 +6,7 @@ import type {DesktopSession} from '../windows/session.ts'
 import type {HostChannel} from '../../server/channel.ts'
 import type {Json} from '../../machine/memory/value.ts'
 import {Api} from '../../clients/shared/api.ts'
-import {clientUXFixture, installableBundle, diagramSource} from '../../tests/fixtures/client-ux.ts'
+import {clientUXFixture, installableBundle, diagramSource, notesIcon} from '../../tests/fixtures/client-ux.ts'
 import {allAgents, history} from '../../tests/fixtures/client-navigation.ts'
 import {inlineUIFixture} from '../../tests/fixtures/inline-ui.ts'
 import {Host} from '../../composition/host.ts'
@@ -131,6 +131,8 @@ export default async function run(session: DesktopSession) {
         await expect(composer).toBeEditable()
       })
       assert.equal(f.machine.executions.length, before + 1, 'Explicit Open starts exactly one installed agent instance')
+      // The package's own icon represents its agent, as an application icon on a taskbar.
+      await expect(page.getByTestId('taskbar').getByRole('button', {name: 'Switch to Personal notes', exact: true}).locator(`img[src="${notesIcon}"]`)).toHaveCount(1)
       await expect(page.locator('[data-testid="conversation-welcome"]:visible')).toHaveCount(0)
       await expect(page.getByRole('button', {name: 'What can you help me with?', exact: true})).toHaveCount(0)
       await session.step('Choose a library bundle', async () => {
@@ -476,8 +478,14 @@ export default async function run(session: DesktopSession) {
         await session.evidence.save('inline.png', await page.screenshot(), 'image/png')
         await session.step('Reload the app', async () => {
           await page.reload()
-          await expect(page.getByRole('button', {name: 'Open interface: Conversation form', exact: true})).toBeVisible()
+          await expect(page.getByRole('button', {name: 'Open Conversation form', exact: true})).toBeVisible()
           await expect(page.locator('iframe[title="Conversation form"]')).toHaveCount(0)
+        })
+        // A document that is not shown in the conversation opens beside it.
+        await session.step('Open the form beside the conversation', async () => {
+          await page.getByRole('button', {name: 'Open Conversation form', exact: true}).click()
+          await expect(page.locator('#workspace-dock').frameLocator('iframe[title="Conversation form"]').getByLabel('Note', {exact: true})).toBeVisible()
+          await expect(page.getByTestId('conversation-history').locator('iframe[title="Conversation form"]')).toHaveCount(0)
         })
         assert.deepEqual((await inline.machine.state!.get('user', 'inline-notes')).value, ['Saved inline'])
         await session.evidence.save('inline-history.bundle', await inline.machine.export(), 'application/json')

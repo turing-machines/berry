@@ -20,7 +20,8 @@ import {readInterfaceOffers, readBrowserEvent} from '../../../../server/presenta
 import {record} from '../../../../server/protocol.ts'
 import {AttachmentViewer, type MediaPart} from './attachments.tsx'
 import {ServiceContent, type ServiceView} from './service.tsx'
-import {AgentIcon, Details, displayName} from '../ui/collection.tsx'
+import {Details, displayName} from '../ui/collection.tsx'
+import {AgentIcon} from './agent-icon.tsx'
 import {useWindowTitle} from './window-frame.tsx'
 import {FocusRegion} from '../platform/focus-region'
 import {Dialog} from '../platform/dialog'
@@ -67,6 +68,7 @@ type Panel = {type: 'activity' | 'interface'}
   | {type: 'agent'; id: string; kind?: 'instance' | 'execution'}
   | {type: 'component'; view: ComponentViewReference}
   | {type: 'attachment'; parts: readonly MediaPart[]; index: number; dock: boolean}
+  | {type: 'surface'; source: SurfaceReference; title: string}
 
 async function openInstanceWindow(environment: Environment, target: Destination): Promise<string | undefined> {
   try {
@@ -229,6 +231,7 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
   const closePanel = () => setPanel(undefined)
   const showAgent = openAgent ?? ((id: string,kind:'instance'|'execution'='instance') => {if(kind==='instance')void views.open(id); setPanel({type: 'agent', id,kind})})
   const openAttachment = (parts: readonly MediaPart[], index: number) => setPanel({type: 'attachment', parts, index, dock: false})
+  const presentSurface = useCallback(() => true, [])
   const interfaceContent = choice?.kind === 'service' ? service ? <ServiceContent service={service} api={api} />
     : <Text accessibilityRole="alert" style={{padding:20,color:color.secondary}}>The selected service interface is no longer available.</Text> : error && !offers ? <View style={{padding:24,gap:12}}>
     <Notice>{error}</Notice>
@@ -256,6 +259,9 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
           onOpen: (parts, index) => setPanel({type: 'attachment', parts, index, dock: false})} : undefined} />
         : panel.type === 'interface' ? <View style={{flex: 1, minHeight: 0}}>
           <PanelHeader title={selected?.title ?? service?.name ?? 'Interface'} close={closePanel} />{interfaceContent}
+        </View> : panel.type === 'surface' ? <View style={{flex: 1, minHeight: 0}}>
+          <PanelHeader title={panel.title} close={closePanel} />
+          <Surface key={`${panel.source.surface}/${panel.source.revision}`} api={api} source={panel.source} identity={environment.identity} autoOpen={presentSurface} viewport onOpen={openAttachment} />
         </View> : viewer : undefined
   const menu: MenuAction[][] = [
     [
@@ -284,7 +290,7 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
   ]
   useWindowTitle({title: agent ? displayName(agent) : 'Berry', status: headerStatus, problem: failure,
     menu: <ActionMenu key={instanceId ?? state.agentId} label="Agent menu" title="Agent options" groups={menu}
-      trigger={<AgentIcon name={agent ? displayName(agent) : 'Berry'} small round />} />,
+      trigger={<AgentIcon name={agent ? displayName(agent) : 'Berry'} icons={agent?.icons} size={28} round />} />,
     actions: <>
       {browser && <Button label={browser.title} icon="globe-outline" compact selected={component === browser}
         onPress={() => setPanel(component === browser ? undefined : {type: 'component', view: componentViewReference(browser)})} />}
@@ -309,7 +315,8 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
     {!state.work && !conversation && (offers === undefined || !!interfaceCount || !!choice || !!error) ? interfaceContent
       : feed ? active ? <ConversationFeed conversation={feed} api={api} environment={environment}
         readOnly={!!state.work && !state.work.acceptsInput}
-        onOpen={openAttachment} onInstance={showAgent} newConversation={newConversation} manage={manage} /> : null
+        onOpen={openAttachment} onPresent={(source, title) => setPanel({type: 'surface', source, title})}
+        onInstance={showAgent} newConversation={newConversation} manage={manage} /> : null
         : <Activity api={api} executionId={state.executionId} instanceId={state.work ? undefined : instanceId} output={state.execution?.port?.output
           ? {cursor: state.execution.portCursor, environment, onOpen: openAttachment} : undefined} />}
     {panel?.type==='attachment' && !panel.dock && viewer}
