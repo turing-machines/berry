@@ -3,8 +3,8 @@ import { hasKeys } from '../../utils/object.ts'
 import {address, encode, immutable, EncodedValue, type Json} from '../memory/value.ts'
 import {readBatchLimit, type Store, type Commit, type ResetStore, type StoreRecord} from './store.ts'
 import { Memory, reference, isReference, prepareValues, references } from '../memory/memory.ts'
-import {readDocument, packDocument, documentLinks, documentReferences, documentLimits, type StoredValue} from '../memory/document.ts'
-import {createRecord, packedRecord, retainedRecord, readRecord, type StoredRecord} from './record.ts'
+import {readDocumentSync, packDocument, documentLinks, documentReferences, documentLimits, type StoredValue} from '../memory/document.ts'
+import {createRecord, packedRecord, retainedRecord, readIndexedRecord, type StoredRecord} from './record.ts'
 import { importBundle, BundleEncoder, collectBundle, bundleLimits, type BundleLimits } from '../memory/bundle.ts'
 import { closure } from '../memory/closure.ts'
 import { ValueCache } from '../memory/cache.ts'
@@ -102,8 +102,8 @@ export class History {
         // never performs IO or publishes through the restricted erasure store.
         const checked = new History(store as unknown as Store, 1, 8 * 1024 * 1024, Logger.silent())
         for (const item of replacement) {
-          const parsed = readRecord(item.record)
-          if (parsed.commit.sequence !== item.sequence) throw new Error('Invalid replacement sequence')
+          const parsed = readIndexedRecord(item.record)
+          if (parsed.record.commit.sequence !== item.sequence) throw new Error('Invalid replacement sequence')
           checked.#restore(parsed)
         }
       }
@@ -136,12 +136,12 @@ export class History {
           if (address(commit) !== ref) throw new Error('Invalid history commit address')
           const record = retainedRecord(commit, commit.values.map(value => value.$ref), imported.memory, ref => this.#blocks.has(ref))
           const text = encode(record)
-          this.#restore(readRecord(text))
+          this.#restore(readIndexedRecord(text))
           records.push(text)
         }
         await store.initialize(records.map((record, index) => ({ sequence: this.#commits[index]!.sequence, record })))
       } else for await (const record of store.read()) {
-        this.#restore(readRecord(record))
+        this.#restore(readIndexedRecord(record))
       }
       if (this.#commits.length === 0) {
         const machineId = newMachineId()
@@ -332,26 +332,30 @@ export class History {
     const started = this.#log.time()
     try {
       if (!location.root) throw new Error('Committed value is missing')
-      const pending = [location.root.$ref], visited = new Set<string>()
-      let buffered = new Map<string, Json>()
-      const value = await readDocument(location.root, {get: async block => {
-        if (index !== this.#index) throw new Error('Machine generation changed during value read')
-        const cached = buffered.get(block) ?? this.#blockCache.get(block)
-        if (cached !== undefined) return cached
-        const batch: string[] = []
-        while (pending.length && batch.length < readBatchLimit) {
-          const next = pending.pop()!
-          if (visited.has(next)) continue
-          visited.add(next)
-          const item = this.#blocks.get(next)
-          if (!item) throw new Error('Committed content block is missing')
-          for (let index = item.blocks.length - 1; index >= 0; index--) pending.push(item.blocks[index]!)
-          if (this.#blockCache.get(next) === undefined) batch.push(next)
+      // The index already holds this value's page closure. Read its uncached
+      // pages in a few concurrent batches, then decode without further trips.
+      const blocks = new Map<string, Json>(), missing: string[] = []
+      for (const block of closure(location.root.$ref, ref => {
+        const item = this.#blocks.get(ref)
+        if (!item) throw new Error('Committed content block is missing')
+        return item.blocks
+      })) {
+        const cached = this.#blockCache.get(block)
+        if (cached === undefined) missing.push(block)
+        else blocks.set(block, cached)
+      }
+      let next = 0
+      await Promise.all(Array.from({length: Math.min(4, Math.ceil(missing.length / readBatchLimit))}, async () => {
+        while (next < missing.length) {
+          const batch = missing.slice(next, next += readBatchLimit)
+          for (const [ref, block] of await this.#readBlocks(batch, index)) blocks.set(ref, block)
         }
-        if (!batch.includes(block)) batch.unshift(block)
-        buffered = await this.#readBlocks(batch.slice(0, readBatchLimit), index)
-        return buffered.get(block)!
-      }})
+      }))
+      const value = readDocumentSync(location.root, block => {
+        const read = blocks.get(block)
+        if (read === undefined) throw new Error('Committed content block is missing')
+        return read
+      })
       const prepared = new EncodedValue(value)
       if (prepared.ref !== ref || prepared.bytes !== location.bytes) throw new Error('Invalid immutable value')
       if (index !== this.#index) throw new Error('Machine generation changed during value read')
@@ -540,7 +544,7 @@ export class History {
       bytes: utf8Length(encoded)})
   }
 
-  #restore(parsed: StoredRecord): void {
+  #restore({record: parsed, blocks: indexed}: ReturnType<typeof readIndexedRecord>): void {
     const {commit, hash, values, blocks} = parsed
     if (!commit || !hasKeys(commit, ['events', 'machineId', 'previous', 'sequence', 'values', 'version'])
       || commit.version !== 1 || !Number.isSafeInteger(commit.sequence) || commit.sequence < 0
@@ -559,21 +563,20 @@ export class History {
       if (this.#index.has(ref)
         || !this.#blocks.has(value.root.$ref) && !Object.hasOwn(blocks, value.root.$ref)) throw new Error('Invalid immutable value')
     }
-    for (const [ref, block] of Object.entries(blocks)) {
+    for (const [ref, links] of indexed) {
       if (this.#blocks.has(ref)) throw new Error('History repeats a content block')
-      const links = documentLinks(block)
       if (links.values.some(ref => !available(ref)) || links.blocks.some(ref => !this.#blocks.has(ref) && !Object.hasOwn(blocks, ref))) throw new Error('Invalid immutable content closure')
     }
     for (const event of commit.events) contentRoot(event)
-    this.#publish(parsed)
+    this.#publish(parsed, indexed)
   }
 
-  #publish(record: StoredRecord): void {
-    const {commit, hash, values, blocks} = record
+  #publish(record: StoredRecord, indexed: ReadonlyMap<string, ReturnType<typeof documentLinks> & {bytes: number}> = new Map(Object.entries(record.blocks)
+    .map(([ref, block]) => [ref, {...documentLinks(block), bytes: utf8Length(encode(block))}]))): void {
+    const {commit, hash, values} = record
     for (const [ref, value] of Object.entries(values)) this.#index.set(ref,
       {sequence: commit.sequence, root: value.root, bytes: value.bytes})
-    for (const [ref, value] of Object.entries(blocks)) this.#blocks.set(ref,
-      {...documentLinks(value), sequence: commit.sequence, bytes: utf8Length(encode(value))})
+    for (const [ref, links] of indexed) this.#blocks.set(ref, {...links, sequence: commit.sequence})
     this.#index.set(hash, {sequence: commit.sequence, bytes: utf8Length(encode(commit)), commit})
     this.#commits.push(commit)
     this.#hash = hash

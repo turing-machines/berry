@@ -40,7 +40,11 @@ export function retainedRecord(commit: Commit, refs: readonly string[], memory: 
   return packedRecord(commit, values, blocks)
 }
 
-export function readRecord(text: string): StoredRecord {
+export function readRecord(text: string): StoredRecord {return readIndexedRecord(text).record}
+
+// Validation derives each page's links and canonical size. History indexes
+// that one result instead of decoding every page again while opening.
+export function readIndexedRecord(text: string): Readonly<{record: StoredRecord; blocks: ReadonlyMap<string, ReturnType<typeof validateBlock>>}> {
   const parsed = parse(text)
   if (!isObject(parsed) || !hasKeys(parsed, ['blocks', 'checksum', 'commit', 'hash', 'values'])
     || typeof parsed.checksum !== 'string' || !isObject(parsed.blocks) || !isObject(parsed.values)) throw new Error('Invalid history envelope')
@@ -51,8 +55,7 @@ export function readRecord(text: string): StoredRecord {
     reference(ref)
     validateStoredValue(value)
   }
-  for (const [ref, value] of Object.entries(parsed.blocks)) {
-    validateBlock(ref, value)
-  }
-  return parsed as StoredRecord
+  const blocks = new Map<string, ReturnType<typeof validateBlock>>()
+  for (const [ref, value] of Object.entries(parsed.blocks)) blocks.set(ref, validateBlock(ref, value))
+  return {record: parsed as StoredRecord, blocks}
 }

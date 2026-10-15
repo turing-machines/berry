@@ -34,10 +34,10 @@ export function packDocument(value: EncodedValue, put: (ref: string, block: Json
   return immutable({root, bytes: value.bytes})
 }
 
-export function validateBlock(ref: string, block: Json): ReturnType<typeof documentLinks> {
-  const encoded = encode(block)
-  if (digest(encoded) !== ref || utf8Length(encoded) > 32768) throw new Error('Invalid retained content block')
-  return documentLinks(block)
+export function validateBlock(ref: string, block: Json): ReturnType<typeof documentLinks> & Readonly<{bytes: number}> {
+  const encoded = encode(block), bytes = utf8Length(encoded)
+  if (digest(encoded) !== ref || bytes > 32768) throw new Error('Invalid retained content block')
+  return {...documentLinks(block), bytes}
 }
 
 export function documentReferences(root: string, links: (ref: string) => ReturnType<typeof documentLinks>): readonly string[] {
