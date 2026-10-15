@@ -1,6 +1,7 @@
 import {componentDescriptor} from "../descriptor.ts"
 import {createHash} from 'node:crypto'
 import {createReadStream} from 'node:fs'
+import {readFile as readText, rename, stat, writeFile} from 'node:fs/promises'
 import {Component, type ComponentContext} from '../../machine/component.ts'
 import {computerResource} from '../computer/contract.ts'
 import type {ComponentRecord} from '../../machine/components.ts'
@@ -20,6 +21,35 @@ const implementation = 'ffmpeg-v1'
 const object = (properties: Record<string, Schema>, required = Object.keys(properties)): Schema => ({type: 'object', properties, required, additionalProperties: false})
 const ref = object({$ref: {type: 'string'}})
 const hashFile = async (path: string) => {const hash = createHash('sha256'); for await (const chunk of createReadStream(path)) hash.update(chunk); return hash.digest('hex')}
+// Hashing a full media build takes seconds. A digest is reused while its file
+// keeps the same stat identity (device, inode, size, modification and change
+// times); any difference reads the bytes again. The cache file is derived.
+class ExecutableDigests {
+  readonly #file: string | undefined
+  #known: Map<string, Readonly<{identity: string; digest: string}>> | undefined
+  constructor(file: string | undefined) {this.#file = file}
+  async digest(path: string): Promise<string> {
+    this.#known ??= await this.#read()
+    const info = await stat(path, {bigint: true})
+    const identity = [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':'), known = this.#known.get(path)
+    if (known?.identity === identity) return known.digest
+    const digest = await hashFile(path)
+    this.#known.set(path, {identity, digest})
+    if (this.#file) {
+      await writeFile(this.#file + '.tmp', JSON.stringify(Object.fromEntries(this.#known)), {mode: 0o600})
+      await rename(this.#file + '.tmp', this.#file)
+    }
+    return digest
+  }
+  async #read() {
+    if (this.#file === undefined) return new Map<string, Readonly<{identity: string; digest: string}>>()
+    try {
+      const value: unknown = JSON.parse(await readText(this.#file, 'utf8'))
+      return new Map(Object.entries(value as object).filter((entry): entry is [string, {identity: string; digest: string}] =>
+        typeof entry[1]?.identity === 'string' && /^[a-f0-9]{64}$/.test(entry[1]?.digest)))
+    } catch {return new Map<string, Readonly<{identity: string; digest: string}>>()}
+  }
+}
 type Configuration = {ffmpeg: string; ffprobe: string; processTimeoutMs?: number; outputBytes?: number}
 
 // Finite processing borrows Computer's ProcessResource and the host Workspace.
@@ -46,7 +76,8 @@ export class FFmpegComponent extends Component<ComponentContribution> {
     if (!workspace || !computer?.directory || this.#host.sandbox || ('sandboxed' in computer && computer.sandboxed)
       || await computer.directory('.') !== await workspace.directory('.')) throw new Error('This FFmpeg profile requires Computer in the host workspace scope')
     const {ffmpeg, ffprobe, processTimeoutMs = 240000, outputBytes = 1024 * 1024 * 1024} = this.#configuration
-    const binaries = {ffmpeg: await hashFile(ffmpeg), probe: await hashFile(ffprobe)}
+    const digests = new ExecutableDigests(this.#host.state === undefined ? undefined : this.#host.state + '.media-executables.json')
+    const binaries = {ffmpeg: await digests.digest(ffmpeg), probe: await digests.digest(ffprobe)}
     const version = address({implementation, id: this.id, workspace: workspace.version, computer: computer.version, binaries, configuration: this.#configuration})
     return {bind: ({content}) => {
       if (!content.retain) throw new Error('FFmpeg requires incremental Content retention')
@@ -60,7 +91,7 @@ export class FFmpegComponent extends Component<ComponentContribution> {
       }
       const run = async (kind: 'ffmpeg' | 'probe', args: string[], cwd: string, call: Parameters<Tool['execute']>[1]) => {
         const command = kind === 'probe' ? ffprobe : ffmpeg
-        if (await hashFile(command) !== binaries[kind]) throw new Error('Media executable changed since preparation')
+        if (await digests.digest(command) !== binaries[kind]) throw new Error('Media executable changed since preparation')
         call.signal.throwIfAborted()
         const directory = await computer.directory!(cwd)
         const process = await computer.start({command, args, cwd: directory, timeout: processTimeoutMs, bytes: 512 * 1024,

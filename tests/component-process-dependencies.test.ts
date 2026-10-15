@@ -6,7 +6,8 @@ import {MemoryStore} from '../adapters/stores/memory.ts'
 import {Logger} from '../utils/log.ts'
 import {test, type TestContext} from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtemp, rm} from 'node:fs/promises'
+import {copyFile, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
+import {createHash} from 'node:crypto'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
@@ -103,6 +104,29 @@ test('current FFmpeg borrows an independent activated process scope without star
     retain: async () => {throw new Error('Activation must not retain processing results')}}})
   assert.deepEqual(bound.value.bindings.map(binding => binding.id), ['editor.sample', 'editor.probe', 'editor.render'])
   assert.deepEqual(f.events, ['supplier.start'])
+})
+
+test('FFmpeg reuses an executable digest while its file keeps the same stat identity', async t => {
+  const first = await fixture(t), binary = join(first.root, 'media-executable'), cache = (f: typeof first) => f.host.state + '.media-executables.json'
+  await writeFile(binary, 'original executable bytes')
+  const start = async (f: typeof first) => {
+    f.scope.add([new FFmpegComponent(f.host, {id: 'editor', version: 1, selection: {package: FFmpegComponent.package,
+      enabled: true, dependencies: {computer: f.supplier.id}, configuration: {ffmpeg: binary, ffprobe: binary}}}, f.dependencies)])
+    await f.scope.open()
+    return JSON.parse(await readFile(cache(f), 'utf8'))[binary].digest as string
+  }
+  const sha = (text: string) => createHash('sha256').update(text).digest('hex')
+  assert.equal(await start(first), sha('original executable bytes'))
+  // A stored digest for the unchanged file is used without reading its bytes.
+  const second = await fixture(t), stored = JSON.parse(await readFile(cache(first), 'utf8'))
+  stored[binary].digest = 'f'.repeat(64)
+  await writeFile(cache(second), JSON.stringify(stored))
+  assert.equal(await start(second), 'f'.repeat(64))
+  // A changed file is read again.
+  await writeFile(binary, 'replaced executable bytes')
+  const third = await fixture(t)
+  await copyFile(cache(second), cache(third))
+  assert.equal(await start(third), sha('replaced executable bytes'))
 })
 
 test('a dependency cannot choose an ambiguous process scope or lend another supplier identity', async t => {
