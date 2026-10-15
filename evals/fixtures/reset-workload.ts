@@ -49,7 +49,9 @@ export async function seedToolConversation(machine: Machine, turns: number, labe
       const updates = results.map(result => {
         const found = result.outcome.content as {text: string; words: number}
         answered++
-        return {kind: 'message' as const, content: `Controlled answer ${answered} to "${found.text}" (${found.words} words). ` + 'The answer cites its retained lookup. '.repeat(10)}
+        // A completed answer, as the conversation protocol records a model response.
+        return {kind: 'message' as const, content: {type: 'response.completed', response: {id: 'answer-' + answered,
+          content: `Controlled answer ${answered} to "${found.text}" (${found.words} words). ` + 'The answer cites its retained lookup. '.repeat(10)}}}
       })
       const consume = results.map(result => result.id), message = messages[0]
       if (answered >= turns) return {state: answered, consume, calls: [], updates, result: {status: 'completed' as const, content: {turns}}}
