@@ -6,7 +6,7 @@ import {join} from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {EvidenceReader, replace} from '../evidence.ts'
 import {alive, type ProcessIdentity} from '../nightly/process.ts'
-import {readSections, readSteps, type RecordedStep} from '../steps.ts'
+import {readSections, readStarted, readSteps, type RecordedStep} from '../steps.ts'
 import type {Assessment} from '../report.ts'
 import {Iterations} from './iteration.ts'
 import {Scenarios} from './scenarios.ts'
@@ -125,6 +125,7 @@ export class Dashboard {
     const trial = await this.locate(run, id)
     const {reader, steps, live, phase} = await this.#evidence(trial)
     const sections = reader ? await readSections(reader).catch(() => []) : []
+    const started = reader && trial.status === 'running' ? await readStarted(reader).catch(() => undefined) : undefined
     const own = await EvidenceReader.open(join(trial.directory, 'evidence')).catch(() => undefined)
     const scenario = own?.index.entries.some(entry => entry.name === 'scenario') ? await own.json<{description: string}>('scenario') : undefined
     const latest = await this.assessment(trial)
@@ -138,6 +139,7 @@ export class Dashboard {
     return {run, trial: id, scenario: trial.scenario, description: scenario?.description ?? '', status: trial.status, started: trial.started, live, phase: phase ?? null,
       grades: (latest?.grades ?? []).map(grade => ({id: grade.id, version: grade.version, status: grade.status, required: grade.required, explanation: grade.explanation, metrics: grade.metrics ?? {}})),
       findings,
+      current: started ? {index: started.index, name: started.name, section: started.section ?? null, started: started.started} : null,
       sections: sections.map(section => ({index: section.index, name: section.name, status: section.status, durationMs: section.durationMs,
         error: section.error ?? null, step: section.step ?? null, capture: section.capture ?? null, screenshot: section.screenshot ? url(section.screenshot) : null})),
       steps: steps.map(step => ({index: step.index, name: step.name, section: step.section ?? null, durationMs: step.durationMs, status: step.status, error: step.error ?? null,
@@ -278,7 +280,7 @@ export function openChrome(url: string): void {
 // A page polls the run list every three seconds and follows a new run itself.
 // When no page has polled for ten seconds, a new run opens the page in Chrome.
 export async function serveDashboard(root: string, port: number, options: Readonly<{open?: (url: string) => void; scanMs?: number; repository?: string
-  iterations?: ConstructorParameters<typeof Iterations>[4]; scenarios?: ConstructorParameters<typeof Scenarios>[2]}> = {}): Promise<{url: string; close(): Promise<void>}> {
+  iterations?: ConstructorParameters<typeof Iterations>[5]; scenarios?: ConstructorParameters<typeof Scenarios>[2]}> = {}): Promise<{url: string; close(): Promise<void>}> {
   const dashboard = new Dashboard(root), open = options.open ?? openChrome, repository = options.repository ?? process.cwd()
   const scenarios = new Scenarios(dashboard, repository, options.scenarios)
   const reviews = new Reviews(dashboard, repository, options.iterations)
@@ -382,7 +384,7 @@ export async function serveDashboard(root: string, port: number, options: Readon
   await new Promise<void>((resolve, reject) => {server.once('error', reject); server.listen(port, '127.0.0.1', resolve)})
   const address = server.address(), listening = typeof address === 'object' && address ? address.port : port
   const url = `http://localhost:${listening}/`
-  iterations = new Iterations(dashboard, repository, url, reviews, options.iterations)
+  iterations = new Iterations(dashboard, repository, url, reviews, scenarios, options.iterations)
   let scanning = false
   const scan = setInterval(async () => {
     if (scanning) return

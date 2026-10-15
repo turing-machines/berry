@@ -48,6 +48,8 @@
   .panel > h4 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
   details summary { cursor: pointer; }
   .step { display: grid; grid-template-columns: minmax(0, 3fr) minmax(300px, 2fr); gap: 16px; }
+  .step-current { display: flex; align-items: center; gap: 10px; }
+  .step-current h3 { margin: 0; font-size: 15px; }
   .section-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 24px 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
   .section-head h3 { margin: 0; font-size: 16px; }
   .section-head .error-line, .section-head a { flex-basis: 100%; }
@@ -174,8 +176,9 @@ function scenariosView() {
       const busy = item.launch && ['starting', 'running'].includes(item.launch.state), run = runOf(item)
       return el('li', {class: 'item scenario'},
         el('div', {}, el('strong', {}, item.name), ' ',
-          item.steps ? el('span', {class: 'chip ok'}, 'steps') : null, ' ', item.desktop ? el('span', {class: 'chip'}, 'desktop') : null,
-          el('div', {class: 'meta'}, item.suite,
+          item.steps ? el('span', {class: 'chip ok'}, 'steps') : null, ' ', item.desktop ? el('span', {class: 'chip'}, 'desktop') : null, ' ',
+          item.live ? el('span', {class: 'chip warn', title: 'Uses live models with the repository credentials'}, 'live · spends model credits') : null,
+          el('div', {class: 'meta'}, item.suite ?? item.scenario,
             item.launch ? [' · last: ', run ? el('button', {class: 'link', onclick: () => {state.view = 'runs'; select(run.id, run.trials[0]?.id ?? '001')}}, item.launch.run) : item.launch.run,
               ' ', el('span', {class: tone(item.launch.status ?? item.launch.state)}, item.launch.status ?? item.launch.state),
               item.launch.state === 'failed' ? [' ', el('a', {href: `/api/launch-log?run=${encodeURIComponent(item.launch.run)}`, target: '_blank'}, 'log')] : null] : null)),
@@ -200,7 +203,7 @@ function banner(message) {
   const node = document.getElementById('banner')
   node.replaceChildren(...nodes([message ? el('div', {class: 'banner'}, message) : null]))
 }
-const seconds = ms => ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`
+const seconds = ms => ms < 1000 ? `${ms} ms` : ms < 60000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.floor(ms / 60000)} min ${Math.round(ms % 60000 / 1000)} s`
 // About one second keeps the flow; about ten seconds loses attention.
 const pace = ms => ms <= 1000 ? 'ok' : ms <= 10000 ? 'warn' : 'bad'
 const tone = status => ['pass', 'done', 'resolved'].includes(status) ? 'ok' : ['fail', 'failed', 'error', 'interrupted'].includes(status) ? 'bad' : 'warn'
@@ -345,7 +348,7 @@ function trialView(data) {
     trialSendView(data, comments),
     unplaced.length ? el('div', {class: 'panel'}, el('h4', {}, 'Findings without a step'),
       el('ul', {class: 'list'}, unplaced.map(finding => el('li', {class: 'item'}, finding.summary, el('div', {class: 'meta'}, finding.grader))))) : null,
-    data.steps.length || data.sections.length ? journeyView(data, comments)
+    data.steps.length || data.sections.length || data.current ? journeyView(data, comments)
       : el('p', {class: 'empty'}, data.status !== 'running' ? 'This trial recorded no steps.'
         : data.phase === 'running' ? 'Waiting for the first step…' : 'Collecting the run’s evidence…'),
   ]
@@ -559,6 +562,12 @@ function journeyView(data, comments) {
     nodes.push(stepView(data, step, comments.filter(comment => comment.step === step.name)))
   }
   for (const section of data.sections) if (!shown.has(section.name)) nodes.push(sectionView(data, section.name))
+  // The step in progress has no screen yet; a long wait shows as such, not as a stop.
+  if (data.current) {
+    if (data.current.section && data.current.section !== current && !shown.has(data.current.section)) nodes.push(sectionView(data, data.current.section))
+    nodes.push(el('section', {class: 'panel step-current'}, el('h3', {}, `${data.current.index}. ${data.current.name}`),
+      el('span', {class: 'chip warn'}, `in progress · ${seconds(Date.now() - data.current.started)}`)))
+  }
   return nodes
 }
 

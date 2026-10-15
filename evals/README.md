@@ -1268,7 +1268,12 @@ rebuilds the desktop, runs the journey again into the same runs directory,
 replies to every comment, commits and fast-forwards main, and reports a branch
 that waits when main cannot take it. It uses the person's Claude Code login (an
 evaluation `ANTHROPIC_API_KEY` and other credentials stay out of its
-environment) and runs as a systemd user service, so it outlives the page.
+environment) and runs as a systemd user service, so it outlives the page. A
+Claude Code hook (`evals/dashboard/guard.ts`) checks its shell commands: it
+refuses terminating Windows processes, whose evaluation desktops other runs
+share, and stopping processes by name, group or service, and allows `kill` only
+for processes in the session's own service. A process the session's own script
+kills is beyond what a command check sees.
 
 The **Work** panel shows each scenario's current handoff, its queue, the
 session's current action, the worktree's commits not yet in main and the
@@ -1279,7 +1284,11 @@ delete together with their comments and marked screens, or deletes all
 finished runs; a running run can be stopped. **Scenarios** lists every case of
 the controlled suites, marks those whose journeys record steps, and runs one
 like `npm run eval -- suite` on the main checkout's desktop build; different
-scenarios run in parallel, one scenario once at a time. Because a run takes its
+scenarios run in parallel, one scenario once at a time. It also lists each live
+scenario whose journey records steps, such as `consumer-website` and
+`consumer-calorie-tracker`; suites admit no live models, so these run like
+`npm run eval -- run <scenario>` with the repository's credentials and spend
+model credits. Because a run takes its
 harness from the main checkout, the page reports a build older than the latest
 application commit and rebuilds it with `desktop:build` there, never while a
 run or another rebuild is in progress. **Auto iterate**

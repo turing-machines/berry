@@ -11,6 +11,7 @@ import {environment, signalTree, startProcess, type Start} from './processes.ts'
 import type {Dashboard, Trial} from './server.ts'
 import {consumerAudience, designStandard} from '../audience.ts'
 import type {Reviews} from './reviews.ts'
+import type {Scenarios} from './scenarios.ts'
 
 // Reviewed trials are handed to Claude Code, one scenario at a time per
 // scenario. Each scenario has its own worktree (branch `review/<scenario>`,
@@ -51,6 +52,9 @@ const openSessions = async () => {
   return (JSON.parse(stdout) as {sessionId?: string}[]).flatMap(item => item.sessionId ? [item.sessionId] : [])
 }
 export const scenarioName = (path: string) => path.split('/').pop()!.replace(/\.ts$/, '')
+// A session runs with the process guard (evals/dashboard/guard.ts) as a Claude Code hook.
+export const guarded = (repository: string) => JSON.stringify({hooks: {PreToolUse: [{matcher: 'Bash', hooks: [{type: 'command',
+  command: `"${process.execPath}" "${join(repository, 'evals/dashboard/guard.ts')}"`}]}]}})
 const branch = (scenario: string) => `review/${scenarioName(scenario)}`
 // A scenario's worktree sits beside the main checkout and, like the other
 // worktrees, shares its installed dependencies.
@@ -72,10 +76,11 @@ export class Iterations {
   readonly #repository: string
   readonly #url: string
   readonly #reviews: Reviews
+  readonly #scenarios: Scenarios
   readonly #with: Collaborators
   #writes: Promise<unknown> = Promise.resolve()
-  constructor(dashboard: Dashboard, repository: string, url: string, reviews: Reviews, options: Partial<Collaborators> = {}) {
-    this.#dashboard = dashboard; this.#repository = repository; this.#url = url; this.#reviews = reviews
+  constructor(dashboard: Dashboard, repository: string, url: string, reviews: Reviews, scenarios: Scenarios, options: Partial<Collaborators> = {}) {
+    this.#dashboard = dashboard; this.#repository = repository; this.#url = url; this.#reviews = reviews; this.#scenarios = scenarios
     this.#with = {start: startProcess, identify: pid => identity(pid).catch(() => undefined), alive, signal: signalTree,
       sessions: openSessions, worktree: worktreeOf(repository), ...options}
   }
@@ -249,14 +254,9 @@ export class Iterations {
         ...(model.length ? ['Model findings (hypotheses):', ...model.map(item)] : [])]
     }
     // One rerun per suite runs all of its selected journeys with one desktop preparation.
-    const suites = new Map<string, string[]>(), unlisted: string[] = []
-    for (const file of (await readdir(join(this.#repository, 'evals/suites')).catch(() => [] as string[])).filter(file => file.endsWith('.json')).sort()) {
-      const cases = (JSON.parse(await readFile(join(this.#repository, 'evals/suites', file), 'utf8')) as {cases?: {scenario: string}[]}).cases ?? []
-      for (const {scenario} of handoff.trials) if (cases.some(item => item.scenario === scenario) && ![...suites.values()].flat().includes(scenario))
-        suites.set('evals/suites/' + file, [...suites.get('evals/suites/' + file) ?? [], scenario])
-    }
-    for (const {scenario} of handoff.trials) if (![...suites.values()].flat().includes(scenario)) unlisted.push(scenario)
-    const reruns = [...suites].map(([suite, scenarios]) => `   \`BERRY_LOG=trace npm run eval -- suite ${suite} --cases ${scenarios.join(',')} --desktop clients/desktop/release/win-unpacked --output ${this.#dashboard.root}/$(date +%Y%m%d-%H%M)-${scenarioName(handoff.scenario)}\``)
+    const {commands, unlisted} = await this.#scenarios.reruns(handoff.trials.map(item => item.scenario),
+      `${this.#dashboard.root}/$(date +%Y%m%d-%H%M)-${scenarioName(handoff.scenario)}`)
+    const reruns = commands.map(command => `   \`${command}\``)
     const blocks: string[] = []
     for (const {selected, trial, reader, failed} of trials) {
       const steps = await readSteps(reader)
@@ -310,9 +310,9 @@ export class Iterations {
       `This checkout is the worktree of ${scenarioName(handoff.scenario)} on branch \`${branch(handoff.scenario)}\`. Work only here; the main checkout at ${this.#repository} is touched only by the final merge.`, '',
       '1. Bring the worktree up to date: commit anything an earlier handoff left uncommitted, then `git rebase main`, resolving conflicts so both sides keep their intent.',
       '2. Read every failed section and every item below, and look at its screen. For a comment with marked areas, look at its marked screen: the red boxes show exactly what it is about. Fix the product following AGENTS.md and the governing subsystem documents.',
-      '3. Run the affected tests, then rebuild the desktop distribution: `npm run desktop:build -- win32 x64`.',
+      '3. Run the affected tests, then rebuild the desktop distribution: `npm run desktop:build -- win32 x64`. Stop only processes you started yourself: the desktops of other runs and sessions use the same evaluation directories and runtime artifacts, so a matching path or name does not make a process yours.',
       '4. Run the journeys again so the reviewer sees the new screens:', ...reruns,
-      ...unlisted.map(scenario => `   No controlled suite lists ${scenario}; say that this journey could not be run again.`),
+      ...unlisted.map(scenario => `   Neither a suite nor the live journeys of the review page list ${scenario}; say that this journey could not be run again.`),
       `5. Reply to every item with what changed, or why nothing changed: \`curl -s -X POST ${this.#url}api/comments -H 'content-type: application/json' -d '{"ref": "<comment id>", "author": "agent", "text": "<reply>"}'\`. Do not resolve items; the reviewer resolves them on the new runs.`,
       `6. When the checks, the build and the rerun pass, commit on this branch with a sentence-case message and no co-author line, run \`git rebase main\` again (rerun the affected checks if main changed), and fast-forward main: \`git -C ${this.#repository} merge --ff-only ${branch(handoff.scenario)}\`. If git refuses, for example because the main checkout has uncommitted changes in the same files, do not force anything: say that the branch waits to be merged.`,
       '7. End with a short summary of what changed, whether main has it, and what remains.',
@@ -333,7 +333,7 @@ export class Iterations {
         const worktree = handoff.worktree ?? await this.#with.worktree(scenario)
         const process = await this.#with.identify(this.#with.start('claude', ['-p', '--permission-mode', 'auto',
           ...(known ? ['--resume', session] : ['--session-id', session, '-n', `Berry UX · ${scenarioName(scenario)}`]),
-          '--output-format', 'stream-json', '--verbose', handoff.mode === 'message'
+          '--settings', guarded(this.#repository), '--output-format', 'stream-json', '--verbose', handoff.mode === 'message'
             ? `The reviewer sent you a message about your last handoff; it is in ${handoff.report}. Read it and act on it.`
             : `Take the UX review in ${handoff.report} into work. It lists the problems found on each step and what to do.`],
         {cwd: worktree, output: join(this.#directory(handoff), 'session.jsonl'), log: join(this.#directory(handoff), 'session.log'), environment: environment()}))

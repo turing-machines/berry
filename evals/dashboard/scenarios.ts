@@ -5,8 +5,11 @@ import {environment, startProcess, type Start} from './processes.ts'
 import type {Dashboard} from './server.ts'
 
 // The scenarios a person can run from the review page: every case of the
-// repository's controlled suites. A run starts like `npm run eval -- suite`,
-// against the main checkout's desktop distribution, into the runs directory.
+// repository's controlled suites, and every live scenario whose journey records
+// steps for review. Suites admit no live models, so a live scenario runs on
+// the evaluation's explicit live path, `npm run eval -- run`, with the
+// repository's credentials, and spends model credits. A run uses the main
+// checkout's desktop distribution and writes into the runs directory.
 // Different scenarios run in parallel; one scenario runs once at a time. A run
 // takes its harness from the main checkout, so a distribution built before one
 // of its source files last changed is reported as outdated and can be rebuilt
@@ -14,7 +17,7 @@ import type {Dashboard} from './server.ts'
 // at the trace level, so its platform logs hold everything a review may need.
 // Launches and builds are appended to `<root>/launches/launches.jsonl`.
 
-export type Scenario = Readonly<{scenario: string; name: string; suite: string; desktop: boolean; steps: boolean}>
+export type Scenario = Readonly<{scenario: string; name: string; suite: string | null; desktop: boolean; steps: boolean; live: boolean}>
 type Launch = Readonly<{run: string; scenario: string; at: string; process?: ProcessIdentity}>
 const building = '(desktop build)'
 // Files the desktop distribution is built from, without dependencies and build
@@ -27,6 +30,10 @@ type LaunchState = Readonly<{run: string; at: string; state: 'starting' | 'runni
 
 const distribution = 'clients/desktop/release/win-unpacked'
 const finished = (status: string) => ['pass', 'fail', 'error', 'interrupted'].includes(status)
+// The evaluation command that runs scenarios of one suite, or one live scenario.
+const command = (entry: Scenario, cases: readonly string[], output: string) => entry.live
+  ? ['run', entry.scenario, ...(entry.desktop ? ['--desktop', distribution] : []), '--output', output]
+  : ['suite', entry.suite!, '--cases', cases.join(','), ...(entry.desktop ? ['--desktop', distribution] : []), '--output', output]
 
 export class Scenarios {
   readonly #dashboard: Dashboard
@@ -42,20 +49,38 @@ export class Scenarios {
   }
   async #catalog(): Promise<Scenario[]> {
     const found = new Map<string, Scenario>()
+    // A scenario records steps when one of its journeys wraps actions in `session.step`.
+    const describe = async (scenario: string) => {
+      const source = await readFile(join(this.#repository, scenario), 'utf8').catch(() => '')
+      const journeys = await Promise.all([...new Set(source.match(/evals\/journeys\/[a-z0-9-]+\.ts/g) ?? [])]
+        .map(journey => readFile(join(this.#repository, journey), 'utf8').catch(() => '')))
+      return {name: scenario.split('/').pop()!.replace(/\.ts$/, ''), desktop: /boundary:\s*'desktop'/.test(source),
+        steps: journeys.some(text => text.includes('session.step(')), live: /modelMode:\s*'live'/.test(source)}
+    }
     const files = (await readdir(join(this.#repository, 'evals/suites')).catch(() => [] as string[])).filter(file => file.endsWith('.json')).sort()
     for (const file of files) {
       const cases = (JSON.parse(await readFile(join(this.#repository, 'evals/suites', file), 'utf8')) as {cases?: {scenario: string}[]}).cases ?? []
-      for (const {scenario} of cases) {
-        if (found.has(scenario)) continue
-        // A scenario records steps when one of its journeys wraps actions in `session.step`.
-        const source = await readFile(join(this.#repository, scenario), 'utf8').catch(() => '')
-        const journeys = await Promise.all([...new Set(source.match(/evals\/journeys\/[a-z0-9-]+\.ts/g) ?? [])]
-          .map(journey => readFile(join(this.#repository, journey), 'utf8').catch(() => '')))
-        found.set(scenario, {scenario, name: scenario.split('/').pop()!.replace(/\.ts$/, ''), suite: `evals/suites/${file}`,
-          desktop: /boundary:\s*'desktop'/.test(source), steps: journeys.some(text => text.includes('session.step('))})
-      }
+      for (const {scenario} of cases) if (!found.has(scenario)) found.set(scenario, {scenario, suite: `evals/suites/${file}`, ...await describe(scenario), live: false})
+    }
+    for (const file of (await readdir(join(this.#repository, 'evals/scenarios')).catch(() => [] as string[])).filter(file => file.endsWith('.ts'))) {
+      const scenario = `evals/scenarios/${file}`, described = await describe(scenario)
+      if (!found.has(scenario) && described.live && described.steps) found.set(scenario, {scenario, suite: null, ...described})
     }
     return [...found.values()].sort((a, b) => a.name.localeCompare(b.name))
+  }
+  // The commands that run scenarios again, as a person types them: one per
+  // suite for its controlled scenarios and one per live scenario; and the
+  // scenarios no command runs.
+  async reruns(scenarios: readonly string[], output: string): Promise<{commands: string[]; unlisted: string[]}> {
+    const catalog = await this.#catalog(), suites = new Map<string, Scenario[]>(), commands: string[] = [], unlisted: string[] = []
+    for (const scenario of new Set(scenarios)) {
+      const entry = catalog.find(item => item.scenario === scenario)
+      if (!entry) unlisted.push(scenario)
+      else if (entry.live) commands.push(`BERRY_LOG=trace npm run eval -- ${command(entry, [scenario], output).join(' ')}`)
+      else suites.set(entry.suite!, [...suites.get(entry.suite!) ?? [], entry])
+    }
+    return {commands: [...[...suites.values()].map(entries => `BERRY_LOG=trace npm run eval -- ${command({...entries[0]!, desktop: entries.some(entry => entry.desktop)},
+      entries.map(entry => entry.scenario), output).join(' ')}`), ...commands], unlisted}
   }
   async #launches(): Promise<Launch[]> {
     const text = await readFile(join(this.#dashboard.root, 'launches', 'launches.jsonl'), 'utf8').catch(error => {if (error.code === 'ENOENT') return ''; throw error})
@@ -145,7 +170,7 @@ export class Scenarios {
     if (entry.desktop && !await this.#built()) throw new Error(`No desktop distribution is built in ${this.#repository}`)
     const rebuild = (await this.#launches()).filter(launch => launch.scenario === building).at(-1)
     if (rebuild && (await this.#state(rebuild)).state === 'running') throw new Error('The desktop is being rebuilt; run when it ends')
-    return this.#launch(entry.scenario, entry.name, run => ['--env-file-if-exists=.env', 'scripts/eval.ts', 'suite', entry.suite, '--cases', entry.scenario,
-      ...(entry.desktop ? ['--desktop', distribution] : []), '--output', join(this.#dashboard.root, run)], {BERRY_LOG: 'trace'})
+    return this.#launch(entry.scenario, entry.name, run => ['--env-file-if-exists=.env', 'scripts/eval.ts', ...command(entry, [entry.scenario], join(this.#dashboard.root, run))],
+      {BERRY_LOG: 'trace'})
   }
 }

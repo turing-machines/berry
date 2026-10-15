@@ -56,27 +56,29 @@ export class Steps {
   constructor(evidence: Pick<Evidence, 'json' | 'text' | 'save'>, view: () => Promise<View>, diagnostics: () => readonly unknown[], signal?: AbortSignal) {
     this.#evidence = evidence; this.#view = view; this.#diagnostics = diagnostics; this.#signal = signal
   }
-  async run<T>(name: string, action: () => Promise<T>): Promise<T> {
+  async run<T>(name: string, action: () => Promise<T>, view = this.#view): Promise<T> {
     if (!name.trim() || name.length > 200 || this.#names.has(name)) throw new Error('A journey step needs a unique name: ' + name)
     this.#names.add(name)
     const index = this.#names.size, prefix = `steps/${String(index).padStart(3, '0')}/`
     const before = this.#diagnostics().length, started = Date.now(), clock = performance.now()
+    // A long step is visible while it runs: a reader shows the latest step that started without a record.
+    await this.#evidence.json(prefix + 'started', {index, name, ...(this.#section !== undefined ? {section: this.#section} : {}), started})
     let outcome: {value: T} | {error: unknown}
     try {outcome = {value: await action()}} catch (error) {outcome = {error}}
     const durationMs = Math.round(performance.now() - clock)
     const errors = this.#diagnostics().slice(before).filter(value => platformErrors.has((value as {type?: string}).type ?? ''))
-    let view: View | undefined, capture: string | undefined
+    let seen: View | undefined, capture: string | undefined
     // The step record is for review. A failed observation is retained in it
     // and never turns into an evidence gap of the functional verdict.
-    try {view = await this.#view()} catch (error) {capture = error instanceof Error ? error.message : String(error)}
-    if (view) {
-      await this.#evidence.save(prefix + 'screenshot.png', view.screenshot, 'image/png')
-      await this.#evidence.text(prefix + 'aria', view.aria)
+    try {seen = await view()} catch (error) {capture = error instanceof Error ? error.message : String(error)}
+    if (seen) {
+      await this.#evidence.save(prefix + 'screenshot.png', seen.screenshot, 'image/png')
+      await this.#evidence.text(prefix + 'aria', seen.aria)
     }
     // Written last: a live reader treats a step as complete once this exists.
     await this.#evidence.json(prefix + 'step', {index, name, ...(this.#section !== undefined ? {section: this.#section} : {}),
       started, durationMs, status: 'value' in outcome ? 'done' : 'failed', ...('error' in outcome ? {error: message(outcome.error)} : {}),
-      ...(view ? {url: view.url, viewport: view.viewport} : {capture}), errors})
+      ...(seen ? {url: seen.url, viewport: seen.viewport} : {capture}), errors})
     if ('error' in outcome) {this.#failure = {index, error: outcome.error}; throw outcome.error}
     return outcome.value
   }
@@ -120,6 +122,7 @@ export class Steps {
 
 export type RecordedStep = Step & Readonly<{record: string; screenshot?: string; aria?: string}>
 export type RecordedSection = Section & Readonly<{record: string; screenshot?: string}>
+export type StartedStep = Readonly<{index: number; name: string; section?: string; started: number}>
 
 // Steps of one trial in order, with the evidence names that hold them. A
 // desktop trial keeps them under the collected `desktop/` prefix.
@@ -142,4 +145,11 @@ export async function readSections(evidence: EvidenceReader): Promise<readonly R
     sections.push({...await evidence.json<Section>(name), record: name, ...(names.has(base + 'screenshot.png') ? {screenshot: base + 'screenshot.png'} : {})})
   }
   return sections
+}
+
+// The step in progress: the latest one that started and has no record yet.
+export async function readStarted(evidence: EvidenceReader): Promise<StartedStep | undefined> {
+  const names = new Set(evidence.index.entries.map(entry => entry.name))
+  const latest = [...names].filter(name => /^(?:[a-z]+\/)*steps\/\d{3}\/started$/.test(name)).sort().at(-1)
+  return latest && !names.has(latest.slice(0, -'started'.length) + 'step') ? evidence.json<StartedStep>(latest) : undefined
 }

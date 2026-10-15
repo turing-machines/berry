@@ -7,9 +7,11 @@ import {randomUUID} from 'node:crypto'
 import {join} from 'node:path'
 import type OpenAI from 'openai'
 import {Evidence, EvidenceReader, replace} from '../evals/evidence.ts'
-import {Steps, readSections, readSteps} from '../evals/steps.ts'
+import {Steps, readSections, readStarted, readSteps} from '../evals/steps.ts'
 import {uxGrader, uxVersion} from '../evals/graders/ux.ts'
 import {serveDashboard} from '../evals/dashboard/server.ts'
+import {refusal} from '../evals/dashboard/guard.ts'
+import {guarded} from '../evals/dashboard/iteration.ts'
 
 const screen = new Uint8Array([137, 80, 78, 71, 1, 2, 3])
 const view = async () => ({screenshot: screen, aria: '- button "Send"', url: 'http://127.0.0.1:5000/', viewport: {width: 1180, height: 900}})
@@ -26,7 +28,13 @@ test('a journey step records its screen, duration and platform errors, and keeps
       return 7
     }), 7)
     await assert.rejects(steps.run('Open the answer', async () => {throw new Error('Expected heading is missing')}), /Expected heading is missing/)
-    await steps.run('Close the viewer', async () => {})
+    // A step in progress is visible before its record.
+    let finish = () => {}
+    const closing = steps.run('Close the viewer', () => new Promise<void>(resolve => {finish = resolve}))
+    await new Promise(resolve => setTimeout(resolve, 50))
+    assert.deepEqual(await readStarted(await EvidenceReader.open(join(directory, 'evidence'))).then(item => item && [item.index, item.name]), [3, 'Close the viewer'])
+    finish(); await closing
+    assert.equal(await readStarted(await EvidenceReader.open(join(directory, 'evidence'))), undefined)
     await assert.rejects(steps.run('Send the question', async () => {}), /unique name/)
     await evidence.seal()
     const reader = await EvidenceReader.open(join(directory, 'evidence')), recorded = await readSteps(reader)
@@ -277,6 +285,21 @@ test('the review page shows finished and live steps with findings, the previous 
   } finally {await rm(root, {recursive: true, force: true})}
 })
 
+test('a review session stops only its own processes, never Windows desktops or processes found by name', () => {
+  const own = (pid: number) => pid === 41
+  for (const command of ['taskkill /PID 6072 /T /F', 'powershell.exe -Command "Stop-Process -Id 6072"', 'powershell -c "(Get-Process -Id 1).Kill()"',
+    'wmic process where processid=1 call terminate', 'Invoke-CimMethod -InputObject $p -MethodName Terminate'])
+    assert.match(refusal(command, own) ?? '', /Windows processes/, command)
+  for (const command of ['pkill -f Berry', 'killall node', 'systemctl --user stop berry-ux-1', 'fuser -k 4848/tcp'])
+    assert.match(refusal(command, own) ?? '', /by name, group or service/, command)
+  assert.match(refusal('kill 42', own) ?? '', /Process 42 is not one this session started/)
+  assert.match(refusal('pgrep node | xargs kill', own) ?? '', /Name the process IDs/)
+  assert.match(refusal('kill -- -41', own) ?? '', /Name the process IDs/, 'A process group is not one process')
+  for (const command of ['kill 41', 'kill -9 41', 'kill -s TERM 41', 'sleep 1 & kill $!', 'kill %1', 'kill -0 42', 'npm test; echo done', 'node -e "process.kill(1)"'])
+    assert.equal(refusal(command, own), undefined, command)
+  assert.deepEqual(JSON.parse(guarded('/repo')).hooks.PreToolUse[0].hooks[0].command, `"${process.execPath}" "/repo/evals/dashboard/guard.ts"`)
+})
+
 test('a new run opens the review page unless a page already follows the runs', async () => {
   const root = await mkdtemp(join(tmpdir(), 'berry-review-open-'))
   const opened: string[] = []
@@ -360,6 +383,7 @@ test('each scenario works in its own worktree and session: scenarios in parallel
     await until(async () => await status(review!.id) === 'working')
     const first = sessionOf(review!), uxSession = (await settings()).sessions[ux]!
     assert.deepEqual([first.cwd, first.key], [join(worktrees, 'client-ux'), undefined])
+    assert.equal(first.args[first.args.indexOf('--settings') + 1], guarded(repository), 'Every session runs with the process guard')
     assert.deepEqual(first.args.slice(0, 7), ['-p', '--permission-mode', 'auto', '--session-id', uxSession, '-n', 'Berry UX · client-ux'])
     const report = await readFile((await handoffs()).find(item => item.id === review!.id)!.report!, 'utf8')
     assert.match(report, /## Goal\n\nBerry must be a consumer-grade product\. The audience is mainstream, non-technical people[\s\S]*the world's best Apple designers would[\s\S]*remove what they would remove, redo what they would redo/)
@@ -372,6 +396,7 @@ test('each scenario works in its own worktree and session: scenarios in parallel
     const log = report.match(/## Platform logs\n\nJSON lines of this run at log level trace[^\n]*\n\n- (\S+) \(42 bytes\)/)![1]!
     assert.equal(await readFile(log, 'utf8'), '{"level":"trace","message":"Opened home"}\n')
     assert.match(report, /`BERRY_LOG=trace npm run eval -- suite evals\/suites\/client\.json --cases evals\/scenarios\/client-ux\.ts /)
+    assert.match(report, /Stop only processes you started yourself/)
     await writeFile(first.output, JSON.stringify({type: 'assistant', message: {content: [{type: 'tool_use', name: 'Bash', input: {description: 'Rebuild the desktop'}}]}}) + '\n')
     assert.equal((await handoffs()).find(item => item.id === review!.id)!.activity, 'Bash: Rebuild the desktop')
 
@@ -509,7 +534,7 @@ test('the scenario manager lists every suite scenario and runs one scenario once
     identify: async id => ({pid: id, boot: 'boot', start: String(id)}), alive: async process => running.has(process.pid)}})
   const json = 'application/json'
   const catalog = async () => JSON.parse((await call(dashboard.url + 'api/scenarios')).body.toString()) as
-    {build: {at: string | null; outdated: boolean; changed: {count: number; newest: {path: string} | null}; rebuild: {run: string; state: string} | null}; scenarios: {scenario: string; name: string; suite: string; desktop: boolean; steps: boolean; launch: {run: string; state: string; status?: string} | null}[]}
+    {build: {at: string | null; outdated: boolean; changed: {count: number; newest: {path: string} | null}; rebuild: {run: string; state: string} | null}; scenarios: {scenario: string; name: string; suite: string | null; desktop: boolean; steps: boolean; live: boolean; launch: {run: string; state: string; status?: string} | null}[]}
   const run = (scenario: string) => call(dashboard.url + 'api/scenarios', {method: 'POST', type: json, body: {scenario}})
   try {
     await mkdir(join(repository, 'evals/suites'), {recursive: true}); await mkdir(join(repository, 'evals/scenarios')); await mkdir(join(repository, 'evals/journeys'))
@@ -517,10 +542,14 @@ test('the scenario manager lists every suite scenario and runs one scenario once
     await writeFile(join(repository, 'evals/scenarios/client-ux.ts'), "scenario({boundary: 'desktop', run: () => desktop.run('evals/journeys/client-ux.ts')})")
     await writeFile(join(repository, 'evals/journeys/client-ux.ts'), "await session.step('Open home', async () => {})")
     await writeFile(join(repository, 'evals/scenarios/finite.ts'), "scenario({boundary: 'api'})")
+    // A live scenario is listed when its journey records steps for review.
+    await writeFile(join(repository, 'evals/scenarios/consumer-website.ts'), "scenario({boundary: 'desktop', modelMode: 'live', run: () => desktop.run('evals/journeys/consumer-website.ts')})")
+    await writeFile(join(repository, 'evals/journeys/consumer-website.ts'), "await session.step('Type the request', async () => {})")
+    await writeFile(join(repository, 'evals/scenarios/live-api.ts'), "scenario({boundary: 'api', modelMode: 'live'})")
     const listed = await catalog()
     assert.deepEqual([listed.build.at, listed.build.outdated, listed.build.rebuild], [null, false, null])
-    assert.deepEqual(listed.scenarios.map(item => [item.name, item.suite, item.desktop, item.steps, item.launch]),
-      [['client-ux', 'evals/suites/client.json', true, true, null], ['finite', 'evals/suites/client.json', false, false, null]])
+    assert.deepEqual(listed.scenarios.map(item => [item.name, item.suite, item.desktop, item.steps, item.live, item.launch]),
+      [['client-ux', 'evals/suites/client.json', true, true, false, null], ['consumer-website', null, true, true, true, null], ['finite', 'evals/suites/client.json', false, false, false, null]])
     assert.equal((await run('evals/scenarios/client-ux.ts')).status, 400, 'A desktop scenario needs a desktop build')
     await mkdir(join(repository, 'clients/desktop/release/win-unpacked/resources'), {recursive: true})
     await writeFile(join(repository, 'clients/desktop/release/win-unpacked/resources/app.asar'), 'package')
@@ -537,6 +566,10 @@ test('the scenario manager lists every suite scenario and runs one scenario once
     assert.deepEqual([started[0]!.command, started[0]!.cwd, started[0]!.args.slice(1)], [process.execPath, repository,
       ['scripts/eval.ts', 'suite', 'evals/suites/client.json', '--cases', 'evals/scenarios/client-ux.ts', '--desktop', 'clients/desktop/release/win-unpacked', '--output', join(root, id)]])
     assert.equal(started[0]!.log, 'trace', 'A run logs everything a review may need')
+    // A live scenario runs on the evaluation's explicit live path.
+    const {run: live} = JSON.parse((await run('evals/scenarios/consumer-website.ts')).body.toString()) as {run: string}
+    assert.deepEqual(started.at(-1)!.args.slice(1), ['scripts/eval.ts', 'run', 'evals/scenarios/consumer-website.ts', '--desktop', 'clients/desktop/release/win-unpacked', '--output', join(root, live)])
+    assert.equal((await run('evals/scenarios/live-api.ts')).status, 400, 'A live scenario without reviewed steps is not offered')
     assert.equal((await catalog()).scenarios[0]!.launch!.state, 'starting')
     assert.equal((await run('evals/scenarios/client-ux.ts')).status, 400, 'One scenario runs once at a time')
     assert.equal((await run('evals/scenarios/finite.ts')).status, 200, 'Different scenarios run in parallel')

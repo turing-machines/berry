@@ -103,16 +103,19 @@ export class DesktopSession {
     this.#redactor = new Redactor([...Object.values(config.environment), ...Object.values(config.observerEnvironment ?? {})])
     this.evidence = new Evidence(join(config.directory, 'evidence'), config.evidenceBytes, this.#redactor)
     this.expect = createRequire(config.runtime.playwright)(config.runtime.playwright).expect
-    this.#steps = new Steps(this.evidence, async () => {
-      const page = this.page
-      const screenshot = await desktopScreenshot(page, this.signal, this.deadline,
-        error => this.#diagnose({type: 'screenshot-retry', at: Date.now(), error: this.#redactor.error(error)}))
-      return {screenshot, aria: await page.ariaSnapshot({mode: 'ai', timeout: 5000}), url: page.url(), viewport: page.viewportSize()}
-    }, () => this.#diagnostics, this.signal)
+    this.#steps = new Steps(this.evidence, () => this.#view(this.page), () => this.#diagnostics, this.signal)
+  }
+  async #view(page: Page) {
+    const screenshot = await desktopScreenshot(page, this.signal, this.deadline,
+      error => this.#diagnose({type: 'screenshot-retry', at: Date.now(), error: this.#redactor.error(error)}))
+    return {screenshot, aria: await page.ariaSnapshot({mode: 'ai', timeout: 5000}), url: page.url(), viewport: page.viewportSize()}
   }
   // One user-visible action of a journey, recorded for review, and independent
-  // parts of a journey. See evals/steps.ts.
-  step<T>(name: string, action: () => Promise<T>): Promise<T> {return this.#steps.run(name, action)}
+  // parts of a journey. See evals/steps.ts. A step on another window, such as a
+  // page the conversation produced, records that window's screen.
+  step<T>(name: string, action: () => Promise<T>, page?: Page): Promise<T> {
+    return this.#steps.run(name, action, page ? () => this.#view(page) : undefined)
+  }
   sections(start: () => Promise<void>) {return this.#steps.sections(start)}
   throwIfFailed() {this.#steps.throwIfFailed()}
   cancel() {this.#cancellation.abort(new Error('Desktop evaluation interrupted'))}
