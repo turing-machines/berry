@@ -10,7 +10,8 @@ export function ConversationWelcome({state, conversation}: {state: Snapshot; con
   // A chosen suggestion is only a draft: another suggestion may replace it, typed text may not.
   const suggestions = agent.welcome?.suggestions ?? []
   const replaceable = (draft: Snapshot['draft']) => !draft.attachments.length && (!draft.text || suggestions.includes(draft.text))
-  // Typed text owns the composer: suggestions fade out instead of standing by disabled.
+  // Typed text owns the composer: suggestions leave at once instead of standing by
+  // disabled; a fade would still show them pale while the person types.
   const hidden = !replaceable(state.draft) || !!state.pending
   const disabled = hidden || !agent.available || state.status !== 'connected'
   const welcome = agent.welcome
@@ -21,7 +22,7 @@ export function ConversationWelcome({state, conversation}: {state: Snapshot; con
     <View testID="conversation-welcome-content" style={{width: '100%', maxWidth: 560, gap: 20, alignItems: 'center'}}>
     {!!welcome?.text && <Text style={{color: color.ink, fontSize: 22, lineHeight: 32, textAlign: 'center'}}>{welcome.text}</Text>}
     {!!suggestions.length && <View aria-hidden={hidden} pointerEvents={hidden ? 'none' : 'auto'} style={{flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8,
-      opacity: hidden ? 0 : 1, ...{transitionProperty: 'opacity', transitionDuration: '200ms'} as object}}>
+      opacity: hidden ? 0 : 1}}>
       {suggestions.map(text => <View key={text} style={{maxWidth: '100%', borderWidth: 1, borderColor: color.border, borderRadius: 16, backgroundColor: color.surface}}>
         <Button label={text} disabled={disabled} onPress={() => {
           const current = conversation.snapshot()

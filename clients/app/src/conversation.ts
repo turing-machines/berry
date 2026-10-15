@@ -758,7 +758,8 @@ export class Conversation extends ObservableState<Snapshot> {
             if (!page.more) caughtUp = true
             failures = 0
             this.publish({ status: 'connected', ...(this.state.status !== 'connected' ? { error: undefined } : {}) })
-            if (page.outcome || Date.now() - inspected > 1000 || page.records.some(r => r.direction === 'output' && completed(r.content))) {
+            // An accepted input or a completed answer changes whether the conversation works.
+            if (page.outcome || Date.now() - inspected > 1000 || page.records.some(r => r.direction === 'input' || completed(r.content))) {
               const execution = await this.#api.status(id, signal)
               signal.throwIfAborted()
               this.publish({ execution })

@@ -45,7 +45,6 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
   const list = useRef<ConversationListHandle>(null)
   const [atBottom, setAtBottom] = useState(!state.anchor && !conversation.hasNewer)
   const [composerHeight, setComposerHeight] = useState(85)
-  const working = conversationWorking(state) && !conversation.hasNewer
   // Streaming and completion occupy the same keyed row, never a footer that
   // disappears while the virtual list measures a newly inserted message.
   const pending = state.pending && !readConversationConfigure(state.pending.content) && !readConversationRestart(state.pending.content)
@@ -57,6 +56,11 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
       role:'user' as const,content:pending.content,provisional:true}] : [],
   ].sort((a,b)=>a.position-b.position)
   const feedState = {...state, messages}
+  // The reply starts with the person's message: one being sent, or an accepted
+  // one the running conversation has not yet taken up, is already being worked on.
+  const working = (conversationWorking(state) || state.sending
+    || state.execution?.status === 'running' && messages.at(-1)?.role === 'user') && !conversation.hasNewer
+  const since = messages.findLast(message => message.role === 'user')?.at
   // A virtualizer index can lag a replaced history window. Rows find their
   // neighbour by identity, never by index arithmetic against another array.
   const previous = new Map(messages.map((message, index) => [message.id, messages[index - 1]]))
@@ -80,7 +84,7 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
         transcript: message.transcript?.reference, ordinal: message.transcript ? String(message.transcript.ordinal) : undefined}}} style={{marginBottom: message.role === 'activity' ? 2 : 8, minWidth: 0}}>
         {!!message.at && (!previous.get(message.id) || day(previous.get(message.id)!.at) !== day(message.at)) && <Text style={{textAlign: 'center', color: color.muted, fontSize: 12, marginVertical: 16}}>{day(message.at)}</Text>}
         <FeedEntry mine={message.role === 'user'} at={message.role === 'activity' || message.provisional || !message.at ? undefined : message.at} status={message.id===pending?.id ? state.sending ? 'Sending…' : 'Delivery unconfirmed' : undefined} text={!message.provisional && (message.role === 'user' || message.role === 'assistant') ? message.inert && typeof message.content === 'string' ? message.content : messageContent(message.content, message.role === 'user').text : undefined}>
-        {message.role === 'progress' ? <Progress lines={message.content} working={working && message.id === last && !state.preview} />
+        {message.role === 'progress' ? <Progress lines={message.content} working={working && message.id === last && !state.preview} since={since} />
           : message.role === 'activity' ? <ActivityReport report={message.content} />
           : message.role === 'history' ? <Text style={{color: color.secondary, fontSize: 12}}>{message.notice}</Text>
           : message.role === 'navigation' ? <WorkNavigation api={api} conversation={conversation} messageId={message.id} navigation={message.content} onInstance={onInstance} />
@@ -96,7 +100,7 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
       </View>}
       footer={<View style={{gap: 10}}>
         {state.status === 'offline' && !state.error && <Text style={{color: color.muted, fontSize: 12}}>Connection interrupted. Reconnecting automatically…</Text>}
-        {working && !state.preview && state.messages.at(-1)?.role !== 'progress' && <Progress lines={[]} working />}
+        {working && !state.preview && state.messages.at(-1)?.role !== 'progress' && <Progress lines={[]} working since={since} />}
         {failure}
       </View>} /> : <View style={{flex: 1, alignItems: 'center', justifyContent: 'center', padding: 18}}>{failure || <ActivityIndicator color={color.muted} />}</View>}
     {audioState && <View onLayout={event => setAudioHeight(event.nativeEvent.layout.height)}

@@ -118,7 +118,7 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
   // A link may show a machine site that no conversation owns; the panel shows
   // whichever service was chosen, attached ones open by themselves.
   const service = services.find(service => service.id === selectedService)
-  const seenServices = useRef(new Set<string>())
+  const seenServices = useRef(new Set<string>()), finishedSite = useRef<string | undefined>(undefined)
   const [error,setError]=useState('')
   const [attempt,setAttempt]=useState(0)
   const [panel,setPanel]=useState<Panel>()
@@ -184,7 +184,8 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
         const value = readBrowserEvent(await api.resource(browser.resource, controller.signal))
         if (controller.signal.aborted) return
         if (value.type === 'state') {
-          setBrowserPages(value.tabs.filter(tab => tab.url !== 'about:blank').length)
+          // Pages of sites this machine serves are shown as those sites.
+          setBrowserPages(value.tabs.filter(tab => tab.url !== 'about:blank' && !serviceAt(latestServices.current, tab.url)).length)
           // This conversation's agent is using the browser. Show what it does
           // unless the panel already shows something; a page of a site this
           // machine serves is shown as that site, without the browser around it.
@@ -228,14 +229,33 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
   },[api,instanceId,ui,attempt,conversation,restored,active,state.revision])
   useEffect(() => {
     if (!restored) return
-    const fresh = attached.filter(service => !seenServices.current.has(service.id))
-    attached.forEach(service => seenServices.current.add(service.id))
+    // A conversation's site counts once it can be shown, not while it starts.
+    const usable = attached.filter(service => !serviceUnavailable(service, api.sameHost, !!api.connection.hosted))
+    const fresh = usable.filter(service => !seenServices.current.has(service.id))
+    usable.forEach(service => seenServices.current.add(service.id))
     if (!fresh.length) return
-    if (choice === undefined && !offers?.length && attached.length === 1 && !serviceUnavailable(attached[0]!,api.sameHost,!!api.connection.hosted)) setChoice({kind:'service',id:attached[0]!.id})
-    if (conversation && !openAgent && savedView.current === undefined) setPanel(current => current ?? {type: 'interface'})
-  }, [services, instanceId, offers, choice, conversation, api, restored])
+    if (state.execution?.status !== 'running') {
+      // Sites that were there before follow the person's saved layout.
+      if (choice === undefined && !offers?.length && usable.length === 1) setChoice({kind: 'service', id: usable[0]!.id})
+      if (conversation && !openAgent && savedView.current === undefined) setPanel(current => current ?? {type: 'interface'})
+      return
+    }
+    // A site that becomes ready while the conversation works is the result of
+    // that work. It is chosen now and shown once the work is done: until then
+    // its files may still be arriving.
+    setChoice({kind: 'service', id: fresh.at(-1)!.id})
+    finishedSite.current = fresh.at(-1)!.id
+  }, [services, instanceId, offers, choice, conversation, api, restored, state.execution?.status])
+  useEffect(() => {
+    if (state.execution?.status === 'running' || !finishedSite.current) return
+    finishedSite.current = undefined
+    // The result takes the side panel from views of the work itself.
+    if (conversation && !openAgent) setPanel(current => !current || current.type === 'activity' || current.type === 'component' && !!browser
+      && current.view.owner === browser.owner && current.view.id === browser.id ? {type: 'interface'} : current)
+  }, [state.execution?.status])
   const interfaceCount = (offers?.length ?? 0) + attached.length
-  const interfaceTitle = selected?.title ?? (choice?.kind === 'service' ? service?.name : undefined) ?? 'Interface'
+  const interfaceTitle = selected?.title ?? (choice?.kind === 'service' ? service?.name : undefined)
+    ?? (interfaceCount === 1 ? offers?.[0]?.title ?? attached[0]?.name : undefined) ?? 'Interface'
   // A site served on this computer also opens in the person's own browser.
   const siteUrl = choice?.kind === 'service' && api.sameHost ? service?.observation?.url || undefined : undefined
   const outcome = state.execution?.outcome
