@@ -24,7 +24,9 @@ import {inProgress} from '../runner.ts'
 // platform errors and the open comments of those trials step by step with the
 // screens, and hands over the run's trajectory and logs. Model findings are suggestions: only those the reviewer
 // accepted go into a report; automatic mode, where no reviewer decides, hands
-// off the undecided ones as hypotheses. The session brings its worktree up to
+// off the undecided ones as hypotheses. A finished session's work is checked
+// against the report's definition of done once its rerun ends: whatever remains
+// goes back to the same session, at most twice in a row, then to the reviewer. The session brings its worktree up to
 // date with main, fixes, rebuilds, runs the journey again into the same runs
 // directory, replies to each comment and fast-forwards main with its commit.
 // A reviewer can pause, resume or stop a handoff; automatic mode hands off each
@@ -37,6 +39,8 @@ export type Handoff = Readonly<{
   status: 'assessing' | 'queued' | 'working' | 'paused' | 'done' | 'failed' | 'stopped' | 'empty'
   assessing?: readonly ProcessIdentity[]; process?: ProcessIdentity; session?: string; worktree?: string
   report?: string; message?: string; note?: string; summary?: string; costUSD?: number
+  // A finished session's work is checked once its rerun ends; `open` lists what remains.
+  checked?: boolean; open?: readonly string[]; round?: number
 }>
 export type Settings = Readonly<{auto: boolean; remaining: number; limit: number; since: string; sessions: Readonly<Record<string, string>>}>
 type Collaborators = Readonly<{
@@ -204,6 +208,48 @@ export class Iterations {
     return (await this.handoffs()).find(item => item.id === id)!
   }
   #directory(handoff: Pick<Handoff, 'id'>) {return join(this.#dashboard.root, 'handoffs', handoff.id)}
+  // A session's work is done when its rerun reaches every goal, passes every
+  // section without a platform error, and every requirement has its reply.
+  // What remains goes back to the session, at most twice in a row.
+  async #check(handoff: Handoff) {
+    const reruns: Trial[] = []
+    for (const run of await this.#dashboard.runs()) for (const trial of await this.#dashboard.trials(run))
+      if (trial.scenario === handoff.scenario && trial.started > handoff.at) reruns.push(trial)
+    // The rerun's own end decides; until then the check waits.
+    if (reruns.some(trial => trial.status === 'running')) return
+    const rerun = reruns.sort((a, b) => b.started.localeCompare(a.started))[0], open: string[] = []
+    const clip = (text: string, limit = 300) => text.split('\n')[0]!.slice(0, limit)
+    if (!rerun) open.push(`No run of ${scenarioName(handoff.scenario)} started after this work began: run the journey again as the report says.`)
+    else {
+      const reader = await EvidenceReader.open(join(rerun.directory, 'evidence'))
+      const steps = await readSteps(reader), platform = await this.#platform(rerun, reader, steps), where = `in the rerun ${rerun.run}`
+      if (platform.outcome) open.push(`The rerun ${rerun.run} did not pass: ${clip(platform.outcome, 400)}`)
+      for (const section of (await readSections(reader)).filter(section => section.status === 'failed'))
+        open.push(`Section ${section.index}. ${section.name} failed ${where}${section.step !== undefined ? ` at step ${section.step}` : ''}: ${clip(section.error ?? '')}`)
+      for (const grade of ((await this.#dashboard.assessment(rerun))?.grades ?? []).filter(grade => grade.id !== 'ux' && grade.status !== 'pass'))
+        open.push(`Goal ${grade.id} is ${grade.status} ${where}: ${clip(grade.explanation)}`)
+      for (const step of platform.steps) open.push(`Step ${step.index}. ${step.name} raised ${step.errors.length} platform error${step.errors.length === 1 ? '' : 's'} ${where}, such as ${clip(JSON.stringify(step.errors[0]))}`)
+      const sum = (counted: ReadonlyMap<string, number>) => [...counted.values()].reduce((total, count) => total + count, 0)
+      if (platform.outside.size) open.push(`${sum(platform.outside)} platform errors outside the steps ${where}, such as ${clip([...platform.outside.keys()][0]!)}`)
+      if (platform.logged.size) open.push(`${sum(platform.logged)} error records in the platform logs ${where}, such as ${clip([...platform.logged.keys()][0]!)}`)
+    }
+    for (const comment of (await this.#dashboard.comments()).filter(comment => comment.status === 'open'
+      && handoff.trials.some(item => item.run === comment.run && item.trial === comment.trial)
+      && (handoff.mode === 'auto' || comment.origin !== 'model' || comment.author === 'user') && !comment.replies.some(reply => reply.author === 'agent')))
+      open.push(`Comment ${comment.id} on step "${comment.step}" has no reply: ${clip(comment.text, 200)}`)
+    await this.#record({id: handoff.id, checked: true, open})
+    const round = handoff.round ?? 0
+    if (!open.length || round >= 2 || !handoff.session) return
+    const report = (await this.handoffs()).filter(item => item.session === handoff.session && item.mode !== 'message' && item.report).at(-1)?.report
+    const next: Handoff = {id: randomUUID(), at: new Date().toISOString(), mode: 'message', scenario: handoff.scenario, trials: handoff.trials, status: 'queued',
+      session: handoff.session, worktree: handoff.worktree ?? this.#repository, round: round + 1, message: open.join('\n')}
+    const path = join(this.#directory(next), 'message.md')
+    await mkdir(this.#directory(next), {recursive: true})
+    await writeFile(path, ['# Not done yet', '',
+      `The review page checked your work against the definition of done${report ? ` in ${report}` : ''}. These remain:`, '', ...open.map(item => `- ${item}`), '',
+      'Fix each one, run the journey again and reply to every comment; the work is done only when a rerun is clean. Only an item this checkout cannot change may remain, under Blocked in your summary with its evidence and the remaining step.', ''].join('\n'))
+    await this.#record({...next, report: path})
+  }
   // Every platform error of a trial: its outcome when it did not pass, the
   // errors during each step and between steps, and the error and fatal records
   // of its logs, with a count of their warnings.
@@ -337,7 +383,7 @@ export class Iterations {
         })))
       const listing = (counted: ReadonlyMap<string, number>) => [...counted].map(([key, count]) => `  - ${count > 1 ? `${count} × ` : ''}${key}`)
       if (erred(platform)) parts.push('', '## Platform errors', '',
-        'Every error the platform raised in this run: its outcome, failed requests, HTTP errors, page errors, transport failures and process exits during and between the steps, and the error records of its logs. Each one is a requirement: find its cause in the platform logs below and fix it. When one is no defect, such as a request the browser cancelled itself, say so with the evidence in your summary.',
+        'Every error the platform raised in this run: its outcome, failed requests, HTTP errors, page errors, transport failures and process exits during and between the steps, and the error records of its logs. Each one must be gone from your rerun: find its cause in the platform logs below and fix it. One the browser or a provider causes is still an error this product lets a person meet; change the product so it does not happen.',
         ...(platform.outcome ? ['', `- Run outcome: ${platform.outcome}`] : []),
         ...await Promise.all(platform.steps.map(async step => {
           // The same error repeated on one step is listed once with its count.
@@ -380,6 +426,13 @@ export class Iterations {
       `Berry must be a consumer-grade product. ${consumerAudience}`, '',
       `${designStandard} Fix the product the way they would: remove what they would remove, redo what they would redo. Prefer removing, hiding, merging and simplifying over adding controls, settings or explanations; let the product decide what it can decide itself; use plain words everywhere. Keep safety, authority and data guarantees; when one needs the person\'s decision, ask for it once, in plain words.`, '',
       'Reviewer comments are requirements. Model findings are hypotheses: change the product only for a real problem this audience meets.', '',
+      '## Definition of done', '',
+      'Your work is done only when all of these hold. Until then, keep fixing; a summary that explains a remaining problem does not end the work.', '',
+      '- The rerun of every journey below reaches every goal and passes every section, with no platform error at all.',
+      '- Every reviewer comment and accepted suggestion is fixed in the product and has your reply saying what changed.',
+      '- Main has your commit, and the affected checks and the desktop build pass.', '',
+      'There is no "not a defect": an error the browser, a provider or the network causes is still one a person meets in this product, so change the product until the run is clean (for example, deliver media in a form the browser streams without cancelling, or let a call survive a provider failure). Improve the system, not only this run: fix the cause where it lives, in the mechanism, rule or component that let it happen, so the same class of problem cannot recur, and add a test that would have caught it.', '',
+      'Only what this checkout cannot change may remain: a missing external account, credential or payment, or a decision only the person can make. Name each one under Blocked in your summary, with its evidence and the exact step that remains. When you finish, the review page checks your rerun and the replies against this list and sends you whatever remains.', '',
       '## What to do', '',
       `This checkout is the worktree of ${scenarioName(handoff.scenario)} on branch \`${branch(handoff.scenario)}\`. Work only here; the main checkout at ${this.#repository} is touched only by the final merge.`, '',
       '1. Bring the worktree up to date: commit anything an earlier handoff left uncommitted, then `git rebase main`, resolving conflicts so both sides keep their intent.',
@@ -387,9 +440,9 @@ export class Iterations {
       '3. Run the affected tests, then rebuild the desktop distribution: `npm run desktop:build -- win32 x64`. Stop only processes you started yourself: the desktops of other runs and sessions use the same evaluation directories and runtime artifacts, so a matching path or name does not make a process yours.',
       '4. Run the journeys again so the reviewer sees the new screens:', ...reruns,
       ...unlisted.map(scenario => `   Neither a suite nor the live journeys of the review page list ${scenario}; say that this journey could not be run again.`),
-      `5. Reply to every item with what changed, or why nothing changed: \`curl -s -X POST ${this.#url}api/comments -H 'content-type: application/json' -d '{"ref": "<comment id>", "author": "agent", "text": "<reply>"}'\`. Do not resolve items; the reviewer resolves them on the new runs.`,
+      `5. Reply to every item with what changed; an item this checkout cannot change gets a reply saying why and goes under Blocked: \`curl -s -X POST ${this.#url}api/comments -H 'content-type: application/json' -d '{"ref": "<comment id>", "author": "agent", "text": "<reply>"}'\`. Do not resolve items; the reviewer resolves them on the new runs.`,
       `6. When the checks, the build and the rerun pass, commit on this branch with a sentence-case message and no co-author line, run \`git rebase main\` again (rerun the affected checks if main changed), and fast-forward main: \`git -C ${this.#repository} merge --ff-only ${branch(handoff.scenario)}\`. If git refuses, for example because the main checkout has uncommitted changes in the same files, do not force anything: say that the branch waits to be merged.`,
-      '7. End with a short summary of what changed, whether main has it, and what remains.',
+      '7. End with a summary in three parts: Fixed (each item, what changed and the evidence), Blocked (only items this checkout cannot change, with their evidence and the remaining step), and the rerun that shows the result and whether main has it.',
       ...(notes.length ? ['', ...notes] : []), '', ...blocks, ''].join('\n'))
     return report
   }
@@ -408,7 +461,8 @@ export class Iterations {
         const process = await this.#with.identify(this.#with.start('claude', ['-p', '--permission-mode', 'auto',
           ...(known ? ['--resume', session] : ['--session-id', session, '-n', `Berry UX · ${scenarioName(scenario)}`]),
           '--settings', guarded(this.#repository), '--output-format', 'stream-json', '--verbose', handoff.mode === 'message'
-            ? `The reviewer sent you a message about your last handoff; it is in ${handoff.report}. Read it and act on it.`
+            ? handoff.round ? `Your last work is not done yet; what remains is in ${handoff.report}. Read it and act on it.`
+              : `The reviewer sent you a message about your last handoff; it is in ${handoff.report}. Read it and act on it.`
             : `Take the UX review in ${handoff.report} into work. It lists the problems found on each step and what to do.`],
         {cwd: worktree, output: join(this.#directory(handoff), 'session.jsonl'), log: join(this.#directory(handoff), 'session.log'), environment: environment()}))
         if (!known) await this.#save({...settings, sessions: {...settings.sessions, [scenario]: session}})
@@ -451,10 +505,12 @@ export class Iterations {
         .findLast(event => event.type === 'result')
       // A stop recorded meanwhile stays the outcome.
       if ((await this.handoffs()).find(item => item.id === handoff.id)?.status === 'stopped') continue
-      await this.#record({id: handoff.id, status: result?.result !== undefined && !result.is_error ? 'done' : 'failed',
+      const done = result?.result !== undefined && !result.is_error
+      await this.#record({id: handoff.id, status: done ? 'done' : 'failed', ...(done ? {checked: false} : {}),
         summary: (result?.result ?? 'The session ended without a result; see session.log.').slice(0, 6000),
         ...(result?.total_cost_usd === undefined ? {} : {costUSD: result.total_cost_usd})})
     }
+    for (const handoff of await this.handoffs()) if (handoff.status === 'done' && handoff.checked === false) await this.#check(handoff)
     await this.#next()
     const settings = await this.settings()
     if (!settings.auto || settings.remaining < 1) return

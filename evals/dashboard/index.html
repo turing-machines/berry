@@ -397,6 +397,12 @@ function workView() {
           current.report ? el('a', {class: 'link', href: `/api/report?id=${encodeURIComponent(current.id)}`, target: '_blank'}, 'Report') : null)] : null,
       queued.map(item => el('div', {class: 'actions'}, el('span', {class: 'meta'}, `Queued: ${item.trials.map(trial => trial.run).join(', ')} · ${when(item.at)}`),
         control(item, 'stop', 'Cancel'))),
+      // The finished work checked against the report's definition of done.
+      last?.checked === false ? el('div', {class: 'meta warn'}, 'Checking the result against the report once its rerun ends…')
+        : last?.open?.length ? el('div', {class: 'item bad'}, el('strong', {}, `Not done: ${last.open.length} item${last.open.length === 1 ? '' : 's'} remain`),
+          queued.length || current ? ' · sent back to the session' : (last.round ?? 0) >= 2 ? ' · needs you after two automatic rounds' : null,
+          el('ul', {class: 'list'}, last.open.map(item => el('li', {class: 'meta'}, item))))
+        : last?.checked ? el('div', {class: 'meta ok'}, 'Done: the rerun is clean and every item has its reply.') : null,
       last ? el('details', {}, el('summary', {}, `Last: ${last.status} · ${when(last.at)}${last.costUSD !== undefined ? ` · $${last.costUSD.toFixed(2)}` : ''}`),
         last.summary ? el('div', {class: 'reply'}, markdown(last.summary)) : null,
         last.report ? el('div', {class: 'meta'}, el('a', {href: `/api/report?id=${encodeURIComponent(last.id)}`, target: '_blank'}, 'Report')) : null) : null,

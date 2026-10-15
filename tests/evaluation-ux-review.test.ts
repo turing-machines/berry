@@ -380,7 +380,8 @@ test('each scenario works in its own worktree and session: scenarios in parallel
     for (let i = 0; i < 500; i++) {if (await done()) return; await new Promise(resolve => setTimeout(resolve, 20))}
     assert.fail('The expected handoff state did not arrive')
   }
-  type Handoff = {id: string; mode: string; scenario: string; status: string; trials: {run: string}[]; report?: string; session?: string; worktree?: string; summary?: string; costUSD?: number; activity?: string}
+  type Handoff = {id: string; mode: string; scenario: string; status: string; trials: {run: string}[]; report?: string; session?: string; worktree?: string; summary?: string; costUSD?: number; activity?: string
+    checked?: boolean; open?: string[]; round?: number}
   const handoffs = async () => JSON.parse((await call(dashboard.url + 'api/handoffs')).body.toString()) as Handoff[]
   const settings = async () => JSON.parse((await call(dashboard.url + 'api/settings')).body.toString()) as {sessions: Record<string, string>; remaining: number; auto: boolean}
   const json = 'application/json', send = (body: unknown) => call(dashboard.url + 'api/handoffs', {method: 'POST', type: json, body})
@@ -466,8 +467,14 @@ test('each scenario works in its own worktree and session: scenarios in parallel
     await until(async () => await status(next!.id) === 'queued')
     await new Promise(resolve => setTimeout(resolve, 100))
     assert.equal(await status(next!.id), 'queued', 'One scenario takes its handoffs in order')
+    // Finished work with a clean rerun and a reply to every comment is done.
+    const welcome = (JSON.parse((await call(dashboard.url + 'api/comments')).body.toString()) as {id: string; text: string}[]).find(item => item.text === 'The welcome text is too long.')!
+    await call(dashboard.url + 'api/comments', {method: 'POST', type: json, body: {ref: welcome.id, author: 'agent', text: 'Shortened it to one line.'}})
+    await trial('run-1-rerun', ux, new Date().toISOString(), [])
     await finish(first, 'Shortened the welcome text.')
     await until(async () => await status(review!.id) === 'done')
+    await until(async () => (await handoffs()).find(item => item.id === review!.id)!.checked === true)
+    assert.deepEqual((await handoffs()).find(item => item.id === review!.id)!.open, [])
     await until(async () => await status(next!.id) === 'working')
     assert.deepEqual(sessionOf(next!).args.slice(0, 5), ['-p', '--permission-mode', 'auto', '--resume', uxSession], 'The scenario session continues')
     const nextReport = await readFile((await handoffs()).find(item => item.id === next!.id)!.report!, 'utf8')
@@ -561,6 +568,76 @@ test('a finished trial gets its model review at once, and a handoff waits for it
       {id: 'ux', version: uxVersion, required: false, status: 'pass', explanation: 'Reviewed', evidence: [], metrics: {steps: 1}, findings: []}]}))
     running.delete(reviews()[1]!.pid)
     assert.equal((await review('run-1')).state, 'reviewed')
+  } finally {
+    await dashboard.close()
+    for (const directory of [root, repository]) await rm(directory, {recursive: true, force: true})
+  }
+})
+
+test('finished work is checked against the definition of done and what remains goes back to the session at most twice', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-review-done-')), repository = await mkdtemp(join(tmpdir(), 'berry-review-repository-'))
+  const ux = 'evals/scenarios/client-ux.ts', json = 'application/json'
+  const started: {command: string; args: readonly string[]; output: string; pid: number}[] = [], running = new Set<number>()
+  let pid = 800
+  // A run whose trial passed or failed, with or without a platform error on its step.
+  const run = async (id: string, at: string, status: string, error = false) => {
+    const directory = join(root, id, 'trials', '001')
+    await mkdir(join(directory, 'assessments'), {recursive: true})
+    await writeFile(join(directory, 'manifest.json'), JSON.stringify({scenario: ux, started: at}))
+    await writeFile(join(directory, 'report.json'), JSON.stringify({status}))
+    const evidence = new Evidence(join(directory, 'evidence'), 1_000_000)
+    await evidence.json('scenario', {description: 'First use'})
+    await evidence.json('desktop/steps/001/step', {...step(1, 'Open home'), ...(error ? {errors: [{type: 'requestfailed', at: 1, error: 'net::ERR_ABORTED', url: 'http://127.0.0.1:1/hero.mp4'}]} : {})})
+    await evidence.seal()
+    await writeFile(join(directory, 'assessments', 'a.json'), JSON.stringify({at: at, status, grades: [{id: 'ux', version: uxVersion, required: false, status: 'pass', explanation: 'Reviewed', evidence: [], metrics: {steps: 1}, findings: []}]}))
+    await writeFile(join(root, id, 'experiment.json'), JSON.stringify({started: at, status}))
+  }
+  const dashboard = await serveDashboard(root, 0, {open: () => {}, scanMs: 20, repository, iterations: {
+    start: (command, args, options) => {started.push({command, args, output: options.output, pid: ++pid}); running.add(pid); return pid},
+    identify: async id => ({pid: id, boot: 'boot', start: String(id)}), alive: async process => running.has(process.pid),
+    signal: async () => {}, sessions: async () => [], worktree: async () => repository}})
+  type Handoff = {id: string; mode: string; status: string; checked?: boolean; open?: string[]; round?: number; report?: string}
+  const handoffs = async () => JSON.parse((await call(dashboard.url + 'api/handoffs')).body.toString()) as Handoff[]
+  const until = async (done: () => Promise<boolean>) => {
+    for (let i = 0; i < 500; i++) {if (await done()) return; await new Promise(resolve => setTimeout(resolve, 20))}
+    assert.fail('The expected check did not arrive')
+  }
+  const session = () => started.filter(item => item.command === 'claude').at(-1)!
+  const finish = async (rerun: string, failed: boolean) => {
+    await run(rerun, new Date(Date.now() + 1000).toISOString(), failed ? 'fail' : 'pass', failed)
+    await writeFile(session().output, JSON.stringify({type: 'result', is_error: false, result: 'I explained the error away.'}) + '\n')
+    running.delete(session().pid)
+  }
+  try {
+    await mkdir(join(repository, 'evals/suites'), {recursive: true})
+    await writeFile(join(repository, 'evals/suites/client.json'), JSON.stringify({cases: [{scenario: ux}]}))
+    await run('run-1', '2026-01-01T10:00:00.000Z', 'fail', true)
+    const [first] = JSON.parse((await call(dashboard.url + 'api/handoffs', {method: 'POST', type: json, body: {trials: [{run: 'run-1', trial: '001'}]}})).body.toString()) as Handoff[]
+    await until(async () => (await handoffs()).find(item => item.id === first!.id)!.status === 'working')
+    const report = await readFile((await handoffs()).find(item => item.id === first!.id)!.report!, 'utf8')
+    assert.match(report, /## Definition of done\n\nYour work is done only when all of these hold\.[\s\S]*There is no "not a defect"[\s\S]*Improve the system, not only this run/)
+    assert.doesNotMatch(report, /say so with the evidence/)
+    // A rerun that still shows the error is not done: the same session gets what remains.
+    await finish('run-2', true)
+    await until(async () => (await handoffs()).some(item => item.mode === 'message' && item.round === 1))
+    const checked = (await handoffs()).find(item => item.id === first!.id)!
+    assert.equal(checked.checked, true)
+    assert.ok(checked.open!.some(item => /^The rerun run-2 did not pass: fail/.test(item)))
+    assert.ok(checked.open!.some(item => /^Step 1\. Open home raised 1 platform error in the rerun run-2, such as .*hero\.mp4/.test(item)))
+    const second = (await handoffs()).find(item => item.round === 1)!
+    assert.match(await readFile(second.report!, 'utf8'), /^# Not done yet\n\nThe review page checked your work against the definition of done in \S+report\.md\. These remain:\n\n- The rerun run-2 did not pass/)
+    await until(async () => (await handoffs()).find(item => item.id === second.id)!.status === 'working')
+    assert.match(session().args.at(-1)!, /Your last work is not done yet; what remains is in \S+message\.md/)
+    // A second round, then the reviewer decides.
+    await finish('run-3', true)
+    await until(async () => (await handoffs()).some(item => item.round === 2))
+    const third = (await handoffs()).find(item => item.round === 2)!
+    await until(async () => (await handoffs()).find(item => item.id === third.id)!.status === 'working')
+    await finish('run-4', true)
+    await until(async () => (await handoffs()).find(item => item.id === third.id)!.checked === true)
+    await new Promise(resolve => setTimeout(resolve, 100))
+    assert.ok(!(await handoffs()).some(item => (item.round ?? 0) > 2), 'At most two automatic rounds')
+    assert.ok((await handoffs()).find(item => item.id === third.id)!.open!.length > 0)
   } finally {
     await dashboard.close()
     for (const directory of [root, repository]) await rm(directory, {recursive: true, force: true})

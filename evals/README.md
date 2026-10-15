@@ -1261,7 +1261,15 @@ comments and the suggestions they accepted, step by step with the screens and
 marked screens, and copies the run's platform logs for the session to read when
 it needs them, under the same audience and design standard as the review.
 Suggestions nobody accepted stay out, except in automatic mode, which has no
-reviewer and hands them off as hypotheses. Runs started from the page and the
+reviewer and hands them off as hypotheses. The report states a definition of
+done: the rerun reaches every goal and passes every section with no platform
+error, every requirement is fixed and answered, and main has the commit; an
+error the browser or a provider causes is still to be removed by changing the
+product, and the cause is fixed where it lives with a test. Only what the
+checkout cannot change may remain, under Blocked. When a session finishes, the
+page waits for its rerun to end, checks it against that definition and the
+replies, and sends whatever remains back to the same session, at most twice in
+a row; the Work panel shows what remains. Runs started from the page and the
 reruns a report asks for log at the trace level (`BERRY_LOG=trace`). The session runs `claude
 -p --permission-mode auto` in the worktree: it rebases onto main, fixes,
 rebuilds the desktop, runs the journey again into the same runs directory,
