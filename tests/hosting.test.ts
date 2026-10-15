@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { compose } from '../composition/compose.ts'
 import { Hosting } from '../composition/hosting.ts'
+import type { HostedServiceDriver } from '../machine/service-driver.ts'
 import { Host } from '../composition/host.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { JavaScript } from '../adapters/code/javascript.ts'
@@ -328,4 +329,18 @@ export default async function(input, tools) { const value=await tools["machine.s
   await reopened.hosting.schedules.tick()
   assert.equal(reopened.machine.executions.length, 2)
   assert.equal((await reopened.machine.state!.get('user', 'ticks')).value, 2)
+})
+
+test('the replacement Tool identity does not depend on driver activation order', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-hosting-order-')), workspace = new Workspace(directory)
+  const replacement = async (order: (drivers: readonly HostedServiceDriver[]) => readonly HostedServiceDriver[]) => {
+    const machine = await compose(new MemoryStore(), [], 1)
+    t.after(() => machine.close())
+    const hosting = new Hosting(machine, clock, order([new HttpServiceDriver(machine, clock),
+      new ProcessServiceDriver(machine, clock, workspace, new LocalComputerResource('computer', {PATH: process.env.PATH ?? ''}, clock))]))
+    t.after(() => hosting.resource.close?.())
+    return hosting.bindings.find(binding => binding.id === 'machine.service.replace')!.version
+  }
+  t.after(async () => {await workspace.close(); await rm(directory, {recursive: true, force: true})})
+  assert.equal(await replacement(drivers => drivers), await replacement(drivers => drivers.toReversed()))
 })

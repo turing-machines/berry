@@ -145,7 +145,10 @@ export class Hosting {
     const connect = (ceiling = grants) => control(connectName, `Connect a live service to machine IO. One consumer per service. With recipient, ${processProtocol} A resident execution retains its own state, while a prepared export starts fresh bounded work per message. This channel outlives the creating call/execution but ends at its original deadline, service stop or host shutdown; its request count is capped by the creating execution call allowance. Without recipient, deliver {service,connection,output} pages and {service,connection,closed:true,error?} to the caller input port for an authored protocol, ending with that execution. Returns a connection for explicitly recorded machine.service.write calls. Listening holds no Tool slot and performs no inference. Frames and writes are limited to ${processIOBytes} UTF-8 bytes including the newline. Read pages are independent of message size. Connections are never silently restored.`,
       {id: {type: 'string'}, recipient: recipientSchema}, ['id'],
       (input, call) => this.connections.connect(input.id as string, call.id, call.signal, input.recipient as Recipient | undefined, ceiling === undefined ? 'call' : 'delegation'), ceiling)
-    const replacementConfiguration = (drivers: readonly HostedServiceDriver[]) => ({implementation: 'service-replacement-v1', definition: replacement, drivers: drivers.map(driver => ({name: driver.name, version: driver.version})), ...(instanceScope ? {instanceScope: instanceScope.version} : {})})
+    // Suppliers finish activation in any order; the identity names their set.
+    const replacementConfiguration = (drivers: readonly HostedServiceDriver[]) => ({implementation: 'service-replacement-v1', definition: replacement,
+      drivers: drivers.map(driver => ({name: driver.name, version: driver.version})).toSorted((left, right) => left.name < right.name ? -1 : 1),
+      ...(instanceScope ? {instanceScope: instanceScope.version} : {})})
     const replace = (drivers: readonly HostedServiceDriver[]): Binding =>
       ({id: replacement.name, version: address(replacementConfiguration(drivers)),
         tool: {definition: replacement,
