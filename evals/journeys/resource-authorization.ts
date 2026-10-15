@@ -27,7 +27,6 @@ export default async function run(session: DesktopSession, options: {observe?: (
     await session.api.resource('components', session.signal, {id: 'mcp', version: previous.version, selection: selected})
     await session.close(); await session.launch(); await session.attachLocal()
     const snapshot = await session.api.resource('components', session.signal) as ComponentSnapshot
-    assert.deepEqual(snapshot.permissions, initial.permissions)
     const view = snapshot.activation.views.find(item => item.profile === 'oauth-connections-v1')!
     assert.ok(view.available)
     const open = async () => {

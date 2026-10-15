@@ -81,7 +81,7 @@ for (const provider of ['openrouter', 'anthropic']) {
       requests++
       try {
         if (requests === 2) {
-          const messages = body.messages.slice(0, -1) // The fresh budget follows the complete tool exchange.
+          const messages = body.messages
           const results = anthropic ? messages.at(-1).content : messages.slice(-batch.length)
           assert.deepEqual(results.map((r: any) => r.tool_use_id ?? r.tool_call_id), batch.map(call => call.id))
           assert.match(results[0].content, /\$\.text: expected string/)

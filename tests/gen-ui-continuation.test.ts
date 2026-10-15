@@ -60,7 +60,7 @@ for(const format of ['html','json-render','a2ui'])test(`${format} input action s
 })
 
 test('an attached MCP App uses the same admitted input and AG-UI reads its resulting execution',async t=>{
-  const f=await fixture(t),updated=await f.update(),root=(await f.agents.settings(f.id)).appliedPreparation
+  const f=await fixture(t),updated=await f.update(),root=(await f.machine.agentPermissions.read(f.id)).applied.root
   const source=await f.ui.launch(root,'control','attached',signal(),f.id)
   assert.equal((await f.ui.surfaces.resolve(source)).inputExecutionId,updated)
   f.expectContinuation();const count=f.requests.length

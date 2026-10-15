@@ -307,7 +307,7 @@ test('the personal assistant continues after SIGKILL with retained context, medi
       const reader=readers[0].function.name
       const count = requests.length
       assert.ok(count <= 3, 'No repeated inference')
-      assert.match(body.messages[0].content, /Use machine\.catalog\.read when the request needs facts about this machine/, 'The authored assistant reads current machine facts through its granted Tool')
+      assert.match(body.messages[0].content, /Use machine\.catalog\.read only for facts\s+about this machine itself/, 'The authored assistant reads current machine facts through its granted Tool')
       assert.doesNotMatch(body.messages[0].content, /"rowBytesLimit"|"projectionComplete"/, 'The full machine catalog is not inserted into the assistant prompt')
       if (count === 1) t.diagnostic('Assistant instruction bytes with on-demand machine discovery: ' + Buffer.byteLength(body.messages[0].content))
       let delta: object, reason = 'stop'
@@ -315,17 +315,17 @@ test('the personal assistant continues after SIGKILL with retained context, medi
       else if (count === 2) {
         assert.ok(body.messages.some((message: any) => message.role === 'assistant' && message.content === 'I will remember Project Cedar.'),
           'Stable instructions retain the exact native earlier answer across reopening')
-        assert.equal(body.messages.at(-2).content[1].image_url.url, 'data:image/png;base64,YWJj')
+        assert.equal(body.messages.at(-1).content[1].image_url.url, 'data:image/png;base64,YWJj')
         delta = { role: 'assistant', content: 'Reading the note.', tool_calls: [{ index: 0, id: 'read-note', type: 'function',
           function: { name: reader, arguments: JSON.stringify({ path: 'note.txt' }) } }] }
         reason = 'tool_calls'
       } else {
         assert.equal(body.messages[0].content, requests[1].messages[0].content,
           'Reading a file does not change machine orientation or invalidate native continuation')
-        assert.deepEqual(body.messages.at(-3), {role: 'assistant', content: 'Reading the note.',
+        assert.deepEqual(body.messages.at(-2), {role: 'assistant', content: 'Reading the note.',
           tool_calls: [{id: 'read-note', type: 'function', function: {name: reader, arguments: JSON.stringify({path: 'note.txt'})}}]},
         'The new exchange retains its exact provider continuation under the unchanged prefix')
-        const result = body.messages.at(-2)
+        const result = body.messages.at(-1)
         assert.equal(result.role, 'tool')
         assert.equal(result.tool_call_id, 'read-note')
         assert.match(result.content, /Project evidence: blue/)

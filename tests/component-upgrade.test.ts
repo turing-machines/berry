@@ -88,8 +88,6 @@ test('an explicit Web component update preserves prior Targets, work and grants 
     else {
       const state = await administration().read(AbortSignal.timeout(10000)) as any
       assert.equal(state.activation.bindings.find((item:any)=>item.id==='web').status,'ready')
-      assert.ok(!state.permissions.selected.permissions.includes("web.upload"),'The new upload operation is not automatically granted')
-      assert.ok(!state.permissions.selected.permissions.includes('web.fetch'), 'The new name is not an alias for the retained grant')
     }
   }
   await host.release(opened.machine);await opened.machine.close();await host.close()

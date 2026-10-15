@@ -6,7 +6,6 @@ import type {Environment} from '../platform/contracts.ts'
 import {BundleInstaller} from '../bundle-installer.ts'
 import {useTheme} from '../ui/theme.tsx'
 import {Dialog} from '../platform/dialog'
-import {PermissionList} from './permission-list.tsx'
 import {Button} from '../ui/button.tsx'
 import {Details, StatusLabel} from '../ui/collection.tsx'
 import {useResource} from '../resource.ts'
@@ -26,8 +25,8 @@ export function BundleInstall({api, state, environment, refresh, open, configure
   const catalog = useResource(api, 'configuration', shown && !!state.resources?.includes('configuration'), publishedBundles)
   useEffect(() => {void installer.load(); return () => installer.close()}, [installer])
   const {proposal, inspection, installed, busy} = form, connected = state.status === 'connected'
-  const needsSetup = inspection && (inspection.problems.length > 0 || inspection.permissions.some(item => !item.available && (!item.optional || proposal?.permissions.includes(item.id))))
-  const allowed = inspection && !inspection.problems.length && inspection.permissions.every(item => item.optional || proposal?.permissions.includes(item.id))
+  const needsSetup = inspection && (inspection.problems.length > 0 || inspection.permissions.some(item => !item.available && !item.optional))
+  const allowed = inspection && !inspection.problems.length
   const agents = Object.entries(inspection?.package.agents ?? {})
   return <View style={{gap: 8}}>
     <Button label={proposal && !installed ? 'Finish installation' : 'Install a bundle'} icon="add-outline" disabled={!form.ready || !connected}
@@ -35,7 +34,7 @@ export function BundleInstall({api, state, environment, refresh, open, configure
     {proposal && !installed && <Text style={{color: color.secondary, fontSize: 12}}>Unfinished: {inspection?.package.name ?? proposal.name}</Text>}
     {shown && <Dialog title={installed ? 'Installed' : proposal?.review ? 'Confirm installation' : 'Install a bundle'} close={() => setShown(false)}>
       {!proposal ? <>
-        <Text style={{color: color.secondary, lineHeight: 22}}>Choose a Berry bundle to add agents or a reusable library. You will review its contents and access before installing.</Text>
+        <Text style={{color: color.secondary, lineHeight: 22}}>Choose a Berry bundle to add agents or a reusable library. You will review its contents before installing.</Text>
         {!!catalog.value?.length && <View style={{gap: 8}}>
           <Text style={{color: color.ink, fontWeight: '600'}}>Included with this machine</Text>
           {catalog.value.map(selector => <Button key={selector} label={selector} disabled={busy || !connected || !catalog.connected}
@@ -58,25 +57,21 @@ export function BundleInstall({api, state, environment, refresh, open, configure
           {!!inspection?.requirements?.length && <Text style={{color: color.ink, fontWeight: '600', marginTop: 8}}>Connections</Text>}
           {inspection?.requirements?.map(item => <BundleConnection key={item.name} name={item.name} binding={item.binding} targets={form.targets ?? []}
             disabled={busy || !connected || !!proposal.uncertain} select={binding => {void installer.connection(item.name, binding)}} />)}
-          {!!inspection?.permissions.length && <Text style={{color: color.ink, fontWeight: '600', marginTop: 8}}>Required access</Text>}
-          {!!inspection?.permissions.length && <PermissionList items={inspection.permissions} selected={proposal.permissions}
-            disabled={busy || !connected || !!proposal.review || !!proposal.uncertain} labelFor={item => `Allow ${item.title}`}
-            change={id => {void installer.permission(id)}} />}
           {needsSetup && <>
             <StatusLabel label="Needs setup" attention />
             <Text style={{color: color.secondary, lineHeight: 22}}>{inspection.problems.length
               ? 'Resolve the reported setup problems before installing.'
-              : 'You can add this bundle now. Its agents will be available after the required connections are configured and the machine reopens. Only the access selected here will be used.'}</Text>
-            <Button label="Open component settings" icon="settings-outline" onPress={() => {setShown(false); configure(inspection.permissions.filter(item => !item.available && (!item.optional || proposal.permissions.includes(item.id))).map(item => item.id))}} />
+              : 'You can add this bundle now. Its agents will be available after the required connections are configured and the machine reopens.'}</Text>
+            <Button label="Open component settings" icon="settings-outline" onPress={() => {setShown(false); configure(inspection.permissions.filter(item => !item.available && !item.optional).map(item => item.id))}} />
           </>}
           {!!inspection?.problems.length && <Details>{inspection.problems.map((problem, index) => <Text key={index} selectable style={{color: color.secondary, fontSize: 12}}>{problem}</Text>)}</Details>}
           {proposal.uncertain && <Text accessibilityRole="alert" style={{color: color.noticeInk, backgroundColor: color.notice, padding: 12}}>Installation has not been confirmed. Check its status; your original proposal is saved.</Text>}
-          {proposal.review && !proposal.uncertain && <Text style={{color: color.secondary, lineHeight: 22}}>{agents.length ? `Install ${agents.map(([, agent]) => agent.title).join(', ')} with the access shown above?` : 'Install this library?'} This does not start a conversation.</Text>}
+          {proposal.review && !proposal.uncertain && <Text style={{color: color.secondary, lineHeight: 22}}>{agents.length ? `Install ${agents.map(([, agent]) => agent.title).join(', ')}?` : 'Install this library?'} This does not start a conversation.</Text>}
           <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 6}}>
             {proposal.uncertain ? <Button label="Check installation status" primary disabled={busy || !connected} onPress={() => {void installer.refresh().then(refresh)}} />
               : proposal.review ? <Button label={busy ? 'Installing…' : 'Install'} primary disabled={busy || !connected} onPress={() => {void installer.confirm().then(refresh)}} />
                 : <Button label={busy ? 'Preparing…' : 'Review installation'} primary disabled={busy || !connected || !allowed} onPress={() => {void installer.review()}} />}
-            <Button label={proposal.review ? 'Change access' : 'Check setup again'} disabled={busy || !connected || !!proposal.uncertain} onPress={() => {void installer.refresh()}} />
+            <Button label="Check setup again" disabled={busy || !connected || !!proposal.uncertain} onPress={() => {void installer.refresh()}} />
           </View>
         </>}
         {installed && <>

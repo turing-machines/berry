@@ -29,7 +29,7 @@ export async function instanceUIFixture(store: Store = new MemoryStore()) {
     const request = JSON.parse(init!.body as string)
     const offered = offeredTools((request.tools ?? []).map((tool: any) => tool.function.name))
     requests.push(request)
-    const {messages,pending} = modelCalls(request.messages.filter((message: any) => !(typeof message.content === 'string' && message.content.startsWith('Execution budget'))))
+    const {messages,pending} = modelCalls(request.messages.filter((message: any) => !(typeof message.content === 'string' && message.content.startsWith('Allowance:'))))
     if(pending.size) return Response.json({choices:[{finish_reason:'stop',message:{role:'assistant',content:'Waiting for notes.'}}]})
     const last = messages.at(-1), text = String(messages.findLast((message: any) => message.role === 'user')?.content)
     if (messages.some((message: any) => message.role === 'system' && String(message.content).includes('Serve an explicitly attached interface.'))) {

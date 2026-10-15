@@ -68,9 +68,9 @@ export async function builderMachine(t: Pick<TestContext, 'after'>, script: Scri
         .filter(([, prefix]) => typeof instructions === 'string' && instructions.startsWith(prefix))
       assert.equal(positions.length, 1, 'The controlled provider must identify one authored workflow position')
       const role: Role = positions[0]![0]
-      // Runtime observations accompany every request; the script reads the exchange itself.
+      // Allowance notices are not exchanges; the script reads the exchange itself.
       const {messages, pending} = modelCalls(request.messages.filter((message: any) =>
-        !(typeof message.content === 'string' && message.content.startsWith('Execution budget'))))
+        !(typeof message.content === 'string' && message.content.startsWith('Allowance:'))))
       const text = JSON.stringify(messages)
       seen.push({role, text})
       assert.ok(seen.length < 120, 'Controlled provider did not converge')

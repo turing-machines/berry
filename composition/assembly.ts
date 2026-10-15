@@ -8,7 +8,7 @@ import { Memory, reference, isReference, type Reference } from '../machine/memor
 import { exportBundle, importBundle } from '../machine/memory/bundle.ts'
 import { targetOf, type Binding } from '../machine/control/step.ts'
 import { Bindings, UnavailableBinding, UnavailableResource } from '../machine/control/bindings.ts'
-import {MachinePermissions} from '../machine/permissions.ts'
+import {MachinePermissions, authorized} from '../machine/permissions.ts'
 import type { Target } from '../machine/control/call.ts'
 import { validateInput, validateValue } from '../machine/control/tool-definition.ts'
 import type { Machine } from '../machine/machine.ts'
@@ -316,7 +316,7 @@ export async function openAssembly(path: string | Store, source: Uint8Array | As
           const restored = 'bind' in installed ? installed.bindingsFor?.(machine, resources, expected) ?? resources : resources
           const metered = restored.map(binding => usage.bindTool(binding))
           return development ? development.resources(metered, expected) : metered
-        }, 'bind' in installed ? async () => await installed.permissions?.(machine) ?? ceiling : undefined, managed && preparing)
+        }, 'bind' in installed ? async () => authorized(await installed.permissions?.(machine) ?? ceiling, machine.targets) : undefined, managed && preparing)
       assembly = Object.freeze({...bound, load: loading})
       if (staged && managed) {
         machine.supply(assembly.bindings)

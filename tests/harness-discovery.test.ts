@@ -411,7 +411,7 @@ test('a reviewed runtime update continues both existing chats with their origina
   assert.notEqual(prompts[0].native, prompts[1].native)
 })
 
-test('runtime update review refuses changed bytes or revoked access without replacing the selected agent', linux, async t => {
+test('runtime update review refuses changed bytes without replacing the selected agent', linux, async t => {
   const f = await fixture(t), added = await f.review()
   await f.add(added); await f.reopen()
   await writeFile(f.command, (await readFile(f.command, 'utf8')) + '\n// update one\n')
@@ -422,17 +422,10 @@ test('runtime update review refuses changed bytes or revoked access without repl
   await assert.rejects(f.owner.discovery.send({action: 'update', candidate: added.candidate, review: review.review}, signal()), /changed|stale/)
   assert.deepEqual(f.owner.machine.selections, before)
   assert.deepEqual(await f.owner.manager.list(), components)
-  await f.scan()
-  const current = readHarnessReview(await f.owner.discovery.send({action: 'review-update', candidate: added.candidate}, signal()))
-  const authority = await f.owner.authority.read()
-  await f.owner.authority.select(authority.version, authority.permissions.filter(item => item !== "machine.call.send"))
-  await assert.rejects(f.owner.discovery.send({action: 'update', candidate: added.candidate, review: current.review}, signal()), /no longer granted/)
-  assert.deepEqual(f.owner.machine.selections, before)
-  assert.deepEqual(await f.owner.manager.list(), components)
   assert.deepEqual(await f.trace(), [])
 })
 
-for (const version of ['1','9']) test(`reviewed version-${version} presentation upgrade preserves the original preparation and never silently restores revoked access`, linux, async t => {
+for (const version of ['1','9']) test(`reviewed version-${version} presentation upgrade preserves the original preparation and its grants`, linux, async t => {
   const f = await fixture(t), added = await f.review()
   await f.add(added); await f.reopen()
   const selected = f.owner.machine.selections[0]!, prepared = f.owner.machine.installations.find(item => item.root === selected.preparation)!
@@ -441,9 +434,6 @@ for (const version of ['1','9']) test(`reviewed version-${version} presentation 
   const connection = prepared.installation.connections!['acp.session']!
   const permissions = prepared.installation.permissions.filter(prior)
   const source = await readFile(new URL('./fixtures/acp-delegated-conversation.md', import.meta.url), 'utf8')
-  const ceiling = await f.owner.authority.read()
-  await f.owner.authority.select(ceiling.version, ceiling.permissions.filter(prior))
-  await f.reopen()
   const original = await f.owner.machine.prepare(packageBundle(buildComposition([{path:'conversation.md',content:source}], 'conversation', [], ['acp.session', ...permissions]),
     {name:prepared.package!.name, version}, prepared.package!.agents), permissions, {'acp.session': connection})
   await f.owner.machine.selectInstallation(selected.id, selected.version, original)

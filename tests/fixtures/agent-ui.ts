@@ -17,7 +17,7 @@ export async function agentFixture(path: string, unavailable = false, log = test
     const request = JSON.parse(init!.body as string) as typeof requests[number]
     requests.push(request)
     const name = request.messages.find(message => message.role === 'system')!.content
-    const input = request.messages.slice(0, -1).findLast(message => message.role === 'user')!.content
+    const input = request.messages.findLast(message => message.role === 'user' && !String(message.content).startsWith('Allowance:'))!.content
     return Response.json({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: `${name}: ${input}` } }],
       usage: { prompt_tokens: 20, completion_tokens: 10 } })
   }, ['openrouter-haiku'])

@@ -283,8 +283,6 @@ export default class Reader extends Component {
     await writeFile(modulePath, moduleBytes)
     const acquired = await api!.resource('components', context.signal, {action: 'acquire', source: modulePath, integrity: 'sha256:' + createHash('sha256').update(moduleBytes).digest('hex')}) as {package: {id: string; revision: string}}
     await api!.resource('components', context.signal, {id: 'reader', version: 0, selection: {package: acquired.package.id, revision: acquired.package.revision, enabled: true, trusted: true}})
-    const permission = (await read()).permissions.selected
-    await api!.resource('components', context.signal, {action: 'permissions', version: permission.version, permissions: [...permission.permissions, 'independent.read']})
     await disconnect(); await close(); await open(); await connect()
     const source = packageBundle(buildComposition([{path: 'reader.md', content: '---\nname: reader\ndescription: Inspect independently provided data\nlanguage: javascript\ntools: [independent.read]\n---\nexport default (_, tools) => tools["independent.read"]()\n'}], null, ['reader'], ['independent.read']),
       {name: 'fixture/component-reader', version: 'one'}, {reader: {title: 'reader', description: 'Inspect independently provided data', entry: 'reader'}})

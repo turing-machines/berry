@@ -1,31 +1,31 @@
-import type {GenerationInput, GenerationObservation, GenerationTurn} from '../../machine/models/generation.ts'
+import type {GenerationInput, GenerationTurn} from '../../machine/models/generation.ts'
 import {encode, type Json} from '../../machine/memory/value.ts'
 import {isObject} from '../../utils/object.ts'
 import {presentInput} from './input.ts'
-import {portableExchange} from './replay.ts'
+import {chatPublicTurn} from './replay.ts'
 import {toolContent, budgetMessage, callNotification, portMessage} from './format.ts'
 
 /** Shared Chat chronology; concrete profiles own content and continuation encoding. */
 export function chatMessages(input: GenerationInput, instructions: string, content: (value: Json) => Json,
   continuation: (turn: GenerationTurn) => Json): Json[] {
   const messages: Json[] = [{role: 'system', content: instructions}]
+  const notice = (budget: GenerationInput['budget']) => {
+    const text = budget && budgetMessage(budget)
+    if (text) messages.push({role: 'user', content: text})
+  }
   if (input.input !== undefined) messages.push({role: 'user', content: content(presentInput(input.input, input.inputSchema))})
   if (input.summary !== undefined) messages.push({role: 'user', content: `Context summary (derived from earlier completed exchanges):\n${input.summary}`})
-  let previous: GenerationObservation | undefined, budgeted = false
   for (const turn of input.turns) {
     for (const notification of turn.notifications ?? []) messages.push({role: 'user', content: toolContent(callNotification(notification), content)})
     for (const message of turn.messages ?? []) messages.push({role: 'user', content: content(portMessage(message))})
-    if (turn.budget) messages.push({role: 'user', content: budgetMessage(turn.budget, turn.observation, turn.callModes, previous, !budgeted)})
-    budgeted ||= turn.budget !== undefined
-    previous = turn.observation
-    if (turn.replay === 'portable') {messages.push({role: 'user', content: toolContent(portableExchange(turn), content)}); continue}
-    messages.push(continuation(turn))
+    notice(turn.budget)
+    messages.push(turn.replay === 'portable' ? chatPublicTurn(turn) : continuation(turn))
     for (const result of turn.results) messages.push({role: 'tool', tool_call_id: result.id,
       content: result.outcome.status === 'completed' ? result.outcome.content === '' ? '' : toolContent(result.outcome.content, content) : encode(result.outcome)})
   }
   for (const notification of input.notifications ?? []) messages.push({role: 'user', content: toolContent(callNotification(notification), content)})
   for (const message of input.messages ?? []) messages.push({role: 'user', content: content(portMessage(message))})
-  if (input.budget) messages.push({role: 'user', content: budgetMessage(input.budget, input.observation, input.callModes, previous, !budgeted)})
+  notice(input.budget)
   return messages
 }
 

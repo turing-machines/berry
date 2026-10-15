@@ -845,8 +845,7 @@ export class HostComponents implements MachineComponents {
       }
       attachment.own(ui)
       // The live UI owner publishes its current catalog, including operations
-      // introduced after this machine's retained initialization. Availability
-      // grants nothing; explicit permission review still owns new access.
+      // introduced after this machine's retained initialization.
       bindings.push(...ui.bindings)
       held.channels.push(ui.resource)
       add(instanceTools(machine, ui?.instanceScope))
@@ -919,8 +918,8 @@ export class HostComponents implements MachineComponents {
           held.retainedBindings.set(key, binding)
         attachment.signal.throwIfAborted()
         // The installed owner publishes its current catalog. A retained initial
-        // capability list must not hide new operations from explicit permission
-        // selection; the saved permission ceiling still controls their use.
+        // capability list must not hide new operations; the saved ceiling still
+        // controls their use.
         bindings.push(...opened.bindings)
         held.channels.push(opened.resource, opened.scheduleResource)
         supplied?.(Object.freeze([...bindings]))
@@ -963,8 +962,8 @@ export class HostComponents implements MachineComponents {
           const names = [...admitted.map(binding => binding.id), ...modelNames]
           if (new Set(names).size !== names.length || names.some(name => name.startsWith('machine.') || bindingNames.has(name) || bindings.some(current => current.id === name))
             || value.channels?.some(resource => channelNames.has(resource.name))) throw new Error('Packaged component conflicts with an existing contribution')
-          // Installed capabilities become candidates for future preparation.
-          // Installation grants nothing to an existing agent or call.
+          // Installed capabilities serve future preparation; existing agents
+          // and calls keep their own grants.
           bindings.push(...admitted)
           for (const name of names) bindingNames.add(name)
           held.channels.push(...(value.channels ?? []).map(channel => new BorrowedChannel(channel)))
@@ -1054,7 +1053,7 @@ export class HostComponents implements MachineComponents {
       held.harnesses = discovery
       held.channels.push(discovery); this.#attachments.get(machine)!.own(discovery)
     }
-    held.administration ??= [new ComponentAdministration(held.manager, machine, this.#clock, this.#profiles, held.authority, async (signal, refresh) => {
+    held.administration ??= [new ComponentAdministration(held.manager, machine, this.#clock, this.#profiles, async (signal, refresh) => {
       signal.throwIfAborted()
       if (refresh !== undefined) await held.refreshResources(refresh, signal)
       return {bindings: await held.observations(signal), views: held.views, services: held.services ? await held.services.list() : []}

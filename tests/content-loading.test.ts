@@ -365,11 +365,14 @@ test('loading content and compacting opaque reasoning retain completed effects t
       const index = requests.push(body) - 1
       const name = index === 0 ? 'load' : body.tools.find((tool: any) => tool.function.description === 'Description of check')?.function.name
       if (index > 0) {
-        assert.match(JSON.stringify(body.messages), /recorded_exchange/)
+        assert.ok(body.messages.some((message: any) => message.role === 'tool'), 'Earlier tool results replay natively')
         assert.equal(JSON.stringify(body.messages).includes('opaque-0'), false)
       }
       if (index === 2 && !compact) {
-        assert.deepEqual(body.messages.find((message: any) => message.role === 'assistant').reasoning_details, opaque('opaque-1'))
+        // The load changed the prefix: the earlier turn replays without opaque reasoning, the later one natively.
+        const assistants = body.messages.filter((message: any) => message.role === 'assistant')
+        assert.equal(assistants[0].reasoning_details, undefined)
+        assert.deepEqual(assistants.at(-1).reasoning_details, opaque('opaque-1'))
         assert.match(JSON.stringify(body.messages), /Task original/)
       }
       return Response.json({choices: [{finish_reason: index === 2 ? 'stop' : 'tool_calls', message: {

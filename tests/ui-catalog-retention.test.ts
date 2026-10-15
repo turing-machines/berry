@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {createCatalog,readCatalogArtifacts,readCapturedCatalogs,catalog} from '../adapters/json-render/catalog.ts'
-import {jsonRenderFiles,jsonRenderPreviewFiles} from '../adapters/json-render/html.ts'
+import {jsonRenderPreviewFiles} from '../adapters/json-render/html.ts'
 import {createJsonRenderer,jsonRenderer} from '../composition/ui-renderers.ts'
 import {UIHost} from '../composition/ui-host.ts'
 import {targetOf} from '../machine/control/step.ts'
@@ -53,27 +53,10 @@ for (const source of ['catalog', 'preview'] as const) test(`${source} byte consu
 function changed() {
   const {version:_,...descriptor}=JSON.parse(artifacts.descriptor)
   delete descriptor.components.Card
-  descriptor.components.AgentPermissions.description = "Earlier conversation-only access description"
   const client=Buffer.concat([Buffer.from(artifacts.client),Buffer.from('\n/* catalog update */')])
   const version=createHash('sha256').update(JSON.stringify(descriptor)).update(client).update(artifacts.style).update(artifacts.stream).digest('hex')
   return {...artifacts,client,descriptor:JSON.stringify({...descriptor,version})}
 }
-test('standalone live permission controls refresh appearance without changing captured admission or authored applications',()=>{
-  const retained=createCatalog(changed())
-  const original={catalogId:retained.descriptor.id,catalogVersion:retained.descriptor.version,
-    spec:{root:'access',state:{},elements:{access:{type:'AgentPermissions',props:{reason:'Use my connected account',suggestedTools:['images']}}}}}
-  const bytes=Buffer.from(JSON.stringify(original)), before=Buffer.from(bytes)
-  const files=jsonRenderFiles(bytes,retained)
-  assert.deepEqual(files.actions,[])
-  assert.deepEqual(files.files.find(item=>item.path==='/client.js')!.bytes,catalog.clientBytes)
-  assert.deepEqual(files.files.find(item=>item.path==='/style.css')!.bytes,catalog.styleBytes)
-  assert.deepEqual(bytes,before)
-  assert.deepEqual(retained.readDocument(bytes).spec,original.spec)
-  const authored={...original,spec:{...original.spec,state:{note:'Retained authored state'}}}
-  assert.deepEqual(jsonRenderFiles(Buffer.from(JSON.stringify(authored)),retained).files.find(item=>item.path==='/client.js')!.bytes,retained.clientBytes)
-  assert.throws(()=>jsonRenderFiles(Buffer.from(JSON.stringify({...original,catalogVersion:'unavailable'})),retained),/JSON-render/)
-  assert.throws(()=>jsonRenderFiles(Buffer.from(JSON.stringify({...original,spec:{...original.spec,elements:{access:{type:'AgentPermissions',props:{...original.spec.elements.access.props,permissions:['images']}}}}})),retained),/JSON-render/)
-})
 const signal=()=>AbortSignal.timeout(10000)
 async function output(f:Awaited<ReturnType<typeof uiResponseFixture>>,id:string,complete=true) {
   const records=(await f.machine.read(id)).records

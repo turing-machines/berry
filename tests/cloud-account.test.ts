@@ -432,8 +432,6 @@ test('the ordinary hosted process makes every shipped agent available after sign
   // The saved sign-in is confirmed in the background after restart.
   for (let attempt = 0; connected.verifying && attempt < 500; attempt++) {await delay(10); connected = readAccount(await opened.resource('account', signal()))}
   assert.ok(connected.access); assert.equal(connected.models?.applied, 4)
-  const authority = await opened.resource('components', signal()) as {permissions: {selected: {permissions: string[]}}}
-  assert.ok(!authority.permissions.selected.permissions.includes('berry-cloud-' + extra.revision.slice(7)))
   const retained = ready.executionId
   await first.close()
   const second = launch()

@@ -16,7 +16,6 @@ export default async function run(session: DesktopSession) {
   // accepted search binding; the measured upgrade runs in the packaged backend.
   // Preserve the trial's bootstrap, credential store and machine identity.
   await session.connectLocal()
-  const initialComponents = await session.api.resource('components', session.signal) as ComponentSnapshot
   await session.close()
   const state = join(session.profile, 'machine', 'machine.sqlite')
   const runtime = new JavaScript(), search = retiredSearchBinding('duckduckgo')
@@ -51,7 +50,6 @@ export default async function run(session: DesktopSession) {
     assert.deepEqual(agent.selection, selection)
     const components = await session.api.resource('components', session.signal) as ComponentSnapshot
     assert.deepEqual(components.selections, retainedComponents, 'Reopening cannot select another search supplier or migrate old Web')
-    assert.deepEqual(components.permissions, initialComponents.permissions, 'Reopening cannot change the machine grant')
     assert.deepEqual((await session.api.inspect(execution, session.signal)).outcome, outcome)
     await session.evidence.save('opening/' + opening, Buffer.from(JSON.stringify({agent, selections: components.selections})), 'application/json')
     await allAgents(session.page)

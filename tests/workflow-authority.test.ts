@@ -12,7 +12,6 @@ import type {Binding} from '../machine/control/step.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import type {ToolLink} from '../native/links.ts'
 import {executionPermissions} from '../machine/control/execution.ts'
-import {Agents} from '../machine/agents.ts'
 import {ControlledGeneration} from './fixtures/model-resource.ts'
 import type {GenerationInput, GenerationResult} from '../machine/models/generation.ts'
 
@@ -77,13 +76,10 @@ test('an unsupported retained reader refuses its program without preventing mach
   assert.match(original.reason!, /load_tool is no longer supported/)
   const accepted = machine.executions.find(item => item.target.definition.name === 'retained')!
   assert.deepEqual(await machine.outcome(machine.inspect(accepted.id).outcome!), {status: 'completed', content: 'Original accepted answer'})
-  const agents = new Agents(machine, {limits: {calls: 24, steps: 72, concurrency: 1, timeout: 30000}}, new SystemClock())
-  const settings = await agents.settings(accepted.id)
-  assert.equal(settings.status, 'unavailable')
-  assert.deepEqual(settings.permissions, ['sample.read'])
-  assert.deepEqual(settings.appliedPermissions, ['sample.read'])
-  assert.equal(settings.choices[0]!.available, false)
-  assert.equal(settings.choices[0]!.selected?.version, 'fixture-read')
+  const retainedPreparation = (await machine.agentPermissions.read(accepted.id)).applied
+  assert.equal(retainedPreparation.available, false)
+  assert.deepEqual(retainedPreparation.installation.permissions, ['sample.read'])
+  assert.equal(retainedPreparation.installation.bindings.find(target => target.id === 'sample.read')?.version, 'fixture-read')
   const revision = machine.revision
   await assert.rejects(async () => machine.invoke(original.root, 'retained', null, limits()), /load_tool is no longer supported/)
   assert.equal(machine.revision, revision, 'Refusing an old program does not rewrite or retry accepted work')

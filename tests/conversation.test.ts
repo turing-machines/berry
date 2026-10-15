@@ -49,7 +49,7 @@ async function answers(control: Awaited<ReturnType<typeof setup>>['control'], id
     && record.content !== null && 'type' in record.content && record.content.type === 'response.completed')
 }
 
-test('explicit conversation continuation observes fresh limits while retaining previous budget evidence', async () => {
+test('explicit conversation continuation observes fresh limits while retaining the original exchange', async () => {
   const f = fixture([reply('First answer'), reply('Second answer')])
   const { control, clock } = await setup(f.bindings)
   try {
@@ -62,8 +62,8 @@ test('explicit conversation continuation observes fresh limits while retaining p
     await control.send(next, { id: 'followup', content: 'Continue' })
     await until(control, () => f.requests.length === 2 && control.view(next).waitingInput)
     assert.equal(control.view(first).outcome?.status, 'cancelled')
-    assert.deepEqual(f.requests[1].messages[2], original)
-    assert.match(f.requests[1].messages.at(-1).content, /"calls":3,"steps":7,"time_ms":10000/)
+    assert.deepEqual(f.requests[1].messages[1], original)
+    assert.match(f.requests[1].messages.at(-1).content, /^Allowance: 3 calls remain/)
   } finally { await control.close() }
 })
 
@@ -107,8 +107,8 @@ test('idle conversations retain context across text, media, a Tool call and anot
     assert.equal(f.effects(), 1)
     assert.equal(f.requests.length, 3)
     assert.equal(f.requests[1].messages.some((message: any) => message.role === 'assistant' && message.content === 'First answer'), true)
-    assert.equal(f.requests[1].messages.at(-2).content[1].image_url.url, 'data:image/png;base64,YWJj')
-    assert.equal(f.requests[2].messages.at(-2).content, 'Tool evidence')
+    assert.equal(f.requests[1].messages.at(-1).content[1].image_url.url, 'data:image/png;base64,YWJj')
+    assert.equal(f.requests[2].messages.at(-1).content, 'Tool evidence')
     assert.deepEqual(control.view(id).limits, limits)
     const completion = (await answers(control, id)).at(-1)!
     assert.equal(((await control.details(id)).calls[1]!.outcome!.content as any).text, 'Checking evidence', 'Decision prose stays at its original inference')
@@ -208,7 +208,7 @@ test('compaction between conversation answers waits for new input and consumes i
     assert.match(f.requests[1].messages[0].content, /Summarize/)
     assert.ok(JSON.stringify(f.requests[1]).includes('Remember the first detail'))
     assert.ok(!JSON.stringify(f.requests[1]).includes('Use the second detail'))
-    assert.equal(f.requests[2].messages.at(-2).content, 'Use the second detail')
+    assert.equal(f.requests[2].messages.at(-1).content, 'Use the second detail')
     assert.ok(JSON.stringify(f.requests[2]).includes('Summary of the first exchange'))
   } finally { await control.close() }
 })
@@ -224,7 +224,7 @@ test('queued follow-up preserves the earlier answer and publishes the later answ
     const completed = (await answers(control, id))
     assert.deepEqual(completed.map(record => (record.content as any).response.content), ['Earlier draft', 'Answer after correction'])
     assert.ok(f.requests[1].messages.some((message: any) => message.role === 'assistant' && message.content === 'Earlier draft'))
-    assert.equal(f.requests[1].messages.at(-2).content, 'Use the revised requirement')
+    assert.equal(f.requests[1].messages.at(-1).content, 'Use the revised requirement')
     assert.equal(f.requests.length, 2)
   } finally { await control.close() }
 })
@@ -338,7 +338,8 @@ test('explicit model replacement retains public history without replaying incomp
       assert.match(JSON.stringify(requests[0].messages), /Remembered Cedar/)
       assert.equal(JSON.stringify(requests[0]).includes('reasoning_details'), false)
       assert.equal(JSON.stringify(requests[0]).includes('Retained plain text'), false)
-      assert.match(JSON.stringify(requests[0]), /recorded_exchange/)
+      assert.equal(JSON.stringify(requests[0]).includes('recorded_exchange'), false)
+      assert.ok(requests[0].messages.some((message: any) => message.role === 'assistant'), 'Earlier turns replay natively')
       const retained = await modelState(second.control, second.control.view(next).state!) as any
       assert.equal(retained.context.turns[0].response.continuation.reasoning, 'Retained plain text')
       assert.equal(f.effects(), 0)

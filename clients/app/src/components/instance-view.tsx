@@ -27,7 +27,6 @@ import {Dialog} from '../platform/dialog'
 import {ActionMenu} from '../platform/action-menu'
 import {serviceHasView, Views, type InterfaceChoice, type InterfaceView} from '../views.ts'
 import {ConversationFeed} from './conversation-feed.tsx'
-import {useConversationAccess} from './conversation-access.tsx'
 import {componentViewReference, componentViewUnavailable, offerReference, offerUnavailable, resolveComponentView, resolveOffer, serviceUnavailable,
   type ComponentViewReference} from '../presentation.ts'
 import {formats} from '../platform/site-support'
@@ -138,7 +137,6 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
   const [presentationError,setPresentationError]=useState('')
   const [update, setUpdate] = useState<ConversationUpdate>()
   const [updating, setUpdating] = useState(false)
-  const openAccess = useConversationAccess()
   const installed = state.agents?.find(item => item.id === state.instances?.find(item => item.id === instanceId)?.agentId)
   const updateConnections = async (proposal?: ConversationUpdate) => {
     if (!instanceId || !state.executionId || !installed?.selection?.preparation || updating) return
@@ -278,8 +276,6 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
       ...(environment.presentation.shortcut ? [{label: 'Save agent shortcut', icon: 'download-outline' as const, onPress: shortcut}] : []),
     ] : [],
     [
-      ...(conversation && target?.kind === 'instance' && openAccess ? [{label: 'Agent Tool access', icon: 'key-outline' as const,
-        disabled: state.status !== 'connected', onPress: () => openAccess(target)}] : []),
       ...(manage && !state.work ? [{label: 'Agent settings', icon: 'options-outline' as const, onPress: manage}] : []),
       ...(installed?.available && state.execution?.outcome ? [{label: updating ? 'Checking connections…' : 'Update conversation connections', icon: 'refresh-outline' as const,
         disabled: updating || state.status !== 'connected', onPress: () => {void updateConnections()}}] : []),

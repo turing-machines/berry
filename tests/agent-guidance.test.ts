@@ -8,7 +8,7 @@ import {targetOf} from '../machine/control/step.ts'
 import {address} from '../machine/memory/value.ts'
 import {isObject} from '../utils/object.ts'
 
-for (const subject of permissionSubjects) test(`the actual ${subject} supplies contextual permission instructions and the installed catalog`, async t => {
+for (const subject of permissionSubjects) test(`the actual ${subject} works with its offered tools and needs no access instructions or permission card`, async t => {
   const requests: any[] = []
   const f = await permissionConversation(subject, 'controlled-unused', '2', new JavaScript(), async (_url, init) => {
     const body = JSON.parse(String(init!.body)); requests.push(body)
@@ -25,23 +25,17 @@ for (const subject of permissionSubjects) test(`the actual ${subject} supplies c
   assert.ok('tool' in published && published.tool.content)
   const content = published.tool.content, index = content.get(content.root) as any
   const json = index.formats.find((format: any) => format.format === 'json-render')
-  assert.match(JSON.stringify(content.get(json.catalogs[0].content.$ref)), /AgentPermissions/)
+  assert.doesNotMatch(JSON.stringify(content.get(json.catalogs[0].content.$ref)), /AgentPermissions/)
   await host.listen()
   await f.agents.sendInput(f.id, {id: 'status', content: 'Хигсфилд подключен к тебе?'}, {...f.limits, deadline: Date.now()+30000})
   for (let i = 0; i < 1000 && !f.machine.inspect(f.id).outcome && (!requests.length || f.machine.inspect(f.id).status !== 'idle'); i++) await delay(5)
   assert.equal(requests.length, 1, JSON.stringify({status: f.machine.inspect(f.id).status, outcome: f.machine.inspect(f.id).outcome}))
   const prompt = requests[0].messages.find((message: any) => message.role === 'system').content
-  assert.match(prompt, /offer the installed AgentPermissions component/)
-  assert.match(prompt, /it does not require a permissions card/)
-  assert.match(prompt, /shared by every past, current and future instance/)
-  assert.match(prompt, /only the user's choice changes it/)
-  assert.match(prompt, /operation, not a request to regenerate, inspect, replace or republish this card/)
-  assert.match(prompt, /its earlier document remains visible and inert/)
-  assert.match(prompt, /Stream ordinary forms and cards directly in your response/)
-  assert.match(prompt, /Do not\s+call machine.ui.publish for that response/)
+  assert.match(prompt, /Use the offered tools directly/)
+  assert.doesNotMatch(prompt, /AgentPermissions|permission card|access card|Tool access/)
+  assert.match(prompt, /Stream|spec fence|ONE spec fence/)
   assert.ok(!requests[0].tools.some((item: any) => item.function.name === 'load_tool'))
   assert.ok(requests[0].tools.some((item: any) => item.function.name === 'load'), 'The conversation can read the installed catalog guide')
-  assert.equal(f.machine.inspect(f.id).permissions.includes('higgsfield.mcp'), false)
   assert.deepEqual(f.effects, [])
 })
 
@@ -50,7 +44,7 @@ for(const action of [false,true]) test(`a captured UI grant admits one streamed 
   const text = 'Choose access.\n```spec\n'+[
     {op: 'add', path: '/root', value: 'access'}, {op: 'add', path: '/state', value: {}},
     {op: 'add', path: '/elements/access', value: action ? {type:'Button',props:{label:'Send'},on:{press:{action:'submit',params:{action:"machine.instance.send",input:{content:'Chosen in UI'}}}}}
-      : {type: 'AgentPermissions', props: {suggestedTools: ['higgsfield.mcp'], reason: 'Website imagery'}}},
+      : {type: 'Text', props: {text: 'Website imagery', variant: 'body'}}},
   ].map(value => JSON.stringify(value)).join('\n')+'\n```'
   const f = await permissionConversation('agent-builder', 'controlled-unused', '2', new JavaScript(), async () => {
     requests++
@@ -74,6 +68,5 @@ for(const action of [false,true]) test(`a captured UI grant admits one streamed 
   assert.equal(publication.actions.length,action?1:0)
   if(action) assert.equal(publication.actions[0]!.definition.name,"machine.instance.send")
   assert.deepEqual(f.effects, [])
-  assert.equal((await f.agents.settings(f.id)).appliedPermissions.includes('higgsfield.mcp'), false)
-  assert.equal(requests, 1, 'Projection and permission observation must not resume the model')
+  assert.equal(requests, 1, 'Projection must not resume the model')
 })

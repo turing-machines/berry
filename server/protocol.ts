@@ -6,11 +6,10 @@ import type {PackageDefinition, AgentDeclarations} from '../machine/package.ts'
 import {isAgentWelcome, type AgentWelcome} from '../machine/agent-welcome.ts'
 import type {PortRecord} from '../machine/ports/port.ts'
 import type {UpdateReview} from '../machine/updates.ts'
-import type {ConversationSettings} from '../machine/agents.ts'
 
 // Published HTTP values. Internal method return types do not define this wire
 // contract. The server projects these values; clients validate before observing.
-export type {InstallationSelection, InstallationReview, Target, ConversationSettings}
+export type {InstallationSelection, InstallationReview, Target}
 export type ExecutionState = 'running' | 'idle' | Outcome['status']
 export type Execution = ExecutionDetails & Readonly<{status: ExecutionState}>
 export type ExecutionStatus = Readonly<{id: string; instanceId: string; status: ExecutionState;

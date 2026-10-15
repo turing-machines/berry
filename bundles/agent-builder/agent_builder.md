@@ -9,6 +9,7 @@ model:
   max_output_tokens: 8192
 tools:
   - machine.catalog.read
+  - machine.context.read
   - choose_pattern
   - load
   - files.read
@@ -35,6 +36,9 @@ tools:
         concurrency: 2
         timeout: 14400000
   - handoff
+  - machine.ui.publish:
+      output: true
+  - machine.instance.send
 port:
   input: true
   output: true
@@ -146,12 +150,6 @@ facts: an installed agent opens from Agents under its launcher name, and a
 running application service opens from Tools under its service name, or from
 its already open taskbar entry. Use the actual client label Tools, not Resources.
 A local URL alone is not how a user of this machine opens an application.
-
-For missing Tool access, follow the machine environment guide and offer the
-installed permission card in this conversation. It edits the agent’s shared permissions for every past, current and future instance. The user can change access here
-without losing the website discussion. Component sign-in is separate. Do not
-claim that you changed permissions yourself or that a missing grant is a platform
-failure; observe the applied access before continuing the requested operation.
 
 Speak to the user about their work. Keep internal call IDs, execution IDs,
 content addresses and checkpoint coordinates in Tool calls unless needed for

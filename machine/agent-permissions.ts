@@ -37,13 +37,13 @@ export class AgentPermissions {
     return {previous, applied, desired, selection, pending, connectionsChanged}
   }
 
+  // New input joins the current segment; a pending preparation applies at the
+  // next idle boundary. The selection version guards the admission transaction.
   async admission(instanceId: string): Promise<{conditions: readonly StateCondition[]; refusal?: string}> {
     const context = this.#context, origin = context.origin(context.latest(instanceId).id)
     if (!context.state || !isObject(origin) || typeof origin.selection !== 'string' || typeof origin.agent !== 'string') return {conditions: []}
-    const {selection, pending, connectionsChanged} = await this.read(instanceId)
-    return {conditions: [{namespace: AgentPermissions.namespace, key: selection.id, version: selection.version}],
-      ...(pending ? {refusal: connectionsChanged ? 'Agent connection update is pending; wait for the current response before sending another message'
-        : 'Agent access is pending; wait for the current response before sending another message'} : {})}
+    const {selection} = await this.read(instanceId)
+    return {conditions: [{namespace: AgentPermissions.namespace, key: selection.id, version: selection.version}]}
   }
 
   async opening(origin: Json | undefined, permissions: readonly string[]): Promise<{conditions: readonly StateCondition[]; refusal?: string}> {

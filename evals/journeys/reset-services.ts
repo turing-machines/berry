@@ -114,7 +114,6 @@ export default async function run(session: DesktopSession) {
     for (const key of ['accountId', 'enrollmentId', 'revision', 'phase'] as const) assert.deepEqual(held[key], prior[key])
     const retained = await session.api.resource('components', signal) as ComponentSnapshot
     assert.deepEqual(retained.selections.map(({id, selection}) => ({id, selection})), configuration.selections.map(({id, selection}) => ({id, selection})))
-    assert.deepEqual(retained.permissions.selected.permissions, configuration.permissions.selected.permissions)
     assert.deepEqual((await session.api.resource('secrets', signal) as SecretsSnapshot).entries, secrets.entries)
     await assert.rejects(stat(join(machine, 'workspace', 'discard', 'private.txt')), {code: 'ENOENT'})
     assert.deepEqual((await readdir(join(machine, 'workspace'))).sort(), initialWorkspace,

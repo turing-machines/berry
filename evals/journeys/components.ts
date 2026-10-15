@@ -21,7 +21,9 @@ export default async function run(session: DesktopSession) {
   assert.ok(Array.isArray(audio.resources))
   assert.equal(audio.refreshableResources, true)
   await settings(session.page)
-  assert.deepEqual(await session.page.getByTestId('settings-tabs').getByRole('button').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))), ['General', 'Components', 'Secrets', 'Account'])
+  // Machine resources load after the focused conversation; their tabs follow.
+  await session.expect.poll(() => session.page.getByTestId('settings-tabs').getByRole('button').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))),
+    {timeout: 30000}).toEqual(['General', 'Components', 'Secrets', 'Account'])
   await session.page.getByRole('button', {name: 'Secrets', exact: true}).click()
   await session.page.getByRole('button', {name: 'Add credential', exact: true}).click()
   const credential = 'controlled-component-credential-value'
@@ -76,7 +78,8 @@ export default async function run(session: DesktopSession) {
   assert.deepEqual(configured.selections.find(record => record.id === 'openrouter')!.selection!.configuration, {secret: 'FIXTURE_ROUTER'})
   assert.equal(configured.activation.bindings.find(record => record.id === 'openrouter')!.appliedVersion,
     configured.selections.find(record => record.id === 'openrouter')!.version)
-  assert.deepEqual((await session.api.info(session.signal)).agents.map(agent => agent.name).sort(), ['agent-builder', 'assistant'])
+  // Applying the provider prepares the waiting agents asynchronously.
+  await session.wait(() => session.api.info(session.signal), info => JSON.stringify(info.agents.map(agent => agent.name).sort()) === JSON.stringify(['agent-builder', 'assistant']))
   const audioSource = '---\nname: audio_sources\ndescription: Enumerate packaged audio inputs without opening a microphone\nlanguage: javascript\ntools: [windows-audio.devices]\n---\nexport default (_, tools) => tools["windows-audio.devices"]({})'
   const audioContent = await session.api.admit(buildComposition([{path: 'audio_sources.md', content: audioSource}], 'audio_sources', [], ['windows-audio.devices']), session.signal)
   const audioPrepared = await session.api.prepare(audioContent, ['windows-audio.devices'], session.signal)
@@ -92,15 +95,6 @@ export default async function run(session: DesktopSession) {
   await session.evidence.json('audio-sources', {binding: audio, outcome: audioObserved.outcome})
   await settings(session.page)
   await session.page.getByRole('button', {name: 'Components', exact: true}).click()
-  await session.page.getByRole('button', {name: 'Agent access', exact: true}).click()
-  await session.page.getByRole('button', {name: 'Allowed: mail.exchange', exact: true}).click()
-  await session.page.getByRole('button', {name: 'Save agent access', exact: true}).click()
-  const revoked = await session.wait(read, value => !value.permissions.selected.permissions.includes('mail.exchange'))
-  assert.ok(revoked.permissions.applied.permissions.includes('mail.exchange'), 'Saving a ceiling does not rewrite already applied grants')
-  await session.page.getByRole('button', {name: 'Blocked: mail.exchange', exact: true}).click()
-  await session.page.getByRole('button', {name: 'Save agent access', exact: true}).click()
-  await session.wait(read, value => value.permissions.selected.permissions.includes('mail.exchange'))
-  await session.page.getByRole('button', {name: 'Back to components', exact: true}).click()
   await session.page.getByRole('button', {name: 'Configure mail', exact: true}).click()
   const configuration = [{id: 'fixture', address: 'fixture@example.com', secret: 'UNUSED_FIXTURE_CUSTODY_NAME'}]
   const mail = session.page.getByTestId('component-mail')
@@ -121,7 +115,6 @@ export default async function run(session: DesktopSession) {
   await session.evidence.save('pending', Buffer.from(JSON.stringify(selected)), 'application/json')
   await session.close(); await session.launch(); await session.attachLocal()
   const reopened = await read()
-  assert.deepEqual(reopened.permissions.applied, reopened.permissions.selected)
   assert.deepEqual(reopened.selections.find(item => item.id === 'mail')!.selection!.configuration, configuration)
   const source = '---\nname: addresses\ndescription: Inspect configured mailbox identities without network access\nlanguage: javascript\ntools: [mail.exchange]\n---\nexport default (_, tools) => tools["mail.exchange"]({action: "addresses"})'
   const content = await session.api.admit(buildComposition([{path: 'addresses.md', content: source}], 'addresses', [], ['mail.exchange']), session.signal)

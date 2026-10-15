@@ -150,21 +150,6 @@ test('an accepted scheduled input survives a lost schedule settlement and pause 
   assert.equal((await f.machine.read(instance)).records.filter(item => item.direction === 'input').length, 1)
 })
 
-test('new instance input refuses changed installed-agent grants instead of restoring its historical authority', async t => {
-  const f = await fixture(t, true)
-  const instance = await f.agents.start(f.configuration.agent!, 1, 'restricted')
-  const running = f.machine.run(instance)
-  await until(() => f.machine.inspect(instance).status === 'idle')
-  await f.schedules.create({...f.configuration, instance, input: 'inspect'}, 'restricted-timer', {kind: 'host', permissions: ['effect']})
-  const restricted = await f.prepare('original', [])
-  await f.machine.selectInstallation('monitor', f.machine.selections[0]!.version, restricted)
-  await f.schedules.tick()
-  assert.equal((await f.machine.read(instance)).records.length, 0)
-  assert.equal((await f.schedules.read() as any).items[0].status, 'failed')
-  assert.match((await f.schedules.read() as any).items[0].reason, /Agent access is pending/)
-  await f.machine.cancel(instance); await running
-})
-
 test('source selection changes never retarget existing schedule intent or relabel its accepted agent', async t => {
   const f = await fixture(t)
   await f.schedules.create(f.configuration, 'pinned', {kind: 'host', permissions: ['effect']})

@@ -3,8 +3,6 @@ import {shadcnComponentDefinitions} from '@json-render/shadcn/catalog'
 
 export const catalogId='urn:berry:json-render:shadcn:1'
 export const componentDefinitions={...shadcnComponentDefinitions,
-  AgentPermissions:{description:'Let the user change this agent’s shared Tool access directly in the feed. The setting applies to all past, current and future instances of the agent. Never describe access as limited to this conversation. Use exact capability IDs observed in machine.catalog.read as suggestedTools and a short reason tied to the task. Suggestions never grant access or preselect new permissions. Berry displays the actual agent, available Tools and current grants; only the user can confirm a change. The same conversation retains its context; a running response finishes before the new permissions apply. Provider login and machine availability remain separate. No instance ID or permission action binding is needed.',
-    props:z.object({reason:z.string().min(1).max(2048),suggestedTools:z.array(z.string().min(1).max(1024)).max(32)}),slots:[],events:[]},
   ReferenceChip:{description:'Open existing work in Berry. Use kind:instance for an exact public instance ID or kind:execution for an exact admitted child execution ID. Opening starts no agent or generation. Title and detail describe the reference at the time of this message; they are not live status. Files use ordinary conversation attachments, never ReferenceChip.',
     props:z.object({title:z.string().min(1).max(256),detail:z.string().max(65536),reference:z.discriminatedUnion('kind',[
       z.object({kind:z.literal('instance'),id:z.string().min(1).max(512).regex(/^[A-Za-z0-9._:/-]+$/)}).strict(),

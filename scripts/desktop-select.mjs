@@ -6,7 +6,7 @@ import {request, snapshot, requireQuiescent} from './desktop-observe.mjs'
 // Preserve the selected grants, other selections and existing conversation.
 const [candidatePath, bundlePath, output, ...extra] = process.argv.slice(2)
 if (!candidatePath || !bundlePath || !output || extra.length)
-  throw Error('Usage: desktop-select.mjs <candidate.json> <package.bundle> <new-private-receipt.json>; or --verify <accepted-receipt.json> <new-private-verification.json>')
+  throw Error('Usage: desktop-select.mjs <candidate.json> <package.bundle|distribution:<package@version>> <new-private-receipt.json>; or --verify <accepted-receipt.json> <new-private-verification.json>')
 let receipt
 if (candidatePath === '--verify') {
   receipt = JSON.parse(await readFile(bundlePath, 'utf8'))
@@ -27,33 +27,29 @@ const original = before['/preparations'].items.find(item => item.root === previo
 assert.ok(original, 'The original preparation must remain retained')
 const instance = before['/instances?limit=128'].items.find(item => item.id === candidate.instanceId)
 assert.ok(!candidate.instanceId || instance, 'The explicitly selected conversation must still exist')
-const settings = instance ? await request('/instances/' + encodeURIComponent(instance.id) + '/settings') : undefined
-const instanceOriginal = settings ? before['/preparations'].items.find(item => item.root === settings.preparation) : original
-assert.ok(instanceOriginal, 'The conversation preparation must remain retained')
-if (settings) assert.deepEqual(instanceOriginal.installation.permissions, settings.permissions)
-receipt = {at: new Date().toISOString(), candidate, before, settings, stage: 'reviewed-input'}
+receipt = {at: new Date().toISOString(), candidate, before, stage: 'reviewed-input'}
 await writeFile(output, JSON.stringify(receipt, null, 2), {flag: 'wx', mode: 0o600})
 const save = async (stage, values) => {
   Object.assign(receipt, values, {stage})
   await writeFile(output, JSON.stringify(receipt, null, 2))
 }
-const admitted = await request('/bundles', JSON.parse(await readFile(bundlePath, 'utf8')))
-assert.equal(admitted.root, candidate.root)
+// A distribution source is captured from the installed artifact asserted above.
+const admitted = bundlePath.startsWith('distribution:')
+  ? await request('/resources/configuration', {action: 'capture', package: bundlePath.slice('distribution:'.length)})
+  : await request('/bundles', JSON.parse(await readFile(bundlePath, 'utf8')))
+if (candidate.root !== undefined) assert.equal(admitted.root, candidate.root)
 await save('admitted', {admitted})
-const prepared = await request('/preparations', {root: admitted.root, permissions: original.installation.permissions,
-  ...(original.installation.connections ? {connections: original.installation.connections} : {})})
+// Installed means authorized: the update keeps every original grant and adds
+// what the new source requires from this machine's supplied capabilities.
+const connections = original.installation.connections
+const inspection = await request('/bundles/' + encodeURIComponent(admitted.root) + '/inspection', connections ? {connections} : {})
+const required = inspection.permissions.filter(item => !item.optional)
+assert.deepEqual(required.filter(item => !item.available).map(item => item.id), [], 'The new source requires capabilities this machine does not supply')
+const permissions = [...new Set([...original.installation.permissions, ...required.map(item => item.id)])]
+const prepared = await request('/preparations', {root: admitted.root, permissions, ...(connections ? {connections} : {})})
 assert.equal(prepared.available, true)
-assert.deepEqual(prepared.installation.permissions, original.installation.permissions)
-await save('prepared', {prepared})
-// Conversation permission changes are independent of installation defaults.
-// Recompile each accepted selection with its own grants and model connections.
-const instancePrepared = instanceOriginal.root === original.root ? prepared : await request('/preparations', {
-  root: admitted.root, permissions: instanceOriginal.installation.permissions,
-  ...(instanceOriginal.installation.connections ? {connections: instanceOriginal.installation.connections} : {}),
-})
-assert.equal(instancePrepared.available, true)
-assert.deepEqual(instancePrepared.installation.permissions, settings?.permissions ?? original.installation.permissions)
-await save('conversation-prepared', {instancePrepared})
+assert.deepEqual([...prepared.installation.permissions].sort(), [...permissions].sort())
+await save('prepared', {inspection, prepared})
 const selectionPath = '/installations/' + encodeURIComponent(previous.id)
 const selectionInput = {version: previous.version, root: prepared.root}
 const selectionReview = await request(selectionPath, {...selectionInput, dryRun: true})
@@ -62,14 +58,14 @@ const selected = await request(selectionPath, {...selectionInput, review: select
 await save('selected', {selected})
 if (instance) {
 const updatePath = '/instances/' + encodeURIComponent(instance.id) + '/update'
-const updateInput = {executionId: instance.executionId, preparation: instancePrepared.root}
+const updateInput = {executionId: instance.executionId, preparation: prepared.root}
 const updateReview = await request(updatePath, {...updateInput, dryRun: true})
 await save('conversation-reviewed', {updateReview})
 const updated = await request(updatePath, {...updateInput, review: updateReview.review})
 await save('conversation-updated', {updated})
 }
 }
-const {candidate, before, settings, prepared, instancePrepared, selected, updated} = receipt
+const {candidate, before, prepared, selected, updated} = receipt
 const previous = candidate.previous, instance = {id: candidate.instanceId}
 const after = await snapshot()
 requireQuiescent(after)
@@ -85,14 +81,10 @@ configuration.configuration.packages = configuration.configuration.packages.map(
 configuration.versions[previous.id] = selected.version
 assert.deepEqual(after['/resources/configuration'], configuration)
 assert.deepEqual(after['/installations'].selections.find(item => item.id === previous.id), selected)
-const nextSettings = candidate.instanceId ? await request('/instances/' + encodeURIComponent(instance.id) + '/settings') : undefined
-if (nextSettings) {
-  assert.equal(after['/instances?limit=128'].items.find(item => item.id === instance.id)?.executionId, updated.executionId)
-  assert.equal(nextSettings.preparation, instancePrepared.root)
-  assert.deepEqual(nextSettings.permissions, settings.permissions)
-} else assert.deepEqual(after['/instances?limit=128'], before['/instances?limit=128'], 'Selection alone cannot open or change conversations')
+if (candidate.instanceId) assert.equal(after['/instances?limit=128'].items.find(item => item.id === instance.id)?.executionId, updated.executionId)
+else assert.deepEqual(after['/instances?limit=128'], before['/instances?limit=128'], 'Selection alone cannot open or change conversations')
 assert.deepEqual(after['/resources/usage'], before['/resources/usage'], 'Source activation cannot dispatch paid work')
-Object.assign(receipt, {stage: 'verified', after, nextSettings})
+Object.assign(receipt, {stage: 'verified', after})
 await writeFile(output, JSON.stringify(receipt, null, 2), {flag: candidatePath === '--verify' ? 'wx' : 'w', mode: 0o600})
-console.log(JSON.stringify({stage: receipt.stage, artifact: after.artifact, preparation: instancePrepared.root, defaultPreparation: prepared.root,
-  instance: instance.id, execution: updated?.executionId, permissions: (nextSettings?.permissions ?? prepared.installation.permissions).length}))
+console.log(JSON.stringify({stage: receipt.stage, artifact: after.artifact, preparation: prepared.root,
+  instance: instance.id, execution: updated?.executionId, permissions: prepared.installation.permissions.length}))

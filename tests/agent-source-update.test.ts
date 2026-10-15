@@ -24,7 +24,7 @@ conversation: true
 port: {input: true, output: true, limits: {messages: 64, bytes: 65536, pending: 8}}
 tools: []
 ---
-${instructions}`}], 'main'), {name: 'test/source-update', version: '1'},
+${instructions}`}], 'main'), {name: 'test/source-update', version: '1', ...(welcome ? {description: 'A later release describes the package.'} : {})},
 {assistant: {title: 'Assistant', description: 'Retained conversation.', entry: 'main',
   ...(welcome ? {welcome: {text: 'What would you like to work on?', suggestions: ['Help me plan my day']}} : {})}})
 
@@ -91,7 +91,7 @@ export default async function(input, tools, context) {
   }
 })
 
-for (const resetState of [false, true]) for (const instructions of ['Offer AgentPermissions directly in the feed.']) {
+for (const resetState of [false, true]) for (const instructions of ['Answer directly in the feed.']) {
   test('an explicit model source update preserves History and permissions; resetState=' + resetState + ': ' + instructions, async t => {
     const requests: any[] = [], clock = new SystemClock(), code = new JavaScript()
     const catalog = models([new OpenRouterComponent()], {openrouter: 'fixture'}, async (_url, init) => {
@@ -120,10 +120,14 @@ for (const resetState of [false, true]) for (const instructions of ['Offer Agent
     await agents.sendInput(id, {id: 'site', content: 'Remember my site NOCTURNE'}, {...limits, deadline: clock.now() + limits.timeout})
     await idle(1)
     assert.match(requests[0].messages.find((m: any) => m.role === 'system').content, /Legacy instruction/)
-    // A shared agent permission choice must not reinstall the old source
-    // after the user's explicit update or after reopening the owner.
-    const settings = await agents.settings(id)
-    await agents.configure(id, settings.version, grants)
+    // Selecting a preparation with other grants must not reinstall the old
+    // source after the user's explicit update or after reopening the owner.
+    const select = async (root: string) => {
+      await machine.selectInstallation('assistant', machine.selections.find(item => item.id === 'assistant')!.version, root)
+      await agents.applySettings(id)
+    }
+    const preparation = async () => machine.agentPermissions.read(id)
+    await select(await machine.prepare(source('Legacy instruction: open settings in {{env.place}}.'), grants))
     const before = machine.queries.latest(id), history = address(machine.inspect(before).calls)
     const updated = await machine.prepare(source(instructions, 'model', true), grants)
     const defaults = await machine.prepare(source(instructions, 'model', true), [grants[0]!])
@@ -131,10 +135,9 @@ for (const resetState of [false, true]) for (const instructions of ['Offer Agent
     const unselected = await machine.prepare(source('An unselected draft.', 'model', true), grants)
     assert.throws(() => agents.reviewContinuation(id, before, unselected), /Select an available preparation/)
     const stale = agents.reviewContinuation(id, machine.queries.latest(id), defaults)
-    const permissionsBeforeUpdate = await agents.settings(id)
-    await agents.configure(id, permissionsBeforeUpdate.version, grants)
+    await select(await machine.prepare(source(instructions, 'model', true), grants))
     await assert.rejects(() => agents.updateContinuation(id, stale.executionId, defaults, stale.review), /stale|advanced|Select an available preparation/)
-    const applied = (await agents.settings(id)).appliedPreparation
+    const applied = (await preparation()).applied.root
     assert.equal(machine.installations.find(item => item.root === applied)!.installation.package?.$ref,
       machine.installations.find(item => item.root === old)!.installation.package?.$ref, 'Changing shared permissions preserves the original authored source')
     const updating = machine.queries.latest(id)
@@ -150,29 +153,29 @@ for (const resetState of [false, true]) for (const instructions of ['Offer Agent
     assert.equal(address(machine.inspect(updating).ports), priorPorts)
     assert.equal(machine.inspect(next).resetState, resetState ? true : undefined)
     assert.equal(requests.length, 1, 'Source activation performs no inference')
-    assert.equal((await agents.settings(id)).preparation, updated)
+    assert.equal((await preparation()).desired.root, updated)
     assert.equal(agents.list()[0]!.selection?.preparation, updated)
     await agents.applySelectedSettings()
     assert.equal(machine.queries.latest(id), next)
-    assert.deepEqual((await agents.settings(id)).permissions, [...grants].sort())
+    assert.deepEqual((await preparation()).desired.installation.permissions, [...grants].sort())
     await host.close()
     store = new MemoryStore(await Array.fromAsync(store.read()))
     machine = await open(); agents = new Agents(machine, {limits}, clock)
     host = new Host(machine, {limits, token: 'source-update-owner-token-at-least-32-characters'}, clock)
     await host.listen()
-    assert.equal((await agents.settings(id)).preparation, updated)
+    assert.equal((await machine.agentPermissions.read(id)).desired.root, updated)
     await agents.sendInput(id, {id: 'connect', content: 'подключи Higgsfield'}, {...limits, deadline: clock.now() + limits.timeout})
     await idle(2)
     const request = requests[1], prompt = request.messages.find((m: any) => m.role === 'system').content
-    assert.match(prompt, /Offer AgentPermissions/)
+    assert.match(prompt, /Answer directly in the feed/)
     assert.doesNotMatch(prompt, /Legacy instruction/)
     if (resetState) assert.doesNotMatch(JSON.stringify(request.messages), /NOCTURNE/)
     else assert.match(JSON.stringify(request.messages), /Remember my site NOCTURNE/)
-    const current = await agents.settings(id)
-    const revoked = await agents.configure(id, current.version, [grants[0]!])
-    assert.equal(revoked.status, 'applied')
-    assert.deepEqual(revoked.permissions, [grants[0]!])
-    assert.equal(requests.length, 2, 'Editing permissions after a source update remains passive')
+    await machine.selectInstallation('assistant', machine.selections.find(item => item.id === 'assistant')!.version,
+      await machine.prepare(source(instructions, 'model', true), [grants[0]!]))
+    await agents.applySettings(id)
+    assert.deepEqual((await machine.agentPermissions.read(id)).desired.installation.permissions, [grants[0]!])
+    assert.equal(requests.length, 2, 'Selecting other grants after a source update remains passive')
     const execution = machine.queries.latest(id)
     const incompatible = await machine.prepare(source('export default async () => null', 'code'), [grants[0]!])
     await machine.selectInstallation('assistant', machine.selections.find(item => item.id === 'assistant')!.version, incompatible)

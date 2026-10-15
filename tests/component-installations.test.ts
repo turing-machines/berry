@@ -17,7 +17,6 @@ import {buildDirectory} from '../adapters/workspace/directory.ts'
 import {createHash} from 'node:crypto'
 import type {ComponentProfile} from '../components/profile.ts'
 import type {Json} from '../machine/memory/value.ts'
-import type {ComponentSnapshot} from '../machine/components.ts'
 import {buildComposition} from '../native/build.ts'
 import {setTimeout} from 'node:timers/promises'
 
@@ -73,12 +72,6 @@ test('an acquired package uses retained programs, namespaced instances and the e
   assert.ok(owner.machine.targets.some(item => item.id === 'second.read'))
   const bundles = ['reader', 'auditor'].map(name => buildComposition([{path: name + '.md', content:
     `---\nname: ${name}\ndescription: Read an explicitly authorized component\nlanguage: javascript\ntools: [first.read]\n---\nexport default (input, tools) => tools["first.read"](input)`}], name, [], ['first.read']))
-  await assert.rejects(owner.machine.prepare(bundles[0]!, ['first.read']), /exceeds the machine grant/)
-  const permissions = owner.host.channels(owner.machine).find(item => item.name === 'components')!
-  const before = await permissions.read(signal()) as ComponentSnapshot
-  await assert.rejects(permissions.send({action: 'permissions', version: before.permissions.selected.version,
-    permissions: ['unknown.operation']}, signal()), /unknown capability/)
-  const desired = [...before.permissions.selected.permissions, 'first.read']
   let admittedServices: {id: string; binding: string}[] = []
   const deadline = performance.now() + 10000
   while (admittedServices.length < 2) {
@@ -88,15 +81,13 @@ test('an acquired package uses retained programs, namespaced instances and the e
   }
   const admitted = admittedServices.map(({id, binding}) => ({id, binding})).sort((a, b) => a.id.localeCompare(b.id))
   assert.equal(admitted.length, 2)
-  await permissions.send({action: 'permissions', version: before.permissions.selected.version, permissions: desired}, signal())
-  await assert.rejects(permissions.send({action: 'permissions', version: before.permissions.selected.version, permissions: []}, signal()), /version conflict/)
+  // Installed means authorized: the component's operation is available without a grant step.
   const livePreparation = await owner.machine.prepare(bundles[0]!, ['first.read'])
   await owner.host.close()
   const authorized = await Array.fromAsync(store.read())
   await owner.machine.close()
   store = new MemoryStore(authorized)
   owner = await open()
-  assert.ok((await owner.host.permissions(owner.machine)).includes('first.read'))
   assert.equal(await owner.machine.prepare(bundles[0]!, ['first.read']), livePreparation, 'Reopening preserves the preparation already admitted under the live grant')
   const roots: string[] = []
   for (const [index, name] of ['reader', 'auditor'].entries()) {
@@ -127,7 +118,7 @@ test('an acquired package uses retained programs, namespaced instances and the e
   assert.match(JSON.stringify(hostView), /second:worker/)
   const restored = (await owner.machine.state!.get('machine.services', 'entries')).value as {id: string; binding: string}[]
   assert.deepEqual(restored.map(({id, binding}) => ({id, binding})).sort((a, b) => a.id.localeCompare(b.id)), admitted,
-    'Reopening after a grant change must reuse both original service identities and their narrower driver authority')
+    'Reopening must reuse both original service identities and their narrower driver authority')
 })
 
 test('component selection preserves removals and exact revisions across distribution changes with CAS', async t => {

@@ -564,7 +564,8 @@ export class Services {
         if (record.desired === 'stopped') return retained
         throw new AggregateError([error, cleanup], 'Service construction and cleanup are unconfirmed')
       }
-      if (use.acquired && this.#lifetime.signal.aborted)
+      // Host closing before dispatch started nothing; restoration resumes on the next open.
+      if (this.#lifetime.signal.aborted && (use.acquired || !dispatched))
         return this.#save({...definition, ...this.#result(use.handle), status: 'stopped'})
       return this.#save({ ...definition, status: recovery || error instanceof ServiceUncertain
         || this.#lifetime.signal.aborted && dispatched && !(error instanceof ServiceRefusal) ? 'unknown' : 'failed',

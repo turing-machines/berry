@@ -1,13 +1,13 @@
 import {GenerationResource, type ModelAccess} from '../../machine/models/resource.ts'
 import {presentInput} from '../../adapters/models/input.ts'
-import {portableExchange} from '../../adapters/models/replay.ts'
+import {anthropicPublicTurn} from '../../adapters/models/replay.ts'
 import Anthropic from '@anthropic-ai/sdk'
 import { transportError } from '../../adapters/models/transport.ts'
 import { immutable, encode, type Json } from '../../machine/memory/value.ts'
 import { normalizeUsage } from '../../adapters/models/usage.ts'
 import { validateValue, type ToolDefinition, type Schema } from '../../machine/control/tool-definition.ts'
 import type { ToolResult } from '../../machine/control/tool.ts'
-import type { GenerationInput, GenerationResult, GenerationObservation} from '../../machine/models/generation.ts'
+import type { GenerationInput, GenerationResult} from '../../machine/models/generation.ts'
 import {readToolChoice, supportsToolChoice} from '../../machine/models/tool-choice.ts'
 import type {GenerationDescriptor} from '../../machine/models/descriptor.ts'
 import { toolSchema, toolCall, outputSchema, outputInstructions, outputText, toolContent, budgetMessage, callNotification, portMessage } from '../../adapters/models/format.ts'
@@ -68,23 +68,24 @@ export class AnthropicGeneration extends GenerationResource {
     const messages: Json[] = []
     if (input.input !== undefined) messages.push({ role: 'user', content: content(presentInput(input.input,input.inputSchema)) })
     if (input.summary !== undefined) messages.push({ role: 'user', content: `Context summary (derived from earlier completed exchanges):\n${input.summary}` })
-    let previous: GenerationObservation | undefined, budgeted = false
+    const notice = (budget: GenerationInput['budget']) => {
+      const text = budget && budgetMessage(budget)
+      if (text) messages.push({role: 'user', content: text})
+    }
     for (const turn of input.turns) {
       for (const notification of turn.notifications ?? []) messages.push({role: 'user', content: toolContent(callNotification(notification), content)})
       for (const message of turn.messages ?? []) messages.push({ role: 'user', content: content(portMessage(message)) })
-      if (turn.budget) messages.push({ role: 'user', content: budgetMessage(turn.budget, turn.observation, turn.callModes, previous, !budgeted) })
-      budgeted ||= turn.budget !== undefined
-      previous = turn.observation
-      if (turn.replay === 'portable') {
-        messages.push({role: 'user', content: toolContent(portableExchange(turn), content)})
-        continue
+      notice(turn.budget)
+      const portable = turn.replay === 'portable', continuation = turn.response.continuation
+      if (!portable) {
+        if (!Array.isArray(continuation)) throw new Error('Invalid Anthropic continuation')
+        if (contextChanged && continuation.some(block => block && typeof block === 'object' && !Array.isArray(block)
+          && (block.type === 'thinking' || block.type === 'redacted_thinking'))) {
+          throw new Error('Context edit cannot replay Anthropic thinking under a changed prefix')
+        }
       }
-      if (!Array.isArray(turn.response.continuation)) throw new Error('Invalid Anthropic continuation')
-      if (contextChanged && turn.response.continuation.some(block => block && typeof block === 'object' && !Array.isArray(block)
-        && (block.type === 'thinking' || block.type === 'redacted_thinking'))) {
-        throw new Error('Context edit cannot replay Anthropic thinking under a changed prefix')
-      }
-      messages.push({ role: 'assistant', content: turn.response.continuation })
+      const assistant = portable ? anthropicPublicTurn(turn) : continuation as Json[]
+      if (assistant.length) messages.push({ role: 'assistant', content: assistant })
       if (turn.results.length) messages.push({ role: 'user', content: turn.results.map(result => ({ type: 'tool_result', tool_use_id: result.id,
         is_error: !['completed', 'accepted'].includes(result.outcome.status), content: result.outcome.status === 'completed'
           ? result.outcome.content === '' ? '' : toolContent(result.outcome.content, content)
@@ -92,7 +93,7 @@ export class AnthropicGeneration extends GenerationResource {
     }
     for (const notification of input.notifications ?? []) messages.push({role: 'user', content: toolContent(callNotification(notification), content)})
     for (const message of input.messages ?? []) messages.push({ role: 'user', content: content(portMessage(message)) })
-    if (input.budget) messages.push({ role: 'user', content: budgetMessage(input.budget, input.observation, input.callModes, previous, !budgeted) })
+    notice(input.budget)
     // This protocol requires an initial user turn even without invocation input.
     // Use the authored instructions, never invent an invocation.
     const instructionsOnly = (messages[0] as { role?: string } | undefined)?.role !== 'user'

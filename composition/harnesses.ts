@@ -1,7 +1,7 @@
 import type {Machine} from '../machine/machine.ts'
 import type {ComponentManager} from '../machine/components.ts'
 import {componentCapabilities} from '../machine/component-capabilities.ts'
-import type {MachinePermissions} from '../machine/permissions.ts'
+import {authorized, type MachinePermissions} from '../machine/permissions.ts'
 import type {Clock} from '../machine/control/clock.ts'
 import type {HostChannel} from '../server/channel.ts'
 import type {HarnessSnapshot, HarnessReview} from '../server/harnesses.ts'
@@ -134,6 +134,7 @@ export class HarnessDiscovery implements HostChannel {
     }
     const runtimeReview = await source.review(runtime, [profile.discovery], signal)
     const previous = await this.#components.read(component), ceiling = await this.#authority.read()
+    const granted = new Set(authorized(ceiling.permissions, machine.targets))
     const selected = machine.selections.find(item => item.id === installation)
     if (selected?.root && operation === 'add') throw new Error('This agent has already been added; open its existing entry')
     const packaged = machinePackage(machine, selected?.preparation)
@@ -148,7 +149,7 @@ export class HarnessDiscovery implements HostChannel {
       const capabilities = componentCapabilities(selected.package, record.id)
       return capabilities.length === 1 ? [{id: capabilities[0]!, title: selected.package.presentation.name}] : []
     })
-    const toolChoices = inspection.permissions.filter(tool => tool.available && ceiling.permissions.includes(tool.id)
+    const toolChoices = inspection.permissions.filter(tool => tool.available && granted.has(tool.id)
       && !capabilities.includes(tool.id) && !tool.id.startsWith(component + '.')).map(tool => ({id: tool.id,
         title: owners.find(owner => owner.id === tool.id)?.title ?? tool.title, description: tool.description.slice(0, 1024)})).sort((a, b) => a.id.localeCompare(b.id))
     if (requestedAccess?.some(id => !toolChoices.some(tool => tool.id === id)))
@@ -166,7 +167,7 @@ export class HarnessDiscovery implements HostChannel {
       const connections = prepared.connections
       if (!connections || connections['acp.session']?.split('.').slice(0, -1).join('.') !== component)
         throw new Error('This agent no longer uses the detected installation')
-      if (prepared.permissions.some(permission => !ceiling.permissions.includes(permission)
+      if (prepared.permissions.some(permission => !granted.has(permission)
         && (requestedAccess === undefined || capabilities.includes(permission) || requestedAccess.includes(permission))))
         throw new Error('This agent requires access that is no longer granted. Review its permissions in settings before updating')
       const connection = component + '.session'

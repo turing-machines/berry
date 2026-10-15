@@ -7,11 +7,11 @@ export type {Connection} from './connection.ts'
 import type { Json } from '../../machine/memory/value.ts'
 import {parse, immutable, readMachineInfo, readInstallations, readInstances, readExecutionStatus, readHistoryPage, readPage, readObservation,
   type Page, type Execution, type ExecutionStatus, type HistoryPage, type Observation, type Instance,
-  type MachineInfo, type Preparation, type ConversationUpdate, type ConversationSettings, type BundleInspection, type Target,
+  type MachineInfo, type Preparation, type ConversationUpdate, type BundleInspection, type Target,
   type InstallationSelection, type InstallationReview, type UnresolvedCall} from '../../server/protocol.ts'
 
 export type {Page, Execution, ExecutionStatus, HistoryPage, Observation, Agent, Instance, Home, PendingAgent, PendingInstallation,
-  MachineInfo, Preparation, ConversationUpdate, ConversationSettings} from '../../server/protocol.ts'
+  MachineInfo, Preparation, ConversationUpdate} from '../../server/protocol.ts'
 
 const pause = (signal: AbortSignal, milliseconds: number) => new Promise<void>((resolve, reject) => {
   signal.throwIfAborted()
@@ -525,14 +525,6 @@ export class Api {
     replacement: Readonly<{resetState?: true; input?: Json}> = {}): Promise<ConversationUpdate> {
     return await this.#json(`/instances/${encodeURIComponent(instanceId)}/update`, signal,
       {executionId, preparation, ...replacement, dryRun: true}) as ConversationUpdate
-  }
-  async conversationSettings(instanceId: string, signal: AbortSignal): Promise<ConversationSettings> {
-    return await this.#json(`/instances/${encodeURIComponent(instanceId)}/settings`, signal) as ConversationSettings
-  }
-  async configureConversation(instanceId: string, version: number, permissions: readonly string[], signal: AbortSignal,
-    scope?: Readonly<{machineId: string; generation: number}>): Promise<ConversationSettings> {
-    return await this.#json(`/instances/${encodeURIComponent(instanceId)}/settings`, signal,
-      {version, permissions, ...(scope ? {machineId: scope.machineId, generation: scope.generation} : {})}) as ConversationSettings
   }
   async applyConversationUpdate(proposal: ConversationUpdate, signal: AbortSignal): Promise<string> {
     const value = await this.#json(`/instances/${encodeURIComponent(proposal.instanceId)}/update`, signal,

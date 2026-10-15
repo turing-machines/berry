@@ -62,7 +62,11 @@ test('evaluation selection pins generation and classification before compilation
   const output = await profileAssembly('assemblies/assistant/machine.yaml', directory, {models: 'configured', budgetUSD: '300'})
   const selected = parse(await readFile(output, 'utf8'))
   assert.deepEqual(selected.models.preference, [...nightlyConnections])
-  assert.ok(selected.permissions.filter((name: string) => name.startsWith('openrouter-') || name.startsWith('anthropic-')).every((name: string) => nightlyConnections.includes(name)))
+  // Conversation models are pinned; the Assistant's image and video tools stay available.
+  const media = ['openrouter-nano-banana-pro', 'openrouter-seedance-2.5']
+  assert.ok(media.every(name => selected.permissions.includes(name)))
+  assert.ok(selected.permissions.filter((name: string) => (name.startsWith('openrouter-') || name.startsWith('anthropic-')) && !media.includes(name))
+    .every((name: string) => nightlyConnections.includes(name)))
   assert.deepEqual(selected.limits, parse(original).limits)
   assert.equal(await readFile('assemblies/assistant/machine.yaml', 'utf8'), original)
   assert.equal(await profileAssembly('assemblies/assistant/machine.yaml', directory, {budgetUSD: '5'}), 'assemblies/assistant/machine.yaml',

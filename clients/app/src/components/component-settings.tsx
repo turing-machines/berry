@@ -3,8 +3,7 @@ import {Notice} from '../ui/notice.tsx'
 import type {IconName} from '../ui/contracts.ts'
 import {useState} from 'react'
 import {ActivityIndicator, Pressable, ScrollView, Text, TextInput, View} from 'react-native'
-import {SettingsField as TextField, SettingsSection as Section, SettingsActions} from '../ui/settings.tsx'
-import {PermissionList} from './permission-list.tsx'
+import {SettingsField as TextField, SettingsSection as Section} from '../ui/settings.tsx'
 import {Ionicons} from '@expo/vector-icons'
 import type {Api} from '../../../shared/api.ts'
 import type {ComponentPackage, ComponentRecord, ComponentRequest, ComponentSnapshot, ComponentReview} from '../../../../machine/components.ts'
@@ -30,7 +29,7 @@ export function ComponentSettings({api, apply, onNavigate, initialComponent}: {a
   const [limitsReceipt, setLimitsReceipt] = useState<{api: Api; value: MachineLimitsView}>()
   const receipt = limitsReceipt?.api === api ? limitsReceipt.value : undefined
   const limits = receipt && (!configuration.value || receipt.version > configuration.value.version) ? receipt : configuration.value
-  const [page, setPage] = useState<'installed' | 'add' | 'access' | 'limits'>('installed'), [selected, setSelected] = useState<string | undefined>(initialComponent)
+  const [page, setPage] = useState<'installed' | 'add' | 'limits'>('installed'), [selected, setSelected] = useState<string | undefined>(initialComponent)
   const [search, setSearch] = useState(''), [filter, setFilter] = useState<'All' | 'Needs attention' | 'Disabled'>('All')
   const [error, setError] = useState(''), [busy, setBusy] = useState(false)
   // Keep acknowledged selections across navigation until subscription versions
@@ -42,7 +41,6 @@ export function ComponentSettings({api, apply, onNavigate, initialComponent}: {a
   const records = [...selections.values()], installed = records.filter(record => record.selection)
   const observation = (record: ComponentRecord) => data?.activation.bindings.find(item => item.id === record.id)
   const pending = records.some(record => observation(record) ? observation(record)!.appliedVersion !== record.version : !!record.selection)
-    || !!data && data.permissions.selected.version !== data.permissions.applied.version
     || limits?.reopenRequired === true
   const activationFailed = installed.some(record => record.selection!.enabled && ['failed', 'unavailable'].includes(observation(record)?.status ?? ''))
   const filtered = installed.filter(record => {
@@ -52,7 +50,7 @@ export function ComponentSettings({api, apply, onNavigate, initialComponent}: {a
         .some(value => value?.toLowerCase().includes(search.trim().toLowerCase()))
   }).sort((a, b) => (a.selection!.package.presentation?.name ?? a.id).localeCompare(b.selection!.package.presentation?.name ?? b.id))
   const record = records.find(item => item.id === selected)
-  const navigate = (page: 'installed' | 'add' | 'access' | 'limits', id?: string) => {setSelected(id); setPage(page); onNavigate()}
+  const navigate = (page: 'installed' | 'add' | 'limits', id?: string) => {setSelected(id); setPage(page); onNavigate()}
   const back = () => navigate('installed')
   return <View style={{gap: 20}}>
     {pending && <View testID="component-changes-pending" style={{padding: 16, borderRadius: 14, backgroundColor: color.accentSoft, gap: 8}}>
@@ -80,7 +78,6 @@ export function ComponentSettings({api, apply, onNavigate, initialComponent}: {a
       : page !== 'installed' ? <>
         <View style={{alignItems: 'flex-start'}}><Button label="Back to components" icon="arrow-back-outline" onPress={back} /></View>
         {page === 'add' && data && <ComponentCatalog api={api} snapshot={{...data, selections: records}} connected={snapshot.connected} onNavigate={onNavigate} acknowledge={acknowledge} installed={id => navigate('installed', id)} />}
-        {page === 'access' && data && <ComponentPermissions api={api} snapshot={data} connected={snapshot.connected} />}
         {page === 'limits' && <MachineLimits api={api} limits={limits ?? null} connected={configuration.connected} error={configuration.error} acknowledge={value => setLimitsReceipt({api, value})} />}
       </> : <>
         <View style={{flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 14}}>
@@ -113,7 +110,6 @@ export function ComponentSettings({api, apply, onNavigate, initialComponent}: {a
         </View>
         <View style={{gap: 10, paddingTop: 12, borderTopColor: color.border, borderTopWidth: 1}}>
           <Text style={{color: color.secondary, fontSize: 12, fontWeight: '600'}}>MANAGE</Text>
-          <NavigationRow title="Agent access" description="Choose which tools agents can use." icon="shield-checkmark-outline" onPress={() => navigate('access')} />
           <NavigationRow title="Execution limits" description="Review the work and time allowed for each task." icon="options-outline" onPress={() => navigate('limits')} />
         </View>
       </>}
@@ -401,36 +397,6 @@ function ComponentSetting({api, record, packages, candidate, connected, observat
         </View>}
       </Section>}
     </>}
-    {!!error && <Notice>{error}</Notice>}
-  </View>
-}
-
-function ComponentPermissions({api, snapshot, connected}: {api: Api; snapshot: ComponentSnapshot; connected: boolean}) {
-  const {color} = useTheme(), selected = snapshot.permissions.selected
-  const [draft, setDraft] = useState<{version: number; permissions: readonly string[]}>(), [busy, setBusy] = useState(false), [error, setError] = useState('')
-  const current = draft ?? selected
-  const candidates = [...new Set([...selected.permissions, ...snapshot.selections.flatMap(record => record.selection
-    ? componentCapabilities(record.selection.package, record.id) : []),
-    ...snapshot.activation.bindings.flatMap(observation => [...observation.capabilities ?? [],
-      ...observation.resources?.flatMap(resource => 'model' in resource ? [resource.model.connection] : []) ?? []])])].sort()
-  return <View style={{gap: 18}}>
-    <Text accessibilityRole="header" style={{color: color.ink, fontSize: 24, fontWeight: '600'}}>Agent access</Text>
-    <Text style={{color: color.secondary, lineHeight: 21}}>Choose the tools available to newly prepared agents. Installing a component does not grant access. Changes apply immediately to new preparations; existing work keeps its original access.</Text>
-    {selected.version !== snapshot.permissions.applied.version && <Text style={{color: color.secondary}}>Permission changes pending</Text>}
-    <PermissionList items={candidates.map(id => ({id, title: id}))} selected={current.permissions} disabled={busy || !connected}
-      labelFor={item => `${current.permissions.includes(item.id) ? 'Allowed' : 'Blocked'}: ${item.id}`}
-      change={id => setDraft({version: current.version, permissions: current.permissions.includes(id)
-        ? current.permissions.filter(item => item !== id) : [...current.permissions, id]})} />
-    {draft && <SettingsActions>
-      {draft.version !== selected.version && <Text style={{color: color.danger}}>Permissions changed while you were editing. Cancel to reload; your draft has not been saved.</Text>}
-      <Button label="Save agent access" disabled={busy || !connected || draft.version !== selected.version} onPress={() => {
-        setBusy(true); setError('')
-        void api.resource('components', AbortSignal.timeout(30000), {action: 'permissions', ...draft})
-          .then(() => setDraft(undefined)).catch(error => setError(error instanceof Error ? error.message : 'Authorization acknowledgement is missing. Read the saved permissions before trying again.'))
-          .finally(() => setBusy(false))
-      }} />
-      <Button label="Cancel access changes" disabled={busy} onPress={() => {setDraft(undefined); setError('')}} />
-    </SettingsActions>}
     {!!error && <Notice>{error}</Notice>}
   </View>
 }

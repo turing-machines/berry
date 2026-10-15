@@ -20,7 +20,7 @@ test('authored HTML strings declare their UTF-8 encoding without relying on a me
   assert.match(await response.text(),/Авторский интерфейс/)
 })
 test('installed catalog admits typed components and refuses missing, stale, unsafe and unbounded content',()=>{
-  assert.equal(Object.keys(descriptor.components).length,38)
+  assert.equal(Object.keys(descriptor.components).length,37)
   assert.deepEqual(readDocument(bytes(document)).actions,['save'])
   const invalid=[{...document,catalogId:'remote'}, {...document,catalogVersion:'old'},
     {...document,spec:{...document.spec,elements:{...document.spec.elements,note:{type:'Unknown',props:{}}}}},
@@ -46,14 +46,11 @@ test('catalog references admit existing work; files belong to the common attachm
     assert.throws(()=>readDocument(bytes(publication(reference))),/JSON-render/)
 })
 
-test('permission cards propose context without authored authority, foreign instance selection or automatic actions', () => {
-  const publication = (props: unknown) => ({catalogId: descriptor.id, catalogVersion: descriptor.version,
-    spec: {root: 'access', state: {}, elements: {access: {type: 'AgentPermissions', props}}}})
-  const props = {reason: 'Create imagery for the site', suggestedTools: ['higgsfield.mcp']}
-  assert.deepEqual(readDocument(bytes(publication(props))).actions, [])
-  for (const extra of [{instanceId: 'some-other-work'}, {permissions: ['higgsfield.mcp']}, {approved: true}, {version: 0}])
-    assert.throws(() => readDocument(bytes(publication({...props, ...extra}))), /JSON-render/)
-  assert.throws(() => readDocument(bytes(publication({...props, suggestedTools: Array(33).fill('tool')}))), /JSON-render/)
+test('the catalog offers no permission card: installed Tools need no authored access document', () => {
+  const publication = {catalogId: descriptor.id, catalogVersion: descriptor.version,
+    spec: {root: 'access', state: {}, elements: {access: {type: 'AgentPermissions', props: {reason: 'Create imagery for the site', suggestedTools: ['higgsfield.mcp']}}}}}
+  assert.equal(Object.hasOwn(descriptor.components, 'AgentPermissions'), false)
+  assert.throws(() => readDocument(bytes(publication)), /JSON-render/)
 })
 
 test('two existing agents reuse a catalog without building or installing; actions retain exact inputs through restart',async t=>{

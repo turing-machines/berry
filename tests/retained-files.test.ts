@@ -212,10 +212,6 @@ export default async (input, tools) => {
   await tools['files.export']({file: stored.file, path: 'copy'})
   return {file: stored.file, base64: read.data}
 }`}], 'files', [], permissions)
-  await assert.rejects(owner.machine.prepare(source, permissions), /grant/)
-  const snapshot = await admin().read(signal) as any
-  await admin().send({action: 'permissions', version: snapshot.permissions.selected.version,
-    permissions: [...snapshot.permissions.selected.permissions, ...permissions]}, signal)
   await owner.host.close(); await owner.machine.close(); owner = await open()
   await writeFile(join(workspace, 'source'), 'large files use scoped references')
   const root = await owner.machine.prepare(source, permissions)

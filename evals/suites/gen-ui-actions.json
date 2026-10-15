@@ -3,20 +3,17 @@
   "tests": [
     "tests/a2ui.test.ts",
     "tests/ag-ui.test.ts",
-    "tests/agent-permissions.test.ts",
-    "tests/agent-permissions-live.test.ts",
-    "tests/assistant-permissions.test.ts",
+    "tests/agent-guidance.test.ts",
     "tests/callable-presentation.test.ts",
-    "tests/conversation-access.test.ts",
     "tests/gen-ui-continuation.test.ts",
     "tests/input-presentation.test.ts",
     "tests/instance-ui.test.ts",
     "tests/mcp-app.test.ts",
     "tests/permission-inspection.test.ts",
     "tests/ui-authority.test.ts",
-    "tests/ui-catalog.test.ts",
     "tests/ui-catalog-actions.test.ts",
     "tests/ui-catalog-retention.test.ts",
+    "tests/ui-catalog.test.ts",
     "tests/ui-direct.test.ts",
     "tests/ui-drafts.test.ts",
     "tests/ui-duplex.test.ts",
@@ -30,9 +27,6 @@
     "tests/ui-response.test.ts"
   ],
   "cases": [
-    {
-      "scenario": "evals/scenarios/agent-permissions.ts"
-    },
     {
       "scenario": "evals/scenarios/gen-ui-actions.ts"
     },

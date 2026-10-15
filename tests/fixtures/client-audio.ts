@@ -74,7 +74,7 @@ export async function clientAudioFixture(extra: (machine: Awaited<ReturnType<typ
   const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {openrouter: 'controlled'}, async (_url, init) => {
     requests++
     const interpreted = modelCalls(JSON.parse(String(init!.body)).messages)
-    const last = interpreted.messages.filter((m: any) => !(m.role === 'user' && String(m.content).startsWith('Execution budget'))).at(-1)
+    const last = interpreted.messages.filter((m: any) => !(m.role === 'user' && String(m.content).startsWith('Allowance:'))).at(-1)
     const message = interpreted.pending.size ? {role: 'assistant', content: 'The audio invitation is ready.'}
       : last.role === 'tool' ? {role: 'assistant', content: 'Audio has ended.'}
       : {role: 'assistant', content: 'Connect audio when you are ready.', tool_calls: [{id: 'audio-use-' + requests,

@@ -113,8 +113,6 @@ for (const computer of [true, false]) test(`the actual solution review preserves
   const acquired = await channel('components').send({action: 'acquire', source, integrity: 'sha256:' + createHash('sha256').update(bytes).digest('hex')}, signal()) as {package: {id: string; revision: string}}
   await channel('components').send({id: 'video-tools', version: 0, selection: {package: acquired.package.id, revision: acquired.package.revision,
     enabled: true, trusted: true, dependencies: {computer: 'computer'}, configuration: {secret: 'unused-video-test', ffmpeg: process.execPath, ffprobe: process.execPath}}}, signal())
-  const snapshot = await channel('components').read(signal()) as ComponentSnapshot
-  await channel('components').send({action: 'permissions', version: snapshot.permissions.selected.version, permissions: grants}, signal())
   await reopen()
   assert.ok(owner.machine.targets.some(target => target.id === 'video.review'), JSON.stringify(await channel('components').read(signal())))
   const retained = owner.machine.installations.find(item => item.root === predecessor)!

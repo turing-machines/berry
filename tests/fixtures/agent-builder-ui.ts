@@ -48,7 +48,7 @@ export async function agentBuilderFixture(path: string, bytes?: Uint8Array) {
       assert.equal(request.model, new OpenRouterComponent().describe().models.find(model => model.connection === modelDefaults.generation.request)!.id)
       requests.push(request)
       assert.ok(requests.length <= 100, 'Controlled journey exceeded its inference allowance')
-      const {messages, pending} = modelCalls(request.messages.filter(message => !(typeof message.content === 'string' && message.content.startsWith('Execution budget'))))
+      const {messages, pending} = modelCalls(request.messages.filter(message => !(typeof message.content === 'string' && message.content.startsWith('Allowance:'))))
       if (pending.size) return answer('Waiting for accepted work.')
       const last = messages.at(-1)!
       const text = messages.findLast(message => message.role === 'user')!.content as string

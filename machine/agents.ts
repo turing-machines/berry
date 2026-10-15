@@ -1,5 +1,4 @@
 import type { Machine } from './machine.ts'
-import {UnavailableBinding} from './control/bindings.ts'
 import type { Clock } from './control/clock.ts'
 import { validateLimits, type Limits } from './control/limits.ts'
 import type { ExecutionView } from './control/execution.ts'
@@ -7,8 +6,7 @@ import { address, encode, immutable, type Json } from './memory/value.ts'
 import { isObject } from '../utils/object.ts'
 import { reference } from './memory/memory.ts'
 import type { AgentDeclaration } from './package.ts'
-import {retainedExports, preparedCallablePresentation, type Entry, type CompositionRequirements} from './installations.ts'
-import type {Target} from './control/call.ts'
+import {retainedExports, type Entry} from './installations.ts'
 import {textEvidence} from './context/evidence.ts'
 import type {ExecutionQuery} from './control/executions.ts'
 import {reviewUpdate, requireUpdateReview} from './updates.ts'
@@ -37,11 +35,6 @@ export async function openConversation(machine: Machine, agent: string, entry: P
   catch (error) {const accepted = existing(); if (accepted !== undefined) return accepted; throw error}
 }
 const settingsNamespace = AgentPermissions.namespace
-export type ConversationSettings = Readonly<{instanceId: string; title: string; version: number; preparation: string; appliedPreparation: string;
-  permissions: readonly string[]; appliedPermissions: readonly string[]; status: 'applied' | 'pending' | 'unavailable'; reason?: string;
-  choices: readonly (CompositionRequirements['permissions'][number] & Readonly<{
-    selected?: Pick<Target, 'version' | 'delegation'>; applied?: Pick<Target, 'version' | 'delegation'>
-  }>)[]}>
 export const agentId = (installation: string, name: string): string => `installation:${address([installation, name]).slice(7)}`
 type ListedEntry = PublicEntry & AgentDeclaration & Readonly<{name: string; origin: Json; available: boolean; preparing?: true; acceptsEmptyInput: boolean; reason?: string; selection: Machine['selections'][number]}>
 
@@ -482,9 +475,9 @@ export class Agents {
     const entry = agent && after.installation.exports.find(item => item.name === agent.entry)
     if (!entry?.conversation) throw new Error('Preparation does not expose the original conversational agent')
     const target = after.installation.bindings.find(item => item.id === entry.target)!
-    // Welcome copy belongs to the empty-conversation presentation, not the
+    // Welcome copy and the package description are presentation, not the
     // retained conversation's identity or callable contract.
-    const metadata = (item: typeof after) => item.package ? {...item.package, content: null,
+    const metadata = (item: typeof after) => item.package ? {...item.package, content: null, description: null,
       agents: Object.fromEntries(Object.entries(item.agents).map(([id, {welcome, ...declaration}]) => [id, declaration])),
     } : null
     if (!before || address(metadata(before.prepared)) !== address(metadata(after)))
@@ -539,56 +532,6 @@ export class Agents {
   async #settings(instanceId: string) {
     this.instance(instanceId)
     return this.#machine.agentPermissions.read(instanceId)
-  }
-
-  async settings(instanceId: string): Promise<ConversationSettings> {
-    const {applied, desired, selection, pending} = await this.#settings(instanceId)
-    const installed = desired.installation
-    let reason = desired.available ? undefined : desired.reason
-    let permissions: CompositionRequirements['permissions'] = []
-    try {permissions = (await this.#machine.inspectBundle(installed.package?.$ref ?? installed.composition.$ref, installed.connections)).permissions}
-    catch (error) {
-      if (!(error instanceof UnavailableBinding)) throw error
-      reason ??= error.message
-    }
-    const instance = this.instance(instanceId)
-    // Discovery lists currently eligible additions. A retained grant which is
-    // no longer eligible must still be visible and removable by its owner.
-    const choices = [...permissions]
-    for (const id of installed.permissions) if (!choices.some(choice => choice.id === id)) {
-      // A name grant need not be an executable dependency. Use the current
-      // catalog for its display only when no retained definition was captured.
-      const target = installed.bindings.find(target => target.id === id) ?? this.#machine.targets.find(target => target.id === id)
-      choices.push({id, title: target?.definition.title ?? target?.definition.name ?? id,
-        ...(target ? {presentation: preparedCallablePresentation(target, this.#machine.installations)} : {}),
-        description: target?.definition.description ?? 'Retained Tool access', available: false,
-        reason: 'This retained grant is outside the currently available preparation choices. You can remove it.'})
-    }
-    return immutable({instanceId, title: instance.title ?? instance.name, version: selection.version, preparation: desired.root, appliedPreparation: applied.root,
-      permissions: installed.permissions, appliedPermissions: applied.installation.permissions,
-      status: reason || !desired.available ? 'unavailable' : pending ? 'pending' : 'applied',
-      ...(reason ? {reason} : {}), choices: choices.map(choice => {
-        const selected = installed.bindings.find(target => target.id === choice.id)
-        const active = applied.installation.bindings.find(target => target.id === choice.id)
-        const captured = (target: Target) => ({version: target.version, ...(target.delegation ? {delegation: target.delegation} : {})})
-        return {...choice, ...(selected ? {selected: captured(selected)} : {}), ...(active ? {applied: captured(active)} : {})}
-      })})
-  }
-
-  // The user's explicit selection is the only desired state. Preparations keep
-  // exact code, Tools and grants; Control owns when a new segment can accept it.
-  async configure(instanceId: string, version: number, permissions: readonly string[], signal?: AbortSignal): Promise<ConversationSettings> {
-    const requested = immutable(permissions), machine = this.#machine
-    const {desired, selection} = await this.#settings(instanceId)
-    if (selection.version !== version) throw new Error('Agent access changed; read the current choices before applying')
-    const state = machine.state!, conditions = ['machine.permissions', 'machine.components']
-      .map(namespace => ({namespace, version: state.version(namespace)}))
-    const installed = desired.installation
-    const root = await machine.prepare(await machine.export(installed.package?.$ref ?? installed.composition.$ref), requested, installed.connections)
-    signal?.throwIfAborted()
-    await machine.selectInstallation(selection.id, version, root, undefined, undefined, {conditions, related: []})
-    await this.#applySettings(instanceId)
-    return this.settings(instanceId)
   }
 
   async sendInput(instanceId: string, message: Message, limits: Limits, signal?: AbortSignal) {

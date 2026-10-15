@@ -102,8 +102,6 @@ test('a declarative stdio MCP capability borrows its one declared resident proce
   const acquired = await admin().send({action: 'acquire', source, integrity: 'sha256:' + createHash('sha256').update(bytes).digest('hex')}, signal()) as any
   await admin().send({id: 'provider', version: 0, selection: {package: acquired.package.id, revision: acquired.package.revision,
     enabled: true, dependencies: {computer: 'computer'}, configuration: {connections: {local: {transport: 'stdio'}}}}}, signal())
-  const snapshot = await admin().read(signal()) as ComponentSnapshot
-  await admin().send({action: 'permissions', version: snapshot.permissions.selected.version, permissions: ['word-count', 'provider.gateway']}, signal())
   await close(); owner = await open()
   const bundle = buildComposition([{path: 'use.md', content: '---\nname: use\ndescription: Use a packaged operation\nlanguage: javascript\ntools: []\n---\nexport default (_, tools) => tools.echo({value: 12})'}], 'use')
   const prepared = await owner.machine.prepare(bundle, ['provider.gateway'])
@@ -181,8 +179,6 @@ test('independent MCP implementations install as packages with optional UI and s
   const acquired = await admin.send({action: 'acquire', source, integrity: 'sha256:' + createHash('sha256').update(bytes).digest('hex')}, signal()) as {package: {id: string; revision: string}}
   for (const index of [0, 1]) await admin.send({id: 'provider' + index, version: 0, selection: {package: acquired.package.id, revision: acquired.package.revision,
     enabled: true, configuration: {connections: {remote: {transport: 'http', url: urls[index]!}}}}}, signal())
-  const initial = await admin.read(signal()) as ComponentSnapshot
-  await admin.send({action: 'permissions', version: initial.permissions.selected.version, permissions: ['machine.state.read', 'provider0.gateway', 'provider1.gateway']}, signal())
   const saved = await Array.fromAsync(store.read())
   await owner.host.close(); await owner.machine.close()
   store = new MemoryStore(saved); owner = await open()
@@ -204,17 +200,16 @@ test('independent MCP implementations install as packages with optional UI and s
   }
   assert.deepEqual(calls, [1, 1])
   const management = owner.host.channels(owner.machine).find(resource => resource.name === 'components')!
-  await management.send({action: 'permissions', version: snapshot.permissions.selected.version, permissions: ['machine.state.read']}, signal())
   await management.send({id: 'provider1', version: snapshot.selections.find(item => item.id === 'provider1')!.version, selection: null}, signal())
   const retained = await Array.fromAsync(store.read())
   await owner.host.close(); await owner.machine.close()
   store = new MemoryStore(retained); owner = await open()
-  assert.deepEqual(await owner.host.permissions(owner.machine), ['machine.state.read'])
+  // Installed means authorized; removal is the revocation.
   assert.ok(owner.machine.targets.some(target => target.id === 'provider0.gateway'))
   assert.ok(!owner.machine.targets.some(target => target.id === 'provider1.gateway'))
-  const denied = buildComposition([{path: 'denied.md', content: '---\nname: denied\ndescription: Use a revoked capability\nlanguage: javascript\ntools: [provider0.gateway]\n---\nexport default (_, tools) => tools["provider0.gateway"]({action: "servers"})'}], 'denied', [], ['provider0.gateway'])
-  await assert.rejects(owner.machine.prepare(denied, ['provider0.gateway']), /exceeds the machine grant/)
-  assert.deepEqual(calls, [1, 1], 'Reopening after removal and revocation never replays external effects')
+  const removed = buildComposition([{path: 'removed.md', content: '---\nname: removed\ndescription: Use a removed capability\nlanguage: javascript\ntools: [provider1.gateway]\n---\nexport default (_, tools) => tools["provider1.gateway"]({action: "servers"})'}], 'removed', [], ['provider1.gateway'])
+  await assert.rejects(owner.machine.prepare(removed, ['provider1.gateway']))
+  assert.deepEqual(calls, [1, 1], 'Reopening after removal never replays external effects')
 })
 
 

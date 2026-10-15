@@ -1,4 +1,5 @@
 import type {State, StateCondition, StateWrite} from './history/state.ts'
+import type {Target} from './control/call.ts'
 import {immutable} from './memory/value.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
 
@@ -10,9 +11,14 @@ function permissions(value: unknown): readonly string[] {
   return immutable(value) as readonly string[]
 }
 
-// Host authorization is independent of component installation. State owns the
-// selected ceiling; new preparation reads it at its acceptance boundary.
-// Updating this selection never changes grants of an already accepted call.
+// Installed means authorized: new preparation may hold the retained ceiling
+// plus every Tool the machine supplies now, except host-only contextual
+// actions. Removal is the revocation; accepted calls keep their own grants.
+export function authorized(retained: readonly string[], targets: readonly Target[]): readonly string[] {
+  return [...new Set([...retained, ...targets.flatMap(target => target.kind === 'tool' && target.definition.visibility !== 'contextual' ? [target.id] : [])])]
+}
+
+// State retains the host ceiling: distribution defaults and host-written grants.
 export class MachinePermissions {
   readonly #state: State
   constructor(state: State) {this.#state = state}

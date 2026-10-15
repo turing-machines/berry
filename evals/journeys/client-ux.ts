@@ -69,11 +69,11 @@ export default async function run(session: DesktopSession) {
       await (await picker).setFiles({name: 'example.bundle', mimeType: 'application/json', buffer: Buffer.from(bytes)})
     }
     const before = f.machine.executions.length
+    // Installed means authorized: a bundle receives what it requires, without an access step.
     await session.step('Choose a bundle file', async () => {
       await choose(installableBundle())
-      await expect(page.getByRole('button', {name: 'Review installation', exact: true})).toBeDisabled()
+      await expect(page.getByRole('button', {name: 'Review installation', exact: true})).toBeEnabled()
     })
-    await session.step('Allow the requested model access', () => page.getByRole('checkbox', {name: 'Allow Model: reader', exact: true}).check())
     await session.step('Review the installation', async () => {
       await page.getByRole('button', {name: 'Review installation', exact: true}).click()
       await expect(page.getByRole('dialog', {name: 'Confirm installation'})).toBeVisible()
@@ -99,10 +99,8 @@ export default async function run(session: DesktopSession) {
       await allAgents(page)
       await choose(installableBundle(false, true))
       await expect(page.getByText(/This is a reusable library/)).toBeVisible()
-      await expect(page.getByRole('button', {name: 'Review installation', exact: true})).toBeDisabled()
     })
     await session.step('Install the library', async () => {
-      await page.getByRole('checkbox', {name: 'Allow Model: reader', exact: true}).check()
       await page.getByRole('button', {name: 'Review installation', exact: true}).click()
       await page.getByRole('button', {name: 'Install', exact: true}).click()
       await expect(page.getByRole('dialog', {name: 'Installed', exact: true})).toBeVisible()
@@ -125,9 +123,7 @@ export default async function run(session: DesktopSession) {
       await expect(page.getByText(/You can add this bundle now/)).toBeVisible()
     })
     const beforeDeferred = f.machine.executions.length
-    await session.step('Grant access and install with setup pending', async () => {
-      await page.getByRole('checkbox', {name: 'Allow missing_capability', exact: true}).check()
-      await page.getByRole('checkbox', {name: 'Allow Model: reader', exact: true}).check()
+    await session.step('Install with setup pending', async () => {
       await page.getByRole('button', {name: 'Review installation', exact: true}).click()
       await page.getByRole('button', {name: 'Install', exact: true}).click()
       await expect(page.getByText('Added · needs setup', {exact: true})).toBeVisible()

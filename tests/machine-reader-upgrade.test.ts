@@ -22,13 +22,9 @@ test('an existing machine can authorize the newly supplied reader without granti
   let journal: string[]
   try {
     assert.ok(original.machine.targets.some(target => target.id === "machine.catalog.read"), 'Availability must permit ordinary permission review')
-    assert.ok(!(await host.permissions(original.machine)).includes("machine.catalog.read"), 'Discovery does not grant use')
-    await assert.rejects(original.machine.prepare(program, ["machine.catalog.read"]), /exceeds the machine grant/)
-    const administration = host.channels(original.machine).find(channel => channel.name === 'components')!
-    const before = await administration.read(AbortSignal.timeout(10000)) as any
-    await administration.send({action: 'permissions', version: before.permissions.selected.version, permissions: ["machine.catalog.read"]}, AbortSignal.timeout(10000))
+    // Installed means authorized: the supplied reader is usable without a grant step.
     const liveRoot = await original.machine.prepare(program, ["machine.catalog.read"])
-    assert.ok(original.machine.installations.some(item => item.root === liveRoot), 'Explicit authorization applies without reopening')
+    assert.ok(original.machine.installations.some(item => item.root === liveRoot), 'An installed capability applies without reopening')
     journal = await Array.fromAsync(store.read())
   } finally {await host.close(); await original.machine.close()}
   const reopenedHost = await new HostComponents(undefined, undefined, assemblyConfiguration(bytes)).open()
@@ -75,10 +71,6 @@ for (const revision of [3] as const) test(`removed reader v${revision} is not al
     assert.notDeepEqual(machine.targets.find(target => target.id === "machine.catalog.read"), expected)
     assert.deepEqual(machine.installations[0]!.installation.bindings.find(target => target.id === 'get_machine'), expected, 'The original unavailable contract remains exact')
     assert.equal(machine.hasTarget(expected), false, 'A retained contract installs no refusal callable')
-    const administration = host.channels(machine).find(channel => channel.name === 'components')!
-    const before = await administration.read(AbortSignal.timeout(10000)) as any
-    await administration.send({action: 'permissions', version: before.permissions.selected.version,
-      permissions: ['get_machine', 'machine.catalog.read']}, AbortSignal.timeout(10000))
     const fresh = await machine.prepare(program, ["machine.catalog.read"])
     assert.notEqual(fresh, root)
     const next = await machine.invoke(fresh, 'read', {select: ['$.machine', '$.machine.software.agents']}, limits)

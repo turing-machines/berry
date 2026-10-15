@@ -81,6 +81,9 @@ export function composeRoutines(management: ContextManagement, definitions: read
     return !binding || !('tool' in binding) || !binding.tool.catalog
   })
   const available = availableTools(bindings)
+  // A listed optional tool may also be a model operation, such as image generation.
+  const listedAvailable = availableTools([...bindings, ...catalog.bindings])
+  const existing = new Set(external.map(binding => binding.id))
   const templates = new Map(sources.flatMap(source => 'model' in source ? [[source.definition.name, new InstructionTemplate(source.instructions)] as const] : []))
   const names = new Set(sources.map(source => source.definition.name))
   if (names.size !== sources.length || [...names].some(name => targets.has(name))) throw new Error('Duplicate routine or external binding ID')
@@ -188,6 +191,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
     return { source, retained, model, instructions, environment: used, configuration, ...(template.paths.size ? {template, templateParts} : {}) }
   })
   const byName = new Map(nodes.map(node => [node.source.definition.name, node]))
+  const declaresTools = (node: typeof nodes[number]) => !!node.model && toolNames(node.source).length > 0
   const required = new Map<string, readonly string[]>()
   const transferred = new Map(sources.map(source => [source.definition.name,
     [...new Set(nextNames(source.next))].filter(name => targets.get(name)?.kind === 'tool')]))
@@ -206,9 +210,16 @@ export function composeRoutines(management: ContextManagement, definitions: read
       if (visited.has(name)) continue
       visited.add(name)
       const current = byName.get(name)!
-      if (!current.model || !('classification' in current.model) && current.model.descriptor.tools)
-        for (const binding of bindings) if (heldPermissions === undefined && grants.has(binding.id)
+      // Code, and a model routine that declares no tools, act within their
+      // granted authority, which a caller narrows. A model routine that declares
+      // tools uses those; its listed permissions are optional external tools,
+      // held only where they exist and are granted.
+      if (heldPermissions === undefined && declaresTools(current)) {
+        for (const id of current.source.permissions ?? []) if (grants.has(id) && existing.has(id)) needed.add(id)
+      } else if (heldPermissions === undefined && (!current.model || !('classification' in current.model) && current.model.descriptor.tools)) {
+        for (const binding of bindings) if (grants.has(binding.id)
           && (current.source.permissions === undefined || current.source.permissions.includes(binding.id))) needed.add(binding.id)
+      }
       if (current.model) needed.add(current.model.descriptor.connection)
       if (current.model && 'session' in current.model) for (const id of sessionConnections(current.model.descriptor)) needed.add(id)
       for (const id of current.configuration?.connections ?? []) needed.add(id)
@@ -221,7 +232,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
       }
     }
     for (const id of needed) if (!grants.has(id)) throw new UnavailableBinding(`ModelRoutine dependency is not granted: ${id}`)
-    const selection = node.source.permissions
+    const selection = declaresTools(node) ? undefined : node.source.permissions
     const externalTools = new Set(bindings.map(binding => binding.id))
     required.set(node.source.definition.name, Object.freeze([...needed].filter(id =>
       selection === undefined || !externalTools.has(id) || selection.includes(id)).sort()))
@@ -312,12 +323,20 @@ export function composeRoutines(management: ContextManagement, definitions: read
       permissions: granted(adapter ? source.definition.name : route.name)}
   }
   const routines = nodes.map(({ source, model, instructions, configuration, template, templateParts }): BoundRoutine => {
-    const supplied = async (permissions: readonly string[], output = false, join = true) => (await available(permissions, output, join)).map(dependency => {
+    const supplied = async (permissions: readonly string[], output = false, join = true, from = available) => (await from(permissions, output, join)).map(dependency => {
       const name = toolNames(source).find(name => targets.get(name)?.id === dependency.target.id)
       return name ? {...dependency, ...connection(source, name)} : dependency
     })
     const declared = new Map<string, Dependency>(offeredNames(source).map(name => [name,
       {target: targets.get(name)!, permissions: granted(name), ...connection(source, name)}]))
+    // A model is offered what its routine declares: a declared supplier adds its
+    // current catalog entries, a listed permission its granted optional tool.
+    // Other authority stays out of the model's request.
+    const suppliers = 'model' in source && toolNames(source).length
+      ? new Set([...toolNames(source).map(name => targets.get(externalNames.get(name) ?? name)?.id ?? name), ...source.permissions ?? [],
+        ...model && 'session' in model ? sessionConnections(model.descriptor) : []]) : undefined
+    const declaredSupply = (permissions: readonly string[], output = false, join = true) =>
+      suppliers ? supplied(permissions.filter(id => suppliers.has(id)), output, join, listedAvailable) : supplied(permissions, output, join)
     if ('code' in source) return new CodeRoutine(source, async input => {
       // The replay program and its callable vocabulary share one invocation
       // snapshot. Restart never resolves a recorded name against a new catalog.
@@ -348,7 +367,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
       id: identity(source.definition.name), version, definition: source.definition, ...(source.port ? {port: source.port} : {}),
       step: async (input: StepInput): Promise<Step> => {
         const saved = input.state as {catalogs: readonly Dependency[]; session: Json} | null
-        const catalogs = saved?.catalogs ?? catalogTools(model.descriptor.tools ? await supplied(input.permissions ?? granted(source.definition.name)) : [], declared)
+        const catalogs = saved?.catalogs ?? catalogTools(model.descriptor.tools ? await declaredSupply(input.permissions ?? granted(source.definition.name)) : [], declared)
         const routine = new SessionRoutine(immutable({...source, instructions: instructions!}), model, composition,
           [...[...declared].map(([name, dependency]) => ({...dependency, name})), ...catalogs],
           granted(source.definition.name), identity(source.definition.name), targets.get(model.descriptor.connection)!, targets.get('machine.call.read')!, targets.get('machine.call.send')!, targets.get('machine.call.cancel'))
@@ -366,7 +385,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
     template ? {definition: template, parts: templateParts!, readers: template.reads.map(read => ({target: targets.get(read.target)!, permissions: []}))} : undefined,
     source.next && nextNames(source.next).some(name => targets.get(name)!.kind === 'tool') ? 1 : 0,
     new Map(catalog.bindings.map(binding => [binding.id, targetOf(binding)])), 'generation' in model && model.descriptor.tools
-      ? (permissions, output) => supplied(permissions, output, false) : undefined)
+      ? (permissions, output) => declaredSupply(permissions, output, false) : undefined)
   })
   const presented = routines.map((routine, index) => {
     const source = nodes[index]!.source

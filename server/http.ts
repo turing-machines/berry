@@ -412,20 +412,6 @@ export class Server {
         json({ machineId: this.#machine.id, executionId }, 202)
       } else if (resource === 'instances' && path.length === 1 && request.method === 'GET') {
         json(await this.#agents.instances(integer(url.searchParams.get('after'), 0), integer(url.searchParams.get('limit'), 64)) satisfies {items: readonly Instance[]; cursor: number; more: boolean})
-      } else if (resource === 'instances' && id && action === 'settings' && path.length === 3 && request.method === 'GET') {
-        json(await this.#operation(() => this.#agents.settings(id)))
-      } else if (resource === 'instances' && id && action === 'settings' && path.length === 3 && request.method === 'POST') {
-        const data = object(await body(request), ['version', 'permissions', 'machineId', 'generation'])
-        if (!Number.isSafeInteger(data.version) || Number(data.version) < 0 || !Array.isArray(data.permissions)
-          || data.permissions.length > 512 || data.permissions.some(id => typeof id !== 'string' || !id || id.length > 1024)
-          || data.machineId !== undefined && (typeof data.machineId !== 'string' || !Number.isSafeInteger(data.generation))
-          || data.generation !== undefined && data.machineId === undefined)
-          throw new HTTPError(400, 'Conversation settings require a version and explicit Tool permissions')
-        lifetime.signal.throwIfAborted()
-        if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
-        if (data.machineId !== undefined && (data.machineId !== this.#machine.id || data.generation !== this.#machine.generation))
-          throw new HTTPError(409, 'Conversation settings belong to a different machine generation')
-        json(await this.#operation(() => this.#agents.configure(id, Number(data.version), data.permissions as string[], lifetime.signal)))
       } else if (resource === 'instances' && id && action === 'update' && request.method === 'POST') {
         const data = object(await body(request), ['executionId', 'preparation', 'dryRun', 'review', 'resetState', 'input'])
         if (typeof data.executionId !== 'string' || typeof data.preparation !== 'string' || data.resetState !== undefined && data.resetState !== true

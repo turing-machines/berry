@@ -45,7 +45,6 @@ export default async function run(session: DesktopSession) {
     if (await confirm.isVisible()) await confirm.click()
     const changed = await session.wait(read, value => value.selections.find(item => item.id === id)?.selection?.package.revision === revision)
     assert.deepEqual(changed.selections.find(item => item.id === id)!.selection!.configuration, old.selection!.configuration)
-    assert.deepEqual(changed.permissions, before.permissions)
     await session.page.getByRole('button', {name: 'Back to components', exact: true}).click()
   }
   await session.evidence.save('selected', Buffer.from(JSON.stringify(await read())), 'application/json')
@@ -57,7 +56,6 @@ export default async function run(session: DesktopSession) {
     assert.deepEqual(selected.selection!.configuration, configurations[id as keyof typeof configurations])
     assert.equal(applied.activation.bindings.find(item => item.id === id)!.appliedVersion, selected.version)
   }
-  assert.deepEqual(applied.permissions, before.permissions)
   assert.deepEqual((await session.api.inspect(execution, session.signal)).outcome, outcome)
   await session.evidence.save('applied', Buffer.from(JSON.stringify(applied)), 'application/json')
   await session.evidence.save('mail-update.png', await session.page.screenshot(), 'image/png')

@@ -14,6 +14,7 @@ import {exportBundle, importBundle} from '../machine/memory/bundle.ts'
 import {reference} from '../machine/memory/memory.ts'
 import {packageBundle} from '../machine/package.ts'
 import {buildComposition} from '../native/build.ts'
+import {readComponents} from '../server/observations.ts'
 
 test('installation-relative callable declarations validate their final names before State changes', async t => {
   const machine = await compose(new MemoryStore(), [], 1)
@@ -74,11 +75,10 @@ export default class Vendor extends Component {
   const acquired = await admin().send({action: 'acquire', source: file, integrity: 'sha256:' + createHash('sha256').update(bundle).digest('hex')}, signal()) as {package: {id: string; revision: string}}
   for (const id of ['first', 'second']) await admin().send({id, version: 0, selection: {package: acquired.package.id,
     revision: acquired.package.revision, enabled: true, trusted: true, configuration: {label: id + ' account'}}}, signal())
-  const before = await snapshot()
-  await admin().send({action: 'permissions', version: before.permissions.selected.version, permissions: ['first.read', 'second.read']}, signal())
   assert.ok(!owner.machine.targets.some(target => target.id === 'first.read'), 'Saving configuration grants no running capability')
   await close(); owner = await open()
   const active = await snapshot()
+  assert.doesNotThrow(() => readComponents(active), 'The client reads the host snapshot as published')
   for (const id of ['first', 'second']) {
     const observation = active.activation.bindings.find(item => item.id === id)!
     assert.equal(observation.status, 'ready', observation.reason)
@@ -115,10 +115,9 @@ export default class Vendor extends Component {
   const reopened = await snapshot()
   assert.equal(reopened.activation.bindings.find(item => item.id === 'first')?.status, 'unavailable')
   assert.equal(reopened.activation.bindings.find(item => item.id === 'second')?.status, 'ready')
-  // An old accepted preparation keeps its exact missing target as a refusal,
-  // rather than losing its historical identity or taking another installation.
-  const refused = await owner.machine.invoke(preparation, 'read', undefined, {calls: 8, steps: 16, concurrency: 2, deadline: Date.now() + 10000})
-  assert.match(JSON.stringify(await owner.machine.run(refused)), /resource_unavailable/)
+  // Removal is the revocation: an old accepted preparation that needs the removed
+  // Tool refuses, rather than losing its historical identity or taking another installation.
+  await assert.rejects(owner.machine.invoke(preparation, 'read', undefined, {calls: 8, steps: 16, concurrency: 2, deadline: Date.now() + 10000}), /first\.read/)
   assert.ok(owner.machine.targets.some(target => target.id === 'second.read'))
   assert.deepEqual(await owner.machine.outcome(owner.machine.inspect(execution).outcome!), outcome)
 })

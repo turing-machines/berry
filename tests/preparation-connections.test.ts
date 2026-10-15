@@ -158,7 +158,7 @@ test('published callable-library forms retain selected connections and discard o
     assert.equal(form.snapshot().inspection?.permissions[0]?.available, false)
     await form.connection('slot.read', 'personal.read')
     assert.deepEqual(form.snapshot().proposal?.permissions, [])
-    await form.permission('personal.read'); await form.review()
+    await form.review()
     assert.ok(form.snapshot().proposal?.prepared, form.snapshot().error)
     assert.ok(form.snapshot().proposal?.review)
     await form.connection('slot.read', 'work.read')
@@ -169,7 +169,7 @@ test('published callable-library forms retain selected connections and discard o
     await reopened.load()
     assert.deepEqual(reopened.snapshot().proposal?.connections, {'slot.read': 'work.read'})
     assert.deepEqual(reopened.snapshot().inspection?.permissions.filter(item => !item.optional).map(item => item.id), ['work.read'])
-    await reopened.permission('work.read'); await reopened.review(); await reopened.confirm()
+    await reopened.review(); await reopened.confirm()
     assert.equal(reopened.snapshot().installed, true, reopened.snapshot().error)
     assert.equal(machine.selections.length, 1); assert.equal(machine.executions.length, 0); assert.equal(captures, 1)
     const selected = machine.selections[0]!.preparation!

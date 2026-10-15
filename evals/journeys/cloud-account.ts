@@ -359,7 +359,6 @@ export default async function run(session: DesktopSession) {
   const setupAfterReset = await session.api.resource('components', session.signal) as ComponentSnapshot
   assert.deepEqual(setupAfterReset.selections.map(({id, selection}) => ({id, selection})),
     setupBeforeReset.selections.map(({id, selection}) => ({id, selection})))
-  assert.deepEqual(setupAfterReset.permissions.selected.permissions, setupBeforeReset.permissions.selected.permissions)
   const secretsAfterReset = await session.api.resource('secrets', session.signal) as SecretsSnapshot
   assert.deepEqual(secretsAfterReset.entries, secretsBeforeReset.entries)
   assert.deepEqual(secretsAfterReset.imports, secretsBeforeReset.imports)

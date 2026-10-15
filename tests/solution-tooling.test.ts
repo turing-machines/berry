@@ -96,10 +96,6 @@ test('a solution delivers its MCP helper and dependency through exact packages, 
   await admin().send({id: 'solution', version: 0, selection: first}, signal())
   await reopen()
   assert.ok(owner.machine.targets.some(target => target.id === 'solution.run'), JSON.stringify(await admin().read(signal())))
-  const snapshot = await admin().read(signal()) as ComponentSnapshot
-  await admin().send({action: 'permissions', version: snapshot.permissions.selected.version,
-    permissions: [...snapshot.permissions.selected.permissions, 'solution.run']}, signal())
-  await reopen()
   const consumer = buildComposition([{path: 'probe.md', content: '---\nname: probe\ndescription: Call solution helper\nlanguage: javascript\ntools: [solution.run]\n---\nexport default (input, tools) => tools["solution.run"](input)'}], 'probe', [], ['solution.run'])
   const invoke = async (root: string) => {
     const id = await owner.machine.invoke(root, 'probe', {value: 'hello'}, {calls: 4, steps: 12, concurrency: 1, deadline: Date.now() + 15000})
@@ -131,8 +127,8 @@ test('a solution delivers its MCP helper and dependency through exact packages, 
   await admin().send({...removal, review: removeReview.review}, signal())
   await reopen()
   assert.equal((await admin().read(signal()) as ComponentSnapshot).selections.find(record => record.id === 'solution')!.selection, null)
-  const refused = await owner.machine.invoke(updated, 'probe', {value: 'after removal'}, {calls: 4, steps: 12, concurrency: 1, deadline: Date.now() + 15000})
-  assert.notEqual((await owner.machine.run(refused)).status, 'completed', 'Retained unavailable Targets cannot invoke a removed helper')
+  // Removal is the revocation: retained work that needs the removed helper refuses.
+  await assert.rejects(owner.machine.invoke(updated, 'probe', {value: 'after removal'}, {calls: 4, steps: 12, concurrency: 1, deadline: Date.now() + 15000}), /solution\.run/)
   assert.deepEqual(await owner.machine.outcome(owner.machine.inspect(original.id).outcome!), original.result)
   assert.equal((await owner.assembly.usage.read() as any).usd, '0.3')
 })

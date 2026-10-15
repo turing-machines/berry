@@ -11,7 +11,7 @@ export default async function run(session: DesktopSession) {
   const runtime = join(dirname(process.execPath), '../host')
   const {distribution} = await import(pathToFileURL(join(runtime, 'composition/distribution.ts')).href) as typeof import('../../composition/distribution.ts')
   const candidates = distribution.types.map(Type => Type.package)
-  const components = () => session.api.resource('components', session.signal) as Promise<{selections: ComponentRecord[]; permissions: {selected: {version: number; permissions: string[]}}}>
+  const components = () => session.api.resource('components', session.signal) as Promise<{selections: ComponentRecord[]}>
   const change = async (id: string, selection: Json) => {
     const previous = (await components()).selections.find(item => item.id === id)!
     const input = {id, version: previous.version, selection}
@@ -75,9 +75,6 @@ export default async function (input, tools, context) {
     await change(item.id, request(item, pkg, true))
   }
   await session.close(); await session.launch(); await session.attachLocal()
-  const grants = (await components()).permissions.selected
-  await session.api.resource('components', session.signal, {action: 'permissions', version: grants.version,
-    permissions: [...new Set([...grants.permissions.filter(id => !['get_state','set_state','cancel_call'].includes(id)), 'machine.state.read','machine.state.write','machine.call.cancel'])]})
   const permissions = ['machine.state.read', 'machine.state.write', 'machine.call.cancel']
   const nextContent = await session.api.admit(packaged(originalSource.replaceAll('get_state', 'machine.state.read').replaceAll('set_state','machine.state.write').replaceAll('cancel_call','machine.call.cancel'),
     permissions), session.signal)
@@ -100,7 +97,6 @@ export default async function (input, tools, context) {
   assert.equal((await session.api.info(session.signal)).machineId, originalMachine.machineId)
   await session.close(); await session.launch(); await session.attachLocal()
   assert.ok((await session.api.instances(session.signal)).some(item => item.id === instance))
-  assert.equal((await session.api.conversationSettings(instance, session.signal)).status, 'applied')
   await session.evidence.json('result', {sameInstance: true, sameHistory: true, originalValueRetained: true, restarted: true,
     replacedComponents: replacements.map(item => item.item.id), nativeAliasesAdded: false})
 }

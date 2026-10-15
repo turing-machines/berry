@@ -1,12 +1,10 @@
 import type {ComponentManager, ComponentRequest, ComponentActivation, ComponentSnapshot, ComponentReview} from '../machine/components.ts'
-import {componentCapabilities} from '../machine/component-capabilities.ts'
 import type {Machine} from '../machine/machine.ts'
 import type {Clock} from '../machine/control/clock.ts'
 import {type Json} from '../machine/memory/value.ts'
 import {reviewUpdate, requireUpdateReview} from '../machine/updates.ts'
 import type {HostChannel} from '../server/channel.ts'
 import type {ComponentProfile} from '../components/profile.ts'
-import type {MachinePermissions} from '../machine/permissions.ts'
 import {acquireComponent} from '../components/package.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
 
@@ -19,19 +17,14 @@ export class ComponentAdministration implements HostChannel {
   readonly #clock: Clock
   readonly #profiles: readonly ComponentProfile[]
   readonly #observe: (signal: AbortSignal, refresh?: string) => Promise<ComponentActivation>
-  readonly #authority: MachinePermissions
   constructor(manager: ComponentManager, machine: Machine, clock: Clock, profiles: readonly ComponentProfile[],
-    authority: MachinePermissions,
     observe: (signal: AbortSignal, refresh?: string) => Promise<ComponentActivation>) {
     this.#manager = manager; this.#machine = machine; this.#clock = clock
     this.#profiles = profiles; this.#observe = observe
-    this.#authority = authority
   }
   async read(signal: AbortSignal): Promise<ComponentSnapshot> {
     signal.throwIfAborted()
-    const permissions = await this.#authority.read()
     return {contract: 'components-v1', packages: this.#manager.packages, selections: await this.#manager.list(),
-      permissions: {selected: permissions, applied: permissions},
       activation: await this.#observe(signal), application: 'next-host-open'}
   }
   async send(input: Json, signal: AbortSignal): Promise<Json> {
@@ -39,19 +32,6 @@ export class ComponentAdministration implements HostChannel {
     if (isObject(input) && input.action === 'refresh-resources') {
       if (!hasKeys(input, ['action', 'id']) || typeof input.id !== 'string' || !input.id) throw new Error('Refresh resources with {action: "refresh-resources", id}; this only observes the selected component and grants no use')
       return await this.#observe(signal, input.id) as Json
-    }
-    if (isObject(input) && input.action === 'permissions') {
-      if (!hasKeys(input, ['action', 'version', 'permissions']) || !Number.isSafeInteger(input.version) || Number(input.version) < 0 || !Array.isArray(input.permissions))
-        throw new Error('Select {action: "permissions", version, permissions}; read the current version first. Explicit authorization applies to new preparations immediately and does not change accepted call grants.')
-      const selections = await this.#manager.list(), current = await this.#authority.read()
-      const available = new Set([...current.permissions, ...this.#machine.targets.filter(target => target.kind === 'tool').map(target => target.id),
-        ...selections.flatMap(record => record.selection ? componentCapabilities(record.selection.package, record.id) : [])])
-      if (input.permissions.some(id => typeof id !== 'string' || !available.has(id))) throw new Error('Permission names an unknown capability; install its component before authorization')
-      const selected = await this.#authority.select(Number(input.version), input.permissions as string[], signal)
-      // Only previously selected content/permissions are reconsidered. This
-      // admits no new grant and starts no program when its ceiling becomes ready.
-      await this.#machine.prepareRequestedInstallations()
-      return {selected, applied: selected, application: 'new-preparations'}
     }
     if (isObject(input) && input.action === 'acquire') {
       if (!hasKeys(input, ['action', 'source', 'integrity']) || typeof input.source !== 'string' || typeof input.integrity !== 'string')

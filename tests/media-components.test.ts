@@ -12,15 +12,14 @@ import {FileStore} from '../adapters/stores/file.ts'
 import {buildComposition} from '../native/build.ts'
 import {retainFile} from '../machine/files.ts'
 import {videoReviewPackage} from '../scripts/video-studio-package.ts'
-import type {ComponentSnapshot} from '../machine/components.ts'
 import type {SecretsSnapshot} from '../machine/secrets.ts'
 
 test('independent media components reuse machine connections, Content, Services and Usage without activation coupling', {timeout: 60000}, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-media-components-')), workspace = join(directory, 'workspace'), state = join(directory, 'machine.sqlite')
   await mkdir(workspace)
   const declaration = join(directory, 'assembly.yaml')
-  await writeFile(declaration, stringify({entry: null, packages: {}, capabilities: ["machine.instance.state.read", "machine.instance.state.write", "machine.service.inspect", "machine.service.replace"],
-    permissions: [], limits: {calls: 64, steps: 128, concurrency: 4, timeout: 30000}}))
+  const hostTools = ["machine.instance.state.read", "machine.instance.state.write", "machine.service.inspect", "machine.service.replace"]
+  await writeFile(declaration, stringify({entry: null, packages: {}, capabilities: hostTools, permissions: [...hostTools], limits: {calls: 64, steps: 128, concurrency: 4, timeout: 30000}}))
   const assembly = await buildAssembly(declaration)
   const originalFetch = globalThis.fetch
   let submissions = 0
@@ -46,17 +45,12 @@ test('independent media components reuse machine connections, Content, Services 
   const channel = (name: string) => owner.host.channels(owner.machine).find(channel => channel.name === name)!
   const signal = () => AbortSignal.timeout(20000)
   const reopen = async () => {await owner.host.close(); await owner.machine.close(); owner = await open()}
-  const grant = async (permissions: string[]) => {
-    const snapshot = await channel('components').read(signal()) as ComponentSnapshot
-    await channel('components').send({action: 'permissions', version: snapshot.permissions.selected.version, permissions}, signal())
-  }
   const bytes = await videoReviewPackage(), source = join(directory, 'review.bundle')
   await writeFile(source, bytes)
   const acquired = await channel('components').send({action: 'acquire', source, integrity: 'sha256:' + createHash('sha256').update(bytes).digest('hex')}, signal()) as {package: {id: string; revision: string}}
   await channel('components').send({id: 'review', version: 0, selection: {package: acquired.package.id, revision: acquired.package.revision, enabled: true, trusted: true}}, signal())
   await rm(source)
   const reviewGrants = ["machine.instance.state.read", "machine.instance.state.write", "machine.service.inspect", "machine.service.replace", 'review.open']
-  await grant(reviewGrants)
   await reopen()
   assert.ok(!owner.machine.targets.some(target => target.id === "computer.exec" || target.id.startsWith('gemini-media.') || target.id.startsWith('ffmpeg.')))
   const file = (await retainFile(value => owner.machine.retain(value), (async function* () {yield Buffer.from('retained-video')})(), {mediaType: 'video/mp4', filename: 'saved.mp4'})).file
@@ -80,7 +74,6 @@ test('independent media components reuse machine connections, Content, Services 
   await channel('secrets').send({action: 'create', store: vault.id, identity: vault.identity, revision: vault.revision,
     name: 'media-key', value: 'controlled-test-credential', uses: ['model:media'], hint: 'Controlled SDK transport'}, signal())
   await channel('components').send({id: 'media', version: 0, selection: {package: 'gemini-media', revision: '2', enabled: true, configuration: {secret: 'media-key'}}}, signal())
-  await grant([...reviewGrants, 'media.image'])
   await reopen()
   assert.ok(!owner.machine.targets.some(target => target.id === "computer.exec" || target.id.startsWith('ffmpeg.')))
   const mediaTarget = owner.machine.targets.find(target => target.id === 'media.image')!

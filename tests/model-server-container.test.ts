@@ -19,7 +19,6 @@ import {ContainerServiceDriver} from '../components/container/driver.ts'
 import {Services} from '../machine/services.ts'
 import {modelServerPackage} from '../components/model-server/package.ts'
 import {ModelServerClient} from '../components/model-server/client.ts'
-import type {ComponentSnapshot} from '../machine/components.ts'
 import {buildComposition} from '../native/build.ts'
 
 // Explicit local infrastructure witness. Silence proves finite computation and
@@ -92,8 +91,6 @@ test('a self-contained model image installs through the common package and execu
   const acquired = await admin.send({action: 'acquire', source, integrity: 'sha256:' + createHash('sha256').update(bytes).digest('hex')}, signal) as {package: {id: string; revision: string}}
   await admin.send({id: 'speech', version: 0, selection: {package: acquired.package.id, revision: acquired.package.revision, enabled: true,
     configuration: {services: {server: settings}, connections: {server: {url, secret: 'MODEL'}}}}}, signal)
-  const snapshot = await admin.read(signal) as ComponentSnapshot
-  await admin.send({action: 'permissions', version: snapshot.permissions.selected.version, permissions: ['speech.transcribe']}, signal)
   const saved = await Array.fromAsync(store.read())
   await owner.host.close(); await owner.machine.close()
   store = new MemoryStore(saved); owner = await open()

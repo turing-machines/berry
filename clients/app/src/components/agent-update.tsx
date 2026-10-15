@@ -1,7 +1,6 @@
 import {useEffect, useRef, useState} from 'react'
 import {Text, View} from 'react-native'
 import type {Agent, Api, Preparation} from '../../../shared/api.ts'
-import {PermissionList} from './permission-list.tsx'
 import {useTheme} from '../ui/theme.tsx'
 import {Button} from '../ui/button.tsx'
 import {Details} from '../ui/collection.tsx'
@@ -13,7 +12,6 @@ export function AgentUpdate({api, agent, connected, updated, launch}: {
 }) {
   const {color} = useTheme(), selection = agent.selection, label = agent.title ?? agent.name
   const [proposal, setProposal] = useState<{before: Preparation; after: Preparation; version: number}>()
-  const [access, setAccess] = useState<{before: Preparation; inspection: Awaited<ReturnType<Api['inspectBundle']>>; permissions: readonly string[]; version: number}>()
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [selected, setSelected] = useState<string>()
   const lifetime = useRef<AbortController | undefined>(undefined)
   useEffect(() => {
@@ -37,19 +35,6 @@ export function AgentUpdate({api, agent, connected, updated, launch}: {
     const after = await api.prepare(installed.package?.$ref ?? installed.composition.$ref, installed.permissions, signal, installed.connections)
     setProposal({before, after, version: selection.version})
   })
-  const editAccess = () => run(async signal => {
-    const before = (await api.preparations(signal)).find(item => item.root === selection.preparation)
-    if (!before) throw new Error('The selected preparation is unavailable. Refresh the agent list before trying again.')
-    const installed = before.installation
-    const inspection = await api.inspectBundle(installed.package?.$ref ?? installed.composition.$ref, signal, installed.connections)
-    setAccess({before, inspection, permissions: installed.permissions, version: selection.version})
-  })
-  const reviewAccess = () => run(async signal => {
-    if (!access) return
-    const installed = access.before.installation
-    const after = await api.prepare(installed.package?.$ref ?? installed.composition.$ref, access.permissions, signal, installed.connections)
-    setProposal({before: access.before, after, version: access.version}); setAccess(undefined)
-  })
   const confirm = () => run(async signal => {
     if (!proposal) return
     await api.selectInstallation(selection.id, proposal.version, proposal.after.root, signal)
@@ -63,15 +48,7 @@ export function AgentUpdate({api, agent, connected, updated, launch}: {
   const removed = proposal?.before.installation.permissions.filter(id => !proposal.after.installation.permissions.includes(id)) ?? []
   const changedAccess = added.length > 0 || removed.length > 0
   return <View style={{gap: 8}}>
-    {access ? <>
-      <Text style={{color: color.ink, fontWeight: '600'}}>Agent permissions</Text>
-      <Text style={{color: color.secondary}}>Choose which tools and models this agent may use. The same permissions apply to all existing and future instances. Work already in progress keeps its accepted permissions. Provider usage may incur charges.</Text>
-      <PermissionList items={access.inspection.permissions} selected={access.permissions} disabled={busy}
-        disabledFor={item => !item.available} labelFor={item => `Allow ${item.title}`}
-        change={id => setAccess({...access, permissions: access.permissions.includes(id) ? access.permissions.filter(held => held !== id) : [...access.permissions, id]})} />
-      <View style={{flexDirection:'row',gap:8}}><Button label="Review permission changes" disabled={busy || !connected} onPress={() => {void reviewAccess()}} />
-        <Button label="Cancel permission changes" disabled={busy} onPress={() => setAccess(undefined)} /></View>
-    </> : proposal ? <>
+    {proposal ? <>
       <Text style={{color: color.ink, fontWeight: '600'}}>Review updated setup</Text>
       <Text style={{color: color.secondary, lineHeight: 22}}>{changedAccess ? 'Instructions stay the same. These permissions apply to all existing and future instances of this agent.' : "Your agent's instructions and permissions stay the same. This checks its connections without running the agent."}</Text>
       {added.map(id => <Text key={id} style={{color: color.ink}}>Allow: {id}</Text>)}
@@ -91,9 +68,8 @@ export function AgentUpdate({api, agent, connected, updated, launch}: {
       {proposal.after.root === proposal.before.root && <Text style={{color: color.secondary}}>This agent is already up to date.</Text>}
     </> : <>
       <View style={{alignItems: 'flex-start'}}><Button label={busy ? 'Checking…' : 'Check for updates'} accessibilityLabel={`Review resource update for ${label}`} icon="refresh-outline" disabled={busy || !connected} onPress={() => {void review()}} /></View>
-      <View style={{alignItems: 'flex-start'}}><Button label="Edit permissions" disabled={busy || !connected} onPress={() => {void editAccess()}} /></View>
       {selected === selection.preparation && <>
-        <Text style={{color: color.secondary}}>Setup updated. Agent permissions apply across all instances. New conversations use the selected instructions and connections; earlier history is saved.</Text>
+        <Text style={{color: color.secondary}}>Setup updated. New conversations use the selected instructions and connections; earlier history is saved.</Text>
         {launch && <Button label="New conversation" accessibilityLabel={`Start updated ${label}`} primary disabled={busy || !connected || !agent.available} onPress={launch} />}
       </>}
     </>}

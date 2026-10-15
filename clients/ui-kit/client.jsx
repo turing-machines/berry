@@ -6,8 +6,6 @@ import {schema} from '@json-render/react/schema'
 import {shadcnComponents} from '@json-render/shadcn'
 import {componentDefinitions} from './catalog.mjs'
 import {ReferenceChip} from '../app/src/ui/reference-chip.tsx'
-import {ConversationAccess} from '../shared/conversation-access.ts'
-import {DelegationDetails,DelegationSummary} from '../app/src/components/delegation.tsx'
 
 function Reference({props}){
   const [error,setError]=React.useState('')
@@ -19,65 +17,8 @@ function Reference({props}){
     {error && <p role="alert">{error}</p>}</div>
 }
 
-function AgentPermissions({props}){
-  const color={ink:'var(--berry-foreground)',secondary:'var(--berry-muted-foreground)'}
-  const preview=document.documentElement.dataset.preview==='true'
-  const access=React.useMemo(()=>new ConversationAccess({
-    read:()=>berryUI.conversationSettings(),
-    select:(version,permissions)=>berryUI.configureConversation(version,permissions),
-  }),[])
-  const {settings,pending:pendingPermissions,busy,error}=React.useSyncExternalStore(access.subscribe,access.snapshot)
-  const [inactive,setInactive]=React.useState(false)
-  React.useEffect(()=>{
-    const context=event=>{if(event.source===parent && event.data?.protocol==='berry.ui.context/1' && typeof event.data.inert==='boolean')setInactive(event.data.inert)}
-    addEventListener('message',context)
-    return()=>removeEventListener('message',context)
-  },[])
-  // A saved document retains its last observed presentation. Retiring its read
-  // subscription does not clear controls or turn supersession into an error.
-  React.useEffect(()=>preview || inactive?undefined:access.open(),[access,preview,inactive])
-  const [openError,setOpenError]=React.useState('')
-  const selected=pendingPermissions ?? settings?.permissions ?? []
-  const title=tool=>tool.title && tool.title!==tool.id ? tool.title
-    : tool.id.replace(/\.mcp$/,'').replace(/[_.-]+/g,' ').replace(/^./,letter=>letter.toLocaleUpperCase())
-  const choice=tool=><div key={tool.id} className="access-choice" data-selected={selected.includes(tool.id)}>
-    <span className="access-choice-title">{title(tool)}</span>
-    <button type="button" role="checkbox" aria-label={title(tool)} aria-checked={selected.includes(tool.id)}
-      className="access-toggle" disabled={busy || !!error || !tool.available && !settings.permissions.includes(tool.id)}
-      onClick={()=>void access.choose(tool.id,!selected.includes(tool.id))}>
-      {selected.includes(tool.id) ? '✓ Разрешено' : 'Разрешить'}
-    </button>
-    {!tool.available && <p className="access-unavailable">{tool.reason || 'Сейчас недоступно'}</p>}
-  </div>
-  const suggested=[...new Set(props.suggestedTools)].flatMap(id=>settings?.choices.filter(tool=>tool.id===id) ?? [])
-  return <section aria-label="Agent Tool access" className="access-card">
-    <p className="access-reason">{props.reason}</p>
-    <p className="access-status">Доступ агента · все инстансы</p>
-    {preview ? <p className="access-status">Готовлю выбор доступа…</p> : <>
-      {!settings && !error && <p role="status" className="access-status">Загружаю…</p>}
-      {settings && <>
-        <div className="access-suggestions">{suggested.map(choice)}</div>
-        {props.suggestedTools.some(id=>!settings.choices.some(tool=>tool.id===id)) && <p className="access-unavailable">Часть предложенных возможностей сейчас недоступна.</p>}
-        <button type="button" className="access-more" onClick={()=>{
-          setOpenError('');void berryUI.openConversationAccess().catch(error=>setOpenError(error.message))
-        }}>Все инструменты <span aria-hidden="true">↗</span></button>
-        {openError && <p role="alert" className="access-error">{openError}</p>}
-        {!!suggested.length && <details className="access-details">
-          <summary>Подробнее о доступе</summary>
-          <p>Права общие для всех прошлых, текущих и будущих инстансов агента. Уже выполняющиеся вызовы сохраняют принятые права.</p>
-          {suggested.map(tool=><div key={tool.id} className="access-tool-description"><strong>{title(tool)}</strong><p>{tool.description}</p>
-            <DelegationSummary item={tool} color={color}/><DelegationDetails item={tool} color={color}/></div>)}
-        </details>}
-        <p role="status" className="access-status">{busy ? 'Сохраняю…' : settings.status==='pending' ? 'Применится после текущего ответа'
-          : settings.status==='unavailable' ? settings.reason || 'Доступ пока недоступен' : ''}</p>
-      </>}
-      {error && <div role="alert" className="access-error"><p>{error}</p><button type="button" disabled={busy} onClick={()=>void access.refresh()}>Обновить</button></div>}
-    </>}
-  </section>
-}
-
 // This code is installed by the host. The model supplies only a validated spec.
-const {registry}=defineRegistry(defineCatalog(schema,{components:componentDefinitions,actions:{}}),{components:{...shadcnComponents,ReferenceChip:Reference,AgentPermissions}})
+const {registry}=defineRegistry(defineCatalog(schema,{components:componentDefinitions,actions:{}}),{components:{...shadcnComponents,ReferenceChip:Reference}})
 if(document.documentElement.dataset.preview==='true'){
   const root=createRoot(document.getElementById('ui-root'))
   addEventListener('message',event=>{

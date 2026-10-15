@@ -42,11 +42,10 @@ test('an allowance ends at a checkpoint: the final call answers without tools an
     const names: string[] = body.tools?.map((tool: any) => tool.function.name) ?? []
     if (body.tool_choice === 'none') names.length = 0
     const last = body.messages.at(-1)
-    const budget = /"calls":(\d+)/.exec(body.messages.findLast((m: any) => typeof m.content === 'string' && m.content.startsWith('Execution budget'))?.content ?? '')?.[1]
-    if (budget === '1') {
+    if (typeof last.content === 'string' && last.content.startsWith('Allowance: this is the final call')) {
       // The definitions stay on the wire; the choice forbids calling them.
       assert.equal(body.tool_choice, 'none', 'The final call of the allowance offers no tool call')
-      assert.match(last.content, /final call of the allowance/)
+      assert.match(last.content, /this is the final call/)
       return answer(JSON.stringify({report: 'checkpoint', step: index}))
     }
     if (names.includes('count')) return invoke('count', {n: index})

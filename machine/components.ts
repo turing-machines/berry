@@ -4,7 +4,6 @@ import {hasKeys, isObject, mergeConfiguration} from '../utils/object.ts'
 import {isReference, type Reference} from './memory/memory.ts'
 import {validateDefinition, validateSchema, validateValue, type Schema} from './control/tool-definition.ts'
 import {readPackageMetadata} from './package.ts'
-import type {PermissionSelection} from './permissions.ts'
 import type {InstalledComponentView} from './ui/components.ts'
 import type {ResourceDescription, ResourceObservation} from './resource.ts'
 import type {DeviceDescription} from './device.ts'
@@ -68,7 +67,6 @@ export type ComponentObservation = {id: string; revision: string | null; applied
   resourceError?: string; refreshableResources?: boolean; resourceObservations?: readonly ResourceObservation[]}
 export type ComponentActivation = Readonly<{bindings: readonly ComponentObservation[]; views: readonly InstalledComponentView[]; services: readonly Json[]}>
 export type ComponentSnapshot = Readonly<{contract: 'components-v1'; packages: readonly ComponentPackage[]; selections: readonly ComponentRecord[];
-  permissions: Readonly<{selected: PermissionSelection; applied: PermissionSelection}>;
   activation: ComponentActivation; application: 'next-host-open'}>
 const namespace = 'machine.components'
 const name = (value: unknown): value is string => typeof value === 'string' && /^[a-zA-Z0-9._:/-]{1,128}$/.test(value)

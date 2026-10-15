@@ -60,13 +60,8 @@ test('retryable model HTTP failures admit separate bounded attempts without repe
   assert.equal(requests.length, 7)
   assert.deepEqual(requests[0], requests[1])
   for (const request of requests.slice(3)) assert.deepEqual(requests[2], request)
-  const messages = (request: unknown) => (request as { messages: { content: unknown }[] }).messages
-  assert.match(String(messages(requests[0]).at(-1)?.content), /"calls":20,"steps":20,"time_ms":9000/)
-  assert.match(String(messages(requests[2]).at(-1)?.content), /"calls":17,"steps":18,"time_ms":8800/)
-  assert.ok(JSON.stringify(requests[2]).includes('Execution budget'), 'the model receives a fresh budget after tools')
-  assert.match(String(messages(requests[0]).at(-1)?.content), /"at":1000/)
-  assert.match(String(messages(requests[2]).at(-1)?.content), /"at":1200/)
-  assert.match(String(messages(requests[2]).at(-1)?.content), /"previous_cycle_ms":200/)
+  // Control enforces the allowance; far from its end the model receives no budget or runtime prose.
+  for (const request of requests) assert.ok(!/Allowance:|time_ms|previous_cycle_ms/.test(JSON.stringify(request)))
   const calls = control.view(id).calls
   assert.equal(calls.length, 3)
   assert.ok(calls.every(call => call.dispatched))

@@ -42,6 +42,9 @@ permissions:
   - '@models.generation.request'
   - '@models.generation.stream'
   - files.read
+  - files.export
+  - openrouter-nano-banana-pro
+  - openrouter-seedance-2.5
   - windows-audio.devices
   - windows-audio.capture
   - alsa-audio.devices
@@ -154,6 +157,7 @@ limits:
   timeout: 86400000
 capabilities:
   - files.read
+  - files.export
   - windows-audio.devices
   - windows-audio.capture
   - alsa-audio.devices

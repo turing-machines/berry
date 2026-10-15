@@ -114,7 +114,7 @@ export class MachineConfiguration implements HostChannel {
       const manifest = distribution.manifest(input.package)
       if (!manifest) throw new Error('The requested package is not in this distribution')
       // Capture from the trusted distribution only. This retains content;
-      // preparation, permission review and installation remain separate steps.
+      // preparation and installation remain separate steps.
       const bytes = await buildFile(manifest, this.#machine.targets.map(target => target.id), signal)
       signal.throwIfAborted()
       return {package: input.package, root: await this.#machine.admit(bytes)}

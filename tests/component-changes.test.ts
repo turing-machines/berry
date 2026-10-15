@@ -72,7 +72,7 @@ test('a reviewed component change reports both agents, refuses stale confirmatio
   const component = await manager.select('reader', 0, {package: pkg.id, revision: pkg.revision, enabled: true})
   const authority = new MachinePermissions(machine.state!)
   await authority.initialize(['shared_read'])
-  const admin = new ComponentAdministration(manager, machine, new SystemClock(), [], authority,
+  const admin = new ComponentAdministration(manager, machine, new SystemClock(), [],
     async () => ({bindings: [{id: 'reader', revision: '1', appliedVersion: component.version, status: 'ready', capabilities: ['shared_read']}], views: [], services: []}))
   const bytes = buildComposition([{path: 'read.md', content: '---\nname: reader\ndescription: Use a configured shared component\nlanguage: javascript\ntools: [shared_read]\n---\nexport default (_, tools) => tools.shared_read()\n'}], 'reader', [], ['shared_read'])
   const preparation = await machine.prepare(bytes, ['shared_read'])
@@ -112,7 +112,7 @@ test('component review retains indirect consumers without knowing their language
   const component = await manager.select('device', 0, {package: pkg.id, revision: pkg.revision, enabled: true})
   const authority = new MachinePermissions(machine.state!)
   await authority.initialize(names)
-  const admin = new ComponentAdministration(manager, machine, new SystemClock(), [], authority,
+  const admin = new ComponentAdministration(manager, machine, new SystemClock(), [],
     async () => ({bindings: [{id: 'device', revision: '1', appliedVersion: component.version, status: 'ready', capabilities: ['device.read']}], views: [], services: []}))
   for (const [index, name] of names.entries()) {
     const bytes = buildComposition([{path: 'indirect.md', content: `---\nname: indirect\ndescription: Use a captured indirect dependency\nlanguage: javascript\ntools: [${name}]\n---\nexport default (_, tools) => tools[${JSON.stringify(name)}]()\n`}], 'indirect', [], [name])

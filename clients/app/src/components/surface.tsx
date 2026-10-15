@@ -17,7 +17,6 @@ import {readResolvedSurface, type ResolvedSurface} from '../../../../server/obse
 import {publicationUnavailable, siteUnavailable} from '../presentation.ts'
 import {formats} from '../platform/site-support'
 import {catalogAction} from '../ui-catalog-actions.ts'
-import {useConversationAccess} from './conversation-access.tsx'
 export type {SurfaceView} from '../../../../server/observations.ts'
 export type {InterfaceOffer} from '../../../../server/presentation.ts'
 
@@ -26,7 +25,6 @@ export type {InterfaceOffer} from '../../../../server/presentation.ts'
 // This component has no conversation dependency and owns no application state.
 export function Surface({api, source, identity, onInstance, onOpen, autoOpen, onReady, conversation=false, viewport=false, historical=false}: {api: Api; source: SurfaceReference; identity(): string; onInstance?: ((id: string, kind?: 'instance' | 'execution') => void) | undefined; onOpen?: (parts:readonly MediaPart[],index:number) => void; autoOpen?: () => boolean; onReady?:(()=>void)|undefined; conversation?:boolean; viewport?:boolean; historical?:boolean}) {
   const {color} = useTheme()
-  const onConversationAccess = useConversationAccess()
   const [opened, setOpened] = useState(false)
   const [height, setHeight] = useState(180)
   useEffect(() => {if (autoOpen?.()) setOpened(true)}, [autoOpen])
@@ -65,9 +63,9 @@ export function Surface({api, source, identity, onInstance, onOpen, autoOpen, on
   }, [outbox, refresh])
   const bridge = useCallback(async (command: unknown) => {
     if (historical) throw new Error('This is a saved version. Use the latest card to act.')
-    const catalog = catalogAction(command, {api, source, opened, value, machine: machine.current, current: () => machine.current, onInstance, onFile, onConversationAccess})
+    const catalog = catalogAction(command, {api, source, opened, value, machine: machine.current, current: () => machine.current, onInstance, onFile})
     return catalog ?? dispatch(command)
-  }, [dispatch, api, opened, value?.format, value?.current, value?.instanceId, source, onInstance, onFile, onConversationAccess, historical])
+  }, [dispatch, api, opened, value?.format, value?.current, value?.instanceId, source, onInstance, onFile, historical])
   const recover = async (item: UIRequest) => {
     if (!outbox) return
     try {

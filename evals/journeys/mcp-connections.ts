@@ -28,14 +28,9 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
   const pkg = components.packages.find((item: any) => item.id === 'mcp')
   assert.ok(pkg)
   const selected = components.selections.find((item: any) => item.id === 'mcp')
-  await session.api.resource('components',session.signal,{action:'permissions',version:components.permissions.selected.version,
-    permissions:[...components.permissions.selected.permissions,'mcp.manage']})
   await session.api.resource('components', session.signal, {id: selected.id, version: selected.version,
     selection: {package: pkg.id, revision: pkg.revision, enabled: true, dependencies: selected.selection.dependencies,
       configuration: {servers: [configuration('resident'), configuration('modern')], connect: {transports: ['stdio'], tools: ['echo']}}}})
-  const configured = await session.api.resource('components', session.signal) as any
-  await session.api.resource('components', session.signal, {action: 'permissions', version: configured.permissions.selected.version,
-    permissions: [...new Set([...configured.permissions.selected.permissions, 'mcp.gateway', 'mcp.manage'])]})
   await session.close(); await session.launch(); await session.connectLocal()
   const read = (name: string) => readFile(join(session.workspace, name + '.txt'), 'utf8')
   assert.equal(await read('resident-launches'), 'once\n')

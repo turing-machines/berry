@@ -26,16 +26,14 @@ export default async function run(session: DesktopSession, input: Input) {
   await api.resource('components', signal, {id: 'higgsfield', version: first.selections.find(item => item.id === 'higgsfield')?.version ?? 0,
     selection: {package: 'higgsfield', revision: '2', enabled: true,
       configuration: {authorization: 'website-trial-higgsfield', authentication: 'cli', tools: input.tools}}})
-  const permissions = [...new Set([...first.permissions.selected.permissions, 'higgsfield.mcp', 'download_file', 'export_file'])]
-  await api.resource('components', signal, {action: 'permissions', version: first.permissions.selected.version, permissions})
   await session.close(); await session.launch(); await session.attachLocal(); api = session.api
   const components = await api.resource('components', signal) as ComponentSnapshot
-  await session.evidence.json('setup', {artifact: (await api.info(signal)), permissions: components.permissions,
+  await session.evidence.json('setup', {artifact: (await api.info(signal)),
     higgsfield: components.activation.bindings.find(item => item.id === 'higgsfield')})
   assert.equal(components.activation.bindings.find(item => item.id === 'higgsfield')?.status, 'ready')
   const captured = await api.resource('configuration', signal, {action: 'capture', package: 'berry/assistant@1'}) as {root: string}
-  // Reproduce the original agent's grants. Any missing capability must use the product's access flow.
-  const granted = new Set(components.permissions.applied.permissions)
+  // Installed means authorized: every installed capability is available to the agent.
+  const granted = new Set(components.activation.bindings.flatMap(item => item.capabilities ?? []))
   const admitted = input.permissions.filter(id => granted.has(id))
   const unavailable = input.permissions.filter(id => !granted.has(id))
   await session.evidence.json('permission-scope', {admitted, unavailable})

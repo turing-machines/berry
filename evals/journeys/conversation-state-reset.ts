@@ -3,7 +3,7 @@ import {randomBytes} from 'node:crypto'
 import {join, dirname} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import type {DesktopSession} from '../windows/session.ts'
-import {agentPermissionsFixture} from '../../tests/fixtures/agent-permissions.ts'
+import {websiteConversation} from '../../tests/fixtures/website-conversation.ts'
 import {Host} from '../../composition/host.ts'
 import {CloudAccount} from '../../composition/cloud-account.ts'
 import {ComponentAccess} from '../../composition/component-access.ts'
@@ -13,7 +13,7 @@ import {accountService} from '../fixtures/account-service.ts'
 
 export default async function run(session: DesktopSession) {
   const packaged = await import(pathToFileURL(join(dirname(process.execPath), '../host/adapters/code/javascript.ts')).href)
-  const f = await agentPermissionsFixture(undefined, 180000, new packaged.JavaScript())
+  const f = await websiteConversation(undefined, 180000, new packaged.JavaScript())
   const peer = await accountService(), password = 'controlled-state-restart-password'
   Object.assign(peer.state, {registered: true, verified: true, password, name: 'State restart evaluator'})
   const vault = new SecretVault('vault', join(session.profile, 'state-vault')), secrets = new Secrets(f.machine.state!, vault.storeIdentity)
@@ -35,9 +35,10 @@ export default async function run(session: DesktopSession) {
     await f.agents.sendInput(f.id, {id: 'original', content: 'Remember my NOCTURNE website'}, {...f.limits, deadline: f.clock.now() + f.limits.timeout})
     await session.expect(session.page.getByText('Remembered the NOCTURNE website.', {exact: true})).toBeVisible()
     await session.expect.poll(() => f.machine.inspect(f.machine.queries.latest(f.id)).status).toBe('idle')
-    const previous = await f.machine.details(f.machine.queries.latest(f.id)), settings = await f.agents.settings(f.id)
+    const previous = await f.machine.details(f.machine.queries.latest(f.id))
+    const preparation = f.machine.selections.find(item => item.id === 'builder')!.preparation!
     const requests = f.requests.length, generation = f.machine.generation
-    const input = {executionId: previous.id, preparation: settings.preparation, resetState: true}
+    const input = {executionId: previous.id, preparation, resetState: true}
     const reviewed = await update({...input, dryRun: true})
     assert.equal(reviewed.status, 200)
     const review = await reviewed.json() as {review: string}

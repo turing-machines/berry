@@ -26,9 +26,6 @@ export default async function run(session: DesktopSession) {
   await reopen()
   const active = await snapshot()
   assert.equal(active.activation.bindings.find(item => item.id === 'portable')?.status, 'ready')
-  assert.deepEqual(active.permissions.selected.permissions, before.permissions.selected.permissions, 'Acquisition and selection grant nothing')
-  await session.api.resource('components', session.signal, {action: 'permissions', version: active.permissions.selected.version,
-    permissions: [...active.permissions.selected.permissions, 'portable.read']})
   const root = await session.api.admit(agent, session.signal), prepared = await session.api.prepare(root, ['portable.read'], session.signal)
   await session.api.resource('configuration', session.signal, {id: 'manifest-reader', version: 0, selection: {package: root, preparation: prepared.root}})
   const listed = (await session.api.info(session.signal)).agents.filter(item => item.selection?.id === 'manifest-reader')

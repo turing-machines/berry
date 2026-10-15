@@ -4,7 +4,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {outputGrammar} from '../components/openrouter/output.ts'
 import {requestError} from '../components/openrouter/error.ts'
-import {budgetGuidance, budgetMessage, outputInstructions, outputText, toolCall} from '../adapters/models/format.ts'
+import {budgetMessage, outputInstructions, outputText, toolCall} from '../adapters/models/format.ts'
 import {modelJson} from '../adapters/models/json-text.ts'
 import {models} from '../composition/models.ts'
 import {validateValue, type Schema} from '../machine/control/tool-definition.ts'
@@ -96,29 +96,11 @@ test('model-authored JSON that repeats a member name is refused with its place i
   assert.equal(refused.args, undefined)
 })
 
-test('the per-turn budget message carries only what changes; the rules are stated once in the instructions', () => {
-  const observation = {model: {connection: 'c', context_tokens: 1000, max_output_tokens: 100}, context: {completed_turns: 1, has_summary: false, omitted_turns: 0},
-    execution: {at: 10, execution: 'e', root: 'e', step: 3, resources: [{call: 'e/call/1/0', tool: "machine.service.start", value: {status: 'running'}}], omitted_resources: 0}}
-  const first = budgetMessage({calls: 5, steps: 9, time_ms: 1000}, observation, {write: 'sync', worker: 'async'})
-  assert.match(first, /^Execution budget remaining before this model call: \{"calls":5,"steps":9,"time_ms":1000\}\. Fewer than 11 calls remain: start nothing new;[^\n]* Async connections: worker\./)
-  assert.ok(first.includes('"status":"running"'), 'A first observation is complete')
-  assert.ok(!first.includes('iteration target') && !first.includes('write'), 'Rules and sync modes are not repeated per turn')
-  // The same resources on the next turn are named, not repeated; a change is shown in full again.
-  const next = {...observation, execution: {...observation.execution, at: 20, step: 4}}
-  const second = budgetMessage({calls: 4, steps: 8, time_ms: 900}, next, {write: 'sync', worker: 'async'}, observation)
-  assert.ok(second.includes('"resources":"unchanged since the previous turn: 1 records"') && !second.includes('"status":"running"'), second)
-  const changed = {...next, execution: {...next.execution, resources: [{...next.execution.resources[0]!, value: {status: 'stopped'}}]}}
-  assert.ok(budgetMessage({calls: 3, steps: 7, time_ms: 800}, changed, undefined, next).includes('"status":"stopped"'))
-  assert.match(budgetMessage({calls: 1, steps: 7, time_ms: 800}), /final call of the allowance: no tools are offered; return the final answer now/)
-  assert.ok(!budgetMessage({calls: 2, steps: 7, time_ms: 800}).includes('final call'))
-  // The budget names the moment to wrap up; the final-call notice replaces it on the last call.
-  assert.match(budgetMessage({calls: 10, steps: 7, time_ms: 800}), /Fewer than 11 calls remain: start nothing new/)
-  assert.match(budgetMessage({calls: 2, steps: 7, time_ms: 800}), /start nothing new/)
-  assert.ok(!budgetMessage({calls: 11, steps: 7, time_ms: 800}).includes('start nothing new'))
-  assert.ok(!budgetMessage({calls: 1, steps: 7, time_ms: 800}).includes('start nothing new'))
-  // The rules travel with the first budget message of a context; instructions stay the authored text.
+test('the model hears about its allowance only near its end', () => {
+  assert.equal(budgetMessage({calls: 11, steps: 7, time_ms: 800}), undefined)
+  assert.match(budgetMessage({calls: 10, steps: 7, time_ms: 800})!, /^Allowance: 10 calls remain\. Start nothing new/)
+  assert.match(budgetMessage({calls: 2, steps: 7, time_ms: 800})!, /Start nothing new/)
+  assert.match(budgetMessage({calls: 1, steps: 7, time_ms: 800})!, /^Allowance: this is the final call; no tools are offered\. Return the final answer now/)
+  assert.ok(!budgetMessage({calls: 1, steps: 7, time_ms: 800})!.includes('Start nothing new'))
   assert.equal(outputInstructions('Do the task.'), 'Do the task.')
-  assert.ok(budgetMessage({calls: 5, steps: 9, time_ms: 1000}, undefined, undefined, undefined, true).startsWith(budgetGuidance()))
-  assert.ok(!budgetMessage({calls: 5, steps: 9, time_ms: 1000}).includes('Execution budget: each turn'))
-  assert.match(budgetGuidance(), /When one call remains, that call is the final answer/)
 })

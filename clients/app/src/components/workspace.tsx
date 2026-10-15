@@ -34,7 +34,6 @@ import {instanceStatus, componentViewReference, offerReference, offerUnavailable
 import {formats} from '../platform/site-support'
 import {componentCapabilities} from '../../../../machine/component-capabilities.ts'
 import type {Destination} from '../../../shared/destination.ts'
-import {ConversationAccessHost} from './conversation-access.tsx'
 
 /** One workspace for every client and every machine location. Entry resolves a
  * verified connection before mounting machine-backed content. The shell and
@@ -239,7 +238,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
     </SettingsPage> : null}
     {startup?.status === 'Starting' && api && client && state.machineId && <MachineProgress phase={startup.phase} />}
     {place !== 'account' && place !== 'settings' && (!api || !client || !state.machineId) ? waiting?.(place, state.error) : null}
-    {api && client && !!state.machineId && <ConversationAccessHost key={`${state.machineId}/${state.generation}`} api={api} machineId={state.machineId} generation={state.generation}>
+    {api && client && !!state.machineId && <>
       {place === 'home' && !isHome && client ? <Home state={state} pendingAgents={pendingAgents} agents={showAgents}
       configure={configure} retry={() => {void client.connect()}} open={() => {void showInstance(client.openHome())}} />
       : place === 'resources' && api && client ? <Resources api={api} state={state} environment={environment} tab={resourceTab} navigate={showResources}
@@ -258,7 +257,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
         }} : {})}
         configure={configure} /> : null}
     <RetainedWork key={`${state.machineId}/${state.generation}`} selected={selectedWork} opened={[...opened.map(item => item.id), ...(state.home?.agentId ? ['home'] : [])]} />
-    </ConversationAccessHost>}
+    </>}
     </ApplicationShell>
   </View>
 }

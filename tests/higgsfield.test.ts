@@ -60,8 +60,6 @@ test('Higgsfield website installations coexist with ordinary MCP without grants,
     assert.equal(row.details[0].value.connections[0].state, 'unavailable')
     assert.doesNotMatch(JSON.stringify(row.details), /FIRST|SECOND/)
   }
-  assert.deepEqual(components.permissions.selected.permissions, [])
-  assert.deepEqual(components.permissions.applied.permissions, [])
   const secrets = await channels.find(c => c.name === 'secrets')!.read(signal()) as any
   assert.deepEqual(secrets.entries, [])
   assert.equal(machine.queries.list({limit: 1}).items.length, 0)

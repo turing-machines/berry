@@ -214,7 +214,7 @@ test('one package configuration survives edits, removal, changed defaults and re
   assert.equal(machine!.selections[0]!.root, null)
 })
 
-test('retained hosting capabilities allow explicit adoption of a new operation without granting it implicitly', async t => {
+test('an installed hosting operation is authorized without a grant step and prepares a pending program', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-hosting-catalog-'))
   const declaration = join(directory, 'machine.yaml')
   await writeFile(declaration, stringify({packages: {}, capabilities: ["machine.service.serve", "machine.service.stop"], entry: null, permissions: ["machine.service.serve", "machine.service.stop"], limits}))
@@ -224,34 +224,21 @@ test('retained hosting capabilities allow explicit adoption of a new operation w
   t.after(async () => {await host.close(); await machine.close(); await rm(directory, {recursive: true, force: true})})
   assert.ok(machine.targets.some(target => target.id === "machine.service.replace"))
   assert.ok(!assembly.permissions.includes("machine.service.replace"))
-  const admin = host.channels(machine).find(item => item.name === 'components')!
-  const before = await admin.read(signal()) as any
   const program = packageBundle(buildComposition([{path: 'main.md', content: '---\nname: main\ndescription: Keep an inert prepared program.\nlanguage: javascript\ntools: []\n---\nexport default () => "retained"\n'}], 'main'),
     {name: 'test/live-machine-grants', version: '1'}, {main: {title: 'Grant witness', description: 'No external effects', entry: 'main'}})
-  const grants = [...before.permissions.selected.permissions, "machine.service.replace"]
-  await assert.rejects(machine.prepare(program, grants), /exceeds the machine grant/)
+  // Installed means authorized: the supplied operation needs no grant step.
+  const grants = [...await host.permissions(machine), "machine.service.replace"]
   const waiting = await machine.selectInstallation('waiting', 0, await machine.admit(program), grants)
   await machine.prepareRequestedInstallations()
-  assert.equal(machine.pendingInstallations.length, 1)
-  const unchanged = await machine.prepare(program, before.permissions.selected.permissions)
-  const receipt = await admin.send({action: 'permissions', version: before.permissions.selected.version,
-    permissions: grants}, signal()) as any
-  assert.ok(receipt.selected.permissions.includes("machine.service.replace"))
-  assert.deepEqual(receipt.applied, receipt.selected)
-  const prepared = await machine.prepare(program, grants)
-  assert.equal(machine.pendingInstallations.length, 0, 'An explicitly selected pending program becomes ready without reopening')
-  assert.equal(machine.selections.find(item => item.id === waiting.id)!.preparation, prepared)
+  assert.equal(machine.pendingInstallations.length, 0, 'A pending program becomes ready without a grant step or reopening')
+  const prepared = machine.selections.find(item => item.id === waiting.id)!.preparation!
+  assert.ok(machine.installations.find(item => item.root === prepared)!.installation.permissions.includes("machine.service.replace"))
   const content = machine.installations.find(item => item.root === prepared)!.installation.package!.$ref
   assert.ok((await machine.inspectBundle(content)).permissions.some(choice => choice.id === "machine.service.replace" && choice.available))
-  await admin.send({action: 'permissions', version: receipt.selected.version, permissions: before.permissions.selected.permissions}, signal())
-  await assert.rejects(machine.prepare(program, grants), /exceeds the machine grant/)
-  assert.deepEqual(machine.installations.find(item => item.root === prepared)!.installation.permissions, grants.toSorted(),
-    'A live ceiling change cannot rewrite a retained preparation')
-  assert.equal(await machine.prepare(program, before.permissions.selected.permissions), unchanged)
-  assert.equal(machine.executions.length, 0, 'Grant selection, inspection and preparation do not execute the program or a Tool')
+  assert.equal(machine.executions.length, 0, 'Selection, inspection and preparation do not execute the program or a Tool')
 })
 
-test('retained communication selection exposes new call IO for explicit grants only', async t => {
+test('supplied call IO is authorized for new preparations without a grant step', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-call-io-catalog-'))
   t.after(() => rm(directory, {recursive: true, force: true}))
   const declaration = join(directory, 'machine.yaml')
@@ -264,12 +251,10 @@ test('retained communication selection exposes new call IO for explicit grants o
     assert.ok(machine.targets.some(target => target.id === name))
     assert.ok(!assembly.permissions.includes(name))
   }
-  const admin = host.channels(machine).find(item => item.name === 'components')!
-  const before = await admin.read(signal()) as any
-  const receipt = await admin.send({action: 'permissions', version: before.permissions.selected.version,
-    permissions: [...before.permissions.selected.permissions, "machine.call.read", "machine.call.send"]}, signal()) as any
-  assert.ok(receipt.selected.permissions.includes("machine.call.read"))
-  assert.ok(receipt.applied.permissions.includes("machine.call.read"))
+  const program = packageBundle(buildComposition([{path: 'main.md', content: '---\nname: main\ndescription: Keep an inert prepared program.\nlanguage: javascript\ntools: []\n---\nexport default () => "retained"'}], 'main'),
+    {name: 'test/call-io', version: '1'}, {main: {title: 'Call witness', description: 'No external effects', entry: 'main'}})
+  const prepared = await machine.prepare(program, ["machine.call.read", "machine.call.send"])
+  assert.deepEqual(machine.installations.find(item => item.root === prepared)!.installation.permissions, ["machine.call.read", "machine.call.send"])
 })
 
 test('a distribution loads an independent component through its declaration without editing host construction', async t => {

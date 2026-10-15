@@ -29,18 +29,18 @@ test('permission inspection distinguishes the current broker choice from accepte
   const id = await agents.start(agents.list()[0]!.id, undefined, 'authority-inspection')
   await machine.run(id)
   const accepted = machine.installations.find(item => item.root === root)!.installation
-  const original = await agents.settings(id)
-  assert.deepEqual(original.choices[0]!.delegation?.permissions, ['files.read'])
-  assert.deepEqual(original.choices[0]!.selected?.delegation, original.choices[0]!.delegation)
+  const proposal = async () => (await machine.inspectBundle(accepted.package!.$ref)).permissions.find(item => item.id === 'broker')!
+  const saved = () => machine.installations.find(item => item.root === root)!.installation.bindings.find(target => target.id === 'broker')!
+  assert.deepEqual((await proposal()).delegation?.permissions, ['files.read'])
+  assert.deepEqual(saved().delegation, (await proposal()).delegation)
   await machine.close()
   store = new MemoryStore(await Array.fromAsync(store.read()))
   delegation = ['files.read', 'files.publish']
   machine = await open(); agents = new Agents(machine, configuration, clock)
-  const before = address(machine.selections), settings = await agents.settings(id), choice = settings.choices.find(item => item.id === 'broker')!
-  assert.deepEqual(choice.delegation?.permissions, ['files.read', 'files.publish'], 'Discovery describes the current proposal')
-  assert.deepEqual(choice.selected?.delegation?.permissions, ['files.read'], 'Saved authority comes from its original preparation')
-  assert.deepEqual(choice.applied?.delegation?.permissions, ['files.read'], 'Applied authority comes from its original execution preparation')
-  assert.equal(choice.selected?.version, choice.applied?.version, 'A stable implementation version cannot conceal changed delegation')
+  const before = address(machine.selections)
+  assert.deepEqual((await proposal()).delegation?.permissions, ['files.read', 'files.publish'], 'Discovery describes the current proposal')
+  assert.deepEqual(saved().delegation?.permissions, ['files.read'], 'Saved authority comes from its original preparation')
+  assert.equal((await machine.agentPermissions.read(id)).applied.root, root, 'Applied authority comes from its original execution preparation')
   assert.deepEqual(machine.installations.find(item => item.root === root)!.installation, accepted)
   assert.equal(address(machine.selections), before)
   assert.equal(effects, 0)

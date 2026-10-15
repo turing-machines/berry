@@ -15,7 +15,7 @@ export async function builderReviewFixture(runtime?: CodeRuntime) {
     develop: round => ({answer:candidate({id:'sample',version:0,root:roots[Math.min(round-1,1)]!})}),
     verify: async (round, _text, request) => {
       await verification.promise
-      const {messages} = modelCalls(request.messages.filter((message: any) => !(typeof message.content === 'string' && message.content.startsWith('Execution budget'))))
+      const {messages} = modelCalls(request.messages.filter((message: any) => !(typeof message.content === 'string' && message.content.startsWith('Allowance:'))))
       const last = messages.at(-1)!
       if (last.role !== 'tool') return {call:"machine.package.start",args:{root:roots[Math.min(round-1,1)]!,entry:'delivered_sample',input:'invoice'}}
       const result = JSON.parse(last.content)

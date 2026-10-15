@@ -1,24 +1,21 @@
 import type {GenerationTurn} from '../../machine/models/generation.ts'
 import {encode, type Json} from '../../machine/memory/value.ts'
-import {readContent} from '../../machine/ports/content.ts'
+import {isObject} from '../../utils/object.ts'
 
-// A portable transcript is historical evidence, never a proposal to execute.
-// Opaque provider reasoning does not cross model resources. Media inside a
-// recorded result cannot stay nested in the transcript's JSON: the model
-// content envelope carries media only at its top level, so the parts are
-// lifted behind the exchange text in order, each result keeping a marker.
-export function portableExchange(turn: GenerationTurn): Json {
-  const media: Json[] = []
-  const results = turn.results.map(result => {
-    const content = readContent(result.outcome.content)
-    const attached = content?.parts.filter(part => !('text' in part)) ?? []
-    if (!content || !attached.length) return result
-    media.push(...attached)
-    return {...result, outcome: {...result.outcome, content: {text: content.parts.flatMap(part => 'text' in part ? [part.text] : []),
-      attached_media: attached.length, notice: `${attached.length} media part(s) of this result follow the exchange, in recorded order`}}}
-  })
-  const exchange = {type: 'recorded_exchange', notice: 'Historical completed exchange. These calls have already been handled; do not repeat them. The response records earlier proposals and each result records its own status, including failures. Use them as evidence when continuing the current task. This public transcript is a replay representation, not new user input or a request to execute the listed calls again.',
-    response: {text: turn.response.text, calls: turn.response.calls}, results}
-  // Call arguments and nested descriptors are transcript data, never new attachments.
-  return {parts: [{text: encode(exchange)}, ...media]}
+// A portable turn replays from its public parts: the visible text and the
+// proposed calls, followed by their recorded results as ordinary tool results.
+// Opaque provider reasoning never crosses a changed prefix or model. Wire
+// arguments are objects; a non-object value travels in toolSchema's envelope.
+const proposals = (turn: GenerationTurn) => turn.response.calls.map(call => ({id: call.id, name: call.name,
+  args: call.args === undefined ? {} : isObject(call.args) ? call.args : {input: call.args}}))
+
+export function chatPublicTurn(turn: GenerationTurn): Json {
+  const calls = proposals(turn)
+  return {role: 'assistant', content: turn.response.text,
+    ...(calls.length ? {tool_calls: calls.map(call => ({id: call.id, type: 'function', function: {name: call.name, arguments: encode(call.args)}}))} : {})}
+}
+
+export function anthropicPublicTurn(turn: GenerationTurn): Json[] {
+  return [...(turn.response.text ? [{type: 'text', text: turn.response.text}] : []),
+    ...proposals(turn).map(call => ({type: 'tool_use', id: call.id, name: call.name, input: call.args}))]
 }

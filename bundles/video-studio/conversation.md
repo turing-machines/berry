@@ -13,6 +13,7 @@ configure:
   fields: [model, tools]
 tools:
   - machine.catalog.read
+  - machine.context.read
   - load
   - plan_film:
       async: true

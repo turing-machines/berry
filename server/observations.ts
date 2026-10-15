@@ -187,11 +187,6 @@ export function readComponents(value: unknown): ComponentSnapshot {
       ensure(typeof selection.enabled === 'boolean' && Object.values(record(selection.dependencies, 'component dependencies')).every(text), 'component selection')
     }
   }
-  const permissions = record(item.permissions, 'permissions')
-  for (const name of ['selected', 'applied']) {
-    const entry = record(permissions[name], 'permission selection')
-    ensure(integer(entry.version) && strings(entry.permissions), 'permission selection')
-  }
   const activation = record(item.activation, 'component activation')
   readComponentViews(activation.views)
   ensure(Array.isArray(activation.services), 'component services')

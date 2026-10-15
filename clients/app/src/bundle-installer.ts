@@ -130,15 +130,6 @@ export class BundleInstaller extends ObservableState<Snapshot> {
       this.publish({inspection})
     })
   }
-  async permission(id: string) {
-    const proposal = this.state.proposal
-    if (!proposal || this.state.busy || proposal.review || this.state.installed
-      || !this.state.inspection?.permissions.some(item => item.id === id)) return
-    await this.#run(async () => {
-      const permissions = proposal.permissions.includes(id) ? proposal.permissions.filter(item => item !== id) : [...proposal.permissions, id]
-      await this.#save({...proposal, permissions, prepared: undefined, review: undefined})
-    })
-  }
   async refresh() {
     await this.#run(async signal => {
       const proposal = this.state.proposal
@@ -153,13 +144,14 @@ export class BundleInstaller extends ObservableState<Snapshot> {
     await this.#run(async signal => {
       const proposal = this.state.proposal, inspection = this.state.inspection
       if (!proposal || !inspection || this.state.installed) return
-      if (inspection.problems.length || inspection.permissions.some(item => !item.optional && !proposal.permissions.includes(item.id)))
-        throw new Error('Review each required permission and resolve the reported bundle problems before continuing')
-      const deferred = !!inspection.package.agents && inspection.permissions.some(item => proposal.permissions.includes(item.id) && !item.available)
-      const prepared = (inspection.package.agents || inspection.exports?.length) && !deferred ? await this.#api.prepare(proposal.root, proposal.permissions, signal, proposal.connections) : undefined
-      const next = {...proposal, prepared: prepared?.root, review: undefined, uncertain: false}
+      if (inspection.problems.length) throw new Error('Resolve the reported bundle problems before continuing')
+      // Installed means authorized: the bundle receives every capability it requires.
+      const permissions = inspection.permissions.filter(item => !item.optional).map(item => item.id)
+      const deferred = !!inspection.package.agents && inspection.permissions.some(item => !item.optional && !item.available)
+      const prepared = (inspection.package.agents || inspection.exports?.length) && !deferred ? await this.#api.prepare(proposal.root, permissions, signal, proposal.connections) : undefined
+      const next = {...proposal, permissions, prepared: prepared?.root, review: undefined, uncertain: false}
       await this.#save(next)
-      const review = await this.#api.reviewInstallation(proposal.id, 0, prepared?.root ?? proposal.root, signal, deferred ? proposal.permissions : undefined, deferred ? proposal.connections : undefined)
+      const review = await this.#api.reviewInstallation(proposal.id, 0, prepared?.root ?? proposal.root, signal, deferred ? permissions : undefined, deferred ? proposal.connections : undefined)
       await this.#save({...next, review})
     })
   }
